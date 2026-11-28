@@ -136,7 +136,7 @@ enum ExportFormatsOwnerAcceptance {
         }
         try await GenericNLEAcceptance.workspace(.edit, editor: copy.editor, window: copy.window, driver: copy.driver)
         try await GenericNLEAcceptance.settledTimeline(in: copy.window, driver: copy.driver)
-        try GenericNLEAcceptance.pointerOnRuler(frame: 24, window: copy.window, driver: copy.driver)
+        try await GenericNLEAcceptance.pointerOnRuler(frame: 24, window: copy.window, driver: copy.driver)
         try await copy.driver.wait("actual copied film preview") { copy.editor.currentFrame == 24 }
         try copy.driver.capture("portable-reopened", target: copy.window)
         try copy.driver.record("portable copy opened independently", fields: ["originalID": originalID ?? "", "copyID": ProjectIdentity.existingKey(for: destination) ?? "",

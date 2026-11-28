@@ -363,7 +363,7 @@ enum ProductionObjectContextAcceptance {
                 if timeline.visibleRect.contains(NSPoint(x: timeline.geometry.xForFrame(frame), y: timeline.visibleRect.minY + timeline.geometry.rulerHeight / 2)) { break }
                 try await driver.click("timeline.zoom.out", in: driver.window)
             }
-            try GenericNLEAcceptance.pointerOnRuler(frame: frame, window: driver.window, driver: driver)
+            try await GenericNLEAcceptance.pointerOnRuler(frame: frame, window: driver.window, driver: driver)
             try await driver.wait("actual marked timeline playhead") { editor.currentFrame == frame }
             try driver.pressKey(frame == first ? 34 : 31, characters: frame == first ? "i" : "o", in: driver.window)
         }

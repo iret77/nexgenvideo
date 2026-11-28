@@ -21,7 +21,7 @@ enum ManualUpscaleAcceptance {
         parent.makeKeyAndOrderFront(nil)
         try await GenericNLEAcceptance.workspace(.edit, editor: editor, window: parent, driver: driver)
         try await GenericNLEAcceptance.settledTimeline(in: parent, driver: driver)
-        try GenericNLEAcceptance.pointerOnClip(clip, editor: editor, window: parent, driver: driver)
+        try await GenericNLEAcceptance.pointerOnClip(clip, editor: editor, window: parent, driver: driver)
         try await driver.wait("actual replacement clip selected") { editor.selectedClipIds == [clip.id] }
         try await driver.click("inspector.tab.AI Edit", in: parent, enabled: false)
         try await driver.wait("actual clip AI inspector") { driver.state("inspector.tab.AI Edit", in: parent) == true }
@@ -91,7 +91,7 @@ enum ManualUpscaleAcceptance {
             throw GateBlocked("Upscale discarded the original library source.")
         }
         try driver.capture("upscale-replaced-and-redone", target: parent)
-        try GenericNLEAcceptance.pointerOnClip(clip, editor: editor, window: parent, driver: driver)
+        try await GenericNLEAcceptance.pointerOnClip(clip, editor: editor, window: parent, driver: driver)
         try await driver.wait("generated clip exposes its real Rerun action") { driver.state("ai-edit.rerun", in: parent) == true }
         let rerunScopeRetoggled = driver.text("ai-edit.scope.Replace clip source", in: parent) == "off"
         if rerunScopeRetoggled { try await driver.click("ai-edit.scope.Replace clip source", in: parent) }

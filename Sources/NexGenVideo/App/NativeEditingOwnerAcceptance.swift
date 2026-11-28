@@ -68,7 +68,7 @@ enum NativeEditingOwnerAcceptance {
         }
         let typography = try await textAndTimelineClipboard(asset: a, clip: video, editor: editor, window: window, driver: driver)
         try await trackControls(videoTrack: videoTrack.id, audioTrack: audioTrack.id, editor: editor, window: window, driver: driver)
-        try GenericNLEAcceptance.pointerOnClip(video, editor: editor, window: window, driver: driver)
+        try await GenericNLEAcceptance.pointerOnClip(video, editor: editor, window: window, driver: driver)
         try await driver.wait("actual linked clip selection") { editor.selectedClipIds == [video.id, audio.id] }
         try await clipMenu("Unlink", clip: video, editor: editor, window: window, driver: driver)
         try await driver.wait("native unlink") { editor.timeline.tracks.flatMap(\.clips).allSatisfy { $0.linkGroupId == nil } }
@@ -89,12 +89,12 @@ enum NativeEditingOwnerAcceptance {
         try await driver.wait("Link Undo") { editor.timeline == unlinked }
         try driver.pressKey(6, characters: "Z", modifiers: [.command, .shift], in: window)
         try await driver.wait("Link Redo") { editor.timeline == relinked }
-        try GenericNLEAcceptance.pointerOnClip(video, editor: editor, window: window, driver: driver)
+        try await GenericNLEAcceptance.pointerOnClip(video, editor: editor, window: window, driver: driver)
         try await driver.wait("select pair for independent overwrite") { editor.selectedClipIds == [video.id, audio.id] }
         try await clipMenu("Unlink", clip: video, editor: editor, window: window, driver: driver)
         try await driver.wait("explicitly preserve independent source audio") { editor.timeline.tracks.flatMap(\.clips).allSatisfy { $0.linkGroupId == nil } }
         let independentAudio = editor.timeline
-        try GenericNLEAcceptance.pointerOnRuler(frame: 2 * fps, window: window, driver: driver)
+        try await GenericNLEAcceptance.pointerOnRuler(frame: 2 * fps, window: window, driver: driver)
         try await driver.wait("native overwrite position") { editor.currentFrame == 2 * fps }
         try await driver.click("media.asset." + b.id, in: window)
         guard let index = editor.timeline.tracks.firstIndex(where: { $0.id == videoTrack.id }) else { throw GateBlocked("The native target track disappeared.") }
@@ -193,8 +193,8 @@ enum NativeEditingOwnerAcceptance {
         try await driver.wait("field Redo leaves timeline intact") { driver.text("media.rename." + asset.id, in: window) == "" && editor.timeline == before }
         try driver.pressKey(9, characters: "v", modifiers: .command, in: window)
         try await driver.wait("native text Paste") { driver.text("media.rename." + asset.id, in: window) == originalName }
-        try GenericNLEAcceptance.pointerOnClip(clip, editor: editor, window: window, driver: driver)
-        try GenericNLEAcceptance.pointerOnRuler(frame: 0, window: window, driver: driver)
+        try await GenericNLEAcceptance.pointerOnClip(clip, editor: editor, window: window, driver: driver)
+        try await GenericNLEAcceptance.pointerOnRuler(frame: 0, window: window, driver: driver)
         try await driver.wait("actual linked timeline selection") { editor.selectedClipIds.count == 2 && editor.currentFrame == 0 && asset.libraryDisplayName == originalName }
         try driver.pressKey(7, characters: "x", modifiers: .command, in: window)
         try await driver.wait("native timeline Cut") { editor.timeline.tracks.flatMap(\.clips).isEmpty }

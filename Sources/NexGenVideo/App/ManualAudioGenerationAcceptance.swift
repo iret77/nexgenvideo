@@ -39,7 +39,7 @@ enum ManualAudioGenerationAcceptance {
         window.makeKeyAndOrderFront(nil)
         try await GenericNLEAcceptance.workspace(.edit, editor: editor, window: window, driver: driver)
         try await GenericNLEAcceptance.settledTimeline(in: window, driver: driver)
-        try GenericNLEAcceptance.pointerOnClip(video, editor: editor, window: window, driver: driver)
+        try await GenericNLEAcceptance.pointerOnClip(video, editor: editor, window: window, driver: driver)
         try await driver.wait("real video clip selection") { editor.selectedClipIds == [video.id] }
         try await driver.click("inspector.tab.AI Edit", in: window, enabled: false)
         try await driver.wait("native source-range and audio-placement scopes") {
@@ -115,7 +115,7 @@ enum ManualAudioGenerationAcceptance {
             "discardCallsAfter": 0, "discardUploadsAfter": 0, "nativeDiscardAndApproval": true,
             "originalClipRetained": true, "scope": "Actual discovery, compiler, MCP argument adapter and native controls with isolated MCP/upload simulation; no live provider claim."])
 
-        try GenericNLEAcceptance.pointerOnClip(video, editor: editor, window: window, driver: driver)
+        try await GenericNLEAcceptance.pointerOnClip(video, editor: editor, window: window, driver: driver)
         try await driver.wait("original clip for native video-to-music") { editor.selectedClipIds == [video.id] }
         try await driver.click("inspector.tab.AI Edit", in: window, enabled: false)
         try await driver.click("ai-edit.generateMusic", in: window)
@@ -211,7 +211,7 @@ enum ManualAudioGenerationAcceptance {
             throw GateBlocked("A later input change submitted music or discarded the original direction.")
         }
         let staleError = driver.text("music.result", in: window) ?? ""
-        try GenericNLEAcceptance.pointerOnClip(video, editor: editor, window: window, driver: driver)
+        try await GenericNLEAcceptance.pointerOnClip(video, editor: editor, window: window, driver: driver)
         try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
         try await driver.wait("native music source edit undo") { editor.timeline == retainedTimeline }
         try await driver.menu("music.actions", path: ["Mood", "Ambient"], in: window)

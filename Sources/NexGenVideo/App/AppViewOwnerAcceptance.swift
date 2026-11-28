@@ -114,8 +114,8 @@ enum AppViewOwnerAcceptance {
         try await GenericNLEAcceptance.workspace(.edit, editor: editor, window: window, driver: driver)
         try await GenericNLEAcceptance.settledTimeline(in: window, driver: driver)
         guard let clip = editor.timeline.tracks.first(where: { $0.type == .video })?.clips.first else { throw GateBlocked("The layout check needs an actual edited clip.") }
-        try GenericNLEAcceptance.pointerOnClip(clip, editor: editor, window: window, driver: driver)
-        try GenericNLEAcceptance.pointerOnRuler(frame: 12, window: window, driver: driver)
+        try await GenericNLEAcceptance.pointerOnClip(clip, editor: editor, window: window, driver: driver)
+        try await GenericNLEAcceptance.pointerOnRuler(frame: 12, window: window, driver: driver)
         try await driver.wait("selected timeline context") { editor.currentFrame == 12 && editor.activePreviewTab == .timeline }
         let timeline = editor.timeline, selection = editor.selectedClipIds
         for focus in [EditorViewModel.WorkspaceFocus.media, .production, .postproduction, .export, .edit] {

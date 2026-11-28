@@ -63,9 +63,9 @@ enum GenericNLEAcceptance {
                   first.mediaRef == asset.id, first.durationFrames == 240, first.startFrame == 0 else {
                 throw GateBlocked("The inserted clip did not preserve the imported eight-second source.")
             }
-            try pointerOnClip(first, editor: editor, window: window, driver: driver)
+            try await pointerOnClip(first, editor: editor, window: window, driver: driver)
             try await driver.wait("timeline clip selection") { editor.selectedClipIds == [first.id] && editor.activePreviewTab == .timeline }
-            try pointerOnRuler(frame: 90, window: window, driver: driver)
+            try await pointerOnRuler(frame: 90, window: window, driver: driver)
             try await driver.wait("native timeline seek") { editor.currentFrame == 90 }
             let unsplit = editor.timeline
             try driver.pressKey(40, characters: "k", modifiers: .command, in: window)
@@ -79,7 +79,7 @@ enum GenericNLEAcceptance {
             try driver.pressKey(6, characters: "Z", modifiers: [.command, .shift], in: window)
             try await driver.wait("native split redo") { editor.timeline == split }
             guard let left = split.tracks.first?.clips.first else { throw GateBlocked("The first split clip disappeared.") }
-            try pointerOnClip(left, editor: editor, window: window, driver: driver)
+            try await pointerOnClip(left, editor: editor, window: window, driver: driver)
             try await driver.wait("copy source selection") { editor.selectedClipIds == [left.id] }
             try driver.pressKey(8, characters: "c", modifiers: .command, in: window)
             try driver.pressKey(9, characters: "v", modifiers: .command, in: window)
@@ -92,8 +92,8 @@ enum GenericNLEAcceptance {
             try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
             try await driver.wait("restore edited cut") { editor.timeline == split }
             try driver.capture("edit-undo-clipboard", target: window)
-            try pointerOnClip(left, editor: editor, window: window, driver: driver)
-            try pointerOnRuler(frame: 30, window: window, driver: driver)
+            try await pointerOnClip(left, editor: editor, window: window, driver: driver)
+            try await pointerOnRuler(frame: 30, window: window, driver: driver)
             try await driver.wait("finishing playhead inside selected clip") { editor.currentFrame == 30 && editor.selectedClipIds == [left.id] }
             try await workspace(.postproduction, editor: editor, window: window, driver: driver)
             let finishing = try await PostproductionControlsAcceptance.run(editor: editor, clipID: left.id, window: window, driver: driver)
@@ -273,19 +273,149 @@ enum GenericNLEAcceptance {
     }
 
     static func pointerOnClip(_ clip: Clip, editor: EditorViewModel, window: NSWindow,
-                                      driver: ProductionVisualSourcesDriver) throws {
-        guard let index = editor.timeline.tracks.firstIndex(where: { $0.clips.contains(where: { $0.id == clip.id }) }) else {
-            throw GateBlocked("The native target clip is missing.")
+                              driver: ProductionVisualSourcesDriver) async throws {
+        // A click inside a trim handle starts a trim, so a revealed clip needs room for its body.
+        let body = 2 * AppTheme.Timeline.trimHandleWidth + pointerSpan
+        let (view, point) = try await revealPointerTarget("clip " + clip.id, minimumWidth: body, lane: true,
+                                                          window: window, driver: driver) { view in
+            guard let index = editor.timeline.tracks.firstIndex(where: { $0.clips.contains(where: { $0.id == clip.id }) }) else {
+                throw GateBlocked("The native target clip is missing.")
+            }
+            return view.geometry.clipRect(for: clip, trackIndex: index)
         }
-        let view = try timelineView(in: window)
-        let frame = view.geometry.clipRect(for: clip, trackIndex: index)
-        try pointer(NSPoint(x: frame.midX, y: frame.midY), in: view, window: window, driver: driver)
+        try pointer(point, in: view, window: window, driver: driver)
     }
 
-    static func pointerOnRuler(frame: Int, window: NSWindow, driver: ProductionVisualSourcesDriver) throws {
-        let view = try timelineView(in: window)
-        try pointer(NSPoint(x: view.geometry.xForFrame(frame) + view.geometry.pixelsPerFrame / 2, y: view.visibleRect.minY + view.geometry.rulerHeight / 2),
-            in: view, window: window, driver: driver)
+    static func pointerOnRuler(frame: Int, window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
+        let (view, point) = try await revealPointerTarget("ruler frame \(frame)", minimumWidth: pointerSpan, lane: false,
+                                                          window: window, driver: driver) { view in
+            NSRect(x: view.geometry.xForFrame(frame), y: view.visibleRect.minY,
+                   width: view.geometry.pixelsPerFrame, height: view.geometry.rulerHeight)
+        }
+        try pointer(point, in: view, window: window, driver: driver)
+    }
+
+    static let pointerSpan: CGFloat = 4
+
+    // The sticky ruler covers the top of the lanes, so lane targets exclude it.
+    static func pointerViewport(_ view: TimelineView, belowRuler: Bool) -> NSRect {
+        var viewport = view.visibleRect.insetBy(dx: 1, dy: 1)
+        if belowRuler {
+            viewport.origin.y += view.geometry.rulerHeight
+            viewport.size.height -= view.geometry.rulerHeight
+        }
+        return viewport
+    }
+
+    enum PointerReveal: Equatable {
+        case point(NSPoint)
+        case scrollVertically(distance: CGFloat)
+        case scrollHorizontally(distance: CGFloat)
+        case zoomIn
+        case unreachable
+    }
+
+    // A revealed lane target shows its whole height so the click cannot land on a fade or volume handle.
+    static func pointerReveal(target rect: NSRect, viewport: NSRect, scrolled clip: NSRect, document: NSRect,
+                              minimumWidth: CGFloat, wholeHeight: Bool) -> PointerReveal {
+        let preferred = NSPoint(x: rect.midX, y: rect.midY)
+        if viewport.contains(preferred) { return .point(preferred) }
+        let visibleWidth = min(rect.maxX, viewport.maxX) - max(rect.minX, viewport.minX)
+        let visibleHeight = min(rect.maxY, viewport.maxY) - max(rect.minY, viewport.minY)
+        let wide = visibleWidth >= min(rect.width, minimumWidth)
+        let tall = visibleHeight >= min(rect.height, wholeHeight ? viewport.height : pointerSpan)
+        if wide && tall {
+            let visible = rect.intersection(viewport)
+            return .point(NSPoint(x: visible.midX, y: visible.midY))
+        }
+        if !tall {
+            let distance = rect.midY - viewport.midY
+            let room = distance > 0 ? document.maxY - clip.maxY : clip.minY - document.minY
+            return room > 0 ? .scrollVertically(distance: distance) : .unreachable
+        }
+        let distance = rect.midX - viewport.midX
+        let room = distance > 0 ? document.maxX - clip.maxX : clip.minX - document.minX
+        if room > 0 { return .scrollHorizontally(distance: distance) }
+        return .zoomIn
+    }
+
+    private static func revealPointerTarget(_ label: String, minimumWidth: CGFloat, lane: Bool, window: NSWindow,
+                                            driver: ProductionVisualSourcesDriver,
+                                            target: (TimelineView) throws -> NSRect) async throws -> (TimelineView, NSPoint) {
+        var steps: [String] = []
+        for _ in 0..<80 {
+            let view = try timelineView(in: window)
+            let rect = try target(view)
+            guard [rect.minX, rect.minY, rect.width, rect.height].allSatisfy(\.isFinite), rect.width > 0, rect.height > 0,
+                  let scroll = view.enclosingScrollView else {
+                throw GateBlocked("The timeline pointer target has no finite area: " + label)
+            }
+            let viewport = pointerViewport(view, belowRuler: lane)
+            switch pointerReveal(target: rect, viewport: viewport, scrolled: scroll.contentView.bounds, document: view.bounds,
+                                 minimumWidth: minimumWidth, wholeHeight: lane) {
+            case .point(let point):
+                if !steps.isEmpty {
+                    try driver.record("native timeline pointer target revealed", fields: ["target": label, "steps": steps,
+                        "targetRect": [rect.minX, rect.minY, rect.width, rect.height], "point": [point.x, point.y],
+                        "pixelsPerFrame": view.geometry.pixelsPerFrame])
+                }
+                return (view, point)
+            case .scrollVertically(let distance):
+                steps.append("wheel-vertical")
+                try await timelineWheel(timelineWheelDelta(distance, unitsPerPoint: 1), horizontal: false,
+                                        view: view, window: window, driver: driver)
+            case .scrollHorizontally(let distance):
+                steps.append("wheel-horizontal")
+                try await timelineWheel(timelineWheelDelta(distance, unitsPerPoint: 1 / Zoom.panSpeed), horizontal: true,
+                                        view: view, window: window, driver: driver)
+            case .zoomIn:
+                guard driver.state("timeline.zoom.in", in: window) == true else {
+                    throw GateBlocked("The timeline pointer target stays clipped at the largest available zoom: " + label)
+                }
+                steps.append("zoom-in")
+                let before = view.geometry.pixelsPerFrame
+                try await driver.click("timeline.zoom.in", in: window)
+                try await driver.wait("native timeline zoom for " + label) {
+                    ((try? timelineView(in: window))?.geometry.pixelsPerFrame ?? before) > before
+                }
+                try await settledTimeline(in: window, driver: driver)
+            case .unreachable:
+                throw GateBlocked("The timeline pointer target is clipped and cannot be scrolled into view: " + label)
+            }
+        }
+        throw GateBlocked("The timeline pointer target is still clipped after native zoom and scrolling: " + label)
+    }
+
+    // A positive wheel delta moves the timeline toward its start and top.
+    static func timelineWheelDelta(_ distance: CGFloat, unitsPerPoint: Double) -> Int32 {
+        let units = min(60, max(1, (abs(Double(distance)) * unitsPerPoint).rounded(.down)))
+        return Int32(distance > 0 ? -units : units)
+    }
+
+    static func timelineWheel(_ delta: Int32, horizontal: Bool, view: TimelineView, window: NSWindow,
+                              driver: ProductionVisualSourcesDriver) async throws {
+        let transaction = try NativeAcceptancePointer.claim()
+        defer { NativeAcceptancePointer.release(transaction) }
+        guard let screen = NSScreen.screens.first else { throw GateBlocked("No native screen for timeline scroll.") }
+        let p = NSPoint(x: view.visibleRect.midX, y: view.visibleRect.maxY - 8)
+        guard window.isKeyWindow, view.window === window, !view.isHiddenOrHasHiddenAncestor, view.visibleRect.contains(p),
+              let root = window.contentView, let hit = root.hitTest(view.convert(p, to: root.superview)),
+              hit === view || hit.isDescendant(of: view) else { throw GateBlocked("The native timeline target is clipped or covered.") }
+        let global = window.convertPoint(toScreen: view.convert(p, to: nil))
+        let location = CGPoint(x: global.x, y: screen.frame.maxY - global.y)
+        try await ProductionNativeReadingAcceptance.movePointer(to: location, window: window, driver: driver, transaction: transaction)
+        let before = view.visibleRect
+        for event in try HangDiagnosticReplay.scrollGestureEvents(delta: delta, location: location) {
+            guard let cg = event.cgEvent else { throw GateBlocked("The native wheel event is unavailable.") }
+            if horizontal { cg.flags.insert(.maskCommand) }
+            cg.post(tap: .cghidEventTap)
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        try await driver.wait("actual timeline wheel delivery") {
+            horizontal ? view.visibleRect.minX != before.minX : view.visibleRect.minY != before.minY
+        }
+        try driver.record("timeline-wheel", fields: ["horizontal": horizontal, "delta": delta,
+            "before": [before.minX, before.minY], "after": [view.visibleRect.minX, view.visibleRect.minY]])
     }
 
     private static func pointer(_ point: NSPoint, in view: TimelineView, window: NSWindow,

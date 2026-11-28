@@ -66,7 +66,7 @@ enum TextCaptionAcceptance {
             let title = try await addTitle()
             let added = editor.timeline
             try await undo(timeline); try await undo(added, redo: true)
-            try GenericNLEAcceptance.pointerOnClip(title, editor: editor, window: window, driver: driver)
+            try await GenericNLEAcceptance.pointerOnClip(title, editor: editor, window: window, driver: driver)
             try await driver.click("inspector.tab.Text", in: window, enabled: false)
             try await driver.fill("text.content", value: "Release title", in: window, requireFocusExit: true)
             try driver.pressKey(1, characters: "s", modifiers: .command, in: window)

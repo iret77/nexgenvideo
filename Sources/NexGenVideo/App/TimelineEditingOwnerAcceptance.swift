@@ -139,7 +139,7 @@ enum TimelineEditingOwnerAcceptance {
             try await driver.wait("remove only the snapping target before edge-drag") { editor.clipFor(id: "target") == nil }
             let beforeScroll = editor.timeline
             try snapshot("before-scroll", editor: editor, directory: directory)
-            try GenericNLEAcceptance.pointerOnRuler(frame: 0, window: window, driver: driver)
+            try await GenericNLEAcceptance.pointerOnRuler(frame: 0, window: window, driver: driver)
             try await driver.wait("zoom anchor at zero") { editor.currentFrame == 0 }
             try await fitVisibleFrames(110...150, view: view, window: window, editor: editor, driver: driver)
             try await clickClip("a", editor: editor, view: view, window: window, driver: driver)
@@ -273,34 +273,11 @@ enum TimelineEditingOwnerAcceptance {
         throw GateBlocked("The required native timeline zoom could not be reached.")
     }
 
-    private static func wheel(_ delta: Int32, horizontal: Bool, view: TimelineView, window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
-        let transaction = try NativeAcceptancePointer.claim()
-        defer { NativeAcceptancePointer.release(transaction) }
-        guard let screen = NSScreen.screens.first else { throw GateBlocked("No native screen for timeline scroll.") }
-        let p = NSPoint(x: view.visibleRect.midX, y: view.visibleRect.maxY - 8)
-        try exposed(p, view: view, window: window)
-        let global = window.convertPoint(toScreen: view.convert(p, to: nil))
-        let location = CGPoint(x: global.x, y: screen.frame.maxY - global.y)
-        try await ProductionNativeReadingAcceptance.movePointer(to: location, window: window, driver: driver, transaction: transaction)
-        let before = view.visibleRect
-        for event in try HangDiagnosticReplay.scrollGestureEvents(delta: delta, location: location) {
-            guard let cg = event.cgEvent else { throw GateBlocked("The native wheel event is unavailable.") }
-            if horizontal { cg.flags.insert(.maskCommand) }
-            cg.post(tap: .cghidEventTap)
-            try await Task.sleep(for: .milliseconds(30))
-        }
-        try await driver.wait("actual timeline wheel delivery") {
-            horizontal ? view.visibleRect.minX != before.minX : view.visibleRect.minY != before.minY
-        }
-        try driver.record("timeline-wheel", fields: ["horizontal": horizontal, "delta": delta,
-            "before": [before.minX, before.minY], "after": [view.visibleRect.minX, view.visibleRect.minY]])
-    }
-
     private static func revealFrame(_ frame: Int, view: TimelineView, window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
         for _ in 0..<30 {
             let x = view.geometry.xForFrame(frame)
             if x > view.visibleRect.minX + 20, x < view.visibleRect.maxX - 20 { return }
-            try await wheel(x < view.visibleRect.midX ? 60 : -60, horizontal: true, view: view, window: window, driver: driver)
+            try await GenericNLEAcceptance.timelineWheel(x < view.visibleRect.midX ? 60 : -60, horizontal: true, view: view, window: window, driver: driver)
         }
         throw GateBlocked("The timeline frame cannot be reached by native wheel input.")
     }
@@ -309,7 +286,7 @@ enum TimelineEditingOwnerAcceptance {
         for _ in 0..<30 {
             let y = view.geometry.trackY(at: row) + view.geometry.trackHeight(at: row) / 2
             if y > view.visibleRect.minY + view.geometry.rulerHeight + 4, y < view.visibleRect.maxY - 4 { return }
-            try await wheel(y < view.visibleRect.midY ? 60 : -60, horizontal: false, view: view, window: window, driver: driver)
+            try await GenericNLEAcceptance.timelineWheel(y < view.visibleRect.midY ? 60 : -60, horizontal: false, view: view, window: window, driver: driver)
         }
         throw GateBlocked("The timeline row cannot be reached by native wheel input.")
     }

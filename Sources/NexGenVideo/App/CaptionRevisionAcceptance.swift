@@ -117,7 +117,7 @@ enum CaptionRevisionAcceptance {
             guard let clip = editor.timeline.tracks.flatMap(\.clips).first(where: { $0.mediaType == .video }) else {
                 throw GateBlocked("The native Undo target has no actual timeline picture.")
             }
-            try GenericNLEAcceptance.pointerOnClip(clip, editor: editor, window: window, driver: driver)
+            try await GenericNLEAcceptance.pointerOnClip(clip, editor: editor, window: window, driver: driver)
             try driver.pressKey(6, characters: redo ? "Z" : "z", modifiers: redo ? [.command, .shift] : .command, in: window)
             try await driver.wait(redo ? "single native caption redo" : "single native caption undo") { editor.timeline == target }
         }

@@ -252,7 +252,7 @@ enum ProductionV2FilmAcceptance {
         }
         let originalZoom = editor.zoomScale
         defer { editor.zoomScale = originalZoom }
-        editor.zoomScale = 64
+        editor.zoomScale = Zoom.max
         func timelineView() -> TimelineView? {
             window.contentView.flatMap { AppNativeMenuAcceptance.views($0).compactMap { $0 as? TimelineView }
                 .first(where: { !$0.isHiddenOrHasHiddenAncestor }) }
@@ -267,7 +267,7 @@ enum ProductionV2FilmAcceptance {
         let farX = targetX < beforeBounds.width ? view.bounds.width - beforeBounds.width : 0
         scroll.contentView.scroll(to: NSPoint(x: farX, y: beforeBounds.origin.y))
         scroll.reflectScrolledClipView(scroll.contentView)
-        guard targetX < scroll.contentView.bounds.minX || targetX > scroll.contentView.bounds.maxX else {
+        guard targetX < view.visibleRect.minX || targetX > view.visibleRect.maxX else {
             throw failed("The finding navigation fixture did not place its target offscreen.")
         }
         try await driver.click("sequence.finding.open." + finding.id, in: window)
@@ -277,11 +277,11 @@ enum ProductionV2FilmAcceptance {
                 && editor.selectedTimelineRange == TimelineRangeSelection(startFrame: first, endFrame: last)
         }
         try await driver.wait("finding start is visible in the actual timeline viewport") {
-            guard let view = timelineView(), let scroll = view.enclosingScrollView,
+            guard let view = timelineView(),
                   let track = timeline.tracks.firstIndex(where: { $0.clips.contains { expectedClips.contains($0.id) } }) else { return false }
             let point = NSPoint(x: view.geometry.xForFrame(first),
                 y: view.geometry.trackY(at: track) + view.geometry.trackHeight(at: track) / 2)
-            return scroll.contentView.bounds.contains(point)
+            return GenericNLEAcceptance.pointerViewport(view, belowRuler: true).contains(point)
         }
         guard editor.timeline == timeline, !editor.isPlaying,
               editor.inspectedObject == editor.selectionInspectedObject else {
