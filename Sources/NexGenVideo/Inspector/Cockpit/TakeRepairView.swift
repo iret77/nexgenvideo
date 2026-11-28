@@ -64,9 +64,9 @@ struct TakeRepairView: View {
                 LabeledContent("Next action") {
                     Picker("Next action", selection: $operation) {
                         ForEach(TakeRepairPlan.Operation.allCases, id: \.self) { Text($0.label).tag($0) }
-                    }.labelsHidden().disabled(busy)
+                    }.labelsHidden()
                         .reviewAcceptanceProbe("take.repair.operation", state: !busy, text: operation.rawValue)
-                }
+                }.disabled(busy)
                 TextField("Explain the single change, clean rewrite or stop", text: $reason).disabled(busy)
                     .reviewAcceptanceProbe("take.repair.reason", state: !busy, text: reason)
                 DisclosureSection("Iteration limits", probe: "take.repair.limits") {

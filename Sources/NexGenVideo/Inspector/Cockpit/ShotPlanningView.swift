@@ -274,9 +274,9 @@ private struct ShotPlanningRow: View {
                     Text("AI generation").tag(SourceMode.generated).disabled(requiresAdditionalSourceFootage)
                     Text("Imported footage").tag(SourceMode.imported)
                     Text("AI-enhanced footage").tag(SourceMode.aiEnhanced)
-                }.labelsHidden().disabled(!canEdit)
+                }.labelsHidden()
                     .reviewAcceptanceProbe("shot-planning.source-mode.\(shot.shotID)", state: canEdit, text: sourceMode.rawValue)
-            }
+            }.disabled(!canEdit)
             if requiresAdditionalSourceFootage {
                 Text("Use Revise requirements to change the additional source-footage requirements before choosing AI generation.")
                     .foregroundStyle(AppTheme.Text.secondaryColor)

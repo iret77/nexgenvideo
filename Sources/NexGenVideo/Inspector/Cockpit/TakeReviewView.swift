@@ -63,8 +63,7 @@ struct TakeReviewView: View {
                         }
                     }.labelsHidden()
                         .reviewAcceptanceProbe("take.picker", text: selectedID)
-                        .disabled(busy)
-                }
+                }.disabled(busy)
                 if let snapshot {
                     VideoPlayer(player: player).frame(minHeight: AppTheme.Layout.previewMinHeight)
                         .reviewAcceptanceProbe("take.preview.player")

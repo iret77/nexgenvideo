@@ -163,9 +163,9 @@ private struct ProductionObligationRow: View {
                     Picker("Reference", selection: $assetID) {
                         Text("Choose a prepared asset").tag("")
                         ForEach(candidates, id: \.id) { asset in Text(assetLabel(asset)).tag(asset.id) }
-                    }.labelsHidden().disabled(!canEdit)
+                    }.labelsHidden()
                         .reviewAcceptanceProbe("production.references.asset.\(shot.shotID).\(obligation.id)", text: assetID)
-                }
+                }.disabled(!canEdit)
                 if candidates.isEmpty {
                     Text("No prepared asset satisfies this requirement yet.").foregroundStyle(AppTheme.Status.warningColor)
                 }
