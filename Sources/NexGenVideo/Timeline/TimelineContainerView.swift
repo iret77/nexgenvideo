@@ -185,7 +185,7 @@ final class TimelineColumnsView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    // Autoresizing from the zero initial frame pushed the lanes one header width past the trailing edge.
+    // SwiftUI sizes this view up from zero, which fixed autoresizing margins cannot follow.
     override func resizeSubviews(withOldSize oldSize: NSSize) {
         layoutColumns()
     }
