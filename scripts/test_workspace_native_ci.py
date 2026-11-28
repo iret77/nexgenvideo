@@ -710,7 +710,6 @@ class BpyFollowupBindingTests(unittest.TestCase):
         self.assertEqual(result['runtimeArtifactID'], 8)
 
 
-if __name__ == '__main__': unittest.main()
 
 
 class NativeIdleWatchdogTests(unittest.TestCase):
@@ -737,3 +736,6 @@ class NativeIdleWatchdogTests(unittest.TestCase):
                   "for index in range(6):\n"
                   "    (pathlib.Path(sys.argv[1]) / 'progress.json').write_text(str(index)); time.sleep(0.8)\n")
         self.assertEqual(self.run_native(script, idle=2), 0)
+
+
+if __name__ == '__main__': unittest.main()
