@@ -45,6 +45,7 @@ enum ProductionV2AudioAcceptance {
         try await driver.wait("additional audio starts at intended film frame") {
             editor.activePreviewTab == .timeline && editor.currentFrame == 0
         }
+        try await requireRealizedTile(asset.id, editor: editor, driver: driver)
         try await driver.click("media.asset." + asset.id, in: window)
         try await driver.wait("actual audio source range controls") { driver.state("source.insert." + asset.id, in: window) == true }
         let total = editor.timeline.fps * 2, first = editor.timeline.fps / 2, end = editor.timeline.fps * 3 / 2
@@ -85,6 +86,17 @@ enum ProductionV2AudioAcceptance {
         try await driver.click("editor.workspace.production", in: window, enabled: false)
         try await driver.wait("return to approved audio planning") { editor.workspaceFocus == .production }
         return .init(path: path, sha256: hash, mediaID: asset.id, trackID: track.id, clip: final)
+    }
+
+    static func requireRealizedTile(_ assetID: String, editor: EditorViewModel, driver: ProductionVisualSourcesDriver) async throws {
+        let id = "media.asset." + assetID, window = driver.window
+        if await WorkspaceUIAcceptance.waitUntil(timeout: .seconds(10), { driver.text(id, in: window) != nil }) { return }
+        let ordered = editor.mediaPanelOrderedItemIds
+        let realized = (window.contentView.map { AppNativeMenuAcceptance.views($0) } ?? [])
+            .compactMap { ($0 as? AppRelaunchClickProbeView)?.identifier?.rawValue }.filter { $0.hasPrefix("media.asset.") }
+        throw GateBlocked("The media library did not realize the tile of asset " + assetID + ": library position "
+            + (ordered.firstIndex(of: assetID).map { String($0 + 1) } ?? "absent") + " of \(ordered.count), "
+            + "\(editor.mediaPanelColumnCount) columns, realized tiles: " + realized.joined(separator: ", ") + ".")
     }
 
     static func bind(_ selection: Selection, in base: MusicvideoProductionPlanDraftV1,

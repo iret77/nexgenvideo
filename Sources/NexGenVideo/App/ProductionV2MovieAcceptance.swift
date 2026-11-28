@@ -83,9 +83,12 @@ enum ProductionV2MovieAcceptance {
                     let first = Int((start * 48_000).rounded())
                     let sourceFirst = Int((Double(clip.trimStartFrame) / Double(timeline.fps) * 48_000).rounded())
                     let length = Int((Double(clip.durationFrames) / Double(timeline.fps) * 48_000).rounded())
-                    let lower = max(0, -first), upper = min(length, count - first)
-                    guard lower < upper, sourceFirst >= 0, sourceFirst + upper <= source.count else {
-                        throw failed("The chosen soundtrack does not cover its exact edited range.")
+                    let lower = max(0, -first), wanted = min(length, count - first)
+                    // Whole-frame clip lengths and resampled decodes may end a few samples after the exact source interval.
+                    let upper = min(wanted, source.count - sourceFirst), frameSamples = 48_000 / max(timeline.fps, 1)
+                    guard lower < upper, sourceFirst >= 0, wanted - upper <= frameSamples else {
+                        throw failed("The chosen soundtrack does not cover its exact edited range (clip \(clip.id): source samples "
+                            + "\(source.count), needed \(sourceFirst + wanted) from \(sourceFirst)).")
                     }
                     for index in lower..<upper { expected[first + index] += source[sourceFirst + index] * Float(clip.volume) }
                     audioClips += 1

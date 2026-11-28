@@ -148,6 +148,7 @@ enum ProductionV2CoverAcceptance {
             expected: fixture, artist: artist, title: title, batch: stored, package: package, home: home, output: driver.output)
         try await driver.click("editor.workspace.edit", in: window, enabled: false)
         try await driver.wait("cover library visible") { editor.workspaceFocus == .edit }
+        try await ProductionV2AudioAcceptance.requireRealizedTile(assetID, editor: editor, driver: driver)
         try await driver.click("media.asset." + assetID, in: window)
         try await driver.wait("actual generated cover preview") { editor.activePreviewTab.id == PreviewTab.mediaAssetTabId(for: assetID) }
         try driver.capture("cover-" + key + "-preview", target: window)
