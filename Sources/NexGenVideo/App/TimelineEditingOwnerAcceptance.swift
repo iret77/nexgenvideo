@@ -277,7 +277,7 @@ enum TimelineEditingOwnerAcceptance {
         for _ in 0..<30 {
             let x = view.geometry.xForFrame(frame)
             if x > view.visibleRect.minX + 20, x < view.visibleRect.maxX - 20 { return }
-            try await GenericNLEAcceptance.timelineWheel(x < view.visibleRect.midX ? 60 : -60, horizontal: true, view: view, window: window, driver: driver)
+            try await GenericNLEAcceptance.timelineWheel(x < view.visibleRect.midX ? 60 : -60, .horizontal, view: view, window: window, driver: driver)
         }
         throw GateBlocked("The timeline frame cannot be reached by native wheel input.")
     }
@@ -286,7 +286,7 @@ enum TimelineEditingOwnerAcceptance {
         for _ in 0..<30 {
             let y = view.geometry.trackY(at: row) + view.geometry.trackHeight(at: row) / 2
             if y > view.visibleRect.minY + view.geometry.rulerHeight + 4, y < view.visibleRect.maxY - 4 { return }
-            try await GenericNLEAcceptance.timelineWheel(y < view.visibleRect.midY ? 60 : -60, horizontal: false, view: view, window: window, driver: driver)
+            try await GenericNLEAcceptance.timelineWheel(y < view.visibleRect.midY ? 60 : -60, .vertical, view: view, window: window, driver: driver)
         }
         throw GateBlocked("The timeline row cannot be reached by native wheel input.")
     }

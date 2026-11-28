@@ -35,7 +35,12 @@ enum ProductionV2AudioAcceptance {
         }
         try await GenericNLEAcceptance.workspace(.edit, editor: editor, window: window, driver: driver)
         try await GenericNLEAcceptance.settledTimeline(in: window, driver: driver)
-        try await driver.wait("film preview owns the transport") { editor.activePreviewTab == .timeline }
+        for _ in 0..<8 where editor.activePreviewTab != .timeline {
+            let shown = editor.activePreviewTabId
+            try await driver.contextMenu("preview.history", path: [editor.canGoBackPreviewTab ? "Previous Preview" : "Close Source"], in: window)
+            try await driver.wait("preview history leaves " + shown) { editor.activePreviewTabId != shown }
+        }
+        guard editor.activePreviewTab == .timeline else { throw GateBlocked("The Film Preview could not be selected from the preview history.") }
         try await driver.click("preview.transport.backward.end.fill", in: window)
         try await driver.wait("additional audio starts at intended film frame") {
             editor.activePreviewTab == .timeline && editor.currentFrame == 0

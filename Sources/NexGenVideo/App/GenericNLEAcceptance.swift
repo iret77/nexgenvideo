@@ -274,10 +274,7 @@ enum GenericNLEAcceptance {
 
     static func pointerOnClip(_ clip: Clip, editor: EditorViewModel, window: NSWindow,
                               driver: ProductionVisualSourcesDriver) async throws {
-        // A click inside a trim handle starts a trim, so a revealed clip needs room for its body.
-        let body = 2 * AppTheme.Timeline.trimHandleWidth + pointerSpan
-        let (view, point) = try await revealPointerTarget("clip " + clip.id, minimumWidth: body, lane: true,
-                                                          window: window, driver: driver) { view in
+        let (view, point) = try await revealPointerTarget("clip " + clip.id, lane: true, window: window, driver: driver) { view in
             guard let index = editor.timeline.tracks.firstIndex(where: { $0.clips.contains(where: { $0.id == clip.id }) }) else {
                 throw GateBlocked("The native target clip is missing.")
             }
@@ -287,8 +284,7 @@ enum GenericNLEAcceptance {
     }
 
     static func pointerOnRuler(frame: Int, window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
-        let (view, point) = try await revealPointerTarget("ruler frame \(frame)", minimumWidth: pointerSpan, lane: false,
-                                                          window: window, driver: driver) { view in
+        let (view, point) = try await revealPointerTarget("ruler frame \(frame)", lane: false, window: window, driver: driver) { view in
             NSRect(x: view.geometry.xForFrame(frame), y: view.visibleRect.minY,
                    width: view.geometry.pixelsPerFrame, height: view.geometry.rulerHeight)
         }
@@ -296,13 +292,19 @@ enum GenericNLEAcceptance {
     }
 
     static let pointerSpan: CGFloat = 4
+    // A click inside a trim handle starts a trim, so a lane target needs room for its body.
+    static let laneTargetWidth = 2 * AppTheme.Timeline.trimHandleWidth + pointerSpan
+
+    static func pointerViewport(_ view: TimelineView, belowRuler: Bool) -> NSRect {
+        pointerViewport(visible: view.visibleRect, rulerHeight: view.geometry.rulerHeight, belowRuler: belowRuler)
+    }
 
     // The sticky ruler covers the top of the lanes, so lane targets exclude it.
-    static func pointerViewport(_ view: TimelineView, belowRuler: Bool) -> NSRect {
-        var viewport = view.visibleRect.insetBy(dx: 1, dy: 1)
+    static func pointerViewport(visible: NSRect, rulerHeight: CGFloat, belowRuler: Bool) -> NSRect {
+        var viewport = visible.insetBy(dx: 1, dy: 1)
         if belowRuler {
-            viewport.origin.y += view.geometry.rulerHeight
-            viewport.size.height -= view.geometry.rulerHeight
+            viewport.origin.y += rulerHeight
+            viewport.size.height -= rulerHeight
         }
         return viewport
     }
@@ -311,20 +313,20 @@ enum GenericNLEAcceptance {
         case point(NSPoint)
         case scrollVertically(distance: CGFloat)
         case scrollHorizontally(distance: CGFloat)
-        case zoomIn
+        case zoomIn(anchor: NSPoint)
         case unreachable
     }
 
-    // A revealed lane target shows its whole height so the click cannot land on a fade or volume handle.
+    // A lane target shows its whole height so the click cannot land on a fade or volume handle.
     static func pointerReveal(target rect: NSRect, viewport: NSRect, scrolled clip: NSRect, document: NSRect,
-                              minimumWidth: CGFloat, wholeHeight: Bool) -> PointerReveal {
-        let preferred = NSPoint(x: rect.midX, y: rect.midY)
-        if viewport.contains(preferred) { return .point(preferred) }
+                              lane: Bool) -> PointerReveal {
         let visibleWidth = min(rect.maxX, viewport.maxX) - max(rect.minX, viewport.minX)
         let visibleHeight = min(rect.maxY, viewport.maxY) - max(rect.minY, viewport.minY)
-        let wide = visibleWidth >= min(rect.width, minimumWidth)
-        let tall = visibleHeight >= min(rect.height, wholeHeight ? viewport.height : pointerSpan)
+        let wide = visibleWidth >= (lane ? laneTargetWidth : min(rect.width, pointerSpan))
+        let tall = visibleHeight >= min(rect.height, lane ? viewport.height : pointerSpan)
         if wide && tall {
+            let preferred = NSPoint(x: rect.midX, y: rect.midY)
+            if viewport.contains(preferred) { return .point(preferred) }
             let visible = rect.intersection(viewport)
             return .point(NSPoint(x: visible.midX, y: visible.midY))
         }
@@ -335,11 +337,14 @@ enum GenericNLEAcceptance {
         }
         let distance = rect.midX - viewport.midX
         let room = distance > 0 ? document.maxX - clip.maxX : clip.minX - document.minX
-        if room > 0 { return .scrollHorizontally(distance: distance) }
-        return .zoomIn
+        if !(rect.minX >= viewport.minX && rect.maxX <= viewport.maxX), room > 0 {
+            return .scrollHorizontally(distance: distance)
+        }
+        return .zoomIn(anchor: NSPoint(x: min(max(rect.midX, viewport.minX), viewport.maxX),
+                                       y: min(max(rect.midY, viewport.minY), viewport.maxY)))
     }
 
-    private static func revealPointerTarget(_ label: String, minimumWidth: CGFloat, lane: Bool, window: NSWindow,
+    private static func revealPointerTarget(_ label: String, lane: Bool, window: NSWindow,
                                             driver: ProductionVisualSourcesDriver,
                                             target: (TimelineView) throws -> NSRect) async throws -> (TimelineView, NSPoint) {
         var steps: [String] = []
@@ -352,7 +357,7 @@ enum GenericNLEAcceptance {
             }
             let viewport = pointerViewport(view, belowRuler: lane)
             switch pointerReveal(target: rect, viewport: viewport, scrolled: scroll.contentView.bounds, document: view.bounds,
-                                 minimumWidth: minimumWidth, wholeHeight: lane) {
+                                 lane: lane) {
             case .point(let point):
                 if !steps.isEmpty {
                     try driver.record("native timeline pointer target revealed", fields: ["target": label, "steps": steps,
@@ -362,29 +367,28 @@ enum GenericNLEAcceptance {
                 return (view, point)
             case .scrollVertically(let distance):
                 steps.append("wheel-vertical")
-                try await timelineWheel(timelineWheelDelta(distance, unitsPerPoint: 1), horizontal: false,
+                try await timelineWheel(timelineWheelDelta(distance, unitsPerPoint: 1), .vertical,
                                         view: view, window: window, driver: driver)
             case .scrollHorizontally(let distance):
                 steps.append("wheel-horizontal")
-                try await timelineWheel(timelineWheelDelta(distance, unitsPerPoint: 1 / Zoom.panSpeed), horizontal: true,
+                try await timelineWheel(timelineWheelDelta(distance, unitsPerPoint: 1 / Zoom.panSpeed), .horizontal,
                                         view: view, window: window, driver: driver)
-            case .zoomIn:
-                guard driver.state("timeline.zoom.in", in: window) == true else {
-                    throw GateBlocked("The timeline pointer target stays clipped at the largest available zoom: " + label)
+            case .zoomIn(let anchor):
+                guard view.geometry.pixelsPerFrame < Zoom.max else {
+                    throw GateBlocked("The timeline pointer target stays clipped at maximum zoom: " + label)
                 }
-                steps.append("zoom-in")
-                let before = view.geometry.pixelsPerFrame
-                try await driver.click("timeline.zoom.in", in: window)
-                try await driver.wait("native timeline zoom for " + label) {
-                    ((try? timelineView(in: window))?.geometry.pixelsPerFrame ?? before) > before
-                }
-                try await settledTimeline(in: window, driver: driver)
+                steps.append("wheel-zoom")
+                try await timelineWheel(timelineZoomDelta, .zoom, at: anchor, view: view, window: window, driver: driver)
             case .unreachable:
                 throw GateBlocked("The timeline pointer target is clipped and cannot be scrolled into view: " + label)
             }
+            try await settledTimeline(in: window, driver: driver)
         }
         throw GateBlocked("The timeline pointer target is still clipped after native zoom and scrolling: " + label)
     }
+
+    // Option-wheel zoom keeps the frame under the pointer in place; this delta zooms by about 1.5x.
+    static let timelineZoomDelta: Int32 = 10
 
     // A positive wheel delta moves the timeline toward its start and top.
     static func timelineWheelDelta(_ distance: CGFloat, unitsPerPoint: Double) -> Int32 {
@@ -392,30 +396,41 @@ enum GenericNLEAcceptance {
         return Int32(distance > 0 ? -units : units)
     }
 
-    static func timelineWheel(_ delta: Int32, horizontal: Bool, view: TimelineView, window: NSWindow,
-                              driver: ProductionVisualSourcesDriver) async throws {
+    enum TimelineWheel { case vertical, horizontal, zoom }
+
+    static func timelineWheel(_ delta: Int32, _ kind: TimelineWheel, at anchor: NSPoint? = nil, view: TimelineView,
+                              window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
         let transaction = try NativeAcceptancePointer.claim()
         defer { NativeAcceptancePointer.release(transaction) }
         guard let screen = NSScreen.screens.first else { throw GateBlocked("No native screen for timeline scroll.") }
-        let p = NSPoint(x: view.visibleRect.midX, y: view.visibleRect.maxY - 8)
+        let p = anchor ?? NSPoint(x: view.visibleRect.midX, y: view.visibleRect.maxY - 8)
         guard window.isKeyWindow, view.window === window, !view.isHiddenOrHasHiddenAncestor, view.visibleRect.contains(p),
               let root = window.contentView, let hit = root.hitTest(view.convert(p, to: root.superview)),
               hit === view || hit.isDescendant(of: view) else { throw GateBlocked("The native timeline target is clipped or covered.") }
         let global = window.convertPoint(toScreen: view.convert(p, to: nil))
         let location = CGPoint(x: global.x, y: screen.frame.maxY - global.y)
         try await ProductionNativeReadingAcceptance.movePointer(to: location, window: window, driver: driver, transaction: transaction)
-        let before = view.visibleRect
+        let before = view.visibleRect, zoom = view.geometry.pixelsPerFrame
         for event in try HangDiagnosticReplay.scrollGestureEvents(delta: delta, location: location) {
             guard let cg = event.cgEvent else { throw GateBlocked("The native wheel event is unavailable.") }
-            if horizontal { cg.flags.insert(.maskCommand) }
+            switch kind {
+            case .vertical: break
+            case .horizontal: cg.flags.insert(.maskCommand)
+            case .zoom: cg.flags.insert(.maskAlternate)
+            }
             cg.post(tap: .cghidEventTap)
             try await Task.sleep(for: .milliseconds(30))
         }
         try await driver.wait("actual timeline wheel delivery") {
-            horizontal ? view.visibleRect.minX != before.minX : view.visibleRect.minY != before.minY
+            switch kind {
+            case .vertical: view.visibleRect.minY != before.minY
+            case .horizontal: view.visibleRect.minX != before.minX
+            case .zoom: view.geometry.pixelsPerFrame != zoom
+            }
         }
-        try driver.record("timeline-wheel", fields: ["horizontal": horizontal, "delta": delta,
-            "before": [before.minX, before.minY], "after": [view.visibleRect.minX, view.visibleRect.minY]])
+        try driver.record("timeline-wheel", fields: ["horizontal": kind == .horizontal, "zoom": kind == .zoom, "delta": delta,
+            "before": [before.minX, before.minY], "after": [view.visibleRect.minX, view.visibleRect.minY],
+            "pixelsPerFrame": [zoom, view.geometry.pixelsPerFrame]])
     }
 
     private static func pointer(_ point: NSPoint, in view: TimelineView, window: NSWindow,
