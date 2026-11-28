@@ -2350,7 +2350,7 @@ enum NativeAcceptancePointer {
 
     static let opaqueProviderGroupRole = "AXOpaqueProviderGroup"
 
-    private static func accessibilityControl(from leaf: AnyObject, receiver: NSView, window: NSWindow, point: NSPoint,
+    static func accessibilityControl(from leaf: AnyObject, receiver: NSView, window: NSWindow, point: NSPoint,
                                              trace: inout [[String: Any]]) throws -> AccessibilityAncestry {
         var element: AnyObject? = leaf
         var control: (AnyObject, NSAccessibility.Role, NSRect)?
