@@ -187,7 +187,7 @@ enum ProductionV2CoverAcceptance {
         guard let starter = editor.completedWorkflowStarter(), starter.id == "cover",
               starter.prompt.contains("Follow these packaged instructions for the optional utility"),
               sent.count == 1, let order = sent.first, order.hidden,
-              order.userPresentation?.choiceRecord?.selections == [.init(label: "Task", values: [starter.title])],
+              order.userPresentation?.choiceRecord?.selections == [AgentChoiceRecord.Selection(label: "Task", values: [starter.title])],
               order.blocks.contains(where: { if case .text(let text) = $0 { return text.contains(starter.prompt) }; return false }) else {
             throw GateBlocked("Create cover artwork did not hand the pack's packaged cover instructions to the runtime as one hidden work order.")
         }

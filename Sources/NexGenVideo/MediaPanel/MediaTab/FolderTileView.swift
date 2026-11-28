@@ -85,7 +85,7 @@ struct FolderTileView: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: isRenaming ? .contain : .ignore)
         .accessibilityLabel(folder.name)
-        .accessibilityValue(childCount == 1 ? "Folder, 1 item" : "Folder, \(childCount) items")
+        .accessibilityValue(accessibilityStatus)
         .accessibilityAddTraits(isRenaming ? [] : .isButton)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityAction {
@@ -116,6 +116,10 @@ struct FolderTileView: View {
                 DispatchQueue.main.async { isRenameFieldFocused = true }
             }
         }
+    }
+
+    private var accessibilityStatus: String {
+        childCount == 1 ? "Folder, 1 item" : "Folder, \(childCount) items"
     }
 
     private var borderColor: Color {
