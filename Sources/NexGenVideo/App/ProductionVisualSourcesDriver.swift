@@ -2336,19 +2336,28 @@ enum NativeAcceptancePointer {
         return nil
     }
 
-    private static func accessibilityControl(from leaf: AnyObject, window: NSWindow, point: NSPoint,
-                                             trace: inout [[String: Any]]) throws -> (AnyObject, NSAccessibility.Role, NSRect)? {
+    struct AccessibilityAncestry {
+        let control: (AnyObject, NSAccessibility.Role, NSRect)?
+        let surface: (AnyObject, NSAccessibility.Role)?
+    }
+
+    static let opaqueProviderGroupRole = "AXOpaqueProviderGroup"
+
+    private static func accessibilityControl(from leaf: AnyObject, receiver: NSView, window: NSWindow, point: NSPoint,
+                                             trace: inout [[String: Any]]) throws -> AccessibilityAncestry {
         var element: AnyObject? = leaf
         var control: (AnyObject, NSAccessibility.Role, NSRect)?
+        var surface: (AnyObject, NSAccessibility.Role)?
         var visited = Set<ObjectIdentifier>()
         var originalWindow = false
+        var steppedOverReceiver = false
         let roles: Set<String> = [kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole, kAXTextFieldRole,
             kAXTextAreaRole, kAXPopUpButtonRole, kAXMenuButtonRole, kAXMenuItemRole, kAXComboBoxRole,
             kAXSliderRole, kAXDisclosureTriangleRole, kAXIncrementorRole, kAXColorWellRole]
         let surfaces: Set<String> = [kAXGroupRole, kAXStaticTextRole, kAXImageRole, kAXScrollAreaRole,
             kAXSplitGroupRole, kAXListRole, kAXRowRole, kAXCellRole, kAXTableRole, kAXColumnRole,
             kAXOutlineRole, kAXToolbarRole, kAXHeadingRole, kAXTabGroupRole, kAXRadioGroupRole,
-            kAXLayoutAreaRole, kAXLayoutItemRole, kAXValueIndicatorRole, kAXSplitterRole]
+            kAXLayoutAreaRole, kAXLayoutItemRole, kAXValueIndicatorRole, kAXSplitterRole, opaqueProviderGroupRole]
         for _ in 0..<32 {
             guard let current = element, visited.insert(ObjectIdentifier(current)).inserted else { break }
             trace.append(["type": String(reflecting: type(of: current))])
@@ -2361,12 +2370,28 @@ enum NativeAcceptancePointer {
             let actualRole = readRole?()
             trace[trace.count - 1]["roleGetter"] = readRole != nil
             trace[trace.count - 1]["role"] = actualRole?.rawValue ?? "nil"
+            let avPlayerAboveControl = actualRole?.rawValue == kAXUnknownRole && current is AVPlayerView && control != nil
+            // AppKit skips ignored views; only the one actually receiving the press may be passed over, never a control above it.
+            if !avPlayerAboveControl, control == nil, surface == nil, let view = current as? NSView, !(view is AVPlayerView),
+               actualRole == nil || actualRole?.rawValue == kAXUnknownRole, !view.isAccessibilityElement(),
+               view.window === window, view === receiver || receiver.isDescendant(of: view) {
+                trace[trace.count - 1]["steppedOverNonElementReceiver"] = true
+                steppedOverReceiver = true
+                guard let parent = view.accessibilityParent() else {
+                    trace[trace.count - 1]["parentProvided"] = false
+                    break
+                }
+                trace[trace.count - 1]["parentProvided"] = true
+                element = parent as AnyObject
+                continue
+            }
             // AVKit's player view reports AXUnknown while containing its native transport controls.
             guard let currentRole = actualRole,
-                  roles.contains(currentRole.rawValue) || surfaces.contains(currentRole.rawValue)
-                    || (currentRole.rawValue == kAXUnknownRole && current is AVPlayerView && control != nil) else {
+                  roles.contains(currentRole.rawValue) || surfaces.contains(currentRole.rawValue) || avPlayerAboveControl,
+                  !(steppedOverReceiver && control == nil && roles.contains(currentRole.rawValue)) else {
                 throw GateBlocked("The pointer accessibility ancestry has an unknown role.")
             }
+            if surface == nil, control == nil, surfaces.contains(currentRole.rawValue) { surface = (current, currentRole) }
             if roles.contains(currentRole.rawValue) {
                 let readFrame: (@MainActor () -> NSRect)? = current.accessibilityFrame
                 let readEnabled = current.isAccessibilityEnabled
@@ -2392,7 +2417,7 @@ enum NativeAcceptancePointer {
             element = parent as AnyObject
         }
         guard originalWindow else { throw GateBlocked("The pointer accessibility ancestry does not prove the original window.") }
-        return control
+        return AccessibilityAncestry(control: control, surface: surface)
     }
 
     static func tabTarget(_ probe: NSView, field: NSTextField, editor: NSTextView, window: NSWindow) throws -> [String: Any] {
@@ -2548,15 +2573,16 @@ enum NativeAcceptancePointer {
         do {
             if let surface = hosting as? any NativeAcceptanceHostingSurface {
                 let leaf = try accessibilityHit(surface.accessibilityHitTest(appKitPoint))
-                let control = try accessibilityControl(from: leaf, window: window, point: appKitPoint, trace: &accessibilityTrace)
-                if let control {
+                let ancestry = try accessibilityControl(from: leaf, receiver: hit, window: window, point: appKitPoint,
+                                                        trace: &accessibilityTrace)
+                if let control = ancestry.control {
                     (accessible, role, accessibleFrame) = control
                     kind = "accessibility-control"
                 } else {
-                    guard let readRole = leaf.accessibilityRole, let leafRole = readRole(),
-                          let leafFrame = leaf.accessibilityFrame?() else { throw GateBlocked("The gesture target has no known role or frame.") }
-                    accessible = leaf
-                    role = leafRole
+                    guard let gesture = ancestry.surface,
+                          let leafFrame = gesture.0.accessibilityFrame?() else { throw GateBlocked("The gesture target has no known role or frame.") }
+                    accessible = gesture.0
+                    role = gesture.1
                     accessibleFrame = leafFrame
                     guard [accessibleFrame.minX, accessibleFrame.minY, accessibleFrame.width, accessibleFrame.height].allSatisfy(\.isFinite),
                           accessibleFrame.width > 0, accessibleFrame.height > 0, accessibleFrame.contains(appKitPoint) else {
@@ -2577,7 +2603,8 @@ enum NativeAcceptancePointer {
                     throw GateBlocked("A disabled or different native view covers the pointer control.")
                 }
                 let leaf = try accessibilityHit(hit.accessibilityHitTest(appKitPoint))
-                guard let control = try accessibilityControl(from: leaf, window: window, point: appKitPoint, trace: &accessibilityTrace) else {
+                guard let control = try accessibilityControl(from: leaf, receiver: hit, window: window, point: appKitPoint,
+                                                             trace: &accessibilityTrace).control else {
                     throw GateBlocked("The native pointer target has no enabled canonical accessibility control.")
                 }
                 let (nativeControl, nativeRole, nativeFrame) = control
