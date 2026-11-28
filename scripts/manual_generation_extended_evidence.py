@@ -20,6 +20,7 @@ LABELS = (
 DRIVER_SETTLING_LABELS = frozenset({
     "native window presentation stable", "native scene viewport stable", "visible native timeline settled",
     "text field presentation", "button hover", "local button readiness", "native wheel pointer",
+    "native timeline pointer", "native timeline pointer target revealed", "timeline-wheel",
 })
 IMAGES = (
     "upscale-review-before-discard", "upscale-replaced-and-redone", "upscale-rerun-before-discard", "upscale-rerun-discarded", "audio-sfx-native-review",
