@@ -33,6 +33,12 @@ struct TimelinePointerRevealTests {
             == .zoomIn(anchor: NSPoint(x: 1, y: frameZero.midY)))
     }
 
+    @Test func visibleRulerFrameAtTheTimelineStartClicksWithoutZoom() {
+        let frameZero = NSRect(x: 0, y: 0, width: 4, height: ruler)
+        #expect(reveal(frameZero, scrolled: start, document: NSRect(x: 0, y: 0, width: 842, height: 194), lane: false)
+            == .point(NSPoint(x: 2, y: frameZero.midY)))
+    }
+
     @Test func clipOnANewLowerTrackScrollsDownThenZoomsThenClicksItsCenter() {
         let document = NSRect(x: 0, y: 0, width: 842, height: 244)
         let clip = NSRect(x: 0, y: 136, width: 1.41, height: 46)
