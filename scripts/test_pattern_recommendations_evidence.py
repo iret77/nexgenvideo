@@ -212,6 +212,19 @@ class PatternEvidenceTests(unittest.TestCase):
         self.write("pattern-state-" + stage + ".json", value)
         self.change_interactions(lambda rows: next(row for row in rows if row.get("label") == "pattern persisted " + stage).update(evidence=value))
 
+    def test_repeated_driver_settling_rows_are_not_pattern_observations(self):
+        def settle(rows):
+            for index in range(len(rows), 0, -1):
+                rows.insert(index, {"kind": "verified-state", "label": "text field presentation", "evidence": {}})
+                rows.insert(index, {"kind": "verified-state", "label": "local button readiness", "evidence": {}})
+        self.change_interactions(settle)
+        self.assertEqual(validate(self.root)["patternID"], self.pattern_id)
+
+    def test_repeated_owner_observation_is_still_rejected(self):
+        self.change_interactions(lambda rows: rows.append(copy.deepcopy(next(row for row in rows if row.get("label") == "pattern visible provider values"))))
+        with self.assertRaises(ValueError):
+            validate(self.root)
+
     def test_plain_z_keys_do_not_prove_document_undo(self):
         self.change_interactions(lambda rows: [row.update(modifiers=row["modifiers"] & ~(1 << 20))
                                               for row in rows if row.get("kind") == "keyboard"])
