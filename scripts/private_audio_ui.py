@@ -12,8 +12,7 @@ import time
 from urllib.parse import unquote, urlsplit
 from file_dialog_ui import session, start, wait_for_native
 
-# Build 162 reached the first media click after 9 min; the remaining flow renders the ~199 s film twice
-# (review and delivery, each bounded in-app by 90-120 s + 2 s per film second) and plays it once in real time.
+# The full-length song is rendered twice and played once in real time after ~9 min of intake.
 APP_BUDGET_SECONDS = 70 * 60
 
 

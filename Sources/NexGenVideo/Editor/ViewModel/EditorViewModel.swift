@@ -991,13 +991,22 @@ final class EditorViewModel {
 
     /// The pinned pack's own starter once every phase is approved, e.g. the Music Video cover utility.
     func completedWorkflowStarter() -> PackStarter? {
+        completedWorkflowPack().flatMap { $0.pack.starters(for: $0.progress).first }
+    }
+
+    /// Resolves the completed-workflow starter's id off the main actor; the starter prompt reads packaged documents.
+    func completedWorkflowStarterID() async -> String? {
+        guard let resolved = completedWorkflowPack() else { return nil }
+        return await Task.detached(priority: .utility) { resolved.pack.starters(for: resolved.progress).first?.id }.value
+    }
+
+    private func completedWorkflowPack() -> (pack: any Pack, progress: PackProgress)? {
         guard let state = projectState, state.isComplete, state.nextPhaseName == nil,
               let binding = declaredPluginBinding, binding.id == activePluginName,
               let pack = PackCatalog.pack(named: binding.id), pack.version == binding.version else { return nil }
         let progress = PackProgress(nextPhase: nil, approvedPhases: state.phases.filter(\.approved).count,
                                     totalPhases: state.phases.count)
-        guard progress.isComplete else { return nil }
-        return pack.starters(for: progress).first
+        return progress.isComplete ? (pack, progress) : nil
     }
 
     private func reportWorkflowPreparationFailure(_ diagnostic: String) {
