@@ -45,7 +45,7 @@ enum ProductionV2AudioAcceptance {
         try await driver.wait("additional audio starts at intended film frame") {
             editor.activePreviewTab == .timeline && editor.currentFrame == 0
         }
-        try await requireRealizedTile(asset.id, editor: editor, driver: driver)
+        try await revealTile(asset.id, editor: editor, driver: driver)
         try await driver.click("media.asset." + asset.id, in: window)
         try await driver.wait("actual audio source range controls") { driver.state("source.insert." + asset.id, in: window) == true }
         let total = editor.timeline.fps * 2, first = editor.timeline.fps / 2, end = editor.timeline.fps * 3 / 2
@@ -88,15 +88,53 @@ enum ProductionV2AudioAcceptance {
         return .init(path: path, sha256: hash, mediaID: asset.id, trackID: track.id, clip: final)
     }
 
-    static func requireRealizedTile(_ assetID: String, editor: EditorViewModel, driver: ProductionVisualSourcesDriver) async throws {
-        let id = "media.asset." + assetID, window = driver.window
-        if await WorkspaceUIAcceptance.waitUntil(timeout: .seconds(10), { driver.text(id, in: window) != nil }) { return }
-        let ordered = editor.mediaPanelOrderedItemIds
-        let realized = (window.contentView.map { AppNativeMenuAcceptance.views($0) } ?? [])
-            .compactMap { ($0 as? AppRelaunchClickProbeView)?.identifier?.rawValue }.filter { $0.hasPrefix("media.asset.") }
-        throw GateBlocked("The media library did not realize the tile of asset " + assetID + ": library position "
-            + (ordered.firstIndex(of: assetID).map { String($0 + 1) } ?? "absent") + " of \(ordered.count), "
-            + "\(editor.mediaPanelColumnCount) columns, realized tiles: " + realized.joined(separator: ", ") + ".")
+    static func revealTile(_ assetID: String, editor: EditorViewModel, driver: ProductionVisualSourcesDriver) async throws {
+        let id = "media.asset." + assetID, prefix = "media.asset.", window = driver.window
+        func tiles() -> [AppRelaunchClickProbeView] {
+            (window.contentView.map { AppNativeMenuAcceptance.views($0) } ?? []).compactMap { $0 as? AppRelaunchClickProbeView }
+                .filter { $0.identifier?.rawValue.hasPrefix(prefix) == true && $0.window === window && !$0.isHiddenOrHasHiddenAncestor }
+        }
+        func realized() -> Bool { tiles().contains { $0.identifier?.rawValue == id } }
+        func failure(_ reason: String) -> GateBlocked {
+            let ordered = editor.mediaPanelOrderedItemIds
+            return GateBlocked("The media library did not realize the tile of asset " + assetID + " (" + reason + "): library position "
+                + (ordered.firstIndex(of: assetID).map { String($0 + 1) } ?? "absent") + " of \(ordered.count), "
+                + "\(editor.mediaPanelColumnCount) columns, realized tiles: "
+                + tiles().compactMap { $0.identifier?.rawValue }.joined(separator: ", ") + ".")
+        }
+        var settle = Duration.seconds(10)
+        for _ in 0..<60 {
+            if await WorkspaceUIAcceptance.waitUntil(timeout: settle, { realized() }) {
+                try await driver.reveal(id, in: window)
+                return
+            }
+            settle = .seconds(1)
+            let ordered = editor.mediaPanelOrderedItemIds
+            guard let target = ordered.firstIndex(of: assetID) else { throw failure("absent from the library order") }
+            guard let scroll = tiles().first?.enclosingScrollView, let root = window.contentView,
+                  let screen = NSScreen.screens.first else { throw failure("no realized tile shows the media grid") }
+            let clip = scroll.contentView, viewport = clip.visibleRect
+            let visible = tiles().filter { $0.enclosingScrollView === scroll && $0.convert($0.bounds, to: clip).intersects(viewport) }
+                .compactMap { $0.identifier?.rawValue.dropFirst(prefix.count) }.compactMap { ordered.firstIndex(of: String($0)) }.sorted()
+            guard let first = visible.first, let last = visible.last, target < first || target > last else {
+                throw failure("its visible neighbours did not realize it")
+            }
+            let wheelPoint = ([0.5, 0.25, 0.75] as [CGFloat]).lazy.map { NSPoint(x: viewport.midX, y: viewport.minY + viewport.height * $0) }.first { point in
+                root.hitTest(clip.convert(point, to: root.superview)).map { ProductionVisualSourcesDriver.ownsWheelHit($0, scroll: scroll) } == true
+            }
+            guard let wheelPoint else { throw failure("the media grid exposes no point for wheel input") }
+            let forward = target > last, before = clip.bounds.minY
+            let amount = Int32(min(72, max(1, viewport.height / 6)))
+            let screenPoint = window.convertPoint(toScreen: clip.convert(wheelPoint, to: nil))
+            try await driver.postWheel(delta: forward ? -amount : amount,
+                at: CGPoint(x: screenPoint.x, y: screen.frame.maxY - screenPoint.y), in: window)
+            guard await WorkspaceUIAcceptance.waitUntil(timeout: .seconds(3), { clip.bounds.minY != before }) else {
+                throw failure("wheel input no longer moves the media grid")
+            }
+            try driver.record("native media library scroll", fields: ["assetID": assetID, "forward": forward,
+                "before": before, "after": clip.bounds.minY])
+        }
+        throw failure("native scrolling did not reach it")
     }
 
     static func bind(_ selection: Selection, in base: MusicvideoProductionPlanDraftV1,
