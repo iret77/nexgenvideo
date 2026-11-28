@@ -31,6 +31,7 @@
             "Preview and Theater playback controls name their actions consistently for accessibility and show matching tooltips.",
             "Generation request review presents the exact model, source range, references and destination before submission. Late replacement results preserve clips changed during generation.",
             "Export provides delivery settings, output checks and a queue linked to the current cut.",
+            "Delete Project reports when a project can't be moved to the Trash and keeps it in Recent Projects.",
             "AI and export activity distinguish running work, decisions needing attention and failures. Failed or interrupted exports remain visible with their recovery details.",
             "Quitting and restarting wait for active work to close. Canceling quit keeps NexGenVideo open and cancels the pending restart.",
             "3D storage verifies the reserved volume’s identity when passing access from the app to its sandboxed runtime.",
