@@ -145,6 +145,7 @@ struct StoryboardDocumentView: View {
 }
 
 struct StoryboardShotInspector: View {
+    static let fieldProbePrefix = "storyboard.inspector.field."
     let selection: StoryboardShotSelection
 
     var body: some View {
@@ -195,6 +196,12 @@ struct StoryboardShotInspector: View {
                 Text(label).interfaceFont(size: AppTheme.Typography.ui).foregroundStyle(AppTheme.Text.tertiaryColor)
                 Text(value).interfaceFont(size: AppTheme.Typography.ui)
                     .foregroundStyle(AppTheme.Text.primaryColor).fixedSize(horizontal: false, vertical: true)
+            }
+            .background {
+                if WorkspaceUIAcceptance.isRequested {
+                    AppRelaunchClickProbe(identifier: StoryboardShotInspector.fieldProbePrefix + label, acceptanceText: value)
+                        .allowsHitTesting(false)
+                }
             }
         }
     }

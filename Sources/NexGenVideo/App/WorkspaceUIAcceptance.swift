@@ -3069,9 +3069,10 @@ extension WorkspaceUIAcceptance {
                           }), let inspector = panelView(in: host, identifier: "inspectorPanel") else {
                         fail("storyboard shot did not bind its technical inspector", scale: scale)
                     }
-                    let text = renderedAccessibilityText(in: inspector).joined(separator: "\n")
-                    guard fields.allSatisfy({ text.contains($0.0) && text.contains($0.1) }),
-                          text.contains("AI generation"),
+                    let rendered = inspectorFields(in: inspector)
+                    let text = rendered.map { $0.label + "\n" + $0.value }.joined(separator: "\n")
+                    guard fields.allSatisfy({ field in rendered.contains { $0.label == field.0 && $0.value == field.1 } }),
+                          rendered.contains(where: { $0.value == "AI generation" }),
                           !text.contains(shotID == "chorus1.01" ? "Slow dolly" : "Slow push in"),
                           !["basis: inferred", "angle:", "height:", "lens_hint", "eye_level", "wide.noon"]
                             .contains(where: text.contains) else {
@@ -3456,6 +3457,14 @@ extension WorkspaceUIAcceptance {
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return (text, ["text": text, "lines": lines, "usesLanguageCorrection": correctingLanguage,
             "customWords": [String](), "minimumTextHeight": 0])
+    }
+
+    private static func inspectorFields(in view: NSView) -> [(label: String, value: String)] {
+        if let probe = view as? AppRelaunchClickProbeView, !probe.isHiddenOrHasHiddenAncestor,
+           let identifier = probe.identifier?.rawValue, identifier.hasPrefix(StoryboardShotInspector.fieldProbePrefix) {
+            return [(String(identifier.dropFirst(StoryboardShotInspector.fieldProbePrefix.count)), probe.acceptanceText ?? "")]
+        }
+        return view.subviews.flatMap(inspectorFields)
     }
 
     private static func renderedAccessibilityText(in view: NSView) -> [String] {
