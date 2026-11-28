@@ -137,11 +137,13 @@ final class FileDialogTests: XCTestCase {
             let project = base.appendingPathComponent("fixture/Pinned original format.ngv")
             let movie = Step.open(project.appendingPathComponent("media/Retained original moving shot.mov"))
             return [movie, movie, movie, .directory(project)]
-        case "bpy":
+        case "bpy", "bpy-storage-isolation":
             var steps: [Step] = []
             let movie = Step.open(base.appendingPathComponent("complete-shot/clay.mov"))
             let light = Step.recovery("production_design/refs/lighting.png")
-            for _ in [100, 125, 150] { steps += [.cancel, movie, movie, movie, light, light, light] }
+            if fixture.scenario == "bpy" {
+                for _ in [100, 125, 150] { steps += [.cancel, movie, movie, movie, light, light, light] }
+            }
             for size in [100, 125, 150] { steps.append(.save(base.appendingPathComponent("native-blockout-plan-\(size)-export.mov"))) }
             for size in [100, 125, 150] { steps += [.clay, .save(base.appendingPathComponent("native-blockout-import-\(size)-export.mov"))] }
             let panorama = Step.open(base.appendingPathComponent("native-owner-panorama.png"))

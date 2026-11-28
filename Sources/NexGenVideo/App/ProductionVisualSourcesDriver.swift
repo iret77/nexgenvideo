@@ -1513,7 +1513,7 @@ final class ProductionVisualSourcesDriver {
         let environment = ProcessInfo.processInfo.environment
         guard let directory = environment["NGV_FILE_DIALOG_EVIDENCE"] else { return false }
         let scenario = environment["NGV_FILE_DIALOG_TEST_CASE"]
-        guard ["musicvideo-intake", "private-audio", "bpy", "filmreview", "performance", "appnle", "genericnle", "settings", "packresume-start", "packresume-finish"].contains(scenario ?? "") else {
+        guard ["musicvideo-intake", "private-audio", "bpy", "bpy-storage-isolation", "filmreview", "performance", "appnle", "genericnle", "settings", "packresume-start", "packresume-finish"].contains(scenario ?? "") else {
             throw GateBlocked("Unknown native dialog test case.")
         }
         var root = URL(fileURLWithPath: directory, isDirectory: true)
