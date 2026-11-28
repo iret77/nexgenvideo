@@ -83,6 +83,21 @@ struct FolderTileView: View {
         }
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
+        .accessibilityElement(children: isRenaming ? .contain : .ignore)
+        .accessibilityLabel(folder.name)
+        .accessibilityValue(childCount == 1 ? "Folder, 1 item" : "Folder, \(childCount) items")
+        .accessibilityAddTraits(isRenaming ? [] : .isButton)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityAction {
+            guard !isRenaming else { return }
+            onTap()
+        }
+        .accessibilityActions {
+            if !isRenaming {
+                Button("Open") { onOpen() }
+                Button("Rename") { beginRename() }
+            }
+        }
         .reviewAcceptanceProbe("media.folder-tile." + folder.id, text: folder.name)
         .onTapGesture(count: 2, perform: onOpen)
         .onTapGesture(count: 1, perform: onTap)
