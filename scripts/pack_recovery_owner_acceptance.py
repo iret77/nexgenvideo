@@ -165,6 +165,19 @@ def require_saved_draft(record, saved):
     return identifier
 
 
+def require_unsent_draft_at_upgrade(record):
+    rows = record["interactions"]
+    typed = next(r["evidence"] for r in rows if r.get("label") == "native Recovery composer input")
+    saves = [i for i, r in enumerate(rows) if r.get("label") == "native Recovery draft saved"]
+    held = [(i, r["evidence"]) for i, r in enumerate(rows)
+            if r.get("kind") == "verified-state" and r.get("label") == "native Recovery draft unsent at upgrade"]
+    applies = [i for i, r in enumerate(rows) if r.get("kind") == "pointer" and str(r.get("id", "")).startswith("settings.pack.apply.")]
+    if (len(saves) != 1 or len(held) != 1 or not applies or not saves[0] < held[0][0] < applies[0]
+            or held[0][1].get("draft") != typed["after"] or held[0][1].get("task") != typed["task"]
+            or held[0][1].get("window") != typed["window"]):
+        raise AssertionError("The pack upgrade did not start with the actual unsent composer draft")
+
+
 def require_session_edit(record, output, recovery, originals, identifier):
     matches = [r["evidence"] for r in record["interactions"] if r.get("label") == "native Recovery session edit"]
     if len(matches) != 1:
@@ -413,6 +426,7 @@ def validate(output, expected_scale=1, expected_scenario=STABLE_PROFILE):
     else:
         require_composer_typography(after, "native Recovery viewport after restart", expected_scale)
     session_id = require_saved_draft(before, saved)
+    require_unsent_draft_at_upgrade(before)
     for item in state["savedFiles"]:
         if digest(saved / item["path"]) != item["sha256"]:
             raise AssertionError("The native restart changed saved bytes: " + item["path"])

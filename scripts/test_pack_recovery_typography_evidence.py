@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from pack_recovery_owner_acceptance import require_composer_typography, require_saved_draft, require_session_edit, require_resume_identity, gate_approvals, validate
+from pack_recovery_owner_acceptance import require_composer_typography, require_saved_draft, require_session_edit, require_resume_identity, require_unsent_draft_at_upgrade, gate_approvals, validate
 from prepare_settings_pack_artifacts import PREVIEW_PROFILE, STABLE_PROFILE
 
 
@@ -163,6 +163,25 @@ class RecoveryTypographyEvidenceTests(unittest.TestCase):
             else: rows[4], rows[6] = rows[6], rows[4]
             with self.subTest(defect=defect), self.assertRaises(AssertionError):
                 require_composer_typography(record, "viewport", 1.25)
+
+    def test_upgrade_starts_with_the_actual_unsent_draft_still_staged(self):
+        record = self.fixture(1)
+        record["interactions"] += [
+            {"kind": "verified-state", "label": "native Recovery draft saved", "evidence": {"window": 21}},
+            {"kind": "verified-state", "label": "native Recovery draft unsent at upgrade", "evidence": {
+                "draft": "Synthetic draftR", "task": "Apply a project change", "window": 21}},
+            {"kind": "pointer", "id": "settings.pack.update.musicvideo", "window": 30},
+            {"kind": "pointer", "id": "settings.pack.apply.musicvideo", "window": 30}]
+        require_unsent_draft_at_upgrade(record)
+        held = next(i for i, row in enumerate(record["interactions"]) if row.get("label") == "native Recovery draft unsent at upgrade")
+        for defect in ("missing", "cleared", "no-task", "after-apply"):
+            changed = copy.deepcopy(record); rows = changed["interactions"]
+            if defect == "missing": rows.pop(held)
+            elif defect == "cleared": rows[held]["evidence"]["draft"] = ""
+            elif defect == "no-task": rows[held]["evidence"]["task"] = ""
+            else: rows.append(rows.pop(held))
+            with self.subTest(defect=defect), self.assertRaisesRegex(AssertionError, "unsent composer draft"):
+                require_unsent_draft_at_upgrade(changed)
 
     def test_saved_draft_and_later_native_session_edit_keep_migration_bytes_bound(self):
         identifier = "2564BA87-9222-4B5E-BA40-000000000001"
