@@ -6,11 +6,14 @@ import signal
 import subprocess
 import time
 
+STAGES = ('prepare', 'resume')
+PREPARE_LIMIT_SECONDS, STAGE_LIMIT_SECONDS = 240, 180
+
 
 def run_export_recovery(executable, output, scale):
     output = Path(output).resolve(); directory = output / ('export-recovery-' + str(round(scale * 100)))
     chunks = []
-    for stage in ('prepare', 'resume'):
+    for stage in STAGES:
         environment = {**os.environ, 'NGV_WORKSPACE_UI_ACCEPTANCE': '1', 'NGV_WORKSPACE_UI_EVIDENCE': str(output),
             'NGV_WORKSPACE_UI_SCALE': str(scale), 'NGV_WORKSPACE_UI_CASE': 'exportrecovery',
             'NGV_EXPORT_RECOVERY_STAGE': stage, 'NGV_INSPECTOR_UI_ACCEPTANCE': '1'}
@@ -21,7 +24,7 @@ def run_export_recovery(executable, output, scale):
                 stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, env=environment, text=True)
             try:
                 if stage == 'prepare':
-                    deadline = time.monotonic() + 240
+                    deadline = time.monotonic() + PREPARE_LIMIT_SECONDS
                     ready = directory / 'process-stop-ready'
                     while time.monotonic() < deadline:
                         if process.poll() is not None:
@@ -36,7 +39,7 @@ def run_export_recovery(executable, output, scale):
                                 process.returncode = os.waitstatus_to_exitcode(status); code = process.returncode or 1; break
                         time.sleep(.05)
                 else:
-                    code = process.wait(timeout=180)
+                    code = process.wait(timeout=STAGE_LIMIT_SECONDS)
             except (subprocess.TimeoutExpired, OSError, ValueError, KeyError):
                 code = 124
             finally:
