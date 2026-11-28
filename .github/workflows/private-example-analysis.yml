@@ -294,8 +294,8 @@ jobs:
     needs: [source-gate, build-runtime-harness]
     if: ${{ !cancelled() && inputs.report_reuse_json == '' && needs.source-gate.result == 'success' && (needs.build-runtime-harness.result == 'success' || (needs.build-runtime-harness.result == 'skipped' && (inputs.runtime_artifact != '' || inputs.runtime_run_id != ''))) }}
     runs-on: macrunner
-    # Bootstrap ceiling for the first measured real-file run; replace with p90 × 2 once run data exists.
-    timeout-minutes: 60
+    # 2.5 min setup and the 70 min app budget of scripts/private_audio_ui.py; replace with p90 × 2 once a complete run exists.
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

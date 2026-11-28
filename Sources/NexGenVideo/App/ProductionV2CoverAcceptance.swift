@@ -33,6 +33,7 @@ enum ProductionV2CoverAcceptance {
             editor.workspaceFocus == .production && !editor.agentService.isStreaming
                 && editor.agentService.messages.contains { !priorMessages.contains($0.id) && $0.role == .assistant }
         }
+        try handoff(editor: editor, after: priorMessages, driver: driver)
         try await decide(title: "Which platforms need cover artwork?", section: "format",
             options: formats.map { ($0.id, $0.title + " — " + $0.aspect) }, selected: formats.map(\.id),
             context: context, driver: driver)
@@ -147,12 +148,13 @@ enum ProductionV2CoverAcceptance {
             expected: fixture, artist: artist, title: title, batch: stored, package: package, home: home, output: driver.output)
         try await driver.click("editor.workspace.edit", in: window, enabled: false)
         try await driver.wait("cover library visible") { editor.workspaceFocus == .edit }
+        try await ProductionV2AudioAcceptance.requireRealizedTile(assetID, editor: editor, driver: driver)
         try await driver.click("media.asset." + assetID, in: window)
         try await driver.wait("actual generated cover preview") { editor.activePreviewTab.id == PreviewTab.mediaAssetTabId(for: assetID) }
         try driver.capture("cover-" + key + "-preview", target: window)
         try await driver.click("editor.workspace.production", in: window, enabled: false)
         try await driver.wait("return to cover decision") { editor.workspaceFocus == .production }
-        try await decide(title: "Keep " + name + "?", section: "review", options: [("keep", "Keep"), ("revise", "Revise subject or model"), ("skip", "Skip this format")],
+        try await decide(title: "Keep " + name + "?", section: "review", shortLabel: name, options: [("keep", "Keep"), ("revise", "Revise subject or model"), ("skip", "Skip this format")],
             selected: ["keep"], context: context, driver: driver)
         try driver.record("native cover output kept", fields: evidence)
         return (asset, evidence)
@@ -180,17 +182,38 @@ enum ProductionV2CoverAcceptance {
         return value
     }
 
-    private static func decide(title: String, section: String, options: [(String, String)], selected: [String],
+    private static func handoff(editor: EditorViewModel, after prior: Set<UUID>, driver: ProductionVisualSourcesDriver) throws {
+        let sent = editor.agentService.messages.filter { !prior.contains($0.id) && $0.role == .user && $0.userPresentation != nil }
+        guard let starter = editor.completedWorkflowStarter(), starter.id == "cover",
+              starter.prompt.contains("Follow these packaged instructions for the optional utility"),
+              sent.count == 1, let order = sent.first, order.hidden,
+              order.userPresentation?.choiceRecord?.selections == [AgentChoiceRecord.Selection(label: "Task", values: [starter.title])],
+              order.blocks.contains(where: { if case .text(let text) = $0 { return text.contains(starter.prompt) }; return false }) else {
+            throw GateBlocked("Create cover artwork did not hand the pack's packaged cover instructions to the runtime as one hidden work order.")
+        }
+        try driver.record("native cover instructions handed off", fields: ["starterID": starter.id, "title": starter.title,
+            "messageID": order.id.uuidString, "hidden": true, "promptSHA256": FileDigest.sha256(of: Data(starter.prompt.utf8))])
+    }
+
+    private static func decide(title: String, section: String, shortLabel: String? = nil, options: [(String, String)], selected: [String],
         context: ProductionPlanningAcceptanceFixture.Context, driver: ProductionVisualSourcesDriver) async throws {
         let service = context.editor.agentService
         guard let session = service.currentSessionId, !selected.isEmpty, Set(selected).count == selected.count,
               selected.allSatisfy({ id in options.contains(where: { $0.0 == id }) }) else { throw GateBlocked("The cover decision has no actual session or options.") }
+        var spec: [String: Any] = ["id": section, "label": title, "type": "choices", "multiSelect": selected.count > 1,
+            "options": options.map { ["id": $0.0, "label": $0.1] }]
+        if let shortLabel { spec["shortLabel"] = shortLabel }
         let result = await context.executor.execute(name: "show_dialog", args: ["title": title, "symbol": "photo",
-            "sections": [["id": section, "label": title, "type": "choices", "multiSelect": selected.count > 1,
-                "options": options.map { ["id": $0.0, "label": $0.1] }]], "confirmLabel": "Continue"],
+            "sections": [spec], "confirmLabel": "Continue"],
             origin: .inAppChat(sessionID: session), toolUseID: "native-cover-" + UUID().uuidString)
         guard !result.isError else { throw GateBlocked("The genuine cover dialog tool rejected its decision.") }
         try await driver.wait("cover decision visible") { driver.text("agent.dialog.title", in: driver.window) == title }
+        guard let shown = service.pendingDialog?.sections.first(where: { $0.id == section }),
+              case .choices(let shownOptions, _) = shown.kind,
+              shownOptions.map(\.id) == options.map(\.0), shownOptions.map(\.label) == options.map(\.1),
+              shortLabel == nil || shown.shortLabel == shortLabel else {
+            throw GateBlocked("The visible cover dialog does not carry the requested choices.")
+        }
         for choice in selected {
             let id = "agent.dialog.choice." + section + "." + choice
             guard driver.text(id, in: driver.window) == "unselected" else { throw GateBlocked("The cover choice was selected before native input.") }
@@ -200,9 +223,9 @@ enum ProductionV2CoverAcceptance {
         try driver.capture("cover-choice-" + section, target: driver.window)
         try await driver.click("agent.dialog.confirm", in: driver.window)
         try await driver.wait("cover decision received") { service.pendingDialog == nil && !service.isStreaming }
-        let labels = options.filter { selected.contains($0.0) }.map(\.1)
+        let labels = shownOptions.filter { selected.contains($0.id) }.map(\.shortLabel)
         guard let user = service.messages.last(where: { $0.role == .user }), let answer = user.userPresentation?.choiceRecord,
-              answer.confirmed, answer.selections.contains(where: { $0.values == labels }) else {
+              answer.selections.contains(where: { $0.label == shown.shortLabel && $0.values == labels }) else {
             throw GateBlocked("The native cover answer did not reach the actual conversation as its structured choice.")
         }
         let retained = try await ProductionCoverOwnerEvidence.turn(user, output: driver.output)

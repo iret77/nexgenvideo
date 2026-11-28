@@ -14,17 +14,18 @@ MODEL_LABELS = {"fal-ai/flux/schnell": "FLUX.1 [schnell]", "fal-ai/gemini-25-fla
 
 
 def decision_specs():
-    result = [("format", [v[0] for v in FORMATS], [v[0].title() + " — " + v[1] for v in FORMATS], "Which platforms need cover artwork?")]
+    """(section, selected ids, transcript values, transcript selection label); dialogs record short labels."""
+    result = [("format", [v[0] for v in FORMATS], [v[0].title() for v in FORMATS], "Which platforms need cover artwork?")]
     for name, _, _, _ in FORMATS:
         result.append(("subject", ["abstract"], ["Abstract style image"], "Choose the " + name + " cover subject"))
         result.append(("model", ["selected"], [MODEL_LABELS["fal-ai/flux/schnell"]], "Choose the " + name + " cover model"))
-        result.append(("review", ["keep"], ["Keep"], "Keep Cover — " + name.title() + " — Clean?"))
+        result.append(("review", ["keep"], ["Keep"], "Cover — " + name.title() + " — Clean"))
         yes = name == "landscape"
-        result.append(("typography", ["yes" if yes else "no"], ["Yes" if yes else "No — keep the clean cover"],
+        result.append(("typography", ["yes" if yes else "no"], ["Yes" if yes else "No"],
             "Create a second " + name + " variant with artist and title?"))
         if yes:
             result.append(("model", ["selected"], [MODEL_LABELS["fal-ai/gemini-25-flash-image/edit"]], "Choose the landscape typography model"))
-            result.append(("review", ["keep"], ["Keep"], "Keep Cover — Landscape — Artist + Title?"))
+            result.append(("review", ["keep"], ["Keep"], "Cover — Landscape — Artist + Title"))
     return result
 
 
@@ -155,7 +156,7 @@ def validate(native, directory, cover):
             message_ids.add(message["id"])
             if "section" in decision:
                 presentation = message["userPresentation"]["choiceRecord"]
-                if presentation["confirmed"] is not True or presentation["selections"] != [
+                if presentation["confirmed"] is not False or presentation["selections"] != [
                     {"label": expected_titles[decision["messageID"]], "values": decision["labels"]}]: return False
             elif message["userPresentation"]["typedText"] != decision["value"]: return False
         expected_reopened = {key + suffix for key in KEYS for suffix in ("-reopened.json", "-reopened.png")}

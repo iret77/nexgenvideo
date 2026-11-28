@@ -12,6 +12,10 @@ import time
 from urllib.parse import unquote, urlsplit
 from file_dialog_ui import session, start, wait_for_native
 
+# Build 162 reached the first media click after 9 min; the remaining flow renders the ~199 s film twice
+# (review and delivery, each bounded in-app by 90-120 s + 2 s per film second) and plays it once in real time.
+APP_BUDGET_SECONDS = 70 * 60
+
 
 def config_for():
     root = Path(os.environ["NGV_EXAMPLE_FIXTURE_ROOT"]).resolve(strict=True)
@@ -36,7 +40,7 @@ def observe_location_footer(report, pid):
     marker = report / 'hostflow-repeatable-intake-4-second-location-incomplete.png'
     progress = report / 'hostflow-repeatable-intake.json'
     result = report / 'hostflow-repeatable-intake-result.json'
-    deadline = time.monotonic() + 49 * 60
+    deadline = time.monotonic() + APP_BUDGET_SECONDS
     def check_deadline():
         if time.monotonic() >= deadline:
             raise TimeoutError('Location window observation timed out')
@@ -346,7 +350,7 @@ def analyze():
                 state["native"] = native
                 try:
                     observer = start_footer_observer(stack, app, env, report, native)
-                    code = wait_for_native(native, client, 49 * 60)
+                    code = wait_for_native(native, client, APP_BUDGET_SECONDS)
                     if code:
                         raise RuntimeError("The private analysis failed")
                     finish_footer_observer(observer)

@@ -28,10 +28,18 @@ enum ProductionV2FilmAcceptance {
             songAnchor = (track.id, try await Task.detached { try FileDigest.sha256(of: url) }.value)
         } else { songAnchor = nil }
         try driver.capture("production-cut-ready", target: window)
+        let plannedSeconds = Double(before.totalFrames) / Double(max(before.fps, 1))
+        guard driver.text("production.assembly.failure", in: window) == nil else { throw failed("The production cut reports an earlier failure.") }
         try await driver.click("production.assembly.build", in: window)
-        try await driver.wait("native production cut completed", seconds: 90) {
-            editor.timeline != before && driver.text("production.assembly.state", in: window) == "assembled"
+        var assemblyFailure: String?
+        try await driver.wait("native production cut completed", seconds: ceiling(90, filmSeconds: plannedSeconds, perFilmSecond: 0.5)) {
+            if let failure = driver.text("production.assembly.failure", in: window) { assemblyFailure = failure; return true }
+            if driver.text("production.assembly.busy", in: window) == nil, driver.text("production.assembly.state", in: window) == "blocked" {
+                assemblyFailure = "The production cut is blocked."; return true
+            }
+            return editor.timeline != before && driver.text("production.assembly.state", in: window) == "assembled"
         }
+        if let assemblyFailure { throw failed("The native production cut failed: " + assemblyFailure) }
         if requiresReviewedTake { try await ProductionAssemblyDriftAcceptance.run(context: context, driver: driver) }
         let assembled = try await PipelineProductionAssemblyController.capture(editor: editor)
         let proof = try await Task.detached {
@@ -132,11 +140,21 @@ enum ProductionV2FilmAcceptance {
             Int(try ProductionPlanAssemblyV1.frameIndex(for: $0.startTicks - interval.startTicks, timebase: proof.timebase))
         }.filter { $0 > 0 && $0 < frames }
         guard !cuts.isEmpty else { throw failed("The owner film acceptance requires an actual picture boundary.") }
+        let draft = editor.productionSequenceReviewDraft, priorOperation = draft.operationID
         try await driver.click("sequence.build", in: window)
-        try await driver.wait("actual review movie decoded", seconds: 90) {
-            ProductionNativePlaybackAcceptance.player("sequence.player", in: window)?.currentItem?.status == .readyToPlay
+        var reviewFailure: String?
+        try await driver.wait("actual review movie decoded", seconds: ceiling(90, filmSeconds: Double(frames) / fps, perFilmSecond: 2)) {
+            if draft.operationID != priorOperation, !draft.busy, draft.message != ProductionSequenceReviewView.reviewReadyMessage {
+                reviewFailure = draft.message ?? "The review build ended without a result."; return true
+            }
+            if ProductionNativePlaybackAcceptance.player("sequence.player", in: window)?.currentItem?.status == .failed {
+                reviewFailure = "The review movie could not be decoded."; return true
+            }
+            return driver.text("sequence.message", in: window) == ProductionSequenceReviewView.reviewReadyMessage
+                && ProductionNativePlaybackAcceptance.player("sequence.player", in: window)?.currentItem?.status == .readyToPlay
                 && driver.state("sequence.whole", in: window) == false
         }
+        if let reviewFailure { throw failed("The review film was not built: " + reviewFailure) }
         guard let player = ProductionNativePlaybackAcceptance.player("sequence.player", in: window),
               player.currentTime().seconds < 1 / fps,
               let item = player.currentItem else { throw failed("The new film did not open at its first frame.") }
@@ -182,7 +200,7 @@ enum ProductionV2FilmAcceptance {
         try driver.record("unrecorded film review preserved", fields: ["samePlayer": true,
             "wholePlaybackRetained": true, "draftObservationRetained": true, "findingAction": unsavedOpen])
         for cut in cuts {
-            try await driver.picker("sequence.cut", title: "Frame \(cut)", expected: String(cut), in: window)
+            try await driver.picker("sequence.cut", title: ProductionSequenceReviewView.boundaryTitle(cut), expected: String(cut), in: window)
             try await driver.click("sequence.inspect-boundary", in: window)
             let start = max(0, cut - Int(fps.rounded(.up))), end = min(frames, cut + Int(fps.rounded(.up)))
             try await driver.wait("picture boundary seek completed") {
@@ -398,7 +416,8 @@ enum ProductionV2FilmAcceptance {
         }
         let added = ExportQueue.shared.jobs(ownerKey: owner).filter { !prior.contains($0.id) }
         guard added.count == 1, let job = added.first else { throw failed("One native Export action did not produce exactly one queue job.") }
-        try await driver.wait("delivery completed", seconds: 120) { job.status.isTerminal }
+        let filmSeconds = Double(review.durationFrames) / proof.timebase.framesPerSecond
+        try await driver.wait("delivery completed", seconds: ceiling(120, filmSeconds: filmSeconds, perFilmSecond: 2)) { job.status.isTerminal }
         guard job.status == .completed, job.canReveal, job.destinationURL?.standardizedFileURL.resolvingSymlinksInPath() == destination.standardizedFileURL.resolvingSymlinksInPath() else {
             throw failed(job.failure ?? "The chosen export did not complete.")
         }
@@ -483,6 +502,11 @@ enum ProductionV2FilmAcceptance {
         if expected == "passed", driver.text("export.qc", in: window) != "passed" {
             throw failed("The successful file check has no current QC evidence.")
         }
+    }
+
+    /// Hang ceiling for work that grows with the film; the product's own terminal state ends the wait earlier.
+    static func ceiling(_ base: Double, filmSeconds: Double, perFilmSecond: Double) -> Double {
+        base + (filmSeconds.isFinite ? max(0, filmSeconds) : 0) * perFilmSecond
     }
 
     private static func failed(_ message: String) -> GateBlocked { GateBlocked("Native V2 film: " + message) }

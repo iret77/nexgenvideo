@@ -444,6 +444,7 @@ enum ExampleAudioAnalysisSelfTest {
             beatGrid: verifiedStatus("neural_beat_grid"),
             chordRecognition: verifiedStatus("chord_recognition")
         )
+        let systemStructure = diagnostics.first { $0["stage"] as? String == "music_understanding" }?["status"] as? String ?? "missing"
         if abs(duration - expectations.audio.durationS) > expectations.audio.durationToleranceS {
             acceptanceFailures.append(
                 "duration \(duration)s is outside the fixture expectation "
@@ -566,6 +567,7 @@ enum ExampleAudioAnalysisSelfTest {
             packVersion: record.version,
             packTreeSHA256: packTreeSHA256,
             optionalAudioML: optionalAudioML,
+            systemStructure: systemStructure,
             artifactWriteGate: artifactGateFailure == nil ? "passed" : "failed",
             artifactData: artifactData,
             summary: summary,
@@ -825,6 +827,7 @@ enum ExampleAudioAnalysisSelfTest {
         packVersion: String,
         packTreeSHA256: String,
         optionalAudioML: OptionalAudioML,
+        systemStructure: String,
         artifactWriteGate: String,
         artifactData: Data,
         summary: AnalysisSummary,
@@ -856,7 +859,7 @@ enum ExampleAudioAnalysisSelfTest {
                 artifactWriteGate: artifactWriteGate,
                 immutableFixtureReference: "passed",
                 optionalAudioML: optionalAudioML,
-                systemStructure: "unavailable_on_macos_26"
+                systemStructure: systemStructure
             ),
             acceptance: Acceptance(
                 status: acceptanceFailures.isEmpty ? "passed" : "failed",

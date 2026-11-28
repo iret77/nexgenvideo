@@ -971,18 +971,33 @@ final class EditorViewModel {
                 return
             }
             guard !agentService.isComposerBlocked, !agentService.isStreaming else { return }
-            let prompt = reconciliation.agentPrompt
-                ?? "Continue from the next unapproved production phase."
-            let phase = projectState?.nextPhaseName
-            if agentService.sendWorkOrder(
-                .init(title: phase.map { "Continue \(PhaseDisplay.label($0))" } ?? "Continue production",
-                      systemImage: "play", prompt: prompt, phase: phase),
-                direction: "", mentions: []) {
+            let order: AgentTask
+            if let starter = completedWorkflowStarter() {
+                order = .init(title: starter.title, systemImage: "puzzlepiece.extension", prompt: starter.prompt, phase: nil)
+            } else {
+                let prompt = reconciliation.agentPrompt
+                    ?? "Continue from the next unapproved production phase."
+                let phase = projectState?.nextPhaseName
+                order = .init(title: phase.map { "Continue \(PhaseDisplay.label($0))" } ?? "Continue production",
+                              systemImage: "play", prompt: prompt, phase: phase)
+            }
+            if agentService.sendWorkOrder(order, direction: "", mentions: []) {
                 workflowHandoffPending = false
             }
         } else {
             startProduction()
         }
+    }
+
+    /// The pinned pack's own starter once every phase is approved, e.g. the Music Video cover utility.
+    func completedWorkflowStarter() -> PackStarter? {
+        guard let state = projectState, state.isComplete, state.nextPhaseName == nil,
+              let binding = declaredPluginBinding, binding.id == activePluginName,
+              let pack = PackCatalog.pack(named: binding.id), pack.version == binding.version else { return nil }
+        let progress = PackProgress(nextPhase: nil, approvedPhases: state.phases.filter(\.approved).count,
+                                    totalPhases: state.phases.count)
+        guard progress.isComplete else { return nil }
+        return pack.starters(for: progress).first
     }
 
     private func reportWorkflowPreparationFailure(_ diagnostic: String) {
