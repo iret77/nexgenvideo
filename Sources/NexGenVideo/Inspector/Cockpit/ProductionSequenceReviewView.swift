@@ -194,9 +194,14 @@ struct ProductionSequenceReviewView: View {
     static let reviewReadyMessage = "Review film ready. Observations apply to these exact picture and sound bytes."
 
     private func boundaryPicker(_ snapshot: PipelineProductionSequenceReviewStore.Snapshot) -> some View {
-        Picker("Picture boundary", selection: Binding(get: { cut }, set: { cut = $0 })) {
-            ForEach(snapshot.cutFrames, id: \.self) { frame in Text(verbatim: Self.boundaryTitle(frame)).tag(frame) }
-        }.disabled(busy).reviewAcceptanceProbe("sequence.cut", text: String(cut))
+        LabeledContent("Picture boundary") {
+            Picker("Picture boundary", selection: Binding(get: { cut }, set: { cut = $0 })) {
+                ForEach(snapshot.cutFrames, id: \.self) { frame in Text(verbatim: Self.boundaryTitle(frame)).tag(frame) }
+            }
+            .labelsHidden()
+            .reviewAcceptanceProbe("sequence.cut", text: String(cut))
+        }
+        .disabled(busy)
     }
 
     private func inspectButton(_ snapshot: PipelineProductionSequenceReviewStore.Snapshot) -> some View {
@@ -281,25 +286,41 @@ struct ProductionSequenceReviewView: View {
     private func findingEditor(_ snapshot: PipelineProductionSequenceReviewStore.Snapshot) -> some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
             Text("Observed finding").fontWeight(AppTheme.FontWeight.semibold)
-            Picker("Scope", selection: Binding(get: { scope }, set: { scope = $0 })) {
-                Text("Complete playback").tag(SequenceReviewScopeV1.wholePlayback)
-                Text("Adjacent cut").tag(SequenceReviewScopeV1.adjacentPair)
-            }.reviewAcceptanceProbe("sequence.scope", text: scope.rawValue)
-            Picker("Category", selection: Binding(get: { category }, set: { category = $0 })) {
-                ForEach(SequenceReviewCategoryV1.allCases, id: \.self) { category in Text(label(category)).tag(category) }
-            }.reviewAcceptanceProbe("sequence.category", text: category.rawValue)
-            Picker("Severity", selection: Binding(get: { severity }, set: { severity = $0 })) {
-                Text("Info").tag(SequenceReviewSeverityV1.info)
-                Text("Warning").tag(SequenceReviewSeverityV1.warning)
-                Text("Blocking").tag(SequenceReviewSeverityV1.blocking)
-            }.reviewAcceptanceProbe("sequence.severity", text: severity.rawValue)
-            Picker("Recommended action", selection: Binding(get: { action }, set: { action = $0 })) {
-                Text("Accept").tag(SequenceReviewActionV1.accept)
-                Text("Local repair").tag(SequenceReviewActionV1.localRepair)
-                Text("Reroll").tag(SequenceReviewActionV1.reroll)
-                Text("Rescue range").tag(SequenceReviewActionV1.rescue)
-                Text("Rewind planning").tag(SequenceReviewActionV1.rewind)
-            }.reviewAcceptanceProbe("sequence.action", text: action.rawValue)
+            LabeledContent("Scope") {
+                Picker("Scope", selection: Binding(get: { scope }, set: { scope = $0 })) {
+                    Text("Complete playback").tag(SequenceReviewScopeV1.wholePlayback)
+                    Text("Adjacent cut").tag(SequenceReviewScopeV1.adjacentPair)
+                }
+                .labelsHidden()
+                .reviewAcceptanceProbe("sequence.scope", text: scope.rawValue)
+            }
+            LabeledContent("Category") {
+                Picker("Category", selection: Binding(get: { category }, set: { category = $0 })) {
+                    ForEach(SequenceReviewCategoryV1.allCases, id: \.self) { category in Text(label(category)).tag(category) }
+                }
+                .labelsHidden()
+                .reviewAcceptanceProbe("sequence.category", text: category.rawValue)
+            }
+            LabeledContent("Severity") {
+                Picker("Severity", selection: Binding(get: { severity }, set: { severity = $0 })) {
+                    Text("Info").tag(SequenceReviewSeverityV1.info)
+                    Text("Warning").tag(SequenceReviewSeverityV1.warning)
+                    Text("Blocking").tag(SequenceReviewSeverityV1.blocking)
+                }
+                .labelsHidden()
+                .reviewAcceptanceProbe("sequence.severity", text: severity.rawValue)
+            }
+            LabeledContent("Recommended action") {
+                Picker("Recommended action", selection: Binding(get: { action }, set: { action = $0 })) {
+                    Text("Accept").tag(SequenceReviewActionV1.accept)
+                    Text("Local repair").tag(SequenceReviewActionV1.localRepair)
+                    Text("Reroll").tag(SequenceReviewActionV1.reroll)
+                    Text("Rescue range").tag(SequenceReviewActionV1.rescue)
+                    Text("Rewind planning").tag(SequenceReviewActionV1.rewind)
+                }
+                .labelsHidden()
+                .reviewAcceptanceProbe("sequence.action", text: action.rawValue)
+            }
             DisclosureSection("Affected planned shots (optional for editorial additions)") {
                 ForEach(Array(snapshot.shotIDs.enumerated()), id: \.element) { index, id in
                     Toggle("Shot \(index + 1)", isOn: Binding(get: { selectedShots.contains(id) }, set: { active in
