@@ -4,12 +4,7 @@ struct TimelineContainerView: NSViewRepresentable {
     @Environment(EditorViewModel.self) var editor
 
     func makeNSView(context: Context) -> NSView {
-        let container = NSView()
-
         let headerView = TimelineHeaderView(editor: editor)
-        headerView.frame = NSRect(x: 0, y: 0, width: AppTheme.Layout.trackHeaderWidth, height: 0)
-        headerView.autoresizingMask = [.height]
-        container.addSubview(headerView)
 
         let scrollView = NSScrollView()
         scrollView.hasHorizontalScroller = true
@@ -27,21 +22,10 @@ struct TimelineContainerView: NSViewRepresentable {
             timelineView?.needsDisplay = true
         }
 
-        scrollView.frame = NSRect(x: AppTheme.Layout.trackHeaderWidth, y: 0, width: 0, height: 0)
-        scrollView.autoresizingMask = [.width, .height]
-        container.addSubview(scrollView)
-
         let border = NSView()
         border.wantsLayer = true
         border.layer?.backgroundColor = AppTheme.Border.primary.cgColor
-        border.frame = NSRect(
-            x: AppTheme.Layout.trackHeaderWidth - AppTheme.BorderWidth.thin,
-            y: AppTheme.Spacing.none,
-            width: AppTheme.BorderWidth.thin,
-            height: AppTheme.Spacing.none
-        )
-        border.autoresizingMask = [.height]
-        container.addSubview(border)
+        let container = TimelineColumnsView(header: headerView, lanes: scrollView, divider: border)
 
         context.coordinator.headerView = headerView
         context.coordinator.timelineView = timelineView
@@ -179,5 +163,39 @@ struct TimelineContainerView: NSViewRepresentable {
         deinit {
             NotificationCenter.default.removeObserver(self)
         }
+    }
+}
+
+final class TimelineColumnsView: NSView {
+    let header: NSView
+    let lanes: NSScrollView
+    let divider: NSView
+
+    init(header: NSView, lanes: NSScrollView, divider: NSView) {
+        self.header = header
+        self.lanes = lanes
+        self.divider = divider
+        super.init(frame: .zero)
+        for view in [header, lanes, divider] {
+            view.autoresizingMask = []
+            addSubview(view)
+        }
+        layoutColumns()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    // SwiftUI sizes this view up from zero, which fixed autoresizing margins cannot follow.
+    override func resizeSubviews(withOldSize oldSize: NSSize) {
+        layoutColumns()
+    }
+
+    private func layoutColumns() {
+        let headerWidth = AppTheme.Layout.trackHeaderWidth
+        header.frame = NSRect(x: bounds.minX, y: bounds.minY, width: headerWidth, height: bounds.height)
+        lanes.frame = NSRect(x: bounds.minX + headerWidth, y: bounds.minY,
+                             width: max(AppTheme.Spacing.none, bounds.width - headerWidth), height: bounds.height)
+        divider.frame = NSRect(x: bounds.minX + headerWidth - AppTheme.BorderWidth.thin, y: bounds.minY,
+                               width: AppTheme.BorderWidth.thin, height: bounds.height)
     }
 }

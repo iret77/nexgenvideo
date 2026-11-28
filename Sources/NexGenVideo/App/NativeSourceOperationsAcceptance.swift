@@ -54,7 +54,7 @@ enum NativeSourceOperationsAcceptance {
             let bounds = window.contentView!.bounds
             let measuredScale = AppTheme.Typography.validatedScale(UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey))
             guard measuredScale == scale else { throw GateBlocked("The requested source-operation interface scale was not applied.") }
-            try GenericNLEAcceptance.pointerOnClip(video, editor: editor, window: window, driver: driver)
+            try await GenericNLEAcceptance.pointerOnClip(video, editor: editor, window: window, driver: driver)
             try await driver.click("inspector.tab.Video", in: window, enabled: false)
             try await driver.click("inspector.value.Speed", in: window)
             try await driver.wait("native speed field focus") {

@@ -67,7 +67,7 @@ enum AnimationAudioAcceptance {
             try await driver.wait(label) { editor.timeline == expected }
         }
         func inspect(_ clip: Clip, tab: String) async throws {
-            try GenericNLEAcceptance.pointerOnClip(clip, editor: editor, window: window, driver: driver)
+            try await GenericNLEAcceptance.pointerOnClip(clip, editor: editor, window: window, driver: driver)
             try await driver.wait("select actual timeline clip " + clip.id) { editor.selectedClipIds == [clip.id] }
             if driver.state("inspector.tab." + tab, in: window) != nil {
                 try await driver.click("inspector.tab." + tab, in: window, enabled: false)

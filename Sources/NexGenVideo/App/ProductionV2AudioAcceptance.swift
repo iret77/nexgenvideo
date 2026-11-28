@@ -35,8 +35,16 @@ enum ProductionV2AudioAcceptance {
         }
         try await GenericNLEAcceptance.workspace(.edit, editor: editor, window: window, driver: driver)
         try await GenericNLEAcceptance.settledTimeline(in: window, driver: driver)
-        try GenericNLEAcceptance.pointerOnRuler(frame: 0, window: window, driver: driver)
-        try await driver.wait("additional audio starts at intended film frame") { editor.currentFrame == 0 }
+        for _ in 0..<8 where editor.activePreviewTab != .timeline {
+            let shown = editor.activePreviewTabId
+            try await driver.contextMenu("preview.history", path: [editor.canGoBackPreviewTab ? "Previous Preview" : "Close Source"], in: window)
+            try await driver.wait("preview history leaves " + shown) { editor.activePreviewTabId != shown }
+        }
+        guard editor.activePreviewTab == .timeline else { throw GateBlocked("The Film Preview could not be selected from the preview history.") }
+        try await driver.click("preview.transport.backward.end.fill", in: window)
+        try await driver.wait("additional audio starts at intended film frame") {
+            editor.activePreviewTab == .timeline && editor.currentFrame == 0
+        }
         try await driver.click("media.asset." + asset.id, in: window)
         try await driver.wait("actual audio source range controls") { driver.state("source.insert." + asset.id, in: window) == true }
         let total = editor.timeline.fps * 2, first = editor.timeline.fps / 2, end = editor.timeline.fps * 3 / 2
@@ -57,7 +65,7 @@ enum ProductionV2AudioAcceptance {
               clip.startFrame == 0, clip.trimStartFrame == first, clip.durationFrames == end - first else {
             throw GateBlocked("The native audio insert differs from the marked source range or timeline position.")
         }
-        try GenericNLEAcceptance.pointerOnClip(clip, editor: editor, window: window, driver: driver)
+        try await GenericNLEAcceptance.pointerOnClip(clip, editor: editor, window: window, driver: driver)
         try await driver.wait("actual audio clip selected") { editor.selectedClipIds == [clip.id] }
         try await driver.click("editor.workspace.postproduction", in: window, enabled: false)
         try await driver.wait("native audio level editor") { editor.workspaceFocus == .postproduction }

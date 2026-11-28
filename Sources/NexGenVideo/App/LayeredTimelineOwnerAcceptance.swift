@@ -76,7 +76,7 @@ enum LayeredTimelineOwnerAcceptance {
                 try driver.record("native layered placement", fields: ["assetID": asset.id, "trackID": track.id, "clipID": clip.id,
                     "start": clip.startFrame, "duration": clip.durationFrames, "operation": "overwrite-new-track"])
             }
-            try GenericNLEAcceptance.pointerOnRuler(frame: 0, window: window, driver: driver)
+            try await GenericNLEAcceptance.pointerOnRuler(frame: 0, window: window, driver: driver)
             try await driver.wait("native title insertion position") { editor.currentFrame == 0 && editor.activePreviewTab == .timeline }
             var titleIDs: [String] = []
             for (text, y) in [("ONE", 8), ("TWO", 42)] {
@@ -87,7 +87,7 @@ enum LayeredTimelineOwnerAcceptance {
                 titleIDs.append(clip.id)
                 guard let titleTrack = editor.timeline.tracks.first(where: { $0.clips.contains(where: { $0.id == clip.id }) }) else { throw failed("The actual title track disappeared.") }
                 try await revealTrack(titleTrack.id, editor: editor, window: window, driver: driver)
-                try GenericNLEAcceptance.pointerOnClip(clip, editor: editor, window: window, driver: driver)
+                try await GenericNLEAcceptance.pointerOnClip(clip, editor: editor, window: window, driver: driver)
                 try await driver.wait("native title selection") { editor.selectedClipIds == [clip.id] && editor.activePreviewTab == .timeline }
                 try await driver.click("inspector.tab.Text", in: window, enabled: false)
                 try await driver.fill("text.content", value: text, in: window, requireFocusExit: true)
@@ -126,7 +126,7 @@ enum LayeredTimelineOwnerAcceptance {
             try await undo(layered, editor: editor, window: window, driver: driver)
             try await undo(removed, redo: true, editor: editor, window: window, driver: driver)
             try await undo(layered, editor: editor, window: window, driver: driver)
-            try GenericNLEAcceptance.pointerOnRuler(frame: 30, window: window, driver: driver)
+            try await GenericNLEAcceptance.pointerOnRuler(frame: 30, window: window, driver: driver)
             try await driver.wait("actual layered preview at frame thirty") { editor.currentFrame == 30 && editor.activePreviewTab == .timeline }
             let preview = try await PostproductionControlsAcceptance.readablePreview(editor)
             try await toggle("hidden", trackID: trackIDs[0], editor: editor, window: window, driver: driver)
@@ -163,7 +163,7 @@ enum LayeredTimelineOwnerAcceptance {
             try driver.capture("reopened-flags-height", target: window)
             try await toggle("hidden", trackID: trackIDs[0], editor: editor, window: window, driver: driver)
             try await toggle("muted", trackID: trackIDs[4], editor: editor, window: window, driver: driver)
-            try GenericNLEAcceptance.pointerOnRuler(frame: 30, window: window, driver: driver)
+            try await GenericNLEAcceptance.pointerOnRuler(frame: 30, window: window, driver: driver)
             try await driver.wait("restored actual layered film preview") { editor.currentFrame == 30 && editor.activePreviewTab == .timeline }
             try await PostproductionControlsAcceptance.matchingPreview(editor, expected: preview)
             try driver.capture("layered-film-preview", target: window)

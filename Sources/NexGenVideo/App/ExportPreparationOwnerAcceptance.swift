@@ -39,7 +39,7 @@ enum ExportPreparationOwnerAcceptance {
         try await GenericNLEAcceptance.workspace(.edit, editor: editor, window: window, driver: driver)
         try await GenericNLEAcceptance.settledTimeline(in: window, driver: driver)
         guard let picture = editor.clipFor(id: "picture") else { throw Support.failed("The actual picture fixture is missing.") }
-        try GenericNLEAcceptance.pointerOnClip(picture, editor: editor, window: window, driver: driver)
+        try await GenericNLEAcceptance.pointerOnClip(picture, editor: editor, window: window, driver: driver)
         try await driver.wait("actual picture selected before Export") { editor.selectedClipIds == [picture.id] }
         try await Support.workspace(context)
         try await Support.select("export.codec", title: VideoCodec.h264.rawValue, in: window, driver: driver)
@@ -79,7 +79,7 @@ enum ExportPreparationOwnerAcceptance {
             try await GenericNLEAcceptance.workspace(.edit, editor: editor, window: window, driver: driver)
             try await GenericNLEAcceptance.settledTimeline(in: window, driver: driver)
             guard let currentPicture = editor.clipFor(id: "picture") else { throw Support.failed("The actual picture disappeared.") }
-            try GenericNLEAcceptance.pointerOnClip(currentPicture, editor: editor, window: window, driver: driver)
+            try await GenericNLEAcceptance.pointerOnClip(currentPicture, editor: editor, window: window, driver: driver)
             try await driver.wait("actual picture selected for preparation") { editor.selectedClipIds == [currentPicture.id] }
             try await Support.workspace(context)
             let barrier = Barrier()
@@ -151,7 +151,7 @@ enum ExportPreparationOwnerAcceptance {
                 try await GenericNLEAcceptance.workspace(.edit, editor: editor, window: window, driver: driver)
                 try await GenericNLEAcceptance.settledTimeline(in: window, driver: driver)
                 guard let undoPicture = editor.clipFor(id: "picture") else { throw Support.failed("The actual Undo target disappeared.") }
-                try GenericNLEAcceptance.pointerOnClip(undoPicture, editor: editor, window: window, driver: driver)
+                try await GenericNLEAcceptance.pointerOnClip(undoPicture, editor: editor, window: window, driver: driver)
                 try await driver.wait("native fixture Undo owns the document history") {
                     !(window.firstResponder is NSTextView) && window.firstResponder?.undoManager === editor.undoManager
                 }

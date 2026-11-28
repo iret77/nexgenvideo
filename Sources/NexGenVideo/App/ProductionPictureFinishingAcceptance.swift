@@ -34,9 +34,9 @@ enum ProductionPictureFinishingAcceptance {
         let beforeSHA = FileDigest.sha256(of: before)
         try await GenericNLEAcceptance.workspace(.edit, editor: editor, window: window, driver: driver)
         try await GenericNLEAcceptance.settledTimeline(in: window, driver: driver)
-        try GenericNLEAcceptance.pointerOnClip(clip, editor: editor, window: window, driver: driver)
+        try await GenericNLEAcceptance.pointerOnClip(clip, editor: editor, window: window, driver: driver)
         let frame = clip.startFrame + max(1, clip.durationFrames / 5)
-        try GenericNLEAcceptance.pointerOnRuler(frame: frame, window: window, driver: driver)
+        try await GenericNLEAcceptance.pointerOnRuler(frame: frame, window: window, driver: driver)
         try await driver.wait("native music video picture at its actual frame") {
             editor.selectedClipIds == [clip.id] && editor.currentFrame == frame && editor.activePreviewTab == .timeline
         }

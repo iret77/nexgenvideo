@@ -59,8 +59,8 @@ enum PostproductionRenderedOutputAcceptance {
             guard let foreground = clips.first, editor.timeline.tracks.flatMap(\.clips).map(\.id) == clips.map(\.id) else {
                 throw failed("The native foreground must be above the blue background.")
             }
-            try GenericNLEAcceptance.pointerOnRuler(frame: 0, window: window, driver: driver)
-            try GenericNLEAcceptance.pointerOnClip(foreground, editor: editor, window: window, driver: driver)
+            try await GenericNLEAcceptance.pointerOnRuler(frame: 0, window: window, driver: driver)
+            try await GenericNLEAcceptance.pointerOnClip(foreground, editor: editor, window: window, driver: driver)
             try await driver.wait("actual foreground selection") {
                 editor.currentFrame == 0 && editor.activePreviewTab == .timeline && editor.selectedClipIds == [foreground.id]
             }

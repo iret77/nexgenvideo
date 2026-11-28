@@ -6,7 +6,7 @@ import struct
 import tempfile
 import unittest
 
-from manual_generation_extended_evidence import IMAGES, LABELS, manual_generation_extended_evidence
+from manual_generation_extended_evidence import IMAGES, LABELS, domain_states, manual_generation_extended_evidence
 
 
 def extended_fixture(output):
@@ -136,6 +136,12 @@ class ManualAudioEvidenceTests(unittest.TestCase):
 
     def accepts(self, row=None):
         return manual_generation_extended_evidence(row or self.row, self.output)
+
+    def test_timeline_pointer_input_is_not_a_domain_state(self):
+        rows = [{"kind": "verified-state", "label": label} for label in
+                ("native timeline pointer", "native timeline pointer target revealed", "timeline-wheel")]
+        domain = {"kind": "verified-state", "label": LABELS[0]}
+        self.assertEqual(domain_states(rows + [domain]), [domain])
 
     def test_upscale_rerun_discard_requires_quiescence_without_request_spend_or_error(self):
         for key, value in (("rerunDiscardDidNotDispatch", False), ("rerunDiscardNoError", False),

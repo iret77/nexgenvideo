@@ -12,7 +12,7 @@ enum ProductionAssemblyDriftAcceptance {
         }
         try await GenericNLEAcceptance.workspace(.edit, editor: editor, window: window, driver: driver)
         try await GenericNLEAcceptance.settledTimeline(in: window, driver: driver)
-        try GenericNLEAcceptance.pointerOnClip(clip, editor: editor, window: window, driver: driver)
+        try await GenericNLEAcceptance.pointerOnClip(clip, editor: editor, window: window, driver: driver)
         try await driver.wait("production clip selected") { editor.selectedClipIds == [clip.id] }
         try await driver.click("editor.workspace.postproduction", in: window, enabled: false)
         try await driver.wait("native production opacity editor") { editor.workspaceFocus == .postproduction }
