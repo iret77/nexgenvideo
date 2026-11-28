@@ -311,19 +311,19 @@ final class UserJourneyTests: XCTestCase {
                     && info?["CFBundleShortVersionString"] as? String == "0.6.0"
                     && info?["NGVProjectSchema"] as? String == "musicvideo/3.0.0"
                     && info?["NGVMinAppVersion"] as? String == "1.8.0", "The local DMG installed a different pack")
-        let next = app.descendants(matching: .button).matching(NSPredicate(format: "label == %@", "New Project"))
-        try wait("unique next step in successful local installation") {
-            next.allElementsBoundByIndex.filter { $0.isHittable }.count == 1
-                && self.app.staticTexts["Create a project to use this format. Existing projects keep their current version."].exists
-        }
-        try stage("installed-and-activated", fields: ["packID": "musicvideo", "version": "0.6.0", "schema": "musicvideo/3.0.0"])
+        // Home keeps its own New Project behind the modal confirmation; only the confirmation offers the installed format.
         let message = "Create a project to use this format. Existing projects keep their current version."
         let dialogs = app.dialogs.containing(.staticText, identifier: message)
         let windows = app.windows.containing(.staticText, identifier: message)
-        let containers = dialogs.count > 0 ? dialogs : windows
-        try require(containers.count == 1, "Successful local installation has no unique native confirmation")
-        let choices = containers.element(boundBy: 0).descendants(matching: .button)
-            .matching(NSPredicate(format: "label == %@", "New Project")).allElementsBoundByIndex.filter { $0.isHittable }
+        func confirmationChoices() -> [XCUIElement] {
+            let containers = dialogs.count > 0 ? dialogs : windows
+            guard containers.count == 1 else { return [] }
+            return containers.element(boundBy: 0).descendants(matching: .button)
+                .matching(NSPredicate(format: "label == %@", "New Project")).allElementsBoundByIndex.filter { $0.isHittable }
+        }
+        try wait("unique next step in successful local installation") { confirmationChoices().count == 1 }
+        try stage("installed-and-activated", fields: ["packID": "musicvideo", "version": "0.6.0", "schema": "musicvideo/3.0.0"])
+        let choices = confirmationChoices()
         try require(choices.count == 1, "Local installer next step is ambiguous")
         try click(choices[0], "Local installer New Project")
         let project = URL(fileURLWithPath: try string("project"))
@@ -387,7 +387,7 @@ final class UserJourneyTests: XCTestCase {
         try generation.write(to: generationFile, options: .atomic)
         return ["workingKey": root.lastPathComponent, "workingFiles": files, "generationSHA256": try digest(generationFile),
                 "rootEntries": entries, "pipelineEntries": pipelineEntries, "audioEntries": audioEntries,
-                "trackUploaded": !audioEntries.isEmpty]
+                "trackUploaded": audioEntries.contains { $0 != ".gitkeep" }]
     }
 
     func testTimelineTransportThroughInstalledApp() throws {
