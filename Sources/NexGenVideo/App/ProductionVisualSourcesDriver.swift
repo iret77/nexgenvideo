@@ -320,6 +320,7 @@ final class ProductionVisualSourcesDriver {
         guard let root = target.contentView else { throw GateBlocked("The native content view disappeared.") }
         var previousClip: NSClipView?
         var previousDocument: NSView?
+        var previousHorizontal = false
         var response: WheelResponse?
         // A lazy stack drops a row a step scrolled past; its last document frame stays the target of the next step.
         var lost: (scroll: NSScrollView, document: NSView, frame: NSRect)?
@@ -357,18 +358,22 @@ final class ProductionVisualSourcesDriver {
                 throw GateBlocked("Control exceeds its scroll viewport: " + id)
             }
             guard let document = scroll.documentView else { throw GateBlocked("The native scroll document disappeared: " + id) }
-            let distance = frame.midY - clip.bounds.midY
-            guard distance.isFinite, frame.maxY > clip.bounds.maxY || frame.minY < clip.bounds.minY else {
+            let vertical = frame.maxY > clip.bounds.maxY || frame.minY < clip.bounds.minY
+            let horizontal = !vertical && (frame.maxX > clip.bounds.maxX || frame.minX < clip.bounds.minX)
+            let distance = vertical ? frame.midY - clip.bounds.midY : frame.midX - clip.bounds.midX
+            guard distance.isFinite, vertical || horizontal else {
                 let targetInWindow: [Double] = view.map { rect($0.convert($0.bounds, to: nil)) } ?? []
                 try record("unreachable scroll target", fields: ["id": id, "window": target.windowNumber,
                     "targetInClip": rect(frame), "clipBounds": rect(clip.bounds), "documentFrame": rect(document.frame),
                     "targetInWindow": targetInWindow, "controlLost": view == nil,
                     "backingScale": target.backingScaleFactor])
-                throw GateBlocked("The control cannot be revealed by vertical scrolling: " + id)
+                throw GateBlocked("The control cannot be revealed by scrolling: " + id)
             }
             let targetInDocument = clip.convert(frame, to: document)
-            let prior = previousClip === clip && previousDocument === document ? response : nil
-            let delta = Self.revealWheelDelta(distance: distance, flipped: clip.isFlipped, viewport: clip.bounds.height, prior: prior)
+            let prior = previousClip === clip && previousDocument === document && previousHorizontal == horizontal ? response : nil
+            // Clip origins grow rightwards, so the horizontal axis behaves like a flipped vertical one.
+            let delta = Self.revealWheelDelta(distance: distance, flipped: horizontal || clip.isFlipped,
+                                              viewport: horizontal ? clip.bounds.width : clip.bounds.height, prior: prior)
             let visibleArea = clip.visibleRect
             guard let wheelPoint = exposedWheelPoint(in: clip, scroll: scroll, root: root, window: target) else {
                 try record("scroll viewport has no exposed input point", fields: ["id": id, "viewport": rect(visibleArea),
@@ -396,7 +401,7 @@ final class ProductionVisualSourcesDriver {
             let posted: Bool
             do {
                 posted = try await postWheel(delta: delta, at: CGPoint(x: point.x, y: screen.frame.height - point.y),
-                                             in: target, transaction: transaction) {
+                                             in: target, transaction: transaction, horizontal: horizontal) {
                     guard target.contentView === root, target.isKeyWindow else { throw GateBlocked("The scroll window changed: " + id) }
                     root.layoutSubtreeIfNeeded()
                     if let view {
@@ -492,9 +497,11 @@ final class ProductionVisualSourcesDriver {
             }
             previousClip = clip
             previousDocument = document
-            response = WheelResponse(delta: delta, displacement: clip.bounds.minY - before.y)
+            previousHorizontal = horizontal
+            response = WheelResponse(delta: delta, displacement: horizontal ? clip.bounds.minX - before.x : clip.bounds.minY - before.y)
             if settledControl == nil { lost = (scroll: scroll, document: document, frame: targetInDocument) }
-            interactions.append(["kind": "wheel", "id": id, "delta": delta, "windowSettle": unreportedSettle ?? [:],
+            interactions.append(["kind": "wheel", "id": id, "delta": delta, "axis": horizontal ? "horizontal" : "vertical",
+                "windowSettle": unreportedSettle ?? [:],
                 "before": [before.x, before.y], "after": [clip.bounds.origin.x, clip.bounds.origin.y],
                 "nativeScrollEnded": completion.ended, "settledGeometry": previousGeometry.map(rect),
                 "controlReplaced": settledControl !== view, "controlLost": settledControl == nil,
@@ -518,13 +525,13 @@ final class ProductionVisualSourcesDriver {
     }
 
     private func postWheel(delta: Int32, at location: CGPoint, in target: NSWindow, transaction: UUID?,
-                           ifNeeded: () throws -> Bool) async throws -> Bool {
+                           horizontal: Bool = false, ifNeeded: () throws -> Bool) async throws -> Bool {
         let token = try transaction ?? NativeAcceptancePointer.claim()
         defer { if transaction == nil { NativeAcceptancePointer.release(token) } }
         guard CGPreflightPostEventAccess() else { throw GateBlocked("Native wheel input needs event-posting permission.") }
         try await ProductionNativeReadingAcceptance.movePointer(to: location, window: target, driver: self, transaction: token)
         guard try ifNeeded() else { return false }
-        for event in try HangDiagnosticReplay.scrollGestureEvents(delta: delta, location: location) {
+        for event in try HangDiagnosticReplay.scrollGestureEvents(delta: delta, location: location, horizontal: horizontal) {
             guard let input = event.cgEvent else { throw GateBlocked("The native wheel event is unavailable.") }
             input.post(tap: .cghidEventTap)
             try await Task.sleep(for: .milliseconds(30))
@@ -1513,7 +1520,7 @@ final class ProductionVisualSourcesDriver {
         let environment = ProcessInfo.processInfo.environment
         guard let directory = environment["NGV_FILE_DIALOG_EVIDENCE"] else { return false }
         let scenario = environment["NGV_FILE_DIALOG_TEST_CASE"]
-        guard ["musicvideo-intake", "private-audio", "bpy", "filmreview", "performance", "appnle", "genericnle", "settings", "packresume-start", "packresume-finish"].contains(scenario ?? "") else {
+        guard ["musicvideo-intake", "private-audio", "bpy", "bpy-storage-isolation", "filmreview", "performance", "appnle", "genericnle", "settings", "packresume-start", "packresume-finish"].contains(scenario ?? "") else {
             throw GateBlocked("Unknown native dialog test case.")
         }
         var root = URL(fileURLWithPath: directory, isDirectory: true)
@@ -2336,19 +2343,28 @@ enum NativeAcceptancePointer {
         return nil
     }
 
-    private static func accessibilityControl(from leaf: AnyObject, window: NSWindow, point: NSPoint,
-                                             trace: inout [[String: Any]]) throws -> (AnyObject, NSAccessibility.Role, NSRect)? {
+    struct AccessibilityAncestry {
+        let control: (AnyObject, NSAccessibility.Role, NSRect)?
+        let surface: (AnyObject, NSAccessibility.Role)?
+    }
+
+    static let opaqueProviderGroupRole = "AXOpaqueProviderGroup"
+
+    private static func accessibilityControl(from leaf: AnyObject, receiver: NSView, window: NSWindow, point: NSPoint,
+                                             trace: inout [[String: Any]]) throws -> AccessibilityAncestry {
         var element: AnyObject? = leaf
         var control: (AnyObject, NSAccessibility.Role, NSRect)?
+        var surface: (AnyObject, NSAccessibility.Role)?
         var visited = Set<ObjectIdentifier>()
         var originalWindow = false
+        var steppedOverReceiver = false
         let roles: Set<String> = [kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole, kAXTextFieldRole,
             kAXTextAreaRole, kAXPopUpButtonRole, kAXMenuButtonRole, kAXMenuItemRole, kAXComboBoxRole,
             kAXSliderRole, kAXDisclosureTriangleRole, kAXIncrementorRole, kAXColorWellRole]
         let surfaces: Set<String> = [kAXGroupRole, kAXStaticTextRole, kAXImageRole, kAXScrollAreaRole,
             kAXSplitGroupRole, kAXListRole, kAXRowRole, kAXCellRole, kAXTableRole, kAXColumnRole,
             kAXOutlineRole, kAXToolbarRole, kAXHeadingRole, kAXTabGroupRole, kAXRadioGroupRole,
-            kAXLayoutAreaRole, kAXLayoutItemRole, kAXValueIndicatorRole, kAXSplitterRole]
+            kAXLayoutAreaRole, kAXLayoutItemRole, kAXValueIndicatorRole, kAXSplitterRole, opaqueProviderGroupRole]
         for _ in 0..<32 {
             guard let current = element, visited.insert(ObjectIdentifier(current)).inserted else { break }
             trace.append(["type": String(reflecting: type(of: current))])
@@ -2361,12 +2377,28 @@ enum NativeAcceptancePointer {
             let actualRole = readRole?()
             trace[trace.count - 1]["roleGetter"] = readRole != nil
             trace[trace.count - 1]["role"] = actualRole?.rawValue ?? "nil"
+            let avPlayerAboveControl = actualRole?.rawValue == kAXUnknownRole && current is AVPlayerView && control != nil
+            // AppKit skips ignored views; only the one actually receiving the press may be passed over, never a control above it.
+            if !avPlayerAboveControl, control == nil, surface == nil, let view = current as? NSView, !(view is AVPlayerView),
+               actualRole == nil || actualRole?.rawValue == kAXUnknownRole, !view.isAccessibilityElement(),
+               view.window === window, view === receiver || receiver.isDescendant(of: view) {
+                trace[trace.count - 1]["steppedOverNonElementReceiver"] = true
+                steppedOverReceiver = true
+                guard let parent = view.accessibilityParent() else {
+                    trace[trace.count - 1]["parentProvided"] = false
+                    break
+                }
+                trace[trace.count - 1]["parentProvided"] = true
+                element = parent as AnyObject
+                continue
+            }
             // AVKit's player view reports AXUnknown while containing its native transport controls.
             guard let currentRole = actualRole,
-                  roles.contains(currentRole.rawValue) || surfaces.contains(currentRole.rawValue)
-                    || (currentRole.rawValue == kAXUnknownRole && current is AVPlayerView && control != nil) else {
+                  roles.contains(currentRole.rawValue) || surfaces.contains(currentRole.rawValue) || avPlayerAboveControl,
+                  !(steppedOverReceiver && control == nil && roles.contains(currentRole.rawValue)) else {
                 throw GateBlocked("The pointer accessibility ancestry has an unknown role.")
             }
+            if surface == nil, control == nil, surfaces.contains(currentRole.rawValue) { surface = (current, currentRole) }
             if roles.contains(currentRole.rawValue) {
                 let readFrame: (@MainActor () -> NSRect)? = current.accessibilityFrame
                 let readEnabled = current.isAccessibilityEnabled
@@ -2392,7 +2424,7 @@ enum NativeAcceptancePointer {
             element = parent as AnyObject
         }
         guard originalWindow else { throw GateBlocked("The pointer accessibility ancestry does not prove the original window.") }
-        return control
+        return AccessibilityAncestry(control: control, surface: surface)
     }
 
     static func tabTarget(_ probe: NSView, field: NSTextField, editor: NSTextView, window: NSWindow) throws -> [String: Any] {
@@ -2548,15 +2580,16 @@ enum NativeAcceptancePointer {
         do {
             if let surface = hosting as? any NativeAcceptanceHostingSurface {
                 let leaf = try accessibilityHit(surface.accessibilityHitTest(appKitPoint))
-                let control = try accessibilityControl(from: leaf, window: window, point: appKitPoint, trace: &accessibilityTrace)
-                if let control {
+                let ancestry = try accessibilityControl(from: leaf, receiver: hit, window: window, point: appKitPoint,
+                                                        trace: &accessibilityTrace)
+                if let control = ancestry.control {
                     (accessible, role, accessibleFrame) = control
                     kind = "accessibility-control"
                 } else {
-                    guard let readRole = leaf.accessibilityRole, let leafRole = readRole(),
-                          let leafFrame = leaf.accessibilityFrame?() else { throw GateBlocked("The gesture target has no known role or frame.") }
-                    accessible = leaf
-                    role = leafRole
+                    guard let gesture = ancestry.surface,
+                          let leafFrame = gesture.0.accessibilityFrame?() else { throw GateBlocked("The gesture target has no known role or frame.") }
+                    accessible = gesture.0
+                    role = gesture.1
                     accessibleFrame = leafFrame
                     guard [accessibleFrame.minX, accessibleFrame.minY, accessibleFrame.width, accessibleFrame.height].allSatisfy(\.isFinite),
                           accessibleFrame.width > 0, accessibleFrame.height > 0, accessibleFrame.contains(appKitPoint) else {
@@ -2577,7 +2610,8 @@ enum NativeAcceptancePointer {
                     throw GateBlocked("A disabled or different native view covers the pointer control.")
                 }
                 let leaf = try accessibilityHit(hit.accessibilityHitTest(appKitPoint))
-                guard let control = try accessibilityControl(from: leaf, window: window, point: appKitPoint, trace: &accessibilityTrace) else {
+                guard let control = try accessibilityControl(from: leaf, receiver: hit, window: window, point: appKitPoint,
+                                                             trace: &accessibilityTrace).control else {
                     throw GateBlocked("The native pointer target has no enabled canonical accessibility control.")
                 }
                 let (nativeControl, nativeRole, nativeFrame) = control

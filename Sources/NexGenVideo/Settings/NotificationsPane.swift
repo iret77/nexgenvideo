@@ -18,7 +18,8 @@ struct NotificationsPane: View {
                 SettingsToggleRow(
                     title: "Show system notifications",
                     subtitle: "Notify when generations and background exports finish or fail.",
-                    isOn: $notificationsEnabled
+                    isOn: $notificationsEnabled,
+                    probe: "settings.general.notifications"
                 )
                 .onChange(of: notificationsEnabled) { _, newValue in
                     save(newValue)
@@ -26,7 +27,6 @@ struct NotificationsPane: View {
                         configure()
                     }
                 }
-                .reviewAcceptanceProbe("settings.general.notifications", text: String(notificationsEnabled))
             }
         }
     }

@@ -996,7 +996,7 @@ enum WorkspaceUIAcceptance {
         }
         guard let window = document.windowControllers.compactMap({ $0 as? EditorWindowController }).first?.window,
               let host = window.contentView else { fail("Musicvideo editor window is unavailable", scale: scale) }
-        window.setContentSize(AppTheme.Acceptance.workbenchViewport)
+        window.setContentSize(onScreenContentSize(AppTheme.Acceptance.workbenchViewport, styleMask: window.styleMask))
         window.appearance = NSAppearance(named: .darkAqua)
         document.showWindows()
         window.makeKeyAndOrderFront(nil)
@@ -1498,6 +1498,14 @@ enum WorkspaceUIAcceptance {
             result["evidenceDirectory"] = name
             emit("analysis-remeasurement-owner", scale: scale, fields: result)
         } catch { fail("Analysis remeasurement acceptance: " + error.localizedDescription, scale: scale) }
+    }
+
+    /// The largest requested content size whose window still fits the visible screen, where real pointer input can reach it.
+    static func onScreenContentSize(_ requested: CGSize, styleMask: NSWindow.StyleMask) -> CGSize {
+        guard let visible = NSScreen.screens.first?.visibleFrame else { return requested }
+        let chrome = NSWindow.frameRect(forContentRect: .zero, styleMask: styleMask).size
+        return CGSize(width: min(requested.width, visible.width - chrome.width),
+                      height: min(requested.height, visible.height - chrome.height))
     }
 
     static func revealProbe(_ identifier: String, in window: NSWindow) async -> Bool {
@@ -2698,14 +2706,16 @@ extension WorkspaceUIAcceptance {
         } catch { fail("could not request the Storyboard approval: \(error.localizedDescription)", scale: scale) }
         editor.cockpitTab = .pipeline
         editor.cockpitPackSurfaceID = nil
+        let reviewStyle: NSWindow.StyleMask = [.titled, .closable]
+        let reviewViewport = onScreenContentSize(AppTheme.Acceptance.musicvideoViewport, styleMask: reviewStyle)
         let host = NSHostingView(rootView: HStack(spacing: AppTheme.Spacing.lg) {
             ProjectCockpitView().frame(width: AppTheme.Acceptance.pipelineOverviewWidth)
             AgentPanelView()
         }.interfaceStyle(palette: editor.projectPalette).environment(editor)
-            .frame(width: AppTheme.Acceptance.musicvideoViewport.width, height: AppTheme.Acceptance.musicvideoViewport.height)
+            .frame(width: reviewViewport.width, height: reviewViewport.height)
             .background(AppTheme.Background.surfaceColor))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1380, height: 950),
-            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: reviewViewport),
+            styleMask: reviewStyle, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.appearance = NSAppearance(named: .darkAqua)
@@ -2772,7 +2782,7 @@ extension WorkspaceUIAcceptance {
             editor.agentService.pendingGateApproval?.id == approval.id && showsStoryboard(requested, .current)
         }
         func activate(_ identifier: String, _ failure: String) async {
-            _ = await revealProbe(identifier, in: window)
+            guard await revealProbe(identifier, in: window) else { reject("\(failure): the control is not fully visible") }
             if let reason = click(identifier: identifier, in: window) { reject("\(failure): \(reason)") }
         }
         await activate("agent.gate.open", "Open Storyboard could not be clicked")
@@ -2891,7 +2901,7 @@ extension WorkspaceUIAcceptance {
             if fixture.document.windowControllers.isEmpty { fixture.document.makeWindowControllers() }
             guard let window = fixture.document.windowControllers.compactMap({ $0 as? EditorWindowController }).first?.window,
                   let host = window.contentView else { throw ToolError("The planning fixture has no native document window.") }
-            window.setContentSize(AppTheme.Acceptance.musicvideoViewport)
+            window.setContentSize(onScreenContentSize(AppTheme.Acceptance.musicvideoViewport, styleMask: window.styleMask))
             window.center(); window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             editor.setWorkspaceFocus(.production)
@@ -3030,7 +3040,7 @@ extension WorkspaceUIAcceptance {
         let editor = document.editorViewModel
         guard let window = document.windowControllers.compactMap({ $0 as? EditorWindowController }).first?.window,
               let host = window.contentView else { fail("native production editor is unavailable", scale: scale) }
-        window.setContentSize(AppTheme.Acceptance.workbenchViewport)
+        window.setContentSize(onScreenContentSize(AppTheme.Acceptance.workbenchViewport, styleMask: window.styleMask))
         window.appearance = NSAppearance(named: .darkAqua)
         document.showWindows()
         window.makeKeyAndOrderFront(nil)
@@ -3069,9 +3079,10 @@ extension WorkspaceUIAcceptance {
                           }), let inspector = panelView(in: host, identifier: "inspectorPanel") else {
                         fail("storyboard shot did not bind its technical inspector", scale: scale)
                     }
-                    let text = renderedAccessibilityText(in: inspector).joined(separator: "\n")
-                    guard fields.allSatisfy({ text.contains($0.0) && text.contains($0.1) }),
-                          text.contains("AI generation"),
+                    let rendered = inspectorFields(in: inspector)
+                    let text = rendered.map { $0.label + "\n" + $0.value }.joined(separator: "\n")
+                    guard fields.allSatisfy({ field in rendered.contains { $0.label == field.0 && $0.value == field.1 } }),
+                          rendered.contains(where: { $0.value == "AI generation" }),
                           !text.contains(shotID == "chorus1.01" ? "Slow dolly" : "Slow push in"),
                           !["basis: inferred", "angle:", "height:", "lens_hint", "eye_level", "wide.noon"]
                             .contains(where: text.contains) else {
@@ -3456,6 +3467,14 @@ extension WorkspaceUIAcceptance {
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return (text, ["text": text, "lines": lines, "usesLanguageCorrection": correctingLanguage,
             "customWords": [String](), "minimumTextHeight": 0])
+    }
+
+    private static func inspectorFields(in view: NSView) -> [(label: String, value: String)] {
+        if let probe = view as? AppRelaunchClickProbeView, !probe.isHiddenOrHasHiddenAncestor,
+           let identifier = probe.identifier?.rawValue, identifier.hasPrefix(StoryboardShotInspector.fieldProbePrefix) {
+            return [(String(identifier.dropFirst(StoryboardShotInspector.fieldProbePrefix.count)), probe.acceptanceText ?? "")]
+        }
+        return view.subviews.flatMap(inspectorFields)
     }
 
     private static func renderedAccessibilityText(in view: NSView) -> [String] {

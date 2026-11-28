@@ -957,6 +957,17 @@ struct NativePointerInteractionTests {
         override func isAccessibilityEnabled() -> Bool { true }
     }
 
+    @MainActor private final class NonElementReceiver: NSView {
+        var role: NSAccessibility.Role?
+        var element = false
+        var parentElement: (any AnyObject & Sendable)?
+        var downs = 0
+        override func accessibilityRole() -> NSAccessibility.Role? { MainActor.assumeIsolated { role?.rawValue }.map { NSAccessibility.Role(rawValue: $0) } }
+        override func isAccessibilityElement() -> Bool { MainActor.assumeIsolated { element } }
+        override func accessibilityParent() -> Any? { MainActor.assumeIsolated { () -> (any AnyObject & Sendable)? in parentElement } }
+        override func mouseDown(with event: NSEvent) { downs += 1 }
+    }
+
     private struct DisabledSibling: NSViewRepresentable {
         func makeNSView(context: Context) -> NSButton {
             let button = NSButton(title: "Unrelated disabled control", target: nil, action: nil)
@@ -1358,6 +1369,64 @@ struct NativePointerInteractionTests {
         #expect(!CGEventSource.buttonState(.combinedSessionState, button: .left))
         #expect(try #require(fixture.probe("Undo")) === probe)
         #expect(fixture.window.convertToScreen(probe.convert(probe.bounds, to: nil)) == frame)
+    }
+
+    @Test func lazyContainersAndIgnoredReceiversStayGestureSurfacesNeverControls() async throws {
+        let fixture = try await Fixture("lazy-container-surfaces")
+        defer { fixture.close() }
+        try await fixture.ready()
+        let root = try #require(fixture.window.contentView as? Hosting)
+        defer { root.substitutedHit = nil }
+        func originalTarget(_ title: String) throws -> [String: Any] {
+            let guardEvidence = try #require(try fixture.input(title)["preDownGuard"] as? [String: Any])
+            return try #require(guardEvidence["originalTarget"] as? [String: Any])
+        }
+        try await fixture.driver.reveal("pointer.Card", in: fixture.window)
+        let card = try #require(fixture.probe("Card"))
+        let lazyRole = NSAccessibility.Role(rawValue: NativeAcceptancePointer.opaqueProviderGroupRole)
+        root.substitutedHit = ReplacementHit(window: fixture.window, frame: fixture.window.convertToScreen(card.convert(card.bounds, to: nil)),
+                                             role: lazyRole)
+        try await fixture.moveAway()
+        try await fixture.driver.click("pointer.Card", in: fixture.window)
+        try await fixture.driver.wait("lazy container gesture callback") { fixture.capture.count("Card") == 1 }
+        try delivered("Card", in: fixture)
+        #expect(try originalTarget("Card")["kind"] as? String == "gesture-surface")
+        #expect(try originalTarget("Card")["accessibilityRole"] as? String == lazyRole.rawValue)
+
+        let receiver = NonElementReceiver(frame: NSRect(x: root.bounds.midX - 40, y: root.bounds.midY - 16, width: 80, height: 32))
+        let marker = AppRelaunchClickProbeView(frame: receiver.bounds)
+        marker.identifier = NSUserInterfaceItemIdentifier("pointer.Ignored")
+        marker.acceptanceState = true
+        receiver.addSubview(marker)
+        root.addSubview(receiver)
+        defer { receiver.removeFromSuperview() }
+        let receiverFrame = fixture.window.convertToScreen(receiver.convert(receiver.bounds, to: nil))
+        root.substitutedHit = receiver
+        let counter = DownCounter()
+        defer { counter.close() }
+        receiver.parentElement = ReplacementHit(window: fixture.window, frame: receiverFrame, role: .group)
+        try await fixture.moveAway()
+        try await fixture.driver.click("pointer.Ignored", in: fixture.window)
+        #expect(receiver.downs == 1)
+        #expect(try fixture.input("Ignored")["status"] as? String == "delivered")
+        #expect(try originalTarget("Ignored")["kind"] as? String == "gesture-surface")
+        #expect(try originalTarget("Ignored")["accessibilityRole"] as? String == kAXGroupRole)
+        let downsAfterDelivery = counter.count
+        for refusal in ["control-above-receiver", "role-less-element"] {
+            receiver.element = refusal == "role-less-element"
+            receiver.parentElement = ReplacementHit(window: fixture.window, frame: receiverFrame,
+                                                    role: refusal == "role-less-element" ? .group : .button)
+            try await fixture.moveAway()
+            do {
+                try await fixture.driver.click("pointer.Ignored", in: fixture.window)
+                Issue.record("An ignored receiver qualified a target it does not deliver to: " + refusal)
+            } catch {
+                #expect((error as? GateBlocked)?.message == "The pointer accessibility ancestry has an unknown role.")
+            }
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(counter.count == downsAfterDelivery)
+            #expect(receiver.downs == 1)
+        }
     }
 
     @MainActor private final class TaskBox {

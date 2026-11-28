@@ -159,11 +159,13 @@ private struct ProductionObligationRow: View {
                 Text(alternative).foregroundStyle(AppTheme.Text.secondaryColor)
             }
             if !skip {
-                Picker("Reference", selection: $assetID) {
-                    Text("Choose a prepared asset").tag("")
-                    ForEach(candidates, id: \.id) { asset in Text(assetLabel(asset)).tag(asset.id) }
-                }.disabled(!canEdit)
-                    .reviewAcceptanceProbe("production.references.asset.\(shot.shotID).\(obligation.id)", text: assetID)
+                LabeledContent("Reference") {
+                    Picker("Reference", selection: $assetID) {
+                        Text("Choose a prepared asset").tag("")
+                        ForEach(candidates, id: \.id) { asset in Text(assetLabel(asset)).tag(asset.id) }
+                    }.labelsHidden().disabled(!canEdit)
+                        .reviewAcceptanceProbe("production.references.asset.\(shot.shotID).\(obligation.id)", text: assetID)
+                }
                 if candidates.isEmpty {
                     Text("No prepared asset satisfies this requirement yet.").foregroundStyle(AppTheme.Status.warningColor)
                 }

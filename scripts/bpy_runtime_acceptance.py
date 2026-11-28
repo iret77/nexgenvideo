@@ -734,7 +734,8 @@ def supervise(binary, output, mode, source_sha, timeout):
         postmortem = None
     start = time.time()
     deadline = time.monotonic() + timeout
-    scenario = "bpy" if mode == "runtime" and not environment.get("NGV_SELFTEST_BPY_SCOPE") else None
+    scenario = {None: "bpy", "storage-isolation": "bpy-storage-isolation"}.get(environment.get("NGV_SELFTEST_BPY_SCOPE") or None) \
+        if mode == "runtime" else None
     with session(binary.parents[2], environment, output, scenario) as client, (output / "runtime.log").open("wb") as stdout, (output / "runtime-stderr.log").open("wb") as stderr:
         process = subprocess.Popen([str(binary), "-hangDiagnosticMode", "disabled"],
             env=environment, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr)

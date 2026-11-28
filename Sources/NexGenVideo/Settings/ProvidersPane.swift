@@ -60,9 +60,9 @@ struct ProvidersPane: View {
                     SettingsToggleRow(
                         title: "Allow raw prompts",
                         subtitle: "Send text directly to generation models without NexGenVideo's translation, context, or consistency passes.",
-                        isOn: $allowRawPrompts
+                        isOn: $allowRawPrompts,
+                        probe: "settings.providers.raw"
                     )
-                    .reviewAcceptanceProbe("settings.providers.raw", text: String(allowRawPrompts))
                     if allowRawPrompts {
                         SettingsDivider()
                         SettingsNotice(

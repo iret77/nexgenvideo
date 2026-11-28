@@ -206,17 +206,21 @@ private struct ProductionFrameIterationSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
                     Text("The approved scene and boundary state remain binding. The generated result becomes another candidate; the current frame stays selected.")
-                    Picker("Correct", selection: $reason) {
-                        ForEach(PipelineProductionFrameCandidates.Aspect.allCases) { Text($0.rawValue).tag($0) }
-                    }.reviewAcceptanceProbe("frames.iteration.reason", text: reason.rawValue)
+                    LabeledContent("Correct") {
+                        Picker("Correct", selection: $reason) {
+                            ForEach(PipelineProductionFrameCandidates.Aspect.allCases) { Text($0.rawValue).tag($0) }
+                        }.labelsHidden().reviewAcceptanceProbe("frames.iteration.reason", text: reason.rawValue)
+                    }
                     ForEach(candidateIDs, id: \.self) { id in
                         if let item = snapshot.items.first(where: { $0.id == id }) {
                             SheetThumbnailView(label: "Selected source", path: item.candidate.receipt.frame.path,
                                 projectDir: snapshot.home, tileHeight: AppTheme.Layout.productionAssetPreviewHeight)
-                            Picker("Preserve from this source", selection: Binding(get: { aspects[id] }, set: { aspects[id] = $0 })) {
-                                Text("Choose an aspect").tag(Optional<PipelineProductionFrameCandidates.Aspect>.none)
-                                ForEach(PipelineProductionFrameCandidates.Aspect.allCases) { Text($0.rawValue).tag(Optional($0)) }
-                            }.reviewAcceptanceProbe("frames.iteration.aspect.\(id)", text: aspects[id]?.rawValue ?? "")
+                            LabeledContent("Preserve from this source") {
+                                Picker("Preserve from this source", selection: Binding(get: { aspects[id] }, set: { aspects[id] = $0 })) {
+                                    Text("Choose an aspect").tag(Optional<PipelineProductionFrameCandidates.Aspect>.none)
+                                    ForEach(PipelineProductionFrameCandidates.Aspect.allCases) { Text($0.rawValue).tag(Optional($0)) }
+                                }.labelsHidden().reviewAcceptanceProbe("frames.iteration.aspect.\(id)", text: aspects[id]?.rawValue ?? "")
+                            }
                         }
                     }
                     TextField("Additional direction", text: $note, axis: .vertical)

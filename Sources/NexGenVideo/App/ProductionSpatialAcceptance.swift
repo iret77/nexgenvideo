@@ -4,11 +4,11 @@ import NexGenEngine
 @MainActor
 enum ProductionSpatialAcceptance {
     static func run(output: URL) async throws -> [String: Any] {
+        let hashCancellation = try await isolatedHashCancellation(output: output)
         var opened: ProductionPlanningAcceptanceFixture.Context?
         var selectedScene: SpatialSceneHead?
         var nativeSceneUI: [[String: Any]] = []
         var postCommitCancellation: [String: String] = [:]
-        var hashCancellation: [String: String] = [:]
         var historyAdmission: [String: Any] = [:]
         defer { opened?.document.close() }
         let context = try await ProductionPlanningAcceptanceFixture.makeScript { value in
@@ -18,7 +18,6 @@ enum ProductionSpatialAcceptance {
             let native = try await ProductionSceneUIAcceptance.run(context: value, output: output)
             selectedScene = native.0; nativeSceneUI = native.1
             postCommitCancellation = try await ProductionSpatialCommitCancellationAcceptance.run(context: value, output: output)
-            hashCancellation = try await ProductionSpatialHashCancellationAcceptance.run(context: value, output: output)
         }
         guard let selectedScene else { throw failed("The real location was not retained.") }
         let root = context.dataRoot
@@ -138,6 +137,19 @@ enum ProductionSpatialAcceptance {
             "nativeStoryboardUI": nativeStoryboardUI, "nativeBibleUI": nativeBibleUI,
             "promotion": promotion, "referencePurpose": referencePurpose, "postCommitCancellation": postCommitCancellation,
             "hashCancellation": hashCancellation, "historyAdmission": historyAdmission]
+    }
+
+    // Every later location check hashes all scenes, so its two 256 MiB fixtures must not join the production project.
+    private static func isolatedHashCancellation(output: URL) async throws -> [String: String] {
+        var opened: ProductionPlanningAcceptanceFixture.Context?
+        var evidence: [String: String] = [:]
+        defer { opened?.document.close() }
+        _ = try await ProductionPlanningAcceptanceFixture.makeScript(beforeDesignApproval: { context in
+            opened = context
+            NSDocumentController.shared.addDocument(context.document)
+            evidence = try await ProductionSpatialHashCancellationAcceptance.run(context: context, output: output)
+        })
+        return evidence
     }
 
     private static func failed(_ message: String) -> GateBlocked { GateBlocked("Spatial production acceptance: " + message) }
