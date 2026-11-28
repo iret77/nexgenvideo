@@ -182,7 +182,7 @@ enum ProductionV2FilmAcceptance {
         try driver.record("unrecorded film review preserved", fields: ["samePlayer": true,
             "wholePlaybackRetained": true, "draftObservationRetained": true, "findingAction": unsavedOpen])
         for cut in cuts {
-            try await driver.picker("sequence.cut", title: "Frame \(cut)", expected: String(cut), in: window)
+            try await driver.picker("sequence.cut", title: ProductionSequenceReviewView.boundaryTitle(cut), expected: String(cut), in: window)
             try await driver.click("sequence.inspect-boundary", in: window)
             let start = max(0, cut - Int(fps.rounded(.up))), end = min(frames, cut + Int(fps.rounded(.up)))
             try await driver.wait("picture boundary seek completed") {

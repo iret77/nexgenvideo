@@ -190,9 +190,11 @@ struct ProductionSequenceReviewView: View {
         }
     }
 
+    static func boundaryTitle(_ frame: Int) -> String { "Frame " + String(frame) }
+
     private func boundaryPicker(_ snapshot: PipelineProductionSequenceReviewStore.Snapshot) -> some View {
         Picker("Picture boundary", selection: Binding(get: { cut }, set: { cut = $0 })) {
-            ForEach(snapshot.cutFrames, id: \.self) { frame in Text("Frame \(frame)").tag(frame) }
+            ForEach(snapshot.cutFrames, id: \.self) { frame in Text(verbatim: Self.boundaryTitle(frame)).tag(frame) }
         }.disabled(busy).reviewAcceptanceProbe("sequence.cut", text: String(cut))
     }
 
