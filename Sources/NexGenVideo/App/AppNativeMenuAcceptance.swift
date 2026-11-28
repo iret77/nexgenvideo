@@ -49,8 +49,9 @@ enum AppNativeMenuAcceptance {
         let sent = MenuActionObserver()
         defer { NotificationCenter.default.removeObserver(begin); NotificationCenter.default.removeObserver(end); sent.close() }
         let location = NSPoint(x: content.bounds.minX, y: content.isFlipped ? content.bounds.minY : content.bounds.maxY)
-        // Own-process AX cannot locate the menu-bar title on the main thread; the same submenu tracks in its own job instead.
-        Task { @MainActor in tracking.selected = root.popUp(positioning: nil, at: location, in: content) }
+        // Own-process AX cannot locate the menu-bar title on the main thread; a run-loop perform tracks the same submenu instead.
+        let presenter = MenuPopUpPresenter(menu: root, location: location, view: content) { tracking.selected = $0 }
+        presenter.perform(#selector(MenuPopUpPresenter.present), with: nil, afterDelay: 0, inModes: [.common])
         do {
             try await driver.wait("actual application menu " + path.joined(separator: " / ")) { tracking.ended || tracking.error != nil }
         } catch { root.cancelTracking(); throw error }
@@ -239,4 +240,18 @@ private final class MenuActionObserver: NSObject {
     }
 
     func close() { NotificationCenter.default.removeObserver(self) }
+}
+
+@MainActor
+private final class MenuPopUpPresenter: NSObject {
+    private let menu: NSMenu
+    private let location: NSPoint
+    private let view: NSView
+    private let completion: @MainActor (Bool) -> Void
+
+    init(menu: NSMenu, location: NSPoint, view: NSView, completion: @escaping @MainActor (Bool) -> Void) {
+        self.menu = menu; self.location = location; self.view = view; self.completion = completion
+    }
+
+    @objc func present() { completion(menu.popUp(positioning: nil, at: location, in: view)) }
 }
