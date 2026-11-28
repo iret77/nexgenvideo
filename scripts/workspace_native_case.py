@@ -18,6 +18,7 @@ def atomic_json(path, value):
 
 # Seconds without new case evidence: twice the longest in-app wait budget between evidence writes on the case's path.
 IDLE_LIMITS = {'storyboard': 120, 'genericnle': 180}
+BATCH_LIMIT_SECONDS = 300
 
 
 def timeout_for(case):
@@ -135,7 +136,7 @@ def run_batch(executable, output):
              '-AppleLanguages', '(en)', '-AppleLocale', 'en_US'],
              stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, env=environment) as process:
             try:
-                code = process.wait(timeout=300)
+                code = process.wait(timeout=BATCH_LIMIT_SECONDS)
             except subprocess.TimeoutExpired:
                 process.terminate()
                 try: process.wait(timeout=10)
