@@ -320,6 +320,7 @@ final class ProductionVisualSourcesDriver {
         guard let root = target.contentView else { throw GateBlocked("The native content view disappeared.") }
         var previousClip: NSClipView?
         var previousDocument: NSView?
+        var previousHorizontal = false
         var response: WheelResponse?
         // A lazy stack drops a row a step scrolled past; its last document frame stays the target of the next step.
         var lost: (scroll: NSScrollView, document: NSView, frame: NSRect)?
@@ -357,18 +358,22 @@ final class ProductionVisualSourcesDriver {
                 throw GateBlocked("Control exceeds its scroll viewport: " + id)
             }
             guard let document = scroll.documentView else { throw GateBlocked("The native scroll document disappeared: " + id) }
-            let distance = frame.midY - clip.bounds.midY
-            guard distance.isFinite, frame.maxY > clip.bounds.maxY || frame.minY < clip.bounds.minY else {
+            let vertical = frame.maxY > clip.bounds.maxY || frame.minY < clip.bounds.minY
+            let horizontal = !vertical && (frame.maxX > clip.bounds.maxX || frame.minX < clip.bounds.minX)
+            let distance = vertical ? frame.midY - clip.bounds.midY : frame.midX - clip.bounds.midX
+            guard distance.isFinite, vertical || horizontal else {
                 let targetInWindow: [Double] = view.map { rect($0.convert($0.bounds, to: nil)) } ?? []
                 try record("unreachable scroll target", fields: ["id": id, "window": target.windowNumber,
                     "targetInClip": rect(frame), "clipBounds": rect(clip.bounds), "documentFrame": rect(document.frame),
                     "targetInWindow": targetInWindow, "controlLost": view == nil,
                     "backingScale": target.backingScaleFactor])
-                throw GateBlocked("The control cannot be revealed by vertical scrolling: " + id)
+                throw GateBlocked("The control cannot be revealed by scrolling: " + id)
             }
             let targetInDocument = clip.convert(frame, to: document)
-            let prior = previousClip === clip && previousDocument === document ? response : nil
-            let delta = Self.revealWheelDelta(distance: distance, flipped: clip.isFlipped, viewport: clip.bounds.height, prior: prior)
+            let prior = previousClip === clip && previousDocument === document && previousHorizontal == horizontal ? response : nil
+            // Clip origins grow rightwards, so the horizontal axis behaves like a flipped vertical one.
+            let delta = Self.revealWheelDelta(distance: distance, flipped: horizontal || clip.isFlipped,
+                                              viewport: horizontal ? clip.bounds.width : clip.bounds.height, prior: prior)
             let visibleArea = clip.visibleRect
             guard let wheelPoint = exposedWheelPoint(in: clip, scroll: scroll, root: root, window: target) else {
                 try record("scroll viewport has no exposed input point", fields: ["id": id, "viewport": rect(visibleArea),
@@ -396,7 +401,7 @@ final class ProductionVisualSourcesDriver {
             let posted: Bool
             do {
                 posted = try await postWheel(delta: delta, at: CGPoint(x: point.x, y: screen.frame.height - point.y),
-                                             in: target, transaction: transaction) {
+                                             in: target, transaction: transaction, horizontal: horizontal) {
                     guard target.contentView === root, target.isKeyWindow else { throw GateBlocked("The scroll window changed: " + id) }
                     root.layoutSubtreeIfNeeded()
                     if let view {
@@ -492,9 +497,11 @@ final class ProductionVisualSourcesDriver {
             }
             previousClip = clip
             previousDocument = document
-            response = WheelResponse(delta: delta, displacement: clip.bounds.minY - before.y)
+            previousHorizontal = horizontal
+            response = WheelResponse(delta: delta, displacement: horizontal ? clip.bounds.minX - before.x : clip.bounds.minY - before.y)
             if settledControl == nil { lost = (scroll: scroll, document: document, frame: targetInDocument) }
-            interactions.append(["kind": "wheel", "id": id, "delta": delta, "windowSettle": unreportedSettle ?? [:],
+            interactions.append(["kind": "wheel", "id": id, "delta": delta, "axis": horizontal ? "horizontal" : "vertical",
+                "windowSettle": unreportedSettle ?? [:],
                 "before": [before.x, before.y], "after": [clip.bounds.origin.x, clip.bounds.origin.y],
                 "nativeScrollEnded": completion.ended, "settledGeometry": previousGeometry.map(rect),
                 "controlReplaced": settledControl !== view, "controlLost": settledControl == nil,
@@ -518,13 +525,13 @@ final class ProductionVisualSourcesDriver {
     }
 
     private func postWheel(delta: Int32, at location: CGPoint, in target: NSWindow, transaction: UUID?,
-                           ifNeeded: () throws -> Bool) async throws -> Bool {
+                           horizontal: Bool = false, ifNeeded: () throws -> Bool) async throws -> Bool {
         let token = try transaction ?? NativeAcceptancePointer.claim()
         defer { if transaction == nil { NativeAcceptancePointer.release(token) } }
         guard CGPreflightPostEventAccess() else { throw GateBlocked("Native wheel input needs event-posting permission.") }
         try await ProductionNativeReadingAcceptance.movePointer(to: location, window: target, driver: self, transaction: token)
         guard try ifNeeded() else { return false }
-        for event in try HangDiagnosticReplay.scrollGestureEvents(delta: delta, location: location) {
+        for event in try HangDiagnosticReplay.scrollGestureEvents(delta: delta, location: location, horizontal: horizontal) {
             guard let input = event.cgEvent else { throw GateBlocked("The native wheel event is unavailable.") }
             input.post(tap: .cghidEventTap)
             try await Task.sleep(for: .milliseconds(30))

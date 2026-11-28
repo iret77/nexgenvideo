@@ -321,10 +321,11 @@ enum GenericNLEAcceptance {
     static func pointerReveal(target rect: NSRect, viewport: NSRect, scrolled clip: NSRect, document: NSRect,
                               lane: Bool) -> PointerReveal {
         let preferred = NSPoint(x: rect.midX, y: rect.midY)
-        if !lane, viewport.contains(preferred) { return .point(preferred) }
+        // A ruler frame narrower than the pointer span would let point rounding select a neighbouring frame.
+        if !lane, rect.width >= pointerSpan, viewport.contains(preferred) { return .point(preferred) }
         let visibleWidth = min(rect.maxX, viewport.maxX) - max(rect.minX, viewport.minX)
         let visibleHeight = min(rect.maxY, viewport.maxY) - max(rect.minY, viewport.minY)
-        let wide = visibleWidth >= (lane ? laneTargetWidth : min(rect.width, pointerSpan))
+        let wide = visibleWidth >= (lane ? laneTargetWidth : pointerSpan)
         let tall = visibleHeight >= min(rect.height, lane ? viewport.height : pointerSpan)
         if wide && tall {
             if viewport.contains(preferred) { return .point(preferred) }

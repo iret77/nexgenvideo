@@ -39,6 +39,15 @@ struct TimelinePointerRevealTests {
             == .point(NSPoint(x: 2, y: frameZero.midY)))
     }
 
+    @Test func visibleSubPointRulerFrameZoomsBeforeItIsClicked() {
+        let frame = NSRect(x: 400, y: 0, width: 0.047, height: ruler)
+        #expect(reveal(frame, scrolled: start, document: NSRect(x: 0, y: 0, width: 842, height: 194), lane: false)
+            == .zoomIn(anchor: NSPoint(x: frame.midX, y: frame.midY)))
+        let zoomed = NSRect(x: 400, y: 0, width: GenericNLEAcceptance.pointerSpan, height: ruler)
+        #expect(reveal(zoomed, scrolled: start, document: NSRect(x: 0, y: 0, width: 842, height: 194), lane: false)
+            == .point(NSPoint(x: zoomed.midX, y: zoomed.midY)))
+    }
+
     @Test func clipOnANewLowerTrackScrollsDownThenZoomsThenClicksItsCenter() {
         let document = NSRect(x: 0, y: 0, width: 842, height: 244)
         let clip = NSRect(x: 0, y: 136, width: 1.41, height: 46)
