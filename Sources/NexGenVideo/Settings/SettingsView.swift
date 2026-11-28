@@ -507,10 +507,17 @@ struct SettingsToggleRow: View {
     let title: String
     let subtitle: String
     @Binding var isOn: Bool
+    var probe: String?
 
     var body: some View {
         SettingsRow(title: title, subtitle: subtitle) {
-            Toggle("", isOn: $isOn)
+            Group {
+                if let probe {
+                    Toggle("", isOn: $isOn).reviewAcceptanceProbe(probe, text: String(isOn))
+                } else {
+                    Toggle("", isOn: $isOn)
+                }
+            }
                 .reviewAcceptanceProbe("settings.toggle." + title, text: String(isOn))
                 .labelsHidden()
                 .accessibilityLabel(title)

@@ -54,15 +54,17 @@ struct TakeReviewView: View {
             }
             if takes.isEmpty { Text("No recorded video takes. Record a completed render to begin review.") }
             else {
-                Picker("Take", selection: $selectedID) {
-                    Text("Choose a take").tag("")
-                    ForEach(Array(takes.enumerated()), id: \.element.id) { index, choice in
-                        let phase = choice.take.phase == "preview" ? String(localized: "Draft") : String(localized: "Production")
-                        Text("\(choice.shotLabel) · \(phase) · Take \(index + 1) · \(choice.take.recordedAt)").tag(choice.id)
-                    }
+                LabeledContent("Take") {
+                    Picker("Take", selection: $selectedID) {
+                        Text("Choose a take").tag("")
+                        ForEach(Array(takes.enumerated()), id: \.element.id) { index, choice in
+                            let phase = choice.take.phase == "preview" ? String(localized: "Draft") : String(localized: "Production")
+                            Text("\(choice.shotLabel) · \(phase) · Take \(index + 1) · \(choice.take.recordedAt)").tag(choice.id)
+                        }
+                    }.labelsHidden()
+                        .reviewAcceptanceProbe("take.picker", text: selectedID)
+                        .disabled(busy)
                 }
-                    .reviewAcceptanceProbe("take.picker", text: selectedID)
-                    .disabled(busy)
                 if let snapshot {
                     VideoPlayer(player: player).frame(minHeight: AppTheme.Layout.previewMinHeight)
                         .reviewAcceptanceProbe("take.preview.player")
@@ -100,13 +102,15 @@ struct TakeReviewView: View {
                             Text("Check subject and scene identity, including objects when no person is present.")
                                 .foregroundStyle(AppTheme.Text.secondaryColor)
                         }
-                        Picker("Finding", selection: $verdict) {
-                            Text(verdictLabel(.conforms)).tag(TakeReview.Verdict.conforms)
-                            Text("Reject").tag(TakeReview.Verdict.rejected)
-                            if pass != .identity { Text("Accept deviation — explain").tag(TakeReview.Verdict.acceptedDeviation) }
-                            if pass != .identity { Text("Not applicable — explain").tag(TakeReview.Verdict.notApplicable) }
+                        LabeledContent("Finding") {
+                            Picker("Finding", selection: $verdict) {
+                                Text(verdictLabel(.conforms)).tag(TakeReview.Verdict.conforms)
+                                Text("Reject").tag(TakeReview.Verdict.rejected)
+                                if pass != .identity { Text("Accept deviation — explain").tag(TakeReview.Verdict.acceptedDeviation) }
+                                if pass != .identity { Text("Not applicable — explain").tag(TakeReview.Verdict.notApplicable) }
+                            }.labelsHidden()
+                            .reviewAcceptanceProbe("take.verdict", text: verdict.rawValue)
                         }
-                        .reviewAcceptanceProbe("take.verdict", text: verdict.rawValue)
                         TextField("Describe what you observed in this take", text: $observation)
                             .reviewAcceptanceProbe("take.observation", text: observation)
                         HStack {

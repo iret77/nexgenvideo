@@ -85,12 +85,14 @@ struct ProductionPlanTechnicalEditor: View {
                             Text("Planned duration: \(ProductionTimeEntry.seconds(timing.durationTicks, timebase: snapshot.projection.timebase)) s")
                                 .foregroundStyle(AppTheme.Text.secondaryColor)
                         }
-                        Picker("Output", selection: $delivery) {
-                            Text("Generated video").tag(ShotDeliveryModeV1.providerVideo)
-                            if intent?.sourceMode == .generated && intent?.chainKind == ShotPlanningDraftV1.ShotIntent.ChainKind.none {
-                                Text("Animated still").tag(ShotDeliveryModeV1.timelineAnimatedStill)
-                            }
-                        }.disabled(!editable).reviewAcceptanceProbe("production.technical.delivery", state: editable, text: delivery.rawValue)
+                        LabeledContent("Output") {
+                            Picker("Output", selection: $delivery) {
+                                Text("Generated video").tag(ShotDeliveryModeV1.providerVideo)
+                                if intent?.sourceMode == .generated && intent?.chainKind == ShotPlanningDraftV1.ShotIntent.ChainKind.none {
+                                    Text("Animated still").tag(ShotDeliveryModeV1.timelineAnimatedStill)
+                                }
+                            }.labelsHidden().disabled(!editable).reviewAcceptanceProbe("production.technical.delivery", state: editable, text: delivery.rawValue)
+                        }
                         if delivery == .providerVideo { videoFields(snapshot) }
                         else {
                             Text("Frames supplies the approved image. The timeline animates it across the complete planned shot.")
@@ -138,30 +140,36 @@ struct ProductionPlanTechnicalEditor: View {
 
     private func videoFields(_ snapshot: PipelineProductionPlanWriter.CandidateSnapshot) -> some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-            Picker("Model", selection: $candidateID) {
-                Text(snapshot.currentChange.candidateID == nil ? "Choose an available model" : "Choose model").tag(String?.none)
-                ForEach(snapshot.candidates) { candidate in
-                    Text("\(candidate.displayName) · \(candidate.offering.providerID)").tag(Optional(candidate.id))
-                }
-            }.reviewAcceptanceProbe("production.technical.model", state: editable, text: candidateID ?? "")
+            LabeledContent("Model") {
+                Picker("Model", selection: $candidateID) {
+                    Text(snapshot.currentChange.candidateID == nil ? "Choose an available model" : "Choose model").tag(String?.none)
+                    ForEach(snapshot.candidates) { candidate in
+                        Text("\(candidate.displayName) · \(candidate.offering.providerID)").tag(Optional(candidate.id))
+                    }
+                }.labelsHidden().reviewAcceptanceProbe("production.technical.model", state: editable, text: candidateID ?? "")
+            }
             if snapshot.candidates.isEmpty {
                 Text("No connected provider currently offers a verified video model. Connect a provider and refresh its models in Settings.")
                     .foregroundStyle(AppTheme.Status.warningColor)
             }
             if let candidate {
-                Picker("Provider mode", selection: $modeID) {
-                    Text("Choose mode").tag(String?.none)
-                    ForEach(candidate.modeIDs, id: \.self) {
-                        Text($0.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ").capitalized).tag(Optional($0))
-                    }
-                }.reviewAcceptanceProbe("production.technical.mode", state: editable, text: modeID ?? "")
-                Picker("Resolution", selection: $resolution) {
-                    Text("Provider default").tag(String?.none)
-                    if let resolution, !candidate.resolutions.contains(resolution) {
-                        Text("Unavailable: \(resolution)").tag(Optional(resolution)).disabled(true)
-                    }
-                    ForEach(candidate.resolutions, id: \.self) { Text($0).tag(Optional($0)) }
-                }.reviewAcceptanceProbe("production.technical.resolution", state: editable, text: resolution ?? "")
+                LabeledContent("Provider mode") {
+                    Picker("Provider mode", selection: $modeID) {
+                        Text("Choose mode").tag(String?.none)
+                        ForEach(candidate.modeIDs, id: \.self) {
+                            Text($0.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ").capitalized).tag(Optional($0))
+                        }
+                    }.labelsHidden().reviewAcceptanceProbe("production.technical.mode", state: editable, text: modeID ?? "")
+                }
+                LabeledContent("Resolution") {
+                    Picker("Resolution", selection: $resolution) {
+                        Text("Provider default").tag(String?.none)
+                        if let resolution, !candidate.resolutions.contains(resolution) {
+                            Text("Unavailable: \(resolution)").tag(Optional(resolution)).disabled(true)
+                        }
+                        ForEach(candidate.resolutions, id: \.self) { Text($0).tag(Optional($0)) }
+                    }.labelsHidden().reviewAcceptanceProbe("production.technical.resolution", state: editable, text: resolution ?? "")
+                }
                 if !candidate.durationValues.isEmpty {
                     Text("Available durations: \(candidate.durationValues.map { "\($0) s" }.joined(separator: ", "))")
                         .foregroundStyle(AppTheme.Text.secondaryColor)
@@ -169,9 +177,11 @@ struct ProductionPlanTechnicalEditor: View {
                     Text("Available duration: \(minimum)–\(maximum) s").foregroundStyle(AppTheme.Text.secondaryColor)
                 }
             }
-            Picker("Conditioning", selection: $conditioning) {
-                ForEach(conditioningChoices, id: \.self) { Text(conditioningLabel($0)).tag($0) }
-            }.reviewAcceptanceProbe("production.technical.conditioning", state: editable, text: conditioning.rawValue)
+            LabeledContent("Conditioning") {
+                Picker("Conditioning", selection: $conditioning) {
+                    ForEach(conditioningChoices, id: \.self) { Text(conditioningLabel($0)).tag($0) }
+                }.labelsHidden().reviewAcceptanceProbe("production.technical.conditioning", state: editable, text: conditioning.rawValue)
+            }
             if [.end, .startEnd].contains(conditioning) { endBoundaryFields }
             TextField("Generated duration (s)", text: $nativeDuration)
                 .reviewAcceptanceProbe("production.technical.duration", text: nativeDuration)

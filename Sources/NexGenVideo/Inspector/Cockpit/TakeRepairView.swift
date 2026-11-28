@@ -61,10 +61,12 @@ struct TakeRepairView: View {
                 }
                 Text("A failed iteration needs a complete reviewed batch failing on the same axis. Provider errors and unreviewed outputs do not prove a model limit. No recommendation requires another paid run.")
                     .foregroundStyle(AppTheme.Text.secondaryColor)
-                Picker("Next action", selection: $operation) {
-                    ForEach(TakeRepairPlan.Operation.allCases, id: \.self) { Text($0.label).tag($0) }
-                }.disabled(busy)
-                    .reviewAcceptanceProbe("take.repair.operation", state: !busy, text: operation.rawValue)
+                LabeledContent("Next action") {
+                    Picker("Next action", selection: $operation) {
+                        ForEach(TakeRepairPlan.Operation.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }.labelsHidden().disabled(busy)
+                        .reviewAcceptanceProbe("take.repair.operation", state: !busy, text: operation.rawValue)
+                }
                 TextField("Explain the single change, clean rewrite or stop", text: $reason).disabled(busy)
                     .reviewAcceptanceProbe("take.repair.reason", state: !busy, text: reason)
                 DisclosureSection("Iteration limits", probe: "take.repair.limits") {
