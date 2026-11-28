@@ -91,8 +91,8 @@ struct ProductionPlanTechnicalEditor: View {
                                 if intent?.sourceMode == .generated && intent?.chainKind == ShotPlanningDraftV1.ShotIntent.ChainKind.none {
                                     Text("Animated still").tag(ShotDeliveryModeV1.timelineAnimatedStill)
                                 }
-                            }.labelsHidden().disabled(!editable).reviewAcceptanceProbe("production.technical.delivery", state: editable, text: delivery.rawValue)
-                        }
+                            }.labelsHidden().reviewAcceptanceProbe("production.technical.delivery", state: editable, text: delivery.rawValue)
+                        }.disabled(!editable)
                         if delivery == .providerVideo { videoFields(snapshot) }
                         else {
                             Text("Frames supplies the approved image. The timeline animates it across the complete planned shot.")

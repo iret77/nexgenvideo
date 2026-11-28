@@ -86,8 +86,7 @@ struct TimelineStyleReviewView: View {
                                 }
                             }.labelsHidden()
                             .reviewAcceptanceProbe("style.choice.\(criterion.auditKey)", text: choices[criterion.auditKey]?.rawValue ?? "unreviewed")
-                            .disabled(busy || snapshot.targetsByCriterion[criterion.auditKey]?.isEmpty == true)
-                        }
+                        }.disabled(busy || snapshot.targetsByCriterion[criterion.auditKey]?.isEmpty == true)
                         TextField("Observation and time range, or reason for accepting the deviation", text: Binding(
                             get: { observations[criterion.auditKey] ?? "" }, set: { observations[criterion.auditKey] = $0 }), axis: .vertical)
                             .reviewAcceptanceProbe("style.observation.\(criterion.auditKey)", text: observations[criterion.auditKey] ?? "")

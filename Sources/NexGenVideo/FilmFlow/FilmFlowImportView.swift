@@ -130,8 +130,8 @@ struct FilmFlowImportView: View {
                     Picker("FilmFlow project", selection: $projectID) {
                         Text("Choose a project").tag("")
                         ForEach(projects) { project in Text(project.title + " · " + project.role).tag(project.projectId) }
-                    }.labelsHidden().disabled(!available).reviewAcceptanceProbe("filmflow.project", state: available, text: projectID)
-                }
+                    }.labelsHidden().reviewAcceptanceProbe("filmflow.project", state: available, text: projectID)
+                }.disabled(!available)
                 Button("Download snapshot") { run { try await capture() } }
                     .buttonStyle(InlineActionButtonStyle()).disabled(!available || projectID.isEmpty)
                     .reviewAcceptanceProbe("filmflow.download", state: available && !projectID.isEmpty)
@@ -148,8 +148,8 @@ struct FilmFlowImportView: View {
                         ForEach(retained) { value in
                             Text(value.snapshot.project.title + " · " + value.snapshot.finishedAt.formatted()).tag(Optional(value.id))
                         }
-                    }.labelsHidden().disabled(!available).reviewAcceptanceProbe("filmflow.snapshot", state: available, text: snapshotID?.uuidString ?? "")
-                }
+                    }.labelsHidden().reviewAcceptanceProbe("filmflow.snapshot", state: available, text: snapshotID?.uuidString ?? "")
+                }.disabled(!available)
                 Button("Open retained snapshot") { run { try await openRetained() } }.buttonStyle(InlineActionButtonStyle())
                     .disabled(!available || current == nil).reviewAcceptanceProbe("filmflow.open-retained", state: available && current != nil)
             }
@@ -180,8 +180,8 @@ struct FilmFlowImportView: View {
                     ForEach(Array(material.items.enumerated()), id: \.element.id) { index, source in
                         Text("\(index + 1). " + source.title).tag(source.id)
                     }
-                }.labelsHidden().disabled(!available).reviewAcceptanceProbe("filmflow.source", state: available, text: selectedObject)
-            }
+                }.labelsHidden().reviewAcceptanceProbe("filmflow.source", state: available, text: selectedObject)
+            }.disabled(!available)
             if let item { itemContent(item) }
         if let prepared {
             ForEach(prepared.snapshot.missingImages) { missing in
@@ -253,15 +253,15 @@ struct FilmFlowImportView: View {
                 Picker("Target shot", selection: $targetShot) {
                     Text("Choose a shot").tag("")
                     ForEach(Array(board.timing.shots.enumerated()), id: \.element.id) { index, shot in Text("Shot \(index + 1)").tag(shot.id) }
-                }.labelsHidden().disabled(!available).reviewAcceptanceProbe("filmflow.target.shot", state: available, text: targetShot)
-            }
+                }.labelsHidden().reviewAcceptanceProbe("filmflow.target.shot", state: available, text: targetShot)
+            }.disabled(!available)
             if let shot = board.timing.shots.first(where: { $0.id == targetShot }) {
                 LabeledContent("Target sketch moment") {
                     Picker("Target sketch moment", selection: $targetMoment) {
                         Text("Choose a moment").tag("")
                         ForEach(shot.moments, id: \.id) { moment in Text(moment.intent).tag(moment.id) }
-                    }.labelsHidden().disabled(!available).reviewAcceptanceProbe("filmflow.target.moment", state: available, text: targetMoment)
-                }
+                    }.labelsHidden().reviewAcceptanceProbe("filmflow.target.moment", state: available, text: targetMoment)
+                }.disabled(!available)
                 action("Assign imported sketch", id: "filmflow.sketch.apply", enabled: item.image != nil && !targetMoment.isEmpty) {
                     guard let current else { return }
                     try await FilmFlowAdoptionCoordinator.sketch(current, item: item, shotID: targetShot,
@@ -281,15 +281,15 @@ struct FilmFlowImportView: View {
                 Picker("Target Script scene", selection: $targetScene) {
                     Text("Choose a scene").tag("")
                     ForEach(script.scenes, id: \.id) { scene in Text(scene.title).tag(scene.id) }
-                }.labelsHidden().disabled(!available).reviewAcceptanceProbe("filmflow.target.scene", state: available, text: targetScene)
-            }
+                }.labelsHidden().reviewAcceptanceProbe("filmflow.target.scene", state: available, text: targetScene)
+            }.disabled(!available)
             if let scene = script.scenes.first(where: { $0.id == targetScene }) {
                 LabeledContent("Target event") {
                     Picker("Target event", selection: $targetEvent) {
                         Text("Choose an event").tag("")
                         ForEach(scene.events, id: \.id) { event in Text(event.action).tag(event.id) }
-                    }.labelsHidden().disabled(!available).reviewAcceptanceProbe("filmflow.target.event", state: available, text: targetEvent)
-                }
+                    }.labelsHidden().reviewAcceptanceProbe("filmflow.target.event", state: available, text: targetEvent)
+                }.disabled(!available)
                 Text("Replace the selected action with the displayed planning description. Existing treatment-beat bindings and dialogue remain; old text anchors are removed.")
                 action("Replace selected event action", id: "filmflow.script.apply", enabled: !targetEvent.isEmpty && !item.notes.isEmpty) {
                     guard let current else { return }
@@ -303,14 +303,14 @@ struct FilmFlowImportView: View {
                 Picker("Target planned shot", selection: $targetShot) {
                     Text("Choose a shot").tag("")
                     ForEach(Array(plan.shots.enumerated()), id: \.element.shotID) { index, shot in Text("Shot \(index + 1)").tag(shot.shotID) }
-                }.labelsHidden().disabled(!available).reviewAcceptanceProbe("filmflow.target.shot", state: available, text: targetShot)
-            }
+                }.labelsHidden().reviewAcceptanceProbe("filmflow.target.shot", state: available, text: targetShot)
+            }.disabled(!available)
             LabeledContent("Confirm camera movement") {
                 Picker("Confirm camera movement", selection: $movement) {
                     Text("Choose supported movement").tag("")
                     ForEach(CameraMovement.allCases, id: \.rawValue) { option in Text(option.rawValue.replacingOccurrences(of: "_", with: " ")).tag(option.rawValue) }
-                }.labelsHidden().disabled(!available).reviewAcceptanceProbe("filmflow.camera.movement", state: available, text: movement)
-            }
+                }.labelsHidden().reviewAcceptanceProbe("filmflow.camera.movement", state: available, text: movement)
+            }.disabled(!available)
             Text("The displayed source notes are retained as movement detail. Source mode, reference obligations, spatial state and framing remain unchanged.")
             action("Apply camera movement and notes", id: "filmflow.camera.apply", enabled: !targetShot.isEmpty && CameraMovement(rawValue: movement) != nil) {
                 guard let current, let choice = CameraMovement(rawValue: movement) else { return }
