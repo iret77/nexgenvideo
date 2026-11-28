@@ -711,3 +711,29 @@ class BpyFollowupBindingTests(unittest.TestCase):
 
 
 if __name__ == '__main__': unittest.main()
+
+
+class NativeIdleWatchdogTests(unittest.TestCase):
+    def run_native(self, script, idle):
+        import sys
+        from file_dialog_ui import wait_for_native
+        from workspace_native_case import evidence_progress
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            with subprocess.Popen([sys.executable, "-I", "-c", script, directory], stdin=subprocess.DEVNULL) as native:
+                try:
+                    return wait_for_native(native, None, 60, idle=idle, progress=lambda: evidence_progress(output))
+                finally:
+                    if native.poll() is None:
+                        native.kill(); native.wait()
+
+    def test_silent_native_run_ends_at_its_idle_limit_not_its_ceiling(self):
+        with self.assertRaises(subprocess.TimeoutExpired) as raised:
+            self.run_native("import time; time.sleep(60)", idle=2)
+        self.assertEqual(raised.exception.timeout, 2)
+
+    def test_native_run_that_keeps_writing_evidence_outlives_its_idle_limit(self):
+        script = ("import pathlib, sys, time\n"
+                  "for index in range(6):\n"
+                  "    (pathlib.Path(sys.argv[1]) / 'progress.json').write_text(str(index)); time.sleep(0.8)\n")
+        self.assertEqual(self.run_native(script, idle=2), 0)

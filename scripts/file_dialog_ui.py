@@ -136,17 +136,30 @@ def session(app, environment, evidence, scenario, *, report=None, scale=None, pr
         client.finish()
 
 
-def wait_for_native(native, client, timeout):
-    if client is None:
+def wait_for_native(native, client, timeout, idle=None, progress=None):
+    """`idle` ends a native run whose `progress()` token stops changing for that many seconds."""
+    if client is None and idle is None:
         return native.wait(timeout=timeout)
-    client.attach(native.pid)
-    deadline = time.monotonic() + timeout
+    if client is not None:
+        client.attach(native.pid)
+    started = time.monotonic()
+    deadline = started + timeout
+    token, changed, sampled = (progress(), started, started) if idle is not None else (None, started, started)
     while native.poll() is None:
-        client.check()
-        if time.monotonic() >= deadline:
+        if client is not None:
+            client.check()
+        now = time.monotonic()
+        if idle is not None and now - sampled >= 1:
+            sampled, current = now, progress()
+            if current != token:
+                token, changed = current, now
+            elif now - changed >= idle:
+                raise subprocess.TimeoutExpired(native.args, idle)
+        if now >= deadline:
             raise subprocess.TimeoutExpired(native.args, timeout)
         time.sleep(0.1)
-    # The XCTest judges an early exit only from the status the parent observed.
-    with (client.report / ("dialog-native-exit-" + str(native.pid) + ".json")).open("x") as out:
-        json.dump(dict(pid=native.pid, returncode=native.returncode), out)
+    if client is not None:
+        # The XCTest judges an early exit only from the status the parent observed.
+        with (client.report / ("dialog-native-exit-" + str(native.pid) + ".json")).open("x") as out:
+            json.dump(dict(pid=native.pid, returncode=native.returncode), out)
     return native.returncode

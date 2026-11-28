@@ -18,6 +18,8 @@ from settings_owner_acceptance import pack_metadata
 from release_acceptance_identity import after_case, before_case, installed_target
 from prepare_settings_pack_artifacts import PREVIEW_PROFILE, PREVIEW_RELEASE, PREVIEW_COMMIT, STABLE_PROFILE, require_baseline
 
+NATIVE_LIMIT_SECONDS = {PREVIEW_PROFILE: 720, STABLE_PROFILE: 360}
+
 
 def file_url(value):
     parsed = urlparse(value)
@@ -543,7 +545,7 @@ def main():
                 "NGV_PACK_RECOVERY_SCENARIO": args.scenario})
     if args.pack_pair is not None:
         (output / "pack-pair.json").write_bytes(args.pack_pair.read_bytes())
-    timeout = 720 if args.scenario == PREVIEW_PROFILE else 360
+    timeout = NATIVE_LIMIT_SECONDS[args.scenario]
     deadline = time.monotonic() + timeout
     owner = str(uuid.uuid4())
     executable = args.executable.resolve(strict=True)

@@ -16,14 +16,30 @@ def atomic_json(path, value):
     temporary.replace(path)
 
 
+# Seconds without new case evidence: twice the longest in-app wait budget between evidence writes on the case's path.
+IDLE_LIMITS = {'storyboard': 120, 'genericnle': 180}
+
+
 def timeout_for(case):
     if case in {'filmflow', 'analysis', 'ledger', 'captionrevision', 'exportformats', 'aienhanced', 'framecontinuation',
-                'nativeextension', 'animatedstill', 'frames', 'filmreview', 'corefilmreview', 'performance', 'performanceroles'}:
+                'nativeextension', 'animatedstill', 'frames', 'filmreview', 'corefilmreview', 'performance', 'performanceroles',
+                'storyboard', 'genericnle'}:
         return 600
     if case in {'layeredtimeline', 'timelineediting', 'chronologynegative', 'sanitynegative', 'manualvideomodes',
-                'sourceoperations', 'appnle', 'genericnle', 'animationaudio', 'manualgeneration', 'textcaptions'}:
+                'sourceoperations', 'appnle', 'animationaudio', 'manualgeneration', 'textcaptions'}:
         return 360
     return 180 if case in {'mediabrowser', 'planning', 'medialibrary'} else 90
+
+
+def evidence_progress(output):
+    count, latest, size = 0, 0, 0
+    for path in output.rglob('*'):
+        try:
+            status = path.stat()
+        except OSError:
+            continue
+        count, latest, size = count + 1, max(latest, status.st_mtime_ns), size + status.st_size
+    return count, latest, size
 
 
 def validate_processes(case, rows, scale):
@@ -71,7 +87,9 @@ def run_case(executable, output, case, scale):
                     result['processID'] = process.pid
                     atomic_json(result_path, result)
                     try:
-                        code = wait_for_native(process, client, timeout_for(case))
+                        idle = IDLE_LIMITS.get(case)
+                        code = wait_for_native(process, client, timeout_for(case), idle=idle,
+                                               progress=(lambda: evidence_progress(output)) if idle else None)
                     except subprocess.TimeoutExpired:
                         process.terminate()
                         try:
