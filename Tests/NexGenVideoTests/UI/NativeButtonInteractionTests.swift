@@ -957,15 +957,6 @@ struct NativePointerInteractionTests {
         override func isAccessibilityEnabled() -> Bool { true }
     }
 
-    @MainActor private final class NonElementReceiver: NSView {
-        var role: NSAccessibility.Role?
-        var element = false
-        var parentElement: (any AnyObject & Sendable)?
-        override func accessibilityRole() -> NSAccessibility.Role? { MainActor.assumeIsolated { role?.rawValue }.map { NSAccessibility.Role(rawValue: $0) } }
-        override func isAccessibilityElement() -> Bool { MainActor.assumeIsolated { element } }
-        override func accessibilityParent() -> Any? { MainActor.assumeIsolated { () -> (any AnyObject & Sendable)? in parentElement } }
-    }
-
     private struct DisabledSibling: NSViewRepresentable {
         func makeNSView(context: Context) -> NSButton {
             let button = NSButton(title: "Unrelated disabled control", target: nil, action: nil)
@@ -1367,45 +1358,6 @@ struct NativePointerInteractionTests {
         #expect(!CGEventSource.buttonState(.combinedSessionState, button: .left))
         #expect(try #require(fixture.probe("Undo")) === probe)
         #expect(fixture.window.convertToScreen(probe.convert(probe.bounds, to: nil)) == frame)
-    }
-
-    @Test func lazyContainersAndIgnoredReceiversStayGestureSurfacesNeverControls() throws {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled],
-                              backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        defer { window.contentView = nil; window.close() }
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
-        window.contentView = container
-        let receiver = NonElementReceiver(frame: NSRect(x: 20, y: 20, width: 80, height: 32))
-        container.addSubview(receiver)
-        let frame = window.convertToScreen(receiver.convert(receiver.bounds, to: nil))
-        let point = NSPoint(x: frame.midX, y: frame.midY)
-        func ancestry(_ leaf: AnyObject) throws -> NativeAcceptancePointer.AccessibilityAncestry {
-            var trace: [[String: Any]] = []
-            return try NativeAcceptancePointer.accessibilityControl(from: leaf, receiver: receiver, window: window,
-                                                                    point: point, trace: &trace)
-        }
-        let lazyRole = NativeAcceptancePointer.opaqueProviderGroupRole
-        let lazy = try ancestry(ReplacementHit(window: window, frame: frame, role: .init(rawValue: lazyRole)))
-        let lazyHasControl = lazy.control != nil
-        #expect(!lazyHasControl)
-        #expect(lazy.surface?.1.rawValue == lazyRole)
-        receiver.parentElement = ReplacementHit(window: window, frame: frame, role: .group)
-        let ignored = try ancestry(receiver)
-        let ignoredHasControl = ignored.control != nil
-        #expect(!ignoredHasControl)
-        #expect(ignored.surface?.1 == .group)
-        for refusal in ["control-above-receiver", "role-less-element"] {
-            receiver.element = refusal == "role-less-element"
-            receiver.parentElement = ReplacementHit(window: window, frame: frame,
-                                                    role: refusal == "role-less-element" ? .group : .button)
-            do {
-                _ = try ancestry(receiver)
-                Issue.record("An ignored receiver qualified a target it does not deliver to: " + refusal)
-            } catch {
-                #expect((error as? GateBlocked)?.message == "The pointer accessibility ancestry has an unknown role.")
-            }
-        }
     }
 
     @MainActor private final class TaskBox {
@@ -2069,6 +2021,54 @@ struct NativePointerInteractionTests {
         try fixture.record("presented-sheet-input", input)
     }
 
+
+    @MainActor private final class NonElementReceiver: NSView {
+        var role: NSAccessibility.Role?
+        var element = false
+        var parentElement: (any AnyObject & Sendable)?
+        override func accessibilityRole() -> NSAccessibility.Role? { MainActor.assumeIsolated { role?.rawValue }.map { NSAccessibility.Role(rawValue: $0) } }
+        override func isAccessibilityElement() -> Bool { MainActor.assumeIsolated { element } }
+        override func accessibilityParent() -> Any? { MainActor.assumeIsolated { () -> (any AnyObject & Sendable)? in parentElement } }
+    }
+
+    @Test func lazyContainersAndIgnoredReceiversStayGestureSurfacesNeverControls() throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled],
+                              backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.contentView = nil; window.close() }
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        window.contentView = container
+        let receiver = NonElementReceiver(frame: NSRect(x: 20, y: 20, width: 80, height: 32))
+        container.addSubview(receiver)
+        let frame = window.convertToScreen(receiver.convert(receiver.bounds, to: nil))
+        let point = NSPoint(x: frame.midX, y: frame.midY)
+        func ancestry(_ leaf: AnyObject) throws -> NativeAcceptancePointer.AccessibilityAncestry {
+            var trace: [[String: Any]] = []
+            return try NativeAcceptancePointer.accessibilityControl(from: leaf, receiver: receiver, window: window,
+                                                                    point: point, trace: &trace)
+        }
+        let lazyRole = NativeAcceptancePointer.opaqueProviderGroupRole
+        let lazy = try ancestry(ReplacementHit(window: window, frame: frame, role: .init(rawValue: lazyRole)))
+        let lazyHasControl = lazy.control != nil
+        #expect(!lazyHasControl)
+        #expect(lazy.surface?.1.rawValue == lazyRole)
+        receiver.parentElement = ReplacementHit(window: window, frame: frame, role: .group)
+        let ignored = try ancestry(receiver)
+        let ignoredHasControl = ignored.control != nil
+        #expect(!ignoredHasControl)
+        #expect(ignored.surface?.1 == .group)
+        for refusal in ["control-above-receiver", "role-less-element"] {
+            receiver.element = refusal == "role-less-element"
+            receiver.parentElement = ReplacementHit(window: window, frame: frame,
+                                                    role: refusal == "role-less-element" ? .group : .button)
+            do {
+                _ = try ancestry(receiver)
+                Issue.record("An ignored receiver qualified a target it does not deliver to: " + refusal)
+            } catch {
+                #expect((error as? GateBlocked)?.message == "The pointer accessibility ancestry has an unknown role.")
+            }
+        }
+    }
 }
 
 @MainActor private func nativePointerViewportReady(in window: NSWindow) -> Bool {
