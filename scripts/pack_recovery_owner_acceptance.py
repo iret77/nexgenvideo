@@ -18,6 +18,8 @@ from settings_owner_acceptance import pack_metadata
 from release_acceptance_identity import after_case, before_case, installed_target
 from prepare_settings_pack_artifacts import PREVIEW_PROFILE, PREVIEW_RELEASE, PREVIEW_COMMIT, STABLE_PROFILE, require_baseline
 
+NATIVE_LIMIT_SECONDS = {PREVIEW_PROFILE: 720, STABLE_PROFILE: 360}
+
 
 def file_url(value):
     parsed = urlparse(value)
@@ -163,6 +165,19 @@ def require_saved_draft(record, saved):
             or observed.get("draft") != typed["after"] or session["draft"].get("task", {}).get("title") != typed["task"]):
         raise AssertionError("Recovery Save lost its actual composer draft")
     return identifier
+
+
+def require_unsent_draft_at_upgrade(record):
+    rows = record["interactions"]
+    typed = next(r["evidence"] for r in rows if r.get("label") == "native Recovery composer input")
+    saves = [i for i, r in enumerate(rows) if r.get("label") == "native Recovery draft saved"]
+    held = [(i, r["evidence"]) for i, r in enumerate(rows)
+            if r.get("kind") == "verified-state" and r.get("label") == "native Recovery draft unsent at upgrade"]
+    applies = [i for i, r in enumerate(rows) if r.get("kind") == "pointer" and str(r.get("id", "")).startswith("settings.pack.apply.")]
+    if (len(saves) != 1 or len(held) != 1 or not applies or not saves[0] < held[0][0] < applies[0]
+            or held[0][1].get("draft") != typed["after"] or held[0][1].get("task") != typed["task"]
+            or held[0][1].get("window") != typed["window"]):
+        raise AssertionError("The pack upgrade did not start with the actual unsent composer draft")
 
 
 def require_session_edit(record, output, recovery, originals, identifier):
@@ -413,6 +428,7 @@ def validate(output, expected_scale=1, expected_scenario=STABLE_PROFILE):
     else:
         require_composer_typography(after, "native Recovery viewport after restart", expected_scale)
     session_id = require_saved_draft(before, saved)
+    require_unsent_draft_at_upgrade(before)
     for item in state["savedFiles"]:
         if digest(saved / item["path"]) != item["sha256"]:
             raise AssertionError("The native restart changed saved bytes: " + item["path"])
@@ -529,7 +545,7 @@ def main():
                 "NGV_PACK_RECOVERY_SCENARIO": args.scenario})
     if args.pack_pair is not None:
         (output / "pack-pair.json").write_bytes(args.pack_pair.read_bytes())
-    timeout = 720 if args.scenario == PREVIEW_PROFILE else 360
+    timeout = NATIVE_LIMIT_SECONDS[args.scenario]
     deadline = time.monotonic() + timeout
     owner = str(uuid.uuid4())
     executable = args.executable.resolve(strict=True)

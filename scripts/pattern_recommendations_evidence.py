@@ -6,6 +6,8 @@ import math
 import yaml
 from pathlib import Path
 
+from driver_settling_rows import owner_rows
+
 
 def _validate(directory):
     root = Path(directory).resolve()
@@ -59,7 +61,7 @@ def _validate(directory):
             raise ValueError("Missing actual native pointer action: " + action)
     if clicks["production.pattern.exclude." + pattern_id] < 2:
         raise ValueError("Native exclude/include was not exercised")
-    observations = [row for row in interactions if row.get("kind") == "verified-state"]
+    observations = [row for row in owner_rows(interactions) if row.get("kind") == "verified-state"]
     labels = [row.get("label") for row in observations]
     if any(not isinstance(label, str) for label in labels) or len(set(labels)) != len(labels):
         raise ValueError("Duplicate or invalid visible pattern observation")

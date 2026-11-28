@@ -528,6 +528,12 @@ class CIWorkflowTests(unittest.TestCase):
     def test_settings_recovery_families_keep_stable_cases_and_add_exact_preview_resume_cases(self):
         text = (WORKFLOWS / "settings-owner-acceptance.yml").read_text()
         selection = text.split("      - name: Select independently resumable native cases\n", 1)[1].split("\n  acceptance:", 1)[0]
+        from pack_recovery_owner_acceptance import NATIVE_LIMIT_SECONDS as pack_limits
+        from settings_owner_acceptance import NATIVE_LIMIT_SECONDS as settings_limit
+        acceptance = text.split("\n  acceptance:", 1)[1]
+        self.assertIn("    timeout-minutes: ${{ matrix.timeout_minutes }}\n", acceptance)
+        self.assertEqual(acceptance.count("        timeout-minutes: ${{ matrix.native_minutes }}\n"), 2)
+        self.assertEqual(acceptance.count("        timeout-minutes: ${{ matrix.restore_minutes }}\n"), 2)
         code = selection.split("          python3 - <<'PY'\n", 1)[1].split("          PY", 1)[0]
         code = "\n".join(line[10:] for line in code.splitlines())
         groups = {
@@ -555,6 +561,10 @@ class CIWorkflowTests(unittest.TestCase):
                         self.assertEqual(case["baseline_version"], "0.5.16" if family == "packresume172" else "0.5.8")
                         self.assertEqual(case["baseline_profile"], "known-preview172-approved-resume"
                                          if family == "packresume172" else "stable-compatible")
+                        limit = (pack_limits[case["baseline_profile"]] if family != "settings" else settings_limit)
+                        self.assertGreaterEqual(case["native_minutes"] * 60, limit + 60)
+                        self.assertGreater(case["restore_minutes"] * 60, 873)
+                        self.assertGreater(case["timeout_minutes"], case["restore_minutes"] + case["native_minutes"])
             for scope in ("packresume", "packrecovery172100", "packresume172200", "unknown"):
                 output.write_text("")
                 result = subprocess.run([sys.executable, "-c", code], capture_output=True,

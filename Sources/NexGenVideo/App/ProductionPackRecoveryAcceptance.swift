@@ -246,6 +246,12 @@ enum ProductionPackRecoveryAcceptance {
             var beforeViewport = try viewport(editorWindow, scale: scale)
             beforeViewport["renderedFontPointSize"] = pointSize
             try driver.record("native Recovery viewport before restart", fields: beforeViewport)
+            let unsentTask = driver.text("agent.task.staged", in: editorWindow), unsentDraft = driver.text("agent.composer.input", in: editorWindow)
+            guard unsentTask == "Apply a project change", unsentDraft == savedDraft.text else {
+                throw GateBlocked("The unsent Recovery draft is not visibly staged before the upgrade.")
+            }
+            try driver.record("native Recovery draft unsent at upgrade", fields: ["window": editorWindow.windowNumber,
+                "draft": unsentDraft ?? "", "task": unsentTask ?? ""])
             controller.show(tab: .plugins)
             try await driver.click("settings.pack.update." + source.id, in: window)
             try await driver.wait("real current pack installed", seconds: 60) {

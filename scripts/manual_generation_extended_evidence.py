@@ -7,6 +7,8 @@ import re
 from pathlib import Path
 import struct
 
+from driver_settling_rows import owner_rows
+
 
 LABELS = (
     "native upscale package and source replacement",
@@ -16,12 +18,6 @@ LABELS = (
     "native speech voice reaches actual Fal client",
     "native range duration and instrumental reach actual Fal client",
 )
-# The driver records these while it settles a window, sheet, timeline, field or pointer; they carry no owner observation.
-DRIVER_SETTLING_LABELS = frozenset({
-    "native window presentation stable", "native scene viewport stable", "visible native timeline settled",
-    "text field presentation", "button hover", "local button readiness", "native wheel pointer",
-    "native timeline pointer", "native timeline pointer target revealed", "timeline-wheel",
-})
 IMAGES = (
     "upscale-review-before-discard", "upscale-replaced-and-redone", "upscale-rerun-before-discard", "upscale-rerun-discarded", "audio-sfx-native-review",
     "native-video-music-lyrics-review", "timeline-music-native-review", "native-audio-results-on-timeline",
@@ -102,7 +98,7 @@ def _artifact(evidence, output, *, source):
 
 
 def domain_states(inputs):
-    return [item for item in inputs if item.get("kind") == "verified-state" and item.get("label") not in DRIVER_SETTLING_LABELS]
+    return [item for item in owner_rows(inputs) if item.get("kind") == "verified-state"]
 
 
 def manual_generation_extended_evidence(row, output):

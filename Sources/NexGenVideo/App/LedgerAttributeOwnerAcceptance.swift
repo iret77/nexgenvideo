@@ -210,7 +210,8 @@ enum LedgerAttributeOwnerAcceptance {
             let reopenedContext = ProductionPlanningAcceptanceFixture.Context(document: reopened, packageURL: context.packageURL,
                 dataRoot: reopenedRoot, executor: ToolExecutor(editor: reopened.editorViewModel))
             try await reopened.editorViewModel.refreshEngineState()
-            try await ProductionV2PlanningAcceptance.selectPhase("bible", context: reopenedContext, driver: driver)
+            try await driver.click("pipeline.overview.select.bible", in: reopenedWindow, enabled: false)
+            try await driver.wait("selected phase bible") { reopenedContext.editor.productionSelectedPhase == "bible" }
             try await driver.choice("bible.section", title: "Locations", titles: ["Characters", "Ensembles", "Props", "Locations", "Look", "Shot references"], in: reopenedWindow)
             try await driver.click("bible.entity.select.location." + identity, in: reopenedWindow)
             guard let reopenedAttribute = reopenedValue.0.objects[address]?[ledgerKey] else { throw failed("The reopened Ledger attribute is missing.") }

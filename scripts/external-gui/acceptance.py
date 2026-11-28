@@ -38,6 +38,8 @@ PACKAGING_INPUTS = retained_packaging.VERIFIER_INPUTS
 SHARED_INPUTS = tuple(name for name in dict.fromkeys(('scripts/verify_diagnostic_candidate.py', 'scripts/isolated_test_home.py', COLOR_HELPER) + PACKAGING_INPUTS)
                       if name not in {'scripts/external-gui/' + value for value in TEST_INPUTS})
 CONFIG = Path('/tmp/nexgenvideo-external-gui-config.json')
+# ProjectScaffold drops an empty placeholder into every pipeline directory; the product ignores it as content.
+SCAFFOLD_PLACEHOLDERS = frozenset({'.gitkeep'})
 STAGES = ['home', 'settings', 'new-project', 'media-import', 'source-insert',
           'timeline-split', 'timeline-undo', 'close', 'reopen', 'export']
 SCALES = {'1': 'Standard', '1.25': 'Larger · 125%', '1.5': 'Largest · 150%'}
@@ -581,6 +583,10 @@ def validate_fresh_stages(evidence):
     return journey
 
 
+def assigned_audio(entries):
+    return sorted(set(entries) - SCAFFOLD_PLACEHOLDERS)
+
+
 def validate_local_stages(evidence):
     journey = read_json(evidence / 'journey.json')
     require(journey.get('schema') == 'nexgenvideo/external-local-musicvideo/1'
@@ -626,7 +632,7 @@ def validate_local_stages(evidence):
     require(all(isinstance(v, list) and all(isinstance(name, str) and name and Path(name).name == name for name in v)
                 and len(v) == len(set(v)) for v in (root, pipeline, audio))
             and {'.ngv-open-generation', 'ngv.json'} <= set(root) and (not pipeline or 'pipeline' in root)
-            and not audio, 'The live project audio inventory is incomplete or occupied')
+            and not assigned_audio(audio), 'The live project audio inventory is incomplete or occupied')
     originals = track.get('workingFiles', {})
     require(set(originals) == set(root) & {'ngv.json', 'media.json'}
             and all(sha256(evidence / ('track-working-' + name)) == original for name, original in originals.items())

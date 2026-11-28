@@ -1947,14 +1947,20 @@ final class AgentService {
     /// A card owns the composer dock — a pending dialog, a spend approval, or a gate approval — so the
     /// input can't send. UI reads this to disable Send AND to hide the selection scope chip, which acts
     /// only on a targeted instruction the user can't dispatch until the card is answered.
-    var isComposerBlocked: Bool {
-        pendingDialog != nil
-            || currentPipelineRepairFailure != nil
-            || pendingSpendApproval != nil
-            || editor?.generationBatchCoordinator.pending != nil
-            || currentSpendFollowUp != nil
-            || pendingGateApproval != nil
-            || currentGateFollowUp != nil
+    var isComposerBlocked: Bool { composerBlocker != nil }
+
+    enum ComposerBlocker: Equatable {
+        case dialog, repairPause, spendApproval, generationBatch, gateApproval, hostFollowUp
+    }
+
+    var composerBlocker: ComposerBlocker? {
+        if pendingDialog != nil { return .dialog }
+        if currentPipelineRepairFailure != nil { return .repairPause }
+        if pendingSpendApproval != nil { return .spendApproval }
+        if editor?.generationBatchCoordinator.pending != nil { return .generationBatch }
+        if pendingGateApproval != nil { return .gateApproval }
+        if currentSpendFollowUp != nil || currentGateFollowUp != nil { return .hostFollowUp }
+        return nil
     }
 
     // MARK: - Spend approval (Cost-Guard, M7)

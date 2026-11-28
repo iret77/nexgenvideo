@@ -72,6 +72,11 @@ class ExternalTestBundleTests(unittest.TestCase):
 
         return revision, payloads, output
 
+    def test_track_intake_ignores_only_the_scaffold_placeholder(self):
+        self.assertEqual(journey.assigned_audio(['.gitkeep']), [])
+        self.assertEqual(journey.assigned_audio(['.gitkeep', 'Song.wav']), ['Song.wav'])
+        self.assertEqual(journey.assigned_audio(['.DS_Store']), ['.DS_Store'])
+
     def test_retained_product_accepts_committed_independent_harness(self):
         revision, payloads, output = self.source_identity_fixture(journey.SIGNED_JOURNEY_HARNESS_PATHS)
         with patch.object(journey, 'output', side_effect=output):
