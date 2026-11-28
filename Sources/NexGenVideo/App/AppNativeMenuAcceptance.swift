@@ -5,8 +5,9 @@ import NexGenEngine
 @MainActor
 enum AppNativeMenuAcceptance {
     static func choose(_ path: [String], in window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
-        guard path.count >= 2, window.isKeyWindow, let main = NSApp.mainMenu,
-              let entry = main.items.first(where: { $0.submenu?.title == path[0] }), let root = entry.submenu else {
+        guard path.count >= 2, window.isKeyWindow, let main = NSApp.mainMenu, let content = window.contentView,
+              let entry = main.items.first(where: { $0.submenu?.title == path[0] }), let root = entry.submenu,
+              entry.isEnabled, !entry.isHidden else {
             throw GateBlocked("The actual application menu is unavailable: " + path.joined(separator: " / "))
         }
         @MainActor final class Tracking {
@@ -14,61 +15,54 @@ enum AppNativeMenuAcceptance {
             var observed: [[String]] = []
             var error: String?
             var ended = false
+            var chosen: NSMenuItem?
+            var selected: Bool?
         }
         let tracking = Tracking(); tracking.expected = root
-        let begin = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { note in
-            guard let menu = note.object as? NSMenu else { return }
-            let menuID = ObjectIdentifier(menu)
-            MainActor.assumeIsolated {
-                guard let menu = tracking.expected, ObjectIdentifier(menu) == menuID else { return }
-                let depth = tracking.observed.count + 1
-                guard depth < path.count else { return }
-                menu.update()
-                let choices = menu.items.filter { !$0.isHidden && !$0.isSeparatorItem && $0.isEnabled }
-                tracking.observed.append(choices.map(\.title))
-                guard let index = choices.firstIndex(where: { $0.title == path[depth] }) else {
-                    tracking.error = "The enabled native menu item is missing: " + path[depth]
-                    menu.cancelTracking(); return
+        let begin = NativeOwnerMenuObserver(name: NSMenu.didBeginTrackingNotification) { menu in
+            guard let expected = tracking.expected, menu === expected else { return }
+            let depth = tracking.observed.count + 1
+            guard depth < path.count else { return }
+            menu.update()
+            let choices = menu.items.filter { !$0.isHidden && !$0.isSeparatorItem && $0.isEnabled }
+            tracking.observed.append(choices.map(\.title))
+            guard let index = choices.firstIndex(where: { $0.title == path[depth] }) else {
+                tracking.error = "The enabled native menu item is missing: " + path[depth]
+                menu.cancelTracking(); return
+            }
+            do {
+                try driver.pressKey(115, characters: "\u{f729}", in: window)
+                for _ in 0..<index { try driver.pressKey(125, characters: "\u{f701}", in: window) }
+                if depth + 1 < path.count {
+                    guard let submenu = choices[index].submenu else { throw GateBlocked("The requested native submenu is missing.") }
+                    tracking.expected = submenu
+                    try driver.pressKey(124, characters: "\u{f703}", in: window)
+                } else {
+                    tracking.chosen = choices[index]
+                    try driver.pressKey(36, characters: "\r", in: window)
                 }
-                do {
-                    try driver.pressKey(115, characters: "\u{f729}", in: window)
-                    for _ in 0..<index { try driver.pressKey(125, characters: "\u{f701}", in: window) }
-                    if depth + 1 < path.count {
-                        guard let submenu = choices[index].submenu else { throw GateBlocked("The requested native submenu is missing.") }
-                        tracking.expected = submenu
-                        try driver.pressKey(124, characters: "\u{f703}", in: window)
-                    } else { try driver.pressKey(36, characters: "\r", in: window) }
-                } catch { tracking.error = error.localizedDescription; menu.cancelTracking() }
-            }
+            } catch { tracking.error = error.localizedDescription; menu.cancelTracking() }
         }
-        let end = NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification, object: root, queue: .main) { _ in
-            MainActor.assumeIsolated { tracking.ended = true }
+        let end = NativeOwnerMenuObserver(name: NSMenu.didEndTrackingNotification) { menu in
+            if menu === root { tracking.ended = true }
         }
-        defer { NotificationCenter.default.removeObserver(begin); NotificationCenter.default.removeObserver(end) }
-        let app = AXUIElementCreateApplication(getpid())
-        AXUIElementSetMessagingTimeout(app, 1)
-        guard let bar = attribute(app, kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID(),
-              let items = attribute(bar as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement],
-              let item = items.first(where: { attribute($0, kAXTitleAttribute) as? String == path[0] }),
-              let position = attribute(item, kAXPositionAttribute), let size = attribute(item, kAXSizeAttribute),
-              CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else {
-            throw GateBlocked("The application's menu-bar item has no actual accessibility frame.")
+        let sent = MenuActionObserver()
+        defer { NotificationCenter.default.removeObserver(begin); NotificationCenter.default.removeObserver(end); sent.close() }
+        let location = NSPoint(x: content.bounds.minX, y: content.isFlipped ? content.bounds.minY : content.bounds.maxY)
+        // Own-process AX cannot locate the menu-bar title on the main thread; the same submenu tracks in its own job instead.
+        Task { @MainActor in tracking.selected = root.popUp(positioning: nil, at: location, in: content) }
+        do {
+            try await driver.wait("actual application menu " + path.joined(separator: " / ")) { tracking.ended || tracking.error != nil }
+        } catch { root.cancelTracking(); throw error }
+        if let error = tracking.error { root.cancelTracking(); throw GateBlocked(error) }
+        guard tracking.observed.count == path.count - 1, let chosen = tracking.chosen else {
+            throw GateBlocked("The complete native menu path was not exercised.")
         }
-        var origin = CGPoint.zero, dimensions = CGSize.zero
-        guard AXValueGetValue(position as! AXValue, .cgPoint, &origin), AXValueGetValue(size as! AXValue, .cgSize, &dimensions),
-              dimensions.width > 0, dimensions.height > 0 else { throw GateBlocked("The menu-bar item has an empty frame.") }
-        let point = CGPoint(x: origin.x + dimensions.width / 2, y: origin.y + dimensions.height / 2)
-        for type in [CGEventType.leftMouseDown, .leftMouseUp] {
-            guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left) else {
-                throw GateBlocked("The native menu-bar pointer event could not be created.")
-            }
-            event.post(tap: .cghidEventTap)
-        }
-        try await driver.wait("actual application menu " + path.joined(separator: " / ")) { tracking.ended || tracking.error != nil }
-        if let error = tracking.error { throw GateBlocked(error) }
-        guard tracking.observed.count == path.count - 1 else { throw GateBlocked("The complete native menu path was not exercised.") }
+        let screen = window.convertPoint(toScreen: content.convert(location, to: nil))
         try driver.record("application-menu", fields: ["path": path, "menus": tracking.observed,
-            "screenPoint": [point.x, point.y], "window": window.windowNumber, "closed": tracking.ended])
+            "presentation": "main-menu-submenu-in-key-window", "popupPoint": [screen.x, screen.y],
+            "trackingSelected": tracking.selected as Any? ?? NSNull(), "sentChosenItem": sent.items.contains { $0 === chosen },
+            "sentItems": sent.items.map(\.title), "window": window.windowNumber, "closed": tracking.ended])
     }
 
     static func modalMenu(_ path: [String], in parent: NSWindow, driver: ProductionVisualSourcesDriver,
@@ -229,4 +223,20 @@ enum AppNativeMenuAcceptance {
         guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
         return value
     }
+}
+
+@MainActor
+private final class MenuActionObserver: NSObject {
+    private(set) var items: [NSMenuItem] = []
+
+    override init() {
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(receive(_:)), name: NSMenu.didSendActionNotification, object: nil)
+    }
+
+    @objc private func receive(_ notification: Notification) {
+        if let item = notification.userInfo?["MenuItem"] as? NSMenuItem { items.append(item) }
+    }
+
+    func close() { NotificationCenter.default.removeObserver(self) }
 }
