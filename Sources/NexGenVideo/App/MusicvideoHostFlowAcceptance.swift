@@ -420,8 +420,9 @@ final class MusicvideoHostFlowAcceptance {
     }
 
     func report() -> Report {
-        recordBackendPhases()
-        return Report(transitions: transitions, backendPhases: backendPhases, savedAndReopened: savedAndReopened,
+        var phases = backendPhases
+        phases[runtime.descriptor.identity.backendID.rawValue, default: []] += runtime.phases
+        return Report(transitions: transitions, backendPhases: phases, savedAndReopened: savedAndReopened,
             screenshots: screenshots, nativeGateApprovals: gateApprovals, nativeIntakeEvidence: nativeIntakeEvidence,
             nativeProjectCreation: nativeProjectCreation)
     }
