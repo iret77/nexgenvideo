@@ -56,9 +56,13 @@ struct ProductionAssemblyView: View {
                         .reviewAcceptanceProbe("production.assembly.check")
                 }
             }
-            if loading || building { ProgressView(building ? "Building production cut…" : "Checking production cut…") }
+            if loading || building {
+                ProgressView(building ? "Building production cut…" : "Checking production cut…")
+                    .reviewAcceptanceProbe("production.assembly.busy", text: building ? "building" : "loading")
+            }
             if let failure {
                 Text(failure).foregroundStyle(AppTheme.Status.errorColor)
+                    .reviewAcceptanceProbe("production.assembly.failure", text: failure)
                 Button("Check production cut again") { Task { await load() } }
                     .buttonStyle(InlineActionButtonStyle()).disabled(loading || building)
             }

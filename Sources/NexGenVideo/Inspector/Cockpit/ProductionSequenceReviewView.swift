@@ -191,6 +191,7 @@ struct ProductionSequenceReviewView: View {
     }
 
     static func boundaryTitle(_ frame: Int) -> String { "Frame " + String(frame) }
+    static let reviewReadyMessage = "Review film ready. Observations apply to these exact picture and sound bytes."
 
     private func boundaryPicker(_ snapshot: PipelineProductionSequenceReviewStore.Snapshot) -> some View {
         Picker("Picture boundary", selection: Binding(get: { cut }, set: { cut = $0 })) {
@@ -376,7 +377,7 @@ struct ProductionSequenceReviewView: View {
                     draft.visible = false
                     return ($0.id, draft)
                 })
-                message = "Review film ready. Observations apply to these exact picture and sound bytes."
+                message = Self.reviewReadyMessage
             } catch { if operationID == operation { message = error.localizedDescription } }
         }
     }
