@@ -42,7 +42,7 @@ def cover_fixture(directory, native):
     def pointer(name): rows.append({"kind": "pointer", "id": name})
     def turn(value, label, typed=False):
         identifier = "message-" + str(len(rows))
-        message = {"id": identifier, "role": "user", "userPresentation": {"typedText": value} if typed else {"choiceRecord": {"confirmed": True, "selections": [{"label": label, "values": value}]}}}
+        message = {"id": identifier, "role": "user", "userPresentation": {"typedText": value} if typed else {"choiceRecord": {"confirmed": False, "selections": [{"label": label, "values": value}]}}}
         raw = data(message); name = "turn-" + identifier + ".json"
         return identifier, {"turnFile": name, "turnSHA256": write(name, raw)}
     def decision(section, selected, title, labels):
@@ -56,7 +56,7 @@ def cover_fixture(directory, native):
     record("native cover formats begin", {"pipeline": pipeline, "liveProvider": False})
     record("native cover catalog", {"liveProvider": False, "endpointIDs": ["fal-ai/flux/dev", "fal-ai/flux/schnell", "fal-ai/gemini-25-flash-image/edit"],
         "requests": ["https://api.fal.ai/v1/models?category=" + category + "&status=active&limit=100" for category in ("text-to-image", "image-to-image")]})
-    pointer("export.cover.start"); decision("format", ["square", "landscape", "portrait"], "Which platforms need cover artwork?", ["Square — 1:1", "Landscape — 16:9", "Portrait — 9:16"])
+    pointer("export.cover.start"); decision("format", ["square", "landscape", "portrait"], "Which platforms need cover artwork?", ["Square", "Landscape", "Portrait"])
     kept = []
     def output(fmt, typography=False):
         name, aspect, width, height = fmt; key = name + ("-typography" if typography else "-clean")
@@ -92,7 +92,7 @@ def cover_fixture(directory, native):
         actual[key + "-http.json"] = data(http)
         files = {name: write(name, raw) for name, raw in actual.items()}; write(key + "-reopened.json", data(asset)); write(key + "-reopened.png", image)
         pointer("generation-batch.approve"); pointer("media.asset." + identifier)
-        decision("review", ["keep"], "Keep Cover — " + name.title() + (" — Artist + Title?" if typography else " — Clean?"), ["Keep"])
+        decision("review", ["keep"], "Cover — " + name.title() + (" — Artist + Title" if typography else " — Clean"), ["Keep"])
         item = {"key": key, "format": name, "aspect": aspect, "width": width, "height": height, "assetID": identifier, "name": key,
             "sha256": sha, "packageSHA256": package["id"], "files": files, "artist": "NATIVE ARTIST" if typography else None,
             "title": "NIGHT SIGNAL" if typography else None, "referenceAssetID": clean["assetID"] if typography else None,
@@ -105,7 +105,7 @@ def cover_fixture(directory, native):
         decision("subject", ["abstract"], "Choose the " + fmt[0] + " cover subject", ["Abstract style image"])
         output(fmt)
         decision("typography", ["yes" if fmt[0] == "landscape" else "no"], "Create a second " + fmt[0] + " variant with artist and title?",
-            ["Yes" if fmt[0] == "landscape" else "No — keep the clean cover"])
+            ["Yes" if fmt[0] == "landscape" else "No"])
         if fmt[0] == "landscape":
             for label, value in (("Artist", "NATIVE ARTIST"), ("Title", "NIGHT SIGNAL")):
                 rows.append({"kind": "text", "field": {"id": "agent.dialog.direction", "expected": value, "actual": value, "focusLeftTarget": True}})
@@ -216,9 +216,16 @@ class CoverEvidenceTests(unittest.TestCase):
 
     def test_no_turn_cannot_be_called_explicit_yes(self):
         event = next(v["evidence"] for v in self.native["interactions"] if v.get("label") == "native cover decision" and v["evidence"]["selected"] == ["yes"])
-        event["labels"] = ["No — keep the clean cover"]
+        event["labels"] = ["No"]
         path = self.root / "cover-evidence" / event["turn"]["turnFile"]
         value = json.loads(path.read_bytes()); value["userPresentation"]["choiceRecord"]["selections"][0]["values"] = event["labels"]
+        raw = data(value); path.write_bytes(raw); event["turn"]["turnSHA256"] = digest(raw)
+        self.assertFalse(self.check())
+
+    def test_bare_confirmation_is_not_a_choice(self):
+        event = next(v["evidence"] for v in self.native["interactions"] if v.get("label") == "native cover decision")
+        path = self.root / "cover-evidence" / event["turn"]["turnFile"]
+        value = json.loads(path.read_bytes()); value["userPresentation"]["choiceRecord"]["confirmed"] = True
         raw = data(value); path.write_bytes(raw); event["turn"]["turnSHA256"] = digest(raw)
         self.assertFalse(self.check())
 

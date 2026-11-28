@@ -9,6 +9,8 @@ struct ExportCoverUtilityView: View {
         return state.phases.allSatisfy { $0.approved && $0.approvalCurrent } && state.phases.contains { $0.phase == "render" }
     }
 
+    private var coverStarterAvailable: Bool { editor.completedWorkflowStarter()?.id == "cover" }
+
     var body: some View {
         if editor.activePluginName == "musicvideo" {
             DisclosureSection("Album cover", probe: "export.cover.open") {
@@ -21,10 +23,14 @@ struct ExportCoverUtilityView: View {
                         editor.setWorkspaceFocus(.production)
                     }
                     .buttonStyle(.capsule(.secondary, size: .regular))
-                    .disabled(!pipelineApproved || editor.agentService.isComposerBlocked || editor.agentService.isStreaming)
+                    .disabled(!pipelineApproved || !coverStarterAvailable
+                        || editor.agentService.isComposerBlocked || editor.agentService.isStreaming)
                     .reviewAcceptanceProbe("export.cover.start")
                     if !pipelineApproved {
                         Text("Approve Render and the earlier production phases to create cover artwork.")
+                            .foregroundStyle(AppTheme.Text.secondaryColor)
+                    } else if !coverStarterAvailable {
+                        Text("Reopen the project to load its Music Video cover instructions.")
                             .foregroundStyle(AppTheme.Text.secondaryColor)
                     }
                     Text("Format, references, model, cost approval and Keep/Revise/Skip decisions continue in Production. Artist and title are requested explicitly.")
