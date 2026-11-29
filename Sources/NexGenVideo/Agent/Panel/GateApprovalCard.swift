@@ -39,15 +39,19 @@ struct GateApprovalCard: View {
         approval.isRewind ? "Inspect the approved work before allowing a revision." : "Review in \(reviewDestination) before approving."
     }
 
+    private var control: GateApprovalControlState {
+        .resolve(reviewChecking: review.isChecking, reviewReady: review.isReady, reviewBlocker: review.blocker,
+                 shared: editor.phaseApprovalReadiness.verdict(phase: approval.phase, rewind: approval.isRewind, editor: editor))
+    }
+
     private var reviewStatusText: String {
         if isBlocked { return "\(approval.phaseLabel) is still being processed. Approval is not available yet." }
-        if review.isChecking {
+        let state = control
+        if state.isChecking {
             return approval.isRewind ? "Checking whether a revision can start…"
                 : "Checking whether \(approval.phaseLabel) can be approved…"
         }
-        guard review.isReady else {
-            return review.blocker ?? "Approval is not available. Request a new approval."
-        }
+        if let blocker = state.blocker { return blocker }
         return approval.isRewind ? "Confirm only if you want to revise this approved work."
             : "Review \(approval.phaseLabel), then approve here to continue."
     }
@@ -58,6 +62,8 @@ struct GateApprovalCard: View {
             else { expandedCard }
         }
         .task(id: readinessKey) {
+            let shared = editor.phaseApprovalReadiness
+            shared.refresh(phase: editor.projectState?.nextPhaseName ?? shared.phase, editor: editor)
             await review.refresh(approval: approval, editor: editor)
         }
         .accessibilityElement(children: .contain)
@@ -110,7 +116,7 @@ struct GateApprovalCard: View {
             }
             if isBlocked {
                 Text("Finish the running phase before approving.").foregroundStyle(AppTheme.Status.warningColor)
-            } else if !review.isReady {
+            } else if !control.isReady {
                 Text(reviewStatusText).foregroundStyle(AppTheme.Text.secondaryColor)
             }
             if let error { Text(error).foregroundStyle(AppTheme.Status.errorColor) }
@@ -277,7 +283,7 @@ struct GateApprovalCard: View {
                 let selectedApproval = approval
                 Task {
                     await review.refresh(approval: selectedApproval, editor: editor)
-                    if !Task.isCancelled, review.isReady, review.readyApprovalID == selectedApproval.id {
+                    if !Task.isCancelled, review.isReady, review.readyApprovalID == selectedApproval.id, control.isReady {
                         onApprove(selectedApproval.id)
                     }
                 }
@@ -290,10 +296,10 @@ struct GateApprovalCard: View {
                 }
             }
                 .buttonStyle(.capsule(.prominent, size: .regular))
-                .disabled(isWorking || isBlocked || !review.isReady)
+                .disabled(!control.isEnabled(isWorking: isWorking, isBlocked: isBlocked))
                 .background {
-                    acceptanceProbe("approve", enabled: !(isWorking || isBlocked || !review.isReady),
-                        text: review.isChecking ? "Checking the current phase…" : review.isReady ? nil : review.blocker)
+                    acceptanceProbe("approve", enabled: control.isEnabled(isWorking: isWorking, isBlocked: isBlocked),
+                        text: control.probeText)
                 }
                 .accessibilityHint(
                     isBlocked ? "Finish the running phase before approving" : ""

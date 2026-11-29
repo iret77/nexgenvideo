@@ -126,16 +126,12 @@ struct PipelinePanelView: View {
     /// True while a gate mutation (approve / needs-revision / rewind) is being written + reloaded.
     @State private var gateWriting = false
     @State private var dataRoot: URL?
-    @State private var readinessToken = 0
-    @State private var readinessTask: Task<Void, Never>?
-    @State private var readinessRefreshQueued = false
-    @State private var readinessRevision: Int?
-    @State private var approvalPhase: String?
-    @State private var approvalReadiness = NativeGateApprovalReadiness.blocked(
-        "The pipeline state is unavailable."
-    )
-    @State private var mutationReadiness = PhaseControlReadiness.checking
-    @State private var settledReadiness: PhaseDockReadiness?
+    private var sharedReadiness: PhaseApprovalReadinessModel { editor.phaseApprovalReadiness }
+    private var readinessRevision: Int? { sharedReadiness.revision }
+    private var approvalPhase: String? { sharedReadiness.phase }
+    private var approvalReadiness: NativeGateApprovalReadiness { sharedReadiness.approval }
+    private var mutationReadiness: PhaseControlReadiness { sharedReadiness.mutation }
+    private var settledReadiness: PhaseDockReadiness? { sharedReadiness.settled }
     @State private var pendingRewind: RewindRequest?
     @State private var showsReadinessDiagnostics = false
 
@@ -202,7 +198,7 @@ struct PipelinePanelView: View {
         .onChange(of: editor.projectURL) { _, _ in
             pendingRewind = nil
             gateError = nil
-            settledReadiness = nil
+            sharedReadiness.reset()
         }
         .onChange(of: approvalPhase == "render" ? editor.timeline : nil) { _, _ in refreshApprovalReadiness() }
         .onChange(of: approvalPhase == "render" ? editor.mediaAssets.map(\.url) : nil) { _, _ in refreshApprovalReadiness() }
@@ -382,14 +378,14 @@ struct PipelinePanelView: View {
                         activity: gateWriting ? nil : activityDescription(for: phase.phase),
                         showsActions: !phaseWorkIsRunning,
                         approveEnabled: approvalIsEnabled(for: phase.phase, isNext: true, runningPhase: runningPhase),
-                        controlsReady: mutationReadiness.isReady, checkInFlight: readinessTask != nil,
+                        controlsReady: mutationReadiness.isReady, checkInFlight: sharedReadiness.isRefreshing,
                         showsDiagnostics: $showsReadinessDiagnostics,
                         approve: { approve(phase) }, continuePhase: { continuePhase(phase.phase) },
                         retry: { refreshApprovalReadiness() })
                 } else if !hostOwned && !isCurrent && phase.approved {
                     PhaseDockRevisionView(phase: phase.phase, status: status, layout: revisionLayout,
                         reviseEnabled: !gateWriting && !workIsRunning && mutationReadiness.isReady,
-                        checkInFlight: readinessTask != nil,
+                        checkInFlight: sharedReadiness.isRefreshing,
                         revise: {
                             guard let home = editor.workingRoot,
                                   let index = data.phases.firstIndex(where: { $0.phase == phase.phase }) else { return }
@@ -441,7 +437,7 @@ struct PipelinePanelView: View {
         .padding(AppTheme.Spacing.md)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-            acceptanceProbe("dock.readiness", enabled: readinessTask == nil && mutationReadiness.isReady && runningPhase == nil
+            acceptanceProbe("dock.readiness", enabled: !sharedReadiness.isRefreshing && mutationReadiness.isReady && runningPhase == nil
                 && readinessRevision == editor.engineStateRevision, text: readinessRevision.map(String.init))
         }
         .background(AppTheme.Background.raisedColor)
@@ -992,55 +988,9 @@ struct PipelinePanelView: View {
     }
 
     private func refreshApprovalReadiness() {
-        readinessToken += 1
-        readinessRevision = nil
-        guard case .loaded(let data) = state,
-              let data,
-              editor.workingRoot != nil
-        else {
-            approvalPhase = nil
-            approvalReadiness = .blocked("The pipeline state is unavailable.")
-            mutationReadiness = .failed("The pipeline state is unavailable.")
-            settledReadiness = nil
-            return
-        }
-        let phase = data.nextPhaseName
-        approvalPhase = phase
-        approvalReadiness = .blocked("Checking approval readiness.")
-        mutationReadiness = .checking
-        readinessRefreshQueued = true
-        guard readinessTask == nil else { return }
-        readinessTask = Task { @MainActor in
-            repeat {
-                readinessRefreshQueued = false
-                try? await Task.sleep(for: .milliseconds(200))
-                guard !Task.isCancelled else { break }
-                let token = readinessToken
-                let currentPhase = approvalPhase
-                let revision = editor.engineStateRevision
-                guard let currentDir = editor.workingRoot else { break }
-                let readiness = await NativeGateWriter.controlReadiness(
-                    projectDir: currentDir,
-                    phase: currentPhase,
-                    declaredPack: editor.declaredPluginName,
-                    declaredBinding: editor.declaredPluginBinding,
-                        declaredProductionContract: editor.declaredProductionContract,
-                    editor: editor, executionCoordinator: editor.pipelinePhaseRunCoordinator
-                )
-                guard token == readinessToken,
-                      approvalPhase == currentPhase,
-                      editor.workingRoot == currentDir
-                else { continue }
-                mutationReadiness = PhaseControlReadiness(readiness)
-                approvalReadiness = readiness.approval
-                readinessRevision = revision
-                if !mutationReadiness.isTransient {
-                    settledReadiness = PhaseDockReadiness(phase: currentPhase, mutation: mutationReadiness,
-                        approval: readiness.approval)
-                }
-            } while readinessRefreshQueued
-            readinessTask = nil
-        }
+        // The shared check serves every panel; only a loaded panel knows the current phase.
+        guard case .loaded(let data) = state, let data, editor.workingRoot != nil else { return }
+        sharedReadiness.refresh(phase: data.nextPhaseName, editor: editor)
     }
 
     private func load(showProgress: Bool = true) async {
@@ -1072,9 +1022,6 @@ struct PipelinePanelView: View {
             }
             refreshApprovalReadiness()
         case .failure(let error):
-            approvalPhase = nil
-            approvalReadiness = .blocked("The pipeline state is unavailable.")
-            mutationReadiness = .failed("The pipeline state is unavailable.")
             state = .failed(error)
         }
     }

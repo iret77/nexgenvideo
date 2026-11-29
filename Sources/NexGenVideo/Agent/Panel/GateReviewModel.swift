@@ -54,6 +54,28 @@ enum StoryboardReviewBinding: String, Sendable {
     }
 }
 
+/// A decision card's approval is available only when its own request check and the shared phase check both report ready.
+struct GateApprovalControlState: Equatable {
+    static let checkingText = "Checking the current phase…"
+    static let unavailableText = "Approval is not available. Request a new approval."
+
+    let isChecking: Bool
+    let blocker: String?
+
+    var isReady: Bool { !isChecking && blocker == nil }
+    var probeText: String? { isChecking ? Self.checkingText : blocker }
+
+    func isEnabled(isWorking: Bool, isBlocked: Bool) -> Bool { isReady && !isWorking && !isBlocked }
+
+    static func resolve(reviewChecking: Bool, reviewReady: Bool, reviewBlocker: String?,
+                        shared: PhaseApprovalVerdict) -> Self {
+        if reviewChecking || shared == .checking { return Self(isChecking: true, blocker: nil) }
+        if !reviewReady { return Self(isChecking: false, blocker: reviewBlocker ?? unavailableText) }
+        if case .blocked(let reason) = shared { return Self(isChecking: false, blocker: reason) }
+        return Self(isChecking: false, blocker: nil)
+    }
+}
+
 @MainActor @Observable
 final class GateReviewModel {
     private(set) var isReady = false

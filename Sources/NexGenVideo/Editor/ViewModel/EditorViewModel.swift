@@ -1041,6 +1041,7 @@ final class EditorViewModel {
     let generationBatchCoordinator = GenerationBatchCoordinator()
     let phaseSpendApproval = PhaseSpendApprovalController()
     let renderReviewRun = PipelineRenderReviewRun()
+    let phaseApprovalReadiness = PhaseApprovalReadinessModel()
 
     var agentPanelVisible: Bool {
         get { showsAgentActivity }
