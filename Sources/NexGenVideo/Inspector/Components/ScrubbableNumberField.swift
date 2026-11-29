@@ -214,6 +214,10 @@ private struct ScrubEditField: NSViewRepresentable {
     func updateNSView(_ field: EditField, context: Context) {
         context.coordinator.parent = self
         apply(to: field)
+        if !context.environment.isEnabled {
+            context.coordinator.cancel(field)
+            return
+        }
         if field.currentEditor() == nil, field.stringValue != text { field.stringValue = text }
     }
 
@@ -260,6 +264,15 @@ private struct ScrubEditField: NSViewRepresentable {
             guard !ended else { return }
             ended = true
             parent.onEnd(committed)
+        }
+
+        // Runs inside a SwiftUI update, so the edit is dropped now and the state change follows it.
+        func cancel(_ field: NSTextField) {
+            guard !ended else { return }
+            ended = true
+            field.abortEditing()
+            field.isEnabled = false
+            DispatchQueue.main.async { [weak self] in self?.parent.onEnd(nil) }
         }
     }
 
