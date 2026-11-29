@@ -32,16 +32,16 @@ enum ProductionPictureFinishingAcceptance {
         let before = try PlanningWriterIO.json(baseline)
         try before.write(to: output.appendingPathComponent("owner-v2-picture-before.json"), options: .atomic)
         let beforeSHA = FileDigest.sha256(of: before)
-        try await GenericNLEAcceptance.workspace(.edit, editor: editor, window: window, driver: driver)
+        // Selection and playhead are kept per workspace, so both are set on the Postproduction timeline.
+        try await GenericNLEAcceptance.workspace(.postproduction, editor: editor, window: window, driver: driver)
         try await GenericNLEAcceptance.settledTimeline(in: window, driver: driver)
         try await GenericNLEAcceptance.pointerOnClip(clip, editor: editor, window: window, driver: driver)
         let frame = clip.startFrame + max(1, clip.durationFrames / 5)
         try await GenericNLEAcceptance.pointerOnRuler(frame: frame, window: window, driver: driver)
         try await driver.wait("native music video picture at its actual frame") {
-            editor.selectedClipIds == [clip.id] && editor.currentFrame == frame && editor.activePreviewTab == .timeline
+            editor.selectedClipIds == [clip.id] && editor.inspectedObject == .clip(clip.id)
+                && editor.currentFrame == frame && editor.activePreviewTab == .timeline
         }
-        try await driver.click("editor.workspace.postproduction", in: window, enabled: false)
-        try await driver.wait("actual music video picture inspector") { editor.workspaceFocus == .postproduction }
         try await driver.click("inspector.tab.Video", in: window, enabled: false)
         let control = "inspector.transform.arrow.left.and.right"
         try await driver.reveal(control, in: window)
