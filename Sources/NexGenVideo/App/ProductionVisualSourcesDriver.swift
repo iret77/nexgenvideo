@@ -966,7 +966,8 @@ final class ProductionVisualSourcesDriver {
         let candidates = views(root).filter { view in
             let text = view as? NSTextView
             let editable = (view as? NSTextField)?.isEditable == true || (text?.isEditable == true && text?.isFieldEditor == false)
-            let bounds = view.convert(view.bounds, to: root)
+            let container = NativeAcceptancePointer.editingContainer(of: view)
+            let bounds = container.convert(container.bounds, to: root)
             return editable && !view.isHiddenOrHasHiddenAncestor && frame.insetBy(dx: -1, dy: -1).contains(bounds)
                 && bounds.contains(NSPoint(x: frame.midX, y: frame.midY))
         }
@@ -2323,6 +2324,12 @@ enum NativeAcceptancePointer {
         }
     }
 
+    static func editingContainer(of view: NSView) -> NSView {
+        guard let text = view as? NSTextView, !text.isFieldEditor, let scroll = text.enclosingScrollView,
+              scroll.documentView === text else { return view }
+        return scroll
+    }
+
     static func ownedHostingView(for hit: NSView, probe: NSView, root: NSView, window: NSWindow, point: NSPoint) -> NSView? {
         guard !(hit is NSControl || hit is NSTextView), root === window.contentView, hit.window === window,
               probe.window === window, hit === root || hit.isDescendant(of: root),
@@ -2404,9 +2411,12 @@ enum NativeAcceptancePointer {
                 let readEnabled = current.isAccessibilityEnabled
                 trace[trace.count - 1]["frameGetter"] = readFrame != nil
                 trace[trace.count - 1]["enabledGetter"] = readEnabled != nil
-                guard let bounds = readFrame?(), let enabled = readEnabled?() else {
+                guard let bounds = readFrame?(), let reported = readEnabled?() else {
                     throw GateBlocked("The actual pointer control has incomplete accessibility getters.")
                 }
+                // AppKit text areas expose no AXEnabled attribute; editability is their enabled state.
+                let textArea = currentRole.rawValue == kAXTextAreaRole ? (current as? NSTextView).flatMap { $0.isFieldEditor ? nil : $0 } : nil
+                let enabled = textArea?.isEditable ?? reported
                 trace[trace.count - 1]["frame"] = [bounds.minX, bounds.minY, bounds.width, bounds.height].map { String(describing: $0) }
                 trace[trace.count - 1]["enabled"] = enabled
                 guard [bounds.minX, bounds.minY, bounds.width, bounds.height].allSatisfy(\.isFinite),
@@ -2598,12 +2608,14 @@ enum NativeAcceptancePointer {
                     kind = "gesture-surface"
                 }
             } else {
-                let bounds = hit.convert(hit.bounds, to: root)
+                let textArea = (hit as? NSTextView).flatMap { $0.isFieldEditor ? nil : $0 }
+                let container = editingContainer(of: hit)
+                let bounds = container.convert(container.bounds, to: root)
                 let checks = ["nativeControl": hit is NSControl || hit is NSTextView,
                     "shown": !hit.isHiddenOrHasHiddenAncestor, "visible": !hit.visibleRect.isEmpty,
                     "insideProbe": frame.insetBy(dx: -1, dy: -1).contains(bounds),
                     "pointVisible": hit.visibleRect.contains(hit.convert(point, from: nil)),
-                    "accessibilityEnabled": hit.isAccessibilityEnabled()]
+                    "accessibilityEnabled": textArea.map(\.isEditable) ?? hit.isAccessibilityEnabled()]
                 guard checks.values.allSatisfy({ $0 }) else {
                     hitEvidence["nativeChecks"] = checks
                     hitEvidence["hitClass"] = String(reflecting: type(of: hit))
@@ -2614,12 +2626,17 @@ enum NativeAcceptancePointer {
                                                              trace: &accessibilityTrace).control else {
                     throw GateBlocked("The native pointer target has no enabled canonical accessibility control.")
                 }
-                let (nativeControl, nativeRole, nativeFrame) = control
+                let (nativeControl, nativeRole, reportedFrame) = control
                 if fieldOwner != nil, nativeRole != .textField {
                     throw GateBlocked("The focused editor does not resolve to an accessible text field.")
                 }
+                if textArea != nil, nativeRole != .textArea {
+                    throw GateBlocked("The text editor does not resolve to an accessible text area.")
+                }
                 let probeScreen = window.convertToScreen(probe.convert(probe.bounds, to: nil))
-                let hitScreen = window.convertToScreen(hit.convert(hit.bounds, to: nil))
+                let hitScreen = window.convertToScreen(container.convert(container.bounds, to: nil))
+                // A text area's frame spans its whole document; only the part its scroll view shows is the target.
+                let nativeFrame = textArea == nil ? reportedFrame : reportedFrame.intersection(hitScreen)
                 guard [nativeFrame.minX, nativeFrame.minY, nativeFrame.width, nativeFrame.height,
                        probeScreen.minX, probeScreen.minY, probeScreen.width, probeScreen.height,
                        hitScreen.minX, hitScreen.minY, hitScreen.width, hitScreen.height].allSatisfy(\.isFinite),
