@@ -121,9 +121,7 @@ def pattern_fixture(directory):
         images.append(name)
     evidence = {"interactions": interactions, "screenshots": images, "progress": "native-pattern.json"}
     write("native-pattern.json", {"interactions": interactions, "screenshots": images, "failure": None})
-    result = {key: True for key in ("nativeRecommendations", "exactProviderResult", "nativeExcludeInclude",
-                                   "persistedWarnings", "nativeUndoRedo", "nativeNoPattern", "staleSnapshotRejected", "gatesUnchanged")}
-    result.update(nativeDeliberateChoice=True, liveProvider=False, patternID=pattern_id, evidenceBasis="inferred",
+    result = dict(nativeDeliberateChoice=True, liveProvider=False, patternID=pattern_id, evidenceBasis="inferred",
                   providerSHA256=sha(provider_bytes), decisionSHA256=sha((directory / "pattern-decision.json").read_bytes()), evidence=evidence)
     write("pattern-result.json", result)
     for name in ("pattern-gates-before.yaml", "pattern-gates-after.yaml"):
@@ -255,6 +253,11 @@ class PatternEvidenceTests(unittest.TestCase):
     def test_stale_refusal_cannot_hide_an_actual_project_write(self):
         self.replace_snapshot("after-stale", "none")
         with self.assertRaisesRegex(ValueError, "state sequence"):
+            validate(self.root)
+
+    def test_stale_refusal_must_observe_an_unchanged_brief(self):
+        self.change_interactions(lambda rows: next(row["evidence"] for row in rows if row.get("label") == "pattern stale snapshot refused").update(briefUnchanged=False))
+        with self.assertRaisesRegex(ValueError, "stale snapshot"):
             validate(self.root)
 
     def test_excluded_choice_must_be_actually_disabled(self):

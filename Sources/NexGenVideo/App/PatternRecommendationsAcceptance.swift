@@ -180,7 +180,9 @@ enum PatternRecommendationsAcceptance {
             guard staleRejected else {
                 throw GateBlocked("A stale native pattern snapshot was not explicitly rejected without mutation.")
             }
-            try driver.record("pattern stale snapshot refused", fields: ["apiNegativeOnly": true, "briefUnchanged": true, "message": staleMessage])
+            let briefUnchanged = try Data(contentsOf: root.appendingPathComponent(PipelineLayout.briefFile)) == selectedTree[PipelineLayout.briefFile]
+            guard briefUnchanged else { throw GateBlocked("The refused stale choice changed the Brief.") }
+            try driver.record("pattern stale snapshot refused", fields: ["apiNegativeOnly": true, "briefUnchanged": briefUnchanged, "message": staleMessage])
             let afterStale = try await PatternRecommendationsStore.capture(editor: editor, mode: before.mode, excluded: before.excluded)
             let afterStaleTree = try await retain("after-stale", snapshot: afterStale)
             guard afterStaleTree == selectedTree, afterStale.decision?.id == selected.decision?.id else {
@@ -226,10 +228,7 @@ enum PatternRecommendationsAcceptance {
                     .write(to: directory.appendingPathComponent("pattern-selected." + suffix))
             }
             try driver.capture("optional-no-pattern", target: window)
-            let resultDictionary: [String: Any] = ["nativeRecommendations": true, "exactProviderResult": true,
-                "nativeExcludeInclude": true, "nativeDeliberateChoice": result.requiresDeliberateChoice,
-                "persistedWarnings": true, "nativeUndoRedo": true, "nativeNoPattern": true,
-                "staleSnapshotRejected": true, "gatesUnchanged": true, "patternID": result.id,
+            let resultDictionary: [String: Any] = ["nativeDeliberateChoice": result.requiresDeliberateChoice, "patternID": result.id,
                 "evidenceBasis": field.basis, "providerSHA256": FileDigest.sha256(of: providerBytes),
                 "decisionSHA256": FileDigest.sha256(of: decisionBytes), "liveProvider": false,
                 "evidence": driver.result()]
