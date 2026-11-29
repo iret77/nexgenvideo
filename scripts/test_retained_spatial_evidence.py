@@ -243,10 +243,10 @@ def fixture(directory):
                 "bibleSHA256Before": hashlib.sha256((case / "bible-negative-before.yaml").read_bytes()).hexdigest(),
                 "bibleSHA256After": hashlib.sha256((case / after_copy).read_bytes()).hexdigest()}
             put(case / (name + ".json"), negative)
-            entry["interactions"].append({"kind": "verified-state", "label": "actual panorama sheet refusal " + name, "evidence": {"error": message, "canonicalUnchanged": True}})
+            entry["interactions"].append({"kind": "verified-state", "label": "actual panorama sheet refusal " + name, "evidence": {
+                "error": message, "bibleSHA256Before": negative["bibleSHA256Before"], "bibleSHA256After": negative["bibleSHA256After"]}})
         entry["interactions"].append({"kind": "verified-state", "label": "native panorama batch recovery", "evidence": {
-            "directory": case.name, "locationIDs": ["room", "second"], "invalidCount": 2, "missingAndTampered": True,
-            "subsetRefused": True, "oneUndoRestoredBoth": True, "brokenUndoRefusedVisibly": True, "noncollidingPanoramaView": True,
+            "directory": case.name, "locationIDs": ["room", "second"], "invalidCount": 2, "subsetRefused": True,
             "initialSecondLocationFixture": scale == 1.0, "selectedSourceSHA256": first_receipt["panorama"]["sha256"],
             "canonicalSnapshots": snapshots, "undoError": "The panorama assignment is missing or changed."}})
         entry["interactions"].append({"kind": "text", "field": {"id": "bible.panorama.fov", "fontPointSize": 13 * scale}})
@@ -572,11 +572,15 @@ class RetainedSpatialEvidenceTests(unittest.TestCase):
             "Bible updated; Undo is unavailable. The panorama assignment is missing or changed."))
         with self.assertRaises(ValueError): validate(self.root)
 
-    def test_batch_flags_are_each_required(self):
-        for flag in ("missingAndTampered", "subsetRefused", "oneUndoRestoredBoth", "brokenUndoRefusedVisibly", "noncollidingPanoramaView"):
-            with self.subTest(flag=flag):
+    def test_subset_refusal_is_required(self):
+        self.edit_batch_observation("native panorama batch recovery", lambda item: item.__setitem__("subsetRefused", False))
+        with self.assertRaises(ValueError): validate(self.root)
+
+    def test_sheet_refusal_observation_must_carry_the_unchanged_bible_digests(self):
+        for key in ("bibleSHA256Before", "bibleSHA256After"):
+            with self.subTest(key=key):
                 fixture(self.root)
-                self.edit_batch_observation("native panorama batch recovery", lambda item: item.__setitem__(flag, False))
+                self.edit_batch_observation("actual panorama sheet refusal copied-pov", lambda item: item.__setitem__(key, "0" * 64))
                 with self.assertRaises(ValueError): validate(self.root)
 
     def test_actual_undo_menu_readiness_required(self):

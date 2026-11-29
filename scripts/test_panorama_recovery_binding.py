@@ -219,9 +219,11 @@ class PanoramaRecoveryBindingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "actual write_bible negative"):
             validate(self.root)
         fixture(self.root)
-        self.edit(lambda entry: self.observation(entry, "actual panorama sheet refusal copied-pov").__setitem__("canonicalUnchanged", False))
-        with self.assertRaisesRegex(ValueError, "tool refusal differs"):
-            validate(self.root)
+        for key in ("bibleSHA256Before", "bibleSHA256After"):
+            fixture(self.root)
+            self.edit(lambda entry: self.observation(entry, "actual panorama sheet refusal copied-pov").pop(key))
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "tool refusal differs"):
+                validate(self.root)
 
     def test_first_undo_requires_actual_command_and_empty_baseline_before_it(self):
         def remove(entry):

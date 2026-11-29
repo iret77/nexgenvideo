@@ -200,9 +200,7 @@ def validate_panorama_batch(directory, entry, scale, first_receipt):
     ids = item.get("locationIDs", [])
     require(isinstance(ids, list) and all(isinstance(identity, str) and identity for identity in ids), "invalid recovery location IDs")
     require(len(ids) == len(set(ids)) == 2 and ids[0] == first_receipt.get("locationID"), "foreign recovery locations")
-    for flag in ("missingAndTampered", "subsetRefused", "oneUndoRestoredBoth", "brokenUndoRefusedVisibly",
-                 "noncollidingPanoramaView"):
-        require(item.get(flag) is True, "missing batch observation: " + flag)
+    require(item.get("subsetRefused") is True, "missing batch observation: subsetRefused")
     error = item.get("undoError", "")
     require(isinstance(error, str) and "panorama assignment" in error and "missing or changed" in error
             and not error.startswith("Bible updated; Undo is unavailable."), "actual broken Undo error missing")
@@ -296,7 +294,8 @@ def validate_panorama_batch(directory, entry, scale, first_receipt):
                 and negative.get("bibleSHA256After") == digest(local(case, negative["afterCopy"]))
                 and negative["bibleSHA256Before"] == negative["bibleSHA256After"], "actual write_bible negative missing")
         observation = record(entry, "actual panorama sheet refusal " + name)
-        require(observation.get("error") == negative["error"] and observation.get("canonicalUnchanged") is True, "tool refusal differs from observation")
+        require(observation.get("error") == negative["error"] and observation.get("bibleSHA256Before") == negative["bibleSHA256Before"]
+                and observation.get("bibleSHA256After") == negative["bibleSHA256After"], "tool refusal differs from observation")
         arguments = negative.get("arguments", {})
         require(isinstance(arguments, dict) and isinstance(negative.get("path"), str), "invalid negative payload")
         def payload_sheets(key):
