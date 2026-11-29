@@ -102,10 +102,12 @@ enum ProductionFramesOwnerAcceptance {
                 try exportEvidence(snapshots: [final, finalEnd], root: root, output: output)
             }.value
             let measuredViewport = try viewport(window)
-            guard context.document.isDocumentEdited else { throw failed("The frame history has no unsaved document mutation before Save.") }
+            let editedBeforeSave = context.document.isDocumentEdited
+            guard editedBeforeSave else { throw failed("The frame history has no unsaved document mutation before Save.") }
             NSApp.mainMenu = MainMenuBuilder.buildMenu()
             try await AppNativeMenuAcceptance.choose(["File", "Save"], in: window, driver: driver)
             try await driver.wait("native Save commits frame history", seconds: 30) { !context.document.isDocumentEdited }
+            let editedAfterSave = context.document.isDocumentEdited
             context.document.close(); originalOpen = false
             let reopened = try await VideoProject.load(from: context.packageURL, agentService: ProductionV2RecordingRuntime().service())
             defer { reopened.close() }
@@ -119,14 +121,23 @@ enum ProductionFramesOwnerAcceptance {
                   restored.allSatisfy({ $0.items.allSatisfy { $0.unavailable == nil } }) else {
                 throw failed("Reopen changed the candidate history, exact selection or generation evidence.")
             }
-            try await requireFrames(projection, root: reopenedRoot)
-            let persistence: [String: Any] = ["nativeSave": true, "reopenMethod": "VideoProject.load",
-                "candidateHistoryPreserved": true, "selectedFrameAndAuditsCurrent": true, "files": files]
+            let reopenedRejected = await framesRejected(projection, root: reopenedRoot)
+            guard !reopenedRejected else { throw failed("The reopened selected frames or audits are no longer current.") }
+            let reopenedFrames = try await Task.detached { try loadFramesManifest(dataRoot: reopenedRoot) }.value
+            let persistence: [String: Any] = ["editedBeforeSave": editedBeforeSave, "editedAfterSave": editedAfterSave,
+                "reopenMethod": "VideoProject.load", "files": files,
+                "startIndexSHA256Before": FileDigest.sha256(of: try PlanningWriterIO.json(final.index)),
+                "startIndexSHA256After": FileDigest.sha256(of: try PlanningWriterIO.json(restoredStart.index)),
+                "endIndexSHA256Before": FileDigest.sha256(of: try PlanningWriterIO.json(finalEnd.index)),
+                "endIndexSHA256After": FileDigest.sha256(of: try PlanningWriterIO.json(restoredEnd.index)),
+                "selectedFrameAndAuditsCurrent": !reopenedRejected,
+                "reopenedFrameManifestSHA256": FileDigest.sha256(of: try PlanningWriterIO.json(reopenedFrames))]
             try driver.record("saved frame history revalidated after reopen", fields: persistence)
             let evidence: [String: Any] = ["shotID": shot.id, "roles": ["start", "end"],
                 "candidateIDs": final.items.map(\.id), "selectedID": remix.id, "endCandidateID": end.id,
                 "selectionHistory": final.index.decisions.map(\.candidateID), "staleSelectionRejected": staleRejected,
-                "oldAuditRejected": oldAuditRejected, "redoPreservedSelection": true, "remixPreservedSelection": true,
+                "oldAuditRejected": oldAuditRejected, "activeAfterRedo": afterRedo.index.active as Any? ?? NSNull(),
+                "activeAfterRemix": beforeUse.index.active as Any? ?? NSNull(),
                 "changedEvidence": negativeEvidence,
                 "frameManifestSHA256": FileDigest.sha256(of: try PlanningWriterIO.json(roleFrames)),
                 "provider": "isolated Fal HTTP through actual catalog, image adapter and receipt writer", "liveProvider": false]
@@ -167,6 +178,7 @@ enum ProductionFramesOwnerAcceptance {
         try driver.visible(["generation-batch.decline", "generation-batch.approve", "generation-batch.cost"], in: driver.window)
         try driver.capture("frame-approval-" + role, target: driver.window)
         try await beforeBatchApproval?(batch.id)
+        let requestsBeforeApproval = MusicvideoGenerationHTTP.requests.count
         try await driver.click("generation-batch.approve", in: driver.window)
         try await afterBatchApproval?(batch.id)
         try await driver.wait("Frames actual image response", seconds: 60) {
@@ -194,7 +206,8 @@ enum ProductionFramesOwnerAcceptance {
             "planSHA256": plan.fingerprint, "promptSHA256": FileDigest.sha256(of: Data(prompt.utf8)),
             "referenceSHA256": plan.bindings.map(\.sha256), "uploadedSHA256": puts.map { FileDigest.sha256(of: $0.body) },
             "providerRequestID": MusicvideoGenerationHTTP.requestID, "modelEndpoint": item.package.payload.target.endpoint,
-            "nativeSpendApproval": true, "liveProvider": false])
+            "itemID": item.id, "requestsBeforeApproval": requestsBeforeApproval,
+            "approvedUnpricedItemIDs": stored.journal.pricingOverrideItemIDs ?? [], "liveProvider": false])
         return value
     }
 
@@ -395,30 +408,35 @@ enum ProductionFramesOwnerAcceptance {
     nonisolated private static func failed(_ message: String) -> GateBlocked { GateBlocked("Native Frames: " + message) }
 
     nonisolated private static func changedEvidence(_ item: PipelineProductionFrameCandidates.Item,
-        projection: ProductionPlanProjectionV1, root: URL) throws -> [String: Bool] {
+        projection: ProductionPlanProjectionV1, root: URL) throws -> [String: [String: String]] {
         let original = item.candidate.receipt.generation.output
         let mirror = PipelineGenerationEvidenceSnapshot.reference(mirroring: original, area: .frames)
         guard item.candidate.receipt.inputs.contains(mirror) else { throw failed("The new candidate has no exact pipeline evidence copy.") }
         let home = FrameInventory.projectHome(of: root)
         let urls = [try PipelineGenerationEvidenceSnapshot.requireExact(mirror.sha256, path: mirror.path, root: root),
             try PipelineGenerationEvidenceSnapshot.requireExact(original.sha256, path: original.path, root: home)]
-        for url in urls {
+        var observed: [String: [String: String]] = [:]
+        for (name, url) in zip(["pipelineCopy", "homeSource"], urls) {
             let bytes = try Data(contentsOf: url)
+            var rejection: String?, replacedSHA = ""
             do {
                 defer { try? bytes.write(to: url, options: .atomic) }
                 try Data("deliberately replaced fixture image".utf8).write(to: url, options: .atomic)
-                var rejected = false
+                replacedSHA = try FileDigest.sha256(of: url)
                 do {
                     _ = try PipelineProductionFramesWriter.requireEvidence(receipt: item.candidate.receipt,
                         usage: item.candidate.usage, projection: projection, dataRoot: root)
-                } catch { rejected = true }
-                guard rejected else { throw failed("Changed producer evidence still authorized the candidate.") }
+                } catch { rejection = error.localizedDescription }
+                guard rejection != nil else { throw failed("Changed producer evidence still authorized the candidate.") }
             }
-            guard try Data(contentsOf: url) == bytes else { throw failed("The exact negative-test source was not restored.") }
+            let restored = try Data(contentsOf: url)
+            guard restored == bytes else { throw failed("The exact negative-test source was not restored.") }
             _ = try PipelineProductionFramesWriter.requireEvidence(receipt: item.candidate.receipt,
                 usage: item.candidate.usage, projection: projection, dataRoot: root)
+            observed[name] = ["originalSHA256": FileDigest.sha256(of: bytes), "replacedSHA256": replacedSHA,
+                "restoredSHA256": FileDigest.sha256(of: restored), "rejection": rejection ?? ""]
         }
-        return ["changedPipelineCopyRejected": true, "changedHomeSourceRejected": true, "restoredExactEvidence": true]
+        return observed
     }
 
     nonisolated private static func exportEvidence(snapshots: [PipelineProductionFrameCandidates.Snapshot],
