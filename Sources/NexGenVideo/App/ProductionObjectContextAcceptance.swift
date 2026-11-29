@@ -174,7 +174,7 @@ enum ProductionObjectContextAcceptance {
                     "modelID": input.model, "outputSHA256": outputSHA, "referenceSHA256": referenceSHA,
                     "visibleModelID": visibleModel, "visibleSubmittedPrompt": visiblePrompt, "visibleGenerationReceipt": visibleReceipt,
                     "visiblePlacedRelation": placedRelation, "visibleReferenceRelation": referenceRelation,
-                    "changedOriginalRefused": true, "changedOriginalError": sourceError])
+                    "changedOriginalError": sourceError])
                 try await AppNativeMenuAcceptance.choose(["Agent", "Conversation History"], in: window, driver: driver)
                 let history = try await containing("agent.history.search", driver: driver)
                 try await driver.fill("agent.history.search", value: seed.title, in: history)
@@ -260,6 +260,7 @@ enum ProductionObjectContextAcceptance {
                     service.sessions.contains { $0.id == seed.id }
                         && !NSApp.windows.contains { $0.isVisible && $0.isKeyWindow && hasButton(deleteTitle, in: $0) }
                 }
+                let retainedAfterCancel = service.sessions.contains { $0.id == seed.id }
                 if !editor.agentConversationHistoryPresented {
                     try await AppNativeMenuAcceptance.choose(["Agent", "Conversation History"], in: window, driver: driver)
                     let reopenedHistory = try await containing("agent.history.search", driver: driver)
@@ -271,6 +272,7 @@ enum ProductionObjectContextAcceptance {
                 let confirmation = try await confirmationWindow(title: title, driver: driver)
                 try AppNativeMenuAcceptance.accessibilityClick(title, in: confirmation, driver: driver)
                 try await driver.wait("actual historical conversation deleted") { !service.sessions.contains { $0.id == seed.id } }
+                let presentAfterConfirm = service.sessions.contains { $0.id == seed.id }
                 try JSONSerialization.data(withJSONObject: canonical, options: [.sortedKeys]).write(to: directory.appendingPathComponent("canonical-before.json"))
                 try JSONSerialization.data(withJSONObject: try await canonicalBytes(root), options: [.sortedKeys]).write(to: directory.appendingPathComponent("canonical-after.json"))
                 guard preservedSessions.allSatisfy({ id, messages in service.sessions.first(where: { $0.id == id })?.messages == messages }),
@@ -283,6 +285,7 @@ enum ProductionObjectContextAcceptance {
                 try driver.record("before native history Save", fields: ["documentDirty": document.isDocumentEdited])
                 try driver.pressKey(1, characters: "s", modifiers: .command, in: window)
                 try await driver.wait("native conversation deletion saved", seconds: 30) { !document.isDocumentEdited }
+                let dirtyAfterSave = document.isDocumentEdited
                 document.close(); closed = true
                 let reopened = try await VideoProject.load(from: package, agentService: RecordingRuntime().service())
                 var reopenedClosed = false
@@ -304,8 +307,10 @@ enum ProductionObjectContextAcceptance {
                 try driver.record("older conversation continued and deleted", fields: ["sessionID": seed.id.uuidString,
                     "sourceSessionID": legacy.sourceSessionID.uuidString,
                     "legacyFormatFixture": true, "oldMessageCount": seed.messages.count, "continuedTurns": runtime.requests.count,
-                    "prefixSHA256": FileDigest.sha256(of: oldPrefix), "deleteCancelled": true, "nativeDeleteConfirmed": true,
-                    "nativeSaveReopen": true, "otherConversationsPreserved": true, "originalPackageSHA256": original.digest!,
+                    "prefixSHA256": FileDigest.sha256(of: oldPrefix), "sessionRetainedAfterCancel": retainedAfterCancel,
+                    "sessionPresentAfterConfirm": presentAfterConfirm, "documentDirtyAfterSave": dirtyAfterSave,
+                    "sessionPresentAfterReopen": reopened.editorViewModel.agentService.sessions.contains(where: { $0.id == seed.id }),
+                    "originalPackageSHA256": original.digest!,
                     "originalPackageAfterSHA256": try ExportQueue.PathState.capture(savedProject).digest!,
                     "renderedFontPointSize": font, "liveAgent": false])
                 var result = driver.result()

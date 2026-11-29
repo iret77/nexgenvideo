@@ -77,7 +77,7 @@ def object_context_fixture(directory, expected_scale=None):
         nav = {"shotID": "shot", "clipID": "clip", "mediaID": "media", "referenceAssetID": "reference",
                "generationPackageID": package_id, "modelID": "fixture-model", "outputSHA256": output_sha, "isolatedReferencePath": "media/reference.png",
                "referenceSHA256": reference_sha, "visibleModelID": "fixture-model", "visibleSubmittedPrompt": "Compiled fixture prompt",
-               "visibleGenerationReceipt": "Verified", "changedOriginalRefused": True,
+               "visibleGenerationReceipt": "Verified",
                "visiblePlacedRelation": "Shot 1 · Placed clip", "visibleReferenceRelation": "Shot 1 · Reference input",
                "changedOriginalError": "The original input revision changed. Relink the recorded source before opening it."}
         record("verified object navigation", nav)
@@ -111,8 +111,9 @@ def object_context_fixture(directory, expected_scale=None):
         record("before native history Save", {"documentDirty": True})
         actions.append({"kind": "keyboard", "code": 1, "characters": "s", "modifiers": 1 << 20})
         history = {"sessionID": "old-session", "sourceSessionID": "retained", "legacyFormatFixture": True, "oldMessageCount": 2, "continuedTurns": 3,
-                   "prefixSHA256": sha(case / "history-prefix-before.json"), "deleteCancelled": True, "nativeDeleteConfirmed": True,
-                   "nativeSaveReopen": True, "otherConversationsPreserved": True, "originalPackageSHA256": "original",
+                   "prefixSHA256": sha(case / "history-prefix-before.json"), "sessionRetainedAfterCancel": True,
+                   "sessionPresentAfterConfirm": False, "documentDirtyAfterSave": False, "sessionPresentAfterReopen": False,
+                   "originalPackageSHA256": "original",
                    "originalPackageAfterSHA256": "original", "renderedFontPointSize": 13 * scale, "liveAgent": False}
         record("older conversation continued and deleted", history)
         (case / "native.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"isolated validator screenshot fixture" * 40)
@@ -350,6 +351,20 @@ class ProductionObjectContextEvidenceTests(unittest.TestCase):
 
     def test_legacy_must_join_actual_retained_source_conversation(self):
         put(self.case / "legacy-source-conversation.json", [{"id": "invented", "role": "user", "blocks": []}])
+        with self.assertRaises(ValueError): validate(self.root)
+
+    def test_observed_delete_cancel_confirm_and_save_states_are_required(self):
+        for key, value in (("sessionRetainedAfterCancel", False), ("sessionPresentAfterConfirm", True),
+                           ("sessionPresentAfterReopen", True), ("documentDirtyAfterSave", True), ("documentDirtyAfterSave", None)):
+            with self.subTest(key=key, value=value):
+                self.edit(lambda entry: next(row for row in entry["interactions"] if row.get("label") == "older conversation continued and deleted")["evidence"].update({key: value}))
+                with self.assertRaises(ValueError): validate(self.root)
+                self.edit(lambda entry: next(row for row in entry["interactions"] if row.get("label") == "older conversation continued and deleted")["evidence"].update(
+                    {"sessionRetainedAfterCancel": True, "sessionPresentAfterConfirm": False, "sessionPresentAfterReopen": False, "documentDirtyAfterSave": False}))
+                validate(self.root)
+
+    def test_changed_original_requires_its_visible_refusal(self):
+        self.edit(lambda entry: next(row for row in entry["interactions"] if row.get("label") == "verified object navigation")["evidence"].update(changedOriginalError="Opened"))
         with self.assertRaises(ValueError): validate(self.root)
 
     def test_reference_probe_must_have_isolated_relative_path(self):

@@ -73,7 +73,7 @@ def validate_case(directory, entry, scale):
     isolated_reference = Path(nav.get("isolatedReferencePath", ""))
     require(str(isolated_reference) not in ("", ".") and not isolated_reference.is_absolute()
             and all(part not in (".", "..") for part in isolated_reference.parts), "changed-reference probe did not retain its isolated home-relative path")
-    require(nav.get("changedOriginalRefused") is True and "original input revision changed" in nav.get("changedOriginalError", ""), "no precise changed-reference refusal")
+    require(isinstance(nav.get("changedOriginalError"), str) and "original input revision changed" in nav["changedOriginalError"], "no precise changed-reference refusal")
     require(nav.get("visibleGenerationReceipt") == "Verified" and nav.get("visibleModelID") == nav.get("modelID"), "actual visible source provenance differs")
     proof = read(directory / "actual-assembly.json")
     host = read(directory / "actual-assembly-host.json")
@@ -225,8 +225,11 @@ def validate_case(directory, entry, scale):
             cursor += 1
         require(cursor < len(source_messages), "legacy prefix did not preserve actual source IDs, roles and blocks in order")
         cursor += 1
-    for flag in ("legacyFormatFixture", "deleteCancelled", "nativeDeleteConfirmed", "nativeSaveReopen", "otherConversationsPreserved"):
-        require(history.get(flag) is True, "missing actual old-history observation: " + flag)
+    require(history.get("legacyFormatFixture") is True, "missing actual old-history observation: legacyFormatFixture")
+    require(history.get("sessionRetainedAfterCancel") is True, "cancelled delete removed the old conversation")
+    require(history.get("sessionPresentAfterConfirm") is False and history.get("sessionPresentAfterReopen") is False,
+            "confirmed delete did not remove the old conversation")
+    require(history.get("documentDirtyAfterSave") is False, "native Save left the deletion unsaved")
     require(history.get("liveAgent") is False and history.get("originalPackageSHA256")
             == history.get("originalPackageAfterSHA256") and history.get("originalPackageSHA256"), "original production changed")
     require(read(directory / "canonical-before.json") == read(directory / "canonical-after.json") and read(directory / "canonical-before.json"), "canonical production changed")
