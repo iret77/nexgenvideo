@@ -19,27 +19,29 @@ enum AppNativeMenuAcceptance {
             var selected: Bool?
         }
         let tracking = Tracking(); tracking.expected = root
+        // Keyboard-opened submenus post no tracking notification, so the whole key path is queued from the root.
         let begin = NativeOwnerMenuObserver(name: NSMenu.didBeginTrackingNotification) { menu in
             guard let expected = tracking.expected, menu === expected else { return }
-            let depth = tracking.observed.count + 1
-            guard depth < path.count else { return }
-            menu.update()
-            let choices = menu.items.filter { !$0.isHidden && !$0.isSeparatorItem && $0.isEnabled }
-            tracking.observed.append(choices.map(\.title))
-            guard let index = choices.firstIndex(where: { $0.title == path[depth] }) else {
-                tracking.error = "The enabled native menu item is missing: " + path[depth]
-                menu.cancelTracking(); return
-            }
+            tracking.expected = nil
+            var current = menu
             do {
-                try driver.pressKey(115, characters: "\u{f729}", in: window)
-                for _ in 0..<index { try driver.pressKey(125, characters: "\u{f701}", in: window) }
-                if depth + 1 < path.count {
-                    guard let submenu = choices[index].submenu else { throw GateBlocked("The requested native submenu is missing.") }
-                    tracking.expected = submenu
-                    try driver.pressKey(124, characters: "\u{f703}", in: window)
-                } else {
-                    tracking.chosen = choices[index]
-                    try driver.pressKey(36, characters: "\r", in: window)
+                for depth in 1..<path.count {
+                    current.update()
+                    let choices = current.items.filter { !$0.isHidden && !$0.isSeparatorItem && $0.isEnabled }
+                    tracking.observed.append(choices.map(\.title))
+                    guard let index = choices.firstIndex(where: { $0.title == path[depth] }) else {
+                        throw GateBlocked("The enabled native menu item is missing: " + path[depth])
+                    }
+                    try driver.pressKey(115, characters: "\u{f729}", in: window)
+                    for _ in 0..<index { try driver.pressKey(125, characters: "\u{f701}", in: window) }
+                    if depth + 1 < path.count {
+                        guard let submenu = choices[index].submenu else { throw GateBlocked("The requested native submenu is missing.") }
+                        current = submenu
+                        try driver.pressKey(124, characters: "\u{f703}", in: window)
+                    } else {
+                        tracking.chosen = choices[index]
+                        try driver.pressKey(36, characters: "\r", in: window)
+                    }
                 }
             } catch { tracking.error = error.localizedDescription; menu.cancelTracking() }
         }
