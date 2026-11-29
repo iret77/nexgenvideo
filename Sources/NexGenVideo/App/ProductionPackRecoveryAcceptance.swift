@@ -226,7 +226,8 @@ enum ProductionPackRecoveryAcceptance {
                 try await AppNativeMenuAcceptance.choose(["View", "Agent Panel"], in: editorWindow, driver: driver)
             }
             let pointSize = try await measureComposerFont(driver: driver, window: editorWindow, scale: scale)
-            guard document.isDocumentEdited else { throw GateBlocked("The native composer edit did not mark its document edited.") }
+            let wasEdited = document.isDocumentEdited
+            guard wasEdited else { throw GateBlocked("The native composer edit did not mark its document edited.") }
             try await AppNativeMenuAcceptance.choose(["File", "Save"], in: editorWindow, driver: driver)
             try await driver.wait("native Recovery draft saved", seconds: 30) { !document.isDocumentEdited }
             guard let sessionID = document.editorViewModel.agentService.currentSessionId,
@@ -236,7 +237,7 @@ enum ProductionPackRecoveryAcceptance {
                 throw GateBlocked("The actual Save did not retain the native composer draft.")
             }
             try driver.record("native Recovery draft saved", fields: ["window": editorWindow.windowNumber,
-                "sessionID": sessionID.uuidString, "draft": savedDraft.text, "wasEdited": true, "isEdited": document.isDocumentEdited])
+                "sessionID": sessionID.uuidString, "draft": savedDraft.text, "wasEdited": wasEdited, "isEdited": document.isDocumentEdited])
             let files = try await Task.detached { try inventory(projectURL) }.value
             let state = State(initialPID: getpid(), projectURL: projectURL, source: source, target: target, timeline: timeline, initialTimeline: initialTimeline,
                 initialVideoEntry: initialVideoEntry, savedFiles: files, scale: scale,
@@ -303,8 +304,9 @@ enum ProductionPackRecoveryAcceptance {
         guard loaded.contains(where: { $0.id == state.target.id && $0.version == state.target.version && $0.isLoaded }),
               PluginLoader.liveBinding(id: state.target.id) == state.target else { throw GateBlocked("The production startup selector did not load the actual target pack.") }
         let retained = AppRelaunchIntentStore.consumeForLaunch(isSelfTest: false)
+        let requestedAfterIntent = PluginLoader.requestedVersionForNextLaunch(id: state.target.id)
         guard retained == .openProject(state.projectURL), AppRelaunchIntentStore.take() == nil,
-              PluginLoader.requestedVersionForNextLaunch(id: state.target.id) == state.target.version else {
+              requestedAfterIntent == state.target.version else {
             throw GateBlocked("The production launch consumer did not consume its exact project-open intent.")
         }
         let flow: MusicvideoHostFlowAcceptance?
@@ -386,7 +388,7 @@ enum ProductionPackRecoveryAcceptance {
                 "target": state.target.version, "historyFingerprint": reset.fingerprint, "savedUnchanged": flow == nil,
                 "savedUnchangedBeforeContinuationSave": true,
                 "timelineUnchanged": true, "canonicalHistoryVerified": true, "allApprovalsReset": flow == nil, "productionApprovalsReset": true,
-                "mediaNamespaceProtected": true, "requestedSelectionRetained": true,
+                "mediaNamespaceProtected": true, "requestedVersionAfterIntent": requestedAfterIntent as Any? ?? NSNull(),
                 "nextPhase": nextPhase, "driver": driver.result(), "effectiveScale": try viewport(window, scale: scale)["scale"]!,
                 "viewport": [window.contentView?.bounds.width ?? 0, window.contentView?.bounds.height ?? 0],
                 "renderedFontPointSize": pointSize,

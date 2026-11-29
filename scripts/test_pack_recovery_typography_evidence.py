@@ -20,6 +20,20 @@ class RecoveryTypographyEvidenceTests(unittest.TestCase):
                 with self.subTest(scenario=scenario), self.assertRaisesRegex(AssertionError, "requested Recovery scenario"):
                     validate(output, expected_scenario=PREVIEW_PROFILE)
 
+    def test_resume_requires_the_target_selection_observed_after_the_open_intent(self):
+        with TemporaryDirectory() as directory:
+            output = Path(directory)
+            (output / "pack-recovery-state.json").write_text(json.dumps({"scale": 1, "initialPID": 10, "projectURL": "file:///outside.ngv"}))
+            for role in ("initial", "resumed"):
+                (output / ("pack-recovery-process-" + role + ".json")).write_text(json.dumps({"scaleArgument": "1"}))
+            for observed, rejected in ((None, True), ("0.5.16", True), ("0.6.0", False)):
+                result = {"effectiveScale": 1, "viewport": [960, 640], "renderedFontPointSize": 13, "initialPID": 10, "resumedPID": 11,
+                          "target": "0.6.0", "requestedVersionAfterIntent": observed, "recoveryURL": "/outside"}
+                (output / "pack-recovery-result.json").write_text(json.dumps(result))
+                with self.subTest(observed=observed), self.assertRaises(AssertionError) as raised:
+                    validate(output)
+                self.assertEqual("target selection was cleared" in str(raised.exception), rejected)
+
     def test_approved_resume_requires_same_uuid_exact_saved_pin_and_native_cut(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -202,6 +216,10 @@ class RecoveryTypographyEvidenceTests(unittest.TestCase):
             missing_save = copy.deepcopy(before); missing_save["interactions"].pop(-2)
             with self.assertRaisesRegex(AssertionError, "native Save"):
                 require_saved_draft(missing_save, saved)
+            for key, value in (("wasEdited", False), ("isEdited", True)):
+                unedited = copy.deepcopy(before); unedited["interactions"][-1]["evidence"][key] = value
+                with self.subTest(key=key), self.assertRaisesRegex(AssertionError, "actual composer draft"):
+                    require_saved_draft(unedited, saved)
             originals = [{"path": relative, "sha256": hashlib.sha256(raw).hexdigest()}]
             (output / "pack-recovery-session-before-input.json").write_bytes(raw)
             for defect in (None, "restored-bytes", "unrelated-message", "wrong-draft", "wrong-current-file"):

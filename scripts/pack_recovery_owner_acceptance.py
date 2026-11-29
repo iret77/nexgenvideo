@@ -401,7 +401,7 @@ def validate(output, expected_scale=1, expected_scenario=STABLE_PROFILE):
             raise AssertionError("Recovery process scale argument differs from requested scale")
     if result["initialPID"] != state["initialPID"] or result["resumedPID"] == state["initialPID"]:
         raise AssertionError("A real new process did not resume the upgrade")
-    if result.get("requestedSelectionRetained") is not True:
+    if not isinstance(result.get("target"), str) or not result["target"] or result.get("requestedVersionAfterIntent") != result["target"]:
         raise AssertionError("The loaded target selection was cleared while consuming the project-open intent")
     saved = file_url(state["projectURL"])
     recovery = Path(result["recoveryURL"])
