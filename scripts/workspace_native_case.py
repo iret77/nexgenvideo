@@ -17,13 +17,16 @@ def atomic_json(path, value):
 
 
 # Seconds without new case evidence: twice the longest in-app wait budget between evidence writes on the case's path.
-IDLE_LIMITS = {'storyboard': 120, 'genericnle': 180}
+IDLE_LIMITS = {'storyboard': 120, 'genericnle': 180, 'filmreview': 240}
 BATCH_LIMIT_SECONDS = 300
 
 
 def timeout_for(case):
+    # The idle limit stops a stalled film review; the total only bounds a run that keeps producing evidence.
+    if case == 'filmreview':
+        return 1200
     if case in {'filmflow', 'analysis', 'ledger', 'captionrevision', 'exportformats', 'aienhanced', 'framecontinuation',
-                'nativeextension', 'animatedstill', 'frames', 'filmreview', 'corefilmreview', 'performance', 'performanceroles',
+                'nativeextension', 'animatedstill', 'frames', 'corefilmreview', 'performance', 'performanceroles',
                 'storyboard', 'genericnle'}:
         return 600
     if case in {'layeredtimeline', 'timelineediting', 'chronologynegative', 'sanitynegative', 'manualvideomodes',
