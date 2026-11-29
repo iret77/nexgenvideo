@@ -115,13 +115,19 @@ enum AgentActivityAcceptance {
         let option = SpendOption(modelId: "fixture-image", modelName: "Fixture image",
             target: .init(modelId: "fixture-image", provider: .fal, endpoint: "fixture-only", binding: nil),
             credits: nil, requiresCatalogAvailability: false)
+        guard let spendScope = try ToolExecutor(editor: editor).spendPipelineScope(tool: .generateImage, editor: editor),
+              spendScope.dataRoot == root else {
+            throw Failure("The generation tool did not bind the fixture project's execution scope")
+        }
         _ = try service.requestSpendApproval(.init(id: "fixture-spend", recommendedOptionId: option.id,
             options: [option], actionLabel: "Generate image"), origin: .direct, editor: editor,
+            pipelineScope: spendScope,
             execute: { _, _ in
                 try await Task.sleep(for: .seconds(30))
                 return .ok("Fixture complete")
             })
         await service.approveSpend(option, recordSelection: false)
+        if let refused = service.spendApprovalError { throw Failure("The approved generation did not start: \(refused)") }
         try await waitUntil {
             host.layoutSubtreeIfNeeded()
             return service.currentSpendRun != nil && visibleProbes("agent.stop", in: host).count == 1
