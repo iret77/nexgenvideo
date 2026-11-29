@@ -72,6 +72,14 @@ struct TimelinePointerRevealTests {
             == .point(NSPoint(x: 110.5, y: clip.midY)))
     }
 
+    // Build 163 private run: after the vertical step the fit-all lanes had only 0.5 pt of horizontal slack.
+    @Test func clipLeftOfAFitAllViewportZoomsInsteadOfAnImpossiblePan() {
+        let scrolled = NSRect(x: 0.5, y: 106.5, width: 842, height: 137)
+        let clip = NSRect(x: 0.5, y: 190, width: 1.41, height: 46)
+        #expect(reveal(clip, scrolled: scrolled, document: NSRect(x: 0, y: 0, width: 842, height: 244))
+            == .zoomIn(anchor: NSPoint(x: 1.5, y: clip.midY)))
+    }
+
     @Test func offscreenTimeIsPannedTowardTheTarget() {
         let clip = NSRect(x: 2000, y: 86, width: 30, height: 46)
         let lanes = GenericNLEAcceptance.pointerViewport(visible: start, rulerHeight: ruler, belowRuler: true)

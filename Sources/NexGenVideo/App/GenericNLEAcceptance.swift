@@ -339,9 +339,9 @@ enum GenericNLEAcceptance {
         }
         let distance = rect.midX - viewport.midX
         let room = distance > 0 ? document.maxX - clip.maxX : clip.minX - document.minX
-        if !(rect.minX >= viewport.minX && rect.maxX <= viewport.maxX), room > 0 {
-            return .scrollHorizontally(distance: distance)
-        }
+        let needed = distance > 0 ? rect.maxX - viewport.maxX : viewport.minX - rect.minX
+        // A pan that cannot cover the whole shortfall (a fit-all timeline has at most a sub-point of slack) cannot reveal it.
+        if needed > 0, room >= needed { return .scrollHorizontally(distance: distance) }
         return .zoomIn(anchor: NSPoint(x: min(max(rect.midX, viewport.minX), viewport.maxX),
                                        y: min(max(rect.midY, viewport.minY), viewport.maxY)))
     }
@@ -413,24 +413,51 @@ enum GenericNLEAcceptance {
         let location = CGPoint(x: global.x, y: screen.frame.maxY - global.y)
         try await ProductionNativeReadingAcceptance.movePointer(to: location, window: window, driver: driver, transaction: transaction)
         let before = view.visibleRect, zoom = view.geometry.pixelsPerFrame
-        for event in try HangDiagnosticReplay.scrollGestureEvents(delta: delta, location: location) {
-            guard let cg = event.cgEvent else { throw GateBlocked("The native wheel event is unavailable.") }
-            switch kind {
-            case .vertical: break
-            case .horizontal: cg.flags.insert(.maskCommand)
-            case .zoom: cg.flags.insert(.maskAlternate)
-            }
-            cg.post(tap: .cghidEventTap)
-            try await Task.sleep(for: .milliseconds(30))
+        let modifier: (key: CGKeyCode, flag: CGEventFlags)? = switch kind {
+        case .vertical: nil
+        case .horizontal: (55, .maskCommand)
+        case .zoom: (58, .maskAlternate)
         }
-        try await driver.wait("actual timeline wheel delivery") {
-            switch kind {
-            case .vertical: view.visibleRect.minY != before.minY
-            case .horizontal: view.visibleRect.minX != before.minX
-            case .zoom: view.geometry.pixelsPerFrame != zoom
+        func postModifier(down: Bool) throws {
+            guard let modifier else { return }
+            guard let key = CGEvent(keyboardEventSource: nil, virtualKey: modifier.key, keyDown: down) else {
+                throw GateBlocked("The native timeline modifier key is unavailable.")
             }
+            key.flags = down ? modifier.flag : []
+            key.post(tap: .cghidEventTap)
+        }
+        // The timeline reads the wheel event's modifier flags, so the modifier is held like a user holds it.
+        try postModifier(down: true)
+        do {
+            try await Task.sleep(for: .milliseconds(30))
+            for event in try HangDiagnosticReplay.scrollGestureEvents(delta: delta, location: location) {
+                guard let cg = event.cgEvent else { throw GateBlocked("The native wheel event is unavailable.") }
+                if let modifier { cg.flags.insert(modifier.flag) }
+                cg.post(tap: .cghidEventTap)
+                try await Task.sleep(for: .milliseconds(30))
+            }
+        } catch {
+            try? postModifier(down: false)
+            throw error
+        }
+        try postModifier(down: false)
+        let requested: [String: Any] = ["kind": String(describing: kind), "delta": delta, "anchor": [p.x, p.y],
+            "before": [before.minX, before.minY], "pixelsPerFrame": zoom]
+        do {
+            try await driver.wait("actual timeline wheel delivery") {
+                switch kind {
+                case .vertical: view.visibleRect.minY != before.minY
+                case .horizontal: view.visibleRect.minX != before.minX
+                case .zoom: view.geometry.pixelsPerFrame != zoom
+                }
+            }
+        } catch {
+            try? driver.record("timeline wheel not delivered", fields: requested.merging(["after": [view.visibleRect.minX,
+                view.visibleRect.minY], "pixelsPerFrameAfter": view.geometry.pixelsPerFrame]) { _, new in new })
+            throw error
         }
         try driver.record("timeline-wheel", fields: ["horizontal": kind == .horizontal, "zoom": kind == .zoom, "delta": delta,
+            "kind": String(describing: kind), "anchor": [p.x, p.y],
             "before": [before.minX, before.minY], "after": [view.visibleRect.minX, view.visibleRect.minY],
             "pixelsPerFrame": [zoom, view.geometry.pixelsPerFrame]])
     }
