@@ -202,16 +202,20 @@ enum SettingsOwnerAcceptance {
             }
             try driver.capture("models-refreshing", target: window)
             local.catalogRefreshing = false
-            catalog.setProviderDiscoveryState(.ready(modelCount: 1), for: .fal)
+            let discovered = FalModelRegistry.discoveredEntries(availableModelIds: [entry.id])
+            catalog.applyDiscovered(discovered, for: .fal)
+            catalog.setProviderDiscoveryState(.ready(modelCount: discovered.count), for: .fal)
             try await driver.wait("model refresh finished and can be requested again") {
                 driver.state("settings.catalog.refresh", in: window) == true
                     && driver.text("settings.provider.status.fal", in: window) == "Key saved"
             }
             try await tab(.models, driver: driver, window: window)
-            try await driver.fill("settings.models.search", value: "no-such-native-model", in: window)
-            try await driver.wait("native catalog search excludes unmatched model") { probe("settings.models.enabled." + entry.id, in: window) == nil }
-            try await driver.fill("settings.models.search", value: "", in: window)
             let modelID = "settings.models.enabled." + entry.id
+            try await driver.wait("discovered model listed as runnable") { probe(modelID, in: window) != nil }
+            try await driver.fill("settings.models.search", value: "no-such-native-model", in: window)
+            try await driver.wait("native catalog search excludes unmatched model") { probe(modelID, in: window) == nil }
+            try await driver.fill("settings.models.search", value: "", in: window)
+            try await driver.wait("cleared search lists the model again") { probe(modelID, in: window) != nil }
             guard catalog.productionRouteCandidates(activation: services.activation()).contains(where: {
                 $0.modelID == entry.id && $0.candidate.providerActivated && $0.candidate.liveAvailable
             }) else { throw GateBlocked("The actual supported generation model was not executable before its visibility change.") }
