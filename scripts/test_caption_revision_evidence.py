@@ -1,10 +1,16 @@
 import copy
 import json
 import math
+from pathlib import Path
 import struct
+import tempfile
 import unittest
 
-from caption_revision_evidence import audio_cut, fixture_geometry, float_samples, frame_cut, frame_ids, linked_cut, picture_cut, row_centers
+from caption_revision_evidence import (audio_cut, fixture_geometry, float_samples, frame_cut, frame_ids, linked_cut, picture_cut,
+                                       row_centers, validate)
+
+CLAIMS = ("nativeCancel", "nativeSelectiveApply", "nativeSingleUndoRedo", "nativeTimelineStaleRefusal",
+          "nativeSourceStaleRefusal", "nativeSpeechCuts", "nativeSaveAndReopen")
 
 
 class CaptionRevisionEvidenceTests(unittest.TestCase):
@@ -43,6 +49,72 @@ class CaptionRevisionEvidenceTests(unittest.TestCase):
                 "head": {"anchor": 0, "length": 0, "interpolation": "linear"},
                 "tail": {"anchor": 90, "length": 0, "interpolation": "linear"}})}}}])
         return before, after
+
+    def evidence(self):
+        before, after = self.timelines()
+        for track in (before, after):
+            first, second = track["tracks"][0]["clips"]
+            first["id"], second["id"] = "caption-one", "caption-two"
+        after["tracks"][0]["clips"][0]["effects"][0]["id"] = "caption-one.speech-envelope"
+        before["tracks"][0]["clips"][0]["textContent"] = "Hello um wurld"
+        applied = copy.deepcopy(before)
+        applied["tracks"][0]["clips"][0]["textContent"] = "Hello um world"
+        changed = copy.deepcopy(applied)
+        changed["tracks"][0]["clips"].append({"id": "added-text", "startFrame": 0, "durationFrames": 90, "textContent": "Title"})
+        files = {"before.json": before, "after-cancel.json": before, "caption-applied.json": applied,
+                 "caption-undo.json": before, "caption-redo.json": applied, "speech-before.json": applied,
+                 "speech-after.json": after, "speech-undo.json": applied, "speech-redo.json": after, "reopened.json": after,
+                 "Caption revision.ngv/project.json": after, "stale-timeline-before-apply.json": changed,
+                 "stale-timeline-refused.json": changed, "stale-source-refused.json": applied}
+        result = {"schema": "caption-revision-owner/v1", "liveAgent": False, "liveTranscription": False,
+                  "proposalCount": 5, "speechCalls": 4, **{claim: True for claim in CLAIMS}}
+        return result, files
+
+    def assert_validation(self, result, files, error, message=None):
+        with tempfile.TemporaryDirectory() as directory:
+            for name, value in {"result.json": result, **files}.items():
+                path = Path(directory) / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(value))
+            with self.assertRaisesRegex(error, message or ""):
+                validate(directory)
+
+    def test_derived_native_claims_and_their_timelines_pass_up_to_the_source_bytes(self):
+        result, files = self.evidence()
+        self.assert_validation(result, files, FileNotFoundError, "original-voice.wav")
+
+    def test_each_caption_claim_recorded_false_or_missing_is_rejected(self):
+        result, files = self.evidence()
+        for claim in CLAIMS:
+            for changed in ({**result, claim: False}, {key: value for key, value in result.items() if key != claim}):
+                with self.subTest(claim=claim, present=claim in changed):
+                    self.assert_validation(changed, files, ValueError, "Native operation was not reached: " + claim)
+
+    def test_each_regressed_backing_timeline_is_rejected(self):
+        result, files = self.evidence()
+        def altered(timeline):
+            changed = copy.deepcopy(timeline)
+            changed["tracks"][0]["clips"][1]["textContent"] = "fal.ai"
+            return changed
+        decision = "Cancel, selective caption apply or one native Undo/Redo"
+        speech = "Speech cut, native Undo/Redo or save/reopen"
+        stale = "A stale native caption proposal partially applied"
+        for name, message in (("after-cancel.json", decision), ("caption-applied.json", decision),
+                              ("caption-undo.json", decision), ("caption-redo.json", decision),
+                              ("speech-before.json", speech), ("speech-undo.json", speech), ("speech-redo.json", speech),
+                              ("reopened.json", speech), ("Caption revision.ngv/project.json", speech),
+                              ("stale-timeline-refused.json", stale), ("stale-source-refused.json", stale)):
+            with self.subTest(name=name):
+                self.assert_validation(result, {**files, name: altered(files[name])}, ValueError, message)
+        self.assert_validation(result, {**files, "stale-timeline-before-apply.json": files["caption-applied.json"],
+                                        "stale-timeline-refused.json": files["caption-applied.json"]}, ValueError, stale)
+
+    def test_a_speech_cut_that_kept_the_removed_word_is_rejected(self):
+        result, files = self.evidence()
+        wrong = copy.deepcopy(files["speech-after.json"])
+        wrong["tracks"][0]["clips"][0]["textContent"] = "Hello um world"
+        names = ("speech-after.json", "speech-redo.json", "reopened.json", "Caption revision.ngv/project.json")
+        self.assert_validation(result, {**files, **{name: wrong for name in names}}, ValueError, "deleted words")
 
     def test_linked_original_ranges_and_follower_are_preserved(self):
         before, after = self.timelines()
