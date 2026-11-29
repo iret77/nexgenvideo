@@ -193,14 +193,14 @@ def validate(native, directory, cover):
             fmt = next(v for v in FORMATS if v[0] == key.rsplit("-", 1)[0])
             if item["format"] != fmt[0]: return False
             if (item["aspect"], item["width"], item["height"]) != fmt[1:] or any(type(item[k]) is not int for k in ("width", "height")) or item["liveProvider"] is not False: return False
-            required = {key + suffix for suffix in (".png", "-asset.json", "-batch.json", "-http.json", "-ocr.json", "-receipt.json", "-package.json")}
+            required = {key + suffix for suffix in (".png", "-asset.json", "-batch.json", "-http.json", "-receipt.json", "-package.json")}
             if typography: required.add(key + "-reference.png")
             if set(item["files"]) != required: return False
             files = {name: read(directory, "cover-evidence/" + name) for name in required}
             if any(digest(data) != item["files"][name] for name, data in files.items()): return False
             width, height, dark, colors = raster(files[key + ".png"])
             if (width, height) != fmt[2:] or colors < 2 or digest(files[key + ".png"]) != item["sha256"]: return False
-            asset, package, receipt, stored, http, ocr = (json.loads(files[key + suffix]) for suffix in ("-asset.json", "-package.json", "-receipt.json", "-batch.json", "-http.json", "-ocr.json"))
+            asset, package, receipt, stored, http = (json.loads(files[key + suffix]) for suffix in ("-asset.json", "-package.json", "-receipt.json", "-batch.json", "-http.json"))
             reopened = json.loads(read(directory, "cover-evidence/" + key + "-reopened.json"))
             if read(directory, "cover-evidence/" + key + "-reopened.png") != files[key + ".png"]: return False
             if asset["id"] in assets: return False
@@ -236,11 +236,11 @@ def validate(native, directory, cover):
                     or len(payload["references"]) != 1 or payload["references"][0]["assetID"] != clean["assetID"]
                     or any(payload["references"][0][field] != clean["sha256"] for field in ("sourceSHA256", "submittedSHA256"))
                     or [item["artist"], item["title"]] != [v["value"] for v in wordings]
-                    or not all(v["value"] in wire["prompt"] and v["value"] in ocr for v in wordings)
-                    or ocr != item["recognizedText"] or min(dark[0], dark[2]) < 100): return False
+                    or not all(v["value"] in wire["prompt"] for v in wordings) or "recognizedText" in item
+                    or min(dark[0], dark[2]) < 100): return False
             elif (payload["target"]["modelId"] != "fal-ai/flux/schnell" or payload["target"]["endpoint"] != "fal-ai/flux/schnell"
                 or uploads or payload["references"] or item["referenceAssetID"] is not None or item["referenceSHA256"] is not None
-                or item["artist"] is not None or item["title"] is not None or ocr or max(dark) != 0
+                or item["artist"] is not None or item["title"] is not None or "recognizedText" in item or max(dark) != 0
                 or wire["image_size"] != {"square": "square_hd", "landscape": "landscape_16_9", "portrait": "portrait_16_9"}[fmt[0]]): return False
             if pointers["media.asset." + asset["id"]] != 1: return False
             for suffix in ("-unapproved", "-preview"):

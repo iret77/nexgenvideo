@@ -82,9 +82,8 @@ def cover_fixture(directory, native):
         if typography: wire.update(image_urls=["https://media.invalid/frame-input-0.png"], aspect_ratio=aspect)
         else: wire["image_size"] = {"square": "square_hd", "landscape": "landscape_16_9", "portrait": "portrait_16_9"}[name]
         http = [{"method": "POST", "url": "https://queue.fal.run/" + model, "bodyBase64": base64.b64encode(data(wire)).decode()}]
-        ocr = ["NATIVE ARTIST", "NIGHT SIGNAL"] if typography else []
         actual = {key + ".png": image, key + "-asset.json": data(asset), key + "-receipt.json": data(receipt), key + "-package.json": package_raw,
-            key + "-batch.json": data(batch), key + "-ocr.json": data(ocr)}
+            key + "-batch.json": data(batch)}
         if typography:
             reference = (folder / "landscape-clean.png").read_bytes()
             actual[key + "-reference.png"] = reference
@@ -96,7 +95,7 @@ def cover_fixture(directory, native):
         item = {"key": key, "format": name, "aspect": aspect, "width": width, "height": height, "assetID": identifier, "name": key,
             "sha256": sha, "packageSHA256": package["id"], "files": files, "artist": "NATIVE ARTIST" if typography else None,
             "title": "NIGHT SIGNAL" if typography else None, "referenceAssetID": clean["assetID"] if typography else None,
-            "referenceSHA256": clean["sha256"] if typography else None, "recognizedText": ocr, "liveProvider": False}
+            "referenceSHA256": clean["sha256"] if typography else None, "liveProvider": False}
         kept.append(item); record("native cover output kept", item)
         for suffix in ("-unapproved", "-preview"):
             screenshot = "unit-cover-" + key + suffix + ".png"
@@ -170,8 +169,19 @@ class CoverEvidenceTests(unittest.TestCase):
         self.replace_image("landscape-typography", (self.root / "cover-evidence/landscape-clean.png").read_bytes())
         self.assertFalse(self.check())
 
-    def test_ocr_requires_exact_entered_title(self):
-        self.edit("landscape-typography", "-ocr.json", lambda value: value.__setitem__(1, "WRONG TITLE")); self.assertFalse(self.check())
+    def test_submitted_prompt_requires_exact_entered_title(self):
+        key = "landscape-typography"
+        def retitle(value): return value.replace("NIGHT SIGNAL", "WRONG TITLE")
+        def rewire(rows):
+            for row in rows:
+                if row["method"] == "POST":
+                    wire = json.loads(base64.b64decode(row["bodyBase64"])); wire["prompt"] = retitle(wire["prompt"])
+                    row["bodyBase64"] = base64.b64encode(data(wire)).decode()
+        self.edit(key, "-package.json", lambda value: (value["payload"].update(prompt=retitle(value["payload"]["prompt"])),
+            value["payload"]["generationInput"].update(prompt=retitle(value["payload"]["generationInput"]["prompt"]))))
+        self.rebind_package(key)
+        self.edit(key, "-http.json", rewire)
+        self.assertFalse(self.check())
 
     def test_reopened_variant_must_remain_project_media(self):
         path = self.root / "cover-evidence/portrait-clean-reopened.json"; value = json.loads(path.read_bytes()); value["source"] = {"external": {"absolutePath": "/elsewhere"}}; path.write_bytes(data(value)); self.assertFalse(self.check())

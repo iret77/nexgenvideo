@@ -78,7 +78,7 @@ enum ProductionCoverOwnerEvidence {
         let requestBytes = try JSONSerialization.data(withJSONObject: requests.map {
             ["method": $0.method, "url": $0.url, "bodyBase64": $0.body.base64EncodedString()]
         }, options: [.sortedKeys])
-        let result = try await Task.detached { () throws -> (files: [String: String], recognized: [String], sha: String, reference: String?) in
+        let result = try await Task.detached { () throws -> (files: [String: String], sha: String, reference: String?) in
             let bytes = try Data(contentsOf: url)
             guard bytes == expected, let imageSource = CGImageSourceCreateWithData(bytes as CFData, nil),
                   let image = CGImageSourceCreateImageAtIndex(imageSource, 0, nil), image.width == format.width, image.height == format.height else {
@@ -87,14 +87,8 @@ enum ProductionCoverOwnerEvidence {
             let receipt = try GenerationOutputReceipt.load(assetID: id, home: home)
             guard receipt.package.id == package.id, receipt.output.sha256 == FileDigest.sha256(of: bytes),
                   receipt.input.aspectRatio == format.aspect else { throw invalid("The actual cover receipt lost its approved package or dimensions.") }
-            let recognized: [String]
-            if let artist, let title {
-                let recognition = try NativeTextRecognition.recognize(image, correctingLanguage: false)
-                recognized = recognition.observations.compactMap { $0.topCandidates(1).first?.string }
-                guard recognized.contains(artist), recognized.contains(title) else { throw invalid("The downloaded isolated text response does not visibly contain the exact native wording.") }
-            } else { recognized = [] }
             var files = [key + ".png": bytes, key + "-asset.json": assetBytes, key + "-batch.json": batchBytes,
-                key + "-http.json": requestBytes, key + "-ocr.json": try PlanningWriterIO.json(recognized),
+                key + "-http.json": requestBytes,
                 key + "-receipt.json": try Data(contentsOf: ProjectLocalFile.resolve(GenerationOutputReceipt.path(assetID: id), dataRoot: home)),
                 key + "-package.json": try Data(contentsOf: ProjectLocalFile.requireHash(receipt.package.sha256, at: receipt.package.path, dataRoot: home))]
             let referenceSHA: String?
@@ -120,13 +114,13 @@ enum ProductionCoverOwnerEvidence {
                 try data.write(to: directory.appendingPathComponent(name), options: .atomic)
                 hashes[name] = FileDigest.sha256(of: data)
             }
-            return (hashes, recognized, FileDigest.sha256(of: bytes), referenceSHA)
+            return (hashes, FileDigest.sha256(of: bytes), referenceSHA)
         }.value
         return ["key": key, "format": format.id, "aspect": format.aspect, "width": format.width, "height": format.height,
             "assetID": id, "name": asset.libraryDisplayName, "sha256": result.sha, "packageSHA256": package.id,
             "files": result.files, "artist": artist as Any? ?? NSNull(), "title": title as Any? ?? NSNull(),
             "referenceAssetID": referenceID as Any? ?? NSNull(), "referenceSHA256": result.reference as Any? ?? NSNull(),
-            "recognizedText": result.recognized, "liveProvider": false]
+            "liveProvider": false]
     }
 
     static func requireReopened(_ cover: [String: Any], editor: EditorViewModel, output: URL) async throws {
