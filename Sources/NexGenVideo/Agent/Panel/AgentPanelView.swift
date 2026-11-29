@@ -92,29 +92,16 @@ struct AgentPanelView: View {
     private var panelContents: some View {
         VStack(spacing: AppTheme.Spacing.none) {
             if presentation != .decision {
-                taskBar
-                AgentLiveStatusView(
-                status: liveStatus,
-                onCancel: {
-                    if service.currentSpendRun != nil {
-                        service.cancelRunningSpend()
-                    } else if let batchID = editor.generationBatchCoordinator.activeBatchID {
-                        editor.generationBatchCoordinator.cancelRemaining(batchID: batchID, editor: editor)
-                    } else { service.cancel() }
-                },
-                    onOpenPipeline: editor.hasProductionPipeline || presentation == .activity
-                        ? { openProduction() } : nil
-                )
-                activityProgress
+                taskHeader
+                statusRegion.layoutPriority(1)
             }
             if surfaceState.dockOwner != .composer && surfaceState.dockOwner != .backendRecovery {
-                if presentation != .activity { composerDock.layoutPriority(1) }
+                if presentation != .activity { composerDock.layoutPriority(2) }
             }
             if presentation != .decision {
                 taskResult
-                workTimeSummary
                 if surfaceState.dockOwner == .composer || surfaceState.dockOwner == .backendRecovery {
-                    composerDock
+                    composerDock.layoutPriority(2)
                 }
                 GenerationBatchProgressView(editor: editor)
             }
@@ -471,35 +458,60 @@ struct AgentPanelView: View {
             .last
     }
 
-    private var taskBar: some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.none) {
-            HStack {
-                Text(presentation == .activity ? "AI activity" : "Tasks")
-                    .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
-                Spacer(minLength: AppTheme.Spacing.sm)
-                utilityButton(iconOnly: onClose != nil)
-                if let onClose {
-                    Button(action: onClose) {
-                        Image(systemName: "xmark")
-                            .interfaceFont(size: AppTheme.Typography.ui)
-                    }
-                    .buttonStyle(.capsule(.secondary, size: .regular))
-                    .accessibilityLabel("Close AI activity")
-                    .help("Close AI activity and return to Inspector")
-                    .reviewAcceptanceProbe("production.activity.close")
+    private var taskHeader: some View {
+        HStack {
+            Text(presentation == .activity ? "AI activity" : "Tasks")
+                .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
+            Spacer(minLength: AppTheme.Spacing.sm)
+            utilityButton(iconOnly: onClose != nil)
+            if let onClose {
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .interfaceFont(size: AppTheme.Typography.ui)
                 }
+                .buttonStyle(.capsule(.secondary, size: .regular))
+                .accessibilityLabel("Close AI activity")
+                .help("Close AI activity and return to Inspector")
+                .reviewAcceptanceProbe("production.activity.close")
             }
-            .padding(.horizontal, AppTheme.Spacing.md)
-            .panelHeaderBar()
-            WrapLayout(spacing: AppTheme.Spacing.xs) { taskHistoryButtons }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(AppTheme.Spacing.md)
-            PhaseSpendApprovalIndicator(editor: editor)
         }
+        .padding(.horizontal, AppTheme.Spacing.md)
+        .panelHeaderBar()
         .popover(isPresented: Binding(get: { editor.agentConversationHistoryPresented },
             set: { editor.agentConversationHistoryPresented = $0 })) {
             sessionHistory
         }
+    }
+
+    // Header and composer keep full height; status scrolls when the column is too short.
+    private var statusRegion: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.none) {
+                WrapLayout(spacing: AppTheme.Spacing.xs) { taskHistoryButtons }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(AppTheme.Spacing.md)
+                PhaseSpendApprovalIndicator(editor: editor)
+                AgentLiveStatusView(
+                    status: liveStatus,
+                    onCancel: {
+                        if service.currentSpendRun != nil {
+                            service.cancelRunningSpend()
+                        } else if let batchID = editor.generationBatchCoordinator.activeBatchID {
+                            editor.generationBatchCoordinator.cancelRemaining(batchID: batchID, editor: editor)
+                        } else { service.cancel() }
+                    },
+                    onOpenPipeline: editor.hasProductionPipeline || presentation == .activity
+                        ? { openProduction() } : nil
+                )
+                activityProgress
+                workTimeSummary
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                if height.isFinite, height >= 0 { statusRegionHeight = height }
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxHeight: statusRegionHeight)
     }
 
     private var taskHistoryButtons: some View {
@@ -559,6 +571,7 @@ struct AgentPanelView: View {
 
     @State private var showDecisionHistory = false
     @State private var showDiagnostics = false
+    @State private var statusRegionHeight: CGFloat = 0
     @State private var messageScrollPosition = ScrollPosition(idType: String.self)
     @State private var showUtilities = false
     @State private var discoveredPlugins: [PluginCommandCatalog.PluginInfo] = []
