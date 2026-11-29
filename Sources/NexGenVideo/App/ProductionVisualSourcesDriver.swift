@@ -974,16 +974,16 @@ final class ProductionVisualSourcesDriver {
     }
 
     func fill(_ id: String, value: String, in target: NSWindow, requireFocusExit: Bool = false,
-              commitByClicking: String? = nil) async throws {
+              commitByClicking: String? = nil, commitByTyping: Bool = false) async throws {
         _ = try await editField(id, value: value, in: target, requireFocusExit: requireFocusExit,
-                                commitByClicking: commitByClicking, observeTab: false, arrival: nil)
+                                commitByClicking: commitByClicking, commitByTyping: commitByTyping, observeTab: false, arrival: nil)
     }
 
     func fillFields(_ fields: [(id: String, value: String)], in target: NSWindow) async throws {
         var arrival: TabArrival?
         for field in fields {
             arrival = try await editField(field.id, value: field.value, in: target, requireFocusExit: true,
-                                          commitByClicking: nil, observeTab: true, arrival: arrival)
+                                          commitByClicking: nil, commitByTyping: false, observeTab: true, arrival: arrival)
         }
     }
 
@@ -1030,7 +1030,8 @@ final class ProductionVisualSourcesDriver {
     }
 
     private func editField(_ id: String, value: String, in target: NSWindow, requireFocusExit: Bool,
-                           commitByClicking: String?, observeTab: Bool, arrival: TabArrival?) async throws -> TabArrival? {
+                           commitByClicking: String?, commitByTyping: Bool, observeTab: Bool,
+                           arrival: TabArrival?) async throws -> TabArrival? {
         var focusTarget: [String: Any]?
         if let arrival { focusTarget = try await tabFocus(arrival, for: id, in: target) }
         if focusTarget == nil {
@@ -1092,24 +1093,25 @@ final class ProductionVisualSourcesDriver {
         try await wait("clear " + id) { evidence("clear"); return ownership() && editor?.string == "" }
         for character in value { try key(0, String(character), in: target) }
         try await wait("type " + id) { evidence("type"); return ownership() && editor?.string == value }
-        // A text editor's binding is live and Tab would type into it, so it is committed by typing alone.
+        // A text editor (Tab would type into it) or a caller-declared live field is committed by typing alone.
         let textArea = (owner as? NSTextView).map { !$0.isFieldEditor } == true
-        if textArea, requireFocusExit, commitByClicking == nil {
-            throw GateBlocked("A text editor keeps focus while typing; name the control whose click leaves it: " + id)
+        let typed = textArea || (commitByTyping && !observeTab)
+        if typed, requireFocusExit, commitByClicking == nil {
+            throw GateBlocked("A typed commit keeps focus in the field; name the control whose click leaves it: " + id)
         }
         var tabDelivery: [String: Double]?
         if let commitByClicking {
             try await click(commitByClicking, in: target, enabled: false)
         } else if observeTab {
             tabDelivery = try await postTab(from: id, in: target, ownsEditor: ownership)
-        } else if !textArea {
+        } else if !typed {
             try key(48, "\t", in: target)
         }
         try await wait("field value after commit input " + id) {
             evidence("commit-requested")
             return self.text(id, in: target) == value && (!ownership() || (!requireFocusExit && editor?.string == value))
         }
-        latestField["commitInput"] = commitByClicking.map { "Pointer:" + $0 } ?? (textArea && !observeTab ? "Typing" : "Tab")
+        latestField["commitInput"] = commitByClicking.map { "Pointer:" + $0 } ?? (typed && !observeTab ? "Typing" : "Tab")
         latestField["requiresFocusExit"] = requireFocusExit
         latestField["focusLeftTarget"] = !ownership()
         if let tabDelivery {
@@ -2534,6 +2536,12 @@ enum NativeAcceptancePointer {
             if case .unfocused = editing,
                actualHit is NSTextField || (actualHit as? NSTextView)?.isFieldEditor == true ||
                ((actualHit as? NSClipView)?.documentView as? NSTextView)?.isFieldEditor == true {
+                let hitFrame = actualHit.convert(actualHit.bounds, to: root)
+                accessibilityFailure(["actualHitClass": String(reflecting: type(of: actualHit)), "probeFrame": NSStringFromRect(frame),
+                    "hitFrame": NSStringFromRect(hitFrame),
+                    "hitAlignmentInsets": [actualHit.alignmentRectInsets.top, actualHit.alignmentRectInsets.left,
+                                           actualHit.alignmentRectInsets.bottom, actualHit.alignmentRectInsets.right],
+                    "hitWithinProbe": frame.insetBy(dx: -1, dy: -1).contains(hitFrame)])
                 throw GateBlocked("The pointer reached a field without a unique verified owner.")
             }
             hit = actualHit

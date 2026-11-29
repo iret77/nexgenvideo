@@ -121,8 +121,11 @@ def _validate(directory):
     if deliberate:
         if not decision["reason"].strip() or clicks["production.pattern.acknowledge"] < 1 or clicks["production.pattern.confirm"] < 1:
             raise ValueError("Deliberate choice had no native warning acknowledgement")
+        # The reason binding is live, so the user types it and moves on to the warning checkbox.
         if not any(row.get("kind") == "text" and row.get("field", {}).get("id") == "production.pattern.reason"
-                   and row["field"].get("actual") == decision["reason"] for row in interactions):
+                   and row["field"].get("actual") == decision["reason"] == row["field"].get("expected")
+                   and row["field"].get("stage") == "commit-requested" and row["field"].get("commitInput") == "Typing"
+                   for row in interactions):
             raise ValueError("The reason was not entered through its actual field")
     keys = [row for row in interactions if row.get("kind") == "keyboard" and row.get("code") == 6]
     if len(keys) != 2 or [row.get("modifiers") for row in keys] != [1 << 20, (1 << 20) | (1 << 17)]:

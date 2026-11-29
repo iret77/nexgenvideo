@@ -99,7 +99,9 @@ def pattern_fixture(directory):
                   "responseBinding": binding(raw, excluded), "index": None if excluded else "42", "confidenceCoverage": "0.3|0.4",
                   "library": f"{len(scored)}/{len(scored + unscored + invalid)}"})
     pointer("production.pattern.choose." + pattern_id)
-    interactions.append({"kind": "text", "field": {"id": "production.pattern.reason", "actual": "A deliberate validator fixture choice."}})
+    interactions.append({"kind": "text", "field": {"id": "production.pattern.reason", "expected": "A deliberate validator fixture choice.",
+                                                   "actual": "A deliberate validator fixture choice.", "stage": "commit-requested",
+                                                   "commitInput": "Typing"}})
     pointer("production.pattern.acknowledge")
     pointer("production.pattern.confirm")
     selected = retained("selected", pattern_id, 1, False)
@@ -325,6 +327,14 @@ class PatternEvidenceTests(unittest.TestCase):
                     rows.insert(index + 1, action)
                 self.change_interactions(move)
                 with self.assertRaisesRegex(ValueError, "choose/save interval"):
+                    validate(self.root)
+
+    def test_reason_must_be_typed_into_its_live_field(self):
+        for key, value in (("commitInput", "Tab"), ("commitInput", None), ("stage", "type"), ("expected", "Another reason.")):
+            with self.subTest(key=key, value=value):
+                pattern_fixture(self.root)
+                self.change_interactions(lambda rows: next(row for row in rows if row.get("kind") == "text")["field"].update({key: value}))
+                with self.assertRaisesRegex(ValueError, "actual field"):
                     validate(self.root)
 
     def test_duplicate_visible_state_cannot_shadow_another_observation(self):

@@ -160,7 +160,7 @@ enum PatternRecommendationsAcceptance {
             let reason = "Use this language deliberately while retaining its stated limitations."
             if result.requiresDeliberateChoice {
                 try await driver.wait("empty deliberate choice disabled") { driver.state("production.pattern.confirm", in: window) == false }
-                try await driver.fill("production.pattern.reason", value: reason, in: window, requireFocusExit: true)
+                try await driver.fill("production.pattern.reason", value: reason, in: window, commitByTyping: true)
                 guard driver.state("production.pattern.confirm", in: window) == false else { throw GateBlocked("An unacknowledged warning was actionable.") }
                 try await driver.click("production.pattern.acknowledge", in: window)
                 try await driver.click("production.pattern.confirm", in: window)
@@ -187,7 +187,13 @@ enum PatternRecommendationsAcceptance {
                 throw GateBlocked("The refused stale choice changed canonical bytes or its selection pointer.")
             }
             try driver.capture("selected", target: window)
-            guard !(window.firstResponder is NSTextView) else { throw GateBlocked("Pattern Undo still targets a text editor.") }
+            func documentOwnsPatternHistory(redo: Bool) async throws {
+                try await driver.wait("document owns native pattern " + (redo ? "Redo" : "Undo")) {
+                    !(window.firstResponder is NSTextView) && window.firstResponder?.undoManager === editor.undoManager
+                        && (redo ? editor.undoManager?.redoActionName : editor.undoManager?.undoActionName) == "Select Director Pattern"
+                }
+            }
+            try await documentOwnsPatternHistory(redo: false)
             try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
             try await driver.wait("native pattern Undo", seconds: 30) {
                 !PatternRecommendationsStore.isBusy(editor: editor) && editor.brief?.directorPattern == before.selectedID
@@ -196,6 +202,7 @@ enum PatternRecommendationsAcceptance {
             }
             _ = try await retain("undo", snapshot: try await PatternRecommendationsStore.capture(editor: editor, mode: before.mode, excluded: before.excluded))
             try driver.capture("undo", target: window)
+            try await documentOwnsPatternHistory(redo: true)
             try driver.pressKey(6, characters: "Z", modifiers: [.command, .shift], in: window)
             try await driver.wait("native pattern Redo", seconds: 30) {
                 !PatternRecommendationsStore.isBusy(editor: editor) && editor.brief?.directorPattern == result.id
