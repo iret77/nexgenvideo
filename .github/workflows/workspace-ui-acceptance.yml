@@ -469,7 +469,7 @@ jobs:
               --source-run "$NGV_PR_SOURCE_RUN" --source-artifact "$NGV_SOURCE_PROOF_ARTIFACT")
           fi
           python3 scripts/workspace_native_ci.py resolve --run-id "$NGV_RUNTIME_RUN" \
-            --artifact "$NGV_RUNTIME_ARTIFACT" --packaging-producer-source "$PACKAGING_PRODUCER_SOURCE" --packaging-provenance-artifact-id "$PACKAGING_PROVENANCE_ARTIFACT_ID" --packaging-provenance-artifact-sha256 "$PACKAGING_PROVENANCE_ARTIFACT_SHA256" "${args[@]}" --identity "$RUNNER_TEMP/native-identity/identity.json"
+            --artifact "$NGV_RUNTIME_ARTIFACT" --packaging-producer-source "$PACKAGING_PRODUCER_SOURCE" --packaging-provenance-artifact-id "$PACKAGING_PROVENANCE_ARTIFACT_ID" --packaging-provenance-artifact-sha256 "$PACKAGING_PROVENANCE_ARTIFACT_SHA256" ${args[@]+"${args[@]}"} --identity "$RUNNER_TEMP/native-identity/identity.json"
       - name: Download and require the exact GitHub artifact digest
         timeout-minutes: 20
         env:
