@@ -193,7 +193,7 @@ enum ManualAudioGenerationAcceptance {
         }
         let panelDirection = "Solo piano for the visible movement."
         let direction = panelDirection + " A quiet rhythmic pulse for the actual two-second cut."
-        try await driver.fill("music.intent", value: panelDirection, in: window, requireFocusExit: true)
+        try await driver.fill("music.intent", value: panelDirection, in: window, commitByTyping: true)
         try await driver.menu("music.actions", path: ["Mood", "Ambient"], in: window)
         try await driver.wait("actual retained panel direction and locked input") {
             driver.text("agent.dialog.direction", in: window) == panelDirection

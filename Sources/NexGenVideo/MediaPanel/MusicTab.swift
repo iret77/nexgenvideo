@@ -259,22 +259,9 @@ struct MusicTab: View {
     private var promptSection: some View {
         InspectorSection("Direction") {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-                TextField("Mood, genre, energy, instruments…", text: $prompt, axis: .vertical)
+                LabeledTextField(title: "Describe the music", prompt: "Mood, genre, energy, instruments…", text: $prompt,
+                    probe: "music.intent", lines: 2...5)
                     .disabled(isGenerating || genDialog != nil)
-                    .reviewAcceptanceProbe("music.intent", text: prompt)
-                    .textFieldStyle(.plain)
-                    .lineLimit(2...5)
-                    .interfaceFont(size: AppTheme.Typography.ui)
-                    .foregroundStyle(AppTheme.Text.primaryColor)
-                    .padding(AppTheme.Spacing.smMd)
-                    .background(
-                        RoundedRectangle(cornerRadius: AppTheme.Radius.sm)
-                            .fill(AppTheme.Background.raisedColor)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: AppTheme.Radius.sm)
-                            .strokeBorder(AppTheme.Border.subtleColor, lineWidth: AppTheme.BorderWidth.hairline)
-                    )
                 // Names the contract: this is intent, not the literal model prompt — NexGenVideo
                 // compiles it (translate, context, model dialect) before anything is generated.
                 Text("NexGenVideo writes the model prompt from this.")

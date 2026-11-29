@@ -143,9 +143,9 @@ def manual_generation_extended_evidence(row, output):
             or any(item.get("closed") is not True for item in moods)):
             return False
         fields = [item["field"] for item in inputs if item.get("kind") == "text" and isinstance(item.get("field"), dict)]
-        # Text editors (intent, lyrics) commit as typed; single-line and vertical text fields commit with Tab.
+        # Text editors and the live music direction commit as typed; the other text fields commit with Tab.
         for identifier, count, commit in (("generation.edit.intent", 4, "Typing"), ("generation.edit.lyrics", 1, "Typing"),
-                                          ("agent.dialog.direction", 1, "Tab"), ("music.intent", 1, "Tab"), ("generation.edit.duration", 1, "Tab")):
+                                          ("agent.dialog.direction", 1, "Tab"), ("music.intent", 1, "Typing"), ("generation.edit.duration", 1, "Tab")):
             selected = [field for field in fields if field.get("id") == identifier]
             if len(selected) != count or any(not field.get("expected") or field.get("expected") != field.get("actual")
                 or field.get("stage") != "commit-requested" or field.get("commitInput") != commit for field in selected):

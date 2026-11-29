@@ -107,7 +107,8 @@ struct ProductionRenderReviewView: View {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
                     Text("Keep this creative decision").fontWeight(AppTheme.FontWeight.semibold)
                     Text(finding.message).textSelection(.enabled)
-                    TextField("Why is this acceptable?", text: $acceptanceReason, axis: .vertical).textFieldStyle(.roundedBorder)
+                    LabeledTextField(title: "Reason", prompt: "Why is this acceptable?", text: $acceptanceReason)
+                        .textFieldStyle(.roundedBorder)
                     if let failure { Text(failure).foregroundStyle(AppTheme.Status.errorColor) }
                     HStack {
                         Button("Cancel") { accepting = nil }.keyboardShortcut(.cancelAction)
@@ -212,7 +213,8 @@ struct ProductionRenderReviewView: View {
             Picker("Finding", selection: $draft.kind) {
                 ForEach([RenderReviewV1.Finding.Kind.unresolved, .semanticConcern, .creativeAdvice, .information], id: \.self) { kind in Text(label(kind)).tag(kind) }
             }
-            TextField("Describe what needs attention", text: $draft.note, axis: .vertical).textFieldStyle(.roundedBorder)
+            LabeledTextField(title: "Note", prompt: "Describe what needs attention", text: $draft.note)
+                .textFieldStyle(.roundedBorder)
             Button("Add finding") {
                 guard let shot = snapshot.shots.first(where: { $0.shotID == draft.shotID }) else { return }
                 draft.findings.append(.init(id: "finding-" + UUID().uuidString.lowercased(), kind: draft.kind,

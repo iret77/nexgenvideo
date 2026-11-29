@@ -49,7 +49,7 @@ struct StorySourceChoiceView: View {
             .buttonStyle(.capsule(.secondary, size: .regular)).disabled(!editable)
             DisclosureSection("Paste story") {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-                    TextField("Story text", text: pastedStory, axis: .vertical)
+                    LabeledTextField(title: "Story text", prompt: "Paste or type the story", text: pastedStory)
                         .textFieldStyle(.roundedBorder).disabled(!editable)
                     Button("Use this story") {
                         let key = projectKey, text = pasteDrafts[key] ?? ""

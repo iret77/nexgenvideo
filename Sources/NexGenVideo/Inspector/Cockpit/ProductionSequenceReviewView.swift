@@ -257,9 +257,8 @@ struct ProductionSequenceReviewView: View {
                         TextField("Observed end frame", value: coverageBinding(requirement.id, \.endFrame), format: .number)
                             .reviewAcceptanceProbe("sequence.music.end." + requirement.id,
                                 text: String(musicObservations[requirement.id]?.endFrame ?? 0))
-                        TextField("Describe the visible role, hands, body or mouth timing", text: coverageBinding(requirement.id, \.evidence), axis: .vertical)
-                            .reviewAcceptanceProbe("sequence.music.evidence." + requirement.id,
-                                text: musicObservations[requirement.id]?.evidence ?? "")
+                        LabeledTextField(title: "Visible evidence", prompt: "Describe the visible role, hands, body or mouth timing",
+                            text: coverageBinding(requirement.id, \.evidence), probe: "sequence.music.evidence." + requirement.id)
                     }
                 }
             }.disabled(busy || stale)
@@ -332,8 +331,8 @@ struct ProductionSequenceReviewView: View {
                 .reviewAcceptanceProbe("sequence.start", text: String(start))
             TextField("End frame", value: Binding(get: { end }, set: { end = $0 }), format: .number)
                 .reviewAcceptanceProbe("sequence.end", text: String(end))
-            TextField("Describe what you observed", text: Binding(get: { observation }, set: { observation = $0 }), axis: .vertical)
-                .reviewAcceptanceProbe("sequence.evidence", text: observation)
+            LabeledTextField(title: "Observation", prompt: "Describe what you observed",
+                text: Binding(get: { observation }, set: { observation = $0 }), probe: "sequence.evidence")
             Button("Add finding") {
                 findings.append(.init(id: UUID().uuidString.lowercased(), scope: scope, category: category,
                     severity: severity, shotIDs: snapshot.shotIDs.filter { selectedShots.contains($0) }, startFrame: start,

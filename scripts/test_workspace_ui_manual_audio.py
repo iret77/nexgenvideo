@@ -117,7 +117,7 @@ def extended_fixture(output):
     inputs += [{"kind": "menu", "id": "music.actions", "closed": True, "path": path}
         for path in (["Use Timeline Video"], ["Mood", "Ambient"], ["Mood", "Ambient"])]
     inputs += [{"kind": "text", "field": {"id": key, "expected": direction if key == "agent.dialog.direction" else panel_direction if key == "music.intent" else "Actual user text", "actual": direction if key == "agent.dialog.direction" else panel_direction if key == "music.intent" else "Actual user text",
-        "stage": "commit-requested", "commitInput": "Typing" if key.startswith("generation.edit.") and key != "generation.edit.duration" else "Tab"}}
+        "stage": "commit-requested", "commitInput": "Typing" if key == "music.intent" or (key.startswith("generation.edit.") and key != "generation.edit.duration") else "Tab"}}
         for key, count in {"generation.edit.intent": 4, "generation.edit.lyrics": 1, "agent.dialog.direction": 1, "music.intent": 1, "generation.edit.duration": 1}.items()
         for _ in range(count)]
     images = [prefix + "/native-" + label + ".png" for label in IMAGES]

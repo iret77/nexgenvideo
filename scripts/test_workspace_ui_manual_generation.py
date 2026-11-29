@@ -73,7 +73,8 @@ class ManualGenerationEvidenceTests(unittest.TestCase):
 
     def test_text_editor_and_text_field_commit_inputs_are_not_interchangeable(self):
         for identifier, wrong in (("generation.media.intent", "Tab"), ("generation.edit.intent", "Tab"),
-                                  ("generation.edit.lyrics", "Pointer:generation.edit.review"), ("music.intent", "Typing")):
+                                  ("generation.edit.lyrics", "Pointer:generation.edit.review"), ("music.intent", "Tab"),
+                                  ("agent.dialog.direction", "Typing")):
             changed = copy.deepcopy(self.row)
             next(row for row in changed["interactions"] if row.get("kind") == "text"
                  and row["field"].get("id") == identifier)["field"]["commitInput"] = wrong

@@ -151,9 +151,9 @@ private struct ProductionPerformanceAlignmentSheet: View {
                         Toggle("I watched the image and listened to the phrase together", isOn: $watchedAndListened)
                             .disabled(!active || !canWrite || recorded != nil)
                             .reviewAcceptanceProbe("performance.alignment.observe", state: watchedAndListened)
-                        TextField("Describe the timing you checked", text: $observation, axis: .vertical)
-                            .lineLimit(2...4).disabled(!active || !canWrite || recorded != nil)
-                            .reviewAcceptanceProbe("performance.alignment.observation", text: observation)
+                        LabeledTextField(title: "Timing checked", prompt: "Describe the timing you checked", text: $observation,
+                            probe: "performance.alignment.observation", lines: 2...4)
+                            .disabled(!active || !canWrite || recorded != nil)
                     }
                     if operation != nil { ProgressView("Preparing alignment…") }
                     if let recorded {

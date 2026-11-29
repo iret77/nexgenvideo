@@ -223,8 +223,8 @@ private struct ProductionFrameIterationSheet: View {
                             }
                         }
                     }
-                    TextField("Additional direction", text: $note, axis: .vertical)
-                        .reviewAcceptanceProbe("frames.iteration.note", text: note)
+                    LabeledTextField(title: "Additional direction", prompt: "Optional guidance for the next candidates", text: $note,
+                        probe: "frames.iteration.note")
                     if let failure { Text(failure).foregroundStyle(AppTheme.Status.errorColor) }
                 }
             }

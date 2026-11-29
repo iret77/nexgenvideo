@@ -414,10 +414,8 @@ struct InspectorView: View {
             TextField("Name", text: $entityEditName)
                 .textFieldStyle(.roundedBorder)
                 .interfaceFont(size: AppTheme.Typography.ui)
-            TextField("Visual prompt", text: $entityEditPrompt, axis: .vertical)
+            LabeledTextField(title: "Visual prompt", prompt: "Describe how it should look", text: $entityEditPrompt, lines: 3...6)
                 .textFieldStyle(.roundedBorder)
-                .interfaceFont(size: AppTheme.Typography.ui)
-                .lineLimit(3...6)
             HStack {
                 Spacer()
                 Button("Apply via Agent") { applyEntityEdit(entity) }
