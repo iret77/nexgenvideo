@@ -233,6 +233,13 @@ enum LedgerAttributeOwnerAcceptance {
     }
 
     private static func showDetails(expected: Attribute, address: String, key: String, window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
+        // A run task opens AI activity in the Inspector's place; the user returns to the Inspector before the next revision.
+        if WorkspaceUIAcceptance.probeFrame(identifier: "production.activity.close", in: window) != nil {
+            try await driver.click("production.activity.close", in: window)
+            try await driver.wait("Inspector restored after AI activity") {
+                WorkspaceUIAcceptance.probeFrame(identifier: "production.activity.close", in: window) == nil
+            }
+        }
         try await driver.wait("current Ledger tag") { driver.text("ledger.attribute." + address + "." + key, in: window) == expected.tag }
         try await driver.click("ledger.attribute." + address + "." + key, in: window)
         let popover = try await details(driver)
