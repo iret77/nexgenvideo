@@ -102,7 +102,7 @@ struct ProductionRenderReviewView: View {
         }
         .interfaceFont(size: AppTheme.Typography.ui)
         .task(id: "\(editor.workingRoot?.path ?? ""):\(editor.engineStateRevision):\(saving)") {
-            guard !saving else { return }
+            guard !saving, handledRevision != editor.engineStateRevision || loadedHome != editor.workingRoot else { return }
             let revision = editor.engineStateRevision
             await load()
             if !Task.isCancelled { handledRevision = revision }
