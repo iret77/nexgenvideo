@@ -79,9 +79,9 @@ enum AppReloadFailureOwnerAcceptance {
         try driver.capture("reload-failed-alert", target: failureAlert)
         try AppNativeMenuAcceptance.accessibilityClick("Cancel", in: failureAlert, driver: driver)
         try await driver.wait("persistent paused recovery surface") {
-            window.attachedSheet == nil && visibleTexts(window).contains("Saved project could not be loaded")
+            window.attachedSheet == nil && visibleTexts(window, driver: driver).contains("Saved project could not be loaded")
         }
-        let pausedTexts = visibleTexts(window)
+        let pausedTexts = visibleTexts(window, driver: driver)
         guard pausedTexts.contains("Editing and saving are paused to protect your saved project. Retry reload, or close and reopen this project."),
               retryEnabled(window, driver: driver) == true,
               editor.isProjectEditingPaused, editor.timeline == recovered else {
@@ -113,7 +113,7 @@ enum AppReloadFailureOwnerAcceptance {
                     try AppNativeMenuAcceptance.accessibilityClick("Cancel", in: alert, driver: driver)
                 } else {
                     let protection = "The saved project could not be reloaded. Retry reload or close and reopen the project before saving."
-                    guard text == "s", visibleTexts(alert).contains(protection),
+                    guard text == "s", alertTexts(alert).contains(protection),
                           buttons.filter { $0.enabled }.map { $0.title } == ["OK"] else {
                         throw GateBlocked("A command opened an unexpected sheet while recovery was paused.")
                     }
@@ -130,9 +130,9 @@ enum AppReloadFailureOwnerAcceptance {
         try driver.capture("reload-native-commands-blocked", target: window)
         try await driver.click("reload.retry", in: window)
         try await driver.wait("retry reached real loaded-content apply boundary") {
-            state.retryEntered && visibleTexts(window).contains("Reloading saved project…") && retryEnabled(window, driver: driver) == false
+            state.retryEntered && visibleTexts(window, driver: driver).contains("Reloading saved project…") && retryEnabled(window, driver: driver) == false
         }
-        guard visibleTexts(window).contains("Reloading saved project…"), retryEnabled(window, driver: driver) == false,
+        guard visibleTexts(window, driver: driver).contains("Reloading saved project…"), retryEnabled(window, driver: driver) == false,
               editor.recoveryDiscardInProgress && editor.isProjectEditingPaused else {
             throw GateBlocked("The held real retry has no honest visible loading state.")
         }
@@ -159,14 +159,17 @@ enum AppReloadFailureOwnerAcceptance {
     }
 
     // SwiftUI builds no in-process accessibility tree without an assistive client, so the paused surface is read from its probes.
-    private static func visibleTexts(_ window: NSWindow) -> [String] {
-        ["reload.title", "reload.message"].compactMap { id in
-            WorkspaceUIAcceptance.probeFrame(identifier: id, in: window) == nil ? nil : WorkspaceUIAcceptance.probeText(identifier: id, in: window)
-        }
+    private static func visibleTexts(_ window: NSWindow, driver: ProductionVisualSourcesDriver) -> [String] {
+        ["reload.title", "reload.message"].compactMap { id in driver.shown(id, in: window) ? driver.text(id, in: window) : nil }
+    }
+
+    private static func alertTexts(_ alert: NSWindow) -> [String] {
+        func fields(_ view: NSView) -> [NSTextField] { [view as? NSTextField].compactMap { $0 } + view.subviews.flatMap(fields) }
+        return alert.contentView.map(fields)?.filter { !$0.isHiddenOrHasHiddenAncestor }.map(\.stringValue) ?? []
     }
 
     private static func retryEnabled(_ window: NSWindow, driver: ProductionVisualSourcesDriver) -> Bool? {
-        WorkspaceUIAcceptance.probeFrame(identifier: "reload.retry", in: window) == nil ? nil : driver.state("reload.retry", in: window)
+        driver.shown("reload.retry", in: window) ? driver.state("reload.retry", in: window) : nil
     }
 
     private static func command(_ code: UInt16, text: String, modifiers: NSEvent.ModifierFlags,

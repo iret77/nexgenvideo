@@ -15,7 +15,7 @@ enum AppHelpOwnerAcceptance {
             var content: String?
             try await driver.wait("visible Help content for " + title) {
                 content = driver.text(probe, in: help)
-                return content?.contains(expected) == true && WorkspaceUIAcceptance.probeFrame(identifier: probe, in: help) != nil
+                return content?.contains(expected) == true && driver.shown(probe, in: help)
             }
             guard let content else { throw GateBlocked("The requested Help content is not visible: " + title) }
             helpContents.append(["menu": title, "visibleContent": content])
@@ -28,8 +28,7 @@ enum AppHelpOwnerAcceptance {
         try await driver.wait("actual feedback form") { FeedbackWindowController.shared.window?.isKeyWindow == true }
         guard let feedback = FeedbackWindowController.shared.window else { throw GateBlocked("The Feedback window did not open.") }
         try await driver.wait("empty Feedback form keeps Send disabled") {
-            WorkspaceUIAcceptance.probeFrame(identifier: "feedback.send", in: feedback) != nil
-                && driver.state("feedback.send", in: feedback) == false
+            driver.shown("feedback.send", in: feedback) && driver.state("feedback.send", in: feedback) == false
         }
         try driver.capture("feedback-empty-not-sent", target: feedback)
         try await AppNativeMenuAcceptance.close(feedback, driver: driver)
@@ -113,8 +112,7 @@ enum AppHelpOwnerAcceptance {
             editor.tour.currentStep?.title == "Media panel"
                 && tourGeometry(.panel(.media), editor: editor, window: window) != nil
         }
-        let smartSearchVisible = WorkspaceUIAcceptance.probeFrame(identifier: "media.index.download", in: window) != nil
-            && driver.state("media.index.download", in: window) == true
+        let smartSearchVisible = driver.shown("media.index.download", in: window) && driver.state("media.index.download", in: window) == true
         var required: [(String, TourTarget)] = [
             ("Media panel", .panel(.media)), ("Import footage", .element(.importButton)),
             ("Generate", .element(.generateButton)), ("Generation panel", .element(.generation)),
@@ -194,7 +192,7 @@ enum AppHelpOwnerAcceptance {
 
     // SwiftUI builds no in-process accessibility tree without an assistive client, so the tour is read from its probes.
     private static func shownControl(_ id: String, in window: NSWindow, driver: ProductionVisualSourcesDriver) -> Bool {
-        driver.state(id, in: window) == true && WorkspaceUIAcceptance.probeFrame(identifier: id, in: window) != nil
+        driver.state(id, in: window) == true && driver.shown(id, in: window)
     }
 
     private static func tourGeometry(_ target: TourTarget, editor: EditorViewModel, window: NSWindow) -> [String: Any]? {

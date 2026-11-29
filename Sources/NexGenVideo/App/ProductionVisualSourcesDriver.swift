@@ -1891,6 +1891,11 @@ final class ProductionVisualSourcesDriver {
 
     private func views(_ root: NSView) -> [NSView] { [root] + root.subviews.flatMap(views) }
     private func rect(_ value: NSRect) -> [Double] { [value.minX, value.minY, value.width, value.height].map(Double.init) }
+    func shown(_ id: String, in target: NSWindow) -> Bool {
+        guard let root = target.contentView, let view = probe(id, in: target) else { return false }
+        return fullyVisible(view, root: root)
+    }
+
     private func fullyVisible(_ view: NSView, root: NSView) -> Bool {
         let frame = view.convert(view.bounds, to: root)
         guard !view.isHiddenOrHasHiddenAncestor, frame.width.isFinite, frame.height.isFinite,
