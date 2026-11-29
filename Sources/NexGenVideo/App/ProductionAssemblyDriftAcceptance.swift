@@ -28,8 +28,9 @@ enum ProductionAssemblyDriftAcceptance {
         try driver.capture("assembly-drift", target: window)
         try await driver.click("production.assembly.keep", in: window)
         try await driver.wait("Keep opens the actual edited cut") { editor.workspaceFocus == .edit }
-        guard editor.timeline == changed,
-              try await Task.detached(operation: { try Data(contentsOf: root.appendingPathComponent(PipelineLayout.gatesFile)) }).value == gates else {
+        let keepPreserved = editor.timeline == changed
+        let gatesAfterKeep = try await Task.detached(operation: { try Data(contentsOf: root.appendingPathComponent(PipelineLayout.gatesFile)) }).value
+        guard keepPreserved, gatesAfterKeep == gates else {
             throw failed("Keeping the current cut changed its edits or phase approvals.")
         }
         try await GenericNLEAcceptance.workspace(.production, editor: editor, window: window, driver: driver)
@@ -40,7 +41,8 @@ enum ProductionAssemblyDriftAcceptance {
         try driver.capture("assembly-rebuild-confirmation", target: canceled)
         try await SettingsOwnerAcceptance.dialog(cancelTitle, driver: driver)
         try await driver.wait("native rebuild canceled") { window.isKeyWindow && !canceled.isVisible }
-        guard editor.timeline == changed else { throw failed("Canceling the rebuild replaced the edited cut.") }
+        let cancelPreserved = editor.timeline == changed
+        guard cancelPreserved else { throw failed("Canceling the rebuild replaced the edited cut.") }
         try await driver.click("production.assembly.rebuild", in: window)
         _ = try await confirmation(driver: driver)
         try await SettingsOwnerAcceptance.dialog(rebuildTitle, driver: driver)
@@ -52,15 +54,19 @@ enum ProductionAssemblyDriftAcceptance {
         }.value
         let placementIDs = Set(proof.placements.map(\.clipID))
         let restoredClips = editor.timeline.tracks.flatMap(\.clips).filter { placementIDs.contains($0.id) }
-        guard editor.timeline != changed, placementIDs.count == proof.placements.count,
-              restoredClips.count == placementIDs.count, restoredClips.allSatisfy({ $0.opacity == 1 }),
-              try await Task.detached(operation: { try Data(contentsOf: root.appendingPathComponent(PipelineLayout.gatesFile)) }).value == gates else {
+        let rebuildRestored = editor.timeline != changed && placementIDs.count == proof.placements.count
+            && restoredClips.count == placementIDs.count && restoredClips.allSatisfy({ $0.opacity == 1 })
+        let gatesAfterRebuild = try await Task.detached(operation: { try Data(contentsOf: root.appendingPathComponent(PipelineLayout.gatesFile)) }).value
+        guard rebuildRestored, gatesAfterRebuild == gates else {
             throw failed("The rebuilt cut retained the changed production opacity or changed approvals.")
         }
         try driver.capture("assembly-rebuilt", target: window)
         try driver.record("native assembly drift keep cancel rebuild", fields: ["editedClipID": clip.id,
-            "editedOpacity": 0.5, "keepPreservedTimeline": true, "cancelPreservedTimeline": true,
-            "rebuildRestoredPlan": true, "gatesUnchanged": true, "rebuiltClipIDs": proof.placements.map(\.clipID)])
+            "editedOpacity": changed.tracks.flatMap(\.clips).first(where: { $0.id == clip.id })?.opacity as Any? ?? NSNull(),
+            "keepPreservedTimeline": keepPreserved, "cancelPreservedTimeline": cancelPreserved,
+            "rebuildRestoredPlan": rebuildRestored, "gatesSHA256": FileDigest.sha256(of: gates),
+            "gatesSHA256AfterRebuild": FileDigest.sha256(of: gatesAfterRebuild),
+            "gatesUnchanged": gatesAfterKeep == gates && gatesAfterRebuild == gates, "rebuiltClipIDs": proof.placements.map(\.clipID)])
     }
 
     static let rebuildTitle = "Rebuild production cut", cancelTitle = "Cancel"
