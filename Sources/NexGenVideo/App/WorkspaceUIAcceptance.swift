@@ -3447,13 +3447,8 @@ extension WorkspaceUIAcceptance {
     private static func recognizedStoryboardText(
         in image: CGImage, correctingLanguage: Bool
     ) throws -> (text: String, evidence: [String: Any]) {
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.recognitionLanguages = ["en-US"]
-        request.usesLanguageCorrection = correctingLanguage
-        request.minimumTextHeight = 0
-        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
-        let observations = (request.results ?? []).sorted { $0.boundingBox.midY > $1.boundingBox.midY }
+        let recognition = try NativeTextRecognition.recognize(image, correctingLanguage: correctingLanguage)
+        let observations = recognition.observations.sorted { $0.boundingBox.midY > $1.boundingBox.midY }
         let lines = observations.compactMap { observation -> [String: Any]? in
             guard let candidate = observation.topCandidates(1).first else { return nil }
             return ["text": candidate.string, "confidence": Double(candidate.confidence),
@@ -3461,8 +3456,8 @@ extension WorkspaceUIAcceptance {
         }
         let text = lines.compactMap { $0["text"] as? String }.joined(separator: " ")
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        return (text, ["text": text, "lines": lines, "usesLanguageCorrection": correctingLanguage,
-            "customWords": [String](), "minimumTextHeight": 0])
+        return (text, recognition.evidence.merging(["text": text, "lines": lines, "usesLanguageCorrection": correctingLanguage,
+            "customWords": [String](), "minimumTextHeight": 0]) { _, new in new })
     }
 
     private static func inspectorFields(in view: NSView) -> [(label: String, value: String)] {

@@ -89,10 +89,8 @@ enum ProductionCoverOwnerEvidence {
                   receipt.input.aspectRatio == format.aspect else { throw invalid("The actual cover receipt lost its approved package or dimensions.") }
             let recognized: [String]
             if let artist, let title {
-                let recognition = VNRecognizeTextRequest()
-                recognition.recognitionLevel = .accurate; recognition.usesLanguageCorrection = false
-                try VNImageRequestHandler(cgImage: image, options: [:]).perform([recognition])
-                recognized = (recognition.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+                let recognition = try NativeTextRecognition.recognize(image, correctingLanguage: false)
+                recognized = recognition.observations.compactMap { $0.topCandidates(1).first?.string }
                 guard recognized.contains(artist), recognized.contains(title) else { throw invalid("The downloaded isolated text response does not visibly contain the exact native wording.") }
             } else { recognized = [] }
             var files = [key + ".png": bytes, key + "-asset.json": assetBytes, key + "-batch.json": batchBytes,
