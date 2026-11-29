@@ -177,6 +177,9 @@ enum AnimationAudioAcceptance {
             try await driver.wait("effect field follows interpolated value") { driver.text("inspector.adjust.value.color.exposure.ev", in: window) == "0.00" }
             let interpolated = try await PostproductionControlsAcceptance.changedPreview(editor, from: held)
             let compositionDifference = PostproductionControlsAcceptance.difference(interpolated, held)
+            guard compositionDifference.isFinite else {
+                throw GateBlocked("The interpolated and held previews have different pixel buffers (\(interpolated.count) and \(held.count) bytes).")
+            }
             try await driver.fill("inspector.adjust.value.color.exposure.ev", value: "1.50", in: window, requireFocusExit: true)
             try await driver.wait("editing animated effect preserves earlier and later keys") {
                 let keys = exposureKeys()

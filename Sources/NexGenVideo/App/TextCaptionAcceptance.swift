@@ -139,6 +139,9 @@ enum TextCaptionAcceptance {
             let titleStyled = styled()
             let styledPreview = try await PostproductionControlsAcceptance.changedPreview(editor, from: baseline)
             let titlePixelDifference = PostproductionControlsAcceptance.difference(styledPreview, baseline)
+            guard titlePixelDifference.isFinite else {
+                throw GateBlocked("The styled title and baseline previews have different pixel buffers (\(styledPreview.count) and \(baseline.count) bytes).")
+            }
             try driver.capture("styled-title", target: window)
             let second = try await addTitle()
             try await driver.click("inspector.tab.Text", in: window, enabled: false)
