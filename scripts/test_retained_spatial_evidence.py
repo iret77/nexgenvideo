@@ -123,7 +123,9 @@ def fixture(directory):
             put(directory / (name + ".receipt.json"), receipt)
             fields = {"media": name, "kind": receipt["kind"], "shotID": "shot", "outputSHA256": media["sha256"],
                       "receiptSHA256": hashlib.sha256((directory / (name + ".receipt.json")).read_bytes()).hexdigest(),
-                      "appearanceRejected": True, "nativeUndoRedo": True, "nativeFileExport": True, "export": name.replace(".mov", "-export.mov"), "durationValue": 24, "durationTimescale": 24}
+                      "appearanceRefusal": "A blockout carries geometry only. Plan/elevation diagrams are planning evidence, not appearance or generation inputs.",
+                      "shotsSHA256": {"before": "1" * 64, "assigned": "2" * 64, "afterUndo": "1" * 64, "afterRedo": "2" * 64},
+                      "export": name.replace(".mov", "-export.mov"), "durationValue": 24, "durationTimescale": 24}
             entry = native(directory, name, scale, "native retained blockout", fields)
             if not imported:
                 blockout_recovery_fixture(directory, entry, scale)
@@ -156,9 +158,13 @@ def fixture(directory):
             put(directory / (prefix + "bible-" + state + ".json"), {"project": "fixture", "locations": [location]})
         fields = {"panoramaSHA256": source["sha256"], "receiptSHA256": receipt_hash, "receiptPath": receipt_path,
                   "viewCount": 5, "appearanceSheets": [sheet], "renderedFontPointSize": 13 * scale,
-                  "invalidAspectRejected": True, "appearanceRejected": True, "nativeRemoval": True, "removalUndo": True,
-                  "missingReceiptRecovery": True, "tamperedReceiptRecovery": True, "recoveryUndoAfterRestoringOriginalBytes": True,
-                  "appearanceSheetsPreserved": True, "nativeUndoRedo": True, "bibleChanged": True, "locationID": "room"}
+                  "appearanceRefusal": "A panorama geometry anchor cannot supply appearance, style or identity. Create a separate approved appearance sheet from this view.",
+                  "invalidAspectError": "Choose an equirectangular panorama with a 2:1 aspect ratio.",
+                  "bibleSHA256": {"before": "3" * 64, "afterInvalid": "3" * 64, "selected": "4" * 64, "afterUndo": "3" * 64,
+                                  "afterRedo": "4" * 64, "removed": "5" * 64, "afterRemovalUndo": "4" * 64},
+                  "recoveries": [{"state": state, "error": "The panorama receipt is missing or changed.", "bibleSHA256AfterRemoval": "5" * 64,
+                                  "restoredReceiptSHA256": receipt_hash, "bibleSHA256AfterUndo": "4" * 64} for state in ("missing", "tampered")],
+                  "bibleChanged": True, "locationID": "room"}
         entry = native(directory, prefix + "driver", scale, "native panorama selection", fields)
         entry["interactions"] += [{"kind": "pointer", "id": control} for control in
                                   ["bible.panorama.remove", "bible.panorama.remove-invalid", "bible.panorama.remove-invalid"]]
@@ -435,11 +441,43 @@ class RetainedSpatialEvidenceTests(unittest.TestCase):
         with self.assertRaises(ValueError): validate(self.root)
 
     def test_panorama_requires_each_observed_action(self):
-        for flag in ("invalidAspectRejected", "appearanceSheetsPreserved", "bibleChanged", "nativeUndoRedo", "nativeRemoval", "removalUndo", "missingReceiptRecovery", "tamperedReceiptRecovery", "recoveryUndoAfterRestoringOriginalBytes", "appearanceRejected"):
-            with self.subTest(flag=flag):
+        def bibles(key, value):
+            return lambda item: item["bibleSHA256"].__setitem__(key, value)
+        def recovery(index, key, value):
+            return lambda item: item["recoveries"][index].__setitem__(key, value)
+        changes = [("bibleChanged", lambda item: item.__setitem__("bibleChanged", False)),
+                   ("appearanceRefusal", lambda item: item.__setitem__("appearanceRefusal", "Accepted")),
+                   ("invalidAspectError", lambda item: item.__setitem__("invalidAspectError", "")),
+                   ("afterInvalid", bibles("afterInvalid", "6" * 64)), ("afterUndo", bibles("afterUndo", "4" * 64)),
+                   ("afterRedo", bibles("afterRedo", "3" * 64)), ("removed", bibles("removed", "4" * 64)),
+                   ("afterRemovalUndo", bibles("afterRemovalUndo", "5" * 64)), ("missingDigest", bibles("selected", None)),
+                   ("missingRecovery", lambda item: item["recoveries"].pop(0)),
+                   ("recoveryError", recovery(1, "error", "Removed")),
+                   ("recoveryUnchanged", recovery(0, "bibleSHA256AfterRemoval", "4" * 64)),
+                   ("receiptNotRestored", recovery(1, "restoredReceiptSHA256", "0" * 64)),
+                   ("recoveryUndo", recovery(0, "bibleSHA256AfterUndo", "5" * 64))]
+        for name, change in changes:
+            with self.subTest(change=name):
                 fixture(self.root)
-                self.edit_panorama(lambda entries: entries[0]["interactions"][2]["evidence"].__setitem__(flag, False))
+                self.edit_panorama(lambda entries: change(entries[0]["interactions"][2]["evidence"]))
                 with self.assertRaises(ValueError): validate(self.root)
+
+    def test_blockout_requires_observed_refusal_and_exact_undo_redo(self):
+        def shots(key, value):
+            return lambda item: item["shotsSHA256"].__setitem__(key, value)
+        changes = [("appearanceRefusal", lambda item: item.__setitem__("appearanceRefusal", "Accepted")),
+                   ("afterUndo", shots("afterUndo", "2" * 64)), ("afterRedo", shots("afterRedo", "1" * 64)),
+                   ("unchanged", shots("assigned", "1" * 64)), ("missing", lambda item: item.pop("shotsSHA256"))]
+        for imported in (False, True):
+            path = self.root / ("native-blockout-" + ("import" if imported else "plan") + "-result.json")
+            for name, change in changes:
+                with self.subTest(imported=imported, change=name):
+                    fixture(self.root)
+                    entries = json.loads(path.read_text())
+                    change(next(action["evidence"] for action in entries[1]["interactions"] if action.get("label") == "native retained blockout"))
+                    put(path, entries)
+                    put(self.root / entries[1]["progress"], {"interactions": entries[1]["interactions"], "screenshots": entries[1]["screenshots"], "failure": None})
+                    with self.assertRaises(ValueError): validate(self.root)
 
     def test_panorama_foreign_location_rejected(self):
         self.edit_panorama(lambda entries: entries[0]["interactions"][2]["evidence"].__setitem__("locationID", "other"))
