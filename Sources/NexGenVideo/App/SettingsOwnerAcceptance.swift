@@ -125,10 +125,14 @@ enum SettingsOwnerAcceptance {
         guard let entry = FalModelRegistry.model(for: "fal-ai/qwen-image")?.entry else { throw GateBlocked("The actual image adapter fixture is missing.") }
         catalog.load(entries: [entry])
         let store = ModelCapabilityResearchStore(fileURL: directory.appendingPathComponent("research.v1.json"))
+        let researchRuns = ResearchRunCounter()
+        let cancelledRunWait = Duration.seconds(ModelCapabilityResearchController.maximumResearchDurationSeconds)
         let research = ModelCapabilityResearchController(store: store, locateExecutable: { URL(fileURLWithPath: "/native-acceptance/fake-claude") },
             probe: { .init(executableURL: $0, version: "2.0.0", verifiedFlags: ClaudeCapabilityResearchProbe.requiredFlags) },
             research: { request, _ in
-                try await Task.sleep(for: .milliseconds(750))
+                // The first run stays in progress until the native Cancel ends it.
+                let first = await researchRuns.next() == 1
+                try await Task.sleep(for: first ? cancelledRunWait : .milliseconds(750))
                 guard let host = request.allowedSourceHosts.first else { throw GateBlocked("No source authority is available.") }
                 let evidence = CapabilityEvidenceV1(sourceURL: "https://" + host + "/native-acceptance-synthetic",
                     sourceTitle: "Synthetic native UI acceptance evidence; no research was executed", observedAt: request.observedAt,
@@ -590,4 +594,9 @@ enum SettingsOwnerAcceptance {
             !window.isVisible || !window.isKeyWindow || button.window == nil || button.isHiddenOrHasHiddenAncestor
         }
     }
+}
+
+private actor ResearchRunCounter {
+    private var count = 0
+    func next() -> Int { count += 1; return count }
 }
