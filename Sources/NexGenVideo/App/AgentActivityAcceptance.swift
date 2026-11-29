@@ -9,8 +9,8 @@ enum AgentActivityAcceptance {
         let chat = home.appendingPathComponent(ChatSessionStore.dirName)
         try FileManager.default.createDirectory(at: chat, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
-        let answer = AgentMessage(role: .assistant, blocks: [.text("The Bible is ready for the remaining character sheets. The approved treatment is preserved.")])
-        let saved = ChatSession(title: "Complete Bible images", messages: [answer])
+        let answer = AgentMessage(role: .assistant, blocks: [.text("The brief is approved. Production Design is ready for its look references.")])
+        let saved = ChatSession(title: "Production Design references", messages: [answer])
         guard let bytes = ChatSessionStore.encodeSession(saved) else { throw Failure("Could not save resume fixture") }
         try bytes.write(to: chat.appendingPathComponent("\(saved.id.uuidString).json"))
         let runtime = FixtureRuntime()
@@ -19,13 +19,7 @@ enum AgentActivityAcceptance {
             runtimeAdapterFactory: { _ in runtime }, runtimeReadinessOverride: { needsAuthentication ? .authenticationRequired : nil },
             runtimeHostContextOverride: { .hostOwned(tools: []) })
         let package = home.appendingPathComponent("Activity.ngv", isDirectory: true)
-        let pipeline = package.appendingPathComponent("pipeline", isDirectory: true)
-        try FileManager.default.createDirectory(at: pipeline, withIntermediateDirectories: true)
-        try JSONEncoder().encode(Timeline()).write(to: package.appendingPathComponent(Project.timelineFilename))
-        try JSONEncoder().encode(MediaManifest()).write(to: package.appendingPathComponent(Project.manifestFilename))
-        try JSONEncoder().encode(GenerationLog()).write(to: package.appendingPathComponent(Project.generationLogFilename))
-        try Data("project: Activity\nmode: test\n".utf8).write(to: pipeline.appendingPathComponent("project.yaml"))
-        _ = try ProjectIdentity.uuid(for: package)
+        try makeCurrentProductionProject(at: package)
         let editor = EditorViewModel(agentService: service)
         editor.projectURL = package
         defer { editor.releaseWorkingCopy() }
@@ -33,6 +27,19 @@ enum AgentActivityAcceptance {
             throw Failure("The activity fixture has no project data root")
         }
         await editor.refreshEngineState()
+        guard editor.declaredProductionContract == .current, editor.declaredPluginName == nil,
+              editor.hasProductionPipeline, editor.projectState?.nextPhaseName == "project_init" else {
+            throw Failure("The activity fixture did not open as a new current production project")
+        }
+        let phase = try await advanceToProductionDesign(editor: editor)
+        let briefPath = root.appendingPathComponent(PipelineLayout.briefFile)
+        guard FileManager.default.fileExists(atPath: briefPath.path) else {
+            throw Failure("The approved brief is missing from the activity fixture")
+        }
+        runtime.readPath = briefPath.path
+        if let error = service.streamError {
+            throw Failure("Opening the activity fixture reported an agent error: \(error.localizedDescription)")
+        }
         editor.setWorkspaceFocus(.edit)
         service.loadSessions(from: home)
         guard service.currentSessionId == saved.id, service.messages.map(\.id) == [answer.id] else {
@@ -60,32 +67,54 @@ enum AgentActivityAcceptance {
             window.contentView = nil
         }
         let resultID = "agent.result.\(answer.id.uuidString)"
-        try await openActivity(in: window, evidenceURL: evidenceURL, scale: scale)
+        try await openActivity(editor: editor, in: window, evidenceURL: evidenceURL, scale: scale)
         try await waitUntil { utilityWindow(resultID) != nil && utilityWindow("agent.stop") == nil }
         try await verifyUtilities(editor: editor, controller: controller, evidenceURL: evidenceURL, scale: scale)
-        try await openActivity(in: window, evidenceURL: evidenceURL, scale: scale)
+        try await openActivity(editor: editor, in: window, evidenceURL: evidenceURL, scale: scale)
         guard let activityWindow = utilityWindow(resultID), let host = activityWindow.contentView else {
             throw Failure("The status bar did not present the restored activity popover")
         }
+        guard let working = editor.workingRoot,
+              case .success(let state?) = await CockpitDataService.projectState(projectDir: working,
+                declaration: ProjectPackGate.MutationDeclaration(packName: editor.declaredPluginName, binding: editor.declaredPluginBinding,
+                    productionContract: editor.declaredProductionContract)),
+              !state.phases.isEmpty, state.nextPhaseName == phase else {
+            throw Failure("The Pipeline panel cannot read the restored project's state")
+        }
+        guard editor.workspaceFocus == .production else {
+            throw Failure("The restored activity opened in \(editor.workspaceFocus.rawValue) focus instead of production; "
+                + "the Sessions menu action must switch to Production before the Workflow sidebar and Pipeline dock checks")
+        }
+        _ = try? await waitUntil {
+            statusHost.layoutSubtreeIfNeeded()
+            return resumedDefect(service: service, editorHost: statusHost, activityHost: host, phase: phase, resultID: resultID) == nil
+        }
+        if let defect = resumedDefect(service: service, editorHost: statusHost, activityHost: host, phase: phase, resultID: resultID) {
+            throw Failure(defect)
+        }
+        let idleStop = visibleProbes("agent.stop", in: host).count
+        let restoredAnswerVisible = visibleProbes(resultID, in: host).count == 1
+        try await requireLiveStatus(in: host, state: "restored", stops: 0, withdraws: 0, history: true)
         var screenshots = [try capture(host, name: "agent-resumed", scale: scale, directory: evidenceURL)]
-        guard service.sendWorkOrder(.init(title: "Complete Bible images", systemImage: "photo",
-            prompt: "Continue the remaining Bible image work.", phase: "bible"), direction: "", mentions: []) else {
-            throw Failure("Could not start the fixture work order")
+        guard editor.continueProductionPhase(phase) else {
+            throw Failure("Could not start the current phase work order")
         }
         try await waitUntil {
             host.layoutSubtreeIfNeeded()
-            return service.isStreaming && service.activityEvents.last?.label == "Reading · treatment.md"
-                && service.currentTaskPhase == "bible"
+            return service.isStreaming && service.activityEvents.last?.label == "Reading · brief.yaml"
+                && service.currentTaskPhase == phase
                 && visibleProbes("agent.stop", in: host).count == 1
                 && visibleProbes(resultID, in: host).count == 1
         }
         guard visibleProbes("agent.stop", in: host).first?.acceptanceText == "Stop task" else {
             throw Failure("The streaming action does not name the task")
         }
+        try await requireLiveStatus(in: host, state: "streaming task", stops: 1, withdraws: 0)
+        let streamingStop = visibleProbes("agent.stop", in: host).count
         let phaseRelease = DispatchSemaphore(value: 0)
         defer { phaseRelease.signal() }
         let phaseTask = Task { @MainActor in
-            await editor.pipelinePhaseRunCoordinator.run(projectRoot: root, phase: "bible", sourceFilename: nil,
+            await editor.pipelinePhaseRunCoordinator.run(projectRoot: root, phase: phase, sourceFilename: nil,
                 runner: { _ in
                     guard phaseRelease.wait(timeout: .now() + 15) == .success else {
                         throw Failure("The bounded phase fixture was not released")
@@ -98,11 +127,12 @@ enum AgentActivityAcceptance {
                 && visibleProbes("agent.stop", in: host).count == 1
                 && visibleProbes("agent.stop", in: host).first?.acceptanceText == "Stop agent"
         }
+        try await requireLiveStatus(in: host, state: "streaming phase", stops: 1, withdraws: 0)
         screenshots.append(try capture(host, name: "agent-streaming", scale: scale, directory: evidenceURL))
         try await activate("agent.stop", in: activityWindow, evidenceURL: evidenceURL, scale: scale)
         try await waitUntil { !service.isStreaming && service.currentTaskPhase == nil }
         guard editor.pipelinePhaseExecution.snapshot?.isRunning == true,
-              editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) == "bible" else {
+              editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) == phase else {
             throw Failure("Stopping the agent changed the independent canonical phase job")
         }
         try await waitUntil {
@@ -116,8 +146,8 @@ enum AgentActivityAcceptance {
             target: .init(modelId: "fixture-image", provider: .fal, endpoint: "fixture-only", binding: nil),
             credits: nil, requiresCatalogAvailability: false)
         guard let spendScope = try ToolExecutor(editor: editor).spendPipelineScope(tool: .generateImage, editor: editor),
-              spendScope.dataRoot == root else {
-            throw Failure("The generation tool did not bind the fixture project's execution scope")
+              spendScope.dataRoot == root, spendScope.phase == phase else {
+            throw Failure("The generation tool did not bind the fixture project's execution scope and current phase")
         }
         _ = try service.requestSpendApproval(.init(id: "fixture-spend", recommendedOptionId: option.id,
             options: [option], actionLabel: "Generate image"), origin: .direct, editor: editor,
@@ -126,8 +156,11 @@ enum AgentActivityAcceptance {
                 try await Task.sleep(for: .seconds(30))
                 return .ok("Fixture complete")
             })
-        await service.approveSpend(option, recordSelection: false)
+        await service.approveSpendForPhase(option)
         if let refused = service.spendApprovalError { throw Failure("The approved generation did not start: \(refused)") }
+        guard let grant = editor.phaseSpendApproval.current, grant.phase == phase, grant.runs.count == 1 else {
+            throw Failure("Approving every paid run of \(phase) did not record a phase approval with its first run")
+        }
         try await waitUntil {
             host.layoutSubtreeIfNeeded()
             return service.currentSpendRun != nil && visibleProbes("agent.stop", in: host).count == 1
@@ -135,18 +168,259 @@ enum AgentActivityAcceptance {
         guard visibleProbes("agent.stop", in: host).first?.acceptanceText == "Stop generation" else {
             throw Failure("The generation action does not name generation")
         }
+        let generationStop = visibleProbes("agent.stop", in: host).count
+        try await requireLiveStatus(in: host, state: "generating", stops: 1, withdraws: 1)
         screenshots.append(try capture(host, name: "agent-generating", scale: scale, directory: evidenceURL))
         try await activate("agent.stop", in: activityWindow, evidenceURL: evidenceURL, scale: scale)
         try await waitUntil { service.currentSpendRun == nil }
+        guard editor.phaseSpendApproval.current?.id == grant.id else {
+            throw Failure("Stopping the generation ended the phase approval instead of leaving it to Withdraw")
+        }
+        try await activate("phase-approval.withdraw", in: activityWindow, evidenceURL: evidenceURL, scale: scale)
+        try await waitUntil {
+            host.layoutSubtreeIfNeeded()
+            return editor.phaseSpendApproval.current == nil && shownProbes("phase-approval.withdraw", in: host).isEmpty
+        }
         editor.showsAgentActivity = false
         try await waitUntil { utilityWindow(resultID) == nil }
         needsAuthentication = true
-        guard !editor.continueProductionPhase("bible"), editor.showsAgentActivity, !service.isStreaming else {
+        guard !editor.continueProductionPhase(phase), editor.showsAgentActivity, !service.isStreaming else {
             throw Failure("Unavailable backend did not reveal recovery without starting a task")
         }
         try await waitUntil { utilityWindow("agent.backend-recovery") != nil }
-        FileHandle.standardOutput.write(Data("SELFTEST_AGENT_ACTIVITY_OK idleStop=0 streamingStop=1 generationStop=1 restoredAnswerVisible=true\n".utf8))
+        FileHandle.standardOutput.write(Data(("SELFTEST_AGENT_ACTIVITY_OK idleStop=\(idleStop) streamingStop=\(streamingStop) "
+            + "generationStop=\(generationStop) restoredAnswerVisible=\(restoredAnswerVisible) phase=\(phase)\n").utf8))
         return screenshots
+    }
+
+    // Same declaration and scaffold sequence as EditorViewModel.startProduction for a current project.
+    private static func makeCurrentProductionProject(at package: URL) throws {
+        try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
+        try JSONEncoder().encode(Timeline()).write(to: package.appendingPathComponent(Project.timelineFilename))
+        try JSONEncoder().encode(MediaManifest()).write(to: package.appendingPathComponent(Project.manifestFilename))
+        try JSONEncoder().encode(GenerationLog()).write(to: package.appendingPathComponent(Project.generationLogFilename))
+        _ = try ProjectIdentity.uuid(for: package)
+        try ProjectPluginSettings.setProductionContract(.current, projectURL: package)
+        let dataRoot = try ProjectScaffold.initProject(home: package, name: "Activity", mode: .generic,
+            extraDirs: PackCatalog.projectDirs(activePack: nil))
+        guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: nil,
+            expectedProductionContract: .current), workflow.isProductionV2 else {
+            throw Failure("The activity fixture did not resolve the current production workflow")
+        }
+        try PhaseContractRuntime.initializeWorkflowStateIfNeeded(dataRoot: dataRoot, workflow: workflow)
+    }
+
+    private static func advanceToProductionDesign(editor: EditorViewModel) async throws -> String {
+        try await approve("project_init", editor: editor)
+        try PipelineStorySourceWriter.confirmGreenfield(editor: editor)
+        let brief = await ToolExecutor(editor: editor).execute(name: "write_brief", args: [
+            "mission": "single_release", "target_platform": "Native acceptance film", "aspect_ratio": "16:9",
+            "project_mode": "generic", "concept_type": "abstract", "visual_medium": "live_action_realistic",
+            "figures": "none", "lyrics_integration": "literal",
+        ])
+        guard !brief.isError, brief.turnDisposition == .continueTurn else {
+            let text = brief.content.compactMap { if case .text(let text) = $0 { text } else { nil } }.joined(separator: "\n")
+            throw Failure("The activity fixture brief was refused: \(text)")
+        }
+        await editor.refreshEngineState()
+        try await approve("brief", editor: editor)
+        guard let phase = editor.projectState?.nextPhaseName, phase == "production_design" else {
+            throw Failure("The activity fixture did not reach Production Design through its approved phases")
+        }
+        return phase
+    }
+
+    private static func approve(_ phase: String, editor: EditorViewModel) async throws {
+        guard let home = editor.workingRoot else { throw Failure("The activity fixture working copy closed") }
+        try await NativeGateWriter.approve(projectDir: home, phase: phase, declaredPack: editor.declaredPluginName,
+            declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract,
+            editor: editor, executionCoordinator: editor.pipelinePhaseRunCoordinator)
+        await editor.refreshEngineState()
+    }
+
+    private static func resumedDefect(service: AgentService, editorHost: NSView, activityHost: NSView,
+                                      phase: String, resultID: String) -> String? {
+        if let error = service.streamError {
+            return "The restored activity shows an agent error: \(error.localizedDescription)"
+        }
+        if !visibleProbes("production.core.enroll", in: editorHost).isEmpty {
+            return "The restored project offers the legacy production workflow update"
+        }
+        if visibleProbes("pipeline.overview.select.\(phase)", in: editorHost).count != 1 {
+            return "The Workflow sidebar did not load the current \(phase) phase"
+        }
+        if visibleProbes("pipeline.overview.dock.status", in: editorHost).isEmpty {
+            return "The Pipeline dock did not load the project state"
+        }
+        if !visibleProbes("agent.stop", in: activityHost).isEmpty {
+            return "The idle restored activity offers a stop action"
+        }
+        if visibleProbes(resultID, in: activityHost).count != 1 {
+            return "The restored activity does not show its last answer"
+        }
+        return nil
+    }
+
+    // Measured before any reveal: a scroll would hide exactly the clipping this guards against.
+    private static func requireLiveStatus(in host: NSView, state: String, stops: Int, withdraws: Int,
+                                          history: Bool = false) async throws {
+        _ = try? await waitUntil {
+            liveStatusDefect(in: host, state: state, stops: stops, withdraws: withdraws, history: history) == nil
+        }
+        if let defect = liveStatusDefect(in: host, state: state, stops: stops, withdraws: withdraws, history: history) {
+            throw Failure(defect)
+        }
+    }
+
+    private static func liveStatusDefect(in host: NSView, state: String, stops: Int, withdraws: Int, history: Bool) -> String? {
+        host.layoutSubtreeIfNeeded()
+        // One device pixel absorbs coordinate rounding between the panel and its last row, nothing more.
+        let pixel = 1 / max(host.window?.backingScaleFactor ?? 1, 1)
+        func windowFrame(_ probe: AppRelaunchClickProbeView) -> NSRect { probe.convert(probe.bounds, to: host) }
+        func unclipped(_ probe: AppRelaunchClickProbeView) -> NSRect? {
+            let frame = windowFrame(probe)
+            guard !probe.bounds.isEmpty, probe.visibleRect.contains(probe.bounds), host.bounds.contains(frame) else { return nil }
+            return frame
+        }
+        func geometry(_ probe: AppRelaunchClickProbeView) -> String {
+            "bounds \(NSStringFromRect(probe.bounds)), visible \(NSStringFromRect(probe.visibleRect)), "
+                + "in window \(NSStringFromRect(windowFrame(probe))) of \(NSStringFromRect(host.bounds))"
+        }
+        func overlaps(_ first: NSRect, _ second: NSRect) -> Bool {
+            let overlap = first.intersection(second)
+            return !overlap.isNull && overlap.width > 0 && overlap.height > 0
+        }
+        let titles = shownProbes("agent.live.title", in: host)
+        guard titles.count == 1, let title = titles.first else {
+            return "The \(state) activity shows \(titles.count) live status titles instead of one"
+        }
+        guard let titleFrame = unclipped(title) else {
+            return "The \(state) live status title is clipped before any scroll: \(geometry(title))"
+        }
+        let panels = shownProbes("agent.panel", in: host).filter {
+            windowFrame($0).contains(NSPoint(x: titleFrame.midX, y: titleFrame.midY))
+        }
+        guard panels.count == 1, let panelProbe = panels.first else {
+            return "The \(state) live status title lies in \(panels.count) activity panels instead of one"
+        }
+        let panel = windowFrame(panelProbe)
+        let panelLimit = panel.insetBy(dx: -pixel, dy: -pixel)
+        // Probes of this panel's column; anything pushed past its bottom edge still belongs to it.
+        func column(_ id: String) -> [AppRelaunchClickProbeView] {
+            shownProbes(id, in: host).filter { windowFrame($0).midX >= panel.minX && windowFrame($0).midX <= panel.maxX }
+        }
+        func fitted(_ probe: AppRelaunchClickProbeView, _ id: String) -> Result<NSRect, Failure> {
+            guard let frame = unclipped(probe), panelLimit.contains(frame) else {
+                return .failure(Failure("The \(state) activity \(id) is not fully visible inside its panel "
+                    + "\(NSStringFromRect(panel)) before any scroll: \(geometry(probe))"))
+            }
+            return .success(frame)
+        }
+        guard panelLimit.contains(titleFrame) else {
+            return "The \(state) live status title lies outside its panel \(NSStringFromRect(panel)): \(geometry(title))"
+        }
+        let utilities = column("agent.utilities")
+        guard utilities.count == 1 else {
+            return "The \(state) activity header shows \(utilities.count) More actions instead of one"
+        }
+        for id in ["agent.utilities", "production.activity.close"] {
+            for probe in column(id) {
+                if case .failure(let failure) = fitted(probe, id) { return failure.message }
+            }
+        }
+        let stopProbes = shownProbes("agent.stop", in: host)
+        guard stopProbes.count == stops else {
+            return "The \(state) activity shows \(stopProbes.count) stop actions instead of \(stops)"
+        }
+        let withdrawProbes = shownProbes("phase-approval.withdraw", in: host)
+        guard withdrawProbes.count == withdraws else {
+            return "The \(state) activity shows \(withdrawProbes.count) phase approval withdraw actions instead of \(withdraws)"
+        }
+        let signs = shownProbes("phase-approval.sign", in: host)
+        guard signs.count == withdraws else {
+            return "The \(state) activity shows \(signs.count) phase approval signs instead of \(withdraws)"
+        }
+        var actions: [(id: String, frame: NSRect)] = []
+        for id in ["agent.stop", "agent.open-production", "phase-approval.withdraw"] {
+            for probe in shownProbes(id, in: host) {
+                guard let frame = unclipped(probe) else {
+                    return "The \(state) live status action \(id) is not fully visible before any scroll: \(geometry(probe))"
+                }
+                guard panelLimit.contains(frame) else {
+                    return "The \(state) live status action \(id) lies outside its panel \(NSStringFromRect(panel)): \(geometry(probe))"
+                }
+                actions.append((id, frame))
+            }
+        }
+        var texts: [(name: String, frame: NSRect)] = [("title", titleFrame)]
+        for sign in signs {
+            switch fitted(sign, "phase approval sign") {
+            case .success(let frame): texts.append(("phase approval sign", frame))
+            case .failure(let failure): return failure.message
+            }
+        }
+        for detail in shownProbes("agent.live.detail", in: host) where !detail.visibleRect.isEmpty {
+            texts.append(("detail", detail.convert(detail.visibleRect, to: host)))
+        }
+        for text in texts {
+            for action in actions where overlaps(text.frame, action.frame) {
+                return "The \(state) live status \(text.name) \(NSStringFromRect(text.frame)) overlaps \(action.id) "
+                    + "\(NSStringFromRect(action.frame))"
+            }
+        }
+        // Latest message and Reply stay reachable without scrolling, below every status block.
+        var affordances: [(id: String, frame: NSRect)] = []
+        for id in ["agent.transcript.latest", "agent.transcript.reply"] {
+            let probes = column(id)
+            guard probes.count == 1, let probe = probes.first else {
+                return "The \(state) activity shows \(probes.count) \(id) actions instead of one"
+            }
+            switch fitted(probe, id) {
+            case .success(let frame): affordances.append((id, frame))
+            case .failure(let failure): return failure.message
+            }
+        }
+        let statusBlocks = texts + actions.map { (name: $0.id, frame: $0.frame) }
+        for affordance in affordances {
+            for block in statusBlocks where overlaps(affordance.frame, block.frame) {
+                return "The \(state) \(affordance.id) \(NSStringFromRect(affordance.frame)) overlaps the status \(block.name) "
+                    + "\(NSStringFromRect(block.frame))"
+            }
+        }
+        // The whole composer dock, including its bottom inset, ends inside the panel.
+        let composers = column("agent.composer")
+        guard composers.count == 1, let composer = composers.first else {
+            return "The \(state) activity shows \(composers.count) composers instead of one"
+        }
+        let dock = windowFrame(composer)
+        var composerParts: [(id: String, frame: NSRect)] = []
+        for id in ["agent.composer", "agent.task.choose", "agent.composer.input", "agent.composer.send"] {
+            let parts = id == "agent.composer" ? [composer]
+                : column(id).filter { dock.contains(NSPoint(x: windowFrame($0).midX, y: windowFrame($0).midY)) }
+            for probe in parts {
+                switch fitted(probe, id) {
+                case .success(let frame): composerParts.append((id, frame))
+                case .failure(let failure): return failure.message
+                }
+            }
+        }
+        for part in composerParts {
+            for block in statusBlocks + affordances.map({ (name: $0.id, frame: $0.frame) })
+                where overlaps(part.frame, block.frame) {
+                return "The \(state) \(part.id) \(NSStringFromRect(part.frame)) overlaps \(block.name) "
+                    + "\(NSStringFromRect(block.frame))"
+            }
+        }
+        // The history row leads the status scroll, so at least its first button needs no scroll.
+        if history {
+            for id in ["agent.decisions", "agent.diagnostics", "agent.sessions"] where shownProbes(id, in: host).count != 1 {
+                return "The \(state) activity shows \(shownProbes(id, in: host).count) \(id) actions instead of one"
+            }
+            if let first = shownProbes("agent.decisions", in: host).first, unclipped(first) == nil {
+                return "The \(state) history row is not at the top of the status scroll: agent.decisions \(geometry(first))"
+            }
+        }
+        return nil
     }
 
     private static func verifyUtilities(editor: EditorViewModel, controller: EditorWindowController,
@@ -155,9 +429,12 @@ enum AgentActivityAcceptance {
         for utility in ["sessions", "decisions", "diagnostics"] {
             let action = "agent.\(utility)"
             let done = "\(action).done"
-            try await openActivity(in: statusWindow, evidenceURL: evidenceURL, scale: scale)
-            guard let window = utilityWindow(action) else {
+            try await openActivity(editor: editor, in: statusWindow, evidenceURL: evidenceURL, scale: scale)
+            guard let window = utilityWindow("agent.live.title"), let flyout = window.contentView else {
                 throw Failure("The activity flyout cannot open \(utility)")
+            }
+            if utility == "sessions" {
+                try await requireLiveStatus(in: flyout, state: "restored edit-focus", stops: 0, withdraws: 0, history: true)
             }
             try await activate(action, in: window, evidenceURL: evidenceURL, scale: scale)
             try await waitUntil { utilityWindow(done) != nil }
@@ -182,10 +459,12 @@ enum AgentActivityAcceptance {
         try await waitUntil { utilityWindow("agent.sessions.done") == nil }
     }
 
-    private static func openActivity(in window: NSWindow, evidenceURL: URL, scale: Double) async throws {
-        if utilityWindow("agent.sessions") != nil { return }
-        try await activate("production.ai", in: window, evidenceURL: evidenceURL, scale: scale)
-        try await waitUntil { utilityWindow("agent.sessions") != nil }
+    // production.ai toggles, so an open panel is detected by its state and pinned title, never clicked shut.
+    private static func openActivity(editor: EditorViewModel, in window: NSWindow, evidenceURL: URL, scale: Double) async throws {
+        if !editor.showsAgentActivity {
+            try await activate("production.ai", in: window, evidenceURL: evidenceURL, scale: scale)
+        }
+        try await waitUntil { editor.showsAgentActivity && utilityWindow("agent.live.title") != nil }
     }
 
     private static func activate(_ identifier: String, in window: NSWindow, evidenceURL: URL, scale: Double) async throws {
@@ -240,6 +519,15 @@ enum AgentActivityAcceptance {
         return found + view.subviews.flatMap { visibleProbes(id, in: $0) }
     }
 
+    private static func shownProbes(_ id: String, in view: NSView) -> [AppRelaunchClickProbeView] {
+        var found: [AppRelaunchClickProbeView] = []
+        if let probe = view as? AppRelaunchClickProbeView, probe.identifier?.rawValue == id,
+           !probe.isHiddenOrHasHiddenAncestor, probe.window?.isVisible == true {
+            found.append(probe)
+        }
+        return found + view.subviews.flatMap { shownProbes(id, in: $0) }
+    }
+
     private static func capture(_ view: NSView, name: String, scale: Double, directory: URL) throws -> String {
         view.layoutSubtreeIfNeeded()
         guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { throw Failure("Could not capture agent state") }
@@ -268,6 +556,7 @@ enum AgentActivityAcceptance {
 
     private final class FixtureRuntime: AgentRuntimeAdapter {
         let descriptor = AgentBackend.claudeCode.runtimeDescriptor(toolNames: [], providerExtensions: [])
+        var readPath = ""
         private(set) var state: AgentRuntimeState = .idle
         private var continuation: AsyncStream<AgentRuntimeEventEnvelope>.Continuation?
 
@@ -278,9 +567,10 @@ enum AgentActivityAcceptance {
             let pair = AsyncStream<AgentRuntimeEventEnvelope>.makeStream()
             continuation = pair.continuation
             state = .running(sessionID: request.sessionID, turnID: request.turnID)
+            let input = try JSONSerialization.data(withJSONObject: ["file_path": readPath])
             continuation?.yield(.init(sessionID: request.sessionID, turnID: request.turnID,
                 event: .toolCall(messageID: "fixture", id: "fixture-read", name: "Read",
-                    inputJSON: #"{"file_path":"treatment.md"}"#)))
+                    inputJSON: String(decoding: input, as: UTF8.self))))
             return pair.stream
         }
 
