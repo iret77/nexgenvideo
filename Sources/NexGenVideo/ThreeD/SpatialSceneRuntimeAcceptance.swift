@@ -110,8 +110,9 @@ nonisolated enum SpatialSceneRuntimeAcceptance {
             let prepared = try SpatialSceneStore.prepare(result: result, sceneID: UUID(), name: "Native location",
                 expectedHead: nil, runtimeLock: lock, worker: worker, resources: [(resource, bytes)], cancellation: .init())
             defer { prepared.revision.scenePayload.releaseRuntimeSource() }
-            try requireCallerCancellation { try runtime.authenticateSpatialReceipt(prepared.revision, cancellation: $0) }
-            try runtime.authenticateSpatialReceipt(prepared.revision, cancellation: .init())
+            let receiptCancelled = try requireCallerCancellation { try runtime.authenticateSpatialReceipt(prepared.revision, cancellation: $0) }
+            let receiptAuthentication = Result { try runtime.authenticateSpatialReceipt(prepared.revision, cancellation: .init()) }
+            try receiptAuthentication.get()
             let project = output.appendingPathComponent("scene-project")
             try FileManager.default.createDirectory(at: project, withIntermediateDirectories: false)
             let head = try SpatialSceneStore.publish(prepared, in: project)
@@ -125,6 +126,19 @@ nonisolated enum SpatialSceneRuntimeAcceptance {
                   let cube = revision.snapshot.objects.first(where: { $0.name == "ImportedBox" }) else {
                 throw SpatialSceneError.invalid("Native camera, frame, or GLB authoring did not persist.")
             }
+            func near(_ values: [Double], _ expected: [Double]) -> Bool {
+                values.count == expected.count && zip(values, expected).allSatisfy { abs($0 - $1) < 0.0001 }
+            }
+            let identity: [Double] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+            let glbImport = revision.manifest.resources == [resource] && cube.kind == "MESH"
+            let quaternionKeyframes = near(cube.matrixWorld, [0, -1, 0, 4, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
+            let viewedFrameEdit = revision.snapshot.objects.first(where: { $0.name == "Child" }).map { near($0.matrixWorld, identity) } ?? false
+            let cameraDimensions = camera.width == 128 && camera.height == 128 && second.width == 256 && second.height == 128
+            let stableRestFrame = revision.snapshot.restFrame == 1 && revision.snapshot.frame == 2
+            let fractionalTimebase = revision.snapshot.timebaseNumerator == 24_000 && revision.snapshot.timebaseDenominator == 1_001
+            let resourceReceipt = (try? receiptAuthentication.get()) != nil
+                && revision.manifest.receipt.resourceClosureSHA256 == revision.manifest.resourceClosureSHA256
+                && revision.manifest.resources.allSatisfy { revision.resources[$0.id].map { SpatialSceneStore.digest($0) } == $0.sha256 }
             if let id = result.response.jobID { _ = try runtime.cancel(jobID: id) }
             result.release()
             let frames = (1...2).map { frame in
@@ -141,7 +155,7 @@ nonisolated enum SpatialSceneRuntimeAcceptance {
             let candidate = try await SpatialClayRenderer.prepare(request: request, revision: revision, state: state,
                 runtime: runtime, runtimeRoot: root, cancellation: .init())
             defer { candidate.release() }
-            try requireCallerCancellation { try runtime.authenticateSpatialDerivation(candidate, source: revision, cancellation: $0) }
+            let derivationCancelled = try requireCallerCancellation { try runtime.authenticateSpatialDerivation(candidate, source: revision, cancellation: $0) }
             try runtime.authenticateSpatialDerivation(candidate, source: revision, cancellation: .init())
             guard let first = candidate.files["clay-00000001.png"], let secondFrame = candidate.files["clay-00000002.png"],
                   candidate.files["clay.mov"] != nil else { throw SpatialSceneError.invalid("Native Clay output is incomplete.") }
@@ -151,34 +165,39 @@ nonisolated enum SpatialSceneRuntimeAcceptance {
                 runtime: runtime, runtimeRoot: root, jobID: UUID(), cancellation: .init(), isCancelled: { false })
             let firstCenter = try centerLuminance(first.verifiedData(maximum: runtime.limits.outputBytes)),
                 secondCenter = try centerLuminance(secondFrame.verifiedData(maximum: runtime.limits.outputBytes))
-            guard abs(firstCenter - (try centerLuminance(animatedFirst))) > 12,
-                  abs(secondCenter - (try centerLuminance(animatedSecond))) > 12,
-                  abs(firstCenter - secondCenter) > 12 else {
+            let luminanceDifferences = [abs(firstCenter - (try centerLuminance(animatedFirst))),
+                abs(secondCenter - (try centerLuminance(animatedSecond))), abs(firstCenter - secondCenter)]
+            let resolvedStatePixels = luminanceDifferences.allSatisfy { $0 > 12 }
+            guard resolvedStatePixels else {
                 throw SpatialSceneError.invalid("Resolved shot state did not change rendered pixels from the animated scene.")
             }
-            try runtime.authenticateSpatialDerivation(candidate, source: revision, cancellation: .init())
+            let derivationAuthentication = Result { try runtime.authenticateSpatialDerivation(candidate, source: revision, cancellation: .init()) }
+            try derivationAuthentication.get()
+            var verifiedFiles = 0
             for (name, file) in candidate.files {
                 try file.verify()
+                verifiedFiles += 1
                 try FileManager.default.copyItem(at: file.url, to: output.appendingPathComponent(name))
             }
             try candidate.proofData.write(to: output.appendingPathComponent("spatial-proof.json"))
-            try await verifyCompleteShot(revision: revision, cameraID: camera.id, fieldOfView: camera.verticalFieldOfView,
+            let completeShot = try await verifyCompleteShot(revision: revision, cameraID: camera.id, fieldOfView: camera.verticalFieldOfView,
                 cubeID: cube.id, runtime: runtime, runtimeRoot: root, output: output)
-            try await SpatialEvaluatedGeometryAcceptance.run(runtime: runtime, runtimeRoot: root, output: output)
+            let evaluatedDeformationBounds = try await SpatialEvaluatedGeometryAcceptance.run(runtime: runtime, runtimeRoot: root, output: output)
             candidate.release()
             guard runtime.close() else { throw SpatialSceneError.invalid("Native scene cleanup failed.") }
-            return ["glbImport": true, "quaternionKeyframes": true, "viewedFrameEdit": true,
-                    "cameraDimensions": true, "stableRestFrame": true, "resourceReceipt": true,
-                    "resolvedStatePixels": true, "fractionalTimebaseMovie": true, "derivationAuthentication": true,
-                    "completeShotSequence": true, "partialLastFrame": true, "sequenceTamperingRejected": true,
-                    "sequenceDiscardRevokes": true, "sequenceExtraChunkRejected": true, "evaluatedDeformationBounds": true,
-                    "preCancelledCallerReceiptRejected": true, "preCancelledCallerDerivationRejected": true,
-                    "preCancelledCallerSequenceRejected": true]
+            return completeShot.merging(["glbImport": glbImport, "quaternionKeyframes": quaternionKeyframes,
+                    "viewedFrameEdit": viewedFrameEdit, "cameraDimensions": cameraDimensions, "stableRestFrame": stableRestFrame,
+                    "resourceReceipt": resourceReceipt, "resolvedStatePixels": resolvedStatePixels,
+                    "fractionalTimebaseMovie": fractionalTimebase && completeShot["fractionalTimebaseMovie"] == true,
+                    "derivationAuthentication": (try? derivationAuthentication.get()) != nil && verifiedFiles == candidate.files.count,
+                    "evaluatedDeformationBounds": evaluatedDeformationBounds,
+                    "preCancelledCallerReceiptRejected": receiptCancelled,
+                    "preCancelledCallerDerivationRejected": derivationCancelled]) { _, new in new }
         }.value
     }
 
     private static func verifyCompleteShot(revision: SpatialSceneRevision, cameraID: String, fieldOfView: Double,
-                                          cubeID: String, runtime: BpyRuntimeSession, runtimeRoot: URL, output: URL) async throws {
+                                          cubeID: String, runtime: BpyRuntimeSession, runtimeRoot: URL, output: URL) async throws -> [String: Bool] {
         let state = SpatialClayState(sceneManifestSHA256: SpatialSceneStore.digest(revision.manifestData), cameraID: cameraID,
             frames: (0...240).map { frame in
                 .init(frame: frame, objects: revision.snapshot.objects.map { object in
@@ -193,17 +212,19 @@ nonisolated enum SpatialSceneRuntimeAcceptance {
         let candidate = try await SpatialClayRenderer.prepareSequence(request: request, revision: revision, state: state,
             timing: .init(numerator: 240_741, denominator: 24_000), runtime: runtime, runtimeRoot: runtimeRoot, cancellation: .init())
         defer { candidate.discard() }
-        try requireCallerCancellation { try runtime.authenticateSpatialSequence(candidate, source: revision, cancellation: $0) }
+        let sequenceCancelled = try requireCallerCancellation { try runtime.authenticateSpatialSequence(candidate, source: revision, cancellation: $0) }
         try runtime.authenticateSpatialSequence(candidate, source: revision, cancellation: .init())
-        guard candidate.proof.chunks.count > 1, candidate.proof.chunks.first?.startFrame == 0,
-              candidate.proof.chunks.last?.endFrame == 240, let movie = candidate.files["clay.mov"],
+        let chunkRange = candidate.proof.chunks.count > 1 && candidate.proof.chunks.first?.startFrame == 0
+            && candidate.proof.chunks.last?.endFrame == 240
+        guard chunkRange, let movie = candidate.files["clay.mov"],
               let first = candidate.files["clay-00000000.png"], let second = candidate.files["clay-00000001.png"],
               abs(try centerLuminance(Data(contentsOf: first)) - centerLuminance(Data(contentsOf: second))) > 12 else {
             throw SpatialSceneError.invalid("The native full-shot sequence lost its resolved state or frame range.")
         }
         let asset = AVURLAsset(url: movie)
+        let movieDuration = try await asset.load(.duration)
         guard let track = try await asset.loadTracks(withMediaType: .video).first,
-              CMTimeCompare(try await asset.load(.duration), CMTime(value: 240_741, timescale: 24_000)) == 0 else {
+              CMTimeCompare(movieDuration, CMTime(value: 240_741, timescale: 24_000)) == 0 else {
             throw SpatialSceneError.invalid("The native full shot was rounded to whole scene frames.")
         }
         let trackRange = try await track.load(.timeRange)
@@ -219,6 +240,7 @@ nonisolated enum SpatialSceneRuntimeAcceptance {
         guard reader.startReading() else { throw SpatialSceneError.changed }
         defer { if reader.status == .reading { reader.cancelReading() } }
         var index = 0
+        var lastVisibleEnd = CMTime.invalid
         var controls = ClayMovieControls()
         while let sample = samples.copyNextSampleBuffer() {
             let presentation = CMSampleBufferGetOutputPresentationTimeStamp(sample)
@@ -241,9 +263,11 @@ nonisolated enum SpatialSceneRuntimeAcceptance {
             guard CMTimeCompare(visibleEnd, expectedEnd) == 0 else {
                 throw SpatialSceneError.invalid("The native full shot changed a frame timestamp or its partial last sample.")
             }
+            if index == 240 { lastVisibleEnd = visibleEnd }
             index += 1
         }
-        guard index == 241, reader.status == .completed else { throw SpatialSceneError.changed }
+        let fullTrackRead = index == 241 && reader.status == .completed
+        guard fullTrackRead else { throw SpatialSceneError.changed }
         let proof = candidate.proof
         let extraName = "chunk-00000241.json"
         let extraURL = first.deletingLastPathComponent().appendingPathComponent(extraName)
@@ -281,7 +305,9 @@ nonisolated enum SpatialSceneRuntimeAcceptance {
         try original.write(to: first)
         try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: first.path)
         guard rejected else { throw SpatialSceneError.invalid("A substituted sequence frame retained its host authentication.") }
-        try runtime.authenticateSpatialSequence(candidate, source: revision, cancellation: .init())
+        let restored = Result { try runtime.authenticateSpatialSequence(candidate, source: revision, cancellation: .init()) }
+        try restored.get()
+        let tamperingRejected = rejected && (try? restored.get()) != nil
         let evidence = output.appendingPathComponent("complete-shot")
         try FileManager.default.createDirectory(at: evidence, withIntermediateDirectories: false)
         for (name, file) in candidate.files { try FileManager.default.copyItem(at: file, to: evidence.appendingPathComponent(name)) }
@@ -290,15 +316,26 @@ nonisolated enum SpatialSceneRuntimeAcceptance {
         rejected = false
         do { try runtime.authenticateSpatialSequence(candidate, source: revision, cancellation: .init()) } catch { rejected = true }
         guard rejected, !candidate.isAvailable else { throw SpatialSceneError.invalid("Discard did not revoke the sequence receipt.") }
+        let lastFrameStart = CMTime(value: 240 * 1_001, timescale: 24_000)
+        return ["completeShotSequence": chunkRange && fullTrackRead,
+                "fractionalTimebaseMovie": CMTimeCompare(movieDuration, CMTime(value: 240_741, timescale: 24_000)) == 0
+                    && CMTimeCompare(trackRange.duration, movieDuration) == 0,
+                "partialLastFrame": lastVisibleEnd.isNumeric && CMTimeCompare(lastVisibleEnd, CMTimeRangeGetEnd(trackRange)) == 0
+                    && CMTimeCompare(CMTimeSubtract(lastVisibleEnd, lastFrameStart), CMTime(value: 1_001, timescale: 24_000)) < 0,
+                "sequenceTamperingRejected": tamperingRejected, "sequenceExtraChunkRejected": extraRejected,
+                "sequenceDiscardRevokes": rejected && !candidate.isAvailable,
+                "preCancelledCallerSequenceRejected": sequenceCancelled]
     }
 
-    private static func requireCallerCancellation(_ operation: (BpyOperationCancellation) throws -> Void) throws {
+    private static func requireCallerCancellation(_ operation: (BpyOperationCancellation) throws -> Void) throws -> Bool {
         guard !Task.isCancelled else { throw SpatialSceneError.changed }
         let token = BpyOperationCancellation()
         token.cancel()
-        do { try operation(token); throw SpatialSceneError.changed }
-        catch BpyAdmissionFailure.cancelled { }
-        guard !Task.isCancelled else { throw SpatialSceneError.changed }
+        var rejected = false
+        do { try operation(token) }
+        catch BpyAdmissionFailure.cancelled { rejected = true }
+        guard rejected, !Task.isCancelled else { throw SpatialSceneError.changed }
+        return rejected
     }
 
     private static func centerLuminance(_ data: Data) throws -> Double {

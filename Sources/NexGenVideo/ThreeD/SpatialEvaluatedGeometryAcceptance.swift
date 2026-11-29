@@ -5,7 +5,8 @@ import ImageIO
 import UniformTypeIdentifiers
 
 nonisolated enum SpatialEvaluatedGeometryAcceptance {
-    static func run(runtime: BpyRuntimeSession, runtimeRoot: URL, output: URL) async throws {
+    @discardableResult
+    static func run(runtime: BpyRuntimeSession, runtimeRoot: URL, output: URL) async throws -> Bool {
         try runtime.loadProjectCheckpoint(sceneRevision: nil, cancellation: .init())
         let script = try String(contentsOf: runtimeRoot.appendingPathComponent("scene_operations.py"), encoding: .utf8)
         let source = "import json\nngv_command = {'kind':'create'}\n" + script + "\n" + fixture
@@ -77,10 +78,11 @@ nonisolated enum SpatialEvaluatedGeometryAcceptance {
         let firstShape = try bounds(shape.id, frame: 0), lastShape = try bounds(shape.id, frame: 1)
         let firstModifier = try bounds(modifier.id, frame: 0), lastModifier = try bounds(modifier.id, frame: 1)
         let curveBounds = try bounds(curve.id, frame: 0)
-        guard abs(lastRig.minimum[0] - firstRig.minimum[0] - 4) < 0.0001,
-              abs(lastShape.minimum[1] - firstShape.minimum[1] - 2) < 0.0001,
-              curveBounds.maximum[0] - curveBounds.minimum[0] > 0.9,
-              lastModifier.maximum[2] - lastModifier.minimum[2] > firstModifier.maximum[2] - firstModifier.minimum[2] + 1 else {
+        let deformedBounds = abs(lastRig.minimum[0] - firstRig.minimum[0] - 4) < 0.0001
+            && abs(lastShape.minimum[1] - firstShape.minimum[1] - 2) < 0.0001
+            && curveBounds.maximum[0] - curveBounds.minimum[0] > 0.9
+            && lastModifier.maximum[2] - lastModifier.minimum[2] > firstModifier.maximum[2] - firstModifier.minimum[2] + 1
+        guard deformedBounds else {
             throw SpatialSceneError.invalid("The evaluated plan lost bone, shape-key, modifier deformation or the native object-transform override.")
         }
         let request = SpatialClayRequest(owner: .shotPlanning, ownerArtifactSHA256: revision.manifest.sceneSHA256,
@@ -141,6 +143,7 @@ nonisolated enum SpatialEvaluatedGeometryAcceptance {
             "movieSHA256": SpatialSceneStore.digest(try Data(contentsOf: movie)), "durationValue": duration.value,
             "durationTimescale": duration.timescale, "audioTrackCount": audioTracks.count, "decodedFrameSHA256": pixels]
         try JSONSerialization.data(withJSONObject: observed, options: [.sortedKeys]).write(to: directory.appendingPathComponent("observations.v1.json"))
+        return deformedBounds && first.sha256 != last.sha256 && pixels[0] != pixels[1]
     }
 
     private static let fixture = #"""
