@@ -203,6 +203,21 @@ enum AppNativeMenuAcceptance {
 }
 
 @MainActor
+final class AcceptanceClaims {
+    private var values: [String: Bool] = [:]
+
+    func note(_ key: String, _ value: Bool) { values[key] = (values[key] ?? true) && value }
+
+    func wait(_ key: String, _ label: String, seconds: Double = 10, driver: ProductionVisualSourcesDriver,
+              _ ready: () -> Bool) async throws {
+        try await driver.wait(label, seconds: seconds, ready)
+        note(key, ready())
+    }
+
+    subscript(_ key: String) -> Bool { values[key] == true }
+}
+
+@MainActor
 final class MenuActionObserver: NSObject {
     private(set) var items: [NSMenuItem] = []
 
