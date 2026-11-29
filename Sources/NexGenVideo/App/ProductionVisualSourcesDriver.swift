@@ -620,6 +620,37 @@ final class ProductionVisualSourcesDriver {
                        fraction: NSPoint = .init(x: 0.5, y: 0.5), transaction: UUID,
                        localButton: (title: String, target: LocalButtonTarget)? = nil, editingText: Bool = false,
                        preDown: (() -> Bool)? = nil) async throws {
+        // Late asynchronous layout can move a settled control before Down; nothing was pressed, so approach it again.
+        var refused: [[String: Any]] = []
+        while true {
+            let start = interactions.count
+            do {
+                try await clickAttempt(id, in: target, enabled: enabled, fraction: fraction, transaction: transaction,
+                                       localButton: localButton, editingText: editingText, preDown: preDown)
+                if !refused.isEmpty, let index = interactions[start...].lastIndex(where: {
+                    $0["kind"] as? String == "pointer" && $0["id"] as? String == id
+                }) {
+                    interactions[index]["refusedApproaches"] = refused
+                    try persist()
+                }
+                return
+            } catch is NativeAcceptancePointer.MovedBeforeDown {
+                refused.append(["attempt": refused.count + 1, "interactions": Array(interactions[start...])])
+                interactions.removeSubrange(start...)
+                guard refused.count < 3 else {
+                    interactions.append(["kind": "pointer-refused", "id": id, "refusedApproaches": refused])
+                    try persist()
+                    throw GateBlocked("The actual system pointer or original control changed before Down.")
+                }
+                try persist()
+            }
+        }
+    }
+
+    private func clickAttempt(_ id: String, in target: NSWindow, enabled: Bool,
+                              fraction: NSPoint, transaction: UUID,
+                              localButton: (title: String, target: LocalButtonTarget)?, editingText: Bool,
+                              preDown: (() -> Bool)?) async throws {
         guard [fraction.x, fraction.y].allSatisfy({ $0.isFinite && (0...1).contains($0) }) else {
             throw GateBlocked("The native pointer fraction is invalid: " + id)
         }
@@ -2103,6 +2134,11 @@ final class NativePointerPoster: @unchecked Sendable {
 
 @MainActor
 enum NativeAcceptancePointer {
+    struct MovedBeforeDown: LocalizedError, CustomStringConvertible {
+        var description: String { "The original control moved before Down; no button input was posted." }
+        var errorDescription: String? { description }
+    }
+
     enum FieldTarget {
         case ordinary
         case unfocused
@@ -3106,10 +3142,10 @@ enum NativeAcceptancePointer {
             preDownActualPoint = actual
             guard preDownClause("pointerX", abs(actual.x - original.screenPoint.x) < 0.5),
                   preDownClause("pointerY", abs(actual.y - original.screenPoint.y) < 0.5),
-                  preDownClause("buttonReleased", !CGEventSource.buttonState(.combinedSessionState, button: .left)),
-                  preDownClause("originalTarget", try originalTargetUnchanged()) else {
+                  preDownClause("buttonReleased", !CGEventSource.buttonState(.combinedSessionState, button: .left)) else {
                 throw GateBlocked("The actual system pointer or original control changed before Down.")
             }
+            guard preDownClause("originalTarget", try originalTargetUnchanged()) else { throw MovedBeforeDown() }
             if let preDown, !preDownClause("actionReady", preDown()) {
                 throw GateBlocked("The expected workspace state changed before Down.")
             }
