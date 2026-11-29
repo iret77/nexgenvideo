@@ -1173,42 +1173,10 @@ final class ProductionVisualSourcesDriver {
     private func selectMenu(_ id: String, path: [String], context: Bool, in target: NSWindow,
                             preDown: (() -> Bool)? = nil, open: (() throws -> Void)? = nil) async throws {
         guard !path.isEmpty else { throw GateBlocked("A native menu choice needs an item.") }
-        @MainActor final class Tracking {
-            var titles: [[String]] = []
-            var closed = false
-            var error: String?
-            var root: NSMenu?
-            var expectedSubmenu: NSMenu?
-        }
-        let tracking = Tracking()
-        let begin = NativeOwnerMenuObserver(name: NSMenu.didBeginTrackingNotification) { menu in
-            guard tracking.root == nil || menu === tracking.expectedSubmenu else { return }
-            if tracking.root == nil { tracking.root = menu }
-            let depth = tracking.titles.count
-            guard depth < path.count else { return }
-            let title = path[depth]
-            tracking.titles.append(menu.items.map(\.title))
-            let selectable = menu.items.filter { !$0.isSeparatorItem && !$0.isHidden && $0.isEnabled }
-            guard let index = selectable.firstIndex(where: { $0.title == title }) else {
-                tracking.error = "The native menu does not contain an enabled item: " + title
-                try? self.key(53, "\u{1b}", in: target); return
-            }
-            do {
-                try self.key(115, "\u{f729}", in: target)
-                for _ in 0..<index { try self.key(125, "\u{f701}", in: target) }
-                if depth + 1 < path.count {
-                    guard let submenu = selectable[index].submenu else {
-                        throw GateBlocked("The native menu has no submenu: " + title)
-                    }
-                    tracking.expectedSubmenu = submenu
-                    try self.key(124, "\u{f703}", in: target)
-                } else { try self.key(36, "\r", in: target) }
-            } catch { tracking.error = error.localizedDescription }
-        }
-        let end = NativeOwnerMenuObserver(name: NSMenu.didEndTrackingNotification) { menu in
-            if menu === tracking.root { tracking.closed = true }
-        }
-        defer { NotificationCenter.default.removeObserver(begin); NotificationCenter.default.removeObserver(end) }
+        let navigator = NativeMenuKeyboardPath(path: path.map { .title($0) }, press: { code, characters in
+            _ = try self.key(code, characters, in: target)
+        })
+        defer { navigator.close() }
         var settled: [String: Any]?
         if let open { try open() }
         else if context {
@@ -1227,13 +1195,17 @@ final class ProductionVisualSourcesDriver {
                 NSApp.postEvent(event, atStart: false)
             }
         } else { try await click(id, in: target, preDown: preDown) }
-        try await wait("native menu " + path.joined(separator: " / ")) { tracking.closed || tracking.error != nil }
-        if let error = tracking.error { tracking.root?.cancelTracking(); throw GateBlocked(error) }
-        guard tracking.titles.count == path.count else { throw GateBlocked("The complete native menu path was not observed.") }
-        interactions.append(["kind": context ? "context-menu" : "menu", "id": id,
-            "item": path.last!, "path": path, "titles": tracking.titles.first ?? [], "menus": tracking.titles, "closed": tracking.closed,
-            "settle": settled ?? [:]])
+        var failure: (any Error)?
+        do {
+            try await wait("native menu " + path.joined(separator: " / ")) { navigator.done }
+            _ = try navigator.requireChoice()
+        } catch { navigator.root?.cancelTracking(); failure = error }
+        let kind = failure != nil ? "menu-attempt-failed" : context ? "context-menu" : "menu"
+        let row: [String: Any] = ["kind": kind, "id": id, "item": path.last!, "path": path,
+            "titles": navigator.menus.first ?? [], "menus": navigator.menus, "closed": navigator.closed, "settle": settled ?? [:]]
+        interactions.append(row.merging(navigator.evidence) { current, _ in current })
         try persist()
+        if let failure { throw failure }
     }
 
     struct BoardPosition {

@@ -10,62 +10,26 @@ enum AppNativeMenuAcceptance {
               entry.isEnabled, !entry.isHidden else {
             throw GateBlocked("The actual application menu is unavailable: " + path.joined(separator: " / "))
         }
-        @MainActor final class Tracking {
-            var expected: NSMenu?
-            var observed: [[String]] = []
-            var error: String?
-            var ended = false
-            var chosen: NSMenuItem?
-            var selected: Bool?
-        }
-        let tracking = Tracking(); tracking.expected = root
-        // Keyboard-opened submenus post no tracking notification, so the whole key path is queued from the root.
-        let begin = NativeOwnerMenuObserver(name: NSMenu.didBeginTrackingNotification) { menu in
-            guard let expected = tracking.expected, menu === expected else { return }
-            tracking.expected = nil
-            var current = menu
-            do {
-                for depth in 1..<path.count {
-                    current.update()
-                    let choices = current.items.filter { !$0.isHidden && !$0.isSeparatorItem && $0.isEnabled }
-                    tracking.observed.append(choices.map(\.title))
-                    guard let index = choices.firstIndex(where: { $0.title == path[depth] }) else {
-                        throw GateBlocked("The enabled native menu item is missing: " + path[depth])
-                    }
-                    try driver.pressKey(115, characters: "\u{f729}", in: window)
-                    for _ in 0..<index { try driver.pressKey(125, characters: "\u{f701}", in: window) }
-                    if depth + 1 < path.count {
-                        guard let submenu = choices[index].submenu else { throw GateBlocked("The requested native submenu is missing.") }
-                        current = submenu
-                        try driver.pressKey(124, characters: "\u{f703}", in: window)
-                    } else {
-                        tracking.chosen = choices[index]
-                        try driver.pressKey(36, characters: "\r", in: window)
-                    }
-                }
-            } catch { tracking.error = error.localizedDescription; menu.cancelTracking() }
-        }
-        let end = NativeOwnerMenuObserver(name: NSMenu.didEndTrackingNotification) { menu in
-            if menu === root { tracking.ended = true }
-        }
-        let sent = MenuActionObserver()
-        defer { NotificationCenter.default.removeObserver(begin); NotificationCenter.default.removeObserver(end); sent.close() }
+        @MainActor final class Tracking { var selected: Bool? }
+        let tracking = Tracking()
+        let navigator = NativeMenuKeyboardPath(path: path.dropFirst().map { .title($0) }, accepts: { $0 === root }, level: { menu in
+            menu.update()
+            return menu.items.filter { !$0.isHidden && !$0.isSeparatorItem && $0.isEnabled }.map(\.title)
+        }, press: { code, characters in try driver.pressKey(code, characters: characters, in: window) })
+        defer { navigator.close() }
         let location = NSPoint(x: content.bounds.minX, y: content.isFlipped ? content.bounds.minY : content.bounds.maxY)
         // Own-process AX cannot locate the menu-bar title on the main thread; a run-loop perform tracks the same submenu instead.
         let presenter = MenuPopUpPresenter(menu: root, location: location, view: content) { tracking.selected = $0 }
         presenter.perform(#selector(MenuPopUpPresenter.present), with: nil, afterDelay: 0, inModes: [.common])
         do {
-            try await driver.wait("actual application menu " + path.joined(separator: " / ")) { tracking.ended || tracking.error != nil }
+            try await driver.wait("actual application menu " + path.joined(separator: " / ")) { navigator.done }
         } catch { root.cancelTracking(); throw error }
-        if let error = tracking.error { root.cancelTracking(); throw GateBlocked(error) }
-        guard tracking.observed.count == path.count - 1, let chosen = tracking.chosen else {
-            throw GateBlocked("The complete native menu path was not exercised.")
-        }
+        do { _ = try navigator.requireChoice() } catch { root.cancelTracking(); throw error }
         let screen = window.convertPoint(toScreen: content.convert(location, to: nil))
-        try driver.record("application-menu", fields: ["path": path, "menus": tracking.observed,
+        let fields: [String: Any] = ["path": path, "menus": navigator.menus,
             "presentation": "main-menu-submenu-in-key-window", "popupPoint": [screen.x, screen.y],
-            "trackingSelected": tracking.selected as Any? ?? NSNull(), "sentChosenItem": sent.items.contains { $0 === chosen },
-            "sentItems": sent.items.map(\.title), "window": window.windowNumber, "closed": tracking.ended])
+            "trackingSelected": tracking.selected as Any? ?? NSNull(), "window": window.windowNumber, "closed": navigator.closed]
+        try driver.record("application-menu", fields: fields.merging(navigator.evidence) { current, _ in current })
     }
 
     static func modalMenu(_ path: [String], in parent: NSWindow, driver: ProductionVisualSourcesDriver,
@@ -229,7 +193,7 @@ enum AppNativeMenuAcceptance {
 }
 
 @MainActor
-private final class MenuActionObserver: NSObject {
+final class MenuActionObserver: NSObject {
     private(set) var items: [NSMenuItem] = []
 
     override init() {

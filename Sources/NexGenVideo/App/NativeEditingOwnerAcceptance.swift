@@ -326,30 +326,17 @@ enum NativeEditingOwnerAcceptance {
 enum NativeOwnerContextMenu {
     static func choose(_ title: String, window: NSWindow, driver: ProductionVisualSourcesDriver,
                        open: () throws -> Void) async throws {
-        @MainActor final class Tracking { var menu: NSMenu?; var titles: [String] = []; var closed = false; var error: String? }
-        let tracking = Tracking()
-        let begin = NativeOwnerMenuObserver(name: NSMenu.didBeginTrackingNotification) { menu in
-            guard tracking.menu == nil else { return }
-            tracking.menu = menu
-            let items = menu.items.filter { !$0.isHidden && !$0.isSeparatorItem && $0.isEnabled }
-            tracking.titles = items.map(\.title)
-            guard let index = items.firstIndex(where: { $0.title == title }) else {
-                tracking.error = "The native clip menu has no enabled " + title; menu.cancelTracking(); return
-            }
-            do {
-                try driver.pressKey(115, characters: "\u{f729}", in: window)
-                for _ in 0..<index { try driver.pressKey(125, characters: "\u{f701}", in: window) }
-                try driver.pressKey(36, characters: "\r", in: window)
-            } catch { tracking.error = error.localizedDescription; menu.cancelTracking() }
-        }
-        let end = NativeOwnerMenuObserver(name: NSMenu.didEndTrackingNotification) { menu in
-            if menu === tracking.menu { tracking.closed = true }
-        }
-        defer { NotificationCenter.default.removeObserver(begin); NotificationCenter.default.removeObserver(end) }
+        let navigator = NativeMenuKeyboardPath(path: [.title(title)], level: { menu in
+            menu.items.filter { !$0.isHidden && !$0.isSeparatorItem && $0.isEnabled }.map(\.title)
+        }, press: { code, characters in try driver.pressKey(code, characters: characters, in: window) })
+        defer { navigator.close() }
         try open()
-        try await driver.wait("actual clip menu " + title) { tracking.closed || tracking.error != nil }
-        if let error = tracking.error { throw GateBlocked(error) }
-        try driver.record("native-clip-menu", fields: ["item": title, "titles": tracking.titles, "closed": tracking.closed])
+        do {
+            try await driver.wait("actual clip menu " + title) { navigator.done }
+        } catch { navigator.root?.cancelTracking(); throw error }
+        _ = try navigator.requireChoice()
+        let fields: [String: Any] = ["item": title, "titles": navigator.menus.first ?? [], "closed": navigator.closed]
+        try driver.record("native-clip-menu", fields: fields.merging(navigator.evidence) { current, _ in current })
     }
 }
 
@@ -366,5 +353,158 @@ final class NativeOwnerMenuObserver: NSObject {
     @objc private func receive(_ notification: Notification) {
         guard let menu = notification.object as? NSMenu else { return }
         handle(menu)
+    }
+}
+
+// Each arrow key follows the menu's own highlight, so neither Home nor where the menu opened decides the chosen item.
+@MainActor
+final class NativeMenuKeyboardPath {
+    enum Choice {
+        case title(String)
+        case enabledIndex(Int)
+    }
+
+    private let path: [Choice]
+    private let accepts: @MainActor (NSMenu) -> Bool
+    private let level: @MainActor (NSMenu) -> [String]
+    private let press: @MainActor (UInt16, String) throws -> Void
+    private var observers: [NativeOwnerMenuObserver] = []
+    private let actions: MenuActionObserver
+    private var timer: Timer?
+    private var current: NSMenu?
+    private var target: NSMenuItem?
+    private var pending: (from: NSMenuItem?, at: TimeInterval)?
+    private var releasedAt: TimeInterval?
+    private var moves = 0
+    private(set) var root: NSMenu?
+    private(set) var menus: [[String]] = []
+    private(set) var keys: [[String: Any]] = []
+    private(set) var chosen: NSMenuItem?
+    private(set) var closed = false
+    private(set) var error: String?
+
+    var done: Bool { closed || error != nil }
+    var sentItems: [String] { actions.items.map(\.title) }
+    var sentChosenItem: Bool { chosen.map { item in actions.items.contains { $0 === item } } ?? false }
+
+    init(path: [Choice], accepts: @escaping @MainActor (NSMenu) -> Bool = { _ in true },
+         level: @escaping @MainActor (NSMenu) -> [String] = { $0.items.map(\.title) },
+         press: @escaping @MainActor (UInt16, String) throws -> Void) {
+        self.path = path
+        self.accepts = accepts
+        self.level = level
+        self.press = press
+        actions = MenuActionObserver()
+        observers = [
+            NativeOwnerMenuObserver(name: NSMenu.didBeginTrackingNotification) { [weak self] menu in self?.begin(menu) },
+            NativeOwnerMenuObserver(name: NSMenu.didEndTrackingNotification) { [weak self] menu in
+                guard let self, menu === self.root else { return }
+                self.closed = true
+                self.stopTimer()
+            }]
+    }
+
+    func close() {
+        stopTimer()
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
+        observers = []
+        actions.close()
+    }
+
+    func requireChoice() throws -> NSMenuItem {
+        if let error { throw GateBlocked(error) }
+        guard let chosen, menus.count == path.count else {
+            throw GateBlocked("The native menu closed before its keyboard choice: \(menus.last ?? [])")
+        }
+        return chosen
+    }
+
+    var evidence: [String: Any] {
+        ["keys": keys, "chosen": chosen?.title as Any? ?? NSNull(), "sentItems": sentItems, "sentChosenItem": sentChosenItem,
+         "navigationError": error as Any? ?? NSNull()]
+    }
+
+    private func begin(_ menu: NSMenu) {
+        guard root == nil, !path.isEmpty, accepts(menu) else { return }
+        root = menu
+        current = menu
+        enter(menu)
+        guard error == nil else { return }
+        let timer = Timer(timeInterval: 0.03, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            MainActor.assumeIsolated { self.step() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    private func enter(_ menu: NSMenu) {
+        menus.append(level(menu))
+        let enabled = menu.items.filter { !$0.isSeparatorItem && !$0.isHidden && $0.isEnabled }
+        switch path[menus.count - 1] {
+        case .title(let title):
+            target = enabled.first { $0.title == title }
+            if target == nil { fail("The native menu does not contain an enabled item: " + title) }
+        case .enabledIndex(let index):
+            target = enabled.indices.contains(index) ? enabled[index] : nil
+            if target == nil { fail("The native menu has no enabled item at position \(index).") }
+        }
+    }
+
+    private func step() {
+        guard let menu = current, let target, chosen == nil, error == nil, !closed else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        // A pointer-opened menu takes keys only after that click's Up, as a user's click leaves it open.
+        if CGEventSource.buttonState(.combinedSessionState, button: .left) { releasedAt = nil; return }
+        guard let released = releasedAt else { releasedAt = now; return }
+        guard now - released >= 0.1 else { return }
+        let highlighted = menu.highlightedItem
+        if let pending {
+            if highlighted === pending.from && now - pending.at < 0.5 { return }
+            self.pending = nil
+        }
+        if highlighted === target {
+            if menus.count < path.count {
+                guard let submenu = target.submenu else { fail("The native menu has no submenu: " + target.title); return }
+                send(124, "\u{f703}", "Right", from: highlighted)
+                guard error == nil else { return }
+                current = submenu
+                enter(submenu)
+                pending = (from: nil, at: now)
+            } else {
+                send(36, "\r", "Return", from: highlighted)
+                guard error == nil else { return }
+                chosen = target
+                stopTimer()
+            }
+            return
+        }
+        moves += 1
+        guard moves <= 4 * menu.items.count + 8, let goal = menu.items.firstIndex(where: { $0 === target }) else {
+            fail("The native menu highlight did not reach " + target.title + " (highlighted: " + (highlighted?.title ?? "none") + ").")
+            return
+        }
+        let position = highlighted.flatMap { item in menu.items.firstIndex { $0 === item } }
+        if position.map({ $0 < goal }) ?? true { send(125, "\u{f701}", "Down", from: highlighted) }
+        else { send(126, "\u{f700}", "Up", from: highlighted) }
+        pending = (from: highlighted, at: now)
+    }
+
+    private func send(_ code: UInt16, _ characters: String, _ name: String, from highlighted: NSMenuItem?) {
+        keys.append(["key": name, "highlighted": highlighted?.title as Any? ?? NSNull(),
+                     "uptime": ProcessInfo.processInfo.systemUptime])
+        do { try press(code, characters) } catch { fail(error.localizedDescription) }
+    }
+
+    private func fail(_ message: String) {
+        guard error == nil else { return }
+        error = message
+        stopTimer()
+        root?.cancelTracking()
+    }
+
+    private func stopTimer() {
+        timer?.invalidate()
+        timer = nil
     }
 }

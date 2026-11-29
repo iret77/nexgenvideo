@@ -3812,10 +3812,15 @@ extension WorkspaceUIAcceptance {
                 guard let before = probeText(identifier: identifier, in: window), before != expected else {
                     throw ToolError("The review picker must change its current selection: \(identifier).")
                 }
+                let navigator = NativeMenuKeyboardPath(path: [.enabledIndex(index)], press: { code, characters in
+                    postReviewKey(code, characters: characters, in: window)
+                })
+                defer { navigator.close() }
                 guard click(identifier: identifier, in: window) == nil else { throw ToolError("The review picker did not open.") }
-                postReviewKey(115, characters: "\u{f729}", in: window)
-                for _ in 0..<index { postReviewKey(125, characters: "\u{f701}", in: window) }
-                postReviewKey(36, characters: "\r", in: window)
+                guard await waitUntil(timeout: .seconds(5), { navigator.done }) else {
+                    throw ToolError("The review picker menu did not finish its keyboard choice: \(identifier).")
+                }
+                _ = try navigator.requireChoice()
                 guard await waitUntil(timeout: .seconds(3), { probeText(identifier: identifier, in: window) == expected }) else {
                     throw ToolError("The native review picker did not select \(expected).")
                 }
