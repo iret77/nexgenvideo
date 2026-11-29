@@ -213,6 +213,26 @@ class FilmFlowEvidenceTests(unittest.TestCase):
         (self.folder / "stale-source.json").write_bytes((self.folder / "snapshot/dto/get_shotlist.json").read_bytes()); self.sync(); self.assertFalse(self.check())
     def test_reopen_must_retain_exact_history(self):
         path = self.folder / "reopened/shot-planning/current.v1.json"; path.write_bytes(b"{}"); self.sync(); self.assertFalse(self.check())
+    def test_isolated_sdk_transport_must_be_observed(self):
+        self.value["isolatedSDKTransport"] = False; self.sync(); self.assertFalse(self.check())
+
+    def test_each_snapshot_read_must_be_served_by_the_isolated_transport(self):
+        original = copy.deepcopy(self.value["calls"])
+        for tool in ("get_project", "list_scenes", "get_shotlist", "list_entities"):
+            self.value["calls"] = [c for c in original if not (c["tool"] == tool and "sdkTextUTF8SHA256" in c)]
+            self.value["offlineReadCallCountBefore"] = self.value["offlineReadCallCountAfter"] = len(self.value["calls"])
+            self.sync()
+            with self.subTest(tool=tool): self.assertFalse(self.check())
+
+    def test_transport_cancellation_must_reach_the_held_read(self):
+        original = copy.deepcopy(self.value)
+        self.value["calls"] = [c for c in self.value["calls"] if c.get("stage") != "transport-cancelled"]
+        self.value["offlineReadCallCountBefore"] = self.value["offlineReadCallCountAfter"] = len(self.value["calls"])
+        self.sync(); self.assertFalse(self.check())
+        self.value = copy.deepcopy(original)
+        next(r for r in self.value["native"]["interactions"] if r.get("label") == "FilmFlow transport cancellation")["evidence"]["cancelledReads"] = 0
+        self.sync(); self.assertFalse(self.check())
+
     def test_live_read_during_offline_reopen_is_rejected(self): self.value["offlineReadCallCountAfter"] += 1; self.sync(); self.assertFalse(self.check())
     def test_archived_receipt_not_arbitrary_json(self):
         path = next(p for p in (self.folder / "adoptions").rglob("*.json") if p.name not in ("accepted.json",) and not p.name.startswith("identity")); path.write_bytes(b'{"fixture":true}'); self.sync(); self.assertFalse(self.check())
