@@ -44,9 +44,13 @@ enum ProductionV2PreRenderAcceptance {
             try driver.visible(["production.references.preview." + prefix], in: window)
             try driver.capture("reference-candidate-inspected", target: window)
             try await driver.click("production.references.confirm." + prefix, in: window)
+            // The control disables as soon as saving starts; the choice is committed only once the assignment is persisted.
             try await driver.wait("native reference choice committed", seconds: 30) {
-                driver.state("production.references.confirm." + prefix, in: window) == false
-                    && driver.text("production.references.asset." + prefix, in: window) == candidate.id
+                guard driver.state("production.references.confirm." + prefix, in: window) == false,
+                      driver.text("production.references.asset." + prefix, in: window) == candidate.id,
+                      context.editor.pipelinePhaseRunCoordinator.activeMutation(projectRoot: root) == nil,
+                      let saved = try? PipelineShotPlanningPromotionStore.readSnapshot(dataRoot: root) else { return false }
+                return saved.resolutions.contains { $0.shotID == shot.shotID && $0.obligationID == "look" }
             }
             let saved = try await Task.detached { try PipelineShotPlanningPromotionStore.readSnapshot(dataRoot: root) }.value
             guard let choice = saved.resolutions.first(where: { $0.shotID == shot.shotID && $0.obligationID == "look" }),
