@@ -1,5 +1,12 @@
 import AppKit
 
+// AppKit answered the document's manager during a restore despite the delegate; the window asks its controller itself.
+final class EditorWindow: NSWindow {
+    override var undoManager: UndoManager? {
+        (windowController as? EditorWindowController)?.windowWillReturnUndoManager(self) ?? super.undoManager
+    }
+}
+
 /// Window controller that handles keyboard shortcuts via the responder chain.
 /// Forwards actions to the EditorViewModel owned by VideoProject.
 final class EditorWindowController: NSWindowController, NSWindowDelegate {

@@ -800,7 +800,7 @@ final class VideoProject: NSDocument {
             // TitleBarView must occupy the real titlebar row — traffic lights overlay its leading inset.
             hostingController.safeAreaRegions = []
 
-            let window = NSWindow(contentViewController: hostingController)
+            let window = EditorWindow(contentViewController: hostingController)
             // Custom chrome owns the titlebar row; install it before applying content-size geometry.
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true

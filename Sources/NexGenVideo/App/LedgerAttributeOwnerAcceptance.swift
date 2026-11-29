@@ -142,7 +142,9 @@ enum LedgerAttributeOwnerAcceptance {
                             + "\(target.map { String(describing: type(of: $0)) } ?? "none"), titles: \(undo.title) / \(redo.title), "
                             + "window manager is document's: \(manager === editor.undoManager), canUndo: \(manager?.canUndo ?? false), "
                             + "records: \(manager?.isUndoRegistrationEnabled ?? false), restoring: \(PipelineLedgerWriter.isRestoring(editor: editor)), "
-                            + "active: \(NSApp.isActive), key: \(NSApp.keyWindow === window), responder: \(String(describing: window.firstResponder)))")
+                            + "active: \(NSApp.isActive), key: \(NSApp.keyWindow === window), responder: \(String(describing: window.firstResponder)), "
+                            + "window: \(type(of: window)), delegate: \(window.delegate.map { String(describing: type(of: $0)) } ?? "none"), "
+                            + "controller answer is window's: \((window.windowController as? EditorWindowController)?.windowWillReturnUndoManager(window) === manager))")
                     }
                     try driver.capture("ledger-busy-waiting", target: window)
                     try driver.record("Ledger busy rapid begin", fields: ["ledgerSHA256": held.1, "undoEnabled": undo.isEnabled,
