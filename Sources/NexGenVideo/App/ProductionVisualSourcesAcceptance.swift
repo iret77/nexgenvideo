@@ -49,11 +49,16 @@ enum ProductionVisualSourcesAcceptance {
                 }
                 var sheet = try await open("sourceFrame", "Capture source video frame…")
                 try await driver.chooseFile(nil, in: sheet)
+                let panelCancelled = driver.interactions.contains { $0["kind"] as? String == "file-panel-cancel" }
                 try await close(sheet)
-                guard try await readBoard(context).fingerprint == board.fingerprint else { throw failed("File-panel cancellation changed the Storyboard.") }
+                let filePanelCancel = try await readBoard(context).fingerprint == board.fingerprint && panelCancelled
+                guard filePanelCancel else { throw failed("File-panel cancellation changed the Storyboard.") }
 
                 sheet = try await open("sourceFrame", "Capture source video frame…")
                 try await driver.chooseFile(sourceVideo, in: sheet)
+                let sourceFilePanel = driver.interactions.contains {
+                    $0["kind"] as? String == "file-panel" && $0["path"] as? String == sourceVideo.lastPathComponent && $0["selectedURLVerified"] as? Bool == true
+                }
                 try await driver.fill(prefix + "source-seconds", value: "1.001", in: sheet)
                 try await driver.click(prefix + "preview-frame", in: sheet)
                 try await driver.wait("decoded source frame preview", seconds: 30) { driver.state(prefix + "confirm", in: sheet) == true && driver.text(prefix + "image", in: sheet)?.count == 64 }
@@ -64,6 +69,7 @@ enum ProductionVisualSourcesAcceptance {
                 try await driver.inspect(prefix + "inspect", in: sheet)
                 try await driver.fill(prefix + "source-seconds", value: "0", in: sheet)
                 try await driver.wait("source time edit revokes preview") { driver.state(prefix + "confirm", in: sheet) == false && driver.text(prefix + "image", in: sheet) == nil }
+                let changedTimeRevokesPreview = driver.state(prefix + "confirm", in: sheet) == false && driver.text(prefix + "image", in: sheet) == nil
                 try await driver.fill(prefix + "source-seconds", value: "1.001", in: sheet)
                 try await driver.click(prefix + "preview-frame", in: sheet)
                 try await driver.wait("new exact source preview", seconds: 30) { driver.state(prefix + "confirm", in: sheet) == true && driver.text(prefix + "image", in: sheet) == sourcePreviewSHA }
@@ -73,10 +79,12 @@ enum ProductionVisualSourcesAcceptance {
                 guard case .sourceFrame(let video, let clock, let tick, _, _) = sourceProof.source,
                       video.sha256 == sourceSHA, sourceProof.image.sha256 == sourcePreviewSHA,
                       abs(clock.seconds(for: tick) - 1.001) < 0.000001 else { throw failed("Assigned source proof differs from the native preview or selected time.") }
+                let sourcePreviewAndAssignment = video.sha256 == sourceSHA && sourceProof.image.sha256 == sourcePreviewSHA
                 try await driver.wait("source image in Storyboard") { WorkspaceUIAcceptance.probeText(identifier: "storyboard.moment." + moment.id, in: window) == sourceProof.image.sha256 }
                 try driver.capture("source-assigned", target: window)
                 try await driver.inspect("storyboard.sketch.inspect." + moment.id, in: window)
 
+                var sourcePreparedCancelUnchanged = false, sourceStaleAssignmentUnchanged = false
                 for stale in [false, true] {
                     sheet = try await open("sourceFrame", "Capture source video frame…")
                     try await driver.chooseFile(sourceVideo, in: sheet)
@@ -94,13 +102,17 @@ enum ProductionVisualSourcesAcceptance {
                         guard changed != current.fingerprint else { throw failed("The stale source-frame fixture did not change its target.") }
                         try await driver.click(prefix + "confirm", in: sheet)
                         try await driver.wait("stale source-frame assignment reported") { !(driver.text(prefix + "failure", in: sheet) ?? "").isEmpty }
-                        guard window.attachedSheet === sheet, try await readBoard(context).fingerprint == changed else { throw failed("A stale source frame changed the new Storyboard revision.") }
+                        let staleUnchanged = try await readBoard(context).fingerprint == changed
+                        guard window.attachedSheet === sheet, staleUnchanged else { throw failed("A stale source frame changed the new Storyboard revision.") }
+                        sourceStaleAssignmentUnchanged = staleUnchanged
                         try await driver.reveal(prefix + "failure", in: sheet)
                         try driver.capture("source-stale", target: sheet)
                     } else { try driver.capture("source-preview-cancel", target: sheet) }
                     let beforeDismiss = try await readBoard(context).fingerprint
                     try await close(sheet)
-                    guard try await readBoard(context).fingerprint == beforeDismiss else { throw failed("Cancelling the source-frame candidate changed its Storyboard assignment.") }
+                    let dismissUnchanged = try await readBoard(context).fingerprint == beforeDismiss
+                    guard dismissUnchanged else { throw failed("Cancelling the source-frame candidate changed its Storyboard assignment.") }
+                    if !stale { sourcePreparedCancelUnchanged = dismissUnchanged }
                 }
 
                 let beforeCancel = try await readBoard(context).fingerprint
@@ -134,6 +146,7 @@ enum ProductionVisualSourcesAcceptance {
                     return description
                 }.value
                 guard confirmedAuthor == author else { throw failed("The external confirmation did not persist the text typed into its exact native field.") }
+                let externalPreviewAndAssignment = original.sha256 == externalSHA && externalProof.image.sha256 == externalSHA && confirmedAuthor == author
                 try driver.capture("external-assigned", target: window)
 
                 sheet = try await open("external", "Import external sketch…")
@@ -154,10 +167,12 @@ enum ProductionVisualSourcesAcceptance {
                 try driver.capture("external-stale", target: sheet)
                 try await close(sheet)
                 var result = driver.result()
-                result.merge(["scale": scale, "viewport": [960, 640], "sourceFilePanel": true, "sourcePreviewAndAssignment": true,
-                    "changedTimeRevokesPreview": true, "externalPreviewAndAssignment": true, "nativeImageInspection": true,
-                    "filePanelCancel": true, "preparedCancelUnchanged": preparedCancelUnchanged, "staleAssignmentUnchanged": staleAssignmentUnchanged,
-                    "sourcePreparedCancelUnchanged": true, "sourceStaleAssignmentUnchanged": true,
+                let inspections = driver.interactions.filter { $0["kind"] as? String == "pointer" && $0["id"] as? String == "production.image-inspection.close" }.count
+                result.merge(["scale": scale, "viewport": [960, 640], "sourceFilePanel": sourceFilePanel, "sourcePreviewAndAssignment": sourcePreviewAndAssignment,
+                    "changedTimeRevokesPreview": changedTimeRevokesPreview, "externalPreviewAndAssignment": externalPreviewAndAssignment,
+                    "nativeImageInspection": inspections >= 3, "imageInspections": inspections,
+                    "filePanelCancel": filePanelCancel, "preparedCancelUnchanged": preparedCancelUnchanged, "staleAssignmentUnchanged": staleAssignmentUnchanged,
+                    "sourcePreparedCancelUnchanged": sourcePreparedCancelUnchanged, "sourceStaleAssignmentUnchanged": sourceStaleAssignmentUnchanged,
                     "sourceSHA256": sourceSHA, "sourceImageSHA256": sourceProof.image.sha256, "externalSHA256": externalSHA]) { _, new in new }
                 results.append(result)
             } catch { driver.failure(error); throw error }
@@ -179,7 +194,7 @@ enum ProductionVisualSourcesAcceptance {
             defaults.set(scale, forKey: AppTheme.Typography.scaleKey)
             let driver = ProductionVisualSourcesDriver(window: window, output: output, name: "visual-bible-\(Int(scale * 100))")
             let prefix = "bible.spatial."
-            var selections: [[String: Any]] = []
+            var selections: [[String: Any]] = [], hashCancelled = false, loadingCancelled = false
             do {
                 try await requireViewport(window, driver: driver)
                 context.editor.setWorkspaceFocus(.production); context.editor.revealCockpit(.bible)
@@ -230,6 +245,7 @@ enum ProductionVisualSourcesAcceptance {
                               driver.text(prefix + "cancelled", in: sheet) == "The render was cancelled. References were not changed.",
                               driver.state(prefix + "assign", in: sheet) == false else { throw failed("User cancellation was displayed as a Bible render failure.") }
                         try driver.capture("cancelled-during-hash", target: sheet)
+                        hashCancelled = sample.context.isCancelled()
                         try driver.record("Bible cancel during actual caller hash", fields: ["operation": sample.context.id.uuidString,
                             "bytes": sample.progress.bytes, "hashedBytes": sample.progress.hashedBytes, "callerCancelled": sample.context.isCancelled()])
                         return nil
@@ -255,6 +271,7 @@ enum ProductionVisualSourcesAcceptance {
                     try await driver.wait("Bible closed loading token cancelled") { sample.context.isCancelled() }
                     guard !gate.timedOut else { throw failed("The Bible loading hash gate expired.") }
                     gate.release()
+                    loadingCancelled = sample.context.isCancelled()
                     try driver.record("Bible close during loading", fields: ["operation": sample.context.id.uuidString,
                         "bytes": sample.progress.bytes, "hashedBytes": sample.progress.hashedBytes, "callerCancelled": sample.context.isCancelled()])
                 }
@@ -278,15 +295,16 @@ enum ProductionVisualSourcesAcceptance {
                 guard let preview = try await prepare(sheet, view: viewID) else { throw failed("The Bible preview was cancelled unexpectedly.") }
                 try await driver.click(prefix + "assign", in: sheet)
                 try await driver.wait("Bible assignment closes sheet") { window.attachedSheet == nil }
-                let assigned = try await Task.detached {
+                let assigned = try await Task.detached { () throws -> (String, Bool) in
                     let bible = try YAMLArtifactStore(dataRoot: root).load(Bible.self, at: PipelineLayout.bibleFile)
                     try PipelineProductionAssetEvidence.requireBible(bible, dataRoot: root)
                     guard let location = bible.locations.first(where: { $0.id == locationID }), let path = location.sheets[viewID],
                           let references = try PipelineSpatialDerivationWriter.bibleViewReferences(location: location, viewID: viewID, dataRoot: root),
                           references.contains(where: { $0.role == "core.spatial-derivation" }) else { throw GateBlocked("The native Bible assignment lost its actual render proof.") }
-                    return try FileDigest.sha256(of: ProjectLocalFile.resolve(path, dataRoot: root))
+                    let url = try ProjectLocalFile.resolve(path, dataRoot: root)
+                    return (try FileDigest.sha256(of: url), NSImage(contentsOf: url)?.isValid == true)
                 }.value
-                guard assigned == preview else { throw failed("Bible assignment differs from the inspected preview.") }
+                guard assigned.0 == preview else { throw failed("Bible assignment differs from the inspected preview.") }
                 try driver.capture("assigned", target: window)
 
                 sheet = try await open()
@@ -337,8 +355,20 @@ enum ProductionVisualSourcesAcceptance {
                 }.value
                 try driver.capture("reloaded-assigned", target: window)
                 var result = driver.result()
+                let inspected = driver.interactions.contains { $0["kind"] as? String == "pointer" && $0["id"] as? String == "production.image-inspection.close" }
+                let cancelDigests = [afterLoadingClose, afterHashCancel, afterPreparedCancel]
                 result.merge(["scale": scale, "viewport": [960, 640], "cameraSelections": selections,
-                    "previewSHA256": preview, "imageSHA256": assigned, "viewID": viewID, "recoveredViewID": recoveredID,
+                    "nativeSceneAndCameraSelection": selections.count == 5 && selections.allSatisfy {
+                        $0["sceneID"] as? String == scene.id.uuidString && $0["cameraID"] as? String == camera.id },
+                    "requiredPurpose": selections.count == 5 && selections.allSatisfy {
+                        $0["renderEnabledWithoutPurpose"] as? Bool == false && $0["renderEnabledWithPurpose"] as? Bool == true },
+                    "realRenderedPreview": preview.count == 64 && assigned.1, "nativeImageInspection": inspected,
+                    "exactPreviewAssigned": assigned.0 == preview,
+                    "preparedCancelUnchanged": cancelDigests.allSatisfy { $0 == beforeCancel },
+                    "staleAssignmentUnchanged": changed != old && afterStaleAssign == changed,
+                    "reloadAndAssign": recoveredAssigned == recoveredSHA,
+                    "cancelDuringHash": hashCancelled, "closeDuringLoading": loadingCancelled,
+                    "previewSHA256": preview, "imageSHA256": assigned.0, "imageDecoded": assigned.1, "viewID": viewID, "recoveredViewID": recoveredID,
                     "recoveredImageSHA256": recoveredSHA, "recoveredAssignedSHA256": recoveredAssigned,
                     "bibleSHA256BeforeCancel": beforeCancel, "bibleSHA256AfterLoadingClose": afterLoadingClose,
                     "bibleSHA256AfterHashCancel": afterHashCancel, "bibleSHA256AfterPreparedCancel": afterPreparedCancel,

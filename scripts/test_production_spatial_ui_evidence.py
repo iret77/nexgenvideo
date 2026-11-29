@@ -26,7 +26,7 @@ def bible_row(scale):
             "renderEnabledWithoutPurpose": False, "renderEnabledWithPurpose": True}
             for name in ("interrupted", "cancel", "native", "stale", "recovered")],
         "viewID": f"native_{percent}", "recoveredViewID": f"recovered_{percent}",
-        "previewSHA256": "1" * 64, "imageSHA256": "1" * 64, "recoveredImageSHA256": "2" * 64, "recoveredAssignedSHA256": "2" * 64,
+        "previewSHA256": "1" * 64, "imageSHA256": "1" * 64, "imageDecoded": True, "recoveredImageSHA256": "2" * 64, "recoveredAssignedSHA256": "2" * 64,
         "bibleSHA256BeforeCancel": "3" * 64, "bibleSHA256AfterLoadingClose": "3" * 64, "bibleSHA256AfterHashCancel": "3" * 64,
         "bibleSHA256AfterPreparedCancel": "3" * 64, "bibleSHA256BeforeStale": "4" * 64, "bibleSHA256StaleTarget": "5" * 64,
         "bibleSHA256AfterStaleAssign": "5" * 64, "staleError": "The Bible changed. Reload the location before assigning."}
@@ -200,7 +200,7 @@ class SpatialUIEvidenceTests(unittest.TestCase):
             return lambda state, row: row.__setitem__(key, value)
         def selection(index, key, value):
             return lambda state, row: row["cameraSelections"][index].__setitem__(key, value)
-        changes = [put("imageSHA256", "9" * 64), put("recoveredAssignedSHA256", "9" * 64), put("bibleSHA256AfterHashCancel", "9" * 64),
+        changes = [put("imageSHA256", "9" * 64), put("imageDecoded", False), put("recoveredAssignedSHA256", "9" * 64), put("bibleSHA256AfterHashCancel", "9" * 64),
             put("bibleSHA256AfterPreparedCancel", None), put("bibleSHA256AfterStaleAssign", "4" * 64), put("bibleSHA256StaleTarget", "4" * 64),
             put("staleError", ""), put("viewID", "native_999"),
             selection(2, "cameraID", "other"), selection(4, "sceneID", ""), selection(0, "renderEnabledWithoutPurpose", True),

@@ -70,7 +70,7 @@ def bible_observed(state, row):
         return False
     cancels = [row.get(key) for key in ("bibleSHA256BeforeCancel", "bibleSHA256AfterLoadingClose", "bibleSHA256AfterHashCancel", "bibleSHA256AfterPreparedCancel")]
     return (row.get("viewID") == f"native_{percent}" and row.get("recoveredViewID") == f"recovered_{percent}"
-            and sha256_text(row.get("previewSHA256")) and row.get("imageSHA256") == row["previewSHA256"]
+            and sha256_text(row.get("previewSHA256")) and row.get("imageSHA256") == row["previewSHA256"] and row.get("imageDecoded") is True
             and sha256_text(row.get("recoveredImageSHA256")) and row.get("recoveredAssignedSHA256") == row["recoveredImageSHA256"]
             and all(sha256_text(value) for value in cancels) and len(set(cancels)) == 1
             and sha256_text(row.get("bibleSHA256BeforeStale")) and sha256_text(row.get("bibleSHA256StaleTarget"))

@@ -16,6 +16,7 @@ enum ProductionSpatialClayAcceptance {
                 try await waitForPresentation(window: window, scale: scale, driver: driver)
                 try await ProductionV2PlanningAcceptance.selectPhase("shot_planning", context: context, driver: driver)
                 let prior = try await derivation(shotID: shotID, root: root)
+                var closedDuringLoading = false
                 let sceneURL = try await Task.detached {
                     let draft = try ProductionPlanningStoreV1.readShotPlanning(dataRoot: root, storyboard: PlanningWriterIO.storyboard(dataRoot: root))
                     guard let reference = draft.shots.first(where: { $0.shotID == shotID })?.camera.sceneReference else {
@@ -46,6 +47,7 @@ enum ProductionSpatialClayAcceptance {
                     try await driver.wait("Clay closed loading token cancelled") { sample.context.isCancelled() }
                     guard !loadingGate.timedOut else { throw failed("The Clay loading hash gate expired.") }
                     loadingGate.release()
+                    closedDuringLoading = sample.context.isCancelled()
                     try driver.record("Clay close during loading", fields: ["operation": sample.context.id.uuidString,
                         "bytes": sample.progress.bytes, "hashedBytes": sample.progress.hashedBytes, "callerCancelled": sample.context.isCancelled()])
                 }
@@ -74,6 +76,7 @@ enum ProductionSpatialClayAcceptance {
                       driver.text("shot-planning.clay.cancelled", in: sheet) == "Render cancelled. Clay video unchanged.",
                       cancelled?.proof == prior?.proof, cancelled?.video == prior?.video else { throw failed("Cancel did not restore the Clay render control without changing its output.") }
                 try driver.capture("cancelled-during-hash", target: sheet)
+                let cancelledDuringHash = sample.context.isCancelled()
                 try driver.record("Clay cancel during actual caller hash", fields: ["operation": sample.context.id.uuidString,
                     "bytes": sample.progress.bytes, "hashedBytes": sample.progress.hashedBytes, "callerCancelled": sample.context.isCancelled(),
                     "reloadClose": cancelledReloadState.0, "renderingDuringReload": cancelledReloadState.1,
@@ -126,7 +129,9 @@ enum ProductionSpatialClayAcceptance {
                 let receipt = try ProjectLocalFile.requireHash(current.proof.sha256, at: current.proof.path, dataRoot: root)
                 try FileManager.default.copyItem(at: receipt.deletingLastPathComponent(),
                     to: output.appendingPathComponent("clay-render-\(Int(scale * 100))", isDirectory: true))
-                results.append(driver.result().merging(try presentation(window: window, scale: scale)) { _, new in new })
+                var result = driver.result()
+                result["cancelDuringHash"] = cancelledDuringHash; result["closeDuringLoading"] = closedDuringLoading
+                results.append(result.merging(try presentation(window: window, scale: scale)) { _, new in new })
             } catch { driver.failure(error); throw error }
         }
         return results
