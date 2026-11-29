@@ -46,6 +46,50 @@ def finite(value):
     return isinstance(value, (float, int)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def film_delivery_evidence(directory, delivery):
+    """True only when the native V2 film delivery claims follow from its retained movie, poster, attempt and checks."""
+    try:
+        directory = Path(directory)
+        movie = local(directory, delivery['movie'])
+        poster = movie.with_suffix('.poster.png')
+        review_path = local(directory, 'owner-v2-film-review.json')
+        attempt, review = load(directory, 'owner-v2-delivery.json'), json.loads(review_path.read_text())
+        qc = attempt.get('probe_qc') or {}
+        movie_sha, poster_sha = sha(movie), sha(poster)
+        if not (movie_sha == delivery.get('outputSHA256') and poster_sha == delivery.get('posterSHA256')
+                and attempt.get('schema') == 'delivery-attempt/v1' and attempt.get('status') == 'succeeded'
+                and attempt.get('output_sha256') == movie_sha and attempt.get('output_byte_count') == movie.stat().st_size
+                and qc.get('passed') is True and type(qc.get('audio_channels')) is int and qc['audio_channels'] > 0
+                and attempt.get('sequence_review_sha256') == sha(review_path)
+                and attempt.get('finished_timeline_sha256') == review.get('timeline', {}).get('sha256')):
+            return False
+        selection = delivery.get('posterSelection') or {}
+        frame = selection.get('frame')
+        if (type(frame) is not int or frame < 0 or selection.get('selected') != f'Film frame {frame}'
+                or selection.get('restored') != selection['selected'] or selection.get('removed') != 'none'):
+            return False
+        changes = delivery.get('outputChangeRejection') or {}
+        initial = changes.get('initial') or {}
+        if initial.get('result') != 'passed' or type(initial.get('revision')) is not int:
+            return False
+        last = initial['revision']
+        for label, expected in (('movie', movie_sha), ('poster', poster_sha)):
+            change = changes.get(label) or {}
+            rejected, restored = change.get('rejected') or {}, change.get('restored') or {}
+            changed = change.get('changedSHA256')
+            if not (change.get('originalSHA256') == expected == change.get('restoredSHA256')
+                    and isinstance(changed, str) and len(changed) == 64 and changed != expected
+                    and rejected.get('result') == 'failed' and isinstance(rejected.get('error'), str) and rejected['error'].strip()
+                    and restored.get('result') == 'passed'
+                    and type(rejected.get('revision')) is int and type(restored.get('revision')) is int
+                    and last < rejected['revision'] < restored['revision']):
+                return False
+            last = restored['revision']
+        return True
+    except (KeyError, TypeError, ValueError, OSError, AttributeError):
+        return False
+
+
 def pcm(data):
     values = array.array('f'); values.frombytes(data)
     if sys.byteorder != 'little': values.byteswap()

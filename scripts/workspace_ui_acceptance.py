@@ -15,7 +15,7 @@ from manual_generation_extended_evidence import domain_states, manual_generation
 from app_nle_owner_evidence import app_nle_owner_evidence
 from media_browser_owner_evidence import media_browser_owner_evidence
 from generation_recovery_acceptance import generation_recovery_evidence, run_generation_recovery
-from export_owner_evidence import export_formats_evidence, export_recovery_evidence
+from export_owner_evidence import export_formats_evidence, export_recovery_evidence, film_delivery_evidence
 from filmflow_owner_evidence import filmflow_owner_evidence
 from export_recovery_acceptance import run_export_recovery
 
@@ -1346,8 +1346,7 @@ def owner_evidence(rows, output, scale, kind, performance=False):
     native = row.get("nativeEvidence", {})
     interactions = native.get("interactions", [])
     if (not canonical or not all(sha256_string(value) for value in canonical.values())
-        or not all(delivery.get(key) is True for key in ("nativeAssembly", "nativeFullFilmReview", "nativeStyleReview",
-            "nativeExportWorkspace", "nativeSaveDestination", "posterSelectedRemovedRestored", "movieAndPosterPublished", "actualOutputQC", "changedOutputRejected"))
+        or not film_delivery_evidence(directory, delivery)
         or not all(sha256_string(delivery.get(key)) for key in ("reviewFilmSHA256", "styleFingerprint", "outputSHA256", "posterSHA256"))
         or delivery.get("styleFindingCount", 0) < 1 or not delivery.get("reviewedBoundaries")
         or decoded.get("verifiedShots", 0) < 2 or decoded.get("verifiedFrames") != 3 * decoded.get("verifiedShots", 0)
@@ -1379,6 +1378,7 @@ def owner_evidence(rows, output, scale, kind, performance=False):
             rebuild_decisions.append(dialog.get("evidence", {}).get("title"))
     if (not required_controls.issubset(pointers) or not expected_states.issubset(states)
         or rebuild_decisions != ["Cancel", "Rebuild production cut"]
+        or states["native delivery byte changes rejected"] != delivery.get("outputChangeRejection")
         or states["reference-only Frames contract"].get("generatedFrameClaim") is not False
         or states["reference-only Frames contract"].get("requiredFrameRoles") != []
         or states["native reviewed range selected and inserted"].get("insertUndoPreservedSelection") is not True

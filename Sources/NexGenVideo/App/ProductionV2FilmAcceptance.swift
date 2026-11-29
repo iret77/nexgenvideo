@@ -121,9 +121,8 @@ enum ProductionV2FilmAcceptance {
         }
         let style = try await reviewStyle(context: context, driver: driver)
         let result = try await export(context: context, driver: driver, proof: proof, review: review, output: output, finishing: finishing)
-        return result.merging(["nativeAssembly": true, "nativeFullFilmReview": true,
-            "reviewedBoundaries": review.cutFrames, "reviewFilmSHA256": review.reel.sha256,
-            "nativeStyleReview": true, "styleFingerprint": style.fingerprint, "styleFindingCount": style.findings.count]) { _, new in new }
+        return result.merging(["reviewedBoundaries": review.cutFrames, "reviewFilmSHA256": review.reel.sha256,
+            "styleFingerprint": style.fingerprint, "styleFindingCount": style.findings.count]) { _, new in new }
     }
 
     private static func reviewFilm(context: ProductionPlanningAcceptanceFixture.Context,
@@ -408,11 +407,14 @@ enum ProductionV2FilmAcceptance {
         try await driver.wait("exact film frame selected as poster") {
             driver.text("export.artwork.selection", in: window) == "Film frame \(frame)"
         }
+        let selectedPoster = driver.text("export.artwork.selection", in: window) ?? ""
         try driver.capture("export-settings-and-poster", target: window)
         try await driver.click("export.artwork.remove", in: window)
         try await driver.wait("poster removal is effective") { driver.text("export.artwork.selection", in: window) == "none" }
+        let removedPoster = driver.text("export.artwork.selection", in: window) ?? ""
         try await driver.click("export.artwork.frame", in: window)
         try await driver.wait("poster explicitly restored") { driver.text("export.artwork.selection", in: window) == "Film frame \(frame)" }
+        let restoredPoster = driver.text("export.artwork.selection", in: window) ?? ""
         let destination = output.appendingPathComponent("owner-v2-film.mp4")
         let prior = Set(ExportQueue.shared.jobs(ownerKey: owner).map(\.id))
         try await driver.click("export.start", in: window)
@@ -450,7 +452,7 @@ enum ProductionV2FilmAcceptance {
               driver.text("export.film-binding", in: window) == review.timeline.sha256 else {
             throw failed("Export history, QC, movie, poster and actual reviewed film do not share the same immutable inputs.")
         }
-        try await recheck(expected: "passed", driver: driver)
+        var rejection: [String: Any] = ["initial": try await recheck(expected: "passed", driver: driver)]
         for (url, label) in [(destination, "movie"), (ExportArtwork.outputURL(for: destination), "poster")] {
             let original = try await Task.detached { try Data(contentsOf: url) }.value
             guard !original.isEmpty else { throw failed("The delivered " + label + " is empty.") }
@@ -459,21 +461,24 @@ enum ProductionV2FilmAcceptance {
             let altered = changed
             try await Task.detached { try altered.write(to: url, options: .atomic) }.value
             do {
-                try await recheck(expected: "failed", driver: driver)
-                guard driver.text("export.qc.error", in: window)?.isEmpty == false,
+                var rejected = try await recheck(expected: "failed", driver: driver)
+                guard let error = driver.text("export.qc.error", in: window), !error.isEmpty,
                       driver.text("export.qc", in: window) == nil else {
                     throw failed("Changed " + label + " bytes retained a successful output check.")
                 }
+                rejected["error"] = error
                 try driver.capture("changed-" + label + "-rejected", target: window)
                 try await Task.detached { try original.write(to: url, options: .atomic) }.value
-                try await recheck(expected: "passed", driver: driver)
+                let restored = try await recheck(expected: "passed", driver: driver)
+                let restoredSHA256 = try await Task.detached { try FileDigest.sha256(of: url) }.value
+                rejection[label] = ["originalSHA256": FileDigest.sha256(of: original), "changedSHA256": FileDigest.sha256(of: altered),
+                    "restoredSHA256": restoredSHA256, "rejected": rejected, "restored": restored] as [String: Any]
             } catch {
                 try await Task.detached { try original.write(to: url, options: .atomic) }.value
                 throw error
             }
         }
-        try driver.record("native delivery byte changes rejected", fields: ["changedMovieRejected": true,
-            "changedPosterRejected": true, "exactRestorationReverified": true])
+        try driver.record("native delivery byte changes rejected", fields: rejection)
         try await driver.reveal("export.artwork.verified", in: window)
         try driver.capture("export-verified-movie-and-poster", target: window)
         let decoded = try await ProductionV2MovieAcceptance.verify(output: destination, proof: proof,
@@ -486,14 +491,15 @@ enum ProductionV2FilmAcceptance {
         }.value
         try driver.record("actual exported movie and poster", fields: ["jobID": id, "outputSHA256": evidence.2,
             "posterSHA256": evidence.3, "timelineSHA256": review.timeline.sha256, "filmReviewSHA256": evidence.4])
-        var result: [String: Any] = ["nativeExportWorkspace": true, "nativeSaveDestination": true, "posterSelectedRemovedRestored": true,
-            "movieAndPosterPublished": true, "actualOutputQC": true, "changedOutputRejected": true, "movie": destination.lastPathComponent,
-            "outputSHA256": evidence.2, "posterSHA256": evidence.3, "decodedMedia": decoded]
+        var result: [String: Any] = ["movie": destination.lastPathComponent,
+            "outputSHA256": evidence.2, "posterSHA256": evidence.3, "decodedMedia": decoded,
+            "posterSelection": ["frame": frame, "selected": selectedPoster, "removed": removedPoster, "restored": restoredPoster] as [String: Any],
+            "outputChangeRejection": rejection]
         if let finishing { result["pictureFinishing"] = finishing.evidence }
         return result
     }
 
-    private static func recheck(expected: String, driver: ProductionVisualSourcesDriver) async throws {
+    private static func recheck(expected: String, driver: ProductionVisualSourcesDriver) async throws -> [String: Any] {
         let window = driver.window
         try await driver.wait("current file verification settled") { driver.state("export.qc.verification", in: window) == true }
         guard let value = driver.text("export.qc.verification", in: window),
@@ -508,6 +514,11 @@ enum ProductionV2FilmAcceptance {
         if expected == "passed", driver.text("export.qc", in: window) != "passed" {
             throw failed("The successful file check has no current QC evidence.")
         }
+        guard let observed = driver.text("export.qc.verification", in: window),
+              let separator = observed.firstIndex(of: ":"), let current = Int(observed[..<separator]) else {
+            throw failed("The file-verification result is unavailable.")
+        }
+        return ["revision": current, "result": String(observed[observed.index(after: separator)...])]
     }
 
     /// Hang ceiling for work that grows with the film; the product's own terminal state ends the wait earlier.

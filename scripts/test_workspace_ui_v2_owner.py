@@ -97,9 +97,13 @@ def owner_fixture(output, scale=1.0, kind="musicvideo"):
     review_bytes = json.dumps(review).encode()
     (directory / "owner-v2-film-review.json").write_bytes(review_bytes)
     receipt = {"schema": "delivery-attempt/v1", "status": "succeeded", "output_sha256": hashlib.sha256(movie).hexdigest(),
-               "output_byte_count": len(movie), "probe_qc": {"passed": True}, "finished_timeline_sha256": "e" * 64,
+               "output_byte_count": len(movie), "probe_qc": {"passed": True, "audio_channels": 2}, "finished_timeline_sha256": "e" * 64,
                "sequence_review_sha256": hashlib.sha256(review_bytes).hexdigest()}
     (directory / "owner-v2-delivery.json").write_text(json.dumps(receipt))
+    from test_export_owner_evidence import film_delivery_fixture
+    derived = film_delivery_fixture(directory, "owner-v2-film.mp4")
+    (directory / "owner-v2-delivery.json").write_text(json.dumps(receipt))
+    states["native delivery byte changes rejected"].update(derived["outputChangeRejection"])
     bible = bible_entity_fixture(directory)
     images.extend(bible["screenshots"])
     sketch_interactions = []
@@ -131,8 +135,7 @@ def owner_fixture(output, scale=1.0, kind="musicvideo"):
             interactions.extend([{"kind": "pointer", "id": "agent.gate.approve"},
                 {"kind": "verified-state", "label": "native approval " + gate["phase"], "evidence": gate}])
     (directory / "progress.json").write_text(json.dumps({"interactions": interactions, "screenshots": images, "failure": None}))
-    delivery = {key: True for key in ("nativeAssembly", "nativeFullFilmReview", "nativeStyleReview", "nativeExportWorkspace",
-        "nativeSaveDestination", "posterSelectedRemovedRestored", "movieAndPosterPublished", "actualOutputQC", "changedOutputRejected")}
+    delivery = {"posterSelection": derived["posterSelection"], "outputChangeRejection": derived["outputChangeRejection"]}
     delivery.update({"reviewFilmSHA256": "f" * 64, "styleFingerprint": "b" * 64, "outputSHA256": hashlib.sha256(movie).hexdigest(),
                      "posterSHA256": hashlib.sha256(poster).hexdigest(), "styleFindingCount": 1, "reviewedBoundaries": [120],
                      "movie": "owner-v2-film.mp4", "decodedMedia": {"verifiedShots": 2, "verifiedFrames": 6, "verifiedAudioClips": 2,

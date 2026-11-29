@@ -3,6 +3,7 @@ import hashlib
 import json
 from collections import Counter
 from production_frames_owner_evidence import read, visible_group
+from export_owner_evidence import film_delivery_evidence
 
 
 def require(value, reason):
@@ -176,8 +177,7 @@ def validate(directory, kind):
     require(all(clicks[name] for name in required) and len(native["screenshots"]) >= 8
             and any(row.get("kind") == "visible-group" and visible_group(row) for row in native["interactions"]),
             "Actual native source decisions or bounded UI evidence are absent")
-    require(result["nativeFullFilmReview"] and result["nativeStyleReview"] and result["nativeExportWorkspace"] and result["actualOutputQC"]
-            and sha(read(directory, result["movie"])) == result["outputSHA256"], "The actual natively reviewed/exported film is absent")
+    require(film_delivery_evidence(directory, result), "The actual natively reviewed/exported film is absent")
     return {"schema": "independent-source-video-owner-verification/v1", "kind": kind,
             "actualInputSHA256": sha(uploaded), "actualOutputSHA256": request["outputSHA256"],
             "actualSourceAndRangeBound": True, "liveProvider": False, "semanticGenerationQualityClaim": False}

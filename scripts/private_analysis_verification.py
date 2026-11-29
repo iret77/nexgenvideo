@@ -435,8 +435,7 @@ def project_evidence(root, analysis, song, lyrics, canonicalizer):
     style = states['native timeline style'][0]
     check(isinstance(style.get('fingerprint'), str) and SHA.fullmatch(style['fingerprint'])
         and type(style.get('findingCount')) is int and style['findingCount'] >= 1, 'PROJECT')
-    changes = states['native delivery byte changes rejected'][0]
-    check(all(changes.get(k) is True for k in ('changedMovieRejected', 'changedPosterRejected', 'exactRestorationReverified'))
+    check(states['native delivery byte changes rejected'][0] == owner.get('delivery', {}).get('outputChangeRejection')
         and any(i.get('kind') == 'save-panel' and i.get('exactURLVerified') is True for i in native['interactions']), 'PROJECT')
     for name in native['screenshots']:png(root, name)
     from musicvideo_intake_evidence import validate as validate_intake, observation, read
@@ -472,9 +471,8 @@ def project_evidence(root, analysis, song, lyrics, canonicalizer):
             and recognition.get('source_sha256') == checksum(local(data, recognition['source_path']))
             and recognition.get('transcript_sha256') == canonicalizer(measured, 'recognized_lyrics', root / 'recognized-canonical.json'), 'MEASUREMENT')
     delivery = owner.get('delivery', {})
-    check(all(delivery.get(k) is True for k in ('nativeAssembly', 'nativeFullFilmReview', 'nativeStyleReview',
-        'nativeExportWorkspace', 'nativeSaveDestination', 'posterSelectedRemovedRestored', 'movieAndPosterPublished',
-        'actualOutputQC', 'changedOutputRejected')), 'PROJECT')
+    from export_owner_evidence import film_delivery_evidence
+    check(film_delivery_evidence(root, delivery), 'PROJECT')
     movie = local(root, delivery.get('movie'))
     check(checksum(movie) == delivery.get('outputSHA256') and movie.stat().st_size > 1000, 'PROJECT')
     poster = movie.with_suffix('.poster.png')

@@ -238,10 +238,10 @@ def private_project_fixture(root):
     write(data / 'brief/playback-range.v1.json', playback)
     movie = report / 'film.mp4';movie.write_bytes(b'unit-video' * 200)
     poster = report / 'film.poster.png';poster.write_bytes((report / 'intake-location.png').read_bytes())
-    delivery = dict.fromkeys(('nativeAssembly', 'nativeFullFilmReview', 'nativeStyleReview', 'nativeExportWorkspace',
-        'nativeSaveDestination', 'posterSelectedRemovedRestored', 'movieAndPosterPublished', 'actualOutputQC', 'changedOutputRejected'), True)
-    delivery.update(movie='film.mp4', outputSHA256=verify.checksum(movie), posterSHA256=verify.checksum(poster),
-        decodedMedia={'verifiedShots': 2, 'verifiedFrames': 6, 'verifiedAudioClips': 1, 'decodedAudioSamples': 8000,
+    write(report / 'owner-v2-film-review.json', {'timeline': {'sha256': 'b' * 64}})
+    from test_export_owner_evidence import film_delivery_fixture
+    delivery = film_delivery_fixture(report, 'film.mp4')
+    delivery.update(decodedMedia={'verifiedShots': 2, 'verifiedFrames': 6, 'verifiedAudioClips': 1, 'decodedAudioSamples': 8000,
             'audioRMS': 0.2, 'audioCorrelation': 0.98, 'decodedDurationSeconds': 8})
     pointers = ['script.scene.apply', 'storyboard.edit.apply', 'storyboard.undo', 'storyboard.redo', 'animatic.play',
         'storyboard.view', 'sequence.build', 'sequence.play', 'sequence.pause', 'sequence.record', 'style.begin', 'style.record', 'export.start',
@@ -251,7 +251,6 @@ def private_project_fixture(root):
         'multiple moments with native Undo and Redo': {'momentIDs': ['one', 'two']}, 'two moments within one shot': {},
         'native Shot Planning Undo and Redo': {}, 'complete native film playback': {},
         'actual exported movie and poster': {'outputSHA256': delivery['outputSHA256'], 'posterSHA256': delivery['posterSHA256']}}
-    write(report / 'owner-v2-film-review.json', {'timeline': {'sha256': 'b' * 64}})
     states['actual exported movie and poster'].update(filmReviewSHA256=verify.checksum(report / 'owner-v2-film-review.json'), timelineSHA256='b' * 64)
     states.update({'two moments within one shot': {'cutUnchanged': True, 'playingWhenLeaving': True, 'stoppedAfterLeaving': True,
         'playbackDetached': True, 'stoppedTick': 1, 'endTick': 2},
@@ -262,7 +261,7 @@ def private_project_fixture(root):
         'native production assembly': {'shotIDs': ['s1', 's2'], 'clipIDs': ['c1', 'c2']},
         'complete native film playback': {'firstFrame': 0, 'endFrame': 240, 'observedSeconds': 8, 'decodedSeconds': 8},
         'native timeline style': {'fingerprint': 'e' * 64, 'findingCount': 1},
-        'native delivery byte changes rejected': {'changedMovieRejected': True, 'changedPosterRejected': True, 'exactRestorationReverified': True}})
+        'native delivery byte changes rejected': delivery['outputChangeRejection']})
     native = {'progress': 'owner-v2-musicvideo.json', 'screenshots': ['intake-location.png'],
         'interactions': [{'kind': 'pointer', 'id': name} for name in pointers]
             + [{'kind': 'verified-state', 'label': name, 'evidence': evidence} for name, evidence in states.items()]
