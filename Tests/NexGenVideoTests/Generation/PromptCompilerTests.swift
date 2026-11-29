@@ -257,18 +257,27 @@ struct PromptCompilerTests {
     @Test func gateRejectsUncompiledAndFabricatedTokens() async throws {
         // No token at all.
         await #expect(throws: ToolError.self) {
-            try await PromptCompiler.enforceGate(args: ["prompt": "raw"], prompt: "raw", modelId: "fal-ai/veo3")
+            try await PromptCompiler.enforceGate(args: ["prompt": "raw"], prompt: "raw", modelId: "fal-ai/veo3", modality: .video)
         }
         // Fabricated token.
         await #expect(throws: ToolError.self) {
             try await PromptCompiler.enforceGate(
-                args: ["compileToken": "deadbeefdeadbeef"], prompt: "raw", modelId: "fal-ai/veo3")
+                args: ["compileToken": "deadbeefdeadbeef"], prompt: "raw", modelId: "fal-ai/veo3", modality: .video)
         }
         // A genuine compile passes the gate for its own text.
         let compiled = try await PromptCompiler.compile(
             intent: "a red car on a wet street at night", modelId: "fal-ai/veo3", modality: .video, editor: nil)
         try await PromptCompiler.enforceGate(
-            args: ["compileToken": compiled.token], prompt: compiled.text, modelId: "fal-ai/veo3")
+            args: ["compileToken": compiled.token], prompt: compiled.text, modelId: "fal-ai/veo3", modality: .video)
+    }
+
+    @Test func gateKeepsTheRequestModalityForAnImageModelOutsideTheSharedCatalog() async throws {
+        let model = "fal-ai/flux/schnell"
+        try #require(!ModelCatalog.shared.image.contains { $0.id == model })
+        let compiled = try await PromptCompiler.compile(
+            intent: "a lantern on a quiet harbour wall at dusk", modelId: model, modality: .image, editor: nil)
+        try await PromptCompiler.enforceGate(
+            args: ["compileToken": compiled.token, "shotId": "none"], prompt: compiled.text, modelId: model, modality: .image)
     }
 
     @Test func rawPromptRequiresProSetting() async {
@@ -281,18 +290,18 @@ struct PromptCompilerTests {
 
         UserDefaults.standard.set(false, forKey: key)
         await #expect(throws: ToolError.self) {
-            try await PromptCompiler.enforceGate(args: ["rawPrompt": true], prompt: "raw", modelId: "fal-ai/veo3")
+            try await PromptCompiler.enforceGate(args: ["rawPrompt": true], prompt: "raw", modelId: "fal-ai/veo3", modality: .video)
         }
 
         UserDefaults.standard.set(true, forKey: key)
         await #expect(throws: Never.self) {
-            try await PromptCompiler.enforceGate(args: ["rawPrompt": true], prompt: "raw", modelId: "fal-ai/veo3")
+            try await PromptCompiler.enforceGate(args: ["rawPrompt": true], prompt: "raw", modelId: "fal-ai/veo3", modality: .video)
         }
         await #expect(throws: ToolError.self) {
             try await PromptCompiler.enforceGate(
                 args: ["rawPrompt": true, "shotId": "s001"],
                 prompt: "raw",
-                modelId: "fal-ai/veo3"
+                modelId: "fal-ai/veo3", modality: .video
             )
         }
     }

@@ -973,6 +973,7 @@ enum PromptCompiler {
         args: [String: Any],
         prompt: String,
         modelId: String,
+        modality: PromptComposer.Modality,
         editor: EditorViewModel? = nil
     ) async throws {
         let shotId = args.string("shotId") ?? "none"
@@ -994,7 +995,7 @@ enum PromptCompiler {
         let binding = try await currentBinding(
             editor: editor,
             shotId: shotId,
-            modality: modalityForModel(modelId),
+            modality: modality,
             modelId: modelId, frameRole: remembered?.frameRole
         )
         guard let token = args.string("compileToken"),
