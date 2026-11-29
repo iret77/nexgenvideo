@@ -68,8 +68,7 @@ enum LedgerAttributeOwnerAcceptance {
                 try await driver.click("ledger.revise", in: popover)
                 try await driver.wait("Ledger detail closed after genuine task staging") { !popover.isVisible || WorkspaceUIAcceptance.probeFrame(identifier: "ledger.details", in: popover) == nil }
                 try await driver.wait("actual bounded Ledger task") { driver.text("agent.task.staged", in: window) == "Revise: " + ledgerKey }
-                try await driver.fill("agent.composer.input", value: direction, in: window, requireFocusExit: true,
-                    commitByClicking: "pipeline.overview.select.bible")
+                try await driver.fill("agent.composer.input", value: direction, in: window)
                 let count = runtime.results.count
                 try await driver.click("agent.task.run", in: window)
                 try await driver.wait("actual Ledger tool result " + name, seconds: 30) { runtime.results.count > count && (holdAfterResult ? runtime.isHolding && editor.agentService.isStreaming : !editor.agentService.isStreaming) }

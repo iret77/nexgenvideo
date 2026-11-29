@@ -105,11 +105,11 @@ def validate(directory, expected_scale=None):
     last_step_index = -1
     for step, field, (name, tool, locked) in zip(steps, fields, expected):
         require(field.get("expected") == field.get("actual") == step.get("direction")
-                and field.get("commitInput") == "Pointer:pipeline.overview.select.bible" and field.get("requiresFocusExit") is True
-                and field.get("focusLeftTarget") is True, "actual Ledger direction or composer focus exit differs")
+                and field.get("commitInput") == "Typing" and field.get("requiresFocusExit") is False
+                and field.get("focusLeftTarget") is False, "actual Ledger direction or live composer draft differs")
         field_index = next(i for i, row in enumerate(actions) if row.get("kind") == "text" and row.get("field") == field)
-        require(field_index > 0 and actions[field_index - 1].get("kind") == "pointer"
-                and actions[field_index - 1].get("id") == "pipeline.overview.select.bible", "actual composer focus-exit pointer missing")
+        run = next((i for i, row in enumerate(actions) if i > field_index and row.get("kind") == "pointer"), None)
+        require(run is not None and actions[run].get("id") == "agent.task.run", "the typed direction was not run directly from the composer")
         require(read(directory / ("step-" + name + ".json")) == step and step.get("name") == name and step.get("tool") == tool, "actual Ledger tool result differs")
         observations = [row.get("evidence") for row in actions if row.get("kind") == "verified-state" and row.get("label") == "actual Ledger " + name]
         require(observations == [step], "actual Ledger observation missing")

@@ -1092,19 +1092,21 @@ final class ProductionVisualSourcesDriver {
         try await wait("clear " + id) { evidence("clear"); return ownership() && editor?.string == "" }
         for character in value { try key(0, String(character), in: target) }
         try await wait("type " + id) { evidence("type"); return ownership() && editor?.string == value }
+        // A text editor's binding is live and Tab would type into it, so it is committed by typing alone.
+        let textArea = (owner as? NSTextView).map { !$0.isFieldEditor } == true
         var tabDelivery: [String: Double]?
         if let commitByClicking {
             try await click(commitByClicking, in: target, enabled: false)
         } else if observeTab {
             tabDelivery = try await postTab(from: id, in: target, ownsEditor: ownership)
-        } else {
+        } else if !textArea {
             try key(48, "\t", in: target)
         }
         try await wait("field value after commit input " + id) {
             evidence("commit-requested")
             return self.text(id, in: target) == value && (!ownership() || (!requireFocusExit && editor?.string == value))
         }
-        latestField["commitInput"] = commitByClicking.map { "Pointer:" + $0 } ?? "Tab"
+        latestField["commitInput"] = commitByClicking.map { "Pointer:" + $0 } ?? (textArea && !observeTab ? "Typing" : "Tab")
         latestField["requiresFocusExit"] = requireFocusExit
         latestField["focusLeftTarget"] = !ownership()
         if let tabDelivery {
