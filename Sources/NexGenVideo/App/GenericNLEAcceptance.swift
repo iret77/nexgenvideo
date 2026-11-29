@@ -388,16 +388,29 @@ enum GenericNLEAcceptance {
                                             driver: ProductionVisualSourcesDriver,
                                             target: (TimelineView) throws -> NSRect) async throws -> (TimelineView, NSPoint) {
         var steps: [String] = []
+        var pointsPerUnit: [TimelineWheel: Double] = [.vertical: 1, .horizontal: Zoom.panSpeed]
+        var pending: (kind: TimelineWheel, units: Int32, origin: NSPoint)?
         for _ in 0..<80 {
             let view = try timelineView(in: window)
+            if let wheel = pending, let scroll = view.enclosingScrollView {
+                let clip = scroll.contentView.bounds, document = view.bounds
+                let vertical = wheel.kind == .vertical
+                let moved = vertical ? clip.minY - wheel.origin.y : clip.minX - wheel.origin.x
+                let atEdge = vertical ? clip.minY <= document.minY + 1 || clip.maxY >= document.maxY - 1
+                    : clip.minX <= document.minX + 1 || clip.maxX >= document.maxX - 1
+                pointsPerUnit[wheel.kind] = wheelPointsPerUnit(pointsPerUnit[wheel.kind] ?? 1, units: wheel.units,
+                                                               moved: moved, atEdge: atEdge)
+            }
+            pending = nil
             let rect = try target(view)
             guard [rect.minX, rect.minY, rect.width, rect.height].allSatisfy(\.isFinite), rect.width > 0, rect.height > 0,
                   let scroll = view.enclosingScrollView else {
                 throw GateBlocked("The timeline pointer target has no finite area: " + label)
             }
             let viewport = pointerViewport(view, belowRuler: lane)
-            switch pointerReveal(target: rect, viewport: viewport, scrolled: scroll.contentView.bounds, document: view.bounds,
-                                 lane: lane) {
+            let reveal = pointerReveal(target: rect, viewport: viewport, scrolled: scroll.contentView.bounds,
+                                       document: view.bounds, lane: lane)
+            switch reveal {
             case .point(let point):
                 if !steps.isEmpty {
                     try driver.record("native timeline pointer target revealed", fields: ["target": label, "steps": steps,
@@ -405,14 +418,14 @@ enum GenericNLEAcceptance {
                         "pixelsPerFrame": view.geometry.pixelsPerFrame])
                 }
                 return (view, point)
-            case .scrollVertically(let distance):
-                steps.append("wheel-vertical")
-                try await timelineWheel(timelineWheelDelta(distance, unitsPerPoint: 1), .vertical,
-                                        view: view, window: window, driver: driver)
-            case .scrollHorizontally(let distance):
-                steps.append("wheel-horizontal")
-                try await timelineWheel(timelineWheelDelta(distance, unitsPerPoint: 1 / Zoom.panSpeed), .horizontal,
-                                        view: view, window: window, driver: driver)
+            case .scrollVertically(let distance), .scrollHorizontally(let distance):
+                let kind: TimelineWheel
+                if case .scrollVertically = reveal { kind = .vertical } else { kind = .horizontal }
+                let rate = pointsPerUnit[kind] ?? 1
+                let units = timelineWheelDelta(distance, unitsPerPoint: 1 / rate)
+                steps.append("wheel-\(kind) \(units) at " + String(format: "%.2f", rate) + " pt/unit")
+                pending = (kind, units, scroll.contentView.bounds.origin)
+                try await timelineWheel(units, kind, view: view, window: window, driver: driver)
             case .zoomIn(let anchor):
                 guard view.geometry.pixelsPerFrame < Zoom.max else {
                     throw GateBlocked("The timeline pointer target stays clipped at maximum zoom: " + label)
@@ -434,6 +447,14 @@ enum GenericNLEAcceptance {
     static func timelineWheelDelta(_ distance: CGFloat, unitsPerPoint: Double) -> Int32 {
         let units = min(60, max(1, (abs(Double(distance)) * unitsPerPoint).rounded(.down)))
         return Int32(distance > 0 ? -units : units)
+    }
+
+    // Posted wheel units travel a system-scaled distance; a stop at the document edge only bounds it from below.
+    static func wheelPointsPerUnit(_ current: Double, units: Int32, moved: CGFloat, atEdge: Bool) -> Double {
+        guard units != 0 else { return current }
+        let observed = abs(Double(moved)) / abs(Double(units))
+        guard observed.isFinite, observed > 0 else { return current }
+        return atEdge ? max(current, observed) : observed
     }
 
     enum TimelineWheel { case vertical, horizontal, zoom }
