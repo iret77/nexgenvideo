@@ -187,7 +187,7 @@ def valid_production_workbench(row):
     if (not isinstance(planned, list) or len(planned) != 2 or len(set(planned)) != 2
         or not all(isinstance(shot, str) and shot.startswith("shot-") for shot in planned)):
         return False
-    expected = [[("Starts at", start), ("Duration", "4.00 s"), ("Framing", "wide"), ("Camera view", "frontal"),
+    expected = [[("Starts at", start), ("Duration", "4.00 s"), ("Shot scale", "Wide"), ("Camera view", "Frontal"),
                  ("Composition", "Shape centered against an uncluttered pale background."), ("Moment 1 \u00b7 0.00 s", action)]
                 for start, action in zip(("0.00 s", "4.00 s"), STORYBOARD_ACTIONS)]
     selections = row.get("shotInspectorSelections")

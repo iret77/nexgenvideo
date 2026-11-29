@@ -3247,7 +3247,7 @@ extension WorkspaceUIAcceptance {
                     let control = "storyboard.shot.\(shot.id)"
                     let fields: [(String, String)] = [
                         ("Starts at", index == 0 ? "0.00 s" : "4.00 s"), ("Duration", "4.00 s"),
-                        ("Framing", "wide"), ("Camera view", "frontal"),
+                        ("Shot scale", "Wide"), ("Camera view", "Frontal"),
                         ("Composition", "Shape centered against an uncluttered pale background."),
                         ("Moment 1 · 0.00 s", actions[index]),
                     ]
@@ -3285,93 +3285,62 @@ extension WorkspaceUIAcceptance {
                 // SwiftUI's in-process AX tree omits these cards; verify the visible pixels.
                 for (index, shot) in shots.enumerated() {
                     let card = "storyboard.plan.\(shot.id)"
-                    let header = "storyboard.shot.\(shot.id)"
                     let subject = actions[index]
                     let tokens = forbidden + shot.moments.compactMap { $0.asset.map { String($0.image.sha256.prefix(12)) } }
+                    let sketchMomentIDs = shot.moments.filter { $0.asset != nil }.map(\.id)
                     guard await revealBoardCard(card, in: window) else {
                         fail("storyboard card is not reachable: \(shot.id)", scale: scale)
                     }
-                    var rendered = ""
-                    var leaked: [String] = []
-                    var pixelEvidence: [String: Any] = [:]
-                    var crop: Data?
-                    var captureError: String?
-                    var cardBound = false
-                    var headerVisible = false
-                    var visibleFraction = 0.0
-                    let verified = await waitUntil(timeout: .seconds(5), {
-                        host.layoutSubtreeIfNeeded()
-                        rendered = ""
-                        leaked = []
-                        crop = nil
-                        pixelEvidence = [:]
-                        captureError = nil
-                        headerVisible = false
-                        visibleFraction = 0
-                        guard let probe = shownProbe(in: host, identifier: card) as? AppRelaunchClickProbeView,
-                              probe.window === window, probe.isDescendant(of: artifactHost),
-                              !probe.isHiddenOrHasHiddenAncestor,
-                              let button = shownProbe(in: host, identifier: header), !button.isHiddenOrHasHiddenAncestor else { return false }
-                        cardBound = probe.acceptanceText == shot.primaryStepID
-                        let frame = probe.convert(probe.bounds, to: artifactHost)
-                        var visible = frame.intersection(artifactHost.bounds)
-                        var ancestor = probe.superview
-                        while let view = ancestor, view !== artifactHost {
-                            if let clip = view as? NSClipView { visible = visible.intersection(clip.convert(clip.bounds, to: artifactHost)) }
-                            ancestor = view.superview
-                        }
-                        guard cardBound, !visible.isNull, visible.width > 0, visible.height > 0, frame.height > 0 else { return false }
-                        headerVisible = visible.contains(button.convert(button.bounds, to: artifactHost))
-                        visibleFraction = Double(visible.height / frame.height)
-                        guard headerVisible, let pixels = storyboardCardPixels(in: artifactHost, frame: visible) else {
-                            captureError = "The visible card could not be captured."
-                            return false
-                        }
-                        crop = pixels.png
-                        pixelEvidence = ["captureMultiplierOverBacking": 2,
-                            "pixelsPerPointX": Double(pixels.image.width) / Double(visible.width),
-                            "pixelsPerPointY": Double(pixels.image.height) / Double(visible.height),
-                            "backingScaleFactor": Double(window.backingScaleFactor), "frame": frameDescription(frame),
-                            "visibleFrame": frameDescription(visible),
-                            "pixelWidth": pixels.image.width, "pixelHeight": pixels.image.height]
-                        do {
-                            let raw = try recognizedStoryboardText(in: pixels.image, correctingLanguage: false)
-                            rendered = raw.text
-                            pixelEvidence["rawRecognition"] = raw.evidence
-                            let corrected = try recognizedStoryboardText(in: pixels.image, correctingLanguage: true)
-                            pixelEvidence["languageCorrectedRecognition"] = corrected.evidence
-                            leaked = tokens.filter { rendered.contains($0) || corrected.text.contains($0) }
-                            return rendered.contains(subject) && leaked.isEmpty
-                        } catch {
-                            captureError = error.localizedDescription
-                            return false
-                        }
-                    })
-                    let cropName = "scale-\(scaleLabel(scale))-storyboard-card-\(index + 1).png"
-                    var cropSaved = false
-                    if let crop {
-                        do {
-                            try crop.write(to: evidenceURL.appendingPathComponent(cropName), options: .atomic)
-                            cropSaved = true
-                        } catch { captureError = error.localizedDescription }
+                    var pass = await pageStoryboardCard(shot: shot, sketchMomentIDs: sketchMomentIDs,
+                        in: window, artifactHost: artifactHost)
+                    let clock = ContinuousClock()
+                    let deadline = clock.now.advanced(by: .seconds(5))
+                    while pass.error == nil, !pass.rendered.contains(subject) || !pass.leaked(tokens).isEmpty,
+                          clock.now < deadline, await revealBoardCard(card, in: window) {
+                        pass = await pageStoryboardCard(shot: shot, sketchMomentIDs: sketchMomentIDs,
+                            in: window, artifactHost: artifactHost)
                     }
-                    var diagnostic: [String: Any] = ["shotID": shot.id, "missingSubject": !rendered.contains(subject),
-                        "leakedTokens": leaked, "renderedText": rendered, "pixelEvidence": pixelEvidence,
-                        "geometry": probeScrollDiagnostics(card, in: window), "cropSaved": cropSaved,
-                        "cropScreenshot": cropName]
+                    let leaked = pass.leaked(tokens)
+                    let renderedDescription = pass.rendered.contains(subject)
+                    let coveredFraction = pass.coveredFraction
+                    let sketchThumbnailsShown = !sketchMomentIDs.isEmpty && pass.thumbnails.count == sketchMomentIDs.count
+                        && pass.thumbnails.allSatisfy { $0["shown"] as? Bool == true }
+                    var captureError = pass.error
+                    var slices: [[String: Any]] = []
+                    for (number, crop) in pass.crops.enumerated() {
+                        let name = "scale-\(scaleLabel(scale))-storyboard-card-\(index + 1)-slice-\(number + 1).png"
+                        var saved = false
+                        do {
+                            try crop.write(to: evidenceURL.appendingPathComponent(name), options: .atomic)
+                            saved = true
+                        } catch { captureError = captureError ?? error.localizedDescription }
+                        slices.append(pass.slices[number].merging(["screenshot": name, "saved": saved]) { _, new in new })
+                    }
+                    let slicesSaved = !slices.isEmpty && slices.allSatisfy { $0["saved"] as? Bool == true }
+                    let verified = pass.error == nil && pass.cardBound && pass.headerVisible && coveredFraction >= 1
+                        && sketchThumbnailsShown && renderedDescription && leaked.isEmpty
+                    var diagnostic: [String: Any] = ["shotID": shot.id, "missingSubject": !renderedDescription,
+                        "leakedTokens": leaked, "renderedText": pass.rendered, "languageCorrectedText": pass.corrected,
+                        "coveredFraction": coveredFraction, "fitsBoard": pass.fits, "frame": frameDescription(pass.frame),
+                        "viewportHeight": Double(pass.viewportHeight), "sketchThumbnails": pass.thumbnails,
+                        "sketchThumbnailsShown": sketchThumbnailsShown, "geometry": probeScrollDiagnostics(card, in: window),
+                        "slicesSaved": slicesSaved, "slices": slices]
                     if let captureError { diagnostic["error"] = captureError }
                     emit("storyboard-card-text", scale: scale, fields: diagnostic)
-                    guard verified, cropSaved else {
+                    guard verified, slicesSaved else {
                         let name = "scale-\(scaleLabel(scale))-production-storyboard-failed.png"
                         _ = snapshot(host, at: evidenceURL.appendingPathComponent(name))
                         diagnostic["screenshot"] = name
                         emit("storyboard-text-diagnostic", scale: scale, fields: diagnostic)
-                        fail("visible storyboard card is missing its action or leaks technical planning fields: \(shot.id)", scale: scale)
+                        fail("storyboard card was not read whole, lacks its action or sketch, or leaks planning fields: \(shot.id)", scale: scale)
                     }
+                    let screenshot = slices[0]["screenshot"] as? String ?? ""
                     storyboardCards.append(["shotID": shot.id, "stepID": shot.primaryStepID, "subject": subject,
-                        "cardBound": cardBound, "headerVisible": headerVisible, "visibleFraction": visibleFraction,
-                        "renderedDescription": rendered.contains(subject), "rawFieldsAbsent": leaked.isEmpty,
-                        "renderedText": rendered, "screenshot": cropName, "pixelEvidence": pixelEvidence])
+                        "cardBound": pass.cardBound, "headerVisible": pass.headerVisible, "coveredFraction": coveredFraction,
+                        "fitsBoard": pass.fits, "sketchThumbnailsShown": sketchThumbnailsShown,
+                        "sketchThumbnails": pass.thumbnails, "renderedDescription": renderedDescription,
+                        "rawFieldsAbsent": leaked.isEmpty, "renderedText": pass.rendered,
+                        "languageCorrectedText": pass.corrected, "screenshot": screenshot, "slices": slices])
                 }
             }
             try? await Task.sleep(for: .milliseconds(300))
@@ -3807,6 +3776,7 @@ extension WorkspaceUIAcceptance {
     private static func revealBoardCard(_ identifier: String, in window: NSWindow) async -> Bool {
         guard let root = window.contentView else { return false }
         var previous: NSRect?
+        var restarted = false
         return await waitUntil(timeout: .seconds(10), {
             root.layoutSubtreeIfNeeded()
             let target = shownProbe(in: root, identifier: identifier)
@@ -3815,12 +3785,15 @@ extension WorkspaceUIAcceptance {
                 previous = nil
                 return false
             }
-            // The board is lazy: page through it until the card exists, then align the card's top.
+            // The board is lazy: page through it from its start until the card exists, then align the card's top.
             let clip = scroll.contentView
             var origin = clip.bounds.origin
             if let target {
                 let frame = target.convert(target.bounds, to: clip)
                 origin.y = clip.isFlipped ? frame.minY : frame.maxY - clip.bounds.height
+            } else if !restarted {
+                restarted = true
+                origin.y = clip.isFlipped ? 0 : document.frame.height - clip.bounds.height
             } else {
                 origin.y += clip.isFlipped ? clip.bounds.height : -clip.bounds.height
             }
@@ -3837,6 +3810,188 @@ extension WorkspaceUIAcceptance {
             previous = frame
             return stable
         })
+    }
+
+    private struct StoryboardCardPass {
+        var cardBound = false
+        var headerVisible = false
+        var fits = false
+        var frame = NSRect.zero
+        var viewportHeight: CGFloat = 0
+        var intervals: [(start: CGFloat, end: CGFloat)] = []
+        var slices: [[String: Any]] = []
+        var crops: [Data] = []
+        var rawText: [String] = []
+        var correctedText: [String] = []
+        var thumbnails: [[String: Any]] = []
+        var error: String?
+
+        var rendered: String { rawText.joined(separator: " ") }
+        var corrected: String { correctedText.joined(separator: " ") }
+
+        var coveredFraction: Double {
+            guard frame.height > 0 else { return 0 }
+            var covered: CGFloat = 0
+            var merged: (start: CGFloat, end: CGFloat)?
+            for interval in intervals.sorted(by: { $0.start < $1.start }) {
+                if let current = merged, interval.start <= current.end {
+                    merged = (start: current.start, end: max(current.end, interval.end))
+                } else {
+                    if let current = merged { covered += current.end - current.start }
+                    merged = interval
+                }
+            }
+            if let current = merged { covered += current.end - current.start }
+            return Double(covered / frame.height)
+        }
+
+        func leaked(_ tokens: [String]) -> [String] {
+            tokens.filter { rendered.contains($0) || corrected.contains($0) }
+        }
+    }
+
+    // A card can outgrow the board viewport at large text scales, so it is read in overlapping slices.
+    private static func pageStoryboardCard(
+        shot: StoryboardTimingV1.PlannedShot, sketchMomentIDs: [String], in window: NSWindow, artifactHost: NSView
+    ) async -> StoryboardCardPass {
+        let card = "storyboard.plan.\(shot.id)"
+        let header = "storyboard.shot.\(shot.id)"
+        let tolerance = AppTheme.BorderWidth.thin
+        var pass = StoryboardCardPass()
+        guard let host = window.contentView else {
+            pass.error = "The document window has no content view."
+            return pass
+        }
+        while pass.error == nil {
+            var previous: NSRect?
+            var pending = "The card did not settle in the board."
+            var slice: (frame: NSRect, region: NSRect, png: Data, raw: String, corrected: String, evidence: [String: Any])?
+            let settled = await waitUntil(timeout: .seconds(5), {
+                host.layoutSubtreeIfNeeded()
+                guard let probe = shownProbe(in: host, identifier: card) as? AppRelaunchClickProbeView,
+                      probe.window === window, probe.isDescendant(of: artifactHost),
+                      !probe.isHiddenOrHasHiddenAncestor,
+                      let button = shownProbe(in: host, identifier: header), !button.isHiddenOrHasHiddenAncestor else {
+                    previous = nil
+                    pending = "The card or its header is not shown."
+                    return false
+                }
+                pass.cardBound = probe.acceptanceText == shot.primaryStepID
+                let frame = probe.convert(probe.bounds, to: artifactHost)
+                var viewport = artifactHost.bounds
+                var ancestor = probe.superview
+                while let view = ancestor, view !== artifactHost {
+                    if let clip = view as? NSClipView { viewport = viewport.intersection(clip.convert(clip.bounds, to: artifactHost)) }
+                    ancestor = view.superview
+                }
+                let visible = frame.intersection(viewport)
+                guard pass.cardBound, !visible.isNull, visible.width > 0, visible.height > 0, frame.height > 0 else {
+                    previous = nil
+                    pending = "The card is not bound to its step or not visible."
+                    return false
+                }
+                let stable = previous == frame
+                previous = frame
+                guard stable else { return false }
+                if pass.crops.isEmpty {
+                    pass.frame = frame
+                    pass.viewportHeight = viewport.height
+                    pass.fits = frame.height <= viewport.height
+                    pass.headerVisible = visible.contains(button.convert(button.bounds, to: artifactHost))
+                    pass.thumbnails = sketchMomentIDs.map { id -> [String: Any] in
+                        let identifier = "storyboard.sketch.inspect.\(id)"
+                        guard let thumbnail = shownProbe(in: host, identifier: identifier), thumbnail.window === window,
+                              !thumbnail.isHiddenOrHasHiddenAncestor, thumbnail.isDescendant(of: artifactHost),
+                              thumbnail.bounds.width > 0, thumbnail.bounds.height > 0 else {
+                            return ["momentID": id, "probe": identifier, "shown": false]
+                        }
+                        let thumbnailFrame = thumbnail.convert(thumbnail.bounds, to: artifactHost)
+                        return ["momentID": id, "probe": identifier, "frame": frameDescription(thumbnailFrame),
+                            "shown": frame.insetBy(dx: -tolerance, dy: -tolerance).contains(thumbnailFrame)]
+                    }
+                    guard pass.headerVisible else {
+                        pending = "The card header is not visible."
+                        return false
+                    }
+                    guard !pass.fits || matchingFrame(visible, frame) else {
+                        pending = "The card fits the board but is not fully visible."
+                        return false
+                    }
+                    let top = artifactHost.isFlipped ? visible.minY - frame.minY : frame.maxY - visible.maxY
+                    guard top <= tolerance else {
+                        pending = "The card top is not aligned with the board viewport."
+                        return false
+                    }
+                } else if abs(frame.height - pass.frame.height) > tolerance {
+                    pending = "The card changed height while paging."
+                    return false
+                }
+                let region = pass.fits ? frame : visible
+                guard let pixels = storyboardCardPixels(in: artifactHost, frame: region) else {
+                    pending = "The visible card could not be captured."
+                    return false
+                }
+                do {
+                    let raw = try recognizedStoryboardText(in: pixels.image, correctingLanguage: false)
+                    let corrected = try recognizedStoryboardText(in: pixels.image, correctingLanguage: true)
+                    let evidence: [String: Any] = ["frame": frameDescription(frame), "visibleFrame": frameDescription(region),
+                        "captureMultiplierOverBacking": 2, "backingScaleFactor": Double(window.backingScaleFactor),
+                        "pixelsPerPointX": Double(pixels.image.width) / Double(region.width),
+                        "pixelsPerPointY": Double(pixels.image.height) / Double(region.height),
+                        "pixelWidth": pixels.image.width, "pixelHeight": pixels.image.height,
+                        "rawRecognition": raw.evidence, "languageCorrectedRecognition": corrected.evidence]
+                    slice = (frame: frame, region: region, png: pixels.png, raw: raw.text, corrected: corrected.text,
+                        evidence: evidence)
+                    return true
+                } catch {
+                    pending = error.localizedDescription
+                    return false
+                }
+            })
+            guard settled, let measured = slice else {
+                pass.error = pending
+                break
+            }
+            let top = artifactHost.isFlipped ? measured.region.minY - measured.frame.minY : measured.frame.maxY - measured.region.maxY
+            var start = min(max(top, 0), pass.frame.height)
+            var end = min(max(top + measured.region.height, 0), pass.frame.height)
+            if start <= tolerance { start = 0 }
+            if end >= pass.frame.height - tolerance { end = pass.frame.height }
+            let reached = pass.intervals.map { $0.end }.max()
+            pass.intervals.append((start: start, end: end))
+            pass.crops.append(measured.png)
+            pass.rawText.append(measured.raw)
+            pass.correctedText.append(measured.corrected)
+            pass.slices.append(measured.evidence.merging([
+                "cardInterval": ["start": Double(start), "end": Double(end)],
+            ]) { _, new in new })
+            if let reached, end <= reached + tolerance {
+                pass.error = "Scrolling the board revealed no further part of the card."
+                break
+            }
+            guard pass.coveredFraction < 1 else { break }
+            guard let probe = shownProbe(in: host, identifier: card), let scroll = enclosingScrollView(for: probe),
+                  let document = scroll.documentView else {
+                pass.error = "The board scroll view is unavailable."
+                break
+            }
+            let clip = scroll.contentView
+            let step = clip.convert(measured.region, from: artifactHost).height - AppTheme.Acceptance.storyboardCardSliceOverlap
+            guard step > tolerance, pass.crops.count <= Int((pass.frame.height / step).rounded(.up)) else {
+                pass.error = "The board viewport is too short to page through the card."
+                break
+            }
+            var origin = clip.bounds.origin
+            origin.y += clip.isFlipped ? step : -step
+            origin.y = min(max(origin.y, 0), max(0, document.frame.height - clip.bounds.height))
+            guard abs(origin.y - clip.bounds.minY) > tolerance else {
+                pass.error = "The board cannot scroll further before the card is covered."
+                break
+            }
+            clip.scroll(to: origin)
+            scroll.reflectScrolledClipView(clip)
+        }
+        return pass
     }
 
     private static func panelView(in view: NSView, identifier: String) -> NSView? {

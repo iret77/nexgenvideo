@@ -40,8 +40,11 @@ class NativeQualificationTests(unittest.TestCase):
             (self.root / image.name).write_bytes(b"\x89PNG\r\n\x1a\n" + b"fixture" * 200)
         production = {"event": "production-workbench", **FilmReviewEvidenceTests.current_workbench()}
         production["storyboardCards"] = [
-            {"shotID": shot, "stepID": step, "subject": subject, "screenshot": f"card-{index}.png", "visibleFraction": 0.6,
-             "cardBound": True, "headerVisible": True, "renderedDescription": True, "rawFieldsAbsent": True}
+            {"shotID": shot, "stepID": step, "subject": subject, "screenshot": f"card-{index}-slice-1.png", "coveredFraction": 1.0,
+             "cardBound": True, "headerVisible": True, "renderedDescription": True, "rawFieldsAbsent": True,
+             "sketchThumbnailsShown": True, "slices": [
+                 {"visibleFrame": {"x": 0, "y": top, "width": 600, "height": 500}, "screenshot": f"card-{index}-slice-{part}.png"}
+                 for part, top in ((1, 0), (2, 452))]}
             for index, (shot, step, subject) in enumerate([
                 ("shot-first", "step-event-red", "A red circle crosses a pale wall."),
                 ("shot-second", "step-event-blue", "A blue square fills the empty frame.")])]
@@ -58,7 +61,7 @@ class NativeQualificationTests(unittest.TestCase):
             "projectSHA256Before": "4" * 64, "projectSHA256After": "4" * 64}
         utility = {"event": "agent-activity", "screenshots": ["agent1.png", "agent2.png", "agent3.png"]}
         for name in (production["screenshots"] + review["screenshots"] + utility["screenshots"]
-                     + [card["screenshot"] for card in production["storyboardCards"]]):
+                     + [item["screenshot"] for card in production["storyboardCards"] for item in card["slices"]]):
             (self.root / name).write_bytes(b"\x89PNG\r\n\x1a\n" + b"fixture" * 200)
         return [review, production, utility, activity.row, {"event": "completed", "case": "storyboard", "scale": 1.5}]
 
@@ -67,9 +70,9 @@ class NativeQualificationTests(unittest.TestCase):
         valid, images = validate_case("storyboard", rows, self.root, 1.5)
         self.assertTrue(valid)
         self.assertEqual(len(rows[1]["shotInspectorSelections"]), 2)
-        self.assertTrue({"card-0.png", "card-1.png"} <= set(images))
+        self.assertTrue({"card-0-slice-1.png", "card-0-slice-2.png", "card-1-slice-1.png", "card-1-slice-2.png"} <= set(images))
         for defect in ("missing", "duplicate", "foreign", "subject", "step", "unbound", "header", "fraction",
-                       "description", "raw", "shared-image"):
+                       "description", "raw", "shared-image", "thumbnails", "no-slices", "shared-slice", "slice-image"):
             changed = copy.deepcopy(rows)
             cards = changed[1]["storyboardCards"]
             if defect == "missing": cards.pop(1)
@@ -77,8 +80,12 @@ class NativeQualificationTests(unittest.TestCase):
             elif defect == "foreign": cards[1]["shotID"] = "chorus1.01"
             elif defect == "subject": cards[1]["subject"] = "Another shot."
             elif defect == "step": cards[1]["stepID"] = "step-event-red"
-            elif defect == "fraction": cards[1]["visibleFraction"] = 0
+            elif defect == "fraction": cards[1]["coveredFraction"] = 0.999
             elif defect == "shared-image": cards[1]["screenshot"] = cards[0]["screenshot"]
+            elif defect == "thumbnails": cards[1].pop("sketchThumbnailsShown")
+            elif defect == "no-slices": cards[1]["slices"] = []
+            elif defect == "shared-slice": cards[1]["slices"][1]["screenshot"] = cards[0]["slices"][1]["screenshot"]
+            elif defect == "slice-image": cards[1]["slices"][1]["screenshot"] = "unavailable-slice.png"
             else: cards[1][{"unbound": "cardBound", "header": "headerVisible", "description": "renderedDescription",
                             "raw": "rawFieldsAbsent"}[defect]] = False
             with self.subTest(defect=defect):

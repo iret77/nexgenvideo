@@ -254,7 +254,9 @@ struct StoryboardPlanningView: View {
                                     .buttonStyle(InlineActionButtonStyle()).disabled(!canAttachSketch)
                             }
                         }
-                        Text("\(shot.framing.scale) · \(shot.framing.cameraView) · \(shot.framing.composition)")
+                        Text("Shot scale: \(StoryboardFramingDisplay.value(shot.framing.scale)) · Camera view: \(StoryboardFramingDisplay.value(shot.framing.cameraView))")
+                            .foregroundStyle(AppTheme.Text.secondaryColor).textSelection(.enabled)
+                        Text(shot.framing.composition)
                             .foregroundStyle(AppTheme.Text.secondaryColor).textSelection(.enabled)
                         if shot.moments.isEmpty {
                             Label("Sketches are required before Storyboard approval.", systemImage: "photo.badge.exclamationmark")

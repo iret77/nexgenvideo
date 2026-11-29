@@ -167,11 +167,17 @@ def legacy_case(case, rows, output, scale):
         cards_valid = (len(expected_cards) == 2 and isinstance(cards, list) and len(cards) == len(expected_cards)
             and all(isinstance(card, dict) and card.get("shotID") == shot and card.get("stepID") == step
                 and card.get("subject") == subject
-                and flags(card, ("cardBound", "headerVisible", "renderedDescription", "rawFieldsAbsent"))
-                and type(card.get("visibleFraction")) in (int, float) and 0 < card["visibleFraction"] <= 1
+                and flags(card, ("cardBound", "headerVisible", "renderedDescription", "rawFieldsAbsent",
+                                 "sketchThumbnailsShown"))
+                and type(card.get("coveredFraction")) in (int, float) and abs(card["coveredFraction"] - 1) < 1e-6
                 and isinstance(card.get("screenshot"), str)
+                and isinstance(card.get("slices"), list) and len(card["slices"]) > 0
+                and all(isinstance(item, dict) and isinstance(item.get("screenshot"), str) and item["screenshot"]
+                        for item in card["slices"])
                 for card, (shot, step, subject) in zip(cards, expected_cards))
             and len({card["screenshot"] for card in cards}) == len(expected_cards))
+        slice_images = [item["screenshot"] for card in cards for item in card["slices"]] if cards_valid else []
+        cards_valid = cards_valid and len(set(slice_images)) == len(slice_images)
         activity_valid, activity_images = checks.activity_evidence(rows, output, scale)
         approved = row.get("approvalSHA256")
         requested = row.get("requestedFingerprint")
@@ -191,5 +197,5 @@ def legacy_case(case, rows, output, scale):
             and cards_valid and len(utility.get("screenshots", [])) == 3
             and activity_valid)
         images = (row.get("screenshots", []) + production.get("screenshots", []) + utility.get("screenshots", [])
-                  + [card.get("screenshot") for card in cards] + activity_images)
+                  + [card.get("screenshot") for card in cards] + slice_images + activity_images)
     return valid, images

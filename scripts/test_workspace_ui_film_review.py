@@ -686,7 +686,7 @@ class FilmReviewEvidenceTests(unittest.TestCase):
             {"shotID": shot, "inspectorShotID": shot, "controlID": f"storyboard.shot.{shot}", "rawFieldsAbsent": True,
              "previousSelectionAbsent": True, "sketchSHA256": digit * 64, "shownSketchSHA256": digit * 64,
              "renderedFields": [{"label": label, "value": value} for label, value in (
-                 ("Starts at", start), ("Duration", "4.00 s"), ("Framing", "wide"), ("Camera view", "frontal"),
+                 ("Starts at", start), ("Duration", "4.00 s"), ("Shot scale", "Wide"), ("Camera view", "Frontal"),
                  ("Composition", "Shape centered against an uncluttered pale background."),
                  ("Moment 1 \u00b7 0.00 s", action))]}
             for shot, start, action, digit in zip(shots, ("0.00 s", "4.00 s"), actions, ("e", "f"))
