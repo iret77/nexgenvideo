@@ -162,7 +162,8 @@ def manual_generation_extended_evidence(row, output):
         if (p["operation"] != "upscale" or p["destination"]["kind"] != "replace_clip" or not p["destination"].get("linkedSourcesSHA256")
             or submit.get("image_url") != "https://media.invalid/stage.png" or result[:8] != b"\x89PNG\r\n\x1a\n"
             or _sha(result) != upscale["outputSHA256"] or p["references"][0]["submittedSHA256"] != upscale["uploadedSHA256"]
-            or not all(upscale.get(key) is True for key in ("discardDidNotDispatch", "nativeUndoRedo", "originalRetained"))):
+            or not all(upscale.get(key) is True for key in ("discardDidNotDispatch", "nativeUndoRedo", "originalRetained"))
+            or type(upscale.get("discardRequests")) is not int or upscale["discardRequests"] != 0):
             return False
         rerun_bytes = _file(output, upscale["rerunDiscardPackage"]).read_bytes()
         rerun = json.loads(rerun_bytes)
@@ -213,7 +214,8 @@ def manual_generation_extended_evidence(row, output):
                 seconds, checks = item.get("discardQuiescenceSeconds"), item.get("discardQuiescenceChecks")
                 if (type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds < 1
                     or type(checks) is not int or checks < 2 or item.get("discardCallsAfter") != 0
-                    or item.get("discardUploadsAfter") != 0
+                    or item.get("discardUploadsAfter") != 0 or item.get("discardSpendEventsAfter") != 0
+                    or type(item.get("discardSpendEventsAfter")) is not int
                     or type(item.get("discardCallsAfter")) is not int or type(item.get("discardUploadsAfter")) is not int
                     or type(submit.get("instrumental")) is not bool
                     or submit["instrumental"] != p["generationInput"].get("instrumental", False)
@@ -228,6 +230,7 @@ def manual_generation_extended_evidence(row, output):
                 return False
             if index == 2 and (type(item.get("previewDurationSeconds")) not in (int, float)
                 or not math.isfinite(item["previewDurationSeconds"]) or abs(item["previewDurationSeconds"] - 2) >= 0.02 or item.get("previewHasNoAudio") is not True
+                or type(item.get("previewAudioTracks")) is not int or item["previewAudioTracks"] != 0
                 or item.get("sourceAndPriorSFXRetained") is not True or item.get("previewSHA256") != p["references"][0]["submittedSHA256"]):
                 return False
             if index == 2:
