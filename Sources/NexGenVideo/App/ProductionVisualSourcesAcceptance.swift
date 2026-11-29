@@ -112,7 +112,8 @@ enum ProductionVisualSourcesAcceptance {
                 try await driver.inspect(prefix + "inspect", in: sheet)
                 try driver.capture("external-preview-cancel", target: sheet)
                 try await close(sheet)
-                guard try await readBoard(context).fingerprint == beforeCancel else { throw failed("Cancelling a prepared external sketch changed the Storyboard.") }
+                let preparedCancelUnchanged = try await readBoard(context).fingerprint == beforeCancel
+                guard preparedCancelUnchanged else { throw failed("Cancelling a prepared external sketch changed the Storyboard.") }
 
                 sheet = try await open("external", "Import external sketch…")
                 try await driver.chooseFile(external, in: sheet)
@@ -147,14 +148,15 @@ enum ProductionVisualSourcesAcceptance {
                 guard changed != current.fingerprint else { throw failed("The stale candidate fixture did not create a new canonical revision.") }
                 try await driver.click(prefix + "confirm", in: sheet)
                 try await driver.wait("stale external candidate reported") { !(driver.text(prefix + "failure", in: sheet) ?? "").isEmpty }
-                guard window.attachedSheet === sheet, try await readBoard(context).fingerprint == changed else { throw failed("Stale external assignment changed the newer Storyboard.") }
+                let staleAssignmentUnchanged = try await readBoard(context).fingerprint == changed
+                guard window.attachedSheet === sheet, staleAssignmentUnchanged else { throw failed("Stale external assignment changed the newer Storyboard.") }
                 try await driver.reveal(prefix + "failure", in: sheet)
                 try driver.capture("external-stale", target: sheet)
                 try await close(sheet)
                 var result = driver.result()
                 result.merge(["scale": scale, "viewport": [960, 640], "sourceFilePanel": true, "sourcePreviewAndAssignment": true,
                     "changedTimeRevokesPreview": true, "externalPreviewAndAssignment": true, "nativeImageInspection": true,
-                    "filePanelCancel": true, "preparedCancelUnchanged": true, "staleAssignmentUnchanged": true,
+                    "filePanelCancel": true, "preparedCancelUnchanged": preparedCancelUnchanged, "staleAssignmentUnchanged": staleAssignmentUnchanged,
                     "sourcePreparedCancelUnchanged": true, "sourceStaleAssignmentUnchanged": true,
                     "sourceSHA256": sourceSHA, "sourceImageSHA256": sourceProof.image.sha256, "externalSHA256": externalSHA]) { _, new in new }
                 results.append(result)
@@ -177,6 +179,7 @@ enum ProductionVisualSourcesAcceptance {
             defaults.set(scale, forKey: AppTheme.Typography.scaleKey)
             let driver = ProductionVisualSourcesDriver(window: window, output: output, name: "visual-bible-\(Int(scale * 100))")
             let prefix = "bible.spatial."
+            var selections: [[String: Any]] = []
             do {
                 try await requireViewport(window, driver: driver)
                 context.editor.setWorkspaceFocus(.production); context.editor.revealCockpit(.bible)
@@ -199,9 +202,14 @@ enum ProductionVisualSourcesAcceptance {
                     try await driver.chooseSpatialCamera(scene: scene, cameraID: camera.id, cameraTitle: camera.name, prefix: prefix, locationControl: "scene", in: sheet)
                     try await driver.fill(prefix + "view-id", value: view, in: sheet)
                     if driver.text(prefix + "purpose", in: sheet) != "" { try await driver.fill(prefix + "purpose", value: "", in: sheet) }
-                    guard driver.state(prefix + "render", in: sheet) == false else { throw failed("A Bible view without a purpose can render.") }
+                    let renderWithoutPurpose = driver.state(prefix + "render", in: sheet)
+                    guard renderWithoutPurpose == false else { throw failed("A Bible view without a purpose can render.") }
                     try await driver.fill(prefix + "purpose", value: "Show the complete room and its cube at \(Int(scale * 100)) percent.", in: sheet)
                     try await driver.wait("Bible render enabled") { driver.state(prefix + "render", in: sheet) == true }
+                    selections.append(["view": view, "sceneID": driver.text(prefix + "scene", in: sheet) ?? "",
+                        "cameraID": driver.text(prefix + "camera", in: sheet) ?? "",
+                        "renderEnabledWithoutPurpose": renderWithoutPurpose as Any? ?? NSNull(),
+                        "renderEnabledWithPurpose": driver.state(prefix + "render", in: sheet) as Any? ?? NSNull()])
                     try await driver.reveal(prefix + "render", in: sheet)
                     try driver.visible([prefix + "render", prefix + "cancel", prefix + "assign"], in: sheet)
                     try driver.capture("before-render", target: sheet)
@@ -250,17 +258,20 @@ enum ProductionVisualSourcesAcceptance {
                     try driver.record("Bible close during loading", fields: ["operation": sample.context.id.uuidString,
                         "bytes": sample.progress.bytes, "hashedBytes": sample.progress.hashedBytes, "callerCancelled": sample.context.isCancelled()])
                 }
-                guard try await bibleDigest(context) == beforeCancel else { throw failed("Closing Bible preparation changed its assignment.") }
+                let afterLoadingClose = try await bibleDigest(context)
+                guard afterLoadingClose == beforeCancel else { throw failed("Closing Bible preparation changed its assignment.") }
                 var sheet = try await open()
                 guard try await prepare(sheet, view: "interrupted_\(Int(scale * 100))", cancelWhileHashing: true) == nil else {
                     throw failed("The cancelled Bible render returned a preview.")
                 }
-                guard try await bibleDigest(context) == beforeCancel else { throw failed("Cancel during hashing changed the Bible.") }
+                let afterHashCancel = try await bibleDigest(context)
+                guard afterHashCancel == beforeCancel else { throw failed("Cancel during hashing changed the Bible.") }
                 try await close(sheet)
                 sheet = try await open()
                 _ = try await prepare(sheet, view: "cancel_\(Int(scale * 100))")
                 try await close(sheet)
-                guard try await bibleDigest(context) == beforeCancel else { throw failed("Cancelling the actual rendered Bible preview changed its assignment.") }
+                let afterPreparedCancel = try await bibleDigest(context)
+                guard afterPreparedCancel == beforeCancel else { throw failed("Cancelling the actual rendered Bible preview changed its assignment.") }
 
                 sheet = try await open()
                 let viewID = "native_\(Int(scale * 100))"
@@ -291,7 +302,9 @@ enum ProductionVisualSourcesAcceptance {
                 guard changed != old else { throw failed("The stale Bible fixture did not publish another canonical revision.") }
                 try await driver.click(prefix + "assign", in: sheet)
                 try await driver.wait("stale Bible assignment reported") { !(driver.text(prefix + "failure", in: sheet) ?? "").isEmpty }
-                guard window.attachedSheet === sheet, try await bibleDigest(context) == changed else { throw failed("A stale native Bible assignment changed the newer revision.") }
+                let staleError = driver.text(prefix + "failure", in: sheet) ?? ""
+                let afterStaleAssign = try await bibleDigest(context)
+                guard window.attachedSheet === sheet, afterStaleAssign == changed else { throw failed("A stale native Bible assignment changed the newer revision.") }
                 try await driver.reveal(prefix + "failure", in: sheet)
                 try driver.capture("stale", target: sheet)
                 try await driver.click(prefix + "reload", in: sheet)
@@ -303,14 +316,15 @@ enum ProductionVisualSourcesAcceptance {
                 guard let recoveredSHA = try await prepare(sheet, view: recoveredID) else { throw failed("The recovered Bible preview was cancelled unexpectedly.") }
                 try await driver.click(prefix + "assign", in: sheet)
                 try await driver.wait("reloaded Bible assignment closes sheet") { window.attachedSheet == nil }
-                try await Task.detached {
+                let recoveredAssigned = try await Task.detached { () throws -> String in
                     let bible = try YAMLArtifactStore(dataRoot: root).load(Bible.self, at: PipelineLayout.bibleFile)
                     try PipelineProductionAssetEvidence.requireBible(bible, dataRoot: root)
-                    guard let path = bible.locations.first(where: { $0.id == locationID })?.sheets[recoveredID],
-                          try FileDigest.sha256(of: ProjectLocalFile.resolve(path, dataRoot: root)) == recoveredSHA else {
-                        throw GateBlocked("The reloaded Bible preview was not assigned exactly.")
+                    guard let path = bible.locations.first(where: { $0.id == locationID })?.sheets[recoveredID] else {
+                        throw GateBlocked("The reloaded Bible preview was not assigned.")
                     }
-                    guard BpyRuntimeSelfTest.recordsSceneEditing else { return }
+                    let digest = try FileDigest.sha256(of: ProjectLocalFile.resolve(path, dataRoot: root))
+                    guard digest == recoveredSHA else { throw GateBlocked("The reloaded Bible preview was not assigned exactly.") }
+                    guard BpyRuntimeSelfTest.recordsSceneEditing else { return digest }
                     guard let location = bible.locations.first(where: { $0.id == locationID }) else { throw SpatialSceneError.changed }
                     let current = try PlanningWriterIO.reference(PipelineLayout.bibleFile, id: "assigned-bible",
                         role: "core.assigned-bible", dataRoot: root)
@@ -319,16 +333,17 @@ enum ProductionVisualSourcesAcceptance {
                             viewID: id, dataRoot: root) else { throw SpatialSceneError.changed }
                         try BpyRuntimeSelfTest.retainAssignment([current] + references, label: "bible-" + id, root: root, output: output)
                     }
+                    return digest
                 }.value
                 try driver.capture("reloaded-assigned", target: window)
                 var result = driver.result()
-                result.merge(["scale": scale, "viewport": [960, 640], "nativeSceneAndCameraSelection": true,
-                    "requiredPurpose": true, "realRenderedPreview": true, "nativeImageInspection": true,
-                    "exactPreviewAssigned": true, "preparedCancelUnchanged": true, "staleAssignmentUnchanged": true,
-                    "reloadAndAssign": true,
-                    "cancelDuringHash": true, "closeDuringLoading": true,
-                    "imageSHA256": assigned, "viewID": viewID, "recoveredViewID": recoveredID,
-                    "recoveredImageSHA256": recoveredSHA]) { _, new in new }
+                result.merge(["scale": scale, "viewport": [960, 640], "cameraSelections": selections,
+                    "previewSHA256": preview, "imageSHA256": assigned, "viewID": viewID, "recoveredViewID": recoveredID,
+                    "recoveredImageSHA256": recoveredSHA, "recoveredAssignedSHA256": recoveredAssigned,
+                    "bibleSHA256BeforeCancel": beforeCancel, "bibleSHA256AfterLoadingClose": afterLoadingClose,
+                    "bibleSHA256AfterHashCancel": afterHashCancel, "bibleSHA256AfterPreparedCancel": afterPreparedCancel,
+                    "bibleSHA256BeforeStale": old, "bibleSHA256StaleTarget": changed, "bibleSHA256AfterStaleAssign": afterStaleAssign,
+                    "staleError": staleError]) { _, new in new }
                 results.append(result)
             } catch { driver.failure(error); throw error }
         }

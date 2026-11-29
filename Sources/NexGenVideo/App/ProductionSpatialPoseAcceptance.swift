@@ -26,7 +26,8 @@ enum ProductionSpatialPoseAcceptance {
                 try driver.visible([prefix + "cancel", prefix + "confirm"], in: sheet)
                 try await driver.click(prefix + "cancel", in: sheet)
                 try await driver.wait("native pose cancellation") { window.attachedSheet == nil && window.isKeyWindow }
-                guard try await draft(root) == before else { throw failed("Canceling spatial state changed the canonical draft.") }
+                let afterCancel = try await draft(root)
+                guard afterCancel == before else { throw failed("Canceling spatial state changed the canonical draft.") }
                 try await driver.click(prefix + "open." + shotID, in: window)
                 sheet = try await driver.sheet(prefix + "sheet")
                 if before.shots.first(where: { $0.shotID == shotID })?.camera.spatialState == nil {
@@ -39,13 +40,13 @@ enum ProductionSpatialPoseAcceptance {
                 try await driver.picker(prefix + "object", title: cube.name, expected: cube.id, in: sheet)
                 let originalX = driver.text(prefix + "position.0", in: sheet)
                 try await driver.fill(prefix + "position.0", value: "999.0", in: sheet)
-                guard driver.state(prefix + "confirm", in: sheet) == false,
-                      driver.state(prefix + "scrubber", in: sheet) == false,
-                      driver.state(prefix + "object", in: sheet) == false else {
+                let pendingControls = ["confirm", "scrubber", "object"].map { driver.state(prefix + $0, in: sheet) }
+                guard pendingControls.allSatisfy({ $0 == false }) else {
                     throw failed("Unapplied transform fields can be silently lost or confirmed.")
                 }
                 try await driver.click(prefix + "discard", in: sheet)
                 try await driver.wait("native transform fields restored") { driver.text(prefix + "position.0", in: sheet) == originalX }
+                let discardedX = driver.text(prefix + "position.0", in: sheet)
                 try await move(to: middle, frameCount: initial.frameCount, driver: driver, sheet: sheet)
                 try await driver.fill(prefix + "position.0", value: "0.75", in: sheet)
                 try await driver.click(prefix + "set", in: sheet)
@@ -96,10 +97,17 @@ enum ProductionSpatialPoseAcceptance {
                 try driver.capture("pose-reopened", target: sheet)
                 try await driver.click(prefix + "cancel", in: sheet)
                 try await driver.wait("reopened pose closed") { window.attachedSheet == nil }
-                guard try await draft(root) == written else { throw failed("Read-only pose reopen changed the saved draft.") }
+                let afterReopen = try await draft(root)
+                guard afterReopen == written else { throw failed("Read-only pose reopen changed the saved draft.") }
                 try driver.record("native complete shot poses", fields: ["shotID": shotID, "stateSHA256": state.sha256,
                     "frameCount": initial.frameCount, "authoringFrames": [0, middle, end], "endX": x,
-                    "cancelPreservedDraft": true, "pendingTransformBlocked": true, "sparseReopenPreserved": true])
+                    "draftSHA256Before": FileDigest.sha256(of: try PlanningWriterIO.json(before)),
+                    "draftSHA256AfterCancel": FileDigest.sha256(of: try PlanningWriterIO.json(afterCancel)),
+                    "pendingControlsEnabled": pendingControls.map { $0 as Any? ?? NSNull() },
+                    "positionBeforePending": originalX as Any? ?? NSNull(), "positionAfterDiscard": discardedX as Any? ?? NSNull(),
+                    "reopenedKeyframes": reopened,
+                    "draftSHA256Written": FileDigest.sha256(of: try PlanningWriterIO.json(written)),
+                    "draftSHA256AfterReopen": FileDigest.sha256(of: try PlanningWriterIO.json(afterReopen))])
                 guard let viewport = window.contentView?.bounds.size else { throw failed("The native document viewport is unavailable.") }
                 results.append(driver.result().merging(["scale": scale, "viewport": [viewport.width, viewport.height]]) { _, new in new })
             } catch { driver.failure(error); throw error }

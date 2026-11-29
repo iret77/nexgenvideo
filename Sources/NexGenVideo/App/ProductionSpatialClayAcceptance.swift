@@ -126,9 +126,7 @@ enum ProductionSpatialClayAcceptance {
                 let receipt = try ProjectLocalFile.requireHash(current.proof.sha256, at: current.proof.path, dataRoot: root)
                 try FileManager.default.copyItem(at: receipt.deletingLastPathComponent(),
                     to: output.appendingPathComponent("clay-render-\(Int(scale * 100))", isDirectory: true))
-                var result = driver.result()
-                result["cancelDuringHash"] = true; result["closeDuringLoading"] = true
-                results.append(result.merging(try presentation(window: window, scale: scale)) { _, new in new })
+                results.append(driver.result().merging(try presentation(window: window, scale: scale)) { _, new in new })
             } catch { driver.failure(error); throw error }
         }
         return results
@@ -161,6 +159,7 @@ enum ProductionSpatialClayAcceptance {
                 window.isKeyWindow && window.attachedSheet == nil && driver.state(control, in: window) == true
                     && driver.text("storyboard.v2.workspace", in: window) == original.fingerprint
             }
+            var fingerprintAfterCancel: String?
             for cancel in [true, false] {
                 try await driver.revealStoryboardMoment(control, shotID: shotID, orderedShots: original.timing.shots.map(\.id),
                                                         fingerprint: original.fingerprint)
@@ -182,6 +181,7 @@ enum ProductionSpatialClayAcceptance {
                 if let error = driver.text("storyboard.spatial.failure", in: sheet) { throw failed(error) }
                 let written = try await Task.detached { try PlanningWriterIO.storyboard(dataRoot: root) }.value
                 if cancel {
+                    fingerprintAfterCancel = written.fingerprint
                     guard written.fingerprint == original.fingerprint else { throw failed("Canceling a native location sketch changed the Storyboard.") }
                     guard let position else { throw failed("The previous Board position is missing.") }
                     try await driver.waitForPresentation(of: window, control: control) {
@@ -208,7 +208,9 @@ enum ProductionSpatialClayAcceptance {
                     try await driver.inspect("storyboard.sketch.inspect." + momentID, in: window)
                     try driver.capture("spatial-sketch-assigned", target: window)
                     try driver.record("native location sketch assigned", fields: ["shotID": shotID, "momentID": momentID,
-                        "imageSHA256": asset.image.sha256, "proofSHA256": asset.proof.sha256, "cancelPreservedStoryboard": true])
+                        "imageSHA256": asset.image.sha256, "proofSHA256": asset.proof.sha256,
+                        "fingerprintBeforeCancel": original.fingerprint, "fingerprintAfterCancel": fingerprintAfterCancel as Any? ?? NSNull(),
+                        "fingerprintAfterAssign": written.fingerprint])
                 }
             }
             return driver.result().merging(try presentation(window: window, scale: scale)) { _, new in new }
