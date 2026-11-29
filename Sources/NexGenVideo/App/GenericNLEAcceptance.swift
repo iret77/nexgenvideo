@@ -92,10 +92,14 @@ enum GenericNLEAcceptance {
             try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
             try await driver.wait("restore edited cut") { editor.timeline == split }
             try driver.capture("edit-undo-clipboard", target: window)
+            // Selection and playhead are kept per workspace, so the finishing target is chosen in Postproduction.
+            try await workspace(.postproduction, editor: editor, window: window, driver: driver)
+            try await settledTimeline(in: window, driver: driver)
             try await pointerOnClip(left, editor: editor, window: window, driver: driver)
             try await pointerOnRuler(frame: 30, window: window, driver: driver)
-            try await driver.wait("finishing playhead inside selected clip") { editor.currentFrame == 30 && editor.selectedClipIds == [left.id] }
-            try await workspace(.postproduction, editor: editor, window: window, driver: driver)
+            try await driver.wait("finishing playhead inside selected clip") {
+                editor.currentFrame == 30 && editor.selectedClipIds == [left.id] && editor.inspectedObject == .clip(left.id)
+            }
             let finishing = try await PostproductionControlsAcceptance.run(editor: editor, clipID: left.id, window: window, driver: driver)
             var lut = try await NativeLUTAcceptance.run(editor: editor, clipID: left.id, directory: directory, window: window, driver: driver)
             try await driver.fill("inspector.value.Opacity", value: "50", in: window, requireFocusExit: true)
