@@ -6,7 +6,7 @@ enum NativeLUTAcceptance {
     static func run(editor: EditorViewModel, clipID: String, directory: URL, window: NSWindow,
                     driver: ProductionVisualSourcesDriver) async throws -> [String: Any] {
         guard let home = editor.workingRoot, editor.selectedClipIds == [clipID],
-              (editor.clipFor(id: clipID)?.effects ?? []).isEmpty else { throw GateBlocked("LUT acceptance needs the actual ungraded clip.") }
+              PostproductionControlsAcceptance.gradingEffects(editor.clipFor(id: clipID)).isEmpty else { throw GateBlocked("LUT acceptance needs the actual ungraded clip.") }
         let baseline = editor.timeline
         let original = try await PostproductionControlsAcceptance.readablePreview(editor)
         let first = directory.appendingPathComponent("first-look/Look.cube")

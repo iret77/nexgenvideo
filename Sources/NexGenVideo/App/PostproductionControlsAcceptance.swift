@@ -4,13 +4,18 @@ import NexGenEngine
 
 @MainActor
 enum PostproductionControlsAcceptance {
+    // The fade-clock carrier rides along with edits and is not a grade.
+    static func gradingEffects(_ clip: Clip?) -> [Effect] {
+        (clip?.effects ?? []).filter { $0.type != ClipAnimationEnvelope.effectType }
+    }
+
     static func run(editor: EditorViewModel, clipID: String, window: NSWindow,
                     driver: ProductionVisualSourcesDriver) async throws -> [String: Any] {
         let baseline = editor.timeline
         let found = editor.clipFor(id: clipID)
         guard editor.selectedClipIds == [clipID], editor.activePreviewTab == .timeline,
               let selected = found, selected.contains(timelineFrame: editor.currentFrame),
-              (selected.effects ?? []).isEmpty else {
+              gradingEffects(selected).isEmpty else {
             throw GateBlocked("Finishing needs a selected ungraded clip at its actual playhead (selected: \(editor.selectedClipIds.sorted()), "
                 + "target: \(clipID), preview: \(editor.activePreviewTab.id), frame: \(editor.currentFrame), "
                 + "clip: \(found.map { "\($0.startFrame)..<\($0.endFrame)" } ?? "missing"), effects: \((found?.effects ?? []).map(\.type))).")
@@ -122,15 +127,21 @@ enum PostproductionControlsAcceptance {
         try await section("Basic Correction", expanded: true)
         try await matchingPreview(editor, expected: ungraded)
         try await driver.fill("inspector.adjust.value.color.exposure.ev", value: "1.00", in: window, requireFocusExit: true)
-        try await driver.wait("exposure change") { clip()?.effects?.first?.params["ev"]?.value == 1 }
+        try await driver.wait("exposure change") {
+            clip()?.effects?.first(where: { $0.type == "color.exposure" })?.params["ev"]?.value == 1
+        }
         let exposed = try await changedPreview(editor, from: ungraded)
         var changedDifferences = ["exposure": difference(exposed, ungraded)]
         var matchedDifferences: [String: Double] = [:]
         try await driver.click("inspector.adjust.bypass.Basic Correction", in: window)
-        try await driver.wait("actual correction bypass") { clip()?.effects?.allSatisfy { !$0.enabled } == true }
+        try await driver.wait("actual correction bypass") {
+            let grades = gradingEffects(clip()); return !grades.isEmpty && grades.allSatisfy { !$0.enabled }
+        }
         matchedDifferences["exposureBypass"] = try await matchingPreview(editor, expected: ungraded)
         try await driver.click("inspector.adjust.bypass.Basic Correction", in: window)
-        try await driver.wait("actual correction restored") { clip()?.effects?.allSatisfy(\.enabled) == true }
+        try await driver.wait("actual correction restored") {
+            let grades = gradingEffects(clip()); return !grades.isEmpty && grades.allSatisfy(\.enabled)
+        }
         matchedDifferences["exposureRestore"] = try await matchingPreview(editor, expected: exposed)
         try await driver.click("inspector.reset.Reset basic correction", in: window)
         try await driver.wait("actual correction reset") { editor.timeline == baseline }
