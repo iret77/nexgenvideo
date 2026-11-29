@@ -66,7 +66,7 @@ struct LocationPanoramaView: View {
                         Toggle("Add a custom camera view", isOn: $custom).disabled(!active)
                             .reviewAcceptanceProbe("bible.panorama.custom", state: custom)
                         if custom {
-                            TextField("View name", text: $viewName).disabled(!active).reviewAcceptanceProbe("bible.panorama.name", text: viewName)
+                            TextField("View name", text: $viewName).reviewAcceptanceProbe("bible.panorama.name", text: viewName).disabled(!active)
                             HStack(spacing: AppTheme.Spacing.md) {
                                 TextField("Yaw (°)", text: $yaw).reviewAcceptanceProbe("bible.panorama.yaw", text: yaw)
                                 TextField("Pitch (°)", text: $pitch).reviewAcceptanceProbe("bible.panorama.pitch", text: pitch)

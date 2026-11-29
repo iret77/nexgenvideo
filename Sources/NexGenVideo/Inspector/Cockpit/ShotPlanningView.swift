@@ -294,8 +294,8 @@ private struct ShotPlanningRow: View {
                 Button(candidate.source == nil ? "Choose source video…" : "Replace source video…") {
                     importHome = editor.workingRoot; choosingSource = true
                 }
-                    .buttonStyle(InlineActionButtonStyle()).disabled(!canEdit)
-                    .reviewAcceptanceProbe("shot-planning.choose-source.\(shot.shotID)")
+                    .buttonStyle(InlineActionButtonStyle()).reviewAcceptanceProbe("shot-planning.choose-source.\(shot.shotID)")
+                    .disabled(!canEdit)
                 if let source = candidate.source {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: AppTheme.Spacing.md) { sourceRangeFields }

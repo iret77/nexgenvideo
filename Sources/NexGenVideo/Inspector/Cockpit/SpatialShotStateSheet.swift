@@ -63,8 +63,8 @@ struct SpatialShotStateSheet: View {
             Picker("Camera", selection: $cameraID) {
                 Text("Choose camera").tag(String?.none)
                 ForEach(context?.scene.snapshot.cameras ?? []) { Text($0.name).tag(Optional($0.id)) }
-            }.disabled(!canChooseCamera)
-                .reviewAcceptanceProbe("shot-planning.spatial.cameras", text: context?.scene.snapshot.cameras.map(\.id).joined(separator: "\n"))
+            }.reviewAcceptanceProbe("shot-planning.spatial.cameras", text: context?.scene.snapshot.cameras.map(\.id).joined(separator: "\n"))
+                .disabled(!canChooseCamera)
                 .reviewAcceptanceProbe("shot-planning.spatial.camera", state: canChooseCamera, text: cameraID ?? "")
             if let context, let camera {
                 SpatialShotPosePreview(snapshot: context.scene.snapshot,

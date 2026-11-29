@@ -242,7 +242,7 @@ struct StoryboardPlanningView: View {
                                 Button("Split…") { edit(.split, shot: shot, snapshot: snapshot) }.disabled(snapshot.timing.mode == .multicam)
                                 Button("Duplicate…") { edit(.duplicate, shot: shot, snapshot: snapshot) }.disabled(snapshot.timing.mode == .multicam)
                                 Button("Delete shot…", role: .destructive) { deletingShot = shot }
-                            }.disabled(!canAttachSketch).reviewAcceptanceProbe("storyboard.shot.edit.\(shot.id)")
+                            }.reviewAcceptanceProbe("storyboard.shot.edit.\(shot.id)").disabled(!canAttachSketch)
                             Button("Open in Animatic") { playback.seek(to: shot.startTicks); playback.cameraID = shot.cameraID; animatic = true }
                                 .buttonStyle(InlineActionButtonStyle())
                                 .reviewAcceptanceProbe("storyboard.animatic.\(shot.id)")
@@ -319,8 +319,8 @@ struct StoryboardPlanningView: View {
                                 ? moment.asset?.image.sha256 ?? "missing" : "unavailable")
                         }
                         Button("Add sketch moment…") { edit(.addMoment, shot: shot, snapshot: snapshot) }
-                            .buttonStyle(InlineActionButtonStyle()).disabled(!canAttachSketch)
-                            .reviewAcceptanceProbe("storyboard.moment.add.\(shot.id)")
+                            .buttonStyle(InlineActionButtonStyle()).reviewAcceptanceProbe("storyboard.moment.add.\(shot.id)")
+                            .disabled(!canAttachSketch)
                     }
                     .padding(AppTheme.Spacing.lg)
                     .background(AppTheme.Background.raisedColor)

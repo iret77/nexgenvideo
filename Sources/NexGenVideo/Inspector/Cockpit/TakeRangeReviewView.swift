@@ -40,8 +40,8 @@ struct TakeRangeReviewView: View {
                         .reviewAcceptanceProbe("take.range.end", text: String(endFrame))
                 }.disabled(busy)
                 Button("Play source range") { playRange() }
-                    .buttonStyle(InlineActionButtonStyle()).disabled(busy || !validRange)
-                    .reviewAcceptanceProbe("take.range.play")
+                    .buttonStyle(InlineActionButtonStyle()).reviewAcceptanceProbe("take.range.play")
+                    .disabled(busy || !validRange)
                 if player != nil {
                     Group {
                         // A content-sized sheet has no stable viewport height to fit against.
@@ -64,10 +64,10 @@ struct TakeRangeReviewView: View {
                             Text("Accept deviation — explain").tag(TakeReview.Verdict.acceptedDeviation)
                             Text("Not applicable — explain").tag(TakeReview.Verdict.notApplicable)
                         }
-                    }.disabled(busy)
-                        .reviewAcceptanceProbe("take.range.verdict", text: verdict.rawValue)
-                    TextField("Describe what you observed throughout this range", text: $observation).disabled(busy)
-                        .reviewAcceptanceProbe("take.range.observation", text: observation)
+                    }.reviewAcceptanceProbe("take.range.verdict", text: verdict.rawValue)
+                        .disabled(busy)
+                    TextField("Describe what you observed throughout this range", text: $observation).reviewAcceptanceProbe("take.range.observation", text: observation)
+                        .disabled(busy)
                     let canRecord = !busy && validRange && player != nil
                         && !observation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     Button("Accept range pass") {
@@ -90,8 +90,8 @@ struct TakeRangeReviewView: View {
                             } catch { message = error.localizedDescription }
                             busy = false
                         }
-                    }.buttonStyle(InlineActionButtonStyle(variant: .approval)).disabled(busy || !validRange || !canWrite)
-                        .reviewAcceptanceProbe("take.range.save")
+                    }.buttonStyle(InlineActionButtonStyle(variant: .approval)).reviewAcceptanceProbe("take.range.save")
+                        .disabled(busy || !validRange || !canWrite)
                 }
                 if reviewID != nil || !savedRanges.isEmpty {
                     Toggle("Include take audio", isOn: $includeAudio).disabled(busy)
@@ -109,12 +109,12 @@ struct TakeRangeReviewView: View {
                             } catch { message = error.localizedDescription }
                             busy = false
                         }
-                    }.buttonStyle(InlineActionButtonStyle(variant: .approval)).disabled(busy || !canWrite)
-                        .reviewAcceptanceProbe("take.range.add")
+                    }.buttonStyle(InlineActionButtonStyle(variant: .approval)).reviewAcceptanceProbe("take.range.add")
+                        .disabled(busy || !canWrite)
                 }
                 Button("Discard range review draft") { reset() }
-                    .buttonStyle(InlineActionButtonStyle()).disabled(busy)
-                    .reviewAcceptanceProbe("take.range.discard")
+                    .buttonStyle(InlineActionButtonStyle()).reviewAcceptanceProbe("take.range.discard")
+                    .disabled(busy)
                 if !savedRanges.isEmpty {
                     DisclosureSection("Saved reviewed ranges", probe: "take.range.saved.open") {
                         ForEach(savedRanges) { stored in

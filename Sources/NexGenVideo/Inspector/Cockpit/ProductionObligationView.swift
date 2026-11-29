@@ -151,8 +151,8 @@ private struct ProductionObligationRow: View {
             if stale {
                 Text("The prepared references changed. Review the latest choices before confirming this assignment.")
                     .foregroundStyle(AppTheme.Status.warningColor)
-                Button("Reload this reference") { reload() }.buttonStyle(InlineActionButtonStyle()).disabled(saving)
-                    .reviewAcceptanceProbe("production.references.reload.\(shot.shotID).\(obligation.id)")
+                Button("Reload this reference") { reload() }.buttonStyle(InlineActionButtonStyle()).reviewAcceptanceProbe("production.references.reload.\(shot.shotID).\(obligation.id)")
+                    .disabled(saving)
             }
             if let alternative = obligation.allowedSkipReason, !obligation.required {
                 Toggle("Use the planned alternative", isOn: $skip).disabled(!canEdit)

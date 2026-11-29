@@ -877,12 +877,12 @@ private struct MediaChoiceGrid: View {
                     .contentShape(RoundedRectangle(cornerRadius: AppTheme.Radius.md))
                 }
                 .buttonStyle(.plain)
+                .reviewAcceptanceProbe("agent.dialog.choice.\(focusNamespace).\(option.id)", text: isOn ? "selected" : "unselected")
                 .disabled(asset == nil)
                 .focused(focus, equals: .choice("\(focusNamespace):\(option.id)"))
                 .help("\(option.label) — \(filename)")
                 .accessibilityLabel("\(option.shortLabel), \(filename)")
                 .accessibilityValue(isOn ? "Selected" : "Not selected")
-                .reviewAcceptanceProbe("agent.dialog.choice.\(focusNamespace).\(option.id)", text: isOn ? "selected" : "unselected")
             }
         }
     }

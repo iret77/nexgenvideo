@@ -102,8 +102,8 @@ struct BibleSpatialViewSheet: View {
                                 }
                             }.disabled(!active)
                         }
-                        TextField("View identifier", text: $viewID).disabled(!active)
-                            .reviewAcceptanceProbe("bible.spatial.view-id", text: viewID)
+                        TextField("View identifier", text: $viewID).reviewAcceptanceProbe("bible.spatial.view-id", text: viewID)
+                            .disabled(!active)
                         Text("Use a short identifier such as entrance_wide; letters, numbers, underscores and hyphens.")
                             .foregroundStyle(AppTheme.Text.tertiaryColor)
                         LabeledTextField(title: "View purpose", prompt: "What this view must show", text: $purpose,

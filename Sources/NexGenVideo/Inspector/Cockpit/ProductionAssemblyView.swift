@@ -48,12 +48,12 @@ struct ProductionAssemblyView: View {
                     }
                 case .assembled:
                     Button("Open cut") { editor.setWorkspaceFocus(.edit) }
-                        .buttonStyle(InlineActionButtonStyle()).disabled(!idle)
-                        .reviewAcceptanceProbe("production.assembly.open")
+                        .buttonStyle(InlineActionButtonStyle()).reviewAcceptanceProbe("production.assembly.open")
+                        .disabled(!idle)
                 case .blocked:
                     Button("Check selected takes again") { Task { await load() } }
-                        .buttonStyle(InlineActionButtonStyle()).disabled(!idle)
-                        .reviewAcceptanceProbe("production.assembly.check")
+                        .buttonStyle(InlineActionButtonStyle()).reviewAcceptanceProbe("production.assembly.check")
+                        .disabled(!idle)
                 }
             }
             if loading || building {

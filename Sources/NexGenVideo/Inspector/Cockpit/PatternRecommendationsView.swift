@@ -202,8 +202,8 @@ struct PatternRecommendationsView: View {
                     if excluded.contains(result.id) { excluded.remove(result.id) } else { excluded.insert(result.id) }
                     reload()
                 }
-                .buttonStyle(InlineActionButtonStyle()).disabled(loading || writing)
-                .reviewAcceptanceProbe("production.pattern.exclude." + result.id, text: excluded.contains(result.id) ? "excluded" : "included")
+                .buttonStyle(InlineActionButtonStyle()).reviewAcceptanceProbe("production.pattern.exclude." + result.id, text: excluded.contains(result.id) ? "excluded" : "included")
+                .disabled(loading || writing)
             }
             if choosing == result.id {
                 Text("This is a deliberate preference, not a qualified recommendation. The warnings remain with the choice.")

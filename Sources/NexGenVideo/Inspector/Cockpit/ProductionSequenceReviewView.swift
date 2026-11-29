@@ -185,8 +185,8 @@ struct ProductionSequenceReviewView: View {
     private var playbackButtons: some View {
         HStack(spacing: AppTheme.Spacing.sm) {
             Button("Play film") { player?.play() }
-                .buttonStyle(InlineActionButtonStyle()).disabled(busy).reviewAcceptanceProbe("sequence.play")
-            Button("Pause") { player?.pause() }.buttonStyle(InlineActionButtonStyle()).disabled(busy).reviewAcceptanceProbe("sequence.pause")
+                .buttonStyle(InlineActionButtonStyle()).reviewAcceptanceProbe("sequence.play").disabled(busy)
+            Button("Pause") { player?.pause() }.buttonStyle(InlineActionButtonStyle()).reviewAcceptanceProbe("sequence.pause").disabled(busy)
         }
     }
 
@@ -205,8 +205,8 @@ struct ProductionSequenceReviewView: View {
     }
 
     private func inspectButton(_ snapshot: PipelineProductionSequenceReviewStore.Snapshot) -> some View {
-        Button("Inspect boundary") { inspectCut(snapshot) }.buttonStyle(InlineActionButtonStyle()).disabled(busy)
-            .reviewAcceptanceProbe("sequence.inspect-boundary")
+        Button("Inspect boundary") { inspectCut(snapshot) }.buttonStyle(InlineActionButtonStyle()).reviewAcceptanceProbe("sequence.inspect-boundary")
+            .disabled(busy)
     }
 
     private func loadExisting() async {
