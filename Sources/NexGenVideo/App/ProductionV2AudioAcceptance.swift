@@ -70,6 +70,12 @@ enum ProductionV2AudioAcceptance {
         try await driver.wait("actual audio clip selected") { editor.selectedClipIds == [clip.id] }
         try await driver.click("editor.workspace.postproduction", in: window, enabled: false)
         try await driver.wait("native audio level editor") { editor.workspaceFocus == .postproduction }
+        // Each workspace keeps its own selection, so the clip is chosen again on the Postproduction timeline.
+        try await GenericNLEAcceptance.settledTimeline(in: window, driver: driver)
+        try await GenericNLEAcceptance.pointerOnClip(clip, editor: editor, window: window, driver: driver)
+        try await driver.wait("audio clip inspected in Postproduction") {
+            editor.selectedClipIds == [clip.id] && editor.inspectedObject == .clip(clip.id)
+        }
         try await driver.fill("editing.audio.volume", value: "-6.0", in: window, requireFocusExit: true)
         let expectedVolume = pow(10.0, -6.0 / 20.0)
         try await driver.wait("typed audio level committed") {
