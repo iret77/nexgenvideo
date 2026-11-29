@@ -614,9 +614,11 @@ enum MusicvideoGenerationAcceptance {
             })
             defer { navigator.close() }
             try await MusicvideoNativeAcceptance.click(identifier, in: window)
-            try await MusicvideoNativeAcceptance.waitUntil("\(identifier): menu choice", diagnostic: {
-                "menus=\(navigator.menus), keys=\(navigator.keys.count), error=\(navigator.error ?? "none")"
-            }) { navigator.done }
+            do {
+                try await MusicvideoNativeAcceptance.waitUntil("\(identifier): menu choice", diagnostic: {
+                    "menus=\(navigator.menus), keys=\(navigator.keys.count), error=\(navigator.error ?? "none")"
+                }) { navigator.done }
+            } catch { navigator.root?.cancelTracking(); throw error }
             _ = try navigator.requireChoice()
             try await MusicvideoNativeAcceptance.waitUntil {
                 WorkspaceUIAcceptance.probeText(identifier: identifier, in: window) == expected

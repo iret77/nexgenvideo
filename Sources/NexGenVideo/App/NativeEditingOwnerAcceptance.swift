@@ -373,9 +373,10 @@ final class NativeMenuKeyboardPath {
     private var timer: Timer?
     private var current: NSMenu?
     private var target: NSMenuItem?
-    private var pending: (from: NSMenuItem?, at: TimeInterval)?
+    private var pending: (key: String, from: NSMenuItem?, at: TimeInterval)?
     private var releasedAt: TimeInterval?
     private var moves = 0
+    private var depth = -1
     private(set) var root: NSMenu?
     private(set) var menus: [[String]] = []
     private(set) var keys: [[String: Any]] = []
@@ -416,6 +417,9 @@ final class NativeMenuKeyboardPath {
         guard let chosen, menus.count == path.count else {
             throw GateBlocked("The native menu closed before its keyboard choice: \(menus.last ?? [])")
         }
+        guard actions.items.isEmpty || sentChosenItem else {
+            throw GateBlocked("The native menu sent \(sentItems) instead of " + chosen.title + ".")
+        }
         return chosen
     }
 
@@ -427,9 +431,7 @@ final class NativeMenuKeyboardPath {
     private func begin(_ menu: NSMenu) {
         guard root == nil, !path.isEmpty, accepts(menu) else { return }
         root = menu
-        current = menu
         enter(menu)
-        guard error == nil else { return }
         let timer = Timer(timeInterval: 0.03, repeats: true) { [weak self] timer in
             guard let self else { timer.invalidate(); return }
             MainActor.assumeIsolated { self.step() }
@@ -439,9 +441,18 @@ final class NativeMenuKeyboardPath {
     }
 
     private func enter(_ menu: NSMenu) {
-        menus.append(level(menu))
+        current = menu
+        target = nil
+        moves = 0
+        depth += 1
+    }
+
+    // SwiftUI may fill or rebuild a menu's items once it opens, so the target is resolved from what the open menu holds.
+    private func resolve(_ menu: NSMenu) {
+        let titles = level(menu)
+        if depth < menus.count { menus[depth] = titles } else { menus.append(titles) }
         let enabled = menu.items.filter { !$0.isSeparatorItem && !$0.isHidden && $0.isEnabled }
-        switch path[menus.count - 1] {
+        switch path[depth] {
         case .title(let title):
             target = enabled.first { $0.title == title }
             if target == nil { fail("The native menu does not contain an enabled item: " + title) }
@@ -452,7 +463,7 @@ final class NativeMenuKeyboardPath {
     }
 
     private func step() {
-        guard let menu = current, let target, chosen == nil, error == nil, !closed else { return }
+        guard let menu = current, chosen == nil, error == nil, !closed else { return }
         let now = ProcessInfo.processInfo.systemUptime
         // A pointer-opened menu takes keys only after that click's Up, as a user's click leaves it open.
         if CGEventSource.buttonState(.combinedSessionState, button: .left) { releasedAt = nil; return }
@@ -460,17 +471,25 @@ final class NativeMenuKeyboardPath {
         guard now - released >= 0.1 else { return }
         let highlighted = menu.highlightedItem
         if let pending {
-            if highlighted === pending.from && now - pending.at < 0.5 { return }
+            if highlighted === pending.from {
+                if now - pending.at < 1 { return }
+                // A resent key could still trail Return, so an unanswered arrow ends the choice instead.
+                guard pending.key == "Right" else {
+                    fail("The native menu did not answer " + pending.key + " (highlighted: " + (highlighted?.title ?? "none") + ").")
+                    return
+                }
+            }
             self.pending = nil
         }
+        if target.map({ item in !menu.items.contains { $0 === item } }) ?? true { resolve(menu) }
+        guard let target, error == nil else { return }
         if highlighted === target {
-            if menus.count < path.count {
+            if depth + 1 < path.count {
                 guard let submenu = target.submenu else { fail("The native menu has no submenu: " + target.title); return }
                 send(124, "\u{f703}", "Right", from: highlighted)
                 guard error == nil else { return }
-                current = submenu
                 enter(submenu)
-                pending = (from: nil, at: now)
+                pending = (key: "Right", from: nil, at: now)
             } else {
                 send(36, "\r", "Return", from: highlighted)
                 guard error == nil else { return }
@@ -485,9 +504,9 @@ final class NativeMenuKeyboardPath {
             return
         }
         let position = highlighted.flatMap { item in menu.items.firstIndex { $0 === item } }
-        if position.map({ $0 < goal }) ?? true { send(125, "\u{f701}", "Down", from: highlighted) }
-        else { send(126, "\u{f700}", "Up", from: highlighted) }
-        pending = (from: highlighted, at: now)
+        let down = position.map { $0 < goal } ?? true
+        send(down ? 125 : 126, down ? "\u{f701}" : "\u{f700}", down ? "Down" : "Up", from: highlighted)
+        pending = (key: down ? "Down" : "Up", from: highlighted, at: now)
     }
 
     private func send(_ code: UInt16, _ characters: String, _ name: String, from highlighted: NSMenuItem?) {

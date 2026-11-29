@@ -3818,6 +3818,7 @@ extension WorkspaceUIAcceptance {
                 defer { navigator.close() }
                 guard click(identifier: identifier, in: window) == nil else { throw ToolError("The review picker did not open.") }
                 guard await waitUntil(timeout: .seconds(5), { navigator.done }) else {
+                    navigator.root?.cancelTracking()
                     throw ToolError("The review picker menu did not finish its keyboard choice: \(identifier).")
                 }
                 _ = try navigator.requireChoice()
