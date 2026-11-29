@@ -252,7 +252,6 @@ struct ProvidersPane: View {
             HStack(spacing: AppTheme.Spacing.sm) {
                 SecureField(placeholder(provider), text: draftBinding(provider))
                     .accessibilityLabel("\(provider.displayName) API key")
-                    .reviewAcceptanceProbe("settings.provider.key." + provider.id)
                     .textFieldStyle(.plain)
                     .focused($focusedProvider, equals: provider.id)
                     .interfaceFont(size: AppTheme.Typography.ui, design: .monospaced)
@@ -263,6 +262,7 @@ struct ProvidersPane: View {
                     .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.sm).strokeBorder(
                         focusedProvider == provider.id ? AppTheme.Border.primaryColor : AppTheme.Border.subtleColor,
                         lineWidth: AppTheme.BorderWidth.thin))
+                    .reviewAcceptanceProbe("settings.provider.key." + provider.id)
                 trailingControl(provider)
             }
             if connectionState(provider).hasKey,

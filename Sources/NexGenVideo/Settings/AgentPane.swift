@@ -290,7 +290,6 @@ struct AgentPane: View {
 
             HStack(spacing: AppTheme.Spacing.sm) {
                 SecureField(keyPlaceholder, text: $draft)
-                    .reviewAcceptanceProbe("settings.agent.key")
                     .accessibilityLabel("Anthropic API key")
                     .textFieldStyle(.plain)
                     .focused($isFocused)
@@ -311,6 +310,7 @@ struct AgentPane: View {
                             )
                     )
                     .animation(.easeOut(duration: AppTheme.Anim.hover), value: isFocused)
+                    .reviewAcceptanceProbe("settings.agent.key")
                 keyTrailingControl
             }
             .padding(.horizontal, AppTheme.Spacing.lgXl)
@@ -558,7 +558,6 @@ struct AgentPane: View {
                         .interfaceFont(size: AppTheme.Typography.ui)
                         .foregroundStyle(AppTheme.Text.secondaryColor)
                     TextField("server-name", text: $externalMcpEditor.name)
-                        .reviewAcceptanceProbe("settings.mcp.name", text: externalMcpEditor.name)
                         .textFieldStyle(.plain)
                         .focused($externalMcpField, equals: .name)
                         .interfaceFont(size: AppTheme.Typography.ui, design: .monospaced)
@@ -568,6 +567,7 @@ struct AgentPane: View {
                         .padding(.vertical, AppTheme.Spacing.smMd)
                         .background(externalMcpFieldBackground)
                         .overlay(externalMcpFieldBorder(isFocused: externalMcpField == .name))
+                        .reviewAcceptanceProbe("settings.mcp.name", text: externalMcpEditor.name)
                 }
             }
 
@@ -581,7 +581,6 @@ struct AgentPane: View {
                     axis: .vertical
                 )
                 .lineLimit(2...6)
-                .reviewAcceptanceProbe("settings.mcp.connection")
                 .textFieldStyle(.plain)
                 .focused($externalMcpField, equals: .connection)
                 .interfaceFont(size: AppTheme.Typography.ui, design: .monospaced)
@@ -590,6 +589,7 @@ struct AgentPane: View {
                 .padding(.vertical, AppTheme.Spacing.smMd)
                 .background(externalMcpFieldBackground)
                 .overlay(externalMcpFieldBorder(isFocused: externalMcpField == .connection))
+                .reviewAcceptanceProbe("settings.mcp.connection")
             }
 
             if let hint = externalMcpEditor.nameHint,
