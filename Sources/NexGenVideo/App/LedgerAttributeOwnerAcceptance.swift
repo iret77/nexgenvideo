@@ -144,7 +144,8 @@ enum LedgerAttributeOwnerAcceptance {
                             + "records: \(manager?.isUndoRegistrationEnabled ?? false), restoring: \(PipelineLedgerWriter.isRestoring(editor: editor)), "
                             + "active: \(NSApp.isActive), key: \(NSApp.keyWindow === window), responder: \(String(describing: window.firstResponder)), "
                             + "window: \(type(of: window)), delegate: \(window.delegate.map { String(describing: type(of: $0)) } ?? "none"), "
-                            + "controller answer is window's: \((window.windowController as? EditorWindowController)?.windowWillReturnUndoManager(window) === manager))")
+                            + "controller answer is window's: \((window.windowController as? EditorWindowController)?.windowWillReturnUndoManager(window) === manager), "
+                            + "target validates Undo now: \((target as? NSMenuItemValidation)?.validateMenuItem(undo).description ?? "no validator"))")
                     }
                     try driver.capture("ledger-busy-waiting", target: window)
                     try driver.record("Ledger busy rapid begin", fields: ["ledgerSHA256": held.1, "undoEnabled": undo.isEnabled,

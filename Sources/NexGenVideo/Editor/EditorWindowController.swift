@@ -5,6 +5,34 @@ final class EditorWindow: NSWindow {
     override var undoManager: UndoManager? {
         (windowController as? EditorWindowController)?.windowWillReturnUndoManager(self) ?? super.undoManager
     }
+
+    // AppKit's own Undo/Redo action and validation bypass the override above.
+    private var responderUndoManager: UndoManager? { firstResponder?.undoManager ?? undoManager }
+
+    @objc func undo(_ sender: Any?) {
+        guard let manager = responderUndoManager, manager.canUndo else { return }
+        manager.undo()
+    }
+
+    @objc func redo(_ sender: Any?) {
+        guard let manager = responderUndoManager, manager.canRedo else { return }
+        manager.redo()
+    }
+
+    override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case Selector(("undo:")):
+            let manager = responderUndoManager
+            menuItem.title = manager?.undoMenuItemTitle ?? menuItem.title
+            return manager?.canUndo == true
+        case Selector(("redo:")):
+            let manager = responderUndoManager
+            menuItem.title = manager?.redoMenuItemTitle ?? menuItem.title
+            return manager?.canRedo == true
+        default:
+            return super.validateMenuItem(menuItem)
+        }
+    }
 }
 
 /// Window controller that handles keyboard shortcuts via the responder chain.
