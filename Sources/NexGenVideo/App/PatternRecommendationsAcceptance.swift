@@ -24,7 +24,7 @@ enum PatternRecommendationsAcceptance {
             let beforeGates = try Data(contentsOf: root.appendingPathComponent(PipelineLayout.gatesFile))
             try beforeGates.write(to: directory.appendingPathComponent("pattern-gates-before.yaml"))
             try await driver.click("editor.workspace.production", in: window, enabled: false)
-            try await driver.click("pipeline.overview.select.brief", in: window, enabled: false)
+            try await ProductionV2PlanningAcceptance.clickOverviewRow("brief", in: window, driver: driver)
             try await driver.wait("native pattern disclosure") {
                 ["expanded", "collapsed"].contains(driver.text("production.pattern.open", in: window) ?? "missing")
             }

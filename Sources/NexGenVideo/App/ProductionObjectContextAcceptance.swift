@@ -92,7 +92,7 @@ enum ProductionObjectContextAcceptance {
                     }
                     try await driver.click("editor.workspace.production", in: window, enabled: false)
                     if !editor.inspectorPanelVisible { try await AppNativeMenuAcceptance.choose(["View", "Inspector"], in: window, driver: driver) }
-                    try await driver.click("pipeline.overview.select.shotlist", in: window, enabled: false)
+                    try await ProductionV2PlanningAcceptance.clickOverviewRow("shotlist", in: window, driver: driver)
                     try await driver.click("production.plan.select." + link.shotID, in: window)
                     try await driver.wait("actual selected production shot") {
                         editor.productionPlanSelection?.shotID == link.shotID

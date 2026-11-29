@@ -66,8 +66,15 @@ enum ProductionV2PlanningAcceptance {
 
     static func selectPhase(_ phase: String, context: ProductionPlanningAcceptanceFixture.Context,
                             driver: ProductionVisualSourcesDriver) async throws {
-        try await driver.click("pipeline.overview.select." + phase, in: driver.window, enabled: false)
+        try await clickOverviewRow(phase, in: driver.window, driver: driver)
         try await driver.wait("selected phase " + phase) { context.editor.productionSelectedPhase == phase }
+    }
+
+    // The Workflow overview reloads after a workspace switch; its row exists only once loading ends.
+    static func clickOverviewRow(_ phase: String, in window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
+        let id = "pipeline.overview.select." + phase
+        try await driver.wait("Workflow overview lists " + phase, seconds: 30) { driver.text(id, in: window) != nil }
+        try await driver.click(id, in: window, enabled: false)
     }
 
     static func approve(_ phase: String, artifact: String, next: String?, context: ProductionPlanningAcceptanceFixture.Context,
