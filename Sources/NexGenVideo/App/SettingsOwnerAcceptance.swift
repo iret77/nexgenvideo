@@ -124,7 +124,14 @@ enum SettingsOwnerAcceptance {
         let catalog = ModelCatalog(preferences: preferences)
         guard let entry = FalModelRegistry.model(for: "fal-ai/qwen-image")?.entry else { throw GateBlocked("The actual image adapter fixture is missing.") }
         catalog.load(entries: [entry])
-        let store = ModelCapabilityResearchStore(fileURL: directory.appendingPathComponent("research.v1.json"))
+        // The store accepts only Application Support or the temporary directory; this one is the isolated home's.
+        let storeURL = AppPaths.applicationSupport.appendingPathComponent("ModelCapabilityResearch", isDirectory: true)
+            .appendingPathComponent(suite + ".json")
+        guard storeURL.standardizedFileURL.resolvingSymlinksInPath().path
+            .hasPrefix(isolatedHome.standardizedFileURL.resolvingSymlinksInPath().path + "/") else {
+            throw GateBlocked("The platform did not isolate the capability research store.")
+        }
+        let store = ModelCapabilityResearchStore(fileURL: storeURL)
         let researchRuns = ResearchRunCounter()
         let cancelledRunWait = Duration.seconds(ModelCapabilityResearchController.maximumResearchDurationSeconds)
         let research = ModelCapabilityResearchController(store: store, locateExecutable: { URL(fileURLWithPath: "/native-acceptance/fake-claude") },
