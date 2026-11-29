@@ -143,11 +143,12 @@ def manual_generation_extended_evidence(row, output):
             or any(item.get("closed") is not True for item in moods)):
             return False
         fields = [item["field"] for item in inputs if item.get("kind") == "text" and isinstance(item.get("field"), dict)]
-        for identifier, count in {"generation.edit.intent": 4, "generation.edit.lyrics": 1,
-                                  "agent.dialog.direction": 1, "music.intent": 1, "generation.edit.duration": 1}.items():
+        # Text editors (intent, lyrics) commit as typed; single-line and vertical text fields commit with Tab.
+        for identifier, count, commit in (("generation.edit.intent", 4, "Typing"), ("generation.edit.lyrics", 1, "Typing"),
+                                          ("agent.dialog.direction", 1, "Tab"), ("music.intent", 1, "Tab"), ("generation.edit.duration", 1, "Tab")):
             selected = [field for field in fields if field.get("id") == identifier]
             if len(selected) != count or any(not field.get("expected") or field.get("expected") != field.get("actual")
-                or field.get("stage") != "commit-requested" or field.get("commitInput") != "Tab" for field in selected):
+                or field.get("stage") != "commit-requested" or field.get("commitInput") != commit for field in selected):
                 return False
         if len(images) != 14 or len(set(images)) != 14 or any(not any(name.endswith("-" + label + ".png") for name in images) for label in IMAGES):
             return False

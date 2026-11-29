@@ -112,7 +112,7 @@ enum ManualGenerationAcceptance {
             try await driver.click("generation.media.type.Video", in: window, enabled: false)
             try await driver.picker("generation.media.model", title: sourceOnly.displayName, expected: sourceOnly.id, in: window)
             let sourceIntent = "Preserve the source composition and motion."
-            try await driver.fill("generation.media.intent", value: sourceIntent, in: window, requireFocusExit: true)
+            try await driver.fill("generation.media.intent", value: sourceIntent, in: window)
             let sourceSlotBefore = try require(driver.text("generation.media.slot.Source Video", in: window), "The native source slot is missing.")
             let reviewEnabledBefore = try require(driver.state("generation.media.review", in: window), "The native Review control is missing.")
             guard sourceSlotBefore.isEmpty, !reviewEnabledBefore else {

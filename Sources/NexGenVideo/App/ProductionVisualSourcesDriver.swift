@@ -1094,6 +1094,9 @@ final class ProductionVisualSourcesDriver {
         try await wait("type " + id) { evidence("type"); return ownership() && editor?.string == value }
         // A text editor's binding is live and Tab would type into it, so it is committed by typing alone.
         let textArea = (owner as? NSTextView).map { !$0.isFieldEditor } == true
+        if textArea, requireFocusExit, commitByClicking == nil {
+            throw GateBlocked("A text editor keeps focus while typing; name the control whose click leaves it: " + id)
+        }
         var tabDelivery: [String: Double]?
         if let commitByClicking {
             try await click(commitByClicking, in: target, enabled: false)

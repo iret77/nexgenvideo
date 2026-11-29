@@ -1006,7 +1006,7 @@ def manual_generation_evidence(rows, output, scale):
     intent = "A single red circle on a pale wall, static wide composition."
     if ([field.get("expected") for field in fields] != [intent, intent + " Soft side lighting.", "Preserve the source composition and motion."]
         or not all(field.get("id") == "generation.media.intent" and field.get("actual") == field["expected"]
-                   and field.get("commitInput") == "Tab" and field.get("stage") == "commit-requested" for field in fields)):
+                   and field.get("commitInput") == "Typing" and field.get("stage") == "commit-requested" for field in fields)):
         return False, []
     boundary = next(index for index, item in enumerate(inputs) if item.get("kind") == "verified-state" and item.get("label") == expected_labels[2])
     sequence = []

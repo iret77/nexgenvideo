@@ -41,7 +41,7 @@ class ManualGenerationEvidenceTests(unittest.TestCase):
         def pointer(key): inputs.append({"kind": "pointer", "id": key})
         def menu(label): inputs.append({"kind": "menu", "id": "generation.media.model", "closed": True, "path": [label]})
         def text(value): inputs.append({"kind": "text", "field": {"id": "generation.media.intent", "expected": value,
-            "actual": value, "commitInput": "Tab", "stage": "commit-requested"}})
+            "actual": value, "commitInput": "Typing", "stage": "commit-requested"}})
         def state(index): inputs.append({"kind": "verified-state", "label": states[index][0], "evidence": states[index][1]})
         pointer("generation.media.type.Image"); menu("Image model"); text(values[0])
         for key in ("generation.media.review", "generation.media.package.details", "generation.media.package.copy-prompt", "generation.media.package.copy-package"): pointer(key)
@@ -70,6 +70,15 @@ class ManualGenerationEvidenceTests(unittest.TestCase):
                 changed[key].pop(index)
                 with self.subTest(key=key, index=index):
                     self.assertFalse(self.accepts(changed))
+
+    def test_text_editor_and_text_field_commit_inputs_are_not_interchangeable(self):
+        for identifier, wrong in (("generation.media.intent", "Tab"), ("generation.edit.intent", "Tab"),
+                                  ("generation.edit.lyrics", "Pointer:generation.edit.review"), ("music.intent", "Typing")):
+            changed = copy.deepcopy(self.row)
+            next(row for row in changed["interactions"] if row.get("kind") == "text"
+                 and row["field"].get("id") == identifier)["field"]["commitInput"] = wrong
+            with self.subTest(identifier=identifier):
+                self.assertFalse(self.accepts(changed))
 
     def test_actual_isolated_discovery_observation_is_required(self):
         for field, value in (("liveProvider", True), ("endpointIDs", ["fal-ai/flux/dev"]), ("requests", [])):
