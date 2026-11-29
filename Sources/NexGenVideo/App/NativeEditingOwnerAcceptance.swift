@@ -377,6 +377,7 @@ final class NativeMenuKeyboardPath {
     private var releasedAt: TimeInterval?
     private var moves = 0
     private var depth = -1
+    private var submenuBegan = false
     private(set) var root: NSMenu?
     private(set) var menus: [[String]] = []
     private(set) var keys: [[String: Any]] = []
@@ -429,6 +430,7 @@ final class NativeMenuKeyboardPath {
     }
 
     private func begin(_ menu: NSMenu) {
+        if root != nil, depth > 0, menu === current { submenuBegan = true }
         guard root == nil, !path.isEmpty, accepts(menu) else { return }
         root = menu
         enter(menu)
@@ -445,6 +447,7 @@ final class NativeMenuKeyboardPath {
         target = nil
         moves = 0
         depth += 1
+        submenuBegan = false
     }
 
     // SwiftUI may fill or rebuild a menu's items once it opens, so the target is resolved from what the open menu holds.
@@ -471,13 +474,13 @@ final class NativeMenuKeyboardPath {
         guard now - released >= 0.1 else { return }
         let highlighted = menu.highlightedItem
         if let pending {
-            if highlighted === pending.from {
-                if now - pending.at < 1 { return }
-                // A resent key could still trail Return, so an unanswered arrow ends the choice instead.
-                guard pending.key == "Right" else {
-                    fail("The native menu did not answer " + pending.key + " (highlighted: " + (highlighted?.title ?? "none") + ").")
-                    return
-                }
+            // A keyboard-opened submenu answers Right by tracking or by highlighting its first item.
+            let answered = pending.key == "Right" ? submenuBegan || highlighted != nil : highlighted !== pending.from
+            if !answered {
+                if now - pending.at < 2 { return }
+                // A resent key could still trail Return, so an unanswered key ends the choice instead.
+                fail("The native menu did not answer " + pending.key + " (highlighted: " + (highlighted?.title ?? "none") + ").")
+                return
             }
             self.pending = nil
         }
