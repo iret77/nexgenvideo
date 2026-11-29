@@ -70,6 +70,7 @@ class SpatialUIEvidenceTests(unittest.TestCase):
                     "screenshots": [name + ".png"], "progress": name + ".json"}
                 if case == "nativeBibleUI":
                     row.update(bible_row(scale))
+                    row["requestedViewport"] = [960, 640]
                 if case in CANCELLATIONS:
                     prefix = "spatial-clay-" if case == "nativeClayUI" else "visual-bible-"
                     row["screenshots"] = [prefix + str(int(scale * 100)) + "-0-cancelled-during-hash.png"]
@@ -121,6 +122,15 @@ class SpatialUIEvidenceTests(unittest.TestCase):
                 row[field] = value
                 (self.directory / row["progress"]).write_text(json.dumps(row))
                 self.assertFalse(validate(report, self.directory), (case, field, value))
+
+    def test_bible_viewport_is_measured_against_its_request(self):
+        for field, value in (("viewport", [1440, 960]), ("viewport", [960.5, 640]), ("viewport", None),
+                             ("requestedViewport", [1440, 960]), ("requestedViewport", None)):
+            report = self.fixture()
+            row = report["nativeBibleUI"][1]
+            row[field] = value
+            (self.directory / row["progress"]).write_text(json.dumps(row))
+            self.assertFalse(validate(report, self.directory), (field, value))
 
     def test_actual_partial_hash_and_distinct_cancelled_callers_are_required(self):
         mutations = [("operation", "invalid"), ("operation", "00000000-0000-0000-0000-000000000000"),

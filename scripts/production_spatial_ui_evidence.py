@@ -24,6 +24,16 @@ CASES = {
 }
 
 
+REQUESTED_VIEWPORT = {"nativeBibleUI"}
+
+
+def viewport_matches(case, row):
+    if row.get("viewport") != [960, 640]:
+        return False
+    return case not in REQUESTED_VIEWPORT or (row.get("requestedViewport") == [960, 640]
+        and row["viewport"] == row["requestedViewport"])
+
+
 def sha256_text(value):
     return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
 
@@ -145,7 +155,7 @@ def validate_cases(report, directory, cases):
                 interactions = row["interactions"]
                 states = {item.get("label"): item.get("evidence", {}) for item in interactions if item.get("kind") == "verified-state"}
                 pointers = {item.get("id") for item in interactions if item.get("kind") == "pointer"}
-                if (row.get("viewport") != [960, 640] or not controls.issubset(pointers) or label not in states
+                if (not viewport_matches(case, row) or not controls.issubset(pointers) or label not in states
                     or not all(states[label].get(key) is True for key in flags)
                     or not any(item.get("kind") == "visible-group" and item.get("frames") for item in interactions)
                     or (case in OBSERVATIONS and not OBSERVATIONS[case](states[label], row))):

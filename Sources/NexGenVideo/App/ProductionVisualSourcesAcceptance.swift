@@ -166,9 +166,11 @@ enum ProductionVisualSourcesAcceptance {
                 try await driver.reveal(prefix + "failure", in: sheet)
                 try driver.capture("external-stale", target: sheet)
                 try await close(sheet)
+                let observed = try observedViewport(window)
                 var result = driver.result()
                 let inspections = driver.interactions.filter { $0["kind"] as? String == "pointer" && $0["id"] as? String == "production.image-inspection.close" }.count
-                result.merge(["scale": scale, "viewport": [960, 640], "sourceFilePanel": sourceFilePanel, "sourcePreviewAndAssignment": sourcePreviewAndAssignment,
+                result.merge(["scale": scale, "requestedViewport": viewportValue(requestedViewport),
+                    "viewport": viewportValue(observed), "sourceFilePanel": sourceFilePanel, "sourcePreviewAndAssignment": sourcePreviewAndAssignment,
                     "changedTimeRevokesPreview": changedTimeRevokesPreview, "externalPreviewAndAssignment": externalPreviewAndAssignment,
                     "nativeImageInspection": inspections >= 3, "imageInspections": inspections,
                     "filePanelCancel": filePanelCancel, "preparedCancelUnchanged": preparedCancelUnchanged, "staleAssignmentUnchanged": staleAssignmentUnchanged,
@@ -354,10 +356,12 @@ enum ProductionVisualSourcesAcceptance {
                     return digest
                 }.value
                 try driver.capture("reloaded-assigned", target: window)
+                let observed = try observedViewport(window)
                 var result = driver.result()
                 let inspected = driver.interactions.contains { $0["kind"] as? String == "pointer" && $0["id"] as? String == "production.image-inspection.close" }
                 let cancelDigests = [afterLoadingClose, afterHashCancel, afterPreparedCancel]
-                result.merge(["scale": scale, "viewport": [960, 640], "cameraSelections": selections,
+                result.merge(["scale": scale, "requestedViewport": viewportValue(requestedViewport),
+                    "viewport": viewportValue(observed), "cameraSelections": selections,
                     "nativeSceneAndCameraSelection": selections.count == 5 && selections.allSatisfy {
                         $0["sceneID"] as? String == scene.id.uuidString && $0["cameraID"] as? String == camera.id },
                     "requiredPurpose": selections.count == 5 && selections.allSatisfy {
@@ -385,16 +389,22 @@ enum ProductionVisualSourcesAcceptance {
         guard let window = context.document.windowControllers.compactMap({ $0 as? EditorWindowController }).first?.window else {
             throw failed("The real document window is unavailable.")
         }
-        window.setContentSize(NSSize(width: 960, height: 640)); window.center(); window.makeKeyAndOrderFront(nil)
+        window.setContentSize(requestedViewport); window.center(); window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         return window
     }
     private static func requireViewport(_ window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
         try await driver.wait("minimum document viewport") {
             window.contentView?.layoutSubtreeIfNeeded()
-            return window.contentView?.bounds.size == NSSize(width: 960, height: 640)
+            return window.contentView?.bounds.size == requestedViewport
         }
     }
+    private static let requestedViewport = NSSize(width: 960, height: 640)
+    private static func observedViewport(_ window: NSWindow) throws -> NSSize {
+        guard let size = window.contentView?.bounds.size else { throw failed("The real document window has no content.") }
+        return size
+    }
+    private static func viewportValue(_ size: NSSize) -> [Double] { [Double(size.width), Double(size.height)] }
     private static func readBoard(_ context: ProductionPlanningAcceptanceFixture.Context) async throws -> StoryboardBundleSnapshot {
         let root = context.dataRoot
         return try await Task.detached { try PlanningWriterIO.storyboard(dataRoot: root, requireVisuals: false) }.value
