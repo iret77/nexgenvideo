@@ -457,7 +457,7 @@ struct PipelinePanelView: View {
     }
 
     private func continuePhase(_ phase: String) {
-        editor.continueProductionPhase(phase, diagnostic: approvalReadiness.blocker)
+        editor.continueProductionPhase(phase, diagnostic: approvalReadiness.blocker, approvable: approvalReadiness.isReady)
     }
 
     @ViewBuilder
