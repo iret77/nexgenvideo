@@ -3,6 +3,7 @@ import SwiftUI
 
 struct AgentPanelView: View {
     @Environment(EditorViewModel.self) var editor
+    @Environment(\.interfaceScale) private var interfaceScale
     var presentation: AgentPanelPresentation = .tasks
     var replayTranscriptOnly = false
     var onClose: (() -> Void)?
@@ -511,6 +512,7 @@ struct AgentPanelView: View {
             }
         }
         .scrollBounceBehavior(.basedOnSize)
+        // Until measured it is uncapped and yields to the composer and the transcript minimum.
         .frame(maxHeight: statusRegionHeight)
     }
 
@@ -571,7 +573,7 @@ struct AgentPanelView: View {
 
     @State private var showDecisionHistory = false
     @State private var showDiagnostics = false
-    @State private var statusRegionHeight: CGFloat = 0
+    @State private var statusRegionHeight: CGFloat?
     @State private var messageScrollPosition = ScrollPosition(idType: String.self)
     @State private var showUtilities = false
     @State private var discoveredPlugins: [PluginCommandCatalog.PluginInfo] = []
@@ -756,6 +758,11 @@ struct AgentPanelView: View {
             && service.canStream && service.pendingFunction == nil
     }
 
+    private var transcriptHasContent: Bool {
+        !taskItems.isEmpty || showsTaskChoices || statusOwnerIsRunning
+            || (currentFailureMessage != nil && surfaceState.dockOwner == .composer)
+    }
+
     private var taskResult: some View {
         let items = taskItems
         let latestMessage = items.compactMap { item -> AgentMessage? in
@@ -823,6 +830,7 @@ struct AgentPanelView: View {
             }
             .scrollPosition($messageScrollPosition)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .frame(minHeight: transcriptHasContent ? AppTheme.ComponentSize.agentTranscriptMinHeight * interfaceScale : AppTheme.Spacing.none)
             if let last = items.last {
                 WrapLayout(spacing: AppTheme.Spacing.sm) {
                     Button("Latest message") { messageScrollPosition.scrollTo(id: last.id, anchor: .bottom) }
