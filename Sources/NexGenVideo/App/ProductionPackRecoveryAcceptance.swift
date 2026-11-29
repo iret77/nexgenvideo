@@ -15,6 +15,9 @@ enum ProductionPackRecoveryAcceptance {
 
     @MainActor private final class TerminationDelegate: AppCommandResponder, NSApplicationDelegate {
         private let production = AppDelegate()
+        func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
+            production.applicationShouldOpenUntitledFile(sender)
+        }
         func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
             production.applicationShouldTerminate(sender)
         }
