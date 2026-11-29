@@ -143,7 +143,7 @@ class LedgerAttributeOwnerEvidenceTests(unittest.TestCase):
         self.assertEqual(validate(self.root, 1.0)["attributeKey"], "lighting")
 
     def test_busy_native_sequence_is_required(self):
-        for fault in ("missing-stop", "menu-enabled", "delivery", "busy-bytes", "missing-image", "missing-subpath", "missing-begin-marker"):
+        for fault in ("missing-stop", "menu-enabled", "delivery", "busy-bytes", "missing-image", "missing-subpath", "missing-begin-marker", "stop-not-released"):
             with self.subTest(fault=fault):
                 result = ledger_fixture(self.root)
                 if fault == "busy-bytes": (self.root / "ledger-busy-after.yaml").write_bytes(b"another revision")
@@ -155,6 +155,10 @@ class LedgerAttributeOwnerEvidenceTests(unittest.TestCase):
                     result.pop("busyUndo")
                     put(self.root / result["native"]["progress"], {**result["native"], "failure": None})
                     put(self.root / "ledger-owner-result.json", result)
+                elif fault == "stop-not-released":
+                    result["busyUndo"]["stopReleasedAgent"] = False
+                    put(self.root / "ledger-owner-result.json", result)
+                    self.edit_actions(lambda rows: next(row for row in rows if row.get("label") == "Ledger busy native Stop completed")["evidence"].update(stopReleasedAgent=False))
                 elif fault == "missing-begin-marker":
                     self.edit_actions(lambda rows: rows.__setitem__(slice(None), [row for row in rows if row.get("label") != "Ledger busy rapid begin"]))
                 elif fault == "missing-stop":

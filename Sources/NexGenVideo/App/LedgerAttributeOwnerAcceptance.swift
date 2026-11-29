@@ -163,7 +163,7 @@ enum LedgerAttributeOwnerAcceptance {
                     try await driver.click("agent.stop", in: agentWindow)
                     try await driver.wait("native Stop releases the actual held agent") { !runtime.isHolding && !editor.agentService.isStreaming }
                     busyUndo = ["beforeSHA256": held.1, "afterRapidSHA256": afterRapid.1,
-                        "deliveredModifiers": delivery.modifiers, "stopReleasedAgent": true]
+                        "deliveredModifiers": delivery.modifiers, "stopReleasedAgent": !runtime.isHolding && !editor.agentService.isStreaming]
                     try driver.record("Ledger busy native Stop completed", fields: busyUndo)
                 }
                 try await driver.wait("actual Ledger " + name) { editor.engineStateRevision > revision }
