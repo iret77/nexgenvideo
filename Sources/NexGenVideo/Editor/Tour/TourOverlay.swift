@@ -74,9 +74,11 @@ struct TourOverlay: View {
             Text("Step \(index) of \(tour.spotlightCount)")
                 .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.medium)
                 .foregroundStyle(AppTheme.Text.tertiaryColor)
+                .reviewAcceptanceProbe("tour.progress", text: "Step \(index) of \(tour.spotlightCount)")
             Text(step.title)
                 .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
                 .foregroundStyle(AppTheme.Text.primaryColor)
+                .reviewAcceptanceProbe("tour.title", text: step.title)
             Text(step.instruction)
                 .interfaceFont(size: AppTheme.Typography.ui)
                 .foregroundStyle(AppTheme.Text.secondaryColor)
@@ -86,12 +88,15 @@ struct TourOverlay: View {
                 Button("Skip") { tour.end() }
                     .buttonStyle(.capsule)
                     .keyboardShortcut(.cancelAction)
+                    .reviewAcceptanceProbe("tour.skip")
                 Spacer()
                 Button("Back") { tour.back() }
                     .buttonStyle(.capsule)
+                    .reviewAcceptanceProbe("tour.back")
                 Button("Next") { tour.advance() }
                     .buttonStyle(.capsule(.prominent))
                     .keyboardShortcut(.defaultAction)
+                    .reviewAcceptanceProbe("tour.next")
             }
             .padding(.top, AppTheme.Spacing.xs)
         }
@@ -108,6 +113,7 @@ struct TourOverlay: View {
                     .interfaceFont(size: AppTheme.Typography.display, weight: AppTheme.FontWeight.light)
                     .tracking(AppTheme.Tracking.tight)
                     .foregroundStyle(AppTheme.Text.primaryColor)
+                    .reviewAcceptanceProbe("tour.title", text: step.title)
                 Text(step.instruction)
                     .interfaceFont(size: AppTheme.Typography.ui)
                     .foregroundStyle(AppTheme.Text.secondaryColor)
@@ -118,10 +124,12 @@ struct TourOverlay: View {
                 Button("Skip") { tour.end() }
                     .buttonStyle(.capsule(.secondary, size: .regular))
                     .keyboardShortcut(.cancelAction)
+                    .reviewAcceptanceProbe("tour.skip")
                 Spacer()
                 Button("Next") { tour.advance() }
                     .buttonStyle(.capsule(.prominent, size: .regular))
                     .keyboardShortcut(.defaultAction)
+                    .reviewAcceptanceProbe("tour.next")
             }
             .padding(.top, AppTheme.Spacing.lg)
         }
@@ -149,6 +157,7 @@ struct TourOverlay: View {
                 Text(step.title)
                     .interfaceFont(size: AppTheme.Typography.title, weight: AppTheme.FontWeight.semibold)
                     .foregroundStyle(AppTheme.Text.primaryColor)
+                    .reviewAcceptanceProbe("tour.title", text: step.title)
                 Text(step.instruction)
                     .interfaceFont(size: AppTheme.Typography.ui)
                     .foregroundStyle(AppTheme.Text.secondaryColor)
@@ -165,6 +174,7 @@ struct TourOverlay: View {
                 Button("Start creating") { tour.end() }
                     .buttonStyle(.capsule(.prominent, size: .regular))
                     .keyboardShortcut(.defaultAction)
+                    .reviewAcceptanceProbe("tour.finish")
             }
         }
         .padding(AppTheme.Spacing.xxl)
@@ -190,6 +200,7 @@ struct TourOverlay: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .reviewAcceptanceProbe("tour.link." + title)
     }
 
     /// Place the spotlight card adjacent to the highlighted region

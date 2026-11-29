@@ -197,6 +197,7 @@ struct FeedbackView: View {
             .controlSize(.large)
             .disabled(!canSubmit)
             .keyboardShortcut(.return, modifiers: [.command])
+            .reviewAcceptanceProbe("feedback.send", state: canSubmit)
         }
     }
 

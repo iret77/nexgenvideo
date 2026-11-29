@@ -117,17 +117,22 @@ private struct SavedProjectReloadView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
-            Text(editor.recoveryDiscardInProgress ? "Reloading saved project…" : "Saved project could not be loaded")
-                .interfaceFont(size: AppTheme.Typography.section, weight: AppTheme.FontWeight.semibold)
-            Text(editor.recoveryDiscardInProgress
+            let title = editor.recoveryDiscardInProgress ? "Reloading saved project…" : "Saved project could not be loaded"
+            let message = editor.recoveryDiscardInProgress
                 ? "Editing and saving will resume when the saved project finishes loading."
-                : "Editing and saving are paused to protect your saved project. Retry reload, or close and reopen this project.")
+                : "Editing and saving are paused to protect your saved project. Retry reload, or close and reopen this project."
+            Text(title)
+                .interfaceFont(size: AppTheme.Typography.section, weight: AppTheme.FontWeight.semibold)
+                .reviewAcceptanceProbe("reload.title", text: title)
+            Text(message)
                 .foregroundStyle(AppTheme.Text.secondaryColor)
                 .fixedSize(horizontal: false, vertical: true)
+                .reviewAcceptanceProbe("reload.message", text: message)
             if editor.recoveryDiscardInProgress { ProgressView() }
             Button("Retry reload") { editor.discardRecoveredWork() }
                 .buttonStyle(.capsule(.prominent, size: .regular))
                 .disabled(editor.recoveryDiscardInProgress)
+                .reviewAcceptanceProbe("reload.retry", state: !editor.recoveryDiscardInProgress)
         }
         .interfaceFont(size: AppTheme.Typography.ui)
         .padding(AppTheme.Spacing.xl)

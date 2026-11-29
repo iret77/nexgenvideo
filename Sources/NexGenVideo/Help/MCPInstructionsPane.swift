@@ -82,6 +82,7 @@ struct MCPInstructionsPane: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, AppTheme.Spacing.mdLg)
                     .padding(.vertical, AppTheme.Spacing.smMd)
+                    .reviewAcceptanceProbe("help.mcp.server-url", text: "Server URL " + mcpEndpoint)
             }
         }
     }

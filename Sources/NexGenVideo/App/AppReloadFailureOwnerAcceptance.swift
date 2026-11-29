@@ -83,7 +83,7 @@ enum AppReloadFailureOwnerAcceptance {
         }
         let pausedTexts = visibleTexts(window)
         guard pausedTexts.contains("Editing and saving are paused to protect your saved project. Retry reload, or close and reopen this project."),
-              AppNativeMenuAcceptance.buttons(in: window).contains(where: { $0.title == "Retry reload" && $0.enabled }),
+              retryEnabled(window, driver: driver) == true,
               editor.isProjectEditingPaused, editor.timeline == recovered else {
             throw GateBlocked("Cancel left no visible explanation and usable recovery action.")
         }
@@ -128,13 +128,11 @@ enum AppReloadFailureOwnerAcceptance {
             }
         }
         try driver.capture("reload-native-commands-blocked", target: window)
-        try AppNativeMenuAcceptance.accessibilityClick("Retry reload", in: window, driver: driver)
+        try await driver.click("reload.retry", in: window)
         try await driver.wait("retry reached real loaded-content apply boundary") {
-            state.retryEntered && visibleTexts(window).contains("Reloading saved project…")
-                && AppNativeMenuAcceptance.buttons(in: window).contains(where: { $0.title == "Retry reload" && !$0.enabled })
+            state.retryEntered && visibleTexts(window).contains("Reloading saved project…") && retryEnabled(window, driver: driver) == false
         }
-        guard visibleTexts(window).contains("Reloading saved project…"),
-              AppNativeMenuAcceptance.buttons(in: window).contains(where: { $0.title == "Retry reload" && !$0.enabled }),
+        guard visibleTexts(window).contains("Reloading saved project…"), retryEnabled(window, driver: driver) == false,
               editor.recoveryDiscardInProgress && editor.isProjectEditingPaused else {
             throw GateBlocked("The held real retry has no honest visible loading state.")
         }
@@ -160,20 +158,15 @@ enum AppReloadFailureOwnerAcceptance {
         return result
     }
 
+    // SwiftUI builds no in-process accessibility tree without an assistive client, so the paused surface is read from its probes.
     private static func visibleTexts(_ window: NSWindow) -> [String] {
-        guard let root = window.contentView else { return [] }
-        var pending: [any NSAccessibilityProtocol] = [root], visited = Set<ObjectIdentifier>(), result = Set<String>()
-        while let element = pending.popLast(), visited.count < 2048 {
-            guard visited.insert(ObjectIdentifier(element)).inserted else { continue }
-            let frame = element.accessibilityFrame()
-            if frame.width > 0 && frame.height > 0 && window.frame.contains(frame) {
-                for text in [element.accessibilityValue() as? String, element.accessibilityTitle(), element.accessibilityLabel()].compactMap({ $0 }) {
-                    result.insert(text)
-                }
-            }
-            pending += (element.accessibilityChildren() ?? []).compactMap { $0 as? any NSAccessibilityProtocol }
+        ["reload.title", "reload.message"].compactMap { id in
+            WorkspaceUIAcceptance.probeFrame(identifier: id, in: window) == nil ? nil : WorkspaceUIAcceptance.probeText(identifier: id, in: window)
         }
-        return result.sorted()
+    }
+
+    private static func retryEnabled(_ window: NSWindow, driver: ProductionVisualSourcesDriver) -> Bool? {
+        WorkspaceUIAcceptance.probeFrame(identifier: "reload.retry", in: window) == nil ? nil : driver.state("reload.retry", in: window)
     }
 
     private static func command(_ code: UInt16, text: String, modifiers: NSEvent.ModifierFlags,
