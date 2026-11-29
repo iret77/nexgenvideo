@@ -45,10 +45,12 @@ enum MediaLibraryAcceptance {
             try await driver.menu("media.menu.View", title: mode.title, in: window)
             try await driver.wait("native media view " + mode.title) { editor.mediaBrowserState(for: .media).viewMode == mode }
         }
-        func undo(_ label: String, until condition: @escaping @MainActor () -> Bool) async throws {
+        @discardableResult func undo(_ label: String, until condition: @escaping @MainActor () -> Bool) async throws -> Bool {
             try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
             try await driver.wait(label, condition)
+            return condition()
         }
+        func itemCount() -> String? { driver.text("media.item-count", in: window) }
         func createFolder(_ name: String, parent: String?) async throws -> String {
             let previous = Set(editor.folders.map(\.id))
             try await driver.click("media.action.New Folder", in: window)
@@ -67,7 +69,8 @@ enum MediaLibraryAcceptance {
             }
             try await workspace(.media)
             try await driver.chooseFile(nil, in: window, trigger: "media.action.Import")
-            guard editor.mediaAssets.isEmpty, editor.timeline == empty else { throw GateBlocked("Cancelled import changed the library.") }
+            let cancelPreserved = editor.mediaAssets.isEmpty && editor.timeline == empty
+            guard cancelPreserved else { throw GateBlocked("Cancelled import changed the library.") }
             try await driver.chooseFile(incoming, in: window, trigger: "media.action.Import")
             try await driver.wait("native folder import", seconds: 45) { editor.mediaAssets.count == 6 && editor.mediaImportProgress == nil }
             var sources: [[String: String]] = []
@@ -80,7 +83,10 @@ enum MediaLibraryAcceptance {
                 }
                 sources.append(["id": asset.id, "filename": filename, "type": type.rawValue, "sha256": try FileDigest.sha256(of: imported)])
             }
-            guard editor.timeline == empty, editor.folders.filter({ $0.name == "Incoming" }).count == 1,
+            let importLeftTimelineEmpty = editor.timeline == empty
+            let folderImported = sources.count == expected.count && editor.mediaAssets.count == expected.count
+                && editor.folders.filter({ $0.name == "Incoming" }).count == 1
+            guard importLeftTimelineEmpty, folderImported,
                   let video = editor.mediaAssets.first(where: { $0.userFacingFilename == "Original.mov" }),
                   let sourceDocument = editor.mediaAssets.first(where: { $0.type == .document }) else {
                 throw GateBlocked("Import did not preserve the folder or inserted media into the timeline.")
@@ -89,32 +95,43 @@ enum MediaLibraryAcceptance {
             try driver.capture("six-file-types", target: window)
             try await driver.click("media.asset." + sourceDocument.id, in: window)
             try await driver.wait("actual document source selection") { editor.selectedMediaAssetIds == [sourceDocument.id] }
-            guard driver.state("source.insert." + sourceDocument.id, in: window) != true,
-                  editor.timeline == empty else { throw GateBlocked("Source documents must not be inserted as timeline clips.") }
+            let documentUnplaceable = driver.state("source.insert." + sourceDocument.id, in: window) != true && editor.timeline == empty
+            guard documentUnplaceable else { throw GateBlocked("Source documents must not be inserted as timeline clips.") }
             try await driver.contextMenu("media.asset." + video.id, path: ["Rename"], in: window)
             try await driver.fill("media.rename." + video.id, value: "Opening movement", in: window, requireFocusExit: true)
             try await driver.wait("native asset rename") { video.libraryDisplayName == "Opening movement" }
-            guard video.userFacingFilename == "Original.mov", editor.mediaManifest.entries.first(where: { $0.id == video.id })?.name == "Opening movement" else {
+            let renamed = video.libraryDisplayName == "Opening movement"
+            let filenamePreserved = video.userFacingFilename == "Original.mov"
+                && editor.mediaManifest.entries.first(where: { $0.id == video.id })?.name == "Opening movement"
+            guard filenamePreserved else {
                 throw GateBlocked("Renaming confused the displayed title with the original filename.")
             }
-            try await undo("native asset rename undo") { video.libraryDisplayName != "Opening movement" }
+            let renameUndone = try await undo("native asset rename undo") { video.libraryDisplayName != "Opening movement" }
             try driver.pressKey(6, characters: "Z", modifiers: [.command, .shift], in: window)
             try await driver.wait("native asset rename redo") { video.libraryDisplayName == "Opening movement" }
+            let renameRedone = video.libraryDisplayName == "Opening movement"
             try await driver.contextMenu("media.asset." + video.id, path: ["Copy Path"], in: window)
-            guard NSPasteboard.general.string(forType: .string) == video.url.path else { throw GateBlocked("Copy Path did not copy the actual selected media path.") }
+            let copiedPath = NSPasteboard.general.string(forType: .string)
+            guard copiedPath == video.url.path else { throw GateBlocked("Copy Path did not copy the actual selected media path.") }
             try await driver.fill("media.search", value: "Original.mov", in: window)
-            try await driver.wait("native original filename search") { driver.text("media.item-count", in: window) == "1" }
+            try await driver.wait("native original filename search") { itemCount() == "1" }
+            var browserCounts = [itemCount()]
             try driver.capture("original-filename-search", target: window)
             try await driver.fill("media.search", value: "", in: window)
-            try await driver.wait("cleared native filename search") { driver.text("media.item-count", in: window) == "6" }
+            try await driver.wait("cleared native filename search") { itemCount() == "6" }
+            browserCounts.append(itemCount())
             try await driver.menu("media.menu.Filter", title: "Image", in: window)
-            try await driver.wait("native type filter") { driver.text("media.item-count", in: window) == "1" && editor.mediaBrowserState(for: .media).filterTypes == [.image] }
+            try await driver.wait("native type filter") { itemCount() == "1" && editor.mediaBrowserState(for: .media).filterTypes == [.image] }
+            browserCounts.append(itemCount())
+            let imageFilterApplied = editor.mediaBrowserState(for: .media).filterTypes == [.image]
             try driver.capture("image-filter", target: window)
             try await driver.menu("media.menu.Filter", title: "Clear Filters", in: window)
-            try await driver.wait("clear native filter") { driver.text("media.item-count", in: window) == "6" }
+            try await driver.wait("clear native filter") { itemCount() == "6" }
+            browserCounts.append(itemCount())
             try await driver.click("media.asset." + video.id, in: window)
             try driver.pressKey(0, characters: "a", modifiers: .command, in: window)
             try await driver.wait("native select all library assets") { editor.selectedMediaAssetIds == Set(editor.mediaAssets.map(\.id)) }
+            let allSelected = editor.selectedMediaAssetIds.count == expected.count && editor.selectedMediaAssetIds == Set(editor.mediaAssets.map(\.id))
             try driver.capture("select-all", target: window)
             try await workspace(.edit)
             try await driver.click("media.asset." + video.id, in: window)
@@ -129,7 +146,8 @@ enum MediaLibraryAcceptance {
             try await driver.wait("single used asset selection") { editor.selectedMediaAssetIds == [video.id] }
             try await driver.contextMenu("media.asset." + video.id, path: ["Delete"], in: window)
             try await driver.wait("native used asset removal") { !editor.mediaAssets.contains(where: { $0.id == video.id }) && editor.timeline.tracks.flatMap(\.clips).isEmpty }
-            try await undo("native used asset deletion undo") { editor.timeline == inserted && editor.mediaAssets.contains(where: { $0.id == video.id }) }
+            let usedRemoved = !editor.mediaAssets.contains(where: { $0.id == video.id }) && editor.timeline.tracks.flatMap(\.clips).isEmpty
+            let usedRestored = try await undo("native used asset deletion undo") { editor.timeline == inserted && editor.mediaAssets.contains(where: { $0.id == video.id }) }
             try await driver.click("media.breadcrumb.__root__", in: window)
             let archive = try await createFolder("Archive", parent: nil)
             try await driver.contextMenu("media.folder-tile." + archive, path: ["Open"], in: window)
@@ -138,23 +156,28 @@ enum MediaLibraryAcceptance {
             try await mode(.flat)
             try await driver.contextMenu("media.asset." + video.id, path: ["Move to Folder", "Selected"], in: window)
             try await driver.wait("native asset move") { editor.mediaAssets.first(where: { $0.id == video.id })?.folderId == nested }
+            let movedIntoNested = editor.mediaAssets.first(where: { $0.id == video.id })?.folderId == nested && editor.folder(id: nested)?.parentFolderId == archive
             try await driver.click("media.breadcrumb.__root__", in: window)
             try await mode(.folder)
             let organized = editor.mediaManifest
             try driver.capture("nested-folders", target: window)
             try await driver.contextMenu("media.folder-tile." + archive, path: ["Delete"], in: window)
-            try await driver.wait("native recursive folder deletion") {
+            func recursivelyDeleted() -> Bool {
                 editor.folder(id: archive) == nil && editor.folder(id: nested) == nil
                     && !editor.mediaAssets.contains(where: { $0.id == video.id }) && editor.timeline.tracks.flatMap(\.clips).isEmpty
             }
-            try await undo("native recursive deletion undo") { editor.mediaManifest == organized && editor.timeline == inserted }
+            try await driver.wait("native recursive folder deletion") { recursivelyDeleted() }
+            let nestedDeleted = recursivelyDeleted()
+            let nestedRestored = try await undo("native recursive deletion undo") { editor.mediaManifest == organized && editor.timeline == inserted }
             try driver.capture("folder-delete-undo", target: window)
             guard document.isDocumentEdited else { throw GateBlocked("The native library edits did not mark the document unsaved.") }
             try driver.pressKey(1, characters: "s", modifiers: .command, in: window)
+            var savedManifest: MediaManifest?
             try await driver.wait("native media library save", seconds: 30) {
                 guard !document.isDocumentEdited,
                       let bytes = try? Data(contentsOf: package.appendingPathComponent(Project.manifestFilename)),
                       let saved = try? JSONDecoder().decode(MediaManifest.self, from: bytes) else { return false }
+                savedManifest = saved
                 return saved == organized
             }
             guard let viewport = window.contentView?.bounds.size, viewport == NSSize(width: 960, height: 640),
@@ -169,7 +192,9 @@ enum MediaLibraryAcceptance {
             reopened.makeWindowControllers()
             var reopenedClosed = false
             defer { if !reopenedClosed { reopened.close() } }
-            guard reopened.editorViewModel.mediaManifest == organized, reopened.editorViewModel.timeline == inserted else {
+            let reopenedExact = savedManifest == organized && reopened.editorViewModel.mediaManifest == organized
+                && reopened.editorViewModel.timeline == inserted
+            guard reopenedExact else {
                 throw GateBlocked("Native library names, folders or clip identities did not survive Save and reopen.")
             }
             reopened.close(); reopenedClosed = true
@@ -179,13 +204,17 @@ enum MediaLibraryAcceptance {
             result["nativeRelink"] = relink
             result["nativeOrganization"] = organization
             result["screenshots"] = driver.screenshots + (relink["screenshots"] as? [String] ?? []) + (organization["screenshots"] as? [String] ?? [])
+            let claims: [String: Bool] = ["nativeFolderImport": folderImported, "cancelPreservedLibrary": cancelPreserved,
+                "importDidNotInsert": importLeftTimelineEmpty, "documentNotPlaceable": documentUnplaceable,
+                "nativeRenameUndoRedo": renamed && renameUndone && renameRedone, "originalFilenamePreserved": filenamePreserved,
+                "nativeCopyPath": copiedPath == video.url.path,
+                "nativeSearchAndFilter": browserCounts == ["1", "6", "1", "6"] && imageFilterApplied,
+                "nativeSelectAll": allSelected, "nativeUsedDeleteUndo": usedRemoved && usedRestored,
+                "nativeNestedMoveDeleteUndo": movedIntoNested && nestedDeleted && nestedRestored, "nativeSaveAndReopen": reopenedExact]
+            for (key, value) in claims { result[key] = value }
             result.merge(["scale": scale, "effectiveScale": effectiveScale,
                 "viewport": [viewport.width, viewport.height], "backingScale": backingScale,
-                "sources": sources.sorted { $0["filename"]! < $1["filename"]! },
-                "nativeFolderImport": true, "cancelPreservedLibrary": true, "importDidNotInsert": true,
-                "documentNotPlaceable": true, "nativeRenameUndoRedo": true, "originalFilenamePreserved": true,
-                "nativeCopyPath": true, "nativeSearchAndFilter": true, "nativeSelectAll": true,
-                "nativeUsedDeleteUndo": true, "nativeNestedMoveDeleteUndo": true, "nativeSaveAndReopen": true]) { _, new in new }
+                "sources": sources.sorted { $0["filename"]! < $1["filename"]! }]) { _, new in new }
             return result
         } catch { driver.failure(error); throw error }
     }
