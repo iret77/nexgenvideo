@@ -186,6 +186,9 @@ enum ProductionV2OwnerAcceptance {
                   reopened.editorViewModel.projectState?.phases.allSatisfy(\.approved) == true else {
                 throw GateBlocked("The saved film has not completed every actual V2 phase.")
             }
+            let reopenedEvidence: [String: Any] = ["canonicalSHA256": after,
+                "approvedPhases": reopened.editorViewModel.projectState?.phases.filter(\.approved).map(\.phase) ?? [],
+                "complete": reopened.editorViewModel.projectState?.isComplete ?? false]
             var objectContext: [[String: Any]] = []
             if mixed {
                 reopened.close(); reopenedClosed = true
@@ -215,13 +218,9 @@ enum ProductionV2OwnerAcceptance {
                 return row
             } ?? []
             var result: [String: Any] = ["workflow": kind.rawValue, "phases": expectedPhases,
-                "nativeGateApprovals": startupGates + coreGates + nativeGates, "allPhasesApproved": true,
+                "nativeGateApprovals": startupGates + coreGates + nativeGates,
                 "viewport": viewport, "executionFixture": mixed ? "mixed_generated_imported" : "private_song_imported",
-                "privateSongBinding": privateBinding, "nativeScriptEdit": true, "nativeMultipleMoments": true,
-                "nativeStoryboardUndoRedo": true, "nativeMomentAssignments": true, "nativeAnimaticMomentChange": true,
-                "nativeShotSourceAndRange": true, "nativeShotUndoRedo": true, "nativeReferences": mixed,
-                "nativePreRenderReview": true, "realCompilerAndHTTPGeneration": mixed, "nativeTakeReview": mixed,
-                "nativeRangeReviewAndInsertUndo": mixed, "savedAndReopened": true, "canonicalSHA256": before,
+                "privateSongBinding": privateBinding, "reopened": reopenedEvidence, "canonicalSHA256": before,
                 "delivery": delivery, "cover": cover as Any? ?? NSNull(), "nativeEvidence": driver.result(),
                 "performanceAlignment": performance as Any? ?? NSNull(), "objectContext": objectContext,
                 "patternEvidenceDirectory": kind == .musicvideo && mixed ? "patterns" as Any : NSNull(),

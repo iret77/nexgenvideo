@@ -322,9 +322,8 @@ def project_evidence(root, analysis, song, lyrics, canonicalizer):
     check(flow.get('complete') is True and flow.get('owner') == owner, 'PROJECT')
     check(owner.get('workflow') == 'musicvideo' and owner.get('executionFixture') == 'private_song_imported'
         and owner.get('retainedProject') == 'approved-project.ngv' and owner.get('phases') == PHASES, 'PHASES')
-    check(all(owner.get(key) is True for key in ('allPhasesApproved', 'savedAndReopened', 'nativeScriptEdit',
-        'nativeMultipleMoments', 'nativeStoryboardUndoRedo', 'nativeMomentAssignments', 'nativeAnimaticMomentChange',
-        'nativeShotSourceAndRange', 'nativeShotUndoRedo', 'nativePreRenderReview')), 'PROJECT')
+    from workspace_ui_acceptance import owner_planning_evidence
+    check(owner_planning_evidence(owner, generated=False), 'PROJECT')
     project = root / 'approved-project.ngv'
     data = project / 'pipeline'
     check(project.is_dir() and not project.is_symlink() and data.is_dir() and not data.is_symlink()

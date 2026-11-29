@@ -190,7 +190,9 @@ enum ProductionV2PlanningAcceptance {
         }
         try driver.record("multiple moments with native Undo and Redo", fields: ["shotID": first.id,
             "momentIDs": restored.timing.shots.first!.moments.map(\.id), "offsetTicks": offset,
-            "shotCount": restored.timing.shots.count, "durationTicks": first.durationTicks])
+            "shotCount": restored.timing.shots.count, "durationTicks": first.durationTicks,
+            "addedRevision": added.storyboard.header.revision, "undoneRevision": undone.storyboard.header.revision,
+            "redoneRevision": restored.storyboard.header.revision])
         try await requestApproval("storyboard", artifact: StoryboardV2.currentPath, context: context)
         try await driver.wait("missing sketches block approval") {
             driver.state("agent.gate.approve", in: window) == false

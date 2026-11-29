@@ -57,6 +57,65 @@ def sha256_string(value):
     return isinstance(value, str) and len(value) == 64 and all(char in "0123456789abcdef" for char in value)
 
 
+def owner_planning_evidence(row, generated):
+    """True only when the owner film's native planning, reopen and (for generated shots) generation records prove each step."""
+    def ints(*values):
+        return all(type(value) is int for value in values)
+    try:
+        states = {}
+        for item in row["nativeEvidence"]["interactions"]:
+            if item.get("kind") == "verified-state":
+                states.setdefault(item.get("label"), []).append(item.get("evidence"))
+        reopened, canonical = row.get("reopened"), row.get("canonicalSHA256")
+        if (not isinstance(canonical, dict) or not canonical or not isinstance(reopened, dict)
+            or reopened.get("canonicalSHA256") != canonical or reopened.get("approvedPhases") != row.get("phases")
+            or reopened.get("complete") is not True):
+            return False
+        single = {}
+        for label in ("native Script revision", "multiple moments with native Undo and Redo", "two moments within one shot",
+                      "native Shot Planning Undo and Redo", "native pre-render inspection"):
+            if len(states.get(label, [])) != 1:
+                return False
+            single[label] = states[label][0]
+        script, moments = single["native Script revision"], single["multiple moments with native Undo and Redo"]
+        animatic, shot = single["two moments within one shot"], single["native Shot Planning Undo and Redo"]
+        moment_ids = moments.get("momentIDs")
+        if (not ints(script.get("before"), script.get("after")) or script["after"] <= script["before"]
+            or not isinstance(script.get("title"), str) or not script["title"]
+            or not isinstance(moment_ids, list) or len(moment_ids) < 2 or len(set(moment_ids)) != len(moment_ids)
+            or not ints(moments.get("addedRevision"), moments.get("undoneRevision"), moments.get("redoneRevision"))
+            or not moments["addedRevision"] < moments["undoneRevision"] < moments["redoneRevision"]
+            or not all(animatic.get(key) is True for key in ("playingWhenLeaving", "stoppedAfterLeaving", "playbackDetached"))
+            or not sha256_string(animatic.get("firstImageSHA256")) or not sha256_string(animatic.get("secondImageSHA256"))
+            or animatic["firstImageSHA256"] == animatic["secondImageSHA256"]
+            or not ints(shot.get("before"), shot.get("applied"), shot.get("undone"), shot.get("redone"))
+            or not shot["before"] < shot["applied"] < shot["undone"] < shot["redone"]
+            or not all(sha256_string(single["native pre-render inspection"].get(key)) for key in ("fingerprint", "reviewEvidenceSHA256"))):
+            return False
+        sketches, ranges = states.get("native sketch assignment", []), states.get("native source range", [])
+        assigned = [sketch.get("momentID") for sketch in sketches]
+        if (not sketches or len(set(assigned)) != len(assigned) or not set(moment_ids) <= set(assigned)
+            or not all(sha256_string(sketch.get("imageSHA256")) and sha256_string(sketch.get("sourceSHA256")) for sketch in sketches)
+            or not ranges or len({item.get("shotID") for item in ranges}) != len(ranges)
+            or not all(isinstance(item.get("shotID"), str) and sha256_string(item.get("sha256")) and item.get("startTicks") == 0
+                       and type(item.get("durationTicks")) is int and item["durationTicks"] > 0 for item in ranges)):
+            return False
+        if generated:
+            references = states.get("native shot reference", [])
+            generations = states.get("real HTTP generation approved natively", [])
+            if (not references or not all(isinstance(item.get("shotID"), str) and isinstance(item.get("assetID"), str)
+                                          and sha256_string(item.get("sha256")) for item in references)
+                or not generations or not all(isinstance(item.get("takeID"), str) and item["takeID"]
+                    and all(sha256_string(item.get(key)) for key in ("outputSHA256", "promptSHA256"))
+                    and type(item.get("providerRequests")) is int and item["providerRequests"] > 0 for item in generations)
+                or len(states.get("native whole-take selection", [])) < 1
+                or len(states.get("native reviewed range selected and inserted", [])) < 1):
+                return False
+        return True
+    except (KeyError, TypeError, AttributeError):
+        return False
+
+
 def valid_native_gate_evidence(rows):
     if (not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows)
         or [row.get("phase") for row in rows] != MUSICVIDEO_PHASES):
@@ -1329,15 +1388,11 @@ def owner_evidence(rows, output, scale, kind, performance=False):
             validate_patterns(directory / "patterns")
         except (KeyError, TypeError, ValueError, OSError, AttributeError):
             return False, []
-    required = ("nativeScriptEdit", "nativeMultipleMoments", "nativeStoryboardUndoRedo", "nativeMomentAssignments",
-                "nativeAnimaticMomentChange", "nativeShotSourceAndRange", "nativeShotUndoRedo", "nativeReferences",
-                "nativePreRenderReview", "realCompilerAndHTTPGeneration", "nativeTakeReview", "nativeRangeReviewAndInsertUndo",
-                "savedAndReopened", "allPhasesApproved")
     if (row.get("scale") != scale or row.get("evidenceDirectory") != name
         or row.get("phases") != (MUSICVIDEO_V2_PHASES if kind == "musicvideo" else CORE_V2_PHASES)
         or row.get("viewport") != {"width": 960, "height": 640, "textScale": scale}
         or row.get("executionFixture") != "mixed_generated_imported"
-        or not all(row.get(key) is True for key in required)
+        or not owner_planning_evidence(row, generated=True)
         or not valid_v2_gates(row.get("nativeGateApprovals"), kind)):
         return False, []
     canonical = row.get("canonicalSHA256", {})

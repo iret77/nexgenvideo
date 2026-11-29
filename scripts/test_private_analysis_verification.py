@@ -247,13 +247,14 @@ def private_project_fixture(root):
         'storyboard.view', 'sequence.build', 'sequence.play', 'sequence.pause', 'sequence.record', 'style.begin', 'style.record', 'export.start',
         'storyboard.native-sketch.confirm', 'render-review.record-native', 'production.assembly.build', 'sequence.whole',
         'export.artwork.frame', 'export.artwork.remove', 'export.qc.recheck']
-    states = {'native Script revision': {'before': 1, 'after': 2},
-        'multiple moments with native Undo and Redo': {'momentIDs': ['one', 'two']}, 'two moments within one shot': {},
+    states = {'native Script revision': {'before': 1, 'after': 2, 'title': 'Edited scene'},
+        'multiple moments with native Undo and Redo': {'momentIDs': ['one', 'two'], 'addedRevision': 3, 'undoneRevision': 4,
+            'redoneRevision': 5}, 'two moments within one shot': {},
         'native Shot Planning Undo and Redo': {}, 'complete native film playback': {},
         'actual exported movie and poster': {'outputSHA256': delivery['outputSHA256'], 'posterSHA256': delivery['posterSHA256']}}
     states['actual exported movie and poster'].update(filmReviewSHA256=verify.checksum(report / 'owner-v2-film-review.json'), timelineSHA256='b' * 64)
     states.update({'two moments within one shot': {'cutUnchanged': True, 'playingWhenLeaving': True, 'stoppedAfterLeaving': True,
-        'playbackDetached': True, 'stoppedTick': 1, 'endTick': 2},
+        'playbackDetached': True, 'stoppedTick': 1, 'endTick': 2, 'firstImageSHA256': '1' * 64, 'secondImageSHA256': '2' * 64},
         'native Shot Planning Undo and Redo': {'before': 1, 'applied': 2, 'undone': 3, 'redone': 4},
         'imported reference contract': {'requiredObligations': [], 'nativeReferenceSelectionClaim': False},
         'reference-only Frames contract': {'requiredFrameRoles': [], 'generatedFrameClaim': False, 'nativePhaseApproval': True},
@@ -265,11 +266,13 @@ def private_project_fixture(root):
     native = {'progress': 'owner-v2-musicvideo.json', 'screenshots': ['intake-location.png'],
         'interactions': [{'kind': 'pointer', 'id': name} for name in pointers]
             + [{'kind': 'verified-state', 'label': name, 'evidence': evidence} for name, evidence in states.items()]
+            + [{'kind': 'verified-state', 'label': 'native sketch assignment',
+                'evidence': {'momentID': moment, 'imageSHA256': image * 64, 'sourceSHA256': '3' * 64}} for moment, image in (('one', '1'), ('two', '2'))]
+            + [{'kind': 'verified-state', 'label': 'native source range',
+                'evidence': {'shotID': shot, 'sha256': '3' * 64, 'startTicks': 0, 'durationTicks': 2400}} for shot in ('s1', 's2')]
             + [{'kind': 'save-panel', 'exactURLVerified': True}]}
     write(report / native['progress'], dict(native, schema='native-visual-source-progress/v1', failure=None))
-    owner = dict.fromkeys(('allPhasesApproved', 'savedAndReopened', 'nativeScriptEdit', 'nativeMultipleMoments',
-        'nativeStoryboardUndoRedo', 'nativeMomentAssignments', 'nativeAnimaticMomentChange', 'nativeShotSourceAndRange',
-        'nativeShotUndoRedo', 'nativePreRenderReview'), True)
+    owner = {'reopened': {'canonicalSHA256': hashes, 'approvedPhases': verify.PHASES, 'complete': True}}
     owner.update(workflow='musicvideo', executionFixture='private_song_imported', retainedProject='approved-project.ngv', phases=verify.PHASES,
         canonicalSHA256=hashes, nativeGateApprovals=gates, delivery=delivery,
         privateSongBinding={'songSHA256': verify.checksum(song), 'analysisSHA256': verify.checksum(report / 'approved-analysis.json'),
@@ -290,7 +293,8 @@ class PrivateProjectBytesTests(unittest.TestCase):
             self.assertEqual(result['executionFixture'], 'private_song_imported')
 
     def test_missing_canonical_changed_media_range_and_saved_project_cannot_qualify(self):
-        for defect in ('song-bytes', 'project-analysis', 'canonical-file', 'export', 'playback', 'measurement-source', 'phase-order', 'missing-action', 'missing-progress'):
+        for defect in ('song-bytes', 'project-analysis', 'canonical-file', 'export', 'playback', 'measurement-source', 'phase-order', 'missing-action', 'missing-progress',
+                       'reopen-incomplete', 'reopen-changed'):
             with self.subTest(defect=defect), tempfile.TemporaryDirectory() as temporary:
                 report, data, analysis, song, lyrics = private_project_fixture(Path(temporary))
                 if defect == 'song-bytes':(data / 'audio/Song.wav').write_bytes(b'substitution')
@@ -306,6 +310,8 @@ class PrivateProjectBytesTests(unittest.TestCase):
                     for name in ('owner-v2-result.json', 'fullflow.json'):
                         path = report / name;value = json.loads(path.read_text());owner = value if name.startswith('owner') else value['owner']
                         if defect == 'phase-order':owner['phases'] = list(reversed(owner['phases']))
+                        elif defect == 'reopen-incomplete':owner['reopened']['complete'] = False
+                        elif defect == 'reopen-changed':owner['reopened']['canonicalSHA256']['gates.yaml'] = '0' * 64
                         else:owner['nativeEvidence']['interactions'] = []
                         path.write_text(json.dumps(value))
                 with self.assertRaises(ValueError):verify.project_evidence(report, analysis, song, lyrics, lambda *args: 'a' * 64)
