@@ -353,8 +353,9 @@ enum AgentActivityAcceptance {
         }
         let detailFrame = windowFrame(detail)
         let detailShown = detail.convert(detail.visibleRect, to: host)
-        let font = NSFont.systemFont(ofSize: AppTheme.Typography.ui * scale)
-        let firstLine = min(detailFrame.height, font.ascender - font.descender + font.leading)
+        // SwiftUI's own rendered line, independent of the font metrics the panel reserves from.
+        let line = NSHostingView(rootView: Text(verbatim: "Ag").font(.system(size: AppTheme.Typography.ui * scale)).fixedSize())
+        let firstLine = min(detailFrame.height, line.fittingSize.height)
         guard !detail.bounds.isEmpty, !detail.visibleRect.isEmpty, abs(top(detailShown) - top(detailFrame)) <= pixel,
               detailShown.height >= firstLine - pixel, host.bounds.contains(detailShown), panelLimit.contains(detailShown) else {
             return "The \(state) live status detail's first line is not visible inside its panel "

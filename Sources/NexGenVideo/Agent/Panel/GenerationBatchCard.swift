@@ -655,6 +655,7 @@ struct GenerationBatchDecisionLayout: SwiftUI.Layout {
 }
 
 struct GenerationBatchProgressView: View {
+    @Environment(\.interfaceScale) private var interfaceScale
     let editor: EditorViewModel
     var batchID: String? = nil
     @State private var expanded = false
@@ -752,7 +753,11 @@ struct GenerationBatchProgressView: View {
 
                         }
                     }
-                }.frame(maxHeight: AppTheme.ComponentSize.agentDecisionMaxHeight)
+                }
+                .interfaceFont(size: AppTheme.Typography.ui)
+                // An expanded list keeps its first row when a decision dock and the transcript compete for height.
+                .frame(minHeight: AppTheme.Typography.lineHeight(AppTheme.Typography.ui, scale: interfaceScale),
+                       maxHeight: AppTheme.ComponentSize.agentDecisionMaxHeight)
             } label: {
                 if batchID != nil, let snapshot = snapshots.first {
                     let completed = snapshot.journal.executions.filter { $0.state == .complete }.count

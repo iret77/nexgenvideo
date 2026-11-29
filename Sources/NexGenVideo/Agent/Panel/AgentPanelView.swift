@@ -91,16 +91,17 @@ struct AgentPanelView: View {
     }
 
     private var panelContents: some View {
-        VStack(spacing: AppTheme.Spacing.none) {
+        let items = taskItems
+        return VStack(spacing: AppTheme.Spacing.none) {
             if presentation != .decision {
                 taskHeader
-                statusRegion
+                statusRegion(items: items)
             }
             if surfaceState.dockOwner != .composer && surfaceState.dockOwner != .backendRecovery {
                 if presentation != .activity { composerDock.layoutPriority(2) }
             }
             if presentation != .decision {
-                taskResult
+                taskResult(items: items)
                 if surfaceState.dockOwner == .composer || surfaceState.dockOwner == .backendRecovery {
                     composerDock.layoutPriority(2)
                 }
@@ -497,8 +498,10 @@ struct AgentPanelView: View {
     }
 
     // Panel-level siblings: approval sign, title and actions keep full height; the status scroll and transcript share the rest.
-    @ViewBuilder private var statusRegion: some View {
+    @ViewBuilder private func statusRegion(items: [AgentTranscriptItem]) -> some View {
         let status = liveStatus
+        let reservesTranscript = transcriptMinHeight(hasItems: !items.isEmpty) > AppTheme.Spacing.none
+        let minHeight = statusMinHeight(detail: status.detail)
         PhaseSpendApprovalIndicator(editor: editor)
         AgentLiveStatusView(
             status: status,
@@ -530,9 +533,16 @@ struct AgentPanelView: View {
             }
         }
         .scrollBounceBehavior(.basedOnSize)
-        // Capped at its content; until measured it splits the free height evenly with the transcript.
-        .frame(maxHeight: statusRegionHeight)
+        // Keeps the detail's first line; beside a decision dock it yields before the dock, never into the transcript minimum.
+        .frame(minHeight: minHeight, maxHeight: statusRegionHeight ?? (reservesTranscript ? minHeight : nil))
+        .layoutPriority(reservesTranscript ? 1 : 0)
         statusDivider
+    }
+
+    private func statusMinHeight(detail: String?) -> CGFloat {
+        guard let detail, !detail.isEmpty else { return AppTheme.Spacing.none }
+        let firstLine = AppTheme.Typography.lineHeight(AppTheme.Typography.ui, scale: interfaceScale)
+        return min(firstLine, statusRegionHeight ?? firstLine)
     }
 
     private var statusDivider: some View {
@@ -778,20 +788,21 @@ struct AgentPanelView: View {
         AgentTranscriptProjection.taskItems(messages: service.messages, isStreaming: service.isStreaming)
     }
 
-    private var showsTaskChoices: Bool {
-        taskItems.isEmpty && !service.isStreaming && !service.isComposerBlocked
+    private var showsTaskChoices: Bool { showsTaskChoices(hasItems: !taskItems.isEmpty) }
+
+    private func showsTaskChoices(hasItems: Bool) -> Bool {
+        !hasItems && !service.isStreaming && !service.isComposerBlocked
             && service.canStream && service.pendingFunction == nil
     }
 
     // Decision docks shrink into their own scroll instead of collapsing the transcript; the repair dock cannot.
     private func transcriptMinHeight(hasItems: Bool) -> CGFloat {
         guard presentation == .tasks, ![.composer, .backendRecovery, .repairRecovery].contains(surfaceState.dockOwner),
-              hasItems || showsTaskChoices || statusOwnerIsRunning else { return AppTheme.Spacing.none }
+              hasItems || showsTaskChoices(hasItems: hasItems) || statusOwnerIsRunning else { return AppTheme.Spacing.none }
         return AppTheme.ComponentSize.agentTranscriptMinHeight * interfaceScale
     }
 
-    private var taskResult: some View {
-        let items = taskItems
+    private func taskResult(items: [AgentTranscriptItem]) -> some View {
         let latestMessage = items.compactMap { item -> AgentMessage? in
             guard case .assistantResult(let message) = item else { return nil }
             return message
@@ -835,7 +846,7 @@ struct AgentPanelView: View {
                             }
                             .id(item.id)
                         }
-                    } else if showsTaskChoices {
+                    } else if showsTaskChoices(hasItems: false) {
                         emptyState
                     } else if statusOwnerIsRunning {
                         VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {

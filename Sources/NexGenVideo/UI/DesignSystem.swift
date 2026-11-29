@@ -20,6 +20,11 @@ extension AppTheme {
         static func validatedScale(_ value: Double) -> Double {
             [standardScale, largeScale, largestScale].contains(value) ? value : standardScale
         }
+
+        static func lineHeight(_ size: CGFloat, scale: CGFloat) -> CGFloat {
+            let font = NSFont.systemFont(ofSize: size * scale)
+            return (font.ascender - font.descender + font.leading).rounded(.up)
+        }
     }
 
     enum Control {
