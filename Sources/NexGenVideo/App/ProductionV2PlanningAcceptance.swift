@@ -104,15 +104,15 @@ enum ProductionV2PlanningAcceptance {
                 }
             }
         }
-        guard context.editor.agentService.messages.last(where: { $0.role == .user && !priorMessages.contains($0.id) }).map({ $0.hidden && $0.userPresentation == nil }) == true else {
-            throw failed("The Core phase handoff was shown as an authored user turn.")
-        }
+        let handoffHidden = context.editor.agentService.messages.last(where: { $0.role == .user && !priorMessages.contains($0.id) })
+            .map({ $0.hidden && $0.userPresentation == nil }) == true
+        guard handoffHidden else { throw failed("The Core phase handoff was shown as an authored user turn.") }
         let gate = try await Task.detached { try YAMLArtifactStore(dataRoot: root).load(Gates.self, at: PipelineLayout.gatesFile).get(phase) }.value
         guard gate.approved else { throw failed("The native approval did not persist its phase.") }
         let after = try await Task.detached { try FileDigest.sha256(of: root.appendingPathComponent(PipelineLayout.gatesFile)) }.value
         guard before != after else { throw failed("Native approval left the persisted gates unchanged.") }
         try driver.record("native approval " + phase, fields: ["phase": phase, "nextPhase": next ?? "complete",
-            "approvedPersisted": gate.approved, "handoffHidden": true, "gatesBeforeSHA256": before, "gatesAfterSHA256": after])
+            "approvedPersisted": gate.approved, "handoffHidden": handoffHidden, "gatesBeforeSHA256": before, "gatesAfterSHA256": after])
     }
 
     static func runStoryboard(context: ProductionPlanningAcceptanceFixture.Context, sourceVideo: URL,
