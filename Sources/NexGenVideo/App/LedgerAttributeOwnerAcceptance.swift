@@ -205,7 +205,7 @@ enum LedgerAttributeOwnerAcceptance {
             try PlanningWriterIO.json(actualBible.0).write(to: output.appendingPathComponent("bible-after.json"))
             try actualBible.2.write(to: output.appendingPathComponent("bible-after.yaml"))
             guard let reopenedWindow = reopened.windowControllers.first?.window else { throw failed("The saved Ledger document did not reopen visibly.") }
-            reopenedWindow.setContentSize(AppTheme.Window.projectMin); reopenedWindow.makeKeyAndOrderFront(nil)
+            reopenedWindow.setContentSize(AppTheme.Window.projectMin); reopenedWindow.center(); reopenedWindow.makeKeyAndOrderFront(nil)
             let reopenedContext = ProductionPlanningAcceptanceFixture.Context(document: reopened, packageURL: context.packageURL,
                 dataRoot: reopenedRoot, executor: ToolExecutor(editor: reopened.editorViewModel))
             try await reopened.editorViewModel.refreshEngineState()
