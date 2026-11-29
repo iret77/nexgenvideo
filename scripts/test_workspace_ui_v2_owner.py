@@ -45,7 +45,6 @@ def owner_fixture(output, scale=1.0, kind="musicvideo"):
                 "storyboard.native-sketch.confirm", "animatic.play", "storyboard.view", "render-review.record-native", "generation-batch.approve",
                 "take.record-pass", "take.save", "take.use", "take.range.play", "take.range.save", "take.range.add",
                 "production.assembly.keep", "production.assembly.rebuild",
-                "production.assembly.cancel-rebuild", "production.assembly.confirm-rebuild",
                 "production.assembly.build", "sequence.build", "sequence.play", "sequence.pause", "sequence.inspect-boundary",
                 "sequence.whole", "sequence.adjacent", "sequence.record", "style.begin", "style.record",
                 "export.artwork.frame", "export.artwork.remove", "export.start", "export.qc.recheck",
@@ -77,6 +76,11 @@ def owner_fixture(output, scale=1.0, kind="musicvideo"):
     states["native assembly drift keep cancel rebuild"] = {"keepPreservedTimeline": True, "cancelPreservedTimeline": True,
         "rebuildRestoredPlan": True, "gatesUnchanged": True, "editedOpacity": 0.5, "editedClipID": "clip1", "rebuiltClipIDs": ["clip2", "clip3"]}
     interactions = [{"kind": "pointer", "id": key} for key in controls]
+    rebuild = interactions.index({"kind": "pointer", "id": "production.assembly.rebuild"})
+    interactions[rebuild + 1:rebuild + 1] = [
+        {"kind": "verified-state", "label": "native-dialog-pointer", "evidence": {"title": "Cancel"}},
+        {"kind": "pointer", "id": "production.assembly.rebuild"},
+        {"kind": "verified-state", "label": "native-dialog-pointer", "evidence": {"title": "Rebuild production cut"}}]
     interactions += [{"kind": "verified-state", "label": key, "evidence": value} for key, value in states.items()]
     interactions += [{"kind": "save-panel", "exactURLVerified": True}, {"kind": "visible-group", "frames": [[0, 0, 100, 50]]}]
     images = ["actual-window.png", "animatic-left-stopped.png"]
@@ -331,6 +335,15 @@ class V2OwnerEvidenceTests(unittest.TestCase):
                 state = next(item["evidence"] for item in rows[0]["nativeEvidence"]["interactions"] if item.get("label") == label)
                 state[key] = value
                 self.assertFalse(owner_evidence(rows, self.output, 1.0, "musicvideo")[0], (label, key))
+
+    def test_rebuild_requires_a_cancelled_then_confirmed_native_alert(self):
+        for titles in (["Rebuild production cut", "Cancel"], ["Cancel", "Cancel"], ["Cancel"]):
+            rows = self.fixture()
+            interactions = rows[0]["nativeEvidence"]["interactions"]
+            dialogs = [row for row in interactions if row.get("label") == "native-dialog-pointer"]
+            for row, title in zip(dialogs, titles): row["evidence"]["title"] = title
+            if len(titles) < len(dialogs): interactions.remove(dialogs[-1])
+            self.assertFalse(owner_evidence(rows, self.output, 1.0, "musicvideo")[0], titles)
 
     def test_core_late_gate_requires_ordered_retained_native_click(self):
         rows = self.fixture(kind="core")

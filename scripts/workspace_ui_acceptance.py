@@ -1360,7 +1360,6 @@ def owner_evidence(rows, output, scale, kind, performance=False):
                          "storyboard.native-sketch.confirm", "animatic.play", "storyboard.view", "render-review.record-native", "generation-batch.approve",
                          "take.record-pass", "take.save", "take.use", "take.range.play", "take.range.save", "take.range.add",
                          "take.repair.save", "take.repair.continue", "production.assembly.keep", "production.assembly.rebuild",
-                         "production.assembly.cancel-rebuild", "production.assembly.confirm-rebuild",
                          "production.assembly.build", "sequence.build", "sequence.play", "sequence.pause", "sequence.whole",
                          "sequence.inspect-boundary", "sequence.adjacent", "sequence.record", "style.begin", "style.record",
                          "export.start", "export.artwork.frame", "export.artwork.remove", "export.qc.recheck"}
@@ -1372,7 +1371,14 @@ def owner_evidence(rows, output, scale, kind, performance=False):
                        "native whole-take selection", "native reviewed range selected and inserted", "native production assembly",
                        "complete native film playback", "complete native take playback", "complete compiled direction inspected",
                        "native timeline style", "native delivery byte changes rejected", "actual exported movie and poster"}
+    rebuild_decisions = []
+    for index, item in enumerate(interactions):
+        if item.get("kind") == "pointer" and item.get("id") == "production.assembly.rebuild":
+            dialog = next((row for row in interactions[index + 1:] if row.get("kind") == "verified-state"
+                           and row.get("label") == "native-dialog-pointer"), {})
+            rebuild_decisions.append(dialog.get("evidence", {}).get("title"))
     if (not required_controls.issubset(pointers) or not expected_states.issubset(states)
+        or rebuild_decisions != ["Cancel", "Rebuild production cut"]
         or states["reference-only Frames contract"].get("generatedFrameClaim") is not False
         or states["reference-only Frames contract"].get("requiredFrameRoles") != []
         or states["native reviewed range selected and inserted"].get("insertUndoPreservedSelection") is not True
