@@ -554,7 +554,7 @@ enum SettingsOwnerAcceptance {
     }
 
     private static func type(_ id: String, value: String, driver: ProductionVisualSourcesDriver, window: NSWindow) async throws {
-        try await driver.click(id, in: window)
+        try await driver.clickField(id, in: window)
         try await driver.wait("native Settings text focus") { (window.firstResponder as? NSTextView)?.isEditable == true }
         guard let field = window.firstResponder as? NSTextView else { throw GateBlocked("The native Settings field did not own text input.") }
         try driver.pressKey(0, characters: "a", modifiers: .command, in: window)
