@@ -125,6 +125,7 @@ class ManualGenerationEvidenceTests(unittest.TestCase):
         text["field"]["actual"] = "compiled prompt instead of intent"
         self.assertFalse(self.accepts(changed))
         self.assertFalse(self.accepts({**self.row, "liveProvider": True}))
+        self.assertFalse(self.accepts({**self.row, "nativeScenario": False}))
 
     def test_incomplete_or_duplicate_approval_and_bad_images_fail(self):
         self.assertFalse(manual_generation_evidence([self.row], self.output, 1.5)[0])

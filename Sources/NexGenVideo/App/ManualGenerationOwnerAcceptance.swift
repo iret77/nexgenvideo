@@ -35,9 +35,12 @@ enum ManualGenerationOwnerAcceptance {
               AppTheme.Typography.validatedScale(UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey)) == scale else {
             throw GateBlocked("Native generation did not produce complete interaction evidence.")
         }
+        let observed = Set(interactions.compactMap { $0["kind"] as? String == "verified-state" ? $0["label"] as? String : nil })
+        let nativeScenario = progress["failure"] is NSNull && !images.isEmpty && Set(["manual image generation uses the native reviewed request",
+            "source-only offering and native library picker", "native rerun loss is explicit"]).isSubset(of: observed)
         return ["viewport": [viewport.width, viewport.height], "effectiveScale": AppTheme.Typography.validatedScale(UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey)),
                 "backingScale": window.backingScaleFactor, "interactions": interactions,
-                "screenshots": images.map { name + "/" + $0 }, "nativeScenario": true,
+                "screenshots": images.map { name + "/" + $0 }, "nativeScenario": nativeScenario,
                 "liveProvider": false, "progress": name + "/manual-generation.json"]
     }
 }
