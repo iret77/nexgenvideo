@@ -542,6 +542,7 @@ enum AppTheme {
         static let markerPanelWidth: CGFloat = 420
         static let markerPanelHeight: CGFloat = 500
         static let markerNoteHeight: CGFloat = 96
+        static let lineListEditorHeight: CGFloat = 84
         static let markerTimeFieldWidth: CGFloat = 84
     }
 

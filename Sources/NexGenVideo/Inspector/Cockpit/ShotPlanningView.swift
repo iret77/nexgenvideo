@@ -327,10 +327,10 @@ private struct ShotPlanningRow: View {
                         }
                     }
                     .reviewAcceptanceProbe("shot-planning.movement.\(shot.shotID)", text: movement.rawValue)
-                    TextField(movement == .other ? "Describe camera movement" : "Camera movement detail (optional)", text: $movementDetail, axis: .vertical)
-                        .reviewAcceptanceProbe("shot-planning.movement-detail.\(shot.shotID)", text: movementDetail)
-                    TextField("Blocking — one action per line", text: $blocking, axis: .vertical)
-                        .reviewAcceptanceProbe("shot-planning.blocking.\(shot.shotID)", text: blocking)
+                    LabeledTextField(title: "Movement detail", prompt: movement == .other ? "Describe the camera movement" : "Optional",
+                        text: $movementDetail, probe: "shot-planning.movement-detail.\(shot.shotID)")
+                    LabeledLineListEditor(title: "Blocking", prompt: "One action per line", text: $blocking,
+                        probe: "shot-planning.blocking.\(shot.shotID)")
                     if sourceMode == .generated {
                         LabeledContent("Connection") {
                             Picker("Connection", selection: $chain) {
