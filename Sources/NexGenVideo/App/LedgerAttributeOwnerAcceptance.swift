@@ -132,8 +132,18 @@ enum LedgerAttributeOwnerAcceptance {
                     guard let editMenu = NSApp.mainMenu?.items.first(where: { $0.submenu?.title == "Edit" })?.submenu else { throw failed("The real Edit menu is missing.") }
                     editMenu.update()
                     guard let undo = editMenu.items.first(where: { $0.action == NSSelectorFromString("undo:") }),
-                          let redo = editMenu.items.first(where: { $0.action == NSSelectorFromString("redo:") }),
-                          !undo.isEnabled, !redo.isEnabled else { throw failed("Native Undo/Redo remains enabled during restore.") }
+                          let redo = editMenu.items.first(where: { $0.action == NSSelectorFromString("redo:") }) else {
+                        throw failed("The real Edit menu has no Undo/Redo items.")
+                    }
+                    guard !undo.isEnabled, !redo.isEnabled else {
+                        let target = NSApp.target(forAction: NSSelectorFromString("undo:"), to: nil, from: undo)
+                        let manager = window.undoManager
+                        throw failed("Native Undo/Redo remains enabled during restore (validator: "
+                            + "\(target.map { String(describing: type(of: $0)) } ?? "none"), titles: \(undo.title) / \(redo.title), "
+                            + "window manager is document's: \(manager === editor.undoManager), canUndo: \(manager?.canUndo ?? false), "
+                            + "records: \(manager?.isUndoRegistrationEnabled ?? false), restoring: \(PipelineLedgerWriter.isRestoring(editor: editor)), "
+                            + "active: \(NSApp.isActive), key: \(NSApp.keyWindow === window), responder: \(String(describing: window.firstResponder)))")
+                    }
                     try driver.capture("ledger-busy-waiting", target: window)
                     try driver.record("Ledger busy rapid begin", fields: ["ledgerSHA256": held.1, "undoEnabled": undo.isEnabled,
                         "redoEnabled": redo.isEnabled, "message": driver.text("ledger.restore.pending", in: window) ?? "", "streaming": editor.agentService.isStreaming])
