@@ -323,8 +323,12 @@ final class EditorSplitViewController: PaddedDividerSplitViewController {
     }
 
     private func applyCollapsed(item: NSSplitViewItem?, collapsed: Bool) {
-        guard let item, item.isCollapsed != collapsed else { return }
-        item.isCollapsed = collapsed
+        guard let item else { return }
+        if item.isCollapsed != collapsed { item.isCollapsed = collapsed }
+        // A restored autosave can hide an item's view while the item still reports expanded.
+        if !collapsed, item.viewController.isViewLoaded, item.viewController.view.isHidden {
+            item.viewController.view.isHidden = false
+        }
     }
 
     private func buildLayout(
