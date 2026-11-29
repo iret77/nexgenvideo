@@ -100,12 +100,22 @@ enum MusicvideoNativeAcceptance {
         let service = editor.agentService
         func waitFor(_ step: String, until ready: () throws -> Bool) async throws {
             try await waitUntil("\(phase): \(step)", diagnostic: {
-                "phase=\(editor.projectState?.nextPhaseName ?? "none"), selected=\(editor.productionSelectedPhase ?? "none"), pending=\(service.pendingGateApproval?.phase ?? "none"), dialog=\(service.pendingDialog?.title ?? "none"), streaming=\(service.isStreaming), recorded=\(runtime.phases.joined(separator: ",")), error=\(service.gateApprovalError ?? service.streamError?.localizedDescription ?? "none"), running=\(editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) ?? "none")"
+                "phase=\(editor.projectState?.nextPhaseName ?? "none"), selected=\(editor.productionSelectedPhase ?? "none"), pending=\(service.pendingGateApproval?.phase ?? "none"), dialog=\(service.pendingDialog?.title ?? "none"), streaming=\(service.isStreaming), recorded=\(runtime.phases.joined(separator: ",")), error=\(service.gateApprovalError ?? service.streamError?.localizedDescription ?? "none"), running=\(editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) ?? "none"), reviewLoaded=\((try? Self.window(for: editor)).flatMap { WorkspaceUIAcceptance.probeText(identifier: "render-review.loaded", in: $0) } ?? "none")/\(editor.engineStateRevision)"
             }, ready)
         }
+        // A refresh restarts the visible Render Review preparation, which holds a mutation lease.
+        func hostSettled(_ window: NSWindow?) -> Bool {
+            guard editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) == nil else { return false }
+            let review = "render-review.loaded"
+            guard let window, WorkspaceUIAcceptance.probeFrame(identifier: review, in: window) != nil else { return true }
+            return WorkspaceUIAcceptance.probeText(identifier: review, in: window) == String(editor.engineStateRevision)
+                && WorkspaceUIAcceptance.probeState(identifier: review, in: window) == true
+        }
+        let editorWindow = try? Self.window(for: editor)
         try await waitFor("agent idle") { !service.isStreaming }
         try await waitFor("host phase job finished") { editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) == nil }
         await editor.refreshEngineState()
+        try await waitFor("host settled after refresh") { hostSettled(editorWindow) }
         guard editor.projectState?.nextPhaseName == phase, let session = service.currentSessionId else {
             throw FullflowAcceptanceFixture.Failure("The native approval is not for the current phase: \(phase).")
         }
@@ -179,7 +189,9 @@ enum MusicvideoNativeAcceptance {
         restored = true
         guard try Data(contentsOf: artifact) == original else { throw FullflowAcceptanceFixture.Failure("The fixture did not restore exact artifact bytes.") }
         await editor.refreshEngineState()
-        try await waitFor("restored artifact enables approval") { WorkspaceUIAcceptance.probeState(identifier: controlID, in: window) == true }
+        try await waitFor("restored artifact enables approval") {
+            hostSettled(window) && WorkspaceUIAcceptance.probeState(identifier: controlID, in: window) == true
+        }
         let ready = await NativeGateWriter.controlReadiness(projectDir: home, phase: phase,
             declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
             executionCoordinator: editor.pipelinePhaseRunCoordinator)

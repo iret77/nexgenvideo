@@ -26,6 +26,7 @@ struct ProductionRenderReviewView: View {
     @State private var reviewIsCurrent = false
     @State private var loadedHome: URL?
     @State private var loading = false
+    @State private var handledRevision: Int?
     @State private var saving = false
     @State private var failure: String?
     @State private var generation = UUID()
@@ -100,7 +101,10 @@ struct ProductionRenderReviewView: View {
             }.padding(AppTheme.Spacing.lg).frame(maxWidth: .infinity, alignment: .leading)
         }
         .interfaceFont(size: AppTheme.Typography.ui)
-        .task(id: "\(editor.workingRoot?.path ?? ""):\(editor.engineStateRevision)") { if !saving { await load() } }
+        .task(id: "\(editor.workingRoot?.path ?? ""):\(editor.engineStateRevision)") {
+            handledRevision = editor.engineStateRevision
+            if !saving { await load() }
+        }
         .onDisappear { generation = UUID(); loadTask?.cancel() }
         .sheet(isPresented: Binding(get: { accepting != nil }, set: { if !$0 { accepting = nil } })) {
             if let finding = accepting {
@@ -121,6 +125,8 @@ struct ProductionRenderReviewView: View {
             }
         }
         .reviewAcceptanceProbe("render-review.workspace", text: current?.fingerprint)
+        // Its preparation holds a mutation lease, so a gate waits until this revision's load is done.
+        .reviewAcceptanceProbe("render-review.loaded", state: !loading, text: handledRevision.map(String.init))
     }
 
     private func shotCard(_ shot: PipelineRenderReviewWriter.CapturedShot, number: Int, root: URL,
