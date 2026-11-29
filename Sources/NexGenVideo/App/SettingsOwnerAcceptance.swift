@@ -47,11 +47,13 @@ enum SettingsOwnerAcceptance {
         var knownProjects: [ProjectEntry] = []
         var catalogRefreshing = false
         var catalogRefreshRequests = 0
+        var storedKeyValues = Set<String>()
 
         init(defaults: UserDefaults, directory: URL) { self.defaults = defaults; self.directory = directory }
         func key(_ name: String, value: String?) -> Bool {
             guard !rejectSecureWrite else { return false }
             keys[name] = value
+            if let value { storedKeyValues.insert(value) }
             return true
         }
         func file(_ name: String) -> URL { directory.appendingPathComponent(name) }
@@ -276,7 +278,8 @@ enum SettingsOwnerAcceptance {
             try await driver.wait("native key removal") { local.keys["fal"] == nil }
             try driver.capture("reopened", target: window)
             return ["schema": "native-settings-owner/v1", "scale": scale, "nativePointerAndKeyboard": true,
-                "realPackInstallerAndLoad": true, "realNetworkRequests": 0, "realCredentials": false,
+                "realPackInstallerAndLoad": true, "realNetworkRequests": 0,
+                "realCredentials": !local.storedKeyValues.isSubset(of: [fakeKey, "native-acceptance-not-a-real-agent-key"]),
                 "localFakes": ["credential vault", "CLI availability", "research backend/evidence", "notification authorization",
                     "MCP service lifecycle", "derived cache/index/model files", "catalog HTTP transport", "application relaunch"],
                 "driver": driver.result(), "recoveryUpgrade": "separate actual project enrollment acceptance required"]
