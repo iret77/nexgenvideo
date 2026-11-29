@@ -583,8 +583,9 @@ def main():
     with ExitStack() as clients, (output / "pack-recovery.log").open("w") as log:
         first = clients.enter_context(session(executable.parents[2], env, output, "packresume-start" if dialogs else None,
                                              scale=round(args.scale * 100)))
-        process = subprocess.Popen([str(executable), "--ngv-pack-recovery-owner=" + owner,
-                                    "-ApplePersistenceIgnoreState", "YES", "-interfaceTextScale", str(args.scale)],
+        process = subprocess.Popen([str(executable), "-NSTreatUnknownArgumentsAsOpen", "NO",
+                                    "-ApplePersistenceIgnoreState", "YES", "-interfaceTextScale", str(args.scale),
+                                    "--ngv-pack-recovery-owner=" + owner],
                                    stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=True)
         try:
             try:

@@ -18,6 +18,10 @@ enum ProductionPackRecoveryAcceptance {
         func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
             production.applicationShouldOpenUntitledFile(sender)
         }
+        func application(_ sender: NSApplication, openFiles filenames: [String]) {
+            let names = filenames.map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: ", ")
+            ProductionPackRecoveryAcceptance.fail(GateBlocked("The Recovery process received an unexpected Open Files event for: \(names)"))
+        }
         func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
             production.applicationShouldTerminate(sender)
         }
@@ -46,7 +50,7 @@ enum ProductionPackRecoveryAcceptance {
     static func reopenArguments(_ requested: [String]) -> [String] {
         guard requested.isEmpty else { return requested }
         let owner = ProcessInfo.processInfo.arguments.first { $0.hasPrefix(ownerArgumentPrefix) } ?? ""
-        return [resumeArgument, owner, "-ApplePersistenceIgnoreState", "YES", "-agentBackend", "anthropicAPI",
+        return ["-NSTreatUnknownArgumentsAsOpen", "NO", resumeArgument, owner, "-ApplePersistenceIgnoreState", "YES", "-agentBackend", "anthropicAPI",
             "-searchIndexEnabled", "NO", "-de.h5ventures.nexgenvideo.mcp.enabled", "NO",
             "-interfaceTextScale", ProcessInfo.processInfo.environment["NGV_PACK_RECOVERY_SCALE"] ?? "invalid"]
     }
@@ -113,13 +117,20 @@ enum ProductionPackRecoveryAcceptance {
                 try await start(output: output, isolatedHome: isolatedHome, pack: pack, scale: scale)
                 throw GateBlocked("The native upgrade did not restart the process.")
             } catch {
-                SettingsOwnerAcceptance.clearPackRecoverySettings()
-                try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-                try? Data(error.localizedDescription.utf8).write(to: output.appendingPathComponent("pack-recovery-failure.txt"), options: .atomic)
-                FileHandle.standardError.write(Data(("PACK_RECOVERY_FAIL " + error.localizedDescription + "\n").utf8)); exit(1)
+                fail(error)
             }
         }
         withExtendedLifetime(lifecycle) { app.run() }
+    }
+
+    fileprivate static func fail(_ error: Error) -> Never {
+        SettingsOwnerAcceptance.clearPackRecoverySettings()
+        if let path = ProcessInfo.processInfo.environment["NGV_PACK_RECOVERY_EVIDENCE"] {
+            let output = URL(fileURLWithPath: path, isDirectory: true)
+            try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+            try? Data(error.localizedDescription.utf8).write(to: output.appendingPathComponent("pack-recovery-failure.txt"), options: .atomic)
+        }
+        FileHandle.standardError.write(Data(("PACK_RECOVERY_FAIL " + error.localizedDescription + "\n").utf8)); exit(1)
     }
 
     private static func start(output: URL, isolatedHome: URL, pack: SettingsOwnerAcceptance.PackFixture, scale: Double) async throws {
