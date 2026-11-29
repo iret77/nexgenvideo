@@ -106,8 +106,14 @@ enum ProductionStoryboardGenerationAcceptance {
                   model == modelID, request == completed.providerRequestID, event == assetID else {
                 throw failed("The assigned moment is not bound to this actual compiler and completed provider request.")
             }
-            try await driver.wait("automatic sketch visible at its canonical moment") {
-                driver.text("storyboard.moment." + moment.id, in: window) == assigned.image.sha256
+            do {
+                try await driver.wait("automatic sketch visible at its canonical moment") {
+                    driver.text("storyboard.moment." + moment.id, in: window) == assigned.image.sha256
+                }
+            } catch {
+                let shown = driver.text("storyboard.moment." + moment.id, in: window) ?? "no probe"
+                throw failed("The Board shows \(shown) for \(moment.id), expected \(assigned.image.sha256) at \(assigned.image.path). "
+                    + error.localizedDescription)
             }
             try await driver.inspect("storyboard.sketch.inspect." + moment.id, in: window)
             try driver.capture("automatic-sketch-assigned-" + moment.id, target: window)
