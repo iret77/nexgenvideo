@@ -51,7 +51,8 @@ enum ProductionRetainedSpatialAcceptance {
                         guard let player = ProductionNativePlaybackAcceptance.player("shot.blockout.player", in: sheet), let end = player.currentItem?.forwardPlaybackEndTime else { return false }
                         return player.rate == 0 && CMTimeCompare(player.currentTime(), end) >= 0
                     }
-                    try await driver.click("shot.blockout.reviewed", in: sheet)
+                    try await driver.click("shot.blockout.reviewed", in: sheet, enabled: false)
+                    try await driver.wait("blockout interval confirmed as reviewed") { driver.state("shot.blockout.reviewed", in: sheet) == true }
                     try await driver.fill("shot.blockout.observation", value: "The selected clip is the actual saved camera and complete object-pose animation from this shot.", in: sheet)
                     try await driver.click("shot.blockout.confirm", in: sheet)
                 } else {
@@ -218,7 +219,8 @@ enum ProductionRetainedSpatialAcceptance {
                 let afterInvalid = try await readBible(root)
                 guard afterInvalid == before else { throw failed("An invalid panorama changed the Bible.") }
                 try await driver.chooseFile(source, in: sheet, trigger: "bible.panorama.choose")
-                try await driver.click("bible.panorama.custom", in: sheet)
+                try await driver.click("bible.panorama.custom", in: sheet, enabled: false)
+                try await driver.wait("custom panorama view selected") { driver.state("bible.panorama.custom", in: sheet) == true }
                 try await driver.fillFields([("bible.panorama.name", "owner_reverse"), ("bible.panorama.yaw", "180"),
                                              ("bible.panorama.pitch", "0"), ("bible.panorama.fov", "60")], in: sheet)
                 try await driver.click("bible.panorama.extract", in: sheet)
@@ -233,7 +235,8 @@ enum ProductionRetainedSpatialAcceptance {
                     try driver.capture("view-" + name, target: sheet)
                     try await driver.inspect("bible.panorama.inspect." + name, in: sheet)
                 }
-                try await driver.click("bible.panorama.reviewed", in: sheet)
+                try await driver.click("bible.panorama.reviewed", in: sheet, enabled: false)
+                try await driver.wait("panorama views confirmed as reviewed") { driver.state("bible.panorama.reviewed", in: sheet) == true }
                 try await driver.click("bible.panorama.confirm", in: sheet)
                 try await driver.wait("native panorama assignment") { window.attachedSheet == nil }
                 let after = try await readBible(root)

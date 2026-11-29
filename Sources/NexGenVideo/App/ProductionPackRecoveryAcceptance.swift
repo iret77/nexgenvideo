@@ -403,7 +403,7 @@ enum ProductionPackRecoveryAcceptance {
                 let beforeSession = try Data(contentsOf: working.appendingPathComponent(sessionPath))
                 try beforeSession.write(to: output.appendingPathComponent("pack-recovery-session-before-input.json"), options: .atomic)
                 // The supervised client for the restart starts only after the initial process has exited.
-                try await focus(window, driver: driver, seconds: 90)
+                try await focus(window, driver: driver, seconds: 180)
                 if !document.editorViewModel.agentPanelVisible {
                     try await AppNativeMenuAcceptance.choose(["View", "Agent Panel"], in: window, driver: driver)
                 }

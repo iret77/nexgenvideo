@@ -65,7 +65,8 @@ enum ProductionPanoramaRecoveryAcceptance {
         try await driver.click("bible.panorama.open." + secondID, in: window)
         let sheet = try await driver.sheet("bible.panorama.sheet")
         try await driver.chooseFile(source, in: sheet, trigger: "bible.panorama.choose")
-        try await driver.click("bible.panorama.custom", in: sheet)
+        try await driver.click("bible.panorama.custom", in: sheet, enabled: false)
+        try await driver.wait("custom panorama view selected") { driver.state("bible.panorama.custom", in: sheet) == true }
         try await driver.fillFields([("bible.panorama.name", "panorama"), ("bible.panorama.yaw", "0"),
                                      ("bible.panorama.pitch", "0"), ("bible.panorama.fov", "60")], in: sheet)
         try await driver.click("bible.panorama.extract", in: sheet)
@@ -73,7 +74,8 @@ enum ProductionPanoramaRecoveryAcceptance {
             driver.text("bible.panorama.candidate", in: sheet) != nil && driver.text("bible.panorama.image.panorama", in: sheet) != nil
         }
         for name in defaultFourWallPovs.map(\.name) + ["panorama"] { try await driver.inspect("bible.panorama.inspect." + name, in: sheet) }
-        try await driver.click("bible.panorama.reviewed", in: sheet)
+        try await driver.click("bible.panorama.reviewed", in: sheet, enabled: false)
+        try await driver.wait("panorama views confirmed as reviewed") { driver.state("bible.panorama.reviewed", in: sheet) == true }
         try await driver.click("bible.panorama.confirm", in: sheet)
         try await driver.wait("second genuine panorama selection") { window.attachedSheet == nil }
         let selected = try await bible(root)

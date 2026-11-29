@@ -175,6 +175,7 @@ enum ProductionV2TakeAcceptance {
         }
         try await requireNextShot(nextUnrenderedShotID, driver: driver, sheet: sheet)
         let timelineBeforeInsert = editor.timeline
+        try await driver.wait("reviewed range can be added") { driver.state("take.range.add", in: sheet) == true }
         try await driver.click("take.range.add", in: sheet)
         try await driver.wait("reviewed range inserted", seconds: 30) { editor.timeline != timelineBeforeInsert }
         let oldIDs = Set(timelineBeforeInsert.tracks.flatMap(\.clips).map(\.id))

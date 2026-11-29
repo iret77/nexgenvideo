@@ -3145,7 +3145,14 @@ enum NativeAcceptancePointer {
                   preDownClause("buttonReleased", !CGEventSource.buttonState(.combinedSessionState, button: .left)) else {
                 throw GateBlocked("The actual system pointer or original control changed before Down.")
             }
-            guard preDownClause("originalTarget", try originalTargetUnchanged()) else { throw MovedBeforeDown() }
+            guard preDownClause("originalTarget", try originalTargetUnchanged()) else {
+                let changed = Set(preDownTargetComparisons.filter { !$0.value }.keys)
+                // Only the same control's geometry moved; any identity change stays a refusal.
+                if hover == nil, !changed.isEmpty, changed.isSubset(of: ["probeFrame", "point", "cgFrame", "accessibilityFrame"]) {
+                    throw MovedBeforeDown()
+                }
+                throw GateBlocked("The actual system pointer or original control changed before Down.")
+            }
             if let preDown, !preDownClause("actionReady", preDown()) {
                 throw GateBlocked("The expected workspace state changed before Down.")
             }
