@@ -65,11 +65,17 @@ enum MusicvideoNativeAcceptance {
             requiringEnabled ? WorkspaceUIAcceptance.probeState(identifier: identifier, in: window) == true
                 : WorkspaceUIAcceptance.probeFrame(identifier: identifier, in: window) != nil
         }
-        guard await WorkspaceUIAcceptance.revealProbe(identifier, in: window), let host = window.contentView,
-              WorkspaceUIAcceptance.visibleProbe(identifier: identifier, in: window, containedBy: host.bounds,
-                requiredState: requiringEnabled ? true : nil),
-              WorkspaceUIAcceptance.click(identifier: identifier, in: window) == nil else {
-            throw FullflowAcceptanceFixture.Failure("The native control is not reachable: \(identifier).")
+        let revealed = await WorkspaceUIAcceptance.revealProbe(identifier, in: window)
+        let visible = revealed && window.contentView.map {
+            WorkspaceUIAcceptance.visibleProbe(identifier: identifier, in: window, containedBy: $0.bounds,
+                requiredState: requiringEnabled ? true : nil)
+        } == true
+        let clickError = visible ? WorkspaceUIAcceptance.click(identifier: identifier, in: window) : "not sent"
+        guard visible, clickError == nil else {
+            throw FullflowAcceptanceFixture.Failure("The native control is not reachable: \(identifier) (revealed=\(revealed), "
+                + "visible=\(visible), click=\(clickError ?? "none"), "
+                + "enabled=\(String(describing: WorkspaceUIAcceptance.probeState(identifier: identifier, in: window))), "
+                + "text=\(WorkspaceUIAcceptance.probeText(identifier: identifier, in: window) ?? "none")).")
         }
     }
 
@@ -222,7 +228,7 @@ enum MusicvideoNativeAcceptance {
                         declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
                         declaredProductionContract: editor.declaredProductionContract, editor: editor,
                         executionCoordinator: editor.pipelinePhaseRunCoordinator)
-                    if fresh.approval.isReady, controlEnabled() { return fresh }
+                    if fresh.approval.isReady, controlEnabled(), sharedVerdict() == .ready { return fresh }
                     try await Task.sleep(for: .milliseconds(100))
                     if !fresh.approval.isReady, controlEnabled(), editor.engineStateRevision == checkedRevision,
                        editor.phaseApprovalReadiness.snapshot == checked {
