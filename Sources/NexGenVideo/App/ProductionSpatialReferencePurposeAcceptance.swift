@@ -7,8 +7,9 @@ enum ProductionSpatialReferencePurposeAcceptance {
         let digest = try FileDigest.sha256(of: ProjectLocalFile.resolve(image, dataRoot: dataRoot))
         let purpose = CoreReferenceSemanticJobIDV1.referenceAnchor
         try PipelineProductionAssetEvidence.requireBible(bible, dataRoot: dataRoot)
-        try PipelineProductionAssetEvidence.requireReferencePurpose(path: image, sha256: digest,
-            semanticJobID: purpose, dataRoot: dataRoot, geometry: true)
+        let nativeGeometry = Result { try PipelineProductionAssetEvidence.requireReferencePurpose(path: image, sha256: digest,
+            semanticJobID: purpose, dataRoot: dataRoot, geometry: true) }
+        try nativeGeometry.get()
         var appearanceRejected = false
         do { try PipelineProductionAssetEvidence.requireReferencePurpose(path: image, sha256: digest,
             semanticJobID: purpose, dataRoot: dataRoot, geometry: false) }
@@ -35,9 +36,11 @@ enum ProductionSpatialReferencePurposeAcceptance {
             semanticJobID: purpose, dataRoot: temporary, geometry: false) }
         catch { copiedAppearanceRejected = true }
         guard copiedAppearanceRejected else { throw GateBlocked("Copying identical Clay bytes bypassed the appearance restriction.") }
-        try PipelineProductionAssetEvidence.requireReferencePurpose(path: copy, sha256: digest,
-            semanticJobID: purpose, dataRoot: temporary, geometry: true)
-        return ["nativeGeometryAccepted": true, "nativeAppearanceRejected": true,
-            "copiedAppearanceRejected": true, "copiedGeometryAccepted": true, "duplicateViewAliasRejected": true]
+        let copiedGeometry = Result { try PipelineProductionAssetEvidence.requireReferencePurpose(path: copy, sha256: digest,
+            semanticJobID: purpose, dataRoot: temporary, geometry: true) }
+        try copiedGeometry.get()
+        return ["nativeGeometryAccepted": (try? nativeGeometry.get()) != nil, "nativeAppearanceRejected": appearanceRejected,
+            "copiedAppearanceRejected": copiedAppearanceRejected, "copiedGeometryAccepted": (try? copiedGeometry.get()) != nil,
+            "duplicateViewAliasRejected": aliasRejected]
     }
 }

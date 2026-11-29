@@ -23,6 +23,7 @@ enum ProductionSpatialAcceptance {
         let root = context.dataRoot
         let scene = try SpatialSceneStore.load(selectedScene, in: root)
         guard let camera = scene.snapshot.cameras.first else { throw failed("No camera is available.") }
+        let nativeSceneAndCamera = !nativeSceneUI.isEmpty && selectedScene.matches(scene)
         try await ProductionPlanningAcceptanceFixture.approve("script", in: context)
         _ = try await ProductionPlanningAcceptanceFixture.writeStoryboard(in: context)
         var board = try await ProductionPlanningAcceptanceFixture.attachSketches(in: context)
@@ -35,8 +36,16 @@ enum ProductionSpatialAcceptance {
         board = try PlanningWriterIO.storyboard(dataRoot: root, requireVisuals: false)
         guard let visual = board.timing.shots.first?.moments.first?.asset else { throw failed("The actual location sketch was not assigned.") }
         let sketchProof = try PlanningWriterIO.read(StoryboardSketchProofV1.self, at: visual.proof.path, dataRoot: root)
-        try PipelineSpatialDerivationWriter.requireStoryboardSketch(sketchProof, dataRoot: root)
+        let sketchReferences = try PipelineSpatialDerivationWriter.storyboardReferences(sketchProof, dataRoot: root)
         let sketchBytes = try Data(contentsOf: ProjectLocalFile.requireHash(visual.image.sha256, at: visual.image.path, dataRoot: root))
+        let storyboardNativeDerivation: Bool
+        if case .spatialDerived(let derivation) = sketchProof.source {
+            let image = visual.image
+            storyboardNativeDerivation = sketchProof.image.path == image.path && sketchProof.image.sha256 == image.sha256
+                && sketchReferences.contains(derivation)
+                && sketchReferences.contains(where: { $0.path == image.path && $0.sha256 == image.sha256 })
+                && FileDigest.sha256(of: sketchBytes) == image.sha256
+        } else { storyboardNativeDerivation = false }
         try sketchBytes.write(to: output.appendingPathComponent("production-spatial-storyboard.png"), options: .atomic)
         try await ProductionPlanningAcceptanceFixture.approve("storyboard", in: context)
         _ = try await ProductionPlanningAcceptanceFixture.writeShotPlanning(in: context)
@@ -48,6 +57,10 @@ enum ProductionSpatialAcceptance {
             try ProductionPlanningStoreV1.readShotPlanning(dataRoot: root, storyboard: PlanningWriterIO.storyboard(dataRoot: root))
         }.value
         guard withVideo.shots.first?.camera.spatialDerivation != nil else { throw failed("The full shot video was not recorded.") }
+        let plannedShot = withVideo.shots.first(where: { $0.shotID == shot.id })
+        let plannedState = plannedShot?.camera.spatialState
+        if let plannedState { _ = try ProjectLocalFile.requireHash(plannedState.sha256, at: plannedState.path, dataRoot: root) }
+        let completeShotState = !nativePoseUI.isEmpty && plannedState != nil
         let endpoints = try await Task.detached(priority: .userInitiated) {
             (try PipelineSpatialDerivationWriter.planningFrameReference(shotID: shot.id, role: "start", dataRoot: root),
              try PipelineSpatialDerivationWriter.planningFrameReference(shotID: shot.id, role: "end", dataRoot: root))
@@ -55,6 +68,9 @@ enum ProductionSpatialAcceptance {
         guard let start = endpoints.0, let end = endpoints.1, start.path != end.path, start.sha256 != end.sha256 else {
             throw failed("Distinct planned poses did not produce distinct start and end images.")
         }
+        let fullShotClayAndDistinctEndpoints = plannedShot?.camera.spatialDerivation != nil
+            && withVideo.header.inputs.contains(where: { $0.role == "core.shot-clay-video" })
+            && start.path != end.path && start.sha256 != end.sha256
         try await Task.detached(priority: .userInitiated) {
             guard let video = withVideo.header.inputs.first(where: { $0.role == "core.shot-clay-video" }),
                   let proof = withVideo.shots.first?.camera.spatialDerivation else { throw GateBlocked("The recorded Clay output is missing.") }
@@ -82,13 +98,15 @@ enum ProductionSpatialAcceptance {
         let view = try await PipelineSpatialDerivationWriter.prepareBibleView(locationID: location.id, viewID: "wide",
             purpose: "Show the complete room and its cube.", scene: selectedScene, cameraID: camera.id,
             expectedBibleSHA256: expected, editor: context.editor)
-        guard NSImage(data: view.imageData) != nil else { throw failed("The native Bible preview is not readable.") }
+        let previewReadable = NSImage(data: view.imageData) != nil
+        guard previewReadable else { throw failed("The native Bible preview is not readable.") }
         try await PipelineSpatialDerivationWriter.confirmBibleView(view, editor: context.editor)
         let after = try FileDigest.sha256(of: ProjectLocalFile.resolve(PipelineLayout.bibleFile, dataRoot: root))
         var staleRejected = false
         do { try await PipelineSpatialDerivationWriter.confirmBibleView(view, editor: context.editor) }
         catch { staleRejected = true }
-        guard staleRejected, after == (try FileDigest.sha256(of: ProjectLocalFile.resolve(PipelineLayout.bibleFile, dataRoot: root))) else {
+        let afterStale = try FileDigest.sha256(of: ProjectLocalFile.resolve(PipelineLayout.bibleFile, dataRoot: root))
+        guard staleRejected, after == afterStale else {
             throw failed("A stale Bible assignment changed the current Bible.")
         }
         let bible = try YAMLArtifactStore(dataRoot: root).load(Bible.self, at: PipelineLayout.bibleFile)
@@ -96,6 +114,10 @@ enum ProductionSpatialAcceptance {
         guard let assigned = bible.locations.first,
               let references = try PipelineSpatialDerivationWriter.bibleViewReferences(location: assigned, viewID: "wide", dataRoot: root),
               references.contains(where: { $0.role == "core.spatial-derivation" }) else { throw failed("The Bible lost the actual render proof.") }
+        guard let assignedPath = assigned.sheets["wide"] else { throw failed("The native Bible view was not assigned.") }
+        let previewSHA256 = FileDigest.sha256(of: view.imageData)
+        let assignedSHA256 = try FileDigest.sha256(of: ProjectLocalFile.resolve(assignedPath, dataRoot: root))
+        let biblePreviewAndAssignment = previewReadable && after != expected && assignedSHA256 == previewSHA256
         let promotion = try await Task.detached {
             try ProductionSpatialPromotionAcceptance.verify(location: assigned, viewID: "wide", bible: bible, dataRoot: root)
         }.value
@@ -121,16 +143,23 @@ enum ProductionSpatialAcceptance {
         let reopened = try await VideoProject.load(from: context.packageURL)
         defer { reopened.close() }
         guard let reopenedHome = reopened.editorViewModel.workingRoot, let reopenedRoot = DataRootResolver.dataRoot(of: reopenedHome) else { throw failed("The project did not reopen.") }
-        try await Task.detached(priority: .userInitiated) {
+        let locationID = assigned.id, shotID = shot.id
+        let reopenedState = try await Task.detached(priority: .userInitiated) { () throws -> (String?, Bool) in
             let reopenedBible = try YAMLArtifactStore(dataRoot: reopenedRoot).load(Bible.self, at: PipelineLayout.bibleFile)
             try PipelineProductionAssetEvidence.requireBible(reopenedBible, dataRoot: reopenedRoot)
             let board = try PlanningWriterIO.storyboard(dataRoot: reopenedRoot)
             let draft = try ProductionPlanningStoreV1.readShotPlanning(dataRoot: reopenedRoot, storyboard: board)
             try PipelineShotPlanningWriter.requireSpatialInputs(draft, dataRoot: reopenedRoot)
+            let sheet = reopenedBible.locations.first(where: { $0.id == locationID })?.sheets["wide"]
+            let digest = try sheet.map { try FileDigest.sha256(of: ProjectLocalFile.resolve($0, dataRoot: reopenedRoot)) }
+            let planned = draft.shots.first(where: { $0.shotID == shotID })?.camera
+            return (digest, planned?.spatialState != nil && planned?.spatialDerivation != nil)
         }.value
-        return ["nativeSceneAndCamera": true, "storyboardNativeDerivation": true, "completeShotState": true,
-            "fullShotClayAndDistinctEndpoints": true, "biblePreviewAndAssignment": true, "staleBibleRejected": true,
-            "changedBibleProofRejected": true, "savedProjectReopened": true,
+        let savedProjectReopened = reopenedState.0 == assignedSHA256 && reopenedState.1
+        return ["nativeSceneAndCamera": nativeSceneAndCamera, "storyboardNativeDerivation": storyboardNativeDerivation,
+            "completeShotState": completeShotState, "fullShotClayAndDistinctEndpoints": fullShotClayAndDistinctEndpoints,
+            "biblePreviewAndAssignment": biblePreviewAndAssignment, "staleBibleRejected": staleRejected && after == afterStale,
+            "changedBibleProofRejected": changedProofRejected, "savedProjectReopened": savedProjectReopened,
             "nativePlanUI": nativePlanUI, "nativeBlockoutImportUI": nativeBlockoutImportUI, "nativePanoramaUI": nativePanoramaUI,
             "nativeSceneUI": nativeSceneUI, "nativePoseUI": nativePoseUI, "nativeClayUI": nativeClayUI,
             "nativeSpatialStoryboardUI": nativeSpatialStoryboardUI,
