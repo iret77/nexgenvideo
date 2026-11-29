@@ -99,6 +99,11 @@ def validate(row, output, scale):
         for value, required in ((editing, EDIT_FLAGS), (viewing, VIEW_FLAGS), (help_row, HELP_FLAGS)):
             if not all(value.get(key) is True for key in required):
                 return False
+        submissions = help_row["feedbackSubmissions"]
+        if (set(submissions) != {"beforeOpen", "afterClose"}
+            or any(type(submissions[key]) is not int or submissions[key] < 0 for key in submissions)
+            or submissions["afterClose"] != submissions["beforeOpen"]):
+            return False
         if (viewing["nativeWorkspaces"] != ["media", "production", "postproduction", "export", "edit"]
             or viewing["nativeLayouts"] != ["default", "media", "vertical"] or editing["fps"] != 25
             or editing["insertFrames"] != 125 or editing["overwriteFrames"] != 100

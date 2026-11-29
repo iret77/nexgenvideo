@@ -87,7 +87,8 @@ class AppNLEEvidenceTests(unittest.TestCase):
                 "capture": {"sourceID": "source-a", "newAssetID": "capture", "frame": 50, "fps": 25,
                     "pixelsSHA256": "e" * 64, "file": "capture.png", "fileSHA256": image_sha}},
             "viewing": {**dict.fromkeys(VIEW_FLAGS, True), "nativeWorkspaces": ["media", "production", "postproduction", "export", "edit"], "nativeLayouts": ["default", "media", "vertical"], "unchangedTimelineSHA256": "a" * 64},
-            "help": dict.fromkeys(HELP_FLAGS, True), "reopenedLayout": reopened_layout,
+            "help": {**dict.fromkeys(HELP_FLAGS, True), "feedbackSubmissions": {"beforeOpen": 2, "afterClose": 2}},
+            "reopenedLayout": reopened_layout,
             "portraitExport": {"file": "film.mp4", "sha256": movie_sha, "width": 720, "height": 1280, "fps": 30, "frames": 150, "qc": True},
             "screenshots": screenshots, "interactions": interactions, "progress": self.name + ".json"}
         self.add_reload_observation()
@@ -132,6 +133,19 @@ class AppNLEEvidenceTests(unittest.TestCase):
                 target[flag] = False
                 self.persist(changed)
                 self.assertFalse(validate(changed, self.output, 1.5), (path, flag))
+
+    def test_closing_feedback_requires_no_new_submission(self):
+        for submissions in ({"beforeOpen": 2, "afterClose": 3}, {"beforeOpen": 2}, {"beforeOpen": 2, "afterClose": "2"},
+                            {"beforeOpen": True, "afterClose": True}, {"beforeOpen": -1, "afterClose": -1}):
+            changed = copy.deepcopy(self.row)
+            changed["help"]["feedbackSubmissions"] = submissions
+            self.persist(changed)
+            self.assertFalse(validate(changed, self.output, 1.5), submissions)
+        changed = copy.deepcopy(self.row)
+        del changed["help"]["feedbackSubmissions"]
+        self.persist(changed)
+        self.assertFalse(validate(changed, self.output, 1.5))
+        self.persist(self.row)
 
     def test_each_observed_native_state_flag_is_required(self):
         for label, key in (("native-viewer-wheel", "timelineUnchanged"), ("native-pan-overlay-isolation", "transformDragged"),

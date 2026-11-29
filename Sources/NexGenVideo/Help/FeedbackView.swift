@@ -256,6 +256,7 @@ struct FeedbackView: View {
                 + "email=\(trimmedEmail.isEmpty ? "none" : trimmedEmail) "
                 + "mayContact=\(hasReplyEmail ? mayContact : false)\n\(trimmedMessage)"
             )
+            FeedbackWindowController.recordedSubmissions += 1
             didSend = true
         }
     }
@@ -277,6 +278,7 @@ struct FeedbackView: View {
 @MainActor
 final class FeedbackWindowController: NSWindowController {
     static let shared = FeedbackWindowController()
+    static var recordedSubmissions = 0
 
     private var hosting: NSHostingController<AnyView>?
 

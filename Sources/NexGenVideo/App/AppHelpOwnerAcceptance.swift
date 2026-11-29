@@ -25,6 +25,7 @@ enum AppHelpOwnerAcceptance {
             try await driver.wait("return from Help") { window.isKeyWindow }
         }
         let tutorial = try await runTutorial(editor: editor, window: window, driver: driver)
+        let submissionsBeforeFeedback = FeedbackWindowController.recordedSubmissions
         try await AppNativeMenuAcceptance.choose(["Help", "Send Feedback…"], in: window, driver: driver)
         try await driver.wait("actual feedback form") { FeedbackWindowController.shared.window?.isKeyWindow == true }
         guard let feedback = FeedbackWindowController.shared.window else { throw GateBlocked("The Feedback window did not open.") }
@@ -36,6 +37,7 @@ enum AppHelpOwnerAcceptance {
         let feedbackFormRemained = driver.shown("feedback.send", in: feedback)
         try await AppNativeMenuAcceptance.close(feedback, driver: driver)
         try await driver.wait("return from Feedback without sending") { window.isKeyWindow }
+        let submissionsAfterClose = FeedbackWindowController.recordedSubmissions
         let existingWindows = Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber))
         let executable = Bundle.main.executableURL
         let executableBefore = try executable.map { try FileDigest.sha256(of: $0) }
@@ -103,7 +105,8 @@ enum AppHelpOwnerAcceptance {
             .allSatisfy { tutorial[$0] as? Bool == true }
         let result: [String: Any] = ["shortcutsAndMCP": helpVisible, "helpContents": helpContents, "tutorialOpenSkip": tutorialSkipped,
             "tutorialNavigation": tutorial,
-            "feedbackOpenedSendDisabled": feedbackSendDisabled, "feedbackNotSent": feedbackFormRemained,
+            "feedbackOpenedSendDisabled": feedbackSendDisabled, "feedbackNotSent": feedbackFormRemained && submissionsAfterClose == submissionsBeforeFeedback,
+            "feedbackSubmissions": ["beforeOpen": submissionsBeforeFeedback, "afterClose": submissionsAfterClose],
             "updateOpenedWithoutInstall": updateDismissed && updateUnchanged,
             "update": ["dismissedWith": dismiss ?? "window.close", "executableSHA256Before": executableBefore as Any? ?? NSNull(),
                 "executableSHA256After": executableAfter as Any? ?? NSNull()] as [String: Any],
