@@ -199,7 +199,7 @@ enum AppViewOwnerAcceptance {
             }
             wheel.location = CGPoint(x: global.x, y: screen.frame.height - global.y)
             try await ProductionNativeReadingAcceptance.movePointer(to: wheel.location, window: window, driver: driver, transaction: transaction)
-            wheel.flags = .maskCommand; wheel.post(tap: .cghidEventTap)
+            try await GenericNLEAcceptance.holdingModifier((55, .maskCommand)) { wheel.flags = .maskCommand; wheel.post(tap: .cghidEventTap) }
             try await driver.wait("actual anchored canvas wheel") { editor.canvasZoom > 1 && editor.canvasOffset != .zero }
             let anchoredZoom = editor.canvasZoom, anchoredOffset = editor.canvasOffset
             guard let pan = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 8, wheel2: 6, wheel3: 0) else {

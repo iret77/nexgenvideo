@@ -400,6 +400,26 @@ enum GenericNLEAcceptance {
 
     enum TimelineWheel { case vertical, horizontal, zoom }
 
+    static func holdingModifier(_ modifier: (key: CGKeyCode, flag: CGEventFlags)?, _ body: () async throws -> Void) async throws {
+        func post(down: Bool) throws {
+            guard let modifier else { return }
+            guard let key = CGEvent(keyboardEventSource: nil, virtualKey: modifier.key, keyDown: down) else {
+                throw GateBlocked("The native modifier key is unavailable.")
+            }
+            key.flags = down ? modifier.flag : []
+            key.post(tap: .cghidEventTap)
+        }
+        try post(down: true)
+        do {
+            if modifier != nil { try await Task.sleep(for: .milliseconds(30)) }
+            try await body()
+        } catch {
+            try? post(down: false)
+            throw error
+        }
+        try post(down: false)
+    }
+
     static func timelineWheel(_ delta: Int32, _ kind: TimelineWheel, at anchor: NSPoint? = nil, view: TimelineView,
                               window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
         let transaction = try NativeAcceptancePointer.claim()
@@ -418,29 +438,15 @@ enum GenericNLEAcceptance {
         case .horizontal: (55, .maskCommand)
         case .zoom: (58, .maskAlternate)
         }
-        func postModifier(down: Bool) throws {
-            guard let modifier else { return }
-            guard let key = CGEvent(keyboardEventSource: nil, virtualKey: modifier.key, keyDown: down) else {
-                throw GateBlocked("The native timeline modifier key is unavailable.")
-            }
-            key.flags = down ? modifier.flag : []
-            key.post(tap: .cghidEventTap)
-        }
         // The timeline reads the wheel event's modifier flags, so the modifier is held like a user holds it.
-        try postModifier(down: true)
-        do {
-            try await Task.sleep(for: .milliseconds(30))
+        try await holdingModifier(modifier) {
             for event in try HangDiagnosticReplay.scrollGestureEvents(delta: delta, location: location) {
                 guard let cg = event.cgEvent else { throw GateBlocked("The native wheel event is unavailable.") }
                 if let modifier { cg.flags.insert(modifier.flag) }
                 cg.post(tap: .cghidEventTap)
                 try await Task.sleep(for: .milliseconds(30))
             }
-        } catch {
-            try? postModifier(down: false)
-            throw error
         }
-        try postModifier(down: false)
         let requested: [String: Any] = ["kind": String(describing: kind), "delta": delta, "anchor": [p.x, p.y],
             "before": [before.minX, before.minY], "pixelsPerFrame": zoom]
         do {
