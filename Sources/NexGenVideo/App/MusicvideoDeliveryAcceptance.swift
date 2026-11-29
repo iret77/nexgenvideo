@@ -93,8 +93,9 @@ enum MusicvideoDeliveryAcceptance {
         let styleAfter = try await TimelineStyleReview.capture(timeline: editor.timeline, resolver: editor.mediaResolver.snapshot())
         if let styleAfter { try TimelineStyleReview.requireCurrent(styleAfter) }
         let styleReviewBound = styleAfter?.fingerprint == style.fingerprint && styleAfter?.home == style.home
+        let destinationSHA256 = try FileDigest.sha256(of: destination)
         let exportCompleted = job.status == .completed && attempt.status == .succeeded && attempt.probeQC?.passed == true
-            && (attempt.probeQC?.audioChannels ?? 0) > 0 && attempt.outputSHA256 == (try FileDigest.sha256(of: destination))
+            && (attempt.probeQC?.audioChannels ?? 0) > 0 && attempt.outputSHA256 == destinationSHA256
         let receiptName = "scale-\(scale)-musicvideo-delivery.json"
         try PipelineAssemblyStore.canonical(attempt).write(
             to: outputDirectory.appendingPathComponent(receiptName), options: .atomic
