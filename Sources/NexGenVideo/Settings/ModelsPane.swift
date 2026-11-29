@@ -107,6 +107,8 @@ struct ModelsPane: View {
             }
             ModelCapabilityResearchPane(catalog: catalog, research: research, activation: activation)
         }
+        // The research pane stays empty until its records load, so it cannot start the load itself.
+        .task { research.start() }
         .onReceive(NotificationCenter.default.publisher(for: .providerKeysChanged)) { _ in
             keyRevision += 1
         }

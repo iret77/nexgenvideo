@@ -33,7 +33,6 @@ struct ModelCapabilityResearchPane: View {
                 capabilityResearchSection
             }
         }
-        .task { research.start() }
         .confirmationDialog(
             "Delete local specifications?",
             isPresented: Binding(
