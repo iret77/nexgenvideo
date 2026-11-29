@@ -59,18 +59,23 @@ enum MediaRelinkAcceptance {
             try await select(videoID)
             try driver.capture("offline-source", target: window)
             try await driver.chooseFile(nil, in: window, trigger: "preview.relink.file." + videoID)
-            guard editor.mediaManifest == manifest, editor.timeline == timeline else { throw GateBlocked("Cancelled Relink changed the project.") }
+            let cancelPreserved = editor.mediaManifest == manifest && editor.timeline == timeline && editor.isMediaOffline(videoID)
+            guard cancelPreserved else { throw GateBlocked("Cancelled Relink changed the project.") }
             try await driver.chooseFile(sources.appendingPathComponent("Brief.txt"), in: window, trigger: "preview.relink.file." + videoID)
             try await driver.wait("visible incompatible source refusal") {
                 driver.text("media.toast", in: window)?.contains("Choose a supported video file") == true
             }
-            guard editor.mediaManifest == manifest else { throw GateBlocked("Relink accepted a document for a video.") }
+            let incompatibleRejected = driver.text("media.toast", in: window)?.contains("Choose a supported video file") == true
+                && editor.mediaManifest == manifest
+            guard incompatibleRejected else { throw GateBlocked("Relink accepted a document for a video.") }
             try driver.capture("incompatible-source", target: window)
             try await driver.chooseFile(ambiguous, in: window, trigger: "preview.relink.folder")
             try await driver.wait("visible ambiguous filename refusal") {
                 driver.text("media.toast", in: window)?.contains("Multiple files match Original.mov") == true
             }
-            guard editor.mediaManifest == manifest, editor.timeline == timeline else {
+            let ambiguousRejected = driver.text("media.toast", in: window)?.contains("Multiple files match Original.mov") == true
+                && editor.mediaManifest == manifest && editor.timeline == timeline
+            guard ambiguousRejected else {
                 throw GateBlocked("Folder Relink silently chose one of several same-named sources.")
             }
             try driver.capture("ambiguous-folder", target: window)
@@ -78,20 +83,29 @@ enum MediaRelinkAcceptance {
             try await driver.wait("native single-file relink") {
                 !editor.isMediaOffline(videoID) && editor.mediaAssets.first(where: { $0.id == videoID })?.userFacingFilename == "Original.mov"
             }
+            let fileRelinked = !editor.isMediaOffline(videoID)
             try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
             try await driver.wait("native relink undo") { editor.mediaManifest == manifest && editor.isMediaOffline(videoID) }
+            let relinkUndone = editor.mediaManifest == manifest && editor.isMediaOffline(videoID)
             try driver.pressKey(6, characters: "Z", modifiers: [.command, .shift], in: window)
             try await driver.wait("native relink redo") { !editor.isMediaOffline(videoID) }
+            let relinkRedone = !editor.isMediaOffline(videoID)
             try await select(imageID)
             try await driver.chooseFile(sources, in: window, trigger: "preview.relink.folder")
             try await driver.wait("native unique folder relink") { ids.values.allSatisfy { !editor.isMediaOffline($0) } }
-            guard editor.timeline == timeline, Set(editor.mediaAssets.map(\.id)) == Set(manifest.entries.map(\.id)),
-                  let home = editor.workingRoot else { throw GateBlocked("Relink replaced an asset or a timeline clip instance.") }
+            let folderRelinked = ids.values.allSatisfy { !editor.isMediaOffline($0) }
+            let identitiesPreserved = editor.timeline == timeline && Set(editor.mediaAssets.map(\.id)) == Set(manifest.entries.map(\.id))
+            guard identitiesPreserved, let home = editor.workingRoot else { throw GateBlocked("Relink replaced an asset or a timeline clip instance.") }
+            var relinkedSources: [String: String] = [:], chosenSources: [String: String] = [:]
             for (filename, id) in ids {
                 guard let asset = editor.mediaAssets.first(where: { $0.id == id }),
                       asset.url.path.hasPrefix(home.path + "/media/"),
-                      asset.userFacingFilename == filename,
-                      try FileDigest.sha256(of: asset.url) == FileDigest.sha256(of: sources.appendingPathComponent(filename)) else {
+                      asset.userFacingFilename == filename else {
+                    throw GateBlocked("Relink did not preserve the exact chosen source: " + filename)
+                }
+                relinkedSources[filename] = try FileDigest.sha256(of: asset.url)
+                chosenSources[filename] = try FileDigest.sha256(of: sources.appendingPathComponent(filename))
+                guard relinkedSources[filename] == chosenSources[filename] else {
                     throw GateBlocked("Relink did not preserve the exact chosen source: " + filename)
                 }
             }
@@ -99,9 +113,11 @@ enum MediaRelinkAcceptance {
             let recovered = editor.mediaManifest
             guard document.isDocumentEdited else { throw GateBlocked("Relink did not mark the project unsaved.") }
             try driver.pressKey(1, characters: "s", modifiers: .command, in: window)
+            var savedManifest: MediaManifest?
             try await driver.wait("save relinked sources", seconds: 30) {
                 guard !document.isDocumentEdited, let data = try? Data(contentsOf: manifestURL),
                       let saved = try? JSONDecoder().decode(MediaManifest.self, from: data) else { return false }
+                savedManifest = saved
                 return saved == recovered
             }
             document.close(); closed = true
@@ -109,22 +125,29 @@ enum MediaRelinkAcceptance {
             NSDocumentController.shared.addDocument(reopened)
             reopened.makeWindowControllers()
             defer { reopened.close() }
-            guard reopened.editorViewModel.mediaManifest == recovered, reopened.editorViewModel.timeline == timeline,
-                  let reopenedHome = reopened.editorViewModel.workingRoot, ProjectIdentity.existingUUID(for: reopenedHome) == identity,
-                  try Data(contentsOf: savedProject.appendingPathComponent(Project.manifestFilename)) == originalManifest,
-                  try Data(contentsOf: savedProject.appendingPathComponent(Project.timelineFilename)) == originalTimeline else {
+            guard let reopenedHome = reopened.editorViewModel.workingRoot else { throw GateBlocked("The relinked project did not reopen.") }
+            let reopenedExact = savedManifest == recovered && reopened.editorViewModel.mediaManifest == recovered
+                && reopened.editorViewModel.timeline == timeline && ProjectIdentity.existingUUID(for: reopenedHome) == identity
+            let originalPreserved = try Data(contentsOf: savedProject.appendingPathComponent(Project.manifestFilename)) == originalManifest
+                && Data(contentsOf: savedProject.appendingPathComponent(Project.timelineFilename)) == originalTimeline
+            guard reopenedExact, originalPreserved else {
                 throw GateBlocked("Relink did not survive reopen or changed the original project.")
             }
+            var reopenedSources: [String: String] = [:]
             for (filename, id) in ids {
-                guard let url = reopened.editorViewModel.mediaResolver.resolveURL(for: id),
-                      try FileDigest.sha256(of: url) == FileDigest.sha256(of: sources.appendingPathComponent(filename)) else {
+                guard let url = reopened.editorViewModel.mediaResolver.resolveURL(for: id) else {
                     throw GateBlocked("Relinked source bytes did not survive Save and reopen.")
                 }
+                reopenedSources[filename] = try FileDigest.sha256(of: url)
             }
+            guard reopenedSources == chosenSources else { throw GateBlocked("Relinked source bytes did not survive Save and reopen.") }
+            let claims: [String: Bool] = ["cancelPreservedBindings": cancelPreserved, "incompatibleSourceRejected": incompatibleRejected,
+                "ambiguousFolderRejected": ambiguousRejected, "nativeFileUndoRedo": fileRelinked && relinkUndone && relinkRedone,
+                "nativeFolderRelink": folderRelinked, "identitiesAndTimelinePreserved": identitiesPreserved,
+                "exactSourceBytes": chosenSources.count == ids.count && relinkedSources == chosenSources,
+                "nativeSaveAndReopen": reopenedExact && reopenedSources == chosenSources, "originalProjectPreserved": originalPreserved]
             var result = driver.result()
-            result.merge(["cancelPreservedBindings": true, "incompatibleSourceRejected": true, "ambiguousFolderRejected": true,
-                "nativeFileUndoRedo": true, "nativeFolderRelink": true, "identitiesAndTimelinePreserved": true,
-                "exactSourceBytes": true, "nativeSaveAndReopen": true, "originalProjectPreserved": true]) { _, new in new }
+            for (key, value) in claims { result[key] = value }
             return result
         } catch { driver.failure(error); throw error }
     }
