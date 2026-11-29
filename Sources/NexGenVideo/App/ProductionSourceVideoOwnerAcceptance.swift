@@ -45,6 +45,10 @@ enum ProductionSourceVideoOwnerAcceptance {
             else { try await ProductionV2PreRenderAcceptance.references(context: context, driver: driver) }
             let draft = try await readDraft(root)
             guard draft.shots.count == 2 else { throw GateBlocked("The actual source-recipe plan no longer has two shots.") }
+            let nativeDraftChoice = kind == .aiEnhanced
+                ? draft.shots[0].sourceMode == .aiEnhanced && draft.shots[0].source != nil && draft.shots[0].sourceInputRange != nil
+                : draft.shots[1].sourceMode == .generated && draft.shots[1].predecessorShotID == draft.shots[0].shotID
+                    && draft.shots[1].chainKind == (kind == .frameContinuation ? .frameContinuation : .nativeExtension)
             let proposals: [PipelineProductionPlanWriter.ShotProposal]
             if kind == .aiEnhanced {
                 proposals = [try await generation.proposal(shotID: draft.shots[0].shotID, context: context)]
@@ -54,7 +58,7 @@ enum ProductionSourceVideoOwnerAcceptance {
             }
             generation.configure(editor: editor)
             _ = try await ProductionPlanningAcceptanceFixture.promoteImported(in: context, generatedShots: proposals)
-            try await ProductionV2PreRenderAcceptance.review(context: context, driver: driver)
+            let nativePreRenderInspection = try await ProductionV2PreRenderAcceptance.review(context: context, driver: driver)
             var selected: [[String: Any]] = []
             let negative: [String: Any]
             if kind == .aiEnhanced {
@@ -102,8 +106,10 @@ enum ProductionSourceVideoOwnerAcceptance {
             let files = try await Task.detached {
                 try preserve(projection: projection, proof: proof, dataRoot: root, output: output)
             }.value
-            let result = film.merging(["kind": kind.rawValue, "nativeDraftChoice": true, "nativePreRenderInspection": true,
-                "nativeGenerationApproval": true, "nativeTakeRanges": selected, "staleInput": negative,
+            let approvals = generation.nativeBatchApprovals + generation.first.nativeBatchApprovals
+            let nativeGenerationApproval = approvals.count == (kind == .aiEnhanced ? 1 : 2) && approvals.allSatisfy { $0 }
+            let result = film.merging(["kind": kind.rawValue, "nativeDraftChoice": nativeDraftChoice, "nativePreRenderInspection": nativePreRenderInspection,
+                "nativeGenerationApproval": nativeGenerationApproval, "nativeTakeRanges": selected, "staleInput": negative,
                 "shotIDs": projection.shots.map(\.id), "canonicalFiles": files, "liveProvider": false,
                 "nativeEvidence": driver.result(),
                 "actualAccountEntitlementClaim": false, "semanticGenerationQualityClaim": false,
@@ -163,25 +169,29 @@ enum ProductionSourceVideoOwnerAcceptance {
             } catch { refusal = error }
             let requestsAfter = [MusicvideoGenerationHTTP.requests.count, ProductionRunwaySourceHTTP.requests.count,
                 ManualVideoModesHTTP.snapshot.requests.count]
+            let actualPreparationRefused = refusal != nil
             guard let refusal, context.editor.generationLog.spendEvents == before, requestsBefore == requestsAfter else {
                 throw GateBlocked("The canonical preparation accepted changed exact source bytes or spent before approval.")
             }
             try await Task.detached { try original.write(to: local, options: .atomic) }.value
-            guard try await Task.detached(operation: { try Data(contentsOf: local) }).value == original else {
+            let restoredBytes = try await Task.detached(operation: { try Data(contentsOf: local) }).value
+            guard restoredBytes == original else {
                 throw GateBlocked("The controlled stale-source test did not restore the exact original bytes.")
             }
             try access.requireCurrent(editor: context.editor)
             let restored = try await PipelineProductionInputMaterializer.prepare(shotID: shotID, editor: context.editor,
                 catalog: generation.catalog)
-            guard restored.receipt.shotID == shotID, context.editor.generationLog.spendEvents == before,
+            let restoredPreparationAccepted = restored.receipt.shotID == shotID
+            let spendEventsUnchanged = context.editor.generationLog.spendEvents == before
+            guard restoredPreparationAccepted, spendEventsUnchanged,
                   [MusicvideoGenerationHTTP.requests.count, ProductionRunwaySourceHTTP.requests.count,
                    ManualVideoModesHTTP.snapshot.requests.count] == requestsBefore else {
                 throw GateBlocked("The exact restored source did not pass the same canonical preparation.")
             }
             let evidence = ["target": label, "shotID": shotID, "originalSHA256": FileDigest.sha256(of: original),
-                "changedSHA256": FileDigest.sha256(of: wrong), "restoredSHA256": FileDigest.sha256(of: original),
-                "actualPreparationRefused": true, "generateRequested": false, "spendEventsUnchanged": true,
-                "preparationBoundary": "PipelineProductionInputMaterializer.prepare", "restoredPreparationAccepted": true,
+                "changedSHA256": FileDigest.sha256(of: wrong), "restoredSHA256": FileDigest.sha256(of: restoredBytes),
+                "actualPreparationRefused": actualPreparationRefused, "generateRequested": false, "spendEventsUnchanged": spendEventsUnchanged,
+                "preparationBoundary": "PipelineProductionInputMaterializer.prepare", "restoredPreparationAccepted": restoredPreparationAccepted,
                 "requestCountsBefore": requestsBefore, "requestCountsAfter": requestsAfter,
                 "reason": refusal.localizedDescription] as [String: Any]
             try driver.record("changed exact source rejected before generation", fields: evidence)

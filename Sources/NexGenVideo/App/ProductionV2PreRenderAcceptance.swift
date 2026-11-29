@@ -66,8 +66,9 @@ enum ProductionV2PreRenderAcceptance {
             next: "shotlist", context: context, driver: driver)
     }
 
+    @discardableResult
     static func review(context: ProductionPlanningAcceptanceFixture.Context,
-                       driver: ProductionVisualSourcesDriver) async throws {
+                       driver: ProductionVisualSourcesDriver) async throws -> Bool {
         let root = context.dataRoot, window = driver.window
         let projection = try await Task.detached { try ProductionPlanningLineageV2.projection(dataRoot: root) }.value
         try await ProductionV2PlanningAcceptance.selectPhase("shotlist", context: context, driver: driver)
@@ -88,13 +89,16 @@ enum ProductionV2PreRenderAcceptance {
         try await ProductionV2PlanningAcceptance.selectPhase("frames", context: context, driver: driver)
         try await ProductionV2PlanningAcceptance.approve("frames", artifact: PipelineLayout.framesManifestFile,
             next: "render_review", context: context, driver: driver)
+        let nativePhaseApproval = context.editor.projectState?.phases.first(where: { $0.phase == "frames" })?.approved == true
+            && context.editor.projectState?.nextPhaseName == "render_review"
         try driver.record("reference-only Frames contract", fields: ["requiredFrameRoles": [], "manifestShots": frames.shots.count,
-            "nativePhaseApproval": true, "generatedFrameClaim": false])
-        try await reviewCurrentInputs(context: context, driver: driver)
+            "nativePhaseApproval": nativePhaseApproval, "generatedFrameClaim": false])
+        return try await reviewCurrentInputs(context: context, driver: driver)
     }
 
+    @discardableResult
     static func reviewCurrentInputs(context: ProductionPlanningAcceptanceFixture.Context,
-                                    driver: ProductionVisualSourcesDriver) async throws {
+                                    driver: ProductionVisualSourcesDriver) async throws -> Bool {
         let root = context.dataRoot, window = driver.window
         let projection = try await Task.detached { try ProductionPlanningLineageV2.projection(dataRoot: root) }.value
         try await ProductionV2PlanningAcceptance.selectPhase("render_review", context: context, driver: driver)
@@ -155,5 +159,7 @@ enum ProductionV2PreRenderAcceptance {
             "shotIDs": snapshot.shots.map(\.shotID), "reviewEvidenceSHA256": review.reviewEvidence.sha256])
         try await ProductionV2PlanningAcceptance.approve("render_review", artifact: RenderReviewV1.currentPath,
             next: "render", context: context, driver: driver)
+        return review.reviewer.kind == .nativeUser
+            && context.editor.projectState?.phases.first(where: { $0.phase == "render_review" })?.approved == true
     }
 }

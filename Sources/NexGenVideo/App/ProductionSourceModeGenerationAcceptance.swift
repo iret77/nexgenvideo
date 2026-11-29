@@ -9,6 +9,7 @@ final class ProductionSourceModeGenerationAcceptance {
     let activation: ProviderActivation
     let session: URLSession
     let modelID: String
+    private(set) var nativeBatchApprovals: [Bool] = []
 
     var candidates: [CatalogProductionRouteCandidate] {
         catalog.productionRouteCandidates(activation: activation).filter { $0.modelID == modelID || $0.modelID == first.modelID }
@@ -226,6 +227,7 @@ final class ProductionSourceModeGenerationAcceptance {
         }
         let stored = try GenerationBatchStore.load(id: batch.id, home: home)
         let nativeBatchApproved = awaitingNativeApproval && stored.authorityAvailable && stored.journal.executions.first?.state == .complete
+        nativeBatchApprovals.append(nativeBatchApproved)
         guard stored.journal.executions.first?.state == .complete,
               let assetID = stored.journal.executions.first?.outputAssetIDs.first,
               let asset = editor.mediaAssets.first(where: { $0.id == assetID }), asset.pendingDownloadURL == nil,

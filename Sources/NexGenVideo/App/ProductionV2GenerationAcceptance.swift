@@ -8,6 +8,7 @@ final class ProductionV2GenerationAcceptance {
     let activation = ProviderActivation(active: [.init(provider: .fal, transport: .api)])
     let modelID: String
     let session: URLSession
+    private(set) var nativeBatchApprovals: [Bool] = []
     var candidates: [CatalogProductionRouteCandidate] { catalog.productionRouteCandidates(activation: activation).filter { $0.modelID == modelID } }
 
     init(modelID: String = "bytedance/seedance-2.5/reference-to-video") throws {
@@ -198,6 +199,7 @@ final class ProductionV2GenerationAcceptance {
         }
         let stored = try GenerationBatchStore.load(id: batch.id, home: home)
         let nativeBatchApproved = awaitingNativeApproval && stored.authorityAvailable && stored.journal.executions.first?.state == .complete
+        nativeBatchApprovals.append(nativeBatchApproved)
         guard stored.journal.executions.first?.state == .complete, let assetID = stored.journal.executions.first?.outputAssetIDs.first,
               let asset = editor.mediaAssets.first(where: { $0.id == assetID }), asset.pendingDownloadURL == nil,
               asset.generationInput?.generationPackageID == package.id, let transaction = asset.generationInput?.spendTransactionId,

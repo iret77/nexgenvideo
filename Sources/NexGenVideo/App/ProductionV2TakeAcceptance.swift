@@ -43,8 +43,9 @@ enum ProductionV2TakeAcceptance {
             guard let review = try? TakeReview.load(take: snapshot.take, dataRoot: root) else { return false }
             return review.findings.count == 1 && review.findings[0].verdict == .rejected && review.findings[0].observation == rejection
         }
-        guard driver.state("take.use", in: sheet) == false,
-              try PipelineRenderTakeStore.load(dataRoot: root, project: snapshot.take.project, phase: snapshot.take.phase).selected[snapshot.take.shotID] == nil else {
+        let rejectedSelectionBlocked = try driver.state("take.use", in: sheet) == false
+            && PipelineRenderTakeStore.load(dataRoot: root, project: snapshot.take.project, phase: snapshot.take.phase).selected[snapshot.take.shotID] == nil
+        guard rejectedSelectionBlocked else {
             throw failed("A saved rejected take became selectable or selected.")
         }
         try driver.capture("take-rejected", target: sheet)
@@ -100,7 +101,7 @@ enum ProductionV2TakeAcceptance {
         }
         try driver.record("native whole-take selection", fields: ["takeID": takeID,
             "reviewSHA256": wholeSelection.selection.review.sha256, "selectionSHA256": wholeSelection.reference.sha256,
-            "rejectedSelectionBlocked": true, "passes": findings.map { $0.pass.rawValue }])
+            "rejectedSelectionBlocked": rejectedSelectionBlocked, "passes": findings.map { $0.pass.rawValue }])
         let projection = try await Task.detached { try ProductionPlanningLineageV2.projection(dataRoot: root) }.value
         guard let timing = projection.timing(for: snapshot.take.shotID), editor.timeline.fps > 0 else { throw failed("The selected take has no canonical planned duration.") }
         let count = projection.timebase.seconds(for: timing.durationTicks) * Double(editor.timeline.fps)
@@ -272,11 +273,12 @@ enum ProductionV2TakeAcceptance {
         let selectionAfter = try await Task.detached {
             try PipelineProductionRenderWriter.requireSelected(shotID: first.take.shotID, dataRoot: root).reference
         }.value
-        guard final.0 == initial, final.1 == reviewBefore, final.2 == nil, selectionAfter == selectionBefore else {
+        let selectionAndReviewUnchanged = final.0 == initial && final.1 == reviewBefore && final.2 == nil && selectionAfter == selectionBefore
+        guard selectionAndReviewUnchanged else {
             throw failed("Next-shot navigation changed a take selection or review.")
         }
         try driver.record("native next open shot in sheet and workspace", fields: ["firstTakeID": firstTakeID,
-            "nextTakeID": nextTakeID, "nextShotID": next.take.shotID, "selectionAndReviewUnchanged": true,
+            "nextTakeID": nextTakeID, "nextShotID": next.take.shotID, "selectionAndReviewUnchanged": selectionAndReviewUnchanged,
             "selectionSHA256Before": selectionBefore.sha256, "selectionSHA256After": selectionAfter.sha256])
     }
 
