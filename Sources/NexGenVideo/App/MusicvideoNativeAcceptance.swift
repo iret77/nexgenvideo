@@ -100,10 +100,11 @@ enum MusicvideoNativeAcceptance {
         let service = editor.agentService
         func waitFor(_ step: String, until ready: () throws -> Bool) async throws {
             try await waitUntil("\(phase): \(step)", diagnostic: {
-                "phase=\(editor.projectState?.nextPhaseName ?? "none"), selected=\(editor.productionSelectedPhase ?? "none"), pending=\(service.pendingGateApproval?.phase ?? "none"), dialog=\(service.pendingDialog?.title ?? "none"), streaming=\(service.isStreaming), recorded=\(runtime.phases.joined(separator: ",")), error=\(service.gateApprovalError ?? service.streamError?.localizedDescription ?? "none")"
+                "phase=\(editor.projectState?.nextPhaseName ?? "none"), selected=\(editor.productionSelectedPhase ?? "none"), pending=\(service.pendingGateApproval?.phase ?? "none"), dialog=\(service.pendingDialog?.title ?? "none"), streaming=\(service.isStreaming), recorded=\(runtime.phases.joined(separator: ",")), error=\(service.gateApprovalError ?? service.streamError?.localizedDescription ?? "none"), running=\(editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) ?? "none")"
             }, ready)
         }
         try await waitFor("agent idle") { !service.isStreaming }
+        try await waitFor("host phase job finished") { editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) == nil }
         await editor.refreshEngineState()
         guard editor.projectState?.nextPhaseName == phase, let session = service.currentSessionId else {
             throw FullflowAcceptanceFixture.Failure("The native approval is not for the current phase: \(phase).")
