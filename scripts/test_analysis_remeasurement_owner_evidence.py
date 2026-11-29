@@ -45,7 +45,7 @@ def analysis_fixture(directory, scale=1.0):
         ("actual analysis failure", {"job": failed, "visibleError": error, "analysisSHA256": digest("failed-analysis.json")}),
         ("actual remeasurement retains last grid", {"job": during, "trackName": source, "grid": "beats=2;downbeats=1;sections=1", "analysisSHA256": digest("during-analysis.json")}),
         ("actual retry completed", {"job": complete, "analysisSHA256": digest("retried-analysis.json"), "grid": "beats=3;downbeats=5;sections=2", "nextPhase": "analysis"})]
-    actions = [{"kind": "pointer", "id": identifier} for identifier in ("dock.continue", "production.ai", "production.activity.close", "dock.continue")]
+    actions = [{"kind": "pointer", "id": identifier} for identifier in ("pipeline.overview.dock.continue", "production.ai", "production.activity.close", "pipeline.overview.dock.continue")]
     actions += [{"kind": "verified-state", "label": label, "evidence": evidence} for label, evidence in observations]
     actions += [{"kind": "visible-group", "ids": [identifier], "frames": [[10, 10, 100, 30]], "viewport": [0, 0, 960, 640]}
                 for identifier in ("analysis.structure.unresolved", "analysis.diagnostics", "analysis.remeasure", "pipeline.overview.approve.analysis")]

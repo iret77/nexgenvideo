@@ -82,7 +82,7 @@ enum AnalysisRemeasurementOwnerAcceptance {
             try gateBytes.write(to: output.appendingPathComponent("gates-before-refusal.yaml"))
             try Data(contentsOf: gatesURL).write(to: output.appendingPathComponent("gates-after-refusal.yaml"))
             flow.runAnalysisOnNextNativeTurn()
-            try await driver.click("dock.continue", in: window)
+            try await driver.click("pipeline.overview.dock.continue", in: window)
             try await driver.wait("real native remeasurement failure", seconds: 30) {
                 !editor.agentService.isStreaming && flow.nativeAnalysisResults.count == 1
             }
@@ -99,7 +99,7 @@ enum AnalysisRemeasurementOwnerAcceptance {
                 "analysisSHA256": FileDigest.sha256(of: before)])
             try await driver.click("production.activity.close", in: window)
             flow.runAnalysisOnNextNativeTurn()
-            try await driver.click("dock.continue", in: window)
+            try await driver.click("pipeline.overview.dock.continue", in: window)
             try await driver.wait("actual runner decoder stage", seconds: 15) {
                 controlled.isWaiting && editor.pipelinePhaseExecution.snapshot?.isRunning == true
                     && driver.text("analysis.remeasure", in: window) == track.lastPathComponent
