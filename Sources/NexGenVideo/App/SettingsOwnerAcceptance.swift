@@ -335,7 +335,7 @@ enum SettingsOwnerAcceptance {
             guard !local.rejectSecureWrite else { return false }
             local.secureValues[account] = value; return true
         }, load: { local.secureValues[$0] }, delete: { local.secureValues[$0] = nil }),
-            makeAccount: { "native-acceptance." + UUID().uuidString })
+            makeAccount: { "external-mcp.native-acceptance-" + UUID().uuidString.lowercased() })
         let provider = ProviderSettingsConnections(loadKey: { local.keys[$0.id] }, saveKey: { local.key($1.id, value: $0) },
             deleteKey: { local.key($0.id, value: nil) }, oauthConnected: { local.oauth.contains($0.id) }, signOut: {
                 guard !local.rejectSecureWrite else { return false }
