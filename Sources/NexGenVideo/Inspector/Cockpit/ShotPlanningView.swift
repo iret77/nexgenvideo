@@ -458,10 +458,10 @@ private struct ShotPlanningRow: View {
     }
 
     @ViewBuilder private var sourceRangeFields: some View {
-        TextField("Source start (seconds)", text: $sourceStart)
-            .reviewAcceptanceProbe("shot-planning.source-start.\(shot.shotID)", text: sourceStart)
-        TextField("Source end (seconds)", text: $sourceEnd)
-            .reviewAcceptanceProbe("shot-planning.source-end.\(shot.shotID)", text: sourceEnd)
+        LabeledTextField(title: "Source start", prompt: "Seconds", text: $sourceStart,
+            probe: "shot-planning.source-start.\(shot.shotID)", axis: .horizontal)
+        LabeledTextField(title: "Source end", prompt: "Seconds", text: $sourceEnd,
+            probe: "shot-planning.source-end.\(shot.shotID)", axis: .horizontal)
     }
 
     private static func startText(_ range: SourceFootageRangeV1?) -> String {

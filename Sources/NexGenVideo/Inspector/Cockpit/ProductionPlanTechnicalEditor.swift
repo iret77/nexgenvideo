@@ -19,6 +19,7 @@ struct ProductionPlanTechnicalEditor: View {
     @State private var endPositions = ""
     @State private var endGaze = ""
     @State private var endZones = ""
+    @State private var zonesFocused = false
     @State private var endFraming = ""
     @State private var endAngle = ""
     @State private var endHeight = ""
@@ -124,7 +125,7 @@ struct ProductionPlanTechnicalEditor: View {
                 Spacer(minLength: AppTheme.Spacing.sm)
                 if applying { ProgressView().controlSize(.small) }
                 Button("Apply production settings") { apply() }
-                    .buttonStyle(.capsule(.prominent, size: .regular)).keyboardShortcut(.defaultAction)
+                    .buttonStyle(.capsule(.prominent, size: .regular)).keyboardShortcut(zonesFocused ? nil : .defaultAction)
                     .disabled(!canApply).reviewAcceptanceProbe("production.technical.apply", state: canApply)
             }
         }
@@ -183,10 +184,10 @@ struct ProductionPlanTechnicalEditor: View {
                 }.labelsHidden().reviewAcceptanceProbe("production.technical.conditioning", state: editable, text: conditioning.rawValue)
             }
             if [.end, .startEnd].contains(conditioning) { endBoundaryFields }
-            TextField("Generated duration (s)", text: $nativeDuration)
-                .reviewAcceptanceProbe("production.technical.duration", text: nativeDuration)
-            TextField("Use generated video from (s)", text: $sourceIn)
-                .reviewAcceptanceProbe("production.technical.trim", text: sourceIn)
+            LabeledTextField(title: "Generated duration", prompt: "Seconds", text: $nativeDuration,
+                probe: "production.technical.duration", axis: .horizontal)
+            LabeledTextField(title: "Use generated video from", prompt: "Seconds", text: $sourceIn,
+                probe: "production.technical.trim", axis: .horizontal)
             if let change, let timing = snapshot.projection.timing(for: shotID) {
                 let end = change.sourceInTicks.addingReportingOverflow(timing.durationTicks)
                 if !end.overflow {
@@ -218,20 +219,20 @@ struct ProductionPlanTechnicalEditor: View {
             Text("End frame").fontWeight(AppTheme.FontWeight.semibold)
             Text("Describe the shot's declared final composition. Moving cameras require end framing, angle and height.")
                 .foregroundStyle(AppTheme.Text.secondaryColor)
-            TextField("Visible characters at the end", text: $endCount)
-                .reviewAcceptanceProbe("production.technical.end.count", text: endCount)
-            TextField("Character positions at the end", text: $endPositions)
-                .reviewAcceptanceProbe("production.technical.end.positions", text: endPositions)
-            TextField("Gaze at the end", text: $endGaze)
-                .reviewAcceptanceProbe("production.technical.end.gaze", text: endGaze)
+            LabeledTextField(title: "Visible characters at the end", prompt: "Number of characters", text: $endCount,
+                probe: "production.technical.end.count", axis: .horizontal)
+            LabeledTextField(title: "Character positions at the end", prompt: "Where each character stands", text: $endPositions,
+                probe: "production.technical.end.positions", axis: .horizontal)
+            LabeledTextField(title: "Gaze at the end", prompt: "Where the characters look", text: $endGaze,
+                probe: "production.technical.end.gaze", axis: .horizontal)
             LabeledLineListEditor(title: "Visible zones at the end", prompt: "One zone per line", text: $endZones,
-                probe: "production.technical.end.zones")
-            TextField("End framing", text: $endFraming)
-                .reviewAcceptanceProbe("production.technical.end.framing", text: endFraming)
-            TextField("End camera angle", text: $endAngle)
-                .reviewAcceptanceProbe("production.technical.end.angle", text: endAngle)
-            TextField("End camera height", text: $endHeight)
-                .reviewAcceptanceProbe("production.technical.end.height", text: endHeight)
+                probe: "production.technical.end.zones", focused: $zonesFocused)
+            LabeledTextField(title: "End framing", prompt: "Shot size and composition", text: $endFraming,
+                probe: "production.technical.end.framing", axis: .horizontal)
+            LabeledTextField(title: "End camera angle", prompt: "Camera angle", text: $endAngle,
+                probe: "production.technical.end.angle", axis: .horizontal)
+            LabeledTextField(title: "End camera height", prompt: "Camera height", text: $endHeight,
+                probe: "production.technical.end.height", axis: .horizontal)
         }
     }
 
