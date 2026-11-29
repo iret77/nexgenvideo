@@ -387,7 +387,7 @@ enum ProductionPackRecoveryAcceptance {
                 "projectURL": state.projectURL.path, "recoveryURL": working.path, "source": state.source.version,
                 "target": state.target.version, "historyFingerprint": reset.fingerprint, "savedUnchanged": flow == nil,
                 "savedUnchangedBeforeContinuationSave": true,
-                "timelineUnchanged": true, "canonicalHistoryVerified": true, "allApprovalsReset": flow == nil, "productionApprovalsReset": true,
+                "timelineUnchanged": document.editorViewModel.timeline == state.timeline, "canonicalHistoryVerified": true, "allApprovalsReset": flow == nil, "productionApprovalsReset": true,
                 "mediaNamespaceProtected": true, "requestedVersionAfterIntent": requestedAfterIntent as Any? ?? NSNull(),
                 "nextPhase": nextPhase, "driver": driver.result(), "effectiveScale": try viewport(window, scale: scale)["scale"]!,
                 "viewport": [window.contentView?.bounds.width ?? 0, window.contentView?.bounds.height ?? 0],
