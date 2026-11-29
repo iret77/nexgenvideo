@@ -130,7 +130,15 @@ def _validate(directory):
     if stale.get("apiNegativeOnly") is not True or stale.get("briefUnchanged") is not True \
             or "Reload recommendations" not in stale.get("message", ""):
         raise ValueError("Missing explicit stale snapshot negative case")
-    if data("pattern-gates-before.yaml") != data("pattern-gates-after.yaml"):
+    # Each canonical Brief write rewinds Brief onward and restamps its notes; approvals must stay.
+    def approvals(raw):
+        gates = yaml.safe_load(raw)
+        return gates["project"], gates["schema"], {phase: tuple(gate.get(key) for key in ("approved", "state", "approved_at", "approved_by"))
+                                                   for phase, gate in gates["gates"].items()}
+    initial_approvals = approvals(data("pattern-gates-before.yaml"))
+    if initial_approvals[2]["brief"][:2] != (False, "pending"):
+        raise ValueError("Pattern evidence did not start at an unapproved Brief")
+    if approvals(data("pattern-gates-after.yaml")) != initial_approvals:
         raise ValueError("Pattern selection changed phase approval")
     observed_states = {}
     state_files = {}
@@ -185,7 +193,8 @@ def _validate(directory):
         ("before", "selected", "after-stale", "undo", "redo", "none")]
     if any(state["sourceRoot"] != initial[0]["sourceRoot"] or state["projectID"] != initial[0]["projectID"]
            or files["project.yaml"] != initial[1]["project.yaml"]
-           or files["gates.yaml"] != data("pattern-gates-before.yaml") for state, files in state_files.values()):
+           or approvals(files["gates.yaml"]) != initial_approvals for state, files in state_files.values()) \
+            or initial[1]["gates.yaml"] != data("pattern-gates-before.yaml"):
         raise ValueError("Pattern observations changed project identity or approval")
     if selected[0]["selectedID"] != pattern_id or initial[0]["selectedID"] == pattern_id \
             or selected[1] != after_stale[1] or selected[0]["decisionID"] != after_stale[0]["decisionID"] \
