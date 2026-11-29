@@ -544,7 +544,8 @@ enum ExampleAudioAnalysisSelfTest {
                 try encoder.encode(flow.report()).write(to: configuration.reportDirectory.appendingPathComponent("hostflow.json"))
                 guard owner["executionFixture"] as? String == "private_song_imported",
                       let reopened = owner["reopened"] as? [String: Any], reopened["complete"] as? Bool == true,
-                      reopened["approvedPhases"] as? [String] == owner["phases"] as? [String],
+                      let approvedPhases = reopened["approvedPhases"] as? [String], let phases = owner["phases"] as? [String],
+                      !phases.isEmpty, approvedPhases == phases,
                       let binding = owner["privateSongBinding"] as? [String: String], binding["songSHA256"] == originalSongSHA256,
                       binding["analysisSHA256"] == approvedAnalysisSHA256 else {
                     throw Failure("The V2 film did not preserve the actual private song and approved analysis.")

@@ -47,9 +47,9 @@ enum MusicvideoNativeAcceptance {
         return window
     }
 
-    static func waitUntil(_ step: String = "native control or handoff", diagnostic: (() -> String)? = nil,
+    static func waitUntil(_ step: String = "native control or handoff", seconds: Double = 20, diagnostic: (() -> String)? = nil,
                           file: StaticString = #fileID, line: UInt = #line, _ ready: () throws -> Bool) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(20))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
         while ContinuousClock.now < deadline {
             if try ready() { return }
             try await Task.sleep(for: .milliseconds(50))
@@ -98,8 +98,8 @@ enum MusicvideoNativeAcceptance {
         }
         let next = index + 1 < order.count ? order[index + 1] : "complete"
         let service = editor.agentService
-        func waitFor(_ step: String, until ready: () throws -> Bool) async throws {
-            try await waitUntil("\(phase): \(step)", diagnostic: {
+        func waitFor(_ step: String, seconds: Double = 20, until ready: () throws -> Bool) async throws {
+            try await waitUntil("\(phase): \(step)", seconds: seconds, diagnostic: {
                 "phase=\(editor.projectState?.nextPhaseName ?? "none"), selected=\(editor.productionSelectedPhase ?? "none"), pending=\(service.pendingGateApproval?.phase ?? "none"), dialog=\(service.pendingDialog?.title ?? "none"), streaming=\(service.isStreaming), recorded=\(runtime.phases.joined(separator: ",")), error=\(service.gateApprovalError ?? service.streamError?.localizedDescription ?? "none"), running=\(editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) ?? "none"), reviewLoaded=\((try? Self.window(for: editor)).flatMap { WorkspaceUIAcceptance.probeText(identifier: "render-review.loaded", in: $0) } ?? "none")/\(editor.engineStateRevision)"
             }, ready)
         }
@@ -112,10 +112,14 @@ enum MusicvideoNativeAcceptance {
                 && WorkspaceUIAcceptance.probeState(identifier: review, in: window) == true
         }
         let editorWindow = try? Self.window(for: editor)
+        // A running preparation or reanalysis passes over the whole song; size like the review-film build.
+        let songSeconds = (try? PlanningWriterIO.read(PlaybackRangeV1.self, at: PlaybackRangeV1.currentPath, dataRoot: root))
+            .map { $0.timebase.seconds(for: $0.audioDurationTicks) } ?? 0
+        let hostJobSeconds = ProductionV2FilmAcceptance.ceiling(90, filmSeconds: songSeconds, perFilmSecond: 2)
         try await waitFor("agent idle") { !service.isStreaming }
-        try await waitFor("host phase job finished") { editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) == nil }
+        try await waitFor("host phase job finished", seconds: hostJobSeconds) { editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) == nil }
         await editor.refreshEngineState()
-        try await waitFor("host settled after refresh") { hostSettled(editorWindow) }
+        try await waitFor("host settled after refresh", seconds: hostJobSeconds) { hostSettled(editorWindow) }
         guard editor.projectState?.nextPhaseName == phase, let session = service.currentSessionId else {
             throw FullflowAcceptanceFixture.Failure("The native approval is not for the current phase: \(phase).")
         }
