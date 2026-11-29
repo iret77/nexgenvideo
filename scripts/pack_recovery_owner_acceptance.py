@@ -609,6 +609,9 @@ def main():
                 if not resumed_record.exists():
                     sample_hang(output, "restart", resumed_hang_pids(output, process, executable, owner))
                 record = json.loads(resumed_record.read_bytes())
+                failure = output / "pack-recovery-failure.txt"
+                if failure.exists() and not owned_process_alive(record["pid"], executable, owner):
+                    raise RuntimeError("The owned pack restart failed: " + failure.read_text())
                 if record["owner"] != owner or record["pid"] == process.pid or not owned_process_alive(record["pid"], executable, owner):
                     raise ValueError("Resumed file dialog test does not belong to the owned restart")
                 second.attach(record["pid"])
