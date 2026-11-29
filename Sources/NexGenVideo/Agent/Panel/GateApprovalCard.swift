@@ -63,7 +63,8 @@ struct GateApprovalCard: View {
         }
         .task(id: readinessKey) {
             let shared = editor.phaseApprovalReadiness
-            shared.refresh(phase: editor.projectState?.nextPhaseName ?? shared.phase, editor: editor)
+            shared.refresh(phase: GateApprovalControlState.sharedCheckPhase(state: editor.projectState, lastChecked: shared.phase),
+                           editor: editor)
             await review.refresh(approval: approval, editor: editor)
         }
         .accessibilityElement(children: .contain)

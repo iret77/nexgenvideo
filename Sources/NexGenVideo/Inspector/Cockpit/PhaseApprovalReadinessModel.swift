@@ -11,6 +11,7 @@ struct PhaseApprovalSnapshot: Equatable {
     static let unavailable = NativeGateApprovalReadiness.blocked("The pipeline state is unavailable.")
     static let unverifiedMessage = "The saved workflow could not be verified. Reopen the project, then request approval again."
     static let otherPhaseMessage = "This request is not for the current phase. Choose ‘Not yet’, then request a new approval."
+    static let noOpenPhaseMessage = "No phase is waiting for approval. Choose ‘Not yet’ to close this request."
 
     var phase: String?
     var root: URL?
@@ -18,6 +19,8 @@ struct PhaseApprovalSnapshot: Equatable {
     var refreshing: Bool
     var mutation: PhaseControlReadiness
     var approval: NativeGateApprovalReadiness
+    /// Set only by a finished check that found the loaded workflow has no next phase.
+    var noOpenPhase = false
 
     func verdict(phase requested: String, rewind: Bool, root current: URL?, revision currentRevision: Int) -> PhaseApprovalVerdict {
         guard !refreshing, mutation != .checking, let root, let current,
@@ -29,6 +32,7 @@ struct PhaseApprovalSnapshot: Equatable {
         case .ready: break
         }
         if rewind { return .ready }
+        guard let phase else { return noOpenPhase ? .blocked(Self.noOpenPhaseMessage) : .checking }
         guard phase == requested else { return .blocked(Self.otherPhaseMessage) }
         return approval.isReady ? .ready : .blocked(approval.userMessage ?? PhaseDockReadiness.incompleteMessage)
     }
@@ -44,13 +48,14 @@ final class PhaseApprovalReadinessModel {
     private(set) var revision: Int?
     private(set) var root: URL?
     private(set) var isRefreshing = false
+    private(set) var noOpenPhase = false
     @ObservationIgnored private var token = 0
     @ObservationIgnored private var queued = false
     @ObservationIgnored private var task: Task<Void, Never>?
 
     var snapshot: PhaseApprovalSnapshot {
         PhaseApprovalSnapshot(phase: phase, root: root, revision: revision, refreshing: isRefreshing,
-                              mutation: mutation, approval: approval)
+                              mutation: mutation, approval: approval, noOpenPhase: noOpenPhase)
     }
 
     func verdict(phase requested: String, rewind: Bool, editor: EditorViewModel) -> PhaseApprovalVerdict {
@@ -59,17 +64,20 @@ final class PhaseApprovalReadinessModel {
 
     func reset() {
         token += 1
+        queued = false
         phase = nil
         approval = PhaseApprovalSnapshot.unavailable
         mutation = .checking
         settled = nil
         revision = nil
         root = nil
+        noOpenPhase = false
     }
 
     func refresh(phase requested: String?, editor: EditorViewModel) {
         token += 1
         revision = nil
+        noOpenPhase = false
         phase = requested
         approval = .blocked("Checking approval readiness.")
         mutation = .checking
@@ -78,12 +86,16 @@ final class PhaseApprovalReadinessModel {
         isRefreshing = true
         task = Task { @MainActor in
             repeat {
-                self.queued = false
                 try? await Task.sleep(for: .milliseconds(200))
-                guard !Task.isCancelled else { break }
+                // A reset since the last refresh clears the request, so no pre-reset pass runs.
+                guard !Task.isCancelled, self.queued else { break }
+                self.queued = false
                 let token = self.token
                 let checkedPhase = self.phase
                 let checkedRevision = editor.engineStateRevision
+                // A phase-less request from a caller whose pipeline state has not loaded proves nothing.
+                let checkedNoOpenPhase = checkedPhase == nil && editor.projectState != nil
+                    && editor.projectState?.nextPhaseName == nil
                 guard let dir = editor.workingRoot else { break }
                 let readiness = await NativeGateWriter.controlReadiness(
                     projectDir: dir,
@@ -98,6 +110,7 @@ final class PhaseApprovalReadinessModel {
                 self.approval = readiness.approval
                 self.revision = checkedRevision
                 self.root = dir
+                self.noOpenPhase = checkedNoOpenPhase
                 if !self.mutation.isTransient {
                     self.settled = PhaseDockReadiness(phase: checkedPhase, mutation: self.mutation, approval: readiness.approval)
                 }

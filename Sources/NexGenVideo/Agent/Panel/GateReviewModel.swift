@@ -69,10 +69,17 @@ struct GateApprovalControlState: Equatable {
 
     static func resolve(reviewChecking: Bool, reviewReady: Bool, reviewBlocker: String?,
                         shared: PhaseApprovalVerdict) -> Self {
-        if reviewChecking || shared == .checking { return Self(isChecking: true, blocker: nil) }
+        if reviewChecking { return Self(isChecking: true, blocker: nil) }
         if !reviewReady { return Self(isChecking: false, blocker: reviewBlocker ?? unavailableText) }
+        if shared == .checking { return Self(isChecking: true, blocker: nil) }
         if case .blocked(let reason) = shared { return Self(isChecking: false, blocker: reason) }
         return Self(isChecking: false, blocker: nil)
+    }
+
+    /// The last checked phase stands in only until the pipeline state has loaded.
+    static func sharedCheckPhase(state: ProjectStateData?, lastChecked: String?) -> String? {
+        guard let state else { return lastChecked }
+        return state.nextPhaseName
     }
 }
 

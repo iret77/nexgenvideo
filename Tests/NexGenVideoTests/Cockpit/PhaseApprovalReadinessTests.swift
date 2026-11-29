@@ -14,9 +14,10 @@ struct PhaseApprovalReadinessTests {
 
     private func snapshot(phase: String? = "render", root: URL? = nil, revision: Int? = 4, refreshing: Bool = false,
                           mutation: PhaseControlReadiness = .ready,
-                          approval: NativeGateApprovalReadiness = .ready) -> PhaseApprovalSnapshot {
+                          approval: NativeGateApprovalReadiness = .ready,
+                          noOpenPhase: Bool = false) -> PhaseApprovalSnapshot {
         PhaseApprovalSnapshot(phase: phase, root: root ?? self.root, revision: revision, refreshing: refreshing,
-                              mutation: mutation, approval: approval)
+                              mutation: mutation, approval: approval, noOpenPhase: noOpenPhase)
     }
 
     private func verdict(_ snapshot: PhaseApprovalSnapshot, phase: String = "render", rewind: Bool = false,
@@ -41,6 +42,19 @@ struct PhaseApprovalReadinessTests {
         #expect(verdict(snapshot(approval: incomplete)) == .blocked("Render is incomplete. Continue the phase before approval."))
         #expect(verdict(snapshot(approval: .blocked("agent-only detail"))) == .blocked(PhaseDockReadiness.incompleteMessage))
         #expect(verdict(snapshot(phase: "frames")) == .blocked(PhaseApprovalSnapshot.otherPhaseMessage))
+    }
+
+    @Test("A check without a phase judges a phase request only once it proved no phase is open")
+    func phaselessCheckIsChecking() {
+        #expect(verdict(snapshot(phase: nil)) == .checking)
+        #expect(verdict(snapshot(phase: nil, approval: incomplete)) == .checking)
+        #expect(verdict(snapshot(phase: nil), phase: "storyboard", rewind: true) == .ready)
+        #expect(verdict(snapshot(phase: nil, mutation: .busy("render"))) == .blocked(busyRender))
+        let noOpen = PhaseApprovalVerdict.blocked(PhaseApprovalSnapshot.noOpenPhaseMessage)
+        #expect(verdict(snapshot(phase: nil, noOpenPhase: true)) == noOpen)
+        #expect(verdict(snapshot(phase: nil, refreshing: true, noOpenPhase: true)) == .checking)
+        #expect(verdict(snapshot(phase: nil, revision: 3, noOpenPhase: true)) == .checking)
+        #expect(verdict(snapshot(phase: nil, noOpenPhase: true), phase: "storyboard", rewind: true) == .ready)
     }
 
     @Test("Only a settled ready check for the current revision is ready")
@@ -71,11 +85,29 @@ struct PhaseApprovalReadinessTests {
         #expect(ownCheck.probeText == GateApprovalControlState.checkingText)
         #expect(!ownCheck.isEnabled(isWorking: false, isBlocked: false))
 
+        let ownBlocker = GateApprovalControlState.resolve(reviewChecking: false, reviewReady: false, reviewBlocker: changed, shared: .checking)
+        #expect(!ownBlocker.isChecking)
+        #expect(ownBlocker.probeText == changed)
+        #expect(!ownBlocker.isEnabled(isWorking: false, isBlocked: false))
+
         let ready = GateApprovalControlState.resolve(reviewChecking: false, reviewReady: true, reviewBlocker: nil, shared: .ready)
         #expect(ready.isEnabled(isWorking: false, isBlocked: false))
         #expect(ready.probeText == nil)
         #expect(!ready.isEnabled(isWorking: true, isBlocked: false))
         #expect(!ready.isEnabled(isWorking: false, isBlocked: true))
+    }
+
+    @Test("The decision card keeps its last checked phase only until the pipeline state loads")
+    func decisionCardCheckPhase() throws {
+        func state(_ json: String) throws -> ProjectStateData {
+            try JSONDecoder().decode(ProjectStateData.self, from: Data(json.utf8))
+        }
+        let open = try state(#"{"phases":[{"phase":"storyboard","approved":true},{"phase":"render","approved":false}]}"#)
+        let settled = try state(#"{"phases":[{"phase":"storyboard","approved":true},{"phase":"render","approved":true}]}"#)
+        #expect(GateApprovalControlState.sharedCheckPhase(state: nil, lastChecked: "render") == "render")
+        #expect(GateApprovalControlState.sharedCheckPhase(state: nil, lastChecked: nil) == nil)
+        #expect(GateApprovalControlState.sharedCheckPhase(state: open, lastChecked: "storyboard") == "render")
+        #expect(GateApprovalControlState.sharedCheckPhase(state: settled, lastChecked: "render") == nil)
     }
 
     @Test("A shared ready result stops counting once the engine state moves on")
@@ -109,6 +141,84 @@ struct PhaseApprovalReadinessTests {
         model.reset()
         #expect(model.verdict(phase: phase, rewind: false, editor: editor) == .checking)
         #expect(model.settled == nil)
+    }
+
+    @Test("A reset discards the refresh it interrupts")
+    func resetDiscardsPendingRefresh() async throws {
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("approval-readiness-\(UUID().uuidString).ngv")
+        try Fixtures.prepareProjectPackage(at: home)
+        _ = try ProjectScaffold.initProject(home: home, name: "Approval readiness", mode: .beat)
+        let editor = EditorViewModel()
+        editor.projectURL = home
+        defer { editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: home) }
+        await editor.refreshEngineState()
+        let phase = try #require(editor.projectState?.nextPhaseName)
+        let model = editor.phaseApprovalReadiness
+
+        model.refresh(phase: phase, editor: editor)
+        model.reset()
+        try await settle(model)
+        #expect(model.phase == nil)
+        #expect(model.root == nil)
+        #expect(model.revision == nil)
+        #expect(model.mutation == .checking)
+        #expect(model.settled == nil)
+        #expect(model.verdict(phase: phase, rewind: false, editor: editor) == .checking)
+
+        model.refresh(phase: phase, editor: editor)
+        try await settle(model)
+        #expect(model.verdict(phase: phase, rewind: false, editor: editor) == .ready)
+    }
+
+    @Test("A finished check with no open phase names that reason instead of checking forever")
+    func noOpenPhaseSettlesBlocked() async throws {
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("approval-readiness-\(UUID().uuidString).ngv")
+        try Fixtures.prepareProjectPackage(at: home)
+        _ = try ProjectScaffold.initProject(home: home, name: "Approval readiness", mode: .beat)
+        let editor = EditorViewModel()
+        editor.projectURL = home
+        defer { editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: home) }
+        await editor.refreshEngineState()
+        let phases = try #require(editor.projectState?.phases.map(\.phase))
+        let requested = try #require(phases.last)
+        let dataRoot = try #require(editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) })
+        let store = YAMLArtifactStore(dataRoot: dataRoot)
+        var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
+        for phase in phases { gates.set(phase, Gate(approved: true, state: .approved)) }
+        try store.save(gates, to: PipelineLayout.gatesFile)
+        await editor.refreshEngineState()
+        try #require(editor.projectState != nil && editor.projectState?.nextPhaseName == nil)
+        let model = editor.phaseApprovalReadiness
+
+        model.refresh(phase: nil, editor: editor)
+        model.reset()
+        try await settle(model)
+        #expect(!model.noOpenPhase)
+        #expect(model.root == nil)
+        #expect(model.verdict(phase: requested, rewind: false, editor: editor) == .checking)
+
+        model.refresh(phase: requested, editor: editor)
+        try await settle(model)
+        try #require(model.phase == requested)
+        // The decision card's refresh must drop the stale, already approved phase.
+        model.refresh(phase: GateApprovalControlState.sharedCheckPhase(state: editor.projectState, lastChecked: model.phase),
+                      editor: editor)
+        #expect(model.phase == nil)
+        #expect(model.verdict(phase: requested, rewind: false, editor: editor) == .checking)
+        try await settle(model)
+        #expect(model.verdict(phase: requested, rewind: false, editor: editor)
+            == .blocked(PhaseApprovalSnapshot.noOpenPhaseMessage))
+        #expect(model.verdict(phase: requested, rewind: true, editor: editor) == .ready)
+
+        let control = GateApprovalControlState.resolve(reviewChecking: false, reviewReady: true, reviewBlocker: nil,
+            shared: model.verdict(phase: requested, rewind: false, editor: editor))
+        #expect(control.probeText == PhaseApprovalSnapshot.noOpenPhaseMessage)
+        #expect(!control.isEnabled(isWorking: false, isBlocked: false))
+
+        await editor.refreshEngineState()
+        #expect(model.verdict(phase: requested, rewind: false, editor: editor) == .checking)
     }
 
     private func settle(_ model: PhaseApprovalReadinessModel) async throws {
