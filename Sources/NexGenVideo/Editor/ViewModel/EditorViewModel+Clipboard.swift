@@ -54,39 +54,43 @@ extension EditorViewModel {
     /// Keyboard paste: lands at the playhead
     func pasteClipsAtPlayhead() {
         guard let anchor = clipClipboard.first else { return }
-        let destTrack: Int
-        if let idx = timeline.tracks.firstIndex(where: { $0.id == anchor.sourceTrackId }),
-           timeline.tracks[idx].type.isCompatible(with: anchor.clip.mediaType) {
-            destTrack = idx
-        } else if let fallback = timeline.tracks.firstIndex(where: { $0.type.isCompatible(with: anchor.clip.mediaType) }) {
-            destTrack = fallback
-        } else {
-            return
-        }
+        let destTrack = timeline.tracks.firstIndex(where: {
+            $0.id == anchor.sourceTrackId && $0.type.isCompatible(with: anchor.clip.mediaType)
+        }) ?? timeline.tracks.firstIndex(where: { $0.type.isCompatible(with: anchor.clip.mediaType) })
         pasteClips(atTrack: destTrack, atFrame: activeFrame)
     }
 
     /// Paste the clipboard at (trackIndex, startFrame) -> mouse pointer position
-    func pasteClips(atTrack trackIndex: Int, atFrame startFrame: Int) {
+    func pasteClips(atTrack trackIndex: Int?, atFrame startFrame: Int) {
         guard !clipClipboard.isEmpty else { return }
-        guard timeline.tracks.indices.contains(trackIndex) else { return }
+        if let trackIndex, !timeline.tracks.indices.contains(trackIndex) { return }
         let baseFrame = max(0, startFrame)
 
+        // A Cut prunes emptied tracks; an entry without a compatible destination gets its source track's kind back.
         var placements: [ClonePlacement] = []
+        var createdTracks: [String: Track] = [:], newTracks: [Track] = []
         for entry in clipClipboard {
-            let dstTrack = trackIndex + entry.trackOffset
-            guard timeline.tracks.indices.contains(dstTrack) else { continue }
-            let trackType = timeline.tracks[dstTrack].type
-            guard trackType.isCompatible(with: entry.clip.mediaType) else { continue }
+            let trackId: String
+            if let dstTrack = trackIndex.map({ $0 + entry.trackOffset }), timeline.tracks.indices.contains(dstTrack),
+               timeline.tracks[dstTrack].type.isCompatible(with: entry.clip.mediaType) {
+                trackId = timeline.tracks[dstTrack].id
+            } else if let created = createdTracks[entry.sourceTrackId] {
+                trackId = created.id
+            } else {
+                let track = Track(type: entry.sourceTrackType)
+                createdTracks[entry.sourceTrackId] = track
+                newTracks.append(track)
+                trackId = track.id
+            }
             placements.append(ClonePlacement(
                 source: entry.clip,
-                trackId: timeline.tracks[dstTrack].id,
+                trackId: trackId,
                 dstStart: baseFrame + entry.frameOffset
             ))
         }
 
         let actionName = placements.count == 1 ? "Paste Clip" : "Paste Clips"
-        let newIds = cloneClipsAt(placements, actionName: actionName)
+        let newIds = cloneClipsAt(placements, newTracks: newTracks, actionName: actionName)
         if !newIds.isEmpty {
             selectedClipIds = Set(newIds)
         }
@@ -127,7 +131,7 @@ private struct ClonePlacement {
 private extension EditorViewModel {
 
     /// Shared cloning core for paste + opt-drag-duplicate.
-    func cloneClipsAt(_ placements: [ClonePlacement], actionName: String) -> [String] {
+    func cloneClipsAt(_ placements: [ClonePlacement], newTracks: [Track] = [], actionName: String) -> [String] {
         guard !placements.isEmpty else { return [] }
 
         var groupCounts: [String: Int] = [:]
@@ -138,6 +142,16 @@ private extension EditorViewModel {
 
         var newIds: [String] = []
         withTimelineSwap(actionName: actionName) {
+            // New visual tracks stack on top and new audio tracks below, in clipboard order.
+            var visualInserted = 0
+            for track in newTracks {
+                if track.type == .audio {
+                    timeline.tracks.append(track)
+                } else {
+                    timeline.tracks.insert(track, at: visualInserted)
+                    visualInserted += 1
+                }
+            }
             for p in placements {
                 guard let ti = timeline.tracks.firstIndex(where: { $0.id == p.trackId }) else { continue }
                 clearRegion(trackIndex: ti, start: p.dstStart, end: p.dstStart + p.source.durationFrames, prune: false)
