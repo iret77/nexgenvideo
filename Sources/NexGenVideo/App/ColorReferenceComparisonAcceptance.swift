@@ -61,6 +61,9 @@ enum ColorReferenceComparisonAcceptance {
             try await driver.wait("native reference library popover") {
                 NSApp.windows.contains { $0.isVisible && WorkspaceUIAcceptance.probeFrame(identifier: libraryID, in: $0) != nil }
             }
+            try await driver.wait("native reference picker focus") {
+                NSApp.windows.first(where: { $0.isVisible && WorkspaceUIAcceptance.probeFrame(identifier: libraryID, in: $0) != nil })?.isKeyWindow == true
+            }
             guard let library = NSApp.windows.first(where: { $0.isVisible && WorkspaceUIAcceptance.probeFrame(identifier: libraryID, in: $0) != nil }), library.isKeyWindow else {
                 throw GateBlocked("The native reference picker did not take focus.")
             }
