@@ -34,6 +34,7 @@ enum ColorReferenceComparisonAcceptance {
                     && AppTheme.Typography.validatedScale(UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey)) == scale
             }
             let baseline = editor.timeline, importedIDs = Set(editor.mediaAssets.map(\.id))
+            let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
             try await driver.click("editor.workspace.media", in: window, enabled: false)
             try await driver.chooseFile(referenceURL, in: window, trigger: "media.action.Import")
             try await driver.wait("actual cool reference import", seconds: 30) {
@@ -42,9 +43,12 @@ enum ColorReferenceComparisonAcceptance {
                 }
             }
             guard let reference = editor.mediaAssets.first(where: { !importedIDs.contains($0.id) && $0.userFacingFilename == referenceURL.lastPathComponent }),
-                  let actualReferenceURL = editor.mediaResolver.resolveURL(for: reference.id),
-                  try await Task.detached(operation: { try FileDigest.sha256(of: actualReferenceURL) }).value == referenceSHA,
-                  editor.timeline == baseline else { throw GateBlocked("Native reference import changed the cut or source bytes.") }
+                  let actualReferenceURL = editor.mediaResolver.resolveURL(for: reference.id) else { throw GateBlocked("Native reference import did not retain its source.") }
+            let importedSHA = try await Task.detached(operation: { try FileDigest.sha256(of: actualReferenceURL) }).value
+            let baselineSHA = try FileDigest.sha256(of: encoder.encode(baseline)), importedTimelineSHA = try FileDigest.sha256(of: encoder.encode(editor.timeline))
+            guard importedSHA == referenceSHA, importedTimelineSHA == baselineSHA else { throw GateBlocked("Native reference import changed the cut or source bytes.") }
+            try driver.record("native reference import", fields: ["assetID": reference.id, "importedSHA256": importedSHA,
+                "timelineSHA256Before": baselineSHA, "timelineSHA256After": importedTimelineSHA])
             try await GenericNLEAcceptance.workspace(.edit, editor: editor, window: window, driver: driver)
             try await GenericNLEAcceptance.settledTimeline(in: window, driver: driver)
             try await GenericNLEAcceptance.pointerOnClip(clip, editor: editor, window: window, driver: driver)
@@ -63,7 +67,6 @@ enum ColorReferenceComparisonAcceptance {
             try await driver.click(libraryID, in: library)
             try await driver.wait("return to native comparison") { window.isKeyWindow }
             let before = editor.timeline
-            let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
             var measurements: [[String: String]] = []
             var snapshots: [String: [String: String]] = [:]
             func retain(_ stage: String, _ timeline: Timeline) throws {
@@ -210,18 +213,19 @@ enum ColorReferenceComparisonAcceptance {
             try retain("stale-before", independentlyChanged)
             try await driver.click("color.reference.apply", in: window)
             try await driver.wait("visible stale color refusal") { driver.text("color.reference.error", in: window)?.contains("Measure a new comparison") == true }
+            let sourceAfter = try ExportQueue.PathState.capture(savedProject)
             guard editor.timeline == independentlyChanged, runtime.mutationRefusals == 3,
-                  try ExportQueue.PathState.capture(savedProject) == original else { throw GateBlocked("Color comparison lost its source, native decision, or stale-target protection.") }
+                  sourceAfter == original else { throw GateBlocked("Color comparison lost its source, native decision, or stale-target protection.") }
+            try driver.record("native color stale refusal", fields: ["error": driver.text("color.reference.error", in: window) ?? ""])
             try retain("stale-after", editor.timeline)
             try capture("stale-refusal")
             guard runtime.requests.count == 3, runtime.proposals.count == 3 else { throw GateBlocked("The three actual bounded runtime turns are missing.") }
             var result = driver.result()
-            result.merge(["nativeMeasuredComparison": true, "actualToolReadout": true, "nativeProposalDiscard": true,
-                "nativeProposalApply": true, "nativeUndoRedo": true, "nativeStaleRefusal": true,
-                "sourceProjectPreserved": true, "directMutationRefusals": runtime.mutationRefusals,
+            result.merge(["sourceProjectSHA256Before": original.digest as Any? ?? NSNull(), "sourceProjectSHA256After": sourceAfter.digest as Any? ?? NSNull(),
+                "directMutationRefusals": runtime.mutationRefusals,
                 "liveAgent": false, "clipID": clip.id, "referenceID": reference.id,
                 "measurements": measurements, "timelines": snapshots,
-                "nativeReferenceImport": true, "referenceSHA256": referenceSHA,
+                "referenceSHA256": referenceSHA,
                 "viewport": window.contentView.map { [Double($0.bounds.width), Double($0.bounds.height)] } ?? [],
                 "scale": AppTheme.Typography.validatedScale(UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey))]) { _, new in new }
             try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]).write(to: directory.appendingPathComponent("color-reference-result.json"))
