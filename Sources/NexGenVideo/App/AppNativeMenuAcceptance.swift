@@ -121,6 +121,7 @@ enum AppNativeMenuAcceptance {
 
     static func requireFinderSelection(_ url: URL, driver: ProductionVisualSourcesDriver) async throws {
         let expected = url.standardizedFileURL.resolvingSymlinksInPath().path
+        var observed: String?
         try await driver.wait("Finder selected actual project", seconds: 15) {
             guard let finder = NSWorkspace.shared.frontmostApplication, finder.bundleIdentifier == "com.apple.finder" else { return false }
             let app = AXUIElementCreateApplication(finder.processIdentifier)
@@ -134,7 +135,7 @@ enum AppNativeMenuAcceptance {
                 let selected = inheritedSelection || attribute(element, kAXSelectedAttribute) as? Bool == true
                 if selected, let raw = attribute(element, kAXURLAttribute) {
                     let target = (raw as? URL) ?? (raw as? String).flatMap(URL.init(string:))
-                    if target?.standardizedFileURL.resolvingSymlinksInPath().path == expected { return true }
+                    if let path = target?.standardizedFileURL.resolvingSymlinksInPath().path, path == expected { observed = path; return true }
                 }
                 for child in attribute(element, kAXSelectedChildrenAttribute) as? [AXUIElement] ?? [] { pending.append((child, true)) }
                 for child in attribute(element, kAXSelectedRowsAttribute) as? [AXUIElement] ?? [] { pending.append((child, true)) }
@@ -142,23 +143,28 @@ enum AppNativeMenuAcceptance {
             }
             return false
         }
-        try driver.record("finder-project-selection", fields: ["filename": url.lastPathComponent, "exactSelectedURL": true])
+        try driver.record("finder-project-selection", fields: ["filename": url.lastPathComponent,
+            "selectedFilename": observed.map { URL(fileURLWithPath: $0).lastPathComponent } as Any? ?? NSNull(), "exactSelectedURL": observed == expected])
         try await returnFromFinder(driver: driver)
     }
 
-    static func requireFinderDirectory(_ url: URL, driver: ProductionVisualSourcesDriver) async throws {
+    @discardableResult
+    static func requireFinderDirectory(_ url: URL, driver: ProductionVisualSourcesDriver) async throws -> String? {
         let expected = url.standardizedFileURL.resolvingSymlinksInPath().path
+        var observed: String?
         try await driver.wait("Finder opened actual diagnostics folder", seconds: 15) {
             guard let finder = NSWorkspace.shared.frontmostApplication, finder.bundleIdentifier == "com.apple.finder" else { return false }
             let app = AXUIElementCreateApplication(finder.processIdentifier)
             AXUIElementSetMessagingTimeout(app, 0.5)
-            return (attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []).contains { window in
-                guard let raw = attribute(window, kAXDocumentAttribute) as? String, let document = URL(string: raw) else { return false }
-                return document.standardizedFileURL.resolvingSymlinksInPath().path == expected
-            }
+            observed = (attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []).lazy.compactMap { window -> String? in
+                guard let raw = attribute(window, kAXDocumentAttribute) as? String, let document = URL(string: raw) else { return nil }
+                return document.standardizedFileURL.resolvingSymlinksInPath().path
+            }.first { $0 == expected }
+            return observed != nil
         }
-        try driver.record("finder-diagnostic-directory", fields: ["exactDirectory": true])
+        try driver.record("finder-diagnostic-directory", fields: ["exactDirectory": observed == expected])
         try await returnFromFinder(driver: driver)
+        return observed
     }
 
     static func buttons(in window: NSWindow) -> [(title: String, enabled: Bool, frame: NSRect)] {

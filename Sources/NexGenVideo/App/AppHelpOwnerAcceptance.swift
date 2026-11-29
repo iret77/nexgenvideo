@@ -18,7 +18,8 @@ enum AppHelpOwnerAcceptance {
                 return content?.contains(expected) == true && driver.shown(probe, in: help)
             }
             guard let content else { throw GateBlocked("The requested Help content is not visible: " + title) }
-            helpContents.append(["menu": title, "visibleContent": content])
+            helpContents.append(["menu": title, "visibleContent": content,
+                "expectedVisible": content.contains(expected) && driver.shown(probe, in: help)])
             try driver.capture(title == "Keyboard Shortcuts" ? "shortcuts" : "mcp-help", target: help)
             try await AppNativeMenuAcceptance.close(help, driver: driver)
             try await driver.wait("return from Help") { window.isKeyWindow }
@@ -30,10 +31,14 @@ enum AppHelpOwnerAcceptance {
         try await driver.wait("empty Feedback form keeps Send disabled") {
             driver.shown("feedback.send", in: feedback) && driver.state("feedback.send", in: feedback) == false
         }
+        let feedbackSendDisabled = driver.shown("feedback.send", in: feedback) && driver.state("feedback.send", in: feedback) == false
         try driver.capture("feedback-empty-not-sent", target: feedback)
+        let feedbackFormRemained = driver.shown("feedback.send", in: feedback)
         try await AppNativeMenuAcceptance.close(feedback, driver: driver)
         try await driver.wait("return from Feedback without sending") { window.isKeyWindow }
         let existingWindows = Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber))
+        let executable = Bundle.main.executableURL
+        let executableBefore = try executable.map { try FileDigest.sha256(of: $0) }
         try await AppNativeMenuAcceptance.choose(["NexGenVideo", "Check for Updates…"], in: window, driver: driver)
         try await driver.wait("actual updater surface", seconds: 30) {
             guard let update = NSApp.keyWindow else { return false }
@@ -42,15 +47,19 @@ enum AppHelpOwnerAcceptance {
         guard let update = NSApp.keyWindow, !existingWindows.contains(update.windowNumber) else { throw GateBlocked("The updater did not present its real window.") }
         try driver.capture("update-check-no-install", target: update)
         let updateButtons = AppNativeMenuAcceptance.buttons(in: update)
-        if let dismiss = ["Cancel", "Remind Me Later", "OK"].first(where: { title in
+        let dismiss = ["Cancel", "Remind Me Later", "OK"].first(where: { title in
             updateButtons.contains { $0.title == title && $0.enabled }
-        }) {
+        })
+        if let dismiss {
             try AppNativeMenuAcceptance.accessibilityClick(dismiss, in: update, driver: driver)
             try await driver.wait("updater dismissed without installing") { !update.isVisible }
         } else { try await AppNativeMenuAcceptance.close(update, driver: driver) }
         try await driver.wait("return from updater") { window.isKeyWindow }
+        let executableAfter = try executable.map { try FileDigest.sha256(of: $0) }
+        let updateDismissed = !update.isVisible && !existingWindows.contains(update.windowNumber)
+        let updateUnchanged = executableBefore != nil && executableBefore == executableAfter
         try await AppNativeMenuAcceptance.choose(["Help", "Reveal Diagnostics"], in: window, driver: driver)
-        try await AppNativeMenuAcceptance.requireFinderDirectory(MainThreadHangWatchdog.diagnosticsDirectory, driver: driver)
+        let finderDirectory = try await AppNativeMenuAcceptance.requireFinderDirectory(MainThreadHangWatchdog.diagnosticsDirectory, driver: driver)
         try await driver.wait("return from Diagnostics Finder") { window.isKeyWindow }
         let defaults = UserDefaults.standard, previousMode = defaults.object(forKey: "hangDiagnosticMode")
         let recordingBefore = HangDiagnosticRecorder.shared.isEnabled
@@ -65,7 +74,8 @@ enum AppHelpOwnerAcceptance {
             let title = choices.contains(where: { $0.title == "Cancel" && $0.enabled }) ? "Cancel" : "Disable recording"
             try AppNativeMenuAcceptance.accessibilityClick(title, in: configure, driver: driver)
         }
-        guard HangDiagnosticRecorder.shared.isEnabled == recordingBefore else { throw GateBlocked("Inspecting diagnostic settings changed recording activity.") }
+        let configureKeptRecording = HangDiagnosticRecorder.shared.isEnabled == recordingBefore
+        guard configureKeptRecording else { throw GateBlocked("Inspecting diagnostic settings changed recording activity.") }
         try await AppNativeMenuAcceptance.modalMenu(["Help", "Export Hang Recording…"], in: window, driver: driver) { export in
             try driver.capture("diagnostic-export-cancel", target: export)
             if let panel = export as? NSSavePanel { try driver.cancelWithSystemEscape(panel) }
@@ -80,13 +90,27 @@ enum AppHelpOwnerAcceptance {
             try AppNativeMenuAcceptance.accessibilityClick("Cancel", in: deletion, driver: driver)
         }
         let entriesAfter = Set((try? FileManager.default.contentsOfDirectory(atPath: HangDiagnosticRecorder.root.path)) ?? [])
-        guard entriesBefore.isSubset(of: entriesAfter), HangDiagnosticRecorder.shared.isEnabled == recordingBefore,
-              editor.timeline == before else { throw GateBlocked("Help or cancelled diagnostics changed the project or removed recordings.") }
-        let result: [String: Any] = ["shortcutsAndMCP": true, "helpContents": helpContents, "tutorialOpenSkip": true,
+        let recordingsPreserved = entriesBefore.isSubset(of: entriesAfter)
+        let recordingUnchanged = HangDiagnosticRecorder.shared.isEnabled == recordingBefore
+        let timelinePreserved = editor.timeline == before
+        guard recordingsPreserved, recordingUnchanged, timelinePreserved else {
+            throw GateBlocked("Help or cancelled diagnostics changed the project or removed recordings.")
+        }
+        let helpMenus = helpContents.compactMap { $0["menu"] as? String }
+        let helpVisible = helpMenus == ["Keyboard Shortcuts", "MCP Instructions"]
+            && helpContents.allSatisfy { $0["expectedVisible"] as? Bool == true }
+        let tutorialSkipped = ["fromNativeTheater", "backAndNext", "finishAndReopenSkip", "projectAndSelectionPreserved"]
+            .allSatisfy { tutorial[$0] as? Bool == true }
+        let result: [String: Any] = ["shortcutsAndMCP": helpVisible, "helpContents": helpContents, "tutorialOpenSkip": tutorialSkipped,
             "tutorialNavigation": tutorial,
-            "feedbackOpenedSendDisabled": true, "feedbackNotSent": true, "updateOpenedWithoutInstall": true,
-            "diagnosticFinderExactDirectory": true, "diagnosticEntryDecisionsPreserveRecordings": true,
-            "recordingsPreserved": true, "timelinePreserved": true]
+            "feedbackOpenedSendDisabled": feedbackSendDisabled, "feedbackNotSent": feedbackFormRemained,
+            "updateOpenedWithoutInstall": updateDismissed && updateUnchanged,
+            "update": ["dismissedWith": dismiss ?? "window.close", "executableSHA256Before": executableBefore as Any? ?? NSNull(),
+                "executableSHA256After": executableAfter as Any? ?? NSNull()],
+            "diagnosticFinderExactDirectory": finderDirectory == MainThreadHangWatchdog.diagnosticsDirectory.standardizedFileURL.resolvingSymlinksInPath().path,
+            "diagnosticEntryDecisionsPreserveRecordings": configureKeptRecording && recordingsPreserved && recordingUnchanged,
+            "recordingsBefore": entriesBefore.count, "recordingsAfter": entriesAfter.count,
+            "recordingsPreserved": recordingsPreserved, "timelinePreserved": timelinePreserved]
         try driver.record("native-help-entrypoints", fields: result)
         return result
     }
@@ -102,10 +126,12 @@ enum AppHelpOwnerAcceptance {
         }
         try await AppNativeMenuAcceptance.choose(["View", "Theater"], in: window, driver: driver)
         try await driver.wait("native Theater before Tutorial") { editor.theaterActive }
+        let enteredTheater = editor.theaterActive
         try driver.capture("tutorial-theater-entry", target: window)
         try await AppNativeMenuAcceptance.choose(["Help", "Tutorial"], in: window, driver: driver)
         try await tourBookend("Tutorial", kind: .intro, buttons: ["Next", "Skip"], editor: editor, window: window, driver: driver)
-        guard !editor.theaterActive, editor.tour.targetFrame == nil else { throw GateBlocked("Tutorial did not leave Theater for its visible introduction.") }
+        let leftTheater = !editor.theaterActive && editor.tour.targetFrame == nil
+        guard leftTheater else { throw GateBlocked("Tutorial did not leave Theater for its visible introduction.") }
         try driver.capture("tutorial-intro", target: window)
         try await driver.click("tour.next", in: window)
         try await driver.wait("native Tutorial reaches the media workspace") {
@@ -122,17 +148,19 @@ enum AppHelpOwnerAcceptance {
             ("Inspector", .panel(.inspector)), ("Timeline", .panel(.timeline)),
             ("Select a range", .element(.timelineRuler)), ("AI agent", .panel(.agent))]
         var observations: [[String: Any]] = []
+        var backAndNext = false
         for (index, step) in required.enumerated() {
             if index > 0 { try await driver.click("tour.next", in: window) }
             observations.append(try await tourStep(step.0, target: step.1, index: index + 1, count: required.count,
                 label: "tutorial-step-\(index + 1)", editor: editor, window: window, driver: driver))
             if index == 1 {
                 try await driver.click("tour.back", in: window)
-                _ = try await tourStep("Media panel", target: .panel(.media), index: 1, count: required.count,
+                let back = try await tourStep("Media panel", target: .panel(.media), index: 1, count: required.count,
                     label: "tutorial-back-media", editor: editor, window: window, driver: driver)
                 try await driver.click("tour.next", in: window)
-                _ = try await tourStep("Import footage", target: .element(.importButton), index: 2, count: required.count,
+                let next = try await tourStep("Import footage", target: .element(.importButton), index: 2, count: required.count,
                     label: "tutorial-next-after-back", editor: editor, window: window, driver: driver)
+                backAndNext = back["index"] as? Int == 1 && next["index"] as? Int == 2
             }
         }
         try await driver.click("tour.next", in: window)
@@ -142,22 +170,26 @@ enum AppHelpOwnerAcceptance {
         try driver.capture("tutorial-outro", target: window)
         try await driver.click("tour.finish", in: window)
         try await driver.wait("native Tutorial Finish removes the overlay") { editor.tour.stepIndex == nil && editor.tour.targetFrame == nil }
+        let finished = editor.tour.stepIndex == nil && editor.tour.targetFrame == nil
         try driver.capture("tutorial-finished", target: window)
         try await AppNativeMenuAcceptance.choose(["Help", "Tutorial"], in: window, driver: driver)
         try await tourBookend("Tutorial", kind: .intro, buttons: ["Next", "Skip"], editor: editor, window: window, driver: driver)
         try driver.capture("tutorial", target: window)
         try await driver.click("tour.skip", in: window)
         try await driver.wait("native Tutorial Skip removes the overlay") { editor.tour.stepIndex == nil && editor.tour.targetFrame == nil }
+        let skipped = editor.tour.stepIndex == nil && editor.tour.targetFrame == nil
         try driver.capture("tutorial-skipped", target: window)
         try await driver.click("editor.workspace." + workspace.rawValue, in: window, enabled: false)
         try await driver.wait("native return to the original workspace after Tutorial") { editor.workspaceFocus == workspace }
-        guard editor.timeline == timeline, Set(editor.mediaAssets.map(\.id)) == media,
-              editor.selectedClipIds == selection, editor.inspectedObject == inspected, editor.currentFrame == frame else {
+        let preserved = editor.timeline == timeline && Set(editor.mediaAssets.map(\.id)) == media
+            && editor.selectedClipIds == selection && editor.inspectedObject == inspected && editor.currentFrame == frame
+        guard preserved else {
             throw GateBlocked("Tutorial or returning to the original workspace changed the film, media or remembered selection.")
         }
-        return ["fromNativeTheater": true, "backAndNext": true, "finishAndReopenSkip": true,
+        return ["fromNativeTheater": enteredTheater && leftTheater, "backAndNext": backAndNext,
+            "finishAndReopenSkip": finished && skipped && observations.count == required.count,
             "smartSearchInitiallyVisible": smartSearchVisible, "steps": observations,
-            "originalWorkspaceRestoredByNativeAction": workspace.rawValue, "projectAndSelectionPreserved": true]
+            "originalWorkspaceRestoredByNativeAction": workspace.rawValue, "projectAndSelectionPreserved": preserved]
     }
 
     private static func tourBookend(_ title: String, kind: TourStep.Kind, buttons: [String], editor: EditorViewModel,
