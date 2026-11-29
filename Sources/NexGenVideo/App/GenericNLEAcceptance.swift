@@ -44,9 +44,14 @@ enum GenericNLEAcceptance {
             try await driver.wait("actual media import", seconds: 30) {
                 editor.mediaAssets.count == 1 && editor.mediaAssets.first?.userFacingFilename == source.lastPathComponent
             }
-            guard let asset = editor.mediaAssets.first, let imported = editor.mediaResolver.resolveURL(for: asset.id),
-                  try await Task.detached(operation: { try FileDigest.sha256(of: imported) }).value == sourceSHA,
-                  editor.timeline.tracks.flatMap(\.clips).isEmpty else {
+            guard let asset = editor.mediaAssets.first, let imported = editor.mediaResolver.resolveURL(for: asset.id) else {
+                throw GateBlocked("Native import did not resolve its imported source.")
+            }
+            let importedSHA = try await Task.detached(operation: { try FileDigest.sha256(of: imported) }).value
+            let importPreservedBytes = importedSHA == sourceSHA && editor.mediaAssets.count == 1
+                && asset.userFacingFilename == source.lastPathComponent
+            let importLeftTimelineEmpty = editor.timeline.tracks.flatMap(\.clips).isEmpty
+            guard importPreservedBytes, importLeftTimelineEmpty else {
                 throw GateBlocked("Native import changed source bytes or inserted a clip without an edit decision.")
             }
             try driver.capture("imported", target: window)
@@ -59,10 +64,9 @@ enum GenericNLEAcceptance {
             }
             try await driver.click("source.insert." + asset.id, in: window)
             try await driver.wait("native source insertion") { editor.timeline.tracks.flatMap(\.clips).count == 1 }
-            guard let first = editor.timeline.tracks.first?.clips.first,
-                  first.mediaRef == asset.id, first.durationFrames == 240, first.startFrame == 0 else {
-                throw GateBlocked("The inserted clip did not preserve the imported eight-second source.")
-            }
+            guard let first = editor.timeline.tracks.first?.clips.first else { throw GateBlocked("The native source insertion produced no clip.") }
+            let sourceInserted = first.mediaRef == asset.id && first.durationFrames == 240 && first.startFrame == 0
+            guard sourceInserted else { throw GateBlocked("The inserted clip did not preserve the imported eight-second source.") }
             try await pointerOnClip(first, editor: editor, window: window, driver: driver)
             try await driver.wait("timeline clip selection") { editor.selectedClipIds == [first.id] && editor.activePreviewTab == .timeline }
             try await pointerOnRuler(frame: 90, window: window, driver: driver)
@@ -71,13 +75,14 @@ enum GenericNLEAcceptance {
             try driver.pressKey(40, characters: "k", modifiers: .command, in: window)
             try await driver.wait("native split") { editor.timeline.tracks.flatMap(\.clips).count == 2 }
             let split = editor.timeline
-            guard split.tracks.flatMap(\.clips).map(\.durationFrames).sorted() == [90, 150], split.totalFrames == 240 else {
-                throw GateBlocked("Split changed the source interval or total film duration.")
-            }
+            let splitIntervals = split.tracks.flatMap(\.clips).map(\.durationFrames).sorted() == [90, 150] && split.totalFrames == 240
+            guard splitIntervals else { throw GateBlocked("Split changed the source interval or total film duration.") }
             try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
             try await driver.wait("native split undo") { editor.timeline == unsplit }
+            let splitUndone = editor.timeline == unsplit
             try driver.pressKey(6, characters: "Z", modifiers: [.command, .shift], in: window)
             try await driver.wait("native split redo") { editor.timeline == split }
+            let splitRedone = editor.timeline == split
             guard let left = split.tracks.first?.clips.first else { throw GateBlocked("The first split clip disappeared.") }
             try await pointerOnClip(left, editor: editor, window: window, driver: driver)
             try await driver.wait("copy source selection") { editor.selectedClipIds == [left.id] }
@@ -85,12 +90,16 @@ enum GenericNLEAcceptance {
             try driver.pressKey(9, characters: "v", modifiers: .command, in: window)
             try await driver.wait("native paste") { editor.timeline.tracks.flatMap(\.clips).count > 2 }
             let pasted = editor.timeline
+            let pastedClipCount = pasted.tracks.flatMap(\.clips).count
             try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
             try await driver.wait("native paste undo") { editor.timeline == split }
+            let pasteUndone = editor.timeline == split
             try driver.pressKey(6, characters: "Z", modifiers: [.command, .shift], in: window)
             try await driver.wait("native paste redo") { editor.timeline == pasted }
+            let pasteRedone = editor.timeline == pasted
             try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
             try await driver.wait("restore edited cut") { editor.timeline == split }
+            let clipboardUndoRedo = pastedClipCount > 2 && pasteUndone && pasteRedone && editor.timeline == split
             try driver.capture("edit-undo-clipboard", target: window)
             // Selection and playhead are kept per workspace, so the finishing target is chosen in Postproduction.
             try await workspace(.postproduction, editor: editor, window: window, driver: driver)
@@ -108,6 +117,7 @@ enum GenericNLEAcceptance {
             }
             try driver.capture("postproduction", target: window)
             let finished = editor.timeline
+            let finishedOpacity = finished.tracks.flatMap(\.clips).first(where: { $0.id == left.id })?.opacity
             let finishedSHA = try ExportArtwork.timelineHash(finished)
             try await workspace(.export, editor: editor, window: window, driver: driver)
             if editor.activePreviewTab != .timeline { try await driver.click("export.artwork.show-film", in: window) }
@@ -130,43 +140,53 @@ enum GenericNLEAcceptance {
             let root = try ExportDataRoot.resolve(in: home)
             let receipt = try PipelineDeliveryStore.loadAttempt(id: job.id, dataRoot: root)
             let loadedPoster = try ExportArtwork.load(spec: receipt.spec, dataRoot: root, timelineSHA256: finishedSHA)
-            guard receipt.probeQC?.passed == true, receipt.finishedTimelineSHA256 == finishedSHA,
-                  let poster = loadedPoster, try FileDigest.sha256(of: ExportArtwork.outputURL(for: movie)) == poster.pngSHA256,
-                  DataRootResolver.dataRoot(of: home) == nil, editor.declaredPluginBinding == nil,
-                  editor.declaredProductionContract == nil else { throw GateBlocked("Plain output lacks its own film/poster proof or enrolled production unexpectedly.") }
+            guard let poster = loadedPoster else { throw GateBlocked("Plain output has no poster for its finished timeline.") }
+            let writtenPosterSHA = try FileDigest.sha256(of: ExportArtwork.outputURL(for: movie))
+            let exportAndPoster = job.status == .completed && receipt.probeQC?.passed == true
+                && receipt.finishedTimelineSHA256 == finishedSHA && writtenPosterSHA == poster.pngSHA256
+            let unenrolled = DataRootResolver.dataRoot(of: home) == nil && editor.declaredPluginBinding == nil
+                && editor.declaredProductionContract == nil
+            guard exportAndPoster, unenrolled else { throw GateBlocked("Plain output lacks its own film/poster proof or enrolled production unexpectedly.") }
             try await driver.reveal("export.qc", in: window)
             try await driver.wait("visible output quality result") { driver.text("export.qc", in: window) == "passed" }
+            let visibleQCText = driver.text("export.qc", in: window)
             try driver.capture("verified-output", target: window)
             try await driver.reveal("export.artwork.verified", in: window)
             try await driver.wait("visible poster proof") { driver.text("export.artwork.verified", in: window) == poster.pngSHA256 }
+            let visiblePosterProof = driver.text("export.artwork.verified", in: window)
             try driver.capture("verified-poster", target: window)
             let decoded = try await decode(movie)
-            guard decoded.frames == 240, abs(decoded.duration - 8) < 0.0001,
-                  decoded.firstRed < 15,
-                  decoded.firstGreen / decoded.lastGreen > 0.35, decoded.firstGreen / decoded.lastGreen < 0.85,
-                  decoded.lastRed > 180, decoded.lastRed < 245, decoded.motionPixels > 20,
-                  abs(decoded.beforeSplitRed - decoded.firstRed) < 8,
-                  abs(decoded.afterSplitRed - decoded.lastRed) < 8,
-                  decoded.afterSplitRed - decoded.beforeSplitRed > 150,
-                  abs(decoded.beforeSplitGreen - decoded.firstGreen) < 8,
-                  abs(decoded.afterSplitGreen - decoded.lastGreen) < 8,
-                  decoded.afterSplitGreen - decoded.beforeSplitGreen > 8 else {
+            let decodedGrade = decoded.frames == 240 && abs(decoded.duration - 8) < 0.0001
+                && decoded.firstRed < 15
+                && decoded.firstGreen / decoded.lastGreen > 0.35 && decoded.firstGreen / decoded.lastGreen < 0.85
+                && decoded.lastRed > 180 && decoded.lastRed < 245 && decoded.motionPixels > 20
+            let decodedSplitBoundary = abs(decoded.beforeSplitRed - decoded.firstRed) < 8
+                && abs(decoded.afterSplitRed - decoded.lastRed) < 8
+                && decoded.afterSplitRed - decoded.beforeSplitRed > 150
+                && abs(decoded.beforeSplitGreen - decoded.firstGreen) < 8
+                && abs(decoded.afterSplitGreen - decoded.lastGreen) < 8
+                && decoded.afterSplitGreen - decoded.beforeSplitGreen > 8
+            guard decodedGrade, decodedSplitBoundary else {
                 throw GateBlocked("Independent movie decoding did not preserve duration, source motion, native LUT and opacity edits.")
             }
-            lut["exportGradeVerified"] = true
+            lut["exportGradeVerified"] = decodedGrade
             let packageTimeline = try JSONDecoder().decode(Timeline.self,
                 from: Data(contentsOf: package.appendingPathComponent(Project.timelineFilename)))
-            guard document.isDocumentEdited, packageTimeline != finished,
-                  home.standardizedFileURL.resolvingSymlinksInPath() != package.standardizedFileURL.resolvingSymlinksInPath(),
-                  !FileManager.default.fileExists(atPath: package.appendingPathComponent("pipeline/delivery/attempts/\(job.id).v1.json").path) else {
+            let attemptPath = package.appendingPathComponent("pipeline/delivery/attempts/\(job.id).v1.json").path
+            let unsavedBaseline = document.isDocumentEdited && packageTimeline != finished
+                && home.standardizedFileURL.resolvingSymlinksInPath() != package.standardizedFileURL.resolvingSymlinksInPath()
+                && !FileManager.default.fileExists(atPath: attemptPath)
+            guard unsavedBaseline else {
                 throw GateBlocked("The native Save check has no unsaved timeline and delivery changes to prove.")
             }
             try driver.pressKey(1, characters: "s", modifiers: .command, in: window)
+            var savedTimeline: Timeline?
             try await driver.wait("native document save", seconds: 30) {
                 guard !document.isDocumentEdited,
                       let bytes = try? Data(contentsOf: package.appendingPathComponent(Project.timelineFilename)),
                       let saved = try? JSONDecoder().decode(Timeline.self, from: bytes) else { return false }
-                return saved == finished && FileManager.default.fileExists(atPath: package.appendingPathComponent("pipeline/delivery/attempts/\(job.id).v1.json").path)
+                savedTimeline = saved
+                return saved == finished && FileManager.default.fileExists(atPath: attemptPath)
             }
             document.close()
             documentClosed = true
@@ -177,14 +197,20 @@ enum GenericNLEAcceptance {
             var reopenedClosed = false
             defer { if !reopenedClosed { reopened.close() } }
             let reopenedEditor = reopened.editorViewModel
-            guard reopenedEditor.timeline == finished, let reopenedHome = reopenedEditor.workingRoot,
-                  ProjectIdentity.existingUUID(for: reopenedHome) == projectID,
-                  DataRootResolver.dataRoot(of: reopenedHome) == nil else {
+            guard let reopenedHome = reopenedEditor.workingRoot else { throw GateBlocked("The reopened plain editing project has no working copy.") }
+            let reopenedExact = savedTimeline == finished && reopenedEditor.timeline == finished
+                && ProjectIdentity.existingUUID(for: reopenedHome) == projectID
+            let reopenedUnenrolled = DataRootResolver.dataRoot(of: reopenedHome) == nil
+            guard reopenedExact, reopenedUnenrolled else {
                 throw GateBlocked("Saving and reopening changed the plain editing project.")
             }
             let reopenedRoot = try ExportDataRoot.resolve(in: reopenedHome)
             try NativeLUTAcceptance.requireSaved(lut, in: reopenedHome)
-            lut["nativeSaveAndReopen"] = true
+            guard let lutPath = lut["secondPath"] as? String, let lutSHA = lut["secondSHA256"] as? String else {
+                throw GateBlocked("The native LUT evidence has no saved resource.")
+            }
+            let reopenedLUTSHA = try FileDigest.sha256(of: reopenedHome.appendingPathComponent(lutPath))
+            lut["nativeSaveAndReopen"] = reopenedLUTSHA == lutSHA && reopenedEditor.timeline == finished
             let persisted = try PipelineDeliveryStore.loadAttempt(id: job.id, dataRoot: reopenedRoot)
             guard persisted == receipt else { throw GateBlocked("The delivery receipt did not survive Save and reopen.") }
             reopened.close(); reopenedClosed = true
@@ -206,13 +232,18 @@ enum GenericNLEAcceptance {
             if let recovery = lut["legacyRecovery"] as? [String: Any], let images = recovery["screenshots"] as? [String] {
                 result["screenshots"] = driver.screenshots + images
             }
-            result.merge(["scale": scale, "viewport": [960, 640], "nativeImport": true,
-                "libraryImportDidNotInsert": true, "nativeSourceInsert": true, "nativeSplitUndoRedo": true,
-                "nativeClipboardUndoRedo": true, "nativePostproduction": true, "finishingControls": finishing,
-                "nativeLUT": lut, "colorReference": colorReference, "renderedPostproduction": renderedPostproduction, "nativeExportAndPoster": true,
-                "visibleQC": true, "nativeSaveAndReopen": true, "noProductionEnrollment": true,
+            let finishingObserved = (finishing["controls"] as? [String])?.isEmpty == false && finishedOpacity == 0.5
+            let claims: [String: Bool] = ["nativeImport": importPreservedBytes, "libraryImportDidNotInsert": importLeftTimelineEmpty,
+                "nativeSourceInsert": sourceInserted, "nativeSplitUndoRedo": splitIntervals && splitUndone && splitRedone,
+                "nativeClipboardUndoRedo": clipboardUndoRedo, "nativePostproduction": finishingObserved,
+                "nativeExportAndPoster": exportAndPoster && persisted == receipt,
+                "visibleQC": visibleQCText == "passed" && visiblePosterProof == poster.pngSHA256,
+                "nativeSaveAndReopen": reopenedExact && persisted == receipt, "noProductionEnrollment": unenrolled && reopenedUnenrolled,
+                "splitBoundaryVerified": splitIntervals && decodedSplitBoundary, "unsavedBaselineVerified": unsavedBaseline]
+            for (key, value) in claims { result[key] = value }
+            result.merge(["scale": scale, "viewport": [960, 640], "finishingControls": finishing,
+                "nativeLUT": lut, "colorReference": colorReference, "renderedPostproduction": renderedPostproduction,
                 "decodedFrames": decoded.frames, "durationSeconds": decoded.duration, "motionPixels": decoded.motionPixels,
-                "splitBoundaryVerified": true, "unsavedBaselineVerified": true,
                 "timelineSHA256": finishedSHA, "outputSHA256": receipt.outputSHA256 ?? "", "posterSHA256": poster.pngSHA256]) { _, new in new }
             return result
         } catch { driver.failure(error); throw error }
