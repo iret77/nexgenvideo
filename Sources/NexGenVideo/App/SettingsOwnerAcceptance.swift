@@ -145,6 +145,7 @@ enum SettingsOwnerAcceptance {
         controller.show()
         defer { controller.close() }
         let driver = ProductionVisualSourcesDriver(window: window, output: output, name: name)
+        driver.interfaceScale = { AppTheme.Typography.validatedScale(defaults.double(forKey: AppTheme.Typography.scaleKey)) }
         do {
             try await driver.wait("actual Settings window") { probe("settings.tab.general", in: window) != nil }
             let alternateScale = scale == 1.25 ? 1.5 : 1.25

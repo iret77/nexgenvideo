@@ -21,6 +21,10 @@ final class ProductionVisualSourcesDriver {
     private var latestField: [String: Any] = [:]
     private var accessibilityFailure: String?
     var settleLimit = NativeInputSettling.limitSeconds
+    // A window may render from an injected defaults store instead of the standard one.
+    var interfaceScale: @MainActor () -> Double = {
+        AppTheme.Typography.validatedScale(UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey))
+    }
 
     init(window: NSWindow, output: URL, name: String) {
         self.window = window; self.output = output; self.name = name
@@ -1073,7 +1077,7 @@ final class ProductionVisualSourcesDriver {
             }
             evidence("focus")
             let font = (owner as? NSTextField)?.font ?? (owner as? NSTextView)?.font
-            let scale = AppTheme.Typography.validatedScale(UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey))
+            let scale = self.interfaceScale()
             return ownership() && font.map { abs($0.pointSize - AppTheme.Typography.ui * scale) < 0.5 } == true
         }
         var observer: NSObjectProtocol?
