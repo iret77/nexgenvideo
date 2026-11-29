@@ -393,7 +393,7 @@ class FilmReviewEvidenceTests(unittest.TestCase):
             self.assertEqual(command, ["fixture-app", "-ApplePersistenceIgnoreState", "YES",
                                        "-AppleLanguages", "(en)", "-AppleLocale", "en_US"])
             self.assertEqual(kwargs["env"]["NGV_WORKSPACE_UI_CASE"], "filmreview")
-            self.assertEqual(kwargs["timeout"], 600)
+            self.assertEqual(kwargs["timeout"], 1200)
             scale = float(kwargs["env"]["NGV_WORKSPACE_UI_SCALE"])
             started = {"event": "started", "case": "filmreview", "scale": scale, "restorationIgnored": True}
             return SimpleNamespace(returncode=0, stdout="\n".join(map(json.dumps, [started] + self.film_rows(scale))))
