@@ -27,9 +27,9 @@ struct EditorWindowContentView: View {
                         .reviewAcceptanceProbe("editor.lut.offline", text: problem.name)
                     Spacer(minLength: AppTheme.Spacing.sm)
                     Button("Review LUT") { editor.inspectEffectResourceProblem(problem) }
-                        .disabled(editor.isProjectEditingPaused)
                         .buttonStyle(.capsule(.secondary))
                         .reviewAcceptanceProbe("editor.lut.review")
+                        .disabled(editor.isProjectEditingPaused)
                 }
                 .padding(AppTheme.Spacing.md)
                 .background(AppTheme.Background.raisedColor)

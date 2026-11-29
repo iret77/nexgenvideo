@@ -118,9 +118,9 @@ struct TakeWorkspaceView: View {
                                 lineWidth: AppTheme.BorderWidth.thin))
                     }
                     .buttonStyle(.plain)
+                    .reviewAcceptanceProbe("take.workspace.select.\(item.id)", text: item.status)
                     .disabled(loading)
                     .accessibilityLabel("\(item.shotLabel), \(item.status), \(item.take.generationInput.model), \(item.take.recordedAt)")
-                    .reviewAcceptanceProbe("take.workspace.select.\(item.id)", text: item.status)
                 }
                 }
             }

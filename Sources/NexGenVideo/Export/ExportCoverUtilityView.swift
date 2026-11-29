@@ -31,9 +31,9 @@ struct ExportCoverUtilityView: View {
                         editor.setWorkspaceFocus(.production)
                     }
                     .buttonStyle(.capsule(.secondary, size: .regular))
+                    .reviewAcceptanceProbe("export.cover.start")
                     .disabled(!pipelineApproved || !coverStarterAvailable
                         || editor.agentService.isComposerBlocked || editor.agentService.isStreaming)
-                    .reviewAcceptanceProbe("export.cover.start")
                     if !pipelineApproved {
                         Text("Approve Render and the earlier production phases to create cover artwork.")
                             .foregroundStyle(AppTheme.Text.secondaryColor)

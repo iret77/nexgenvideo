@@ -429,8 +429,8 @@ struct AgentPane: View {
                         .labelsHidden()
                         .toggleStyle(.switch)
                         .controlSize(.small)
-                        .disabled(services.mcpRequired())
                         .reviewAcceptanceProbe("settings.agent.mcp", text: String(services.mcpEnabled()))
+                        .disabled(services.mcpRequired())
                     }
                 }
                 SettingsDivider()

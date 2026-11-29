@@ -42,8 +42,8 @@ struct AgentPreviousWorkflowPicker: View {
                     Spacer(minLength: AppTheme.Spacing.sm)
                     Button("Remove", action: onRemove)
                         .buttonStyle(.capsule(.secondary, size: .regular))
-                        .disabled(isSubmitting)
                         .reviewAcceptanceProbe("agent.dialog.previous-workflow.clear-selection")
+                        .disabled(isSubmitting)
                 }
                 .reviewAcceptanceProbe("agent.dialog.previous-workflow.selected", text: selection.materialID)
             }
@@ -53,8 +53,8 @@ struct AgentPreviousWorkflowPicker: View {
                 Label("From previous workflow", systemImage: expanded ? "chevron.down" : "chevron.right")
             }
             .buttonStyle(.capsule(.secondary, size: .regular))
-            .disabled(isSubmitting)
             .reviewAcceptanceProbe("agent.dialog.previous-workflow.open", text: expanded ? "expanded" : "collapsed")
+            .disabled(isSubmitting)
             if expanded { content }
         }
         .task(id: Request(scope: scope, expanded: expanded, retry: retry)) {
@@ -96,8 +96,8 @@ struct AgentPreviousWorkflowPicker: View {
                 .reviewAcceptanceProbe("agent.dialog.previous-workflow.error")
             Button("Retry") { retry = UUID() }
                 .buttonStyle(.capsule(.secondary, size: .regular))
-                .disabled(isSubmitting)
                 .reviewAcceptanceProbe("agent.dialog.previous-workflow.retry")
+                .disabled(isSubmitting)
         default:
             HStack(spacing: AppTheme.Spacing.sm) {
                 ProgressView().controlSize(.small)
@@ -177,8 +177,8 @@ private struct AgentPreviousWorkflowMaterialRow: View {
             }
             Button(useLabel, action: onSelect)
                 .buttonStyle(.capsule(.secondary, size: .regular))
-                .disabled(isSubmitting)
                 .reviewAcceptanceProbe("agent.dialog.previous-workflow.choice." + material.id, text: material.id)
+                .disabled(isSubmitting)
         }
         .padding(AppTheme.Spacing.sm)
         .frame(maxWidth: .infinity, alignment: .leading)

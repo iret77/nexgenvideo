@@ -36,8 +36,8 @@ struct PatternRecommendationsView: View {
                         Text("Balanced").tag("balanced")
                         Text("Experimental").tag("experimental")
                     }
-                    .disabled(loading || writing)
                     .reviewAcceptanceProbe("production.pattern.mode", text: mode)
+                    .disabled(loading || writing)
                     Button("Refresh") { reload() }.buttonStyle(InlineActionButtonStyle()).disabled(loading || writing)
                         .reviewAcceptanceProbe("production.pattern.refresh", state: !loading && !writing)
                 }

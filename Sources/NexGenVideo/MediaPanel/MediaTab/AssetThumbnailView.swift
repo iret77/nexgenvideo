@@ -48,8 +48,8 @@ struct AssetThumbnailView: View {
                 }
             }
         }
-        .disabled(isSwapDimmed)
         .reviewAcceptanceProbe("media.asset.\(asset.id)", text: asset.libraryDisplayName)
+        .disabled(isSwapDimmed)
     }
 
     private var accessibilityStatus: String {

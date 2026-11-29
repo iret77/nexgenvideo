@@ -257,8 +257,8 @@ struct CaptionTab: View {
         .buttonStyle(.capsule(.secondary, size: .regular))
         .menuIndicator(.hidden)
         .help("Review proposed caption changes or speech cuts before applying them.")
-        .disabled(isPreparingRevision)
         .reviewAcceptanceProbe("captions.actions")
+        .disabled(isPreparingRevision)
     }
 
     private func removeFillerWords() {

@@ -411,8 +411,8 @@ struct ExportView: View {
                     do { artworkSelection = try ExportArtwork.filmFrame(editor: editor); exportError = nil }
                     catch { exportError = error.localizedDescription }
                 }
-                .disabled(editor.activePreviewTab != .timeline || editor.timeline.totalFrames <= 0)
                 .reviewAcceptanceProbe("export.artwork.frame")
+                .disabled(editor.activePreviewTab != .timeline || editor.timeline.totalFrames <= 0)
                 LibraryAssetPickerButton(purpose: .workspace(.export), acceptedTypes: [.image], title: "Choose image") { asset in
                     choosingArtwork = true
                     Task {
@@ -464,13 +464,13 @@ struct ExportView: View {
                 } else if let activeJob {
                     Button(activeJob.status == .cancelling ? "Cancelling" : "Cancel Export") { queue.cancel(jobID: activeJob.id) }
                         .buttonStyle(.capsule(.secondary, size: .regular))
-                        .disabled(!activeJob.canCancel)
                         .reviewAcceptanceProbe("export.cancel", text: activeJob.id)
+                        .disabled(!activeJob.canCancel)
                 }
                 Button("Export…") { startExport() }
                     .buttonStyle(.capsule(.prominent, size: .regular))
-                    .disabled(choosingDestination || preparingDelivery || choosingArtwork || (mode == .video && codec == .hdr && hdrCapability?.isSupported != true))
                     .reviewAcceptanceProbe("export.start")
+                    .disabled(choosingDestination || preparingDelivery || choosingArtwork || (mode == .video && codec == .hdr && hdrCapability?.isSupported != true))
             }
         }
         .padding(AppTheme.Spacing.md)
