@@ -69,6 +69,15 @@ class GenericNLEEvidenceTests(unittest.TestCase):
 
     def test_lut_recovery_requires_missing_resource_and_unchanged_original_package(self):
         value, interactions, images = self.lut_inputs()
+        for key in ("openedWithVisibleProblem", "nativeRemoveUndo", "nativeRelink", "nativeSaveAndReopen",
+                    "originalProjectPreserved", "replacementAbsentBeforeSave"):
+            changed = copy.deepcopy(value)
+            changed["legacyRecovery"][key] = False
+            with self.subTest(key=key):
+                self.assertFalse(native_lut_evidence(changed, interactions, images))
+        for key in ("exportGradeVerified", "nativeSaveAndReopen"):
+            with self.subTest(key=key):
+                self.assertFalse(native_lut_evidence({**value, key: False}, interactions, images))
         for key, invalid in (("replacementAbsentBeforeSave", False), ("originalPackageSHA256Before", ""),
                              ("originalPackageSHA256After", "f" * 64)):
             changed = copy.deepcopy(value)
@@ -148,8 +157,11 @@ class GenericNLEEvidenceTests(unittest.TestCase):
                       **{key: "a" * 64 for key in ("timelineSHA256", "outputSHA256", "posterSHA256")}}
             completed = {"event": "completed", "case": "genericnle", "scale": 1.5}
             self.assertTrue(generic_nle_evidence([record, completed], output, 1.5)[0])
-            for field, value in (("motionPixels", 0), ("decodedFrames", 239), ("nativeSaveAndReopen", False), ("colorReference", None), ("renderedPostproduction", None),
-                                 ("visibleQC", False), ("splitBoundaryVerified", False), ("unsavedBaselineVerified", False),
+            for field, value in (("motionPixels", 0), ("decodedFrames", 239), ("colorReference", None), ("renderedPostproduction", None),
+                                 *((key, False) for key in ("nativeImport", "libraryImportDidNotInsert", "nativeSourceInsert",
+                                     "nativeSplitUndoRedo", "nativeClipboardUndoRedo", "nativePostproduction", "nativeExportAndPoster",
+                                     "visibleQC", "nativeSaveAndReopen", "noProductionEnrollment", "splitBoundaryVerified",
+                                     "unsavedBaselineVerified")),
                                  ("durationSeconds", 8.1), ("posterSHA256", ""), ("finishingControls", {}), ("interactions", interactions[:5]),
                                  ("screenshots", images[:5]), ("viewport", [1470, 950])):
                 with self.subTest(field=field):

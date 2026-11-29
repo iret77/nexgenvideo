@@ -70,6 +70,9 @@ class TextCaptionEvidenceTests(unittest.TestCase):
         for key, value in self.row.items():
             if value is True:
                 self.assertFalse(self.accepts({**self.row, key: False}), key)
+        changed = copy.deepcopy(self.row)
+        next(item for item in changed["interactions"] if item.get("label") == "title size undo includes fitted frame")["evidence"]["restoredExactTimeline"] = False
+        self.assertFalse(self.accepts(changed))
 
     def test_edit_after_save_requires_dirty_document_and_preserved_focus(self):
         for key, value in (("savedText", "Release title"), ("pendingText", "Release titleX"), ("focusPreserved", False), ("documentEdited", False)):
