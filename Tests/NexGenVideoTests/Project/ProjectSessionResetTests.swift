@@ -304,7 +304,7 @@ struct ProjectSessionResetTests {
         await first.value
         #expect(attempts == 1 && editor.needsSavedProjectReload && editor.recoveredUnsavedWork)
         #expect(!editor.recoveryDiscardInProgress && editor.isProjectEditingPaused)
-        #expect(controller.windowWillReturnUndoManager(window) == nil)
+        #expect(controller.windowWillReturnUndoManager(window).map { $0 !== manager && !$0.canUndo && !$0.canRedo && !$0.isUndoRegistrationEnabled } == true)
         #expect(editor.timeline.width == 2048 && editor.mediaPanelToast != nil)
         #expect(throws: (any Error).self) { try document.checkpointForProductionUpgrade() }
         #expect(throws: (any Error).self) { try document.write(to: fixture.package, ofType: VideoProject.typeIdentifier) }
@@ -313,7 +313,7 @@ struct ProjectSessionResetTests {
         #expect(try Data(contentsOf: fixture.package.appendingPathComponent(Project.timelineFilename)) == saved)
         editor.recoveredUnsavedWork = false
         #expect(editor.isProjectEditingPaused && editor.needsSavedProjectReload)
-        #expect(controller.windowWillReturnUndoManager(window) == nil)
+        #expect(controller.windowWillReturnUndoManager(window).map { $0 !== manager && !$0.canUndo && !$0.canRedo && !$0.isUndoRegistrationEnabled } == true)
         let retry = try #require(editor.discardRecoveredWork())
         await retry.value
         #expect(attempts == 2 && editor.timeline.width == 1280)

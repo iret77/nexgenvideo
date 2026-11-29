@@ -36,7 +36,7 @@ struct PipelineLedgerStreamingUndoTests {
         #expect(PipelineLedgerWriter.restoreMessage(editor: context.editor)?.contains("Let the agent finish") == true)
         let window = NSWindow()
         let controller = EditorWindowController(editorViewModel: context.editor, window: window)
-        #expect(controller.windowWillReturnUndoManager(window) == nil)
+        #expect(controller.windowWillReturnUndoManager(window).map { $0 !== manager && !$0.canUndo && !$0.canRedo && !$0.isUndoRegistrationEnabled } == true)
         let restore = Task { try await PipelineLedgerWriter.waitForPendingNativeRestore(editor: context.editor) }
         defer { restore.cancel() }
         try await Task.sleep(for: .milliseconds(200))

@@ -4,6 +4,8 @@ import AppKit
 /// Forwards actions to the EditorViewModel owned by VideoProject.
 final class EditorWindowController: NSWindowController, NSWindowDelegate {
     let editorViewModel: EditorViewModel
+    // A nil answer does not disable Edit › Undo; an empty manager that records nothing does.
+    private let blockedUndoManager = UndoManager()
     private nonisolated(unsafe) var keyMonitor: Any?
     private nonisolated(unsafe) var mouseMonitor: Any?
     var onBecameKey: ((NSWindow) -> Void)?
@@ -11,6 +13,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     init(editorViewModel: EditorViewModel, window: NSWindow) {
         self.editorViewModel = editorViewModel
         super.init(window: window)
+        blockedUndoManager.disableUndoRegistration()
     }
 
     @available(*, unavailable)
@@ -18,7 +21,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {
         guard !editorViewModel.isProjectEditingPaused,
-              !PipelineLedgerWriter.isRestoring(editor: editorViewModel) else { return nil }
+              !PipelineLedgerWriter.isRestoring(editor: editorViewModel) else { return blockedUndoManager }
         guard window === self.window else { return editorViewModel.undoManager }
         if editorViewModel.workspaceFocus == .production, editorViewModel.productionSelectedPhase == "storyboard",
            editorViewModel.focusedPanel == .project {
