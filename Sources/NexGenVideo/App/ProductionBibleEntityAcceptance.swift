@@ -58,8 +58,10 @@ enum ProductionBibleEntityAcceptance {
             try await driver.wait("Inspector hidden before typed selection") { !editor.inspectorPanelVisible }
             guard let sheet = assigned[id] else { throw failed("The typed sheet has no canonical assignment.") }
             let ref = BibleEntityRef(kind: kind, id: id)
+            let inspectorBefore = editor.inspectorPanelVisible
             try await driver.click("bible.entity.select." + kind.rawValue + "." + id, in: window)
             try await driver.wait("typed Bible entity inspected") { editor.inspectedObject == .entity(ref) && editor.inspectorPanelVisible && editor.bible?.entity(ref) != nil }
+            let inspectorAfter = editor.inspectorPanelVisible
             let probe = "bible.sheet." + kind.rawValue + "." + id + "." + view
             try await driver.reveal(probe, in: window)
             guard driver.text(probe, in: window) == sheet.path else { throw failed("The visible sheet points at a different canonical image.") }
@@ -79,19 +81,21 @@ enum ProductionBibleEntityAcceptance {
                     .write(to: output.appendingPathComponent(retainedImage), options: .atomic)
             }.value
             entities.append(["retainedImage": retainedImage, "kind": kind.rawValue, "id": id, "view": view, "path": sheet.path, "sha256": sheet.sha256,
-                "previewID": editor.activePreviewTab.id, "inspectorOpenedFromHidden": true])
+                "previewID": editor.activePreviewTab.id, "inspectorVisibleBefore": inspectorBefore, "inspectorVisibleAfter": inspectorAfter])
         }
         try await driver.choice("bible.section", title: "Look", titles: BiblePanelView.Section.allCases.map(\.rawValue), in: window)
         if editor.inspectorPanelVisible { try await AppNativeMenuAcceptance.choose(["View", "Inspector"], in: window, driver: driver) }
         try await driver.wait("Inspector hidden before Look selection") { !editor.inspectorPanelVisible }
+        let lookInspectorBefore = editor.inspectorPanelVisible
         try await driver.click("bible.look.select", in: window)
         try await driver.wait("Look selection opens its actual Inspector") { editor.inspectedObject == .look && editor.inspectorPanelVisible }
+        let lookInspectorAfter = editor.inspectorPanelVisible
         try driver.capture("typed-bible-look", target: window)
         let bibleBytes = try await Task.detached { try Data(contentsOf: ProjectLocalFile.resolve(PipelineLayout.bibleFile, dataRoot: root)) }.value
         let evidence: [String: Any] = ["schema": "nexgenvideo/bible-typed-native-evidence/1", "status": "source-only-pending", "entities": entities,
             "bibleSHA256": FileDigest.sha256(of: bibleBytes), "bibleFile": "bible-typed-source.yaml",
             "beforeSHA256": try FileDigest.sha256(of: output.appendingPathComponent("bible-typed-before.yaml")),
-            "look": try ProductionPlanningAcceptanceFixture.object(stored.look), "lookInspectorOpenedFromHidden": true,
+            "look": try ProductionPlanningAcceptanceFixture.object(stored.look), "lookInspectorVisibleBefore": lookInspectorBefore, "lookInspectorVisibleAfter": lookInspectorAfter,
             "referenceImage": "bible-typed-reference.png", "provider": "isolated HTTP through real compile/package/output receipt",
             "humanIdentityQualityClaim": false, "projectKey": projectKey]
         try bibleBytes.write(to: driver.output.appendingPathComponent("bible-typed-source.yaml"))
@@ -157,7 +161,7 @@ enum ProductionBibleEntityAcceptance {
         try JSONSerialization.data(withJSONObject: requests, options: [.prettyPrinted, .sortedKeys])
             .write(to: output.appendingPathComponent("bible-typed-http.json"))
         try driver.record("actual generated Bible reference", fields: ["assetID": id, "batchID": batch.id,
-            "packageID": receipt.package.id, "imageSHA256": receipt.output.sha256, "path": path, "nativeApproval": true, "liveProvider": false])
+            "packageID": receipt.package.id, "imageSHA256": receipt.output.sha256, "path": path, "liveProvider": false])
         return .init(id: id, role: "bible.reference", path: path, sha256: receipt.output.sha256)
     }
 
