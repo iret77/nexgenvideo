@@ -352,11 +352,13 @@ enum AgentActivityAcceptance {
             return "The \(state) activity shows \(details.count) live status details instead of one"
         }
         let detailFrame = windowFrame(detail)
-        let detailShown = detail.convert(detail.visibleRect, to: host)
+        // Since macOS 14 visibleRect may extend past the view's own bounds.
+        let shownLocal = detail.visibleRect.intersection(detail.bounds)
+        let detailShown = detail.convert(shownLocal, to: host)
         // SwiftUI's own rendered line, independent of the font metrics the panel reserves from.
         let line = NSHostingView(rootView: Text(verbatim: "Ag").font(.system(size: AppTheme.Typography.ui * scale)).fixedSize())
         let firstLine = min(detailFrame.height, line.fittingSize.height)
-        guard !detail.bounds.isEmpty, !detail.visibleRect.isEmpty, abs(top(detailShown) - top(detailFrame)) <= pixel,
+        guard !detail.bounds.isEmpty, !shownLocal.isEmpty, abs(top(detailShown) - top(detailFrame)) <= pixel,
               detailShown.height >= firstLine - pixel, host.bounds.contains(detailShown), panelLimit.contains(detailShown) else {
             return "The \(state) live status detail's first line is not visible inside its panel "
                 + "\(NSStringFromRect(panel)) before any scroll: \(geometry(detail))"
