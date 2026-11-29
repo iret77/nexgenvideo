@@ -315,6 +315,34 @@ def history_pointer_release(pointer, callback):
         'The History admission is not bound to the posted Up')
 
 
+def require_history_observations(record, trace):
+    def intent(key, action, status, origin=None, busy=None):
+        value = record.get(key)
+        require(type(value) is dict and value.get('action') == action and value.get('status') == status
+            and (origin is None or value.get('origin') == origin) and (busy is None or value.get('busyAtRequest') is busy)
+            and isinstance(value.get('id'), str) and value['id']
+            and any(e.get('id') == value['id'] and e.get('status') == status for e in trace),
+            'History negative or completion intent differs: ' + key)
+    def unchanged(key):
+        pair = record.get(key)
+        require(type(pair) is list and len(pair) == 2 and pair[0] == pair[1] and pair[0] is not None,
+            'History negative changed canonical history: ' + key)
+    intent('emptyRejection', 'undo', 'rejectedHistory')
+    require(record.get('emptyCanUndo') is False and record.get('emptyRequestID') is None
+        and isinstance(record.get('emptyRevisionBefore'), str) and record.get('emptyRevisionAfter') == record['emptyRevisionBefore'],
+        'Empty history was not rejected without a revision change')
+    intent('busyReloadRejection', 'undo', 'rejectedBusy', busy=True)
+    require(record.get('busyReloadNotice') == 'Undo was not applied. Try again.', 'Busy reload rejection has no retry notice')
+    unchanged('busyReloadRevisions'); unchanged('busyReloadRevisionCounts')
+    intent('invalidatedRedoRejection', 'redo', 'rejectedBusy', busy=True)
+    require(record.get('invalidatedRedoNotice') == 'Redo is no longer available.' and record.get('invalidatedRedoControlEnabled') is False
+        and record.get('invalidatedRedoCanRedo') is False, 'Invalidated Redo was not rejected without a retry instruction')
+    intent('cancelledIntent', 'undo', 'failed')
+    unchanged('cancelRevisions'); unchanged('cancelRevisionCounts')
+    intent('awaitedUndoIntent', 'undo', 'committed', origin='awaitedCall')
+    intent('awaitedRedoIntent', 'redo', 'committed', origin='awaitedCall')
+
+
 def scoped_success(files, source, pid):
     require(not any(name in files for name in ('process-failure.json', 'spatial-history-failure.json',
         'runtime-failure-observation.json')), 'Success cannot retain a native failure report')
@@ -352,11 +380,9 @@ def scoped_success(files, source, pid):
     complete = [e['evidence'] for e in events if e.get('label') == 'history admission regression complete']
     require(len(complete) == 1, 'Missing final History regression evidence')
     record = complete[0]
-    for key in ['emptyRejected', 'busyReloadRejectedWithRetryNotice', 'invalidatedRedoRejectedWithoutRetryInstruction',
-                'cancelledBeforeWork', 'awaitedCompletionVerified']:
-        require(record.get(key) is True, 'Missing History negative or completion guard: ' + key)
     require(record['historyTrace'].get('overflow') is False, 'History trace overflow')
     trace = record['historyTrace'].get('events', [])
+    require_history_observations(record, trace)
     require(Counter(e.get('status') for e in trace) == Counter(
         rejectedHistory=1, rejectedBusy=4, admitted=6, committed=5, failed=1), 'Incomplete real History intent lifecycle')
     for callback in callbacks:
