@@ -300,13 +300,14 @@ enum ProductionV2FilmAcceptance {
                 y: view.geometry.trackY(at: track) + view.geometry.trackHeight(at: track) / 2)
             return GenericNLEAcceptance.pointerViewport(view, belowRuler: true).contains(point)
         }
-        guard editor.timeline == timeline, !editor.isPlaying,
+        let navigationTimelineUnchanged = editor.timeline == timeline
+        guard navigationTimelineUnchanged, !editor.isPlaying,
               editor.inspectedObject == editor.selectionInspectedObject else {
             throw failed("Opening a film finding changed the cut or retained an unrelated inspector selection.")
         }
         try driver.capture("review-finding-timeline", target: window)
         try driver.record("native finding timeline navigation", fields: ["findingID": finding.id,
-            "startFrame": first, "endFrame": last, "clipIDs": expectedClips.sorted(), "timelineUnchanged": true])
+            "startFrame": first, "endFrame": last, "clipIDs": expectedClips.sorted(), "timelineUnchanged": navigationTimelineUnchanged])
         guard let track = timeline.tracks.firstIndex(where: { !$0.clips.isEmpty }) else { throw failed("The reviewed cut is empty.") }
         var changed = timeline
         changed.tracks[track].clips[0].opacity = timeline.tracks[track].clips[0].opacity == 1 ? 0.5 : 1
@@ -324,9 +325,12 @@ enum ProductionV2FilmAcceptance {
                 && editor.productionSequenceReviewDraft.findings == review.findings
                 && !editor.productionSequenceReviewDraft.stale
         }
-        guard editor.timeline == timeline else { throw failed("Reopening the persisted film review changed its cut.") }
+        let reopenTimelineUnchanged = editor.timeline == timeline
+        guard reopenTimelineUnchanged else { throw failed("Reopening the persisted film review changed its cut.") }
         try driver.record("stale draft replaced by current persisted review", fields: ["sameReelSHA256": review.reel.sha256,
-            "recordedFindingsRestored": true, "timelineUnchanged": true])
+            "recordedFindingsRestored": editor.productionSequenceReviewDraft.findings == review.findings
+                && !editor.productionSequenceReviewDraft.stale,
+            "timelineUnchanged": reopenTimelineUnchanged])
         return review
     }
 
