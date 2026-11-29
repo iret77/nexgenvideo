@@ -1672,14 +1672,15 @@ final class ProductionVisualSourcesDriver {
             throw GateBlocked("The file panel to cancel is not the active native window.")
         }
         guard CGPreflightPostEventAccess() else { throw GateBlocked("Cancelling the native file panel needs event-posting permission.") }
-        for down in [true, false] {
+        let events = try [true, false].map { (down: Bool) throws -> CGEvent in
             guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: down) else {
                 throw GateBlocked("The native Escape key is unavailable.")
             }
-            event.post(tap: .cghidEventTap)
+            return event
         }
         interactions.append(["kind": "file-panel-cancel", "input": "system-escape", "window": panel.windowNumber])
         try persist()
+        for event in events { event.post(tap: .cghidEventTap) }
     }
 
     func inspect(_ id: String, in parent: NSWindow) async throws {

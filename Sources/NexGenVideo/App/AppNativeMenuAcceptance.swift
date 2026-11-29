@@ -48,7 +48,7 @@ enum AppNativeMenuAcceptance {
                 do { try action(modal) }
                 catch {
                     state.error = error
-                    if let panel = modal as? NSSavePanel { try? driver.cancelWithSystemEscape(panel) }
+                    if let panel = modal as? NSSavePanel { panel.cancel(nil) }
                     else { try? driver.pressKey(53, characters: "\u{1b}", in: modal) }
                 }
             }
