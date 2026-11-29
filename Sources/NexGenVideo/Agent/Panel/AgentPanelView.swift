@@ -3,7 +3,6 @@ import SwiftUI
 
 struct AgentPanelView: View {
     @Environment(EditorViewModel.self) var editor
-    @Environment(\.interfaceScale) private var interfaceScale
     var presentation: AgentPanelPresentation = .tasks
     var replayTranscriptOnly = false
     var onClose: (() -> Void)?
@@ -94,7 +93,7 @@ struct AgentPanelView: View {
         VStack(spacing: AppTheme.Spacing.none) {
             if presentation != .decision {
                 taskHeader
-                statusRegion.layoutPriority(1)
+                statusRegion
             }
             if surfaceState.dockOwner != .composer && surfaceState.dockOwner != .backendRecovery {
                 if presentation != .activity { composerDock.layoutPriority(2) }
@@ -107,6 +106,10 @@ struct AgentPanelView: View {
                 GenerationBatchProgressView(editor: editor)
             }
         }
+        // A zero minimum keeps an overflowing panel anchored at the header instead of pushing the live status above it.
+        .frame(minHeight: presentation == .decision ? nil : AppTheme.Spacing.none,
+               maxHeight: presentation == .decision ? nil : CGFloat.infinity, alignment: .top)
+        .reviewAcceptanceProbe("agent.panel")
         .sheet(isPresented: $showDecisionHistory) {
             AgentDecisionHistoryView(messages: service.messages)
         }
@@ -210,9 +213,13 @@ struct AgentPanelView: View {
                 : AgentLiveStatus(state: .failed, title: "Planning needs repair",
                     detail: "Repeated attempts stopped. Review the recovery action below.")
         case .approvalOutdated:
-            return AgentLiveStatus(state: .waiting,
-                title: "Approval outdated: " + outdatedApprovalPhases.joined(separator: ", "),
-                detail: "An approved artifact no longer matches its approval. Check Production for the next step.")
+            let phases = outdatedApprovalPhases
+            let affected: String? = phases.isEmpty ? nil : phases.count == 1
+                ? String(localized: "Affected phase: \(phases[0]).")
+                : String(localized: "Affected phases: \(phases.joined(separator: ", ")).")
+            return AgentLiveStatus(state: .waiting, title: String(localized: "Approval outdated"),
+                detail: [affected, String(localized: "An approved artifact no longer matches its approval. Check Production for the next step.")]
+                    .compactMap { $0 }.joined(separator: " "))
         case .spendRun:
             guard let run = service.currentSpendRun else {
                 return AgentLiveStatus(state: .working, title: "Generation in progress")
@@ -287,8 +294,12 @@ struct AgentPanelView: View {
         case .backendUnavailable:
             return AgentLiveStatus(state: .unavailable, title: "Agent unavailable")
         case .ready:
-            return AgentLiveStatus(state: .ready, title: service.stoppedAgent ? "Agent stopped; submitted provider jobs may continue" : "No task running",
-                detail: editor.hasProductionPipeline ? "No approval request is open. Check Production for the next step." : nil)
+            let detail = [service.stoppedAgent ? String(localized: "Submitted provider jobs may continue.") : nil,
+                editor.hasProductionPipeline ? String(localized: "No approval request is open. Check Production for the next step.") : nil]
+                .compactMap { $0 }.joined(separator: " ")
+            return AgentLiveStatus(state: .ready,
+                title: service.stoppedAgent ? String(localized: "Agent stopped") : String(localized: "No task running"),
+                detail: detail.isEmpty ? nil : detail)
         }
     }
 
@@ -484,27 +495,30 @@ struct AgentPanelView: View {
         }
     }
 
-    // Header and composer keep full height; status scrolls when the column is too short.
-    private var statusRegion: some View {
+    // Panel-level siblings: title, actions and approval sign keep full height; the status scroll and transcript share the rest.
+    @ViewBuilder private var statusRegion: some View {
+        let status = liveStatus
+        AgentLiveStatusView(
+            status: status,
+            onCancel: {
+                if service.currentSpendRun != nil {
+                    service.cancelRunningSpend()
+                } else if let batchID = editor.generationBatchCoordinator.activeBatchID {
+                    editor.generationBatchCoordinator.cancelRemaining(batchID: batchID, editor: editor)
+                } else { service.cancel() }
+            },
+            onOpenPipeline: editor.hasProductionPipeline || presentation == .activity
+                ? { openProduction() } : nil
+        )
+        PhaseSpendApprovalIndicator(editor: editor)
         ScrollView {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.none) {
                 WrapLayout(spacing: AppTheme.Spacing.xs) { taskHistoryButtons }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(AppTheme.Spacing.md)
-                PhaseSpendApprovalIndicator(editor: editor)
-                AgentLiveStatusView(
-                    status: liveStatus,
-                    onCancel: {
-                        if service.currentSpendRun != nil {
-                            service.cancelRunningSpend()
-                        } else if let batchID = editor.generationBatchCoordinator.activeBatchID {
-                            editor.generationBatchCoordinator.cancelRemaining(batchID: batchID, editor: editor)
-                        } else { service.cancel() }
-                    },
-                    onOpenPipeline: editor.hasProductionPipeline || presentation == .activity
-                        ? { openProduction() } : nil
-                )
+                AgentLiveStatusDetailView(detail: status.detail)
                 activityProgress
+                PhaseSpendApprovalRunsView(editor: editor)
                 workTimeSummary
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
@@ -512,8 +526,15 @@ struct AgentPanelView: View {
             }
         }
         .scrollBounceBehavior(.basedOnSize)
-        // Until measured it is uncapped and yields to the composer and the transcript minimum.
+        // Capped at its content; until measured it splits the free height evenly with the transcript.
         .frame(maxHeight: statusRegionHeight)
+        statusDivider
+    }
+
+    private var statusDivider: some View {
+        Rectangle()
+            .fill(AppTheme.Border.subtleColor)
+            .frame(height: AppTheme.BorderWidth.hairline)
     }
 
     private var taskHistoryButtons: some View {
@@ -758,11 +779,6 @@ struct AgentPanelView: View {
             && service.canStream && service.pendingFunction == nil
     }
 
-    private var transcriptHasContent: Bool {
-        !taskItems.isEmpty || showsTaskChoices || statusOwnerIsRunning
-            || (currentFailureMessage != nil && surfaceState.dockOwner == .composer)
-    }
-
     private var taskResult: some View {
         let items = taskItems
         let latestMessage = items.compactMap { item -> AgentMessage? in
@@ -830,14 +846,16 @@ struct AgentPanelView: View {
             }
             .scrollPosition($messageScrollPosition)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
-            .frame(minHeight: transcriptHasContent ? AppTheme.ComponentSize.agentTranscriptMinHeight * interfaceScale : AppTheme.Spacing.none)
             if let last = items.last {
                 WrapLayout(spacing: AppTheme.Spacing.sm) {
                     Button("Latest message") { messageScrollPosition.scrollTo(id: last.id, anchor: .bottom) }
                         .buttonStyle(.capsule(.secondary, size: .small))
+                        .reviewAcceptanceProbe("agent.transcript.latest")
                     if let latestMessage {
-                        Button("Reply to Agent") { service.stageReply(to: latestMessage.id) }
+                        Button("Reply") { service.stageReply(to: latestMessage.id) }
                             .buttonStyle(.capsule(.secondary, size: .small))
+                            .help("Reply to the agent’s latest message")
+                            .reviewAcceptanceProbe("agent.transcript.reply")
                             .disabled(service.isStreaming || service.isComposerBlocked)
                     }
                 }
@@ -1146,6 +1164,7 @@ struct AgentPanelView: View {
         .padding(.horizontal, AppTheme.Spacing.mdLg)
         .padding(.bottom, AppTheme.Spacing.mdLg)
         .padding(.top, AppTheme.Spacing.xs)
+        .reviewAcceptanceProbe("agent.composer")
         .frame(maxWidth: AppTheme.Layout.chatColumnMax)
         .frame(maxWidth: .infinity)
     }

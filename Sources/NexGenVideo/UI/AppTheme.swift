@@ -450,7 +450,6 @@ enum AppTheme {
         static let agentComposerMinHeight: CGFloat = 92
         static let agentComposerMaxHeight: CGFloat = 280
         static let agentComposerGrabHeight: CGFloat = 10
-        static let agentTranscriptMinHeight: CGFloat = 72
         static let agentDecisionMaxHeight: CGFloat = 318
         static let productionArtifactMinHeight: CGFloat = 120
         static let productionDecisionSummaryMinHeight: CGFloat = 48
