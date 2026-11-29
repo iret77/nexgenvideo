@@ -254,7 +254,7 @@ jobs:
     if: inputs.report_reuse_json == '' && inputs.runtime_artifact == '' && inputs.runtime_run_id == ''
     # Compilation and bundling stay on the designated Xcode 27 build runner.
     runs-on: macrunner
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
