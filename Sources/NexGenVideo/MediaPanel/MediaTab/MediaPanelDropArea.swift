@@ -18,6 +18,17 @@ struct MediaPanelDropArea<Content: View>: NSViewRepresentable {
         nsView.onTargetChanged = { isTargeted = $0 }
         nsView.onDrop = onDrop
     }
+
+    // The panel allocates the drop area; content minimums must not push the toolbar out of the column.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: DropHostingView<Content>, context: Context) -> CGSize? {
+        func dimension(_ value: CGFloat?) -> CGFloat {
+            guard let value else { return AppTheme.Spacing.none }
+            if value == .infinity { return AppTheme.Layout.safeDimensionCeiling }
+            guard value.isFinite else { return AppTheme.Spacing.none }
+            return min(max(value, AppTheme.Spacing.none), AppTheme.Layout.safeDimensionCeiling)
+        }
+        return CGSize(width: dimension(proposal.width), height: dimension(proposal.height))
+    }
 }
 
 final class DropHostingView<Content: View>: NSHostingView<Content> {
@@ -26,6 +37,7 @@ final class DropHostingView<Content: View>: NSHostingView<Content> {
 
     required init(rootView: Content) {
         super.init(rootView: rootView)
+        sizingOptions = []
         registerForDraggedTypes([.fileURL])
     }
 

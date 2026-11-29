@@ -114,7 +114,9 @@ struct MediaTab: View {
                 ) {
                     VStack(spacing: AppTheme.Spacing.none) {
                         if showsEmptyState {
-                            emptyStateView
+                            ScrollView(.vertical) { emptyStateView }
+                                .scrollBounceBehavior(.basedOnSize)
+                                .defaultScrollAnchor(.center, for: .alignment)
                         } else if !trimmedSearchQuery.isEmpty {
                             searchResults
                         } else {
@@ -813,7 +815,8 @@ struct MediaTab: View {
         WorkspaceStateView(
             title: "No media yet",
             message: "Drop files here or import them into the project.",
-            systemImage: "photo.on.rectangle.angled"
+            systemImage: "photo.on.rectangle.angled",
+            fillsSpace: false
         ) {
             Button("Import Media", action: importMedia)
                 .buttonStyle(.capsule(.prominent, size: .regular))

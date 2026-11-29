@@ -29,7 +29,7 @@ struct MediaPanelView: View {
                 case .music: MusicTab()
                 }
             }
-            .frame(minWidth: AppTheme.Spacing.none, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .frame(minWidth: AppTheme.Spacing.none, maxWidth: .infinity, minHeight: AppTheme.Spacing.none, maxHeight: .infinity, alignment: .top)
             .clipped()
         }
     }
