@@ -223,7 +223,7 @@ enum SmartSearchOwnerAcceptance {
         }
         try await driver.click("settings.storage.model.remove", in: window)
         try await driver.wait("actual model removed") { model.state == .notInstalled && model.embedder == nil && ModelDownloader.installed(for: SearchIndexConfig.manifest) == nil }
-        try driver.record("actual model removed", fields: ["installed": false, "modelBytes": DiskCache.bytes(at: ModelDownloader.modelsDir)])
+        try driver.record("actual model removed", fields: ["installed": ModelDownloader.installed(for: SearchIndexConfig.manifest) != nil, "modelBytes": DiskCache.bytes(at: ModelDownloader.modelsDir)])
         try driver.capture("actual-model-removed", target: window)
     }
 
