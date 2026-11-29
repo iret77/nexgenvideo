@@ -47,24 +47,30 @@ enum ProductionPerformanceAlignmentAcceptance {
             throw failed("The actual native range was not selected before its alignment review.")
         }
         let importedReceipt = try await pointer(shotID: imported.id, root: root)
+        let nativeGeneratedAndImportedEntries = Set(receipts.compactMap { $0["shotID"] as? String }) == Set([generated.id, imported.id])
+            && receipts.allSatisfy { $0["watchedAndListened"] as? Bool == true }
         try await select(whole: true, takeID: takeID, rangeID: rangeID, shotID: generated.id, context: context, driver: driver)
-        try await requireBlocked(generated.id, context: context, driver: driver)
+        let takeChangeRevokedAlignment = try await requireBlocked(generated.id, context: context, driver: driver)
         guard try await pointer(shotID: imported.id, root: root) == importedReceipt else { throw failed("Changing the generated take altered the imported shot's alignment.") }
-        receipts.append(try await review(shotID: generated.id, context: context, driver: driver, suffix: "whole-take"))
+        let whole = try await review(shotID: generated.id, context: context, driver: driver, suffix: "whole-take")
+        receipts.append(whole)
+        let nativeWholePreviewAndConfirmation = whole["watchedAndListened"] as? Bool == true
         try await select(whole: false, takeID: takeID, rangeID: rangeID, shotID: generated.id, context: context, driver: driver)
-        try await requireBlocked(generated.id, context: context, driver: driver)
+        let rangeChangeRevokedAlignment = try await requireBlocked(generated.id, context: context, driver: driver)
         receipts.append(try await review(shotID: generated.id, context: context, driver: driver, suffix: "restored-range"))
         let final = try await PipelineProductionAssemblyController.capture(editor: context.editor)
-        guard final.state == .ready else { throw failed("Current explicit alignment did not restore assembly readiness.") }
+        let finalAssemblyReady = final.state == .ready
+        guard finalAssemblyReady else { throw failed("Current explicit alignment did not restore assembly readiness.") }
         try driver.record("native multi-shot performance alignment", fields: ["shotIDs": segment.draft.shotIDs,
             "generatedShotID": generated.id, "importedShotID": imported.id, "sourceStartSample": segment.draft.sourceStartSample,
             "sourceEndSample": segment.draft.sourceEndSample, "sampleRate": segment.draft.sampleRate,
-            "takeChangeRevokedAlignment": true, "rangeChangeRevokedAlignment": true, "finalAssemblyReady": true])
+            "takeChangeRevokedAlignment": takeChangeRevokedAlignment, "rangeChangeRevokedAlignment": rangeChangeRevokedAlignment,
+            "finalAssemblyReady": finalAssemblyReady])
         return ["shotIDs": segment.draft.shotIDs, "sourceStartSample": segment.draft.sourceStartSample,
             "sourceEndSample": segment.draft.sourceEndSample, "sampleRate": segment.draft.sampleRate,
             "purpose": segment.draft.purpose.rawValue, "receipts": receipts,
-            "nativeGeneratedAndImportedEntries": true, "nativeWholePreviewAndConfirmation": true,
-            "takeAndRangeChangesBlockAssembly": true, "finalAssemblyReady": true]
+            "nativeGeneratedAndImportedEntries": nativeGeneratedAndImportedEntries, "nativeWholePreviewAndConfirmation": nativeWholePreviewAndConfirmation,
+            "takeAndRangeChangesBlockAssembly": takeChangeRevokedAlignment && rangeChangeRevokedAlignment, "finalAssemblyReady": finalAssemblyReady]
     }
 
     private static func review(shotID: String, context: ProductionPlanningAcceptanceFixture.Context,
@@ -82,7 +88,8 @@ enum ProductionPerformanceAlignmentAcceptance {
         guard driver.state("performance.alignment.confirm", in: sheet) == false else { throw failed("An unreviewed phrase can be confirmed.") }
         try await driver.click("performance.alignment.close", in: sheet)
         try await driver.wait("prepared phrase preview cancelled") { window.attachedSheet == nil && window.isKeyWindow }
-        guard try await pointer(shotID: shotID, root: root) == initialPointer else { throw failed("Closing a preview recorded alignment without confirmation.") }
+        let preparedCancelPreservedReceipt = try await pointer(shotID: shotID, root: root) == initialPointer
+        guard preparedCancelPreservedReceipt else { throw failed("Closing a preview recorded alignment without confirmation.") }
         try await driver.click("performance.alignment.open." + shotID, in: window)
         sheet = try await driver.sheet("performance.alignment.sheet")
         try await driver.wait("actual simultaneous phrase player ready", seconds: 60) {
@@ -145,7 +152,8 @@ enum ProductionPerformanceAlignmentAcceptance {
             "previewFile": destination.lastPathComponent, "receiptFile": receiptFile.lastPathComponent, "videoSHA256": expected.video.sha256,
             "songSHA256": expected.originalSong.sha256, "songStart": [expected.songStart.value, Int64(expected.songStart.timescale)],
             "duration": [expected.duration.value, Int64(expected.duration.timescale)], "observation": note,
-            "observedSeconds": player.currentTime().seconds, "preparedCancelPreservedReceipt": true]
+            "observedSeconds": player.currentTime().seconds, "watchedAndListened": written.1.watchedAndListened,
+            "preparedCancelPreservedReceipt": preparedCancelPreservedReceipt]
         try driver.record("native exact performance alignment", fields: result)
         return result
     }
@@ -159,7 +167,7 @@ enum ProductionPerformanceAlignmentAcceptance {
     }
 
     private static func requireBlocked(_ shotID: String, context: ProductionPlanningAcceptanceFixture.Context,
-                                       driver: ProductionVisualSourcesDriver) async throws {
+                                       driver: ProductionVisualSourcesDriver) async throws -> Bool {
         let root = context.dataRoot
         let stale = try await Task.detached {
             let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
@@ -173,6 +181,7 @@ enum ProductionPerformanceAlignmentAcceptance {
                 && driver.text("production.assembly.state", in: driver.window) == "blocked"
         }
         try driver.capture("alignment-stale-selection-" + UUID().uuidString, target: driver.window)
+        return stale && assembly.state == .blocked
     }
 
     private static func select(whole: Bool, takeID: String, rangeID: String, shotID: String,

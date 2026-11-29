@@ -185,8 +185,9 @@ final class ProductionV2GenerationAcceptance {
             try await GenerationController.prepareReviewPackage(prepared, editor: currentEditor, quoteLoader: noPrice)
         }], origin: .inAppChat(sessionID: sessionID), editor: editor)
         try await driver.wait("actual generation package awaits native approval") { driver.state("generation-batch.approve", in: window) == true }
-        guard try GenerationBatchStore.all(home: home).isEmpty, MusicvideoGenerationHTTP.requests.isEmpty,
-              coordinator.pending?.id == batch.id, coordinator.startsApprovedBatches else { throw GateBlocked("Native batch authority existed before the decision.") }
+        let awaitingNativeApproval = try GenerationBatchStore.all(home: home).isEmpty && MusicvideoGenerationHTTP.requests.isEmpty
+            && coordinator.pending?.id == batch.id && coordinator.startsApprovedBatches
+        guard awaitingNativeApproval else { throw GateBlocked("Native batch authority existed before the decision.") }
         try await driver.reveal("generation-batch.approve", in: window)
         try driver.visible(["generation-batch.decline", "generation-batch.approve", "generation-batch.cost"], in: window)
         try driver.capture("generation-unapproved-exact-inputs", target: window)
@@ -196,6 +197,7 @@ final class ProductionV2GenerationAcceptance {
             return [.complete, .blocked, .failed, .canceled].contains(state) && coordinator.activeBatchID == nil && !editor.agentService.isStreaming
         }
         let stored = try GenerationBatchStore.load(id: batch.id, home: home)
+        let nativeBatchApproved = awaitingNativeApproval && stored.authorityAvailable && stored.journal.executions.first?.state == .complete
         guard stored.journal.executions.first?.state == .complete, let assetID = stored.journal.executions.first?.outputAssetIDs.first,
               let asset = editor.mediaAssets.first(where: { $0.id == assetID }), asset.pendingDownloadURL == nil,
               asset.generationInput?.generationPackageID == package.id, let transaction = asset.generationInput?.spendTransactionId,
@@ -221,12 +223,13 @@ final class ProductionV2GenerationAcceptance {
             }
             try driver.record("real performance timing audio uploaded", fields: ["shotID": shot.id,
                 "audioSHA256": audio.sha256, "byteCount": uploaded.count, "modeID": audio.modeID,
-                "semanticJobID": audio.semanticJobID, "nativeBatchApproved": true])
+                "semanticJobID": audio.semanticJobID, "nativeBatchApproved": nativeBatchApproved])
         }
         if let musicArc {
             try driver.record("actual Music Video visual arc compiled", fields: ["sectionID": musicArc.sectionID,
                 "visualFunction": musicArc.visualFunction, "changeExplanation": musicArc.changeExplanation,
-                "compiledSHA256": FileDigest.sha256(of: Data(compiled.text.utf8)), "providerPromptMatched": true])
+                "compiledSHA256": FileDigest.sha256(of: Data(compiled.text.utf8)),
+                "providerPromptMatched": MusicvideoGenerationHTTP.submittedPrompt == compiled.text])
         }
         let recorded = await executor.execute(name: "record_render", args: ["phase": "final", "shot_id": shot.id, "output": assetID])
         guard !recorded.isError, recorded.turnDisposition == .continueTurn else {

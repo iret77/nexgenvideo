@@ -92,6 +92,20 @@ class PerformanceEvidenceTests(unittest.TestCase):
             item["receiptSHA256"] = hashlib.sha256(data).hexdigest()
             self.assertFalse(self.valid(row), change)
 
+    def test_each_observed_alignment_outcome_must_hold(self):
+        labels = {"overall": "native multi-shot performance alignment", "upload": "real performance timing audio uploaded"}
+        for scope, key in (("proof", "nativeGeneratedAndImportedEntries"), ("proof", "nativeWholePreviewAndConfirmation"),
+                           ("proof", "takeAndRangeChangesBlockAssembly"), ("proof", "finalAssemblyReady"),
+                           ("overall", "takeChangeRevokedAlignment"), ("overall", "rangeChangeRevokedAlignment"),
+                           ("overall", "finalAssemblyReady"), ("upload", "nativeBatchApproved")):
+            with self.subTest(scope=scope, key=key):
+                row = fixture(self.directory)
+                if scope == "proof":
+                    row["performanceAlignment"][key] = False
+                else:
+                    next(item for item in row["nativeEvidence"]["interactions"] if item.get("label") == labels[scope])["evidence"][key] = False
+                self.assertFalse(self.valid(row))
+
     def test_declared_success_cannot_replace_playback_or_cancellation(self):
         for key, value in (("observedSeconds", 0), ("preparedCancelPreservedReceipt", False), ("receiptFile", "../outside.json")):
             row = fixture(self.directory)
