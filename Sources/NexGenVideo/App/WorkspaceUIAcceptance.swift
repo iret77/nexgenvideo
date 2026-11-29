@@ -534,25 +534,31 @@ enum WorkspaceUIAcceptance {
                     "window": windowDiagnostics(window, contentView: host),
                 ]
             )
-            guard editor.timeline == originalTimeline,
-                  editor.mediaManifest == originalManifest,
-                  editor.generationLog == originalGenerationLog,
-                  editor.projectState == originalPipelineState,
-                  (try? treeSnapshot(at: workingRoot)) == originalWorkingCopy,
-                  document.isDocumentEdited == originalDocumentEdited,
-                  (document.undoManager?.canUndo ?? false) == originalCanUndo,
-                  (document.undoManager?.undoActionName ?? "") == originalUndoName,
-                  (try? projectSnapshot(at: projectURL)) == originalProject else {
+            let liveStateUnchanged = editor.timeline == originalTimeline
+                && editor.mediaManifest == originalManifest
+                && editor.generationLog == originalGenerationLog
+                && editor.projectState == originalPipelineState
+            let workingCopyRead = try? treeSnapshot(at: workingRoot)
+            let projectRead = try? projectSnapshot(at: projectURL)
+            let undoUnchanged = document.isDocumentEdited == originalDocumentEdited
+                && (document.undoManager?.canUndo ?? false) == originalCanUndo
+                && (document.undoManager?.undoActionName ?? "") == originalUndoName
+            guard liveStateUnchanged, undoUnchanged, let finalWorkingCopy = workingCopyRead, let finalProject = projectRead,
+                  finalWorkingCopy == originalWorkingCopy, finalProject == originalProject else {
                 fail("workspace navigation mutated project or undo state", scale: scale)
             }
             emit(
                 "invariants",
                 scale: scale,
                 fields: [
-                    "liveStateUnchanged": true,
-                    "projectBytesUnchanged": true,
-                    "undoUnchanged": true,
-                    "workingCopyUnchanged": true,
+                    "liveStateUnchanged": liveStateUnchanged,
+                    "projectBytesUnchanged": finalProject == originalProject,
+                    "undoUnchanged": undoUnchanged,
+                    "workingCopyUnchanged": finalWorkingCopy == originalWorkingCopy,
+                    "projectSHA256Before": snapshotDigest(originalProject),
+                    "projectSHA256After": snapshotDigest(finalProject),
+                    "workingCopySHA256Before": snapshotDigest(originalWorkingCopy),
+                    "workingCopySHA256After": snapshotDigest(finalWorkingCopy),
                 ]
             )
             window.orderOut(nil)
@@ -651,11 +657,15 @@ enum WorkspaceUIAcceptance {
         guard snapshot(host, at: evidenceURL.appendingPathComponent(name)) else {
             fail("could not capture the populated media library", scale: scale)
         }
+        let nestedFolderOpened = state.currentFolderId == "fixture-nested"
+        let workspaceStatePreserved = nestedFolderOpened && state.searchQuery == "Acceptance Source 498"
+            && editor.selectedMediaAssetIds == ["fixture-498"] && editor.mediaBrowserState(for: .edit).searchQuery.isEmpty
         emit("media-library", scale: scale, fields: [
             "assetCount": editor.mediaAssets.count,
             "types": Set(editor.mediaAssets.map { $0.type.rawValue }).sorted(),
-            "nestedFolderOpened": true, "searchSelectedAsset": "fixture-498",
-            "workspaceStatePreserved": true, "screenshot": name,
+            "nestedFolderOpened": nestedFolderOpened,
+            "searchSelectedAsset": editor.selectedMediaAssetIds.sorted().joined(separator: ","),
+            "workspaceStatePreserved": workspaceStatePreserved, "screenshot": name,
             "frames": frames.mapValues { frameDescription($0) },
         ])
     }
@@ -689,23 +699,27 @@ enum WorkspaceUIAcceptance {
             }
         }
         postKey(49, characters: " ")
-        guard await waitUntil(timeout: .seconds(5), { state.searchQuery == query + " " }),
-              editor.isPlaying == playing else {
+        let spaceEditsText = await waitUntil(timeout: .seconds(5), { state.searchQuery == query + " " })
+        guard spaceEditsText, editor.isPlaying == playing else {
             fail("Space escaped the native text field or changed playback", scale: scale)
         }
         postKey(51, characters: "\u{7f}")
-        guard await waitUntil(timeout: .seconds(5), { state.searchQuery == query }) else {
+        let deleteEditsText = await waitUntil(timeout: .seconds(5), { state.searchQuery == query })
+        guard deleteEditsText else {
             fail("Delete did not edit the native search text", scale: scale)
         }
         postKey(0, characters: "a", modifiers: .command)
-        guard await waitUntil(timeout: .seconds(5), {
+        let selectAllTargetsText = await waitUntil(timeout: .seconds(5), {
             field.selectedRange() == NSRange(location: 0, length: (query as NSString).length)
-        }) else { fail("Select All escaped the native text field", scale: scale) }
+        })
+        guard selectAllTargetsText else { fail("Select All escaped the native text field", scale: scale) }
         postKey(51, characters: "\u{7f}")
-        guard await waitUntil(timeout: .seconds(5), { state.searchQuery.isEmpty }),
-              editor.timeline == timeline, editor.mediaManifest == manifest,
-              editor.selectedMediaAssetIds == selection, editor.selectedClipIds == clipSelection,
-              editor.isPlaying == playing else {
+        let deletedSelection = await waitUntil(timeout: .seconds(5), { state.searchQuery.isEmpty })
+        let timelineUnchanged = editor.timeline == timeline
+        let mediaUnchanged = editor.mediaManifest == manifest
+        let selectionUnchanged = editor.selectedMediaAssetIds == selection && editor.selectedClipIds == clipSelection
+        let playbackUnchanged = editor.isPlaying == playing
+        guard deletedSelection, timelineUnchanged, mediaUnchanged, selectionUnchanged, playbackUnchanged else {
             fail("text deletion mutated media, timeline, selection, or playback", scale: scale)
         }
         field.insertText(query, replacementRange: NSRange(location: NSNotFound, length: 0))
@@ -713,9 +727,10 @@ enum WorkspaceUIAcceptance {
             fail("native search text could not be restored", scale: scale)
         }
         emit("text-keyboard-isolation", scale: scale, fields: [
-            "spaceEditsText": true, "deleteEditsText": true, "selectAllTargetsText": true,
-            "timelineUnchanged": true, "mediaUnchanged": true, "selectionUnchanged": true,
-            "playbackUnchanged": true,
+            "spaceEditsText": spaceEditsText, "deleteEditsText": deleteEditsText && deletedSelection,
+            "selectAllTargetsText": selectAllTargetsText,
+            "timelineUnchanged": timelineUnchanged, "mediaUnchanged": mediaUnchanged,
+            "selectionUnchanged": selectionUnchanged, "playbackUnchanged": playbackUnchanged,
         ])
     }
 
@@ -1019,12 +1034,14 @@ enum WorkspaceUIAcceptance {
                 && findProbe(in: host, identifier: "pipeline.overview.approve.project_init") == nil
         }) else { reject("Musicvideo workflow, fixed Track decision or artifact did not render") }
         guard let home = editor.workingRoot else { reject("Musicvideo fixture has no working copy") }
-        guard await waitUntil(timeout: .seconds(5), {
+        let approvalShownAtStart = findProbe(in: host, identifier: "pipeline.overview.approve.project_init") != nil
+        let intakeCheckpointSettled = await waitUntil(timeout: .seconds(5), {
             guard let owner = editor.agentService.currentSessionId,
                   let expected = editor.agentService.sessions.first(where: { $0.id == owner })?.decision,
                   let restored = try? ChatSessionStore.loadThrowing(from: home).first(where: { $0.id == owner }) else { return false }
             return restored.decision == expected && expected.dialog.title == "Track"
-        }) else { reject("initial Track decision did not finish its durable checkpoint") }
+        })
+        guard intakeCheckpointSettled else { reject("initial Track decision did not finish its durable checkpoint") }
         guard let workingBytes = try? treeSnapshot(at: home), let savedBytes = try? treeSnapshot(at: projectURL) else {
             reject("Musicvideo fixture is unreadable")
         }
@@ -1036,6 +1053,7 @@ enum WorkspaceUIAcceptance {
         let initial = "scale-\(scaleLabel(scale))-musicvideo-track.png"
         guard snapshot(host, at: evidenceURL.appendingPathComponent(initial)) else { reject("could not capture Track intake") }
         let story = "scale-\(scaleLabel(scale))-musicvideo-story-context.png"
+        var viewedPhases: [[String: Any]] = []
         for phase in expectedPhases.dropFirst(2) {
             let identifier = "pipeline.overview.select.\(phase)"
             guard await revealProbe(identifier, in: window), click(identifier: identifier, in: window) == nil else {
@@ -1049,15 +1067,28 @@ enum WorkspaceUIAcceptance {
                     && productionColumnsAreIndependent(visiblePanelFrames(in: host))
                     && findProbe(in: host, identifier: "pipeline.overview.dock.status") != nil
             }) else { reject("phase selection lost its fixed decision or changed the active step: \(phase)") }
+            let workflowControlsAbsent = ["approve.\(phase)", "approve.project_init", "dock.continue"]
+                .allSatisfy { findProbe(in: host, identifier: "pipeline.overview.\($0)") == nil }
+            let viewed: [String: Any] = ["phase": phase, "selectedPhase": editor.productionSelectedPhase ?? "",
+                "currentPhase": editor.projectState?.nextPhaseName ?? "", "decision": text("agent.dialog.title") ?? "",
+                "workflowControlsAbsent": workflowControlsAbsent]
+            viewedPhases.append(viewed)
+            guard workflowControlsAbsent else {
+                emit("musicvideo-invariant-diagnostic", scale: scale, fields: ["viewedPhase": viewed])
+                reject("a viewed phase showed workflow controls of another step: \(phase)")
+            }
             if phase == "brief", !snapshot(host, at: evidenceURL.appendingPathComponent(story)) {
                 reject("could not capture Briefing context")
             }
         }
         guard await revealProbe("pipeline.overview.select.project_init", in: window),
-              click(identifier: "pipeline.overview.select.project_init", in: window) == nil,
-              await waitUntil(timeout: .seconds(5), { editor.productionSelectedPhase == "project_init" }) else {
-            reject("current phase could not be restored")
+              click(identifier: "pipeline.overview.select.project_init", in: window) == nil else {
+            reject("current phase could not be selected")
         }
+        let pipelineRestored = await waitUntil(timeout: .seconds(5), { editor.productionSelectedPhase == "project_init" })
+        guard pipelineRestored else { reject("current phase could not be restored") }
+        host.layoutSubtreeIfNeeded()
+        let approvalShownAtEnd = findProbe(in: host, identifier: "pipeline.overview.approve.project_init") != nil
         let checks: [String: Bool] = [
             "currentPhase": editor.projectState?.nextPhaseName == "project_init",
             "noApprovals": editor.projectState?.phases.allSatisfy({ !$0.approved }) == true,
@@ -1074,12 +1105,23 @@ enum WorkspaceUIAcceptance {
         }
         let final = "scale-\(scaleLabel(scale))-musicvideo-phases.png"
         guard snapshot(host, at: evidenceURL.appendingPathComponent(final)) else { reject("could not capture workflow state") }
+        let truthUnchanged = checks.values.allSatisfy { $0 }
+        let viewingDidNotAdvance = viewedPhases.allSatisfy { $0["currentPhase"] as? String == "project_init" }
+            && checks["currentPhase"] == true && checks["noApprovals"] == true
+        let tasksReachable = viewedPhases.allSatisfy { $0["decision"] as? String == "Track" }
+        let libraryDidNotAssignTrack = editor.mediaAssets.contains(where: { $0.type == .audio })
+            && editor.agentService.pendingDialog?.title == "Track"
+            && editor.agentService.pendingDialog?.fileIntake?.attachAs == "song"
         emit("musicvideo-startup", scale: scale, fields: ["packVersion": binding.version,
-            "phases": expectedPhases, "externalPackLoaded": true, "exactBinding": true,
-            "libraryDidNotAssignTrack": true, "viewingDidNotAdvance": true, "intakeCheckpointSettled": true,
-            "disabledApprovalDidNotMutate": true, "surfaceActionsSingleLine": true,
-            "artifactTabsExcludeWorkflowControls": true, "pipelineRestored": true, "tasksReachable": true,
-            "nativeWorkbench": true, "fixedDecisionPersists": true,
+            "phases": expectedPhases, "externalPackLoaded": record.isLoaded && record.id == "musicvideo",
+            "exactBinding": editor.declaredPluginBinding == binding,
+            "libraryDidNotAssignTrack": libraryDidNotAssignTrack, "viewingDidNotAdvance": viewingDidNotAdvance,
+            "intakeCheckpointSettled": intakeCheckpointSettled,
+            "disabledApprovalDidNotMutate": !approvalShownAtStart && !approvalShownAtEnd && truthUnchanged,
+            "artifactTabsExcludeWorkflowControls": viewedPhases.allSatisfy { $0["workflowControlsAbsent"] as? Bool == true },
+            "pipelineRestored": pipelineRestored, "tasksReachable": tasksReachable, "viewedPhases": viewedPhases,
+            "nativeWorkbench": productionColumnsAreIndependent(visiblePanelFrames(in: host)) && productionControlsAreContained(in: window),
+            "fixedDecisionPersists": checks["trackDecision"] == true, "invariantChecks": checks,
             "screenshots": [initial, story, final]])
     }
 
@@ -1130,6 +1172,11 @@ enum WorkspaceUIAcceptance {
             ("fixture-495", "enhanced"), ("fixture-489", "offline"),
         ]
         var screenshots: [String] = []
+        var expectedOrigins: [String: [String: String]] = [:]
+        var renderedOrigins: [String: [String: String]] = [:]
+        var legacyNameReadable = false
+        var offlineActionsCorrect = false
+        var originalSelected = false
         for item in cases {
             guard let asset = editor.mediaAssets.first(where: { $0.id == item.id }) else { reject("provenance asset missing") }
             editor.selectMediaAsset(asset)
@@ -1149,17 +1196,21 @@ enum WorkspaceUIAcceptance {
                     && probeState(identifier: prefix + "identity", in: window) == (item.family == "offline")
                     && expected.allSatisfy { text(prefix + "origin." + $0.key) == $0.value }
             }) else { reject("\(item.family) identity or recorded origin did not render correctly") }
+            expectedOrigins[item.family] = expected
+            renderedOrigins[item.family] = expected.keys.reduce(into: [String: String]()) { $0[$1] = text(prefix + "origin." + $1) ?? "" }
             if item.family == "imported" {
-                guard asset.name == String(repeating: "a", count: 64),
-                      asset.libraryDisplayName == "Acceptance Source 498.png",
-                      editor.activePreviewTab.displayName == "Acceptance Source 498.png",
-                      text("inspector.breadcrumb") == "Original Media › Acceptance Source 498.png" else {
+                legacyNameReadable = asset.name == String(repeating: "a", count: 64)
+                    && asset.libraryDisplayName == "Acceptance Source 498.png"
+                    && editor.activePreviewTab.displayName == "Acceptance Source 498.png"
+                    && text("inspector.breadcrumb") == "Original Media › Acceptance Source 498.png"
+                guard legacyNameReadable else {
                     reject("legacy storage hash escaped into the asset identity or breadcrumb")
                 }
             }
             if item.family == "offline" {
-                guard probeState(identifier: prefix + "relink", in: window) == true,
-                      probeState(identifier: prefix + "reveal", in: window) == false else {
+                offlineActionsCorrect = probeState(identifier: prefix + "relink", in: window) == true
+                    && probeState(identifier: prefix + "reveal", in: window) == false
+                guard offlineActionsCorrect else {
                     reject("offline asset did not enable relink and disable file reveal")
                 }
             }
@@ -1190,22 +1241,30 @@ enum WorkspaceUIAcceptance {
                 if let reason = click(identifier: prefix + "original.fixture-498", in: window) {
                     reject("show original: \(reason)")
                 }
-                guard await waitUntil(timeout: .seconds(5), {
+                originalSelected = await waitUntil(timeout: .seconds(5), {
                     editor.selectedMediaAssetIds == ["fixture-498"]
                         && text("asset.fixture-498.origin.Source") == "Imported media"
-                }) else { reject("Show Original selected the wrong asset") }
+                })
+                guard originalSelected else { reject("Show Original selected the wrong asset") }
             }
         }
-        guard editor.timeline == timeline, editor.mediaManifest == manifest, editor.generationLog == log,
-              document.isDocumentEdited == edited, (document.undoManager?.canUndo ?? false) == canUndo,
-              (try? treeSnapshot(at: home)) == originalBytes,
-              (try? treeSnapshot(at: projectURL)) == savedBytes else {
+        let bytesRead = try? treeSnapshot(at: home)
+        let savedRead = try? treeSnapshot(at: projectURL)
+        let projectUnchanged = editor.timeline == timeline && editor.mediaManifest == manifest && editor.generationLog == log
+            && document.isDocumentEdited == edited && (document.undoManager?.canUndo ?? false) == canUndo
+            && bytesRead == originalBytes && savedRead == savedBytes
+        guard projectUnchanged, let finalBytes = bytesRead, let finalSaved = savedRead else {
             reject("provenance inspection changed project data, costs or undo")
         }
         emit("asset-provenance", scale: scale, fields: [
-            "families": cases.map { $0.family }, "syntheticReceipts": true, "exactOriginRendered": true,
-            "originalSelected": true, "offlineActionsCorrect": true, "projectUnchanged": true,
-            "legacyNameReadable": true,
+            "families": cases.map { $0.family }, "syntheticReceipts": true,
+            "exactOriginRendered": cases.allSatisfy { renderedOrigins[$0.family] == expectedOrigins[$0.family] },
+            "expectedOrigins": expectedOrigins, "renderedOrigins": renderedOrigins,
+            "originalSelected": originalSelected, "offlineActionsCorrect": offlineActionsCorrect,
+            "projectUnchanged": projectUnchanged,
+            "workingCopySHA256Before": snapshotDigest(originalBytes), "workingCopySHA256After": snapshotDigest(finalBytes),
+            "projectSHA256Before": snapshotDigest(savedBytes), "projectSHA256After": snapshotDigest(finalSaved),
+            "legacyNameReadable": legacyNameReadable,
             "viewportWidth": host.bounds.width, "viewportHeight": host.bounds.height,
             "screenshots": screenshots,
         ])
@@ -1326,26 +1385,32 @@ enum WorkspaceUIAcceptance {
             findProbe(in: host, identifier: "\(secondID).\(part)")
         }
         let unavailableFrames = unavailableParts.map { $0.convert($0.bounds, to: second) }
-        guard unavailableFrames.count == 3,
-              unavailableFrames.allSatisfy({ second.bounds.contains($0) }),
-              !unavailableFrames[0].intersects(unavailableFrames[1]),
-              !unavailableFrames[0].intersects(unavailableFrames[2]),
-              !unavailableFrames[1].intersects(unavailableFrames[2]) else {
+        let unavailableContentSeparated = unavailableFrames.count == 3
+            && unavailableFrames.allSatisfy({ second.bounds.contains($0) })
+            && !unavailableFrames[0].intersects(unavailableFrames[1])
+            && !unavailableFrames[0].intersects(unavailableFrames[2])
+            && !unavailableFrames[1].intersects(unavailableFrames[2])
+        guard unavailableContentSeparated else {
             reject("unavailable project-card icon, name, or status overlap")
         }
         if let reason = click(identifier: firstID, in: window) { reject("project-card click: \(reason)") }
-        guard await waitUntil(timeout: .seconds(5), { opened == [available] }) else {
+        let openVerified = await waitUntil(timeout: .seconds(5), { opened == [available] })
+        guard openVerified else {
             reject("accessible project-card click did not open exactly its project")
         }
+        let unavailableStateDisabled = probeState(identifier: secondID, in: window) == false
         if let reason = click(identifier: secondID, in: window) { reject("unavailable project-card click: \(reason)") }
         try? await Task.sleep(for: .milliseconds(300))
         let name = "scale-\(scaleLabel(scale))-project-cards.png"
-        guard opened == [available], snapshot(host, at: evidenceURL.appendingPathComponent(name)) else {
+        let unavailableDisabled = unavailableStateDisabled && opened == [available]
+        guard unavailableDisabled, snapshot(host, at: evidenceURL.appendingPathComponent(name)) else {
             fail("unavailable project opened or card capture failed", scale: scale)
         }
         emit("project-cards", scale: scale, fields: [
             "width": Double(first.bounds.width), "height": Double(first.bounds.height),
-            "openVerified": true, "unavailableDisabled": true, "unavailableContentSeparated": true,
+            "openVerified": openVerified, "unavailableDisabled": unavailableDisabled,
+            "unavailableContentSeparated": unavailableContentSeparated,
+            "opened": opened.map(\.lastPathComponent), "unavailableFrames": unavailableFrames.map { frameDescription($0) },
             "screenshot": name,
         ])
     }
@@ -1431,6 +1496,7 @@ enum WorkspaceUIAcceptance {
             probeState(identifier: "analysis.section.1", in: window) == true
                 && value("analysis.selection") == 6 && value("analysis.play") == 6
         }) else { reject("analysis section click did not select its exact start time") }
+        let selectedStart = value("analysis.selection")
         guard await revealProbe("analysis.play", in: window) else {
             reject("analysis playback control could not be scrolled into view")
         }
@@ -1457,13 +1523,17 @@ enum WorkspaceUIAcceptance {
                       && abs(width("analysis.waveform") - initialWidth * 2) <= 1
                       && abs(width("analysis.energy") - initialWidth * 2) <= 1
               }) else { reject("native analysis zoom did not double the time-aligned lanes") }
+        let zoomed = value("analysis.zoom")
+        let zoomedWidth = width("analysis.waveform")
         let selectedName = "scale-\(scaleLabel(scale))-analysis-selected.png"
         guard snapshot(host, at: evidenceURL.appendingPathComponent(selectedName)),
-              click(identifier: "analysis.fit", in: window) == nil,
-              await waitUntil(timeout: .seconds(5), {
-                  host.layoutSubtreeIfNeeded()
-                  return value("analysis.zoom") == 1 && abs(width("analysis.waveform") - initialWidth) <= 1
-              }), let home = editor.workingRoot else { reject("analysis Fit did not restore lane width") }
+              click(identifier: "analysis.fit", in: window) == nil else { reject("analysis Fit could not be clicked") }
+        let fitRestored = await waitUntil(timeout: .seconds(5), {
+            host.layoutSubtreeIfNeeded()
+            return value("analysis.zoom") == 1 && abs(width("analysis.waveform") - initialWidth) <= 1
+        })
+        let fittedWidth = width("analysis.waveform")
+        guard fitRestored, let home = editor.workingRoot else { reject("analysis Fit did not restore lane width") }
         do {
             let song = home.appendingPathComponent("pipeline/audio/Acceptance Track.wav")
             try Data("Changed source bytes".utf8).write(to: song, options: .atomic)
@@ -1477,14 +1547,19 @@ enum WorkspaceUIAcceptance {
         }
         try? await Task.sleep(for: .milliseconds(300))
         let changedName = "scale-\(scaleLabel(scale))-analysis-source-unavailable.png"
-        guard probeState(identifier: "analysis.play", in: window) == false,
-              snapshot(host, at: evidenceURL.appendingPathComponent(changedName)),
-              (try? treeSnapshot(at: projectURL)) == savedBytes else {
+        let changedSourceDisabled = probeState(identifier: "analysis.play", in: window) == false
+            && probeState(identifier: "analysis.source", in: window) == false
+        let savedRead = try? treeSnapshot(at: projectURL)
+        guard changedSourceDisabled, snapshot(host, at: evidenceURL.appendingPathComponent(changedName)),
+              let finalSaved = savedRead, finalSaved == savedBytes else {
             reject("analysis played changed bytes or changed the saved project")
         }
         emit("analysis-interaction", scale: scale, fields: [
-            "selectedStart": 6, "playedPosition": playbackPosition, "zoom": 2,
-            "fitRestored": true, "changedSourceDisabled": true, "savedProjectUnchanged": true,
+            "selectedStart": selectedStart ?? -1, "playedPosition": playbackPosition, "zoom": zoomed ?? -1,
+            "initialWidth": Double(initialWidth), "zoomedWidth": Double(zoomedWidth), "fittedWidth": Double(fittedWidth),
+            "fitRestored": fitRestored, "changedSourceDisabled": changedSourceDisabled,
+            "savedProjectUnchanged": finalSaved == savedBytes,
+            "projectSHA256Before": snapshotDigest(savedBytes), "projectSHA256After": snapshotDigest(finalSaved),
             "screenshots": [initialName, selectedName, changedName],
         ])
         window.orderOut(nil); window.contentView = nil; document.close()
@@ -1745,6 +1820,11 @@ enum WorkspaceUIAcceptance {
 
     private static func projectSnapshot(at projectURL: URL) throws -> [String: Data] {
         try treeSnapshot(at: projectURL)
+    }
+
+    private static func snapshotDigest(_ snapshot: [String: Data]) -> String {
+        FileDigest.sha256(of: Data(snapshot.sorted { $0.key < $1.key }.map { $0.key + "\u{0}" + FileDigest.sha256(of: $0.value) }
+            .joined(separator: "\n").utf8))
     }
 
     private static func treeSnapshot(at root: URL) throws -> [String: Data] {
@@ -2144,10 +2224,9 @@ enum WorkspaceUIAcceptance {
                 <= trackFrame.minX + AppTheme.BorderWidth.thin
             let stacked = labelFrame.maxY + AppTheme.Spacing.xs
                 <= trackFrame.minY + AppTheme.BorderWidth.thin
-            guard side != stacked,
-                  visibleFrame(labelFrame, inside: clipFrame, and: inspectorFrame),
-                  visibleFrame(trackFrame, inside: clipFrame, and: inspectorFrame),
-                  visibleFrame(overlayFrame, inside: clipFrame, and: inspectorFrame),
+            let visible = [labelFrame, trackFrame, overlayFrame]
+                .allSatisfy { visibleFrame($0, inside: clipFrame, and: inspectorFrame) }
+            guard side != stacked, visible,
                   matchingFrame(overlayFrame, trackFrame),
                   abs(trackFrame.minX - rulerFrame.minX) <= AppTheme.BorderWidth.thin,
                   abs(trackFrame.maxX - rulerFrame.maxX) <= AppTheme.BorderWidth.thin else {
@@ -2160,7 +2239,7 @@ enum WorkspaceUIAcceptance {
                 "overlayFrame": frameDescription(overlayFrame),
                 "property": property.rawValue,
                 "trackFrame": frameDescription(trackFrame),
-                "visible": true,
+                "visible": visible,
             ])
         }
         guard detectedModes.count == 1, let mode = detectedModes.first else {
@@ -2782,9 +2861,11 @@ extension WorkspaceUIAcceptance {
             if let reason = click(identifier: identifier, in: window) { reject("\(failure): \(reason)") }
         }
         await activate("agent.gate.open", "Open Storyboard could not be clicked")
-        guard await waitUntil(timeout: .seconds(5), showsRequestedStoryboard) else {
+        let openedTabWithoutModal = await waitUntil(timeout: .seconds(5), showsRequestedStoryboard)
+        guard openedTabWithoutModal else {
             reject("Open Storyboard did not select the Storyboard tab with the requested bytes")
         }
+        let shownSHA256 = text("storyboard.document") ?? ""
         let opened = "scale-\(scaleLabel(scale))-storyboard-review.png"
         guard snapshot(host, at: evidenceURL.appendingPathComponent(opened)) else { reject("could not capture the Storyboard tab") }
 
@@ -2795,11 +2876,13 @@ extension WorkspaceUIAcceptance {
             return modalSurfaces().isEmpty
         }
         await activate("cockpit.tab.References", "References tab could not open")
-        guard await waitUntil(timeout: .seconds(5), otherTabKeepsCard) else {
+        let otherTabKept = await waitUntil(timeout: .seconds(5), otherTabKeepsCard)
+        guard otherTabKept else {
             reject("switching tabs lost the approval card or kept the Storyboard")
         }
         await activate("cockpit.tab.Storyboard", "Storyboard tab could not reopen")
-        guard await waitUntil(timeout: .seconds(5), showsRequestedStoryboard) else {
+        let storyboardReturned = await waitUntil(timeout: .seconds(5), showsRequestedStoryboard)
+        guard storyboardReturned else {
             reject("returning to the Storyboard tab did not show the requested bytes")
         }
         func pipelineOffersStoryboard() -> Bool {
@@ -2809,13 +2892,16 @@ extension WorkspaceUIAcceptance {
             return state("pipeline.overview.surface.storyboard") == true
         }
         await activate("cockpit.tab.Pipeline", "Pipeline tab could not open")
-        guard await waitUntil(timeout: .seconds(5), pipelineOffersStoryboard) else {
+        let pipelineOffered = await waitUntil(timeout: .seconds(5), pipelineOffersStoryboard)
+        guard pipelineOffered else {
             reject("Pipeline did not offer the Storyboard action")
         }
         await activate("pipeline.overview.surface.storyboard", "the Pipeline Storyboard action could not be clicked")
-        guard await waitUntil(timeout: .seconds(5), showsRequestedStoryboard) else {
+        let pipelineOpenedStoryboard = await waitUntil(timeout: .seconds(5), showsRequestedStoryboard)
+        guard pipelineOpenedStoryboard else {
             reject("the Pipeline Storyboard action did not open the same tab and bytes")
         }
+        let pipelineShownSHA256 = text("storyboard.document") ?? ""
         func approvalControlsUsable() -> Bool {
             host.layoutSubtreeIfNeeded()
             guard editor.agentService.pendingGateApproval?.id == approval.id else { return false }
@@ -2827,7 +2913,8 @@ extension WorkspaceUIAcceptance {
             guard text("agent.gate.approve") == approveBlocker else { return false }
             return modalSurfaces().isEmpty
         }
-        guard await waitUntil(timeout: .seconds(5), approvalControlsUsable) else {
+        let controlsUsable = await waitUntil(timeout: .seconds(5), approvalControlsUsable)
+        guard controlsUsable else {
             reject("the approval controls changed or were covered after the tab round trip")
         }
 
@@ -2845,9 +2932,12 @@ extension WorkspaceUIAcceptance {
             guard state("agent.gate.approve") == false else { return false }
             return text("agent.gate.approve") == changedBlocker
         }
-        guard revised.sha256 != requested.sha256, await waitUntil(timeout: .seconds(10), changeIsMarked) else {
+        var changeMarked = false
+        if revised.sha256 != requested.sha256 { changeMarked = await waitUntil(timeout: .seconds(10), changeIsMarked) }
+        guard changeMarked else {
             reject("a Storyboard change during review was not marked or still offered approval")
         }
+        let changedShownSHA256 = text("storyboard.document") ?? ""
         let changed = "scale-\(scaleLabel(scale))-storyboard-changed.png"
         guard snapshot(host, at: evidenceURL.appendingPathComponent(changed)) else {
             reject("could not capture the changed Storyboard")
@@ -2859,11 +2949,14 @@ extension WorkspaceUIAcceptance {
             return findProbe(in: host, identifier: "agent.gate.open") == nil
         }
         await activate("agent.gate.decline", "Not yet could not be clicked")
-        guard await waitUntil(timeout: .seconds(5), declinedFromStoryboard) else {
+        let declined = await waitUntil(timeout: .seconds(5), declinedFromStoryboard)
+        guard declined else {
             reject("Not yet did not resolve the approval while the Storyboard stayed open")
         }
-        guard gates != nil, (try? Data(contentsOf: gatesURL)) == gates,
-              (try? treeSnapshot(at: projectURL)) == savedBytes else {
+        let gatesRead = try? Data(contentsOf: gatesURL)
+        let savedRead = try? treeSnapshot(at: projectURL)
+        guard let gatesBefore = gates, let gatesAfter = gatesRead, gatesAfter == gatesBefore,
+              let savedAfter = savedRead, savedAfter == savedBytes else {
             reject("reviewing or declining changed the gates or the saved project")
         }
         window.orderOut(nil)
@@ -2879,13 +2972,20 @@ extension WorkspaceUIAcceptance {
         } catch { fail("native production activity: \(error.localizedDescription)", scale: scale) }
         do {
             let activityImages = try await AgentActivityAcceptance.run(evidenceURL: evidenceURL, scale: scale)
-            emit("agent-activity", scale: scale, fields: ["complete": true, "screenshots": activityImages])
+            emit("agent-activity", scale: scale, fields: ["screenshots": activityImages])
         } catch { fail("native agent activity acceptance failed: \(error.localizedDescription)", scale: scale) }
         emit("storyboard-review", scale: scale, fields: [
             "cardDestination": cardDestination, "pipelineDestination": pipelineDestination,
-            "openedTabWithoutModal": true, "tabRoundTrip": true, "pipelineActionSameTarget": true,
-            "approvalControlsUsable": true, "shownBytesMatchApproval": true, "changeMarked": true,
-            "declinedFromStoryboard": true, "gatesUnchanged": true, "savedProjectUnchanged": true,
+            "openedTabWithoutModal": openedTabWithoutModal, "tabRoundTrip": otherTabKept && storyboardReturned,
+            "pipelineActionSameTarget": pipelineOffered && pipelineOpenedStoryboard && pipelineShownSHA256 == shownSHA256,
+            "approvalControlsUsable": controlsUsable,
+            "shownBytesMatchApproval": shownSHA256 == requested.sha256 && approval.artifactFingerprint?.sha256 == requested.sha256,
+            "approvalSHA256": approval.artifactFingerprint?.sha256 ?? "", "shownSHA256": shownSHA256,
+            "pipelineShownSHA256": pipelineShownSHA256, "revisedSHA256": revised.sha256, "changedShownSHA256": changedShownSHA256,
+            "changeMarked": changeMarked, "declinedFromStoryboard": declined,
+            "gatesUnchanged": gatesAfter == gatesBefore, "savedProjectUnchanged": savedAfter == savedBytes,
+            "gatesSHA256Before": FileDigest.sha256(of: gatesBefore), "gatesSHA256After": FileDigest.sha256(of: gatesAfter),
+            "projectSHA256Before": snapshotDigest(savedBytes), "projectSHA256After": snapshotDigest(savedAfter),
             "screenshots": [opened, changed],
         ])
     }
@@ -2939,8 +3039,9 @@ extension WorkspaceUIAcceptance {
             try await activate("script.scene.apply", in: sheet)
             try await require({ window.attachedSheet == nil }, "Applying the scene did not close its sheet.")
             let edited = try PlanningWriterIO.script(dataRoot: fixture.dataRoot)
-            guard edited.header.revision == 2, edited.scenes.first?.title == "Red circle in side light",
-                  edited.events.map(\.action) == ProductionPlanningAcceptanceFixture.actions else {
+            let nativeScriptEdit = edited.header.revision == 2 && edited.scenes.first?.title == "Red circle in side light"
+                && edited.events.map(\.action) == ProductionPlanningAcceptanceFixture.actions
+            guard nativeScriptEdit else {
                 throw ToolError("The native Script edit did not preserve the actions and publish its new revision.")
             }
             try capture("script")
@@ -2956,6 +3057,9 @@ extension WorkspaceUIAcceptance {
                 && probeState(identifier: "agent.gate.approve", in: window) == false
                 && probeText(identifier: "agent.gate.approve", in: window) != "Checking the current phase…" },
                 "A Storyboard without sketches must show the missing image and refuse approval.")
+            let missingSketchBlocked = probeText(identifier: "storyboard.moment.moment-1", in: window) == "missing"
+                && probeState(identifier: "agent.gate.approve", in: window) == false
+            guard missingSketchBlocked else { throw ToolError("The Storyboard without sketches became approvable.") }
             try capture("missing-sketch")
             try await activate("agent.gate.decline")
             try await require({ editor.agentService.pendingGateApproval == nil }, "Not yet did not leave Storyboard editable.")
@@ -2966,6 +3070,7 @@ extension WorkspaceUIAcceptance {
             }
             try await require({ probeText(identifier: "storyboard.moment.moment-1", in: window) == image.sha256 },
                 "The Storyboard did not show its assigned sketch.")
+            let shownSketchSHA256 = probeText(identifier: "storyboard.moment.moment-1", in: window) ?? ""
             try capture("sketches")
             try await activate("storyboard.animatic.\(first.id)")
             try await require({ probeText(identifier: "animatic.image", in: window) == "\(moment.id):\(image.sha256)" },
@@ -2973,8 +3078,11 @@ extension WorkspaceUIAcceptance {
             try await activate("animatic.play")
             try await require({ editor.storyboardAnimaticPlayback?.isPlaying == true && (editor.storyboardAnimaticPlayback?.tick ?? 0) > 0 },
                 "The Animatic did not advance after native Play.")
+            let playedTick = editor.storyboardAnimaticPlayback?.tick ?? 0
             try await activate("animatic.play")
             try await require({ editor.storyboardAnimaticPlayback?.isPlaying == false }, "The Animatic did not pause.")
+            let pausedTick = editor.storyboardAnimaticPlayback?.tick ?? 0
+            let animaticPlayedAndPaused = playedTick > 0 && editor.storyboardAnimaticPlayback?.isPlaying == false
             try capture("animatic")
             try await ProductionVisualSourcesDriver(window: window, output: evidenceURL, name: "scale-\(scaleLabel(scale))-planning-storyboard-view")
                 .segment("storyboard.view", title: "Board", titles: ["Board", "Animatic"], expected: "board", in: window)
@@ -2985,14 +3093,18 @@ extension WorkspaceUIAcceptance {
             try await require({ probeState(identifier: "agent.gate.approve", in: window) == true
                 && findProbe(in: host, identifier: "production.activity") != nil }, "Storyboard approval and AI activity did not appear together.")
             guard let button = probeFrame(identifier: "agent.gate.approve", in: window),
-                  let activity = probeFrame(identifier: "production.activity", in: window),
-                  host.bounds.contains(button), !activity.intersects(button) else {
+                  let activity = probeFrame(identifier: "production.activity", in: window) else {
+                throw ToolError("The Storyboard approval or AI activity has no frame.")
+            }
+            let activityDoesNotCoverApproval = host.bounds.contains(button) && !activity.intersects(button)
+            guard activityDoesNotCoverApproval else {
                 throw ToolError("AI activity covers or clips the Storyboard approval button.")
             }
             try capture("approval-with-activity")
             try await activate("agent.gate.approve")
             try await require({ editor.projectState?.nextPhaseName == "shot_planning" && editor.agentService.pendingGateApproval == nil },
                 "The visible Storyboard approval did not advance the actual workflow.")
+            let phaseAfterApproval = editor.projectState?.nextPhaseName ?? ""
             let draft = try await ProductionPlanningAcceptanceFixture.writeShotPlanning(in: fixture)
             editor.showsAgentActivity = false
             editor.revealCockpit(.shotPlanning)
@@ -3001,12 +3113,26 @@ extension WorkspaceUIAcceptance {
                 "Shot Planning did not expose its native editing controls.")
             try capture("shot-planning")
             let gates = try YAMLArtifactStore(dataRoot: fixture.dataRoot).load(Gates.self, at: PipelineLayout.gatesFile)
-            guard ["project_init", "brief", "production_design", "treatment", "script", "storyboard"].allSatisfy({ gates.gates[$0]?.approved == true }),
-                  gates.gates["shot_planning"]?.approved == false else { throw ToolError("Planning approval history differs from the performed native actions.") }
+            let approvedPhases = ["project_init", "brief", "production_design", "treatment", "script", "storyboard"]
+                .filter { gates.gates[$0]?.approved == true }
+            let nativeApprovalAdvancedPhase = phaseAfterApproval == "shot_planning" && approvedPhases.last == "storyboard"
+                && gates.gates["shot_planning"]?.approved == false
+            guard approvedPhases.count == 6, nativeApprovalAdvancedPhase else { throw ToolError("Planning approval history differs from the performed native actions.") }
+            let storedScript = try PlanningWriterIO.script(dataRoot: fixture.dataRoot)
+            let storedBoard = try PlanningWriterIO.storyboard(dataRoot: fixture.dataRoot)
+            let actualToolWriters = storedScript.header.revision == edited.header.revision && storedBoard.fingerprint == board.fingerprint
+                && storedBoard.timing.shots.map(\.id) == draft.shots.map(\.shotID)
             emit("production-planning", scale: scale, fields: [
-                "workflow": "core.production.v2", "actualToolWriters": true, "nativeScriptEdit": true,
-                "missingSketchBlocked": true, "nativeSketchAssignment": true, "animaticPlayedAndPaused": true,
-                "activityDoesNotCoverApproval": true, "nativeApprovalAdvancedPhase": true,
+                "workflow": "core.production.v2", "actualToolWriters": actualToolWriters, "nativeScriptEdit": nativeScriptEdit,
+                "scriptRevision": edited.header.revision, "storyboardFingerprint": storedBoard.fingerprint,
+                "missingSketchBlocked": missingSketchBlocked,
+                "nativeSketchAssignment": shownSketchSHA256 == image.sha256, "assignedSketchSHA256": image.sha256,
+                "shownSketchSHA256": shownSketchSHA256,
+                "animaticPlayedAndPaused": animaticPlayedAndPaused, "playedTick": playedTick, "pausedTick": pausedTick,
+                "activityDoesNotCoverApproval": activityDoesNotCoverApproval,
+                "approvalFrame": frameDescription(button), "activityFrame": frameDescription(activity),
+                "nativeApprovalAdvancedPhase": nativeApprovalAdvancedPhase, "phaseAfterApproval": phaseAfterApproval,
+                "approvedPhases": approvedPhases,
                 "shotIDsPreserved": board.timing.shots.map(\.id) == draft.shots.map(\.shotID),
                 "generatedSketchesTested": false, "screenshots": screenshots,
             ])
@@ -3048,6 +3174,10 @@ extension WorkspaceUIAcceptance {
             return productionColumnsAreIndependent(visiblePanelFrames(in: host))
                 && productionControlsAreContained(in: window)
         }) else { fail("native production columns or status did not render", scale: scale) }
+        let workbenchFrames = visiblePanelFrames(in: host)
+        let threeColumns = productionColumnsAreIndependent(workbenchFrames)
+        let noTimelineOrEmptyPreview = workbenchFrames["timelinePanel"] == nil && workbenchFrames["previewPanel"] == nil
+        let statusVisible = productionControlsAreContained(in: window)
         var captures: [String] = []
         var inspectorSelections: [[String: Any]] = []
         var storyboardCards: [[String: Any]] = []
@@ -3075,18 +3205,22 @@ extension WorkspaceUIAcceptance {
                           }), let inspector = panelView(in: host, identifier: "inspectorPanel") else {
                         fail("storyboard shot did not bind its technical inspector", scale: scale)
                     }
+                    let inspectorShotID = probeText(identifier: "storyboard.inspector", in: window) ?? ""
                     let rendered = inspectorFields(in: inspector)
                     let text = rendered.map { $0.label + "\n" + $0.value }.joined(separator: "\n")
+                    let rawFieldsAbsent = !["basis: inferred", "angle:", "height:", "lens_hint", "eye_level", "wide.noon"]
+                        .contains(where: text.contains)
+                    let previousSelectionAbsent = !text.contains(shotID == "chorus1.01" ? "Slow dolly" : "Slow push in")
                     guard fields.allSatisfy({ field in rendered.contains { $0.label == field.0 && $0.value == field.1 } }),
                           rendered.contains(where: { $0.value == "AI generation" }),
-                          !text.contains(shotID == "chorus1.01" ? "Slow dolly" : "Slow push in"),
-                          !["basis: inferred", "angle:", "height:", "lens_hint", "eye_level", "wide.noon"]
-                            .contains(where: text.contains) else {
+                          previousSelectionAbsent, rawFieldsAbsent else {
                         fail("the selected Storyboard inspector omitted readable fields or retained another shot", scale: scale)
                     }
-                    inspectorSelections.append(["shotID": shotID, "controlID": control,
-                        "renderedFields": fields.map { ["label": $0.0, "value": $0.1] },
-                        "rawFieldsAbsent": true, "previousSelectionAbsent": true])
+                    inspectorSelections.append(["shotID": shotID, "controlID": control, "inspectorShotID": inspectorShotID,
+                        "renderedFields": fields.map { field -> [String: String] in
+                            ["label": field.0, "value": rendered.first(where: { $0.label == field.0 && $0.value == field.1 })?.value ?? ""]
+                        },
+                        "rawFieldsAbsent": rawFieldsAbsent, "previousSelectionAbsent": previousSelectionAbsent])
                 }
                 guard let artifactHost = panelView(in: host, identifier: "projectPanel") else {
                     fail("storyboard artifact host is unavailable", scale: scale)
@@ -3109,6 +3243,7 @@ extension WorkspaceUIAcceptance {
                     var pixelEvidence: [String: Any] = [:]
                     var crop: Data?
                     var captureError: String?
+                    var fullyVisible = false
                     let verified = await waitUntil(timeout: .seconds(5), {
                         host.layoutSubtreeIfNeeded()
                         rendered = ""
@@ -3116,6 +3251,7 @@ extension WorkspaceUIAcceptance {
                         crop = nil
                         pixelEvidence = [:]
                         captureError = nil
+                        fullyVisible = false
                         guard let probe = shownProbe(in: host, identifier: control),
                               probe.window === window, probe.isDescendant(of: artifactHost),
                               !probe.isHiddenOrHasHiddenAncestor,
@@ -3128,8 +3264,8 @@ extension WorkspaceUIAcceptance {
                             ancestor = view.superview
                         }
                         let frame = probe.convert(probe.bounds, to: artifactHost)
-                        guard frame.width > 0, frame.height > 0, artifactHost.bounds.contains(frame),
-                              let pixels = storyboardCardPixels(in: artifactHost, frame: frame) else {
+                        fullyVisible = frame.width > 0 && frame.height > 0 && artifactHost.bounds.contains(frame)
+                        guard fullyVisible, let pixels = storyboardCardPixels(in: artifactHost, frame: frame) else {
                             captureError = "The visible card could not be captured."
                             return false
                         }
@@ -3174,7 +3310,8 @@ extension WorkspaceUIAcceptance {
                         fail("visible storyboard card is missing its description or leaks technical planning fields: \(shotID)", scale: scale)
                     }
                     storyboardCards.append(["shotID": shotID, "subject": subject,
-                        "fullyVisible": true, "renderedDescription": true, "rawFieldsAbsent": true,
+                        "fullyVisible": fullyVisible, "renderedDescription": rendered.contains(subject),
+                        "rawFieldsAbsent": leaked.isEmpty, "renderedText": rendered,
                         "screenshot": cropName, "pixelEvidence": pixelEvidence])
                 }
             }
@@ -3185,10 +3322,18 @@ extension WorkspaceUIAcceptance {
             }
             captures.append(name)
         }
+        let renderedSections: [String] = inspectorSelections.compactMap { selection -> String? in
+            let fields = selection["renderedFields"] as? [[String: String]] ?? []
+            return fields.first(where: { $0["label"] == "Section" })?["value"]
+        }
         emit("production-workbench", scale: scale, fields: ["screenshots": captures,
-            "threeColumns": true, "noTimelineOrEmptyPreview": true, "shotInspectorBound": true,
-            "twoStoryboardSections": true, "statusVisible": true, "shotInspectorSelections": inspectorSelections,
-            "storyboardCards": storyboardCards])
+            "threeColumns": threeColumns, "noTimelineOrEmptyPreview": noTimelineOrEmptyPreview,
+            "shotInspectorBound": inspectorSelections.count == 2
+                && inspectorSelections.allSatisfy { $0["inspectorShotID"] as? String == $0["shotID"] as? String },
+            "twoStoryboardSections": Set(renderedSections) == ["Verse 1", "Chorus 1"] && renderedSections.count == 2,
+            "renderedSections": renderedSections, "statusVisible": statusVisible,
+            "panelFrames": workbenchFrames.mapValues { frameDescription($0) },
+            "shotInspectorSelections": inspectorSelections, "storyboardCards": storyboardCards])
     }
 
     private static func captureProductionActivity(document: VideoProject, evidenceURL: URL, scale: Double) async throws {
@@ -3221,6 +3366,7 @@ extension WorkspaceUIAcceptance {
         var screenshots: [String] = []
         var decisions: [[String: Any]] = []
         var activityNavigation: [[String: Any]] = []
+        var preferenceChecks: [[String: Any]] = []
         func unmet(_ conditions: KeyValuePairs<String, Bool>) -> [String] {
             conditions.filter { !$0.value }.map(\.key)
         }
@@ -3492,16 +3638,22 @@ extension WorkspaceUIAcceptance {
                 throw failure("The simultaneous decision controls disappeared before clicking.", unmet: activityUnmet(),
                     probes: decisionProbes + ["production.activity"])
             }
-            let activityFrame = frameDescription(activity.convert(activity.bounds, to: host))
-            let primaryFrame = frameDescription(primary.convert(primary.bounds, to: host))
-            let declineFrame = frameDescription(decline.convert(decline.bounds, to: host))
+            let activityRect = activity.convert(activity.bounds, to: host)
+            let primaryRect = primary.convert(primary.bounds, to: host)
+            let declineRect = decline.convert(decline.bounds, to: host)
+            let disjointControls = !activityRect.intersects(primaryRect) && !activityRect.intersects(declineRect)
+            let activityFrame = frameDescription(activityRect)
+            let primaryFrame = frameDescription(primaryRect)
+            let declineFrame = frameDescription(declineRect)
             let control = operation == "decline" ? "agent.gate.decline" : "agent.gate.approve"
             try await activate(control)
-            guard await waitUntil(timeout: .seconds(10), { service.pendingGateApproval == nil }),
-                  editor.showsAgentActivity else {
+            let decisionResolved = await waitUntil(timeout: .seconds(10), { service.pendingGateApproval == nil })
+            let activityStayedOpen = editor.showsAgentActivity
+            guard decisionResolved, activityStayedOpen, disjointControls else {
                 throw failure("The \(operation) decision did not finish with activity still open.", unmet: unmet([
                     "decision resolved": service.pendingGateApproval == nil,
                     "activity open": editor.showsAgentActivity,
+                    "controls disjoint": disjointControls,
                 ]), probes: decisionProbes + ["production.activity"], screenshot: "activity-\(operation)-decision")
             }
             gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
@@ -3515,7 +3667,7 @@ extension WorkspaceUIAcceptance {
                         + "storyboard approved \(gates.get("storyboard").approved)"])
             }
             decisions.append(["operation": operation, "phase": phase, "controlID": control,
-                "activityStayedOpen": true, "disjointControls": true, "nativeClick": true,
+                "activityStayedOpen": activityStayedOpen, "disjointControls": disjointControls, "nativeClick": decisionResolved,
                 "activityFrame": activityFrame, "primaryFrame": primaryFrame, "declineFrame": declineFrame,
                 "gatesBeforeSHA256": FileDigest.sha256(of: before), "gatesAfterSHA256": FileDigest.sha256(of: after)])
             try await activate("production.activity.close")
@@ -3526,7 +3678,9 @@ extension WorkspaceUIAcceptance {
                     "project maximized": editor.presentedMaximizedPanel == .project,
                 ])
             }
-            guard await waitUntil(timeout: .seconds(5), { closedUnmet().isEmpty }) else {
+            let closedPreserved = await waitUntil(timeout: .seconds(5), { closedUnmet().isEmpty })
+            preferenceChecks.append(["operation": operation, "beforeDecision": preserved.isEmpty, "afterClose": closedPreserved])
+            guard closedPreserved else {
                 throw failure("Closing activity lost the saved panel visibility or maximize preference.", unmet: closedUnmet(),
                     screenshot: "activity-\(operation)-closed")
             }
@@ -3537,16 +3691,19 @@ extension WorkspaceUIAcceptance {
         editor.storyboardSelection = selection
         try await activate("production.ai")
         try await activate("production.activity.close")
-        guard await waitUntil(timeout: .seconds(5), {
+        let inspectorRestored = await waitUntil(timeout: .seconds(5), {
             probeText(identifier: "storyboard.inspector", in: window) == selection.step.id
-        }) else {
+        })
+        let restoredInspectorShotID = probeText(identifier: "storyboard.inspector", in: window) ?? ""
+        guard inspectorRestored else {
             throw failure("Closing activity lost the selected Storyboard inspector.", unmet: [
                 "inspector shows \(selection.step.id)", "selection \(editor.storyboardSelection?.step.id ?? "nil")"],
                 probes: ["storyboard.inspector", "production.activity"], screenshot: "activity-storyboard-inspector")
         }
         editor.setWorkspaceFocus(.edit)
         try await activate("production.ai")
-        guard await waitUntil(timeout: .seconds(5), { editor.showsAgentActivity }) else {
+        let openedOutsideProduction = await waitUntil(timeout: .seconds(5), { editor.showsAgentActivity })
+        guard openedOutsideProduction else {
             throw failure("Activity could not open outside Production.", unmet: ["activity open"], probes: ["production.ai"],
                 screenshot: "activity-outside-production")
         }
@@ -3557,17 +3714,25 @@ extension WorkspaceUIAcceptance {
                 "activity docked in the document window": shownProbe(in: host, identifier: "production.activity")?.window === window,
             ])
         }
-        guard await waitUntil(timeout: .seconds(5), { dockedUnmet().isEmpty }) else {
+        let dockedInProduction = await waitUntil(timeout: .seconds(5), { dockedUnmet().isEmpty })
+        guard dockedInProduction else {
             throw failure("Entering Production dismissed activity instead of docking it.", unmet: dockedUnmet(),
                 probes: ["production.activity"], screenshot: "activity-docked")
         }
         editor.setWorkspaceFocus(.edit)
-        guard !editor.showsAgentActivity else {
+        let closedLeavingProduction = !editor.showsAgentActivity
+        guard closedLeavingProduction else {
             throw failure("Leaving Production reopened an activity popover.", unmet: ["activity closed"])
         }
+        let preferencesPreserved = preferenceChecks.count == 3 && preferenceChecks.allSatisfy {
+            $0["beforeDecision"] as? Bool == true && $0["afterClose"] as? Bool == true
+        }
         emit("production-activity", scale: scale, fields: ["decisions": decisions, "activityNavigation": activityNavigation,
-            "minimumViewport": frameDescription(host.bounds), "inspectorRestored": true,
-            "preferencesPreserved": true, "workspaceTransitions": true, "screenshots": screenshots])
+            "minimumViewport": frameDescription(host.bounds), "inspectorRestored": inspectorRestored,
+            "expectedInspectorShotID": selection.step.id, "restoredInspectorShotID": restoredInspectorShotID,
+            "preferencesPreserved": preferencesPreserved, "preferenceChecks": preferenceChecks,
+            "workspaceTransitions": openedOutsideProduction && dockedInProduction && closedLeavingProduction,
+            "screenshots": screenshots])
     }
 
     private static func panelView(in view: NSView, identifier: String) -> NSView? {
@@ -3695,11 +3860,16 @@ extension WorkspaceUIAcceptance {
               }), let reason = probeText(identifier: "pipeline.overview.dock.reason", in: window) else {
             throw ToolError("The incomplete Bible did not show its actual missing content and distinct current-phase state.")
         }
+        let status = probeText(identifier: "pipeline.overview.dock.status", in: window) ?? ""
+        let futureStatus = probeText(identifier: "pipeline.overview.select.shotlist", in: window) ?? ""
+        let approvalUnavailable = !readiness.approval.isReady
+            && probeState(identifier: "pipeline.overview.approve.bible", in: window) != true
+        let diagnosticHiddenByDefault = findProbe(in: host, identifier: "pipeline.overview.dock.diagnostic-text") == nil
         guard !["bible.yaml", root.path, "write_bible", "schema", "Not started"].contains(where: reason.contains),
-              probeState(identifier: "pipeline.overview.approve.bible", in: window) != true,
+              approvalUnavailable,
               await revealProbe("pipeline.overview.dock.reason", in: window),
               visibleProbe(identifier: "pipeline.overview.dock.reason", in: window, containedBy: host.bounds),
-              findProbe(in: host, identifier: "pipeline.overview.dock.diagnostic-text") == nil else {
+              diagnosticHiddenByDefault else {
             throw ToolError("The blocked Bible exposed raw diagnostics or offered approval before it was ready.")
         }
         let blockedImage = "scale-\(scaleLabel(scale))-bible-incomplete.png"
@@ -3711,8 +3881,13 @@ extension WorkspaceUIAcceptance {
                       && probeText(identifier: "pipeline.overview.dock.diagnostic-text", in: $0) == diagnostic }
               }), let diagnosticsWindow = NSApp.windows.first(where: { $0.isVisible
                   && probeText(identifier: "pipeline.overview.dock.diagnostic-text", in: $0) == diagnostic }),
-              let diagnosticsHost = diagnosticsWindow.contentView,
-              renderedAccessibilityText(in: diagnosticsHost).joined(separator: "\n").contains(diagnostic),
+              let diagnosticsHost = diagnosticsWindow.contentView else {
+            throw ToolError("The native Diagnostics action did not open its surface.")
+        }
+        let shownDiagnostic = probeText(identifier: "pipeline.overview.dock.diagnostic-text", in: diagnosticsWindow) ?? ""
+        let diagnosticMatchesReadiness = shownDiagnostic == diagnostic
+            && renderedAccessibilityText(in: diagnosticsHost).joined(separator: "\n").contains(diagnostic)
+        guard diagnosticMatchesReadiness,
               await revealProbe("pipeline.overview.dock.diagnostics-done", in: diagnosticsWindow),
               visibleProbe(identifier: "pipeline.overview.dock.diagnostics-done", in: diagnosticsWindow, containedBy: diagnosticsHost.bounds) else {
             throw ToolError("The native Diagnostics action did not expose the raw Bible failure in a usable bounded surface.")
@@ -3720,16 +3895,23 @@ extension WorkspaceUIAcceptance {
         let diagnosticImage = "scale-\(scaleLabel(scale))-bible-diagnostics.png"
         guard snapshot(diagnosticsHost, at: evidenceURL.appendingPathComponent(diagnosticImage)),
               click(identifier: "pipeline.overview.dock.diagnostics-done", in: diagnosticsWindow) == nil,
-              await waitUntil(timeout: .seconds(5), { !diagnosticsWindow.isVisible }),
-              try Data(contentsOf: gatesURL) == gatesBefore,
-              try Data(contentsOf: bibleURL) == invalidBible else {
-            throw ToolError("Closing Bible Diagnostics changed approval state or left its surface open.")
+              await waitUntil(timeout: .seconds(5), { !diagnosticsWindow.isVisible }) else {
+            throw ToolError("Closing Bible Diagnostics left its surface open.")
         }
-        return ["phase": "bible", "reason": reason, "status": "Incomplete", "futureStatus": "Upcoming",
-            "approvalUnavailable": true, "diagnosticOpenedByControl": "pipeline.overview.dock.diagnostics",
-            "diagnosticMatchesReadiness": true, "diagnosticHiddenByDefault": true,
-            "invalidArtifactPresent": true,
-            "diagnosticSHA256": FileDigest.sha256(of: Data(diagnostic.utf8)), "gatesUnchanged": true,
+        let gatesAfter = try Data(contentsOf: gatesURL)
+        let bibleAfter = try Data(contentsOf: bibleURL)
+        guard gatesAfter == gatesBefore, bibleAfter == invalidBible else {
+            throw ToolError("Closing Bible Diagnostics changed approval state or the invalid Bible.")
+        }
+        return ["phase": "bible", "reason": reason, "status": status, "futureStatus": futureStatus,
+            "approvalUnavailable": approvalUnavailable, "diagnosticOpenedByControl": "pipeline.overview.dock.diagnostics",
+            "diagnosticMatchesReadiness": diagnosticMatchesReadiness, "diagnosticHiddenByDefault": diagnosticHiddenByDefault,
+            "invalidArtifactPresent": bibleAfter == invalidBible,
+            "invalidBibleSHA256": FileDigest.sha256(of: bibleAfter),
+            "diagnosticSHA256": FileDigest.sha256(of: Data(diagnostic.utf8)),
+            "shownDiagnosticSHA256": FileDigest.sha256(of: Data(shownDiagnostic.utf8)),
+            "gatesUnchanged": gatesAfter == gatesBefore,
+            "gatesSHA256Before": FileDigest.sha256(of: gatesBefore), "gatesSHA256After": FileDigest.sha256(of: gatesAfter),
             "screenshots": [blockedImage, diagnosticImage]]
     }
 
@@ -3859,8 +4041,11 @@ extension WorkspaceUIAcceptance {
             }), let player = nativeElement(AVPlayerView.self, in: host)?.player else {
                 throw ToolError("The real review reel did not become playable with approval still disabled.")
             }
-            guard let reelAsset = player.currentItem?.asset,
-                  try await !reelAsset.loadTracks(withMediaType: .audio).isEmpty else {
+            func recordState(_ identifier: String) -> Any { probeState(identifier: identifier, in: window).map { $0 as Any } ?? NSNull() }
+            var recordStates: [String: Any] = ["afterBuild": recordState("sequence.record")]
+            guard let reelAsset = player.currentItem?.asset else { throw ToolError("The review reel has no asset.") }
+            let reelAudioTrackCount = try await reelAsset.loadTracks(withMediaType: .audio).count
+            guard reelAudioTrackCount > 0 else {
                 throw ToolError("The Musicvideo review reel lost its original soundtrack.")
             }
             try await activate("sequence.play")
@@ -3882,29 +4067,37 @@ extension WorkspaceUIAcceptance {
             try await reach("sequence.add")
             try capture("finding")
             try await activate("sequence.add")
-            guard await waitUntil(timeout: .seconds(3), { probeState(identifier: "sequence.remove.0", in: window) == true }),
-                  probeState(identifier: "sequence.record", in: window) == false else {
+            guard await waitUntil(timeout: .seconds(3), { probeState(identifier: "sequence.remove.0", in: window) == true }) else {
+                throw ToolError("Adding a finding did not list it.")
+            }
+            recordStates["afterFinding"] = recordState("sequence.record")
+            guard recordStates["afterFinding"] as? Bool == false else {
                 throw ToolError("Adding a finding bypassed the required playback acknowledgements.")
             }
             try await activate("sequence.adjacent")
-            guard probeState(identifier: "sequence.record", in: window) == false else {
+            recordStates["afterAdjacent"] = recordState("sequence.record")
+            guard recordStates["afterAdjacent"] as? Bool == false else {
                 throw ToolError("Adjacent-cut acknowledgement bypassed whole-playback review.")
             }
             try await activate("sequence.whole")
             guard await waitUntil(timeout: .seconds(3), { probeState(identifier: "sequence.record", in: window) == true }) else {
                 throw ToolError("The completed playback acknowledgements did not enable Record review.")
             }
+            recordStates["afterWhole"] = recordState("sequence.record")
             try await activate("sequence.record")
             guard await waitUntil(timeout: .seconds(30), {
                 (try? PipelineSequenceReviewStore.requireCurrent(dataRoot: fixture.dataRoot, timeline: editor.timeline, resolver: editor.mediaResolver.snapshot())) != nil
             }) else { throw ToolError("The native sequence review did not persist its current immutable record.") }
             let sequence = try PipelineSequenceReviewStore.requireCurrent(dataRoot: fixture.dataRoot, timeline: editor.timeline, resolver: editor.mediaResolver.snapshot())
-            guard sequence.findings.count == 1, let finding = sequence.findings.first,
-                  finding.evidence == observation, finding.shotIDs == pair,
-                  finding.startFrame == firstFrame, finding.endFrame == endFrame,
-                  finding.severity == .info, finding.recommendedAction == .accept,
-                  sequence.adjacentPairCompleted, sequence.wholePlaybackCompleted,
-                  sequence.reviewReel.durationFrames == fixture.totalFrames else {
+            guard sequence.findings.count == 1, let finding = sequence.findings.first else {
+                throw ToolError("The saved sequence review does not hold exactly the native finding.")
+            }
+            let sequenceInputsPersisted = finding.evidence == observation && finding.shotIDs == pair
+                && finding.startFrame == firstFrame && finding.endFrame == endFrame
+                && finding.severity == .info && finding.recommendedAction == .accept
+            let nativeSequenceReview = sequence.adjacentPairCompleted && sequence.wholePlaybackCompleted
+                && sequence.reviewReel.durationFrames == fixture.totalFrames
+            guard sequenceInputsPersisted, nativeSequenceReview else {
                 throw ToolError("The saved sequence review does not match the native inputs and full-song reel.")
             }
             try await reach("sequence.message")
@@ -3919,6 +4112,7 @@ extension WorkspaceUIAcceptance {
             guard await waitUntil(timeout: .seconds(5), { probeState(identifier: "style.record", in: window) == false }) else {
                 throw ToolError("The style review did not require native findings and observations.")
             }
+            recordStates["styleBeforeInputs"] = recordState("style.record")
             let styleObservation = "Frames 0–\(fixture.totalFrames): warm and cool source clips with moving markers, direct cuts and the continuous original song. This simplified visual treatment is an explicitly accepted deviation for this fixture."
             for criterion in style.style.criteria {
                 guard style.targetsByCriterion[criterion.auditKey]?.isEmpty == false else {
@@ -3930,7 +4124,8 @@ extension WorkspaceUIAcceptance {
             }
             try await reach("style.record")
             try capture("style-inputs")
-            guard probeState(identifier: "style.record", in: window) == true else {
+            recordStates["styleAfterInputs"] = recordState("style.record")
+            guard recordStates["styleAfterInputs"] as? Bool == true else {
                 throw ToolError("Completed native style observations did not enable recording.")
             }
             try await activate("style.record")
@@ -3939,8 +4134,11 @@ extension WorkspaceUIAcceptance {
             }
             let reviewURL = fixture.dataRoot.appendingPathComponent(TimelineStyleReview.relativePath)
             let review = try JSONDecoder().decode(TimelineStyleReview.self, from: Data(contentsOf: reviewURL))
-            guard review.findings.count == style.style.criteria.count,
-                  review.findings.allSatisfy({ $0.acceptedDeviation && !$0.evidenceReferences.isEmpty && $0.observation == styleObservation }),
+            let nativeStyleReview = review.findings.count == style.style.criteria.count
+                && review.findings.allSatisfy({ $0.acceptedDeviation && !$0.evidenceReferences.isEmpty })
+                && (try? TimelineStyleReview.requireCurrent(style)) != nil
+            let styleInputsPersisted = review.findings.allSatisfy { $0.observation == styleObservation }
+            guard nativeStyleReview, styleInputsPersisted,
                   editor.timeline == initialTimeline else { throw ToolError("Style observations lost source evidence or changed the assembled cut.") }
             try await reach("style.message")
             try capture("style-recorded")
@@ -3968,8 +4166,13 @@ extension WorkspaceUIAcceptance {
             let gateEvidence = try JSONSerialization.jsonObject(with: JSONEncoder().encode(fixture.nativeGateApprovals))
             result.merge([
                 "route": "imported-musicvideo", "viewport": frameDescription(host.bounds),
-                "controls": controlFrames, "nativeSequenceReview": true, "nativeStyleReview": true,
-                "recordDisabledUntilReviewed": true, "reviewInputsPersisted": true, "reviewReelHasAudio": true,
+                "controls": controlFrames, "nativeSequenceReview": nativeSequenceReview, "nativeStyleReview": nativeStyleReview,
+                "recordDisabledUntilReviewed": ["afterBuild", "afterFinding", "afterAdjacent", "styleBeforeInputs"]
+                    .allSatisfy { recordStates[$0] as? Bool == false }
+                    && ["afterWhole", "styleAfterInputs"].allSatisfy { recordStates[$0] as? Bool == true },
+                "recordStates": recordStates,
+                "reviewInputsPersisted": sequenceInputsPersisted && styleInputsPersisted,
+                "reviewReelHasAudio": reelAudioTrackCount > 0, "reviewReelAudioTrackCount": reelAudioTrackCount,
                 "sequenceFindingCount": sequence.findings.count, "styleFindingCount": review.findings.count,
                 "pickerTransitions": pickerTransitions,
                 "recordedSequenceSelection": ["severity": finding.severity.rawValue, "action": finding.recommendedAction.rawValue],

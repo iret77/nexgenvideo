@@ -1125,10 +1125,22 @@ def planning_evidence(rows, output, scale):
     plan = plans[0]
     expected_images = [f"scale-{round(scale * 100)}-planning-{name}.png" for name in (
         "script", "missing-sketch", "sketches", "animatic", "approval-with-activity", "shot-planning")]
+    def rect(value):
+        values = [value.get(key) for key in ("x", "y", "width", "height")] if isinstance(value, dict) else []
+        return values if len(values) == 4 and all(type(v) in (int, float) for v in values) and values[2] > 0 and values[3] > 0 else None
+    approval, activity = rect(plan.get("approvalFrame")), rect(plan.get("activityFrame"))
     valid = (plan.get("workflow") == "core.production.v2"
         and all(plan.get(key) is True for key in (
             "actualToolWriters", "nativeScriptEdit", "missingSketchBlocked", "nativeSketchAssignment",
             "animaticPlayedAndPaused", "activityDoesNotCoverApproval", "nativeApprovalAdvancedPhase", "shotIDsPreserved"))
+        and plan.get("scriptRevision") == 2 and isinstance(plan.get("storyboardFingerprint"), str) and plan["storyboardFingerprint"]
+        and sha256_string(plan.get("assignedSketchSHA256")) and plan.get("shownSketchSHA256") == plan["assignedSketchSHA256"]
+        and type(plan.get("playedTick")) is int and plan["playedTick"] > 0
+        and approval is not None and activity is not None
+        and not (approval[0] < activity[0] + activity[2] and activity[0] < approval[0] + approval[2]
+                 and approval[1] < activity[1] + activity[3] and activity[1] < approval[1] + approval[3])
+        and plan.get("phaseAfterApproval") == "shot_planning"
+        and plan.get("approvedPhases") == ["project_init", "brief", "production_design", "treatment", "script", "storyboard"]
         and plan.get("generatedSketchesTested") is False
         and plan.get("screenshots") == expected_images
         and all((output / name).is_file() and (output / name).stat().st_size > 1000

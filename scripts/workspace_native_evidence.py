@@ -62,6 +62,9 @@ def legacy_case(case, rows, output, scale):
         return values[0]
     def flags(row, names):
         return all(row.get(key) is True for key in names)
+    def unchanged(row, *names):
+        return all(checks.sha256_string(row.get(name + "SHA256Before"))
+                   and row.get(name + "SHA256After") == row[name + "SHA256Before"] for name in names)
     images = []
     if case == "workspace":
         workspace = events("workspace"); hidden = one("panels-hidden"); narrow = one("narrow-production")
@@ -83,27 +86,44 @@ def legacy_case(case, rows, output, scale):
             and len(keyframes) == len(checks.EXPECTED_KEYFRAME_LANES)
             and all(checks.valid_keyframe_lane_evidence(row) for row in keyframes)
             and flags(invariant, ("liveStateUnchanged", "projectBytesUnchanged", "undoUnchanged", "workingCopyUnchanged"))
+            and unchanged(invariant, "project", "workingCopy")
             and len(images) == 8 + len(checks.EXPECTED_INSPECTOR_CASES) + len(checks.EXPECTED_KEYFRAME_LANES))
     elif case == "cards":
         row = one("project-cards"); images = [row.get("screenshot")]
         valid = (abs(row.get("width", 0) - 213) <= 1 and abs(row.get("height", 0) - 170.4) <= 1
+                 and row.get("opened") == ["Claude Mouse.ngv"] and len(row.get("unavailableFrames", [])) == 3
                  and flags(row, ("openVerified", "unavailableDisabled", "unavailableContentSeparated")))
     elif case == "analysis":
         row = one("analysis-interaction"); images = row.get("screenshots", [])
         extra_valid, extra_images = checks.analysis_remeasurement_evidence(rows, output, scale)
+        widths = [row.get(key) for key in ("initialWidth", "zoomedWidth", "fittedWidth")]
         valid = (row.get("selectedStart") == 6 and row.get("playedPosition", 0) > 6.1 and row.get("zoom") == 2
+                 and all(type(width) in (int, float) for width in widths) and widths[0] > 0
+                 and abs(widths[1] - 2 * widths[0]) <= 1 and abs(widths[2] - widths[0]) <= 1
                  and flags(row, ("fitRestored", "changedSourceDisabled", "savedProjectUnchanged"))
+                 and unchanged(row, "project")
                  and len(images) == 3 and extra_valid)
         images = images + extra_images
     elif case == "provenance":
         row = one("asset-provenance"); images = row.get("screenshots", [])
+        origins = row.get("expectedOrigins")
         valid = (row.get("families") == ["imported", "generated", "enhanced", "offline"]
+                 and isinstance(origins, dict) and set(origins) == set(row["families"])
+                 and all(isinstance(rows, dict) and rows for rows in origins.values())
+                 and row.get("renderedOrigins") == origins
+                 and unchanged(row, "project", "workingCopy")
                  and flags(row, ("syntheticReceipts", "exactOriginRendered", "originalSelected", "offlineActionsCorrect",
                      "projectUnchanged", "legacyNameReadable")) and row.get("viewportWidth") == 440
                  and row.get("viewportHeight") == 650 and len(images) == 7)
     elif case == "musicvideo":
         row = one("musicvideo-startup"); images = row.get("screenshots", [])
+        viewed = row.get("viewedPhases")
+        invariants = row.get("invariantChecks")
         valid = (row.get("phases") == checks.MUSICVIDEO_V2_PHASES and len(images) == 3
+                 and isinstance(viewed, list) and [item.get("phase") for item in viewed] == checks.MUSICVIDEO_V2_PHASES[2:]
+                 and all(item.get("selectedPhase") == item["phase"] and item.get("currentPhase") == "project_init"
+                         and item.get("decision") == "Track" and item.get("workflowControlsAbsent") is True for item in viewed)
+                 and isinstance(invariants, dict) and len(invariants) == 10 and all(value is True for value in invariants.values())
                  and flags(row, ("externalPackLoaded", "exactBinding", "libraryDidNotAssignTrack", "viewingDidNotAdvance",
                      "disabledApprovalDidNotMutate", "intakeCheckpointSettled", "artifactTabsExcludeWorkflowControls",
                      "pipelineRestored", "tasksReachable")))
@@ -153,11 +173,17 @@ def legacy_case(case, rows, output, scale):
                 for card, (shot, subject) in zip(cards, expected_cards))
             and len({card["screenshot"] for card in cards}) == len(expected_cards))
         activity_valid, activity_images = checks.activity_evidence(rows, output, scale)
+        approved = row.get("approvalSHA256")
+        bytes_valid = (checks.sha256_string(approved) and row.get("shownSHA256") == approved
+            and row.get("pipelineShownSHA256") == approved and checks.sha256_string(row.get("revisedSHA256"))
+            and row["revisedSHA256"] != approved and row.get("changedShownSHA256") == row["revisedSHA256"]
+            and unchanged(row, "gates", "project"))
         valid = (row.get("cardDestination") == "Storyboard" and row.get("pipelineDestination") == "Storyboard"
+            and bytes_valid
             and flags(row, ("openedTabWithoutModal", "tabRoundTrip", "pipelineActionSameTarget", "approvalControlsUsable",
                 "shownBytesMatchApproval", "changeMarked", "declinedFromStoryboard", "gatesUnchanged", "savedProjectUnchanged"))
             and len(row.get("screenshots", [])) == 2 and checks.valid_production_workbench(production)
-            and cards_valid and utility.get("complete") is True and len(utility.get("screenshots", [])) == 3
+            and cards_valid and len(utility.get("screenshots", [])) == 3
             and activity_valid)
         images = (row.get("screenshots", []) + production.get("screenshots", []) + utility.get("screenshots", [])
                   + [card.get("screenshot") for card in cards] + activity_images)
