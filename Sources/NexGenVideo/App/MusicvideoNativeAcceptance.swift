@@ -165,6 +165,7 @@ enum MusicvideoNativeAcceptance {
         }
         let blocked = await NativeGateWriter.controlReadiness(projectDir: home, phase: phase,
             declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
+            declaredProductionContract: editor.declaredProductionContract, editor: editor,
             executionCoordinator: editor.pipelinePhaseRunCoordinator)
         guard !blocked.approval.isReady, let reason = WorkspaceUIAcceptance.probeText(identifier: controlID, in: window),
               !reason.isEmpty, WorkspaceUIAcceptance.probeState(identifier: controlID, in: window) == false else {
@@ -199,11 +200,13 @@ enum MusicvideoNativeAcceptance {
         let readyDeadline = Date().addingTimeInterval(hostJobSeconds)
         var ready = await NativeGateWriter.controlReadiness(projectDir: home, phase: phase,
             declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
+            declaredProductionContract: editor.declaredProductionContract, editor: editor,
             executionCoordinator: editor.pipelinePhaseRunCoordinator)
         while !ready.approval.isReady, Date() < readyDeadline {
             try await Task.sleep(for: .milliseconds(250))
             ready = await NativeGateWriter.controlReadiness(projectDir: home, phase: phase,
                 declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
+                declaredProductionContract: editor.declaredProductionContract, editor: editor,
                 executionCoordinator: editor.pipelinePhaseRunCoordinator)
         }
         guard ready.approval.isReady, WorkspaceUIAcceptance.probeState(identifier: controlID, in: window) == true else {
