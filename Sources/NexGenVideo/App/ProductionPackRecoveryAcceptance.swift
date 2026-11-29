@@ -88,6 +88,7 @@ enum ProductionPackRecoveryAcceptance {
         let lifecycle = TerminationDelegate()
         app.delegate = lifecycle
         app.setActivationPolicy(.regular)
+        app.activate()
         app.mainMenu = MainMenuBuilder.buildMenu()
         BundledFonts.register()
         Task { @MainActor in
@@ -235,7 +236,7 @@ enum ProductionPackRecoveryAcceptance {
         window.setContentSize(AppTheme.Window.projectMin)
         let driver = ProductionVisualSourcesDriver(window: window, output: output, name: "pack-recovery-before-restart")
         do {
-            editorWindow.makeKeyAndOrderFront(nil)
+            try await focus(editorWindow, driver: driver)
             if !document.editorViewModel.agentPanelVisible {
                 try await AppNativeMenuAcceptance.choose(["View", "Agent Panel"], in: editorWindow, driver: driver)
             }
@@ -382,7 +383,7 @@ enum ProductionPackRecoveryAcceptance {
                 let sessionPath = ChatSessionStore.dirName + "/" + sessionID.uuidString + ".json"
                 let beforeSession = try Data(contentsOf: working.appendingPathComponent(sessionPath))
                 try beforeSession.write(to: output.appendingPathComponent("pack-recovery-session-before-input.json"), options: .atomic)
-                window.makeKeyAndOrderFront(nil)
+                try await focus(window, driver: driver)
                 if !document.editorViewModel.agentPanelVisible {
                     try await AppNativeMenuAcceptance.choose(["View", "Agent Panel"], in: window, driver: driver)
                 }
@@ -517,6 +518,13 @@ enum ProductionPackRecoveryAcceptance {
             "legacyApprovals": "legacy-approved/legacy-native-approvals.json",
             "retainedStartupPhases": ["project_init", "analysis"],
             "nextPhase": reopened.editorViewModel.projectState?.nextPhaseName ?? "missing"]
+    }
+
+    // An inactive app orders the window front without making it key.
+    private static func focus(_ window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        try await driver.wait("editor window key") { AppNativeMenuAcceptance.isFrontKey(window) }
     }
 
     private static func measureComposerFont(driver: ProductionVisualSourcesDriver, window: NSWindow, scale: Double) async throws -> Double {

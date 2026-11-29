@@ -82,10 +82,7 @@ final class MusicvideoHostFlowAcceptance {
             flow.window.makeKeyAndOrderFront(nil)
             NSApp.activate()
             await flow.editor.refreshEngineState()
-            try await flow.waitUntil("native Music Video document is ready for input") {
-                NSApp.isActive && NSApp.keyWindow === flow.window && flow.window.isVisible && flow.window.isKeyWindow
-                    && flow.window.occlusionState.contains(.visible)
-            }
+            try await flow.waitUntil("native Music Video document is ready for input") { AppNativeMenuAcceptance.isFrontKey(flow.window) }
             try await flow.beginTrackIntake(track: track, lyrics: lyrics)
             return flow
         } catch {
@@ -105,7 +102,16 @@ final class MusicvideoHostFlowAcceptance {
         let flow = MusicvideoHostFlowAcceptance(document: document, projectURL: projectURL, runtime: runtime, evidenceURL: evidenceURL)
         flow.window.setContentSize(AppTheme.Window.projectMin)
         flow.window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
         await flow.editor.refreshEngineState()
+        do {
+            try await flow.waitUntil("reopened Music Video document is ready for input") { AppNativeMenuAcceptance.isFrontKey(flow.window) }
+        } catch {
+            // The caller owns this project and its evidence, so only the session closes.
+            flow.service.cancel()
+            flow.document.close()
+            throw error
+        }
         return flow
     }
 

@@ -4,6 +4,11 @@ import NexGenEngine
 
 @MainActor
 enum AppNativeMenuAcceptance {
+    static func isFrontKey(_ window: NSWindow) -> Bool {
+        NSApp.isActive && NSApp.keyWindow === window && window.isVisible && window.isKeyWindow
+            && window.occlusionState.contains(.visible)
+    }
+
     static func choose(_ path: [String], in window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
         guard path.count >= 2, window.isKeyWindow, let main = NSApp.mainMenu, let content = window.contentView,
               let entry = main.items.first(where: { $0.submenu?.title == path[0] }), let root = entry.submenu,
