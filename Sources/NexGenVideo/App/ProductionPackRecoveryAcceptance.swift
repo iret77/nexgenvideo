@@ -55,6 +55,21 @@ enum ProductionPackRecoveryAcceptance {
             "-interfaceTextScale", ProcessInfo.processInfo.environment["NGV_PACK_RECOVERY_SCALE"] ?? "invalid"]
     }
 
+    // Names whoever withdraws an upgrade request in a Recovery process.
+    static func recordMigrationCancel(projectURL: URL) {
+        guard isRequested, let path = ProcessInfo.processInfo.environment["NGV_PACK_RECOVERY_EVIDENCE"] else { return }
+        let url = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("pack-migration-cancel.txt")
+        let entry = Data(("pid \(getpid()) \(projectURL.lastPathComponent)\n"
+            + Thread.callStackSymbols.joined(separator: "\n") + "\n\n").utf8)
+        if let handle = try? FileHandle(forWritingTo: url) {
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: entry)
+            try? handle.close()
+        } else {
+            try? entry.write(to: url, options: .atomic)
+        }
+    }
+
     static func recordOwnedProcess(role: String, pid: Int32) throws {
         guard isRequested else { return }
         let owners = ProcessInfo.processInfo.arguments.filter { $0.hasPrefix(ownerArgumentPrefix) }

@@ -713,10 +713,7 @@ final class VideoProject: NSDocument {
         generationRestorationTask = nil
         // Clean close (any save/don't-save prompt already resolved) → drop the working copy so the next
         // launch doesn't mistake it for crash-surviving unsaved work.
-        if let fileURL,
-           ProjectPackMigration.hasPending(projectURL: fileURL) {
-            ProjectPackMigration.cancel(projectURL: fileURL)
-        }
+        if let fileURL { ProjectPackMigration.withdrawOnClose(projectURL: fileURL) }
         editorViewModel.generationBatchCoordinator.cancelForClose()
         editorViewModel.releaseWorkingCopy(afterGenerationRestoration: generationRestoration)
         super.close()

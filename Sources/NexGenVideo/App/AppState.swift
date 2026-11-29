@@ -276,7 +276,7 @@ final class AppState {
                 sourceRoot: productionUpgradeSourceRoot(projectURL)
             )
             AppRelaunch.now {
-                ProjectPackMigration.commit(request)
+                ProjectPackMigration.commitForRelaunch(request)
                 AppRelaunchIntentStore.save(.openProject(projectURL))
             }
         } catch {
