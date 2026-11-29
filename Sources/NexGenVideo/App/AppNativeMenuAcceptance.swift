@@ -46,7 +46,11 @@ enum AppNativeMenuAcceptance {
             timer.invalidate()
             MainActor.assumeIsolated {
                 do { try action(modal) }
-                catch { state.error = error; try? driver.pressKey(53, characters: "\u{1b}", in: modal) }
+                catch {
+                    state.error = error
+                    if let panel = modal as? NSSavePanel { try? driver.cancelWithSystemEscape(panel) }
+                    else { try? driver.pressKey(53, characters: "\u{1b}", in: modal) }
+                }
             }
         }
         RunLoop.main.add(timer, forMode: .common)

@@ -68,7 +68,7 @@ enum AppHelpOwnerAcceptance {
         guard HangDiagnosticRecorder.shared.isEnabled == recordingBefore else { throw GateBlocked("Inspecting diagnostic settings changed recording activity.") }
         try await AppNativeMenuAcceptance.modalMenu(["Help", "Export Hang Recording…"], in: window, driver: driver) { export in
             try driver.capture("diagnostic-export-cancel", target: export)
-            if export is NSSavePanel { try driver.pressKey(53, characters: "\u{1b}", in: export) }
+            if let panel = export as? NSSavePanel { try driver.cancelWithSystemEscape(panel) }
             else {
                 let choices = AppNativeMenuAcceptance.buttons(in: export)
                 let title = choices.contains(where: { $0.title == "Cancel" && $0.enabled }) ? "Cancel" : "OK"
