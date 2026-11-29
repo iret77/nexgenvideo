@@ -101,9 +101,11 @@ struct ProductionRenderReviewView: View {
             }.padding(AppTheme.Spacing.lg).frame(maxWidth: .infinity, alignment: .leading)
         }
         .interfaceFont(size: AppTheme.Typography.ui)
-        .task(id: "\(editor.workingRoot?.path ?? ""):\(editor.engineStateRevision)") {
-            handledRevision = editor.engineStateRevision
-            if !saving { await load() }
+        .task(id: "\(editor.workingRoot?.path ?? ""):\(editor.engineStateRevision):\(saving)") {
+            guard !saving else { return }
+            let revision = editor.engineStateRevision
+            await load()
+            if !Task.isCancelled { handledRevision = revision }
         }
         .onDisappear { generation = UUID(); loadTask?.cancel() }
         .sheet(isPresented: Binding(get: { accepting != nil }, set: { if !$0 { accepting = nil } })) {
