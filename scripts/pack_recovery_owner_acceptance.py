@@ -560,6 +560,8 @@ def main():
     output.mkdir(parents=True, exist_ok=False)
     home = output / "isolated-user"
     home.mkdir()
+    # A real macOS home has this folder; the isolated one must match it.
+    (home / "Library" / "Preferences").mkdir(parents=True, mode=0o700)
     manifest = output / "pack-fixtures.json"
     manifest.write_text(json.dumps({"id": baseline["id"], "displayName": baseline["displayName"],
                                    "baseline": baseline, "target": target}, indent=2))

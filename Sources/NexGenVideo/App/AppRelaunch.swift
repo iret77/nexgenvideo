@@ -48,7 +48,7 @@ struct AppRelaunchIntent: Equatable, Sendable {
 }
 
 enum AppRelaunchIntentStore {
-    private static let key = "NGVAppRelaunchIntent"
+    static let key = "NGVAppRelaunchIntent"
     private static let kindKey = "kind"
     private static let valueKey = "value"
 

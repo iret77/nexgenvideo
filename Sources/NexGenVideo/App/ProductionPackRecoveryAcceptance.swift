@@ -307,10 +307,29 @@ enum ProductionPackRecoveryAcceptance {
 
     private static func resume(output: URL, scale: Double) async throws {
         let state = try JSONDecoder().decode(State.self, from: Data(contentsOf: output.appendingPathComponent("pack-recovery-state.json")))
-        guard state.scale == scale, state.scenario == scenario, state.initialPID != getpid(), let request = ProjectPackMigration.request(for: state.projectURL),
-              request.source == state.source, request.target == state.target, let reset = request.productionReset,
-              PluginPaths.installedBundle(id: state.target.id, version: state.target.version) != nil else {
-            throw GateBlocked("The actual restart did not retain its native upgrade request.")
+        guard state.scale == scale, state.scenario == scenario, state.initialPID != getpid() else {
+            throw GateBlocked("The restarted process does not match the recorded Recovery restart.")
+        }
+        guard let identity = ProjectIdentity.existingKey(for: state.projectURL) else {
+            throw GateBlocked("The restarted process cannot read the saved project's identity.")
+        }
+        guard let request = ProjectPackMigration.request(for: state.projectURL) else {
+            let defaults = UserDefaults.standard
+            let stored = defaults.object(forKey: ProjectPackMigration.keyPrefix + identity) != nil
+            let selection = PluginLoader.requestedVersionForNextLaunch(id: state.target.id) ?? "none"
+            let intent = defaults.object(forKey: AppRelaunchIntentStore.key) != nil
+            throw GateBlocked("The actual restart did not retain its native upgrade request for \(identity) "
+                + "(stored: \(stored), next-launch selection: \(selection), relaunch intent: \(intent)).")
+        }
+        guard request.source == state.source, request.target == state.target else {
+            throw GateBlocked("The retained upgrade request \(request.source.version) → \(request.target.version) "
+                + "differs from the recorded \(state.source.version) → \(state.target.version).")
+        }
+        guard let reset = request.productionReset else {
+            throw GateBlocked("The retained upgrade request has no production reset.")
+        }
+        guard PluginPaths.installedBundle(id: state.target.id, version: state.target.version) != nil else {
+            throw GateBlocked("The target pack \(state.target.id) \(state.target.version) is not installed after the restart.")
         }
         guard PluginLoader.requestedVersionForNextLaunch(id: state.target.id) == state.target.version else {
             throw GateBlocked("The real restart lost its requested pack selection.")

@@ -65,7 +65,7 @@ enum ProjectPackMigration {
         }
     }
 
-    nonisolated private static let keyPrefix = "NGVPackMigration."
+    nonisolated static let keyPrefix = "NGVPackMigration."
     nonisolated private static let legacyKeyPrefix = "NGVLegacyPackMigration."
     nonisolated private static let resetKeyPrefix = "NGVProductionReset."
 
