@@ -266,7 +266,14 @@ enum LayeredTimelineOwnerAcceptance {
         for _ in 0..<25 {
             let row = try trackIndex(id, editor: editor), geometry = view.geometry
             let y = geometry.trackY(at: row), height = geometry.trackHeight(at: row)
-            if y >= view.visibleRect.minY + geometry.rulerHeight && y + height + 28 < view.visibleRect.maxY { return }
+            let visible = view.visibleRect, top = visible.minY + geometry.rulerHeight
+            if y >= top && y + height + 28 < visible.maxY { return }
+            let revealAbove = y < top
+            let canScroll = revealAbove ? visible.minY > view.bounds.minY + 0.5 : visible.maxY < view.bounds.maxY - 0.5
+            if !canScroll {
+                guard y >= top && y + height <= visible.maxY else { throw failed("The actual track is clipped at the end of the timeline scroll range.") }
+                return
+            }
             let point = NSPoint(x: view.visibleRect.midX, y: view.visibleRect.maxY - 8)
             guard window.isKeyWindow, let hit = root.hitTest(view.convert(point, to: root.superview)), hit === view || hit.isDescendant(of: view) else {
                 throw failed("Another surface covers the actual timeline wheel target.")
@@ -275,7 +282,7 @@ enum LayeredTimelineOwnerAcceptance {
             let location = CGPoint(x: global.x, y: screen.frame.maxY - global.y)
             try await ProductionNativeReadingAcceptance.movePointer(to: location, window: window, driver: driver, transaction: transaction)
             let before = view.visibleRect
-            for event in try HangDiagnosticReplay.scrollGestureEvents(delta: y < view.visibleRect.minY + geometry.rulerHeight ? 50 : -50,
+            for event in try HangDiagnosticReplay.scrollGestureEvents(delta: revealAbove ? 50 : -50,
                 location: location) {
                 guard let cg = event.cgEvent else { throw failed("The actual native wheel event is missing.") }
                 cg.post(tap: .cghidEventTap); try await Task.sleep(for: .milliseconds(30))
