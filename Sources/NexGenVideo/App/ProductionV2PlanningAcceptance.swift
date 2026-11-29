@@ -306,6 +306,7 @@ enum ProductionV2PlanningAcceptance {
               let first = shot.moments.first, let second = shot.moments.dropFirst().first,
               let firstImage = first.asset?.image, let secondImage = second.asset?.image,
               firstImage.sha256 != secondImage.sha256 else { throw failed("The two actual source moments need distinct decoded images.") }
+        let timelineBefore = try FileDigest.sha256(of: PlanningWriterIO.json(editor.timeline))
         try await driver.click("storyboard.animatic." + shot.id, in: driver.window)
         try await driver.wait("first Animatic moment") { driver.text("animatic.image", in: driver.window) == first.id + ":" + firstImage.sha256 }
         try driver.capture("animatic-first-moment", target: driver.window)
@@ -322,9 +323,17 @@ enum ProductionV2PlanningAcceptance {
             driver.text("storyboard.view", in: driver.window) == "board" && !playback.isPlaying && editor.storyboardAnimaticPlayback == nil
         }
         guard playback.failure == nil, playback.tick < playback.endTick else { throw failed("The Animatic failed or reached its natural end before the tab-change observation.") }
+        try await driver.wait("Storyboard shown after the Animatic") {
+            driver.state("storyboard.v2.workspace", in: driver.window) == true && driver.text("storyboard.v2.workspace", in: driver.window) != nil
+        }
+        let boardAfter = driver.text("storyboard.v2.workspace", in: driver.window) ?? ""
+        let timelineAfter = try FileDigest.sha256(of: PlanningWriterIO.json(editor.timeline))
+        guard boardAfter == board.fingerprint, timelineAfter == timelineBefore else { throw failed("Playing the Animatic changed the Storyboard or the cut.") }
         try driver.capture("animatic-left-stopped", target: driver.window)
         try driver.record("two moments within one shot", fields: ["shotID": shot.id,
-            "firstImageSHA256": firstImage.sha256, "secondImageSHA256": secondImage.sha256, "cutUnchanged": true,
+            "firstImageSHA256": firstImage.sha256, "secondImageSHA256": secondImage.sha256,
+            "boardFingerprintBefore": board.fingerprint, "boardFingerprintAfter": boardAfter,
+            "timelineSHA256Before": timelineBefore, "timelineSHA256After": timelineAfter,
             "playingWhenLeaving": playingWhenLeaving, "stoppedAfterLeaving": !playback.isPlaying,
             "playbackDetached": editor.storyboardAnimaticPlayback == nil,
             "stoppedTick": playback.tick, "endTick": playback.endTick])

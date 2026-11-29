@@ -49,7 +49,7 @@ def translation_fixture(directory, scale=1.0):
     actions.append({"kind": "keyboard", "code": 1, "characters": "s", "modifiers": 1 << 20})
     images = ["before.png", "proposal.png", "translated.png"]
     for name in images: (directory / name).write_bytes(b"\x89PNG\r\n\x1a\n" + b"synthetic translation parser fixture" * 40)
-    result = {"language": "German", "scale": scale, "viewport": [960, 640], "liveAgent": False, "savedAndReopened": True,
+    result = {"language": "German", "scale": scale, "viewport": [960, 640], "liveAgent": False,
               "renderedFontPointSize": 13 * scale, "interactions": actions, "screenshots": images, "progress": "translation-owner.json"}
     put(directory / "requests.json", requests); put(directory / result["progress"], {**result, "failure": None})
     put(directory / "translation-result.json", result)

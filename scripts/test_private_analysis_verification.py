@@ -253,7 +253,8 @@ def private_project_fixture(root):
         'native Shot Planning Undo and Redo': {}, 'complete native film playback': {},
         'actual exported movie and poster': {'outputSHA256': delivery['outputSHA256'], 'posterSHA256': delivery['posterSHA256']}}
     states['actual exported movie and poster'].update(filmReviewSHA256=verify.checksum(report / 'owner-v2-film-review.json'), timelineSHA256='b' * 64)
-    states.update({'two moments within one shot': {'cutUnchanged': True, 'playingWhenLeaving': True, 'stoppedAfterLeaving': True,
+    states.update({'two moments within one shot': {'boardFingerprintBefore': 'board1', 'boardFingerprintAfter': 'board1',
+        'timelineSHA256Before': '7' * 64, 'timelineSHA256After': '7' * 64, 'playingWhenLeaving': True, 'stoppedAfterLeaving': True,
         'playbackDetached': True, 'stoppedTick': 1, 'endTick': 2, 'firstImageSHA256': '1' * 64, 'secondImageSHA256': '2' * 64},
         'native Shot Planning Undo and Redo': {'before': 1, 'applied': 2, 'undone': 3, 'redone': 4},
         'imported reference contract': {'requiredObligations': [], 'nativeReferenceSelectionClaim': False},

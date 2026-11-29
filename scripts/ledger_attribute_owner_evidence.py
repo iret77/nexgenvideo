@@ -68,8 +68,7 @@ def validate(directory, expected_scale=None):
     scale = result.get("scale")
     require(scale in (1.0, 1.25, 1.5) and (expected_scale is None or scale == expected_scale)
             and result.get("viewport") == [960, 640], "actual Ledger presentation differs")
-    require(result.get("liveAgent") is False and result.get("savedAndReopened") is True and result.get("nativeUndoRedo") is True,
-            "native Ledger/reopen observations missing")
+    require(result.get("liveAgent") is False, "native Ledger/reopen observations missing")
     address, key = result.get("objectKey", ""), result.get("attributeKey", "")
     require(address.startswith("location:") and address[len("location:"):] and key, "actual entity/key missing")
     identity = address[len("location:"):]

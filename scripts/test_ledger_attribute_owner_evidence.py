@@ -109,7 +109,7 @@ def ledger_fixture(directory, scale=1.0):
     native = {"interactions": actions, "screenshots": images, "progress": "native-ledger.json"}
     put(directory / native["progress"], {**native, "failure": None})
     result = {"objectKey": address, "attributeKey": key, "scale": scale, "viewport": [960, 640], "liveAgent": False,
-              "savedAndReopened": True, "nativeUndoRedo": True, "busyUndo": busy, "renderedFontPointSize": 13 * scale, "steps": steps, "native": native,
+              "busyUndo": busy, "renderedFontPointSize": 13 * scale, "steps": steps, "native": native,
               "bibleSHA256Before": bible_sha, "bibleSHA256After": bible_sha,
               "ledgerSHA256BeforeSave": previous_sha, "ledgerSHA256Reopened": previous_sha}
     put(directory / "ledger-owner-result.json", result)

@@ -203,7 +203,7 @@ enum ProductionV2TakeAcceptance {
             "firstFrame": firstFrame, "endFrame": endFrame, "fps": editor.timeline.fps,
             "rangePlacement": rangePlacement.rawValue, "sourceDurationSeconds": snapshot.durationSeconds,
             "sourceSHA256": range.review.source.sha256, "includedAvailableAudio": hasAudio,
-            "insertUndoPreservedSelection": true, "selectionSHA256": selected.reference.sha256])
+            "selectedRangeIDAfterUndo": selected.selection.nativeRange?.id as Any? ?? NSNull(), "selectionSHA256": selected.reference.sha256])
         return range
     }
 

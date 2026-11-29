@@ -60,7 +60,8 @@ def owner_fixture(output, scale=1.0, kind="musicvideo"):
               "original Music Video song occurs once", "actual Music Video visual arc compiled"]
     states = {label: {} for label in labels}
     states["two moments within one shot"] = {"playingWhenLeaving": True, "stoppedAfterLeaving": True, "playbackDetached": True,
-        "stoppedTick": 600, "endTick": 1200, "firstImageSHA256": "1" * 64, "secondImageSHA256": "2" * 64}
+        "stoppedTick": 600, "endTick": 1200, "firstImageSHA256": "1" * 64, "secondImageSHA256": "2" * 64,
+        "boardFingerprintBefore": "board1", "boardFingerprintAfter": "board1", "timelineSHA256Before": "7" * 64, "timelineSHA256After": "7" * 64}
     states["native Script revision"] = {"before": 1, "after": 2, "title": "Edited scene"}
     states["multiple moments with native Undo and Redo"] = {"momentIDs": ["m1", "m2"], "addedRevision": 3, "undoneRevision": 4, "redoneRevision": 5}
     states["native Shot Planning Undo and Redo"] = {"before": 1, "applied": 2, "undone": 3, "redone": 4}
@@ -69,7 +70,7 @@ def owner_fixture(output, scale=1.0, kind="musicvideo"):
     states["native shot reference"] = {"shotID": "shot1", "assetID": "asset1", "sha256": "4" * 64}
     states["real HTTP generation approved natively"] = {"takeID": "take1", "outputSHA256": "5" * 64, "promptSHA256": "c" * 64, "providerRequests": 2}
     states["reference-only Frames contract"] = {"generatedFrameClaim": False, "requiredFrameRoles": []}
-    states["native reviewed range selected and inserted"] = {"insertUndoPreservedSelection": True}
+    states["native reviewed range selected and inserted"] = {"reviewID": "range1", "selectedRangeIDAfterUndo": "range1"}
     states["native whole-take selection"] = {"passes": ["identity", "continuity", "timing", "camera", "audio", "style"],
                                             "rejectedSelectionBlocked": True}
     states["actual Music Video visual arc compiled"] = {"sectionID": "section1", "visualFunction": "Show the actual planned shapes",
@@ -328,6 +329,9 @@ class V2OwnerEvidenceTests(unittest.TestCase):
             "single moment": recorded("multiple moments with native Undo and Redo", "momentIDs", ["m1"]),
             "moment without sketch": recorded("multiple moments with native Undo and Redo", "momentIDs", ["m1", "m3"]),
             "same Animatic image": recorded("two moments within one shot", "secondImageSHA256", "1" * 64),
+            "Animatic changed the Storyboard": recorded("two moments within one shot", "boardFingerprintAfter", "board2"),
+            "Animatic changed the cut": recorded("two moments within one shot", "timelineSHA256After", "8" * 64),
+            "Undo lost the selected range": recorded("native reviewed range selected and inserted", "selectedRangeIDAfterUndo", None),
             "Shot Planning Redo missing": recorded("native Shot Planning Undo and Redo", "redone", 2),
             "source range offset": recorded("native source range", "startTicks", 10),
             "empty source range": recorded("native source range", "durationTicks", 0),

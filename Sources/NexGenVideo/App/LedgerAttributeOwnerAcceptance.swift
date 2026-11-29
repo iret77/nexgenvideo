@@ -221,7 +221,7 @@ enum LedgerAttributeOwnerAcceptance {
             try await driver.click("ledger.done", in: reopenedDetails)
             guard let field = driver.interactions.compactMap({ $0["field"] as? [String: Any] }).last(where: { $0["id"] as? String == "agent.composer.input" }),
                   let font = field["fontPointSize"] as? CGFloat, abs(font - AppTheme.Typography.ui * scale) < 0.5 else { throw failed("The actual native Ledger task typography did not use its requested scale.") }
-            let result: [String: Any] = ["objectKey": address, "attributeKey": ledgerKey, "steps": steps, "savedAndReopened": true, "nativeUndoRedo": true,
+            let result: [String: Any] = ["objectKey": address, "attributeKey": ledgerKey, "steps": steps,
                 "busyUndo": busyUndo,
                 "initialFixture": "Canonical Core planning writers, confirmed appearance fixture, one initially unlocked Location attribute and a distinct retained locked Look attribute; later lock/revision decisions use real native input.",
                 "bibleSHA256Before": bibleBefore.1, "bibleSHA256After": actualBible.1,

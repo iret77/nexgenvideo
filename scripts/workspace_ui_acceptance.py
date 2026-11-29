@@ -86,6 +86,9 @@ def owner_planning_evidence(row, generated):
             or not ints(moments.get("addedRevision"), moments.get("undoneRevision"), moments.get("redoneRevision"))
             or not moments["addedRevision"] < moments["undoneRevision"] < moments["redoneRevision"]
             or not all(animatic.get(key) is True for key in ("playingWhenLeaving", "stoppedAfterLeaving", "playbackDetached"))
+            or not isinstance(animatic.get("boardFingerprintBefore"), str) or not animatic["boardFingerprintBefore"]
+            or animatic.get("boardFingerprintAfter") != animatic["boardFingerprintBefore"]
+            or not sha256_string(animatic.get("timelineSHA256Before")) or animatic.get("timelineSHA256After") != animatic["timelineSHA256Before"]
             or not sha256_string(animatic.get("firstImageSHA256")) or not sha256_string(animatic.get("secondImageSHA256"))
             or animatic["firstImageSHA256"] == animatic["secondImageSHA256"]
             or not ints(shot.get("before"), shot.get("applied"), shot.get("undone"), shot.get("redone"))
@@ -1436,7 +1439,8 @@ def owner_evidence(rows, output, scale, kind, performance=False):
         or states["native delivery byte changes rejected"] != delivery.get("outputChangeRejection")
         or states["reference-only Frames contract"].get("generatedFrameClaim") is not False
         or states["reference-only Frames contract"].get("requiredFrameRoles") != []
-        or states["native reviewed range selected and inserted"].get("insertUndoPreservedSelection") is not True
+        or not states["native reviewed range selected and inserted"].get("reviewID")
+        or states["native reviewed range selected and inserted"].get("selectedRangeIDAfterUndo") != states["native reviewed range selected and inserted"]["reviewID"]
         or states["native whole-take selection"].get("passes") != ["identity", "continuity", "timing", "camera", "audio", "style"]
         or states["native whole-take selection"].get("rejectedSelectionBlocked") is not True
         or states["complete native take playback"].get("input") != "nativePointer"

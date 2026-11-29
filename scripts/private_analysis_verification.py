@@ -412,7 +412,10 @@ def project_evidence(root, analysis, song, lyrics, canonicalizer):
     moments = states['multiple moments with native Undo and Redo'][0].get('momentIDs')
     check(isinstance(moments, list) and len(set(moments)) == len(moments) >= 2, 'PROJECT')
     animatic = states['two moments within one shot'][0]
-    check(all(animatic.get(k) is True for k in ('cutUnchanged', 'playingWhenLeaving', 'stoppedAfterLeaving', 'playbackDetached'))
+    check(all(animatic.get(k) is True for k in ('playingWhenLeaving', 'stoppedAfterLeaving', 'playbackDetached'))
+        and isinstance(animatic.get('boardFingerprintBefore'), str) and animatic['boardFingerprintBefore']
+        and animatic.get('boardFingerprintAfter') == animatic['boardFingerprintBefore']
+        and SHA.fullmatch(str(animatic.get('timelineSHA256Before'))) and animatic.get('timelineSHA256After') == animatic['timelineSHA256Before']
         and type(animatic.get('stoppedTick')) is int and type(animatic.get('endTick')) is int
         and 0 <= animatic['stoppedTick'] < animatic['endTick'], 'PROJECT')
     shot = states['native Shot Planning Undo and Redo'][0]

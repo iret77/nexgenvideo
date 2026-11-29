@@ -18,8 +18,7 @@ def validate(directory, expected_scale=None):
     scale = result.get("scale")
     require(scale in (1.0, 1.25, 1.5) and (expected_scale is None or scale == expected_scale)
             and result.get("viewport") == [960, 640], "actual translation presentation differs")
-    require(result.get("language") == "German" and result.get("liveAgent") is False
-            and result.get("savedAndReopened") is True, "native selected translation/reopen missing")
+    require(result.get("language") == "German" and result.get("liveAgent") is False, "native selected translation missing")
     actions = result["interactions"]
     progress = load(result["progress"])
     require(progress.get("failure") is None and progress.get("interactions") == actions
