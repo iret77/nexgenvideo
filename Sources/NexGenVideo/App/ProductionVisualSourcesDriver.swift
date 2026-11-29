@@ -1570,12 +1570,15 @@ final class ProductionVisualSourcesDriver {
               receipt?["window"] as? Int == panel.windowNumber, receipt?["action"] as? String == action else {
             throw GateBlocked("The external file panel observation differs from the active dialog.")
         }
+        var pathEditorVerified = false, selectionVerified = false
         if let selection {
             let expected = selection.standardizedFileURL.resolvingSymlinksInPath()
             let typed = isOpen ? selection : selection.deletingLastPathComponent()
-            guard receipt?["pathField"] as? String == "PathTextField", let path = receipt?["typed"] as? String,
-                  URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path == typed.standardizedFileURL.resolvingSymlinksInPath().path,
-                  isOpen || receipt?["filename"] as? String == selection.lastPathComponent else {
+            let typedPath = (receipt?["typed"] as? String).map { URL(fileURLWithPath: $0).standardizedFileURL.resolvingSymlinksInPath().path }
+            pathEditorVerified = receipt?["pathField"] as? String == "PathTextField"
+                && typedPath == typed.standardizedFileURL.resolvingSymlinksInPath().path
+                && (isOpen || receipt?["filename"] as? String == selection.lastPathComponent)
+            guard pathEditorVerified else {
                 throw GateBlocked("The external test did not verify the expected path editor contents.")
             }
             try await wait("exact external file selection") {
@@ -1584,7 +1587,11 @@ final class ProductionVisualSourcesDriver {
             try capture(isOpen ? "file-selected" : "save-selected", target: panel)
         }
         var observed = identity
-        if selection != nil { observed["selected"] = panel.url?.standardizedFileURL.resolvingSymlinksInPath().path }
+        if let selection {
+            let selected = panel.url?.standardizedFileURL.resolvingSymlinksInPath().path
+            observed["selected"] = selected
+            selectionVerified = selected == selection.standardizedFileURL.resolvingSymlinksInPath().path
+        }
         try JSONSerialization.data(withJSONObject: observed).write(to: root.appendingPathComponent(prefix + "observed"), options: .atomic)
         try await waitForPanelDismissal(panel, number: number, parent: parent, returnsToParent: returnsToParent)
         if isOpen || selection == nil {
@@ -1601,11 +1608,11 @@ final class ProductionVisualSourcesDriver {
         }
         var interaction: [String: Any] = ["dialogTestStep": index, "externalInput": input.lastPathComponent, "dismissedWindow": number]
         if let selection, isOpen {
-            interaction.merge(["kind": "file-panel", "path": selection.lastPathComponent, "selectedURLVerified": true,
-                               "nativePathEditorVerified": true]) { _, value in value }
+            interaction.merge(["kind": "file-panel", "path": selection.lastPathComponent, "selectedURLVerified": selectionVerified,
+                               "nativePathEditorVerified": pathEditorVerified]) { _, value in value }
         } else if let selection {
-            interaction.merge(["kind": "save-panel", "filename": selection.lastPathComponent, "exactURLVerified": true,
-                               "nativeDirectoryAndFilenameTyped": true]) { _, value in value }
+            interaction.merge(["kind": "save-panel", "filename": selection.lastPathComponent, "exactURLVerified": selectionVerified,
+                               "nativeDirectoryAndFilenameTyped": pathEditorVerified]) { _, value in value }
         } else { interaction["kind"] = "file-panel-cancel" }
         interactions.append(interaction)
         try persist()
@@ -1658,13 +1665,16 @@ final class ProductionVisualSourcesDriver {
             guard let focused else { return false }
             return self.axValue(focused, kAXValueAttribute) as? String == url.path
         }
+        let typedPath = localEditor?.string ?? focused.flatMap { self.axValue($0, kAXValueAttribute) as? String }
         try key(36, "\r", in: inputWindow)
         try await wait("native file selected") { recordPath("selected"); return panel.url?.standardizedFileURL.resolvingSymlinksInPath() == url.standardizedFileURL.resolvingSymlinksInPath() }
+        let selectedURL = panel.url?.standardizedFileURL.resolvingSymlinksInPath()
         try capture("file-selected", target: panel)
         try key(36, "\r", in: panel)
         try await waitForPanelDismissal(panel, number: number, parent: sheet, returnsToParent: returnsToParent)
-        interactions.append(["kind": "file-panel", "path": url.lastPathComponent, "selectedURLVerified": true,
-            "nativePathEditorVerified": true])
+        interactions.append(["kind": "file-panel", "path": url.lastPathComponent,
+            "selectedURLVerified": selectedURL == url.standardizedFileURL.resolvingSymlinksInPath(),
+            "nativePathEditorVerified": typedPath == url.path])
         try persist()
     }
 
@@ -1796,11 +1806,15 @@ final class ProductionVisualSourcesDriver {
             return panel.nameFieldStringValue == destination.lastPathComponent
                 && panel.url?.standardizedFileURL.resolvingSymlinksInPath() == destination.standardizedFileURL.resolvingSymlinksInPath()
         }
+        let typedFilename = panel.nameFieldStringValue
+        let selectedURL = panel.url?.standardizedFileURL.resolvingSymlinksInPath()
         try capture("save-selected", target: panel)
         try key(36, "\r", in: panel)
         try await waitForPanelDismissal(panel, number: number, parent: parent, returnsToParent: returnsToParent)
         interactions.append(["kind": "save-panel", "filename": destination.lastPathComponent,
-            "nativeDirectoryAndFilenameTyped": true, "exactURLVerified": true])
+            "nativeDirectoryAndFilenameTyped": typedFilename == destination.lastPathComponent
+                && selectedURL?.deletingLastPathComponent() == destination.standardizedFileURL.resolvingSymlinksInPath().deletingLastPathComponent(),
+            "exactURLVerified": selectedURL == destination.standardizedFileURL.resolvingSymlinksInPath()])
         try persist()
     }
 
