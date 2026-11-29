@@ -313,6 +313,7 @@ final class ToolExecutor {
             tool: tool,
             declaredPack: declaration.packName,
             declaredBinding: declaration.binding,
+            declaredProductionContract: declaration.productionContract,
             bindingResolution: ProjectPluginSettings.bindingResolution(
                 projectURL: FrameInventory.projectHome(of: dataRoot)
             )

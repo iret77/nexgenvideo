@@ -145,6 +145,7 @@ struct SpendPipelineScope: Equatable, Sendable {
     let tool: ToolName
     let declaredPack: String?
     let declaredBinding: ProjectPackBinding?
+    let declaredProductionContract: HostProductionContractBinding?
     let bindingResolution: ProjectPluginSettings.BindingResolution
 
     init(
@@ -153,6 +154,7 @@ struct SpendPipelineScope: Equatable, Sendable {
         tool: ToolName,
         declaredPack: String?,
         declaredBinding: ProjectPackBinding? = nil,
+        declaredProductionContract: HostProductionContractBinding? = nil,
         bindingResolution: ProjectPluginSettings.BindingResolution
     ) {
         self.dataRoot = dataRoot
@@ -160,6 +162,7 @@ struct SpendPipelineScope: Equatable, Sendable {
         self.tool = tool
         self.declaredPack = declaredPack
         self.declaredBinding = declaredBinding
+        self.declaredProductionContract = declaredProductionContract
         self.bindingResolution = bindingResolution
     }
 }
@@ -180,7 +183,8 @@ extension SpendPipelineScope {
             throw ToolError("The project changed while approval was open. Review the request and try again.")
         }
         guard editor.declaredPluginName == declaredPack,
-              editor.declaredPluginBinding == declaredBinding else {
+              editor.declaredPluginBinding == declaredBinding,
+              editor.declaredProductionContract == declaredProductionContract else {
             throw ToolError("The project format changed while approval was open. Review the request and try again.")
         }
         let projectHome = FrameInventory.projectHome(of: expectedRoot)
@@ -191,7 +195,8 @@ extension SpendPipelineScope {
             _ = try ProjectPackGate.requireLiveMutation(
                 projectURL: projectHome,
                 declaredPack: declaredPack,
-                declaredBinding: declaredBinding
+                declaredBinding: declaredBinding,
+                declaredProductionContract: declaredProductionContract
             )
         } catch {
             throw ToolError(
@@ -203,7 +208,8 @@ extension SpendPipelineScope {
             tool: tool,
             dataRoot: expectedRoot,
             declaredPack: declaredPack,
-            declaredBinding: declaredBinding
+            declaredBinding: declaredBinding,
+            declaredProductionContract: declaredProductionContract
         )
         guard currentPhase == phase else {
             throw ToolError("The pipeline phase changed while approval was open. Review the request and try again.")
