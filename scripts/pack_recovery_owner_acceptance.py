@@ -74,6 +74,32 @@ def owned_process_ids(executable, owner):
     return observed
 
 
+def sample_hang(output, phase, pids):
+    """Keep a main-thread stack of each hung owned process; the sample itself may fail without masking the timeout."""
+    for index, pid in enumerate(sorted(set(pids))):
+        name = "pack-recovery-hang-sample-" + phase + ("" if index == 0 else "-" + str(pid)) + ".txt"
+        try:
+            subprocess.run(["/usr/bin/sample", str(pid), "3", "-file", str(output / name)],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20, check=False)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
+def resumed_hang_pids(output, process, executable, owner):
+    try:
+        pids = owned_process_ids(executable, owner)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pids = set()
+    record = output / "pack-recovery-process-resumed.json"
+    try:
+        value = json.loads(record.read_text()) if record.exists() else {}
+        if value.get("owner") == owner:
+            pids.add(int(value["pid"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return pids or {process.pid}
+
+
 def cleanup_owned(output, process, executable, owner):
     pids = {process.pid}
     for role in ("initial", "reopener", "resumed"):
@@ -561,7 +587,11 @@ def main():
                                     "-ApplePersistenceIgnoreState", "YES", "-interfaceTextScale", str(args.scale)],
                                    stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=True)
         try:
-            returncode = wait_for_native(process, first, max(1, deadline - time.monotonic()))
+            try:
+                returncode = wait_for_native(process, first, max(1, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                sample_hang(output, "initial", [process.pid])
+                raise
             if returncode:
                 failure = output / "pack-recovery-failure.txt"
                 detail = failure.read_text() if failure.exists() else "No native failure detail was written"
@@ -575,6 +605,8 @@ def main():
                     if (output / "pack-recovery-failure.txt").exists():
                         raise RuntimeError("The owned pack restart failed")
                     time.sleep(0.1)
+                if not resumed_record.exists():
+                    sample_hang(output, "restart", resumed_hang_pids(output, process, executable, owner))
                 record = json.loads(resumed_record.read_bytes())
                 if record["owner"] != owner or record["pid"] == process.pid or not owned_process_alive(record["pid"], executable, owner):
                     raise ValueError("Resumed file dialog test does not belong to the owned restart")
@@ -588,6 +620,7 @@ def main():
                     break
                 time.sleep(0.1)
             else:
+                sample_hang(output, "resume", resumed_hang_pids(output, process, executable, owner))
                 raise TimeoutError("No actual Recovery result followed the real process restart")
             resumed = json.loads((output / "pack-recovery-result.json").read_text())["resumedPID"]
             resumed_process = json.loads((output / "pack-recovery-process-resumed.json").read_text())
@@ -598,6 +631,7 @@ def main():
             while time.monotonic() < deadline and owned_process_alive(resumed, executable, owner):
                 time.sleep(0.1)
             if owned_process_alive(resumed, executable, owner):
+                sample_hang(output, "resume-exit", [resumed])
                 raise TimeoutError("The actual resumed Recovery process did not exit before validation")
             result = validate(output, expected_scale=args.scale, expected_scenario=args.scenario)
             if before is not None:
