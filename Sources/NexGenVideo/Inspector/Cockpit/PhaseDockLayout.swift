@@ -100,7 +100,7 @@ struct PhaseDockCurrentPhaseView: View {
                     // No result yet: keep the actions' space without offering one.
                     PhaseDockPrimaryAction(settling: true) {
                         WrapLayout(spacing: AppTheme.Spacing.sm) {
-                            PhaseApproveButton(phase: phase, enabled: false, probed: false, action: {})
+                            PhaseApproveButton(phase: phase, enabled: false, probed: false, dockProminence: .secondary, action: {})
                             continueButton(enabled: false, primary: true)
                         }
                         .hidden()
@@ -119,7 +119,8 @@ struct PhaseDockCurrentPhaseView: View {
             let continues = !layout.settling && controlsReady
             WrapLayout(spacing: AppTheme.Spacing.sm) {
                 PhaseApproveButton(phase: phase, enabled: stable.approves && approveEnabled,
-                                   unavailableHelp: layout.settling ? layout.message : nil, action: approve)
+                                   unavailableHelp: layout.settling ? layout.message : nil,
+                                   dockProminence: stable.approves ? .prominent : .secondary, action: approve)
                 continueButton(enabled: continues, primary: !stable.approves)
                     .background { PipelineAcceptanceProbe(part: "dock.continue", enabled: continues) }
             }
@@ -140,7 +141,7 @@ struct PhaseDockCurrentPhaseView: View {
 
     private func continueButton(enabled: Bool, primary: Bool) -> some View {
         Button("Continue \(PhaseDisplay.label(phase))", action: continuePhase)
-            .buttonStyle(.inlineAction(primary ? .pack : .neutral))
+            .buttonStyle(.capsule(primary ? .prominent : .secondary))
             .disabled(!enabled)
     }
 
@@ -209,16 +210,25 @@ struct PhaseApproveButton: View {
     let enabled: Bool
     var unavailableHelp: String?
     var probed = true
+    // Phase rows keep the compact inline action; the dock pairs Approve with Continue as capsules.
+    var dockProminence: CapsuleButtonStyle.Variant?
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Text("Approve")
-                .fixedSize(horizontal: false, vertical: true)
-                .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
-                .frame(minHeight: AppTheme.IconSize.smMd)
+        Group {
+            if let dockProminence {
+                Button("Approve", action: action)
+                    .buttonStyle(.capsule(dockProminence))
+            } else {
+                Button(action: action) {
+                    Text("Approve")
+                        .fixedSize(horizontal: false, vertical: true)
+                        .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
+                        .frame(minHeight: AppTheme.IconSize.smMd)
+                }
+                .buttonStyle(.inlineAction(.approval))
+            }
         }
-        .buttonStyle(.inlineAction(.approval))
         .disabled(!enabled)
         .background { if probed { PipelineAcceptanceProbe(part: "approve.\(phase)", enabled: enabled) } }
         .help(enabled
