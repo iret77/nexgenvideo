@@ -59,6 +59,15 @@ struct TimelineGeometry {
         cumulativeY.indices.contains(index) ? cumulativeY[index] : rulerHeight
     }
 
+    /// Least scroll change that shows every track below the sticky ruler; tracks taller than the viewport keep `y`.
+    func trackRevealOriginY(from y: CGFloat, viewportHeight: CGFloat) -> CGFloat {
+        guard let first = cumulativeY.first, let last = cumulativeY.last, let lastHeight = trackHeights.last,
+              y.isFinite, viewportHeight.isFinite, viewportHeight > rulerHeight else { return y }
+        let bottom = last + lastHeight
+        guard bottom - first <= viewportHeight - rulerHeight else { return y }
+        return min(max(y, bottom - viewportHeight), first - rulerHeight)
+    }
+
     func clipRect(for clip: Clip, trackIndex: Int) -> NSRect {
         clipRect(for: clip, atY: Double(trackY(at: trackIndex)), height: Double(trackHeight(at: trackIndex)))
     }
