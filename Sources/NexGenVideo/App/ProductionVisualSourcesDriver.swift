@@ -325,22 +325,20 @@ final class ProductionVisualSourcesDriver {
         // A lazy stack drops a row a step scrolled past; its last document frame stays the target of the next step.
         var lost: (scroll: NSScrollView, document: NSView, frame: NSRect)?
         var windowSettle: [String: Any]?, unreportedSettle: [String: Any]?
+        var awaitedLayout = false
         for _ in 0..<45 {
             root.layoutSubtreeIfNeeded()
             let view = probe(id, in: target)
             if let view, fullyVisible(view, root: root) { return }
             let scroll: NSScrollView, frame: NSRect
             if let view {
-                var ancestor = view.superview
-                var clipping: NSScrollView?
-                while let current = ancestor {
-                    if let candidate = current as? NSScrollView,
-                       !candidate.contentView.bounds.contains(view.convert(view.bounds, to: candidate.contentView)) {
-                        clipping = candidate; break
+                guard let clipping = clippingScroll(of: view) else {
+                    if !awaitedLayout, try await revealableAfterLayout(id, in: target, root: root) {
+                        awaitedLayout = true
+                        continue
                     }
-                    ancestor = current.superview
+                    throw GateBlocked("Control is outside the native window without a scroll path: " + id)
                 }
-                guard let clipping else { throw GateBlocked("Control is outside the native window without a scroll path: " + id) }
                 scroll = clipping
                 frame = view.convert(view.bounds, to: clipping.contentView)
                 lost = nil
@@ -511,6 +509,41 @@ final class ProductionVisualSourcesDriver {
             unreportedSettle = nil
         }
         throw GateBlocked("Wheel input did not reveal the complete control: " + id)
+    }
+
+    private func clippingScroll(of view: NSView) -> NSScrollView? {
+        var ancestor = view.superview
+        while let current = ancestor {
+            if let candidate = current as? NSScrollView,
+               !candidate.contentView.bounds.contains(view.convert(view.bounds, to: candidate.contentView)) { return candidate }
+            ancestor = current.superview
+        }
+        return nil
+    }
+
+    // A control in a just-presented workspace can report a provisional frame until its layout settles.
+    private func revealableAfterLayout(_ id: String, in target: NSWindow, root: NSView) async throws -> Bool {
+        let began = ProcessInfo.processInfo.systemUptime
+        var observed: [String: Any] = [:]
+        while ProcessInfo.processInfo.systemUptime - began < settleLimit {
+            try await Task.sleep(for: .milliseconds(50))
+            root.layoutSubtreeIfNeeded()
+            guard let view = probe(id, in: target) else { return true }
+            if fullyVisible(view, root: root) || clippingScroll(of: view) != nil { return true }
+            var clips: [[Double]] = []
+            var ancestor = view.superview
+            while let current = ancestor {
+                if let clip = current as? NSClipView { clips.append(rect(clip.convert(clip.bounds, to: root))) }
+                ancestor = current.superview
+            }
+            let probes = views(root).filter { $0 is AppRelaunchClickProbeView && $0.identifier?.rawValue == id }
+            observed = ["frame": rect(view.convert(view.bounds, to: root)), "rootBounds": rect(root.bounds),
+                "hidden": view.isHiddenOrHasHiddenAncestor, "clipViews": clips, "window": target.windowNumber,
+                "probes": probes.map { ["frame": rect($0.convert($0.bounds, to: root)), "hidden": $0.isHiddenOrHasHiddenAncestor] }]
+        }
+        try record("control outside the window without a scroll path", fields: ["id": id,
+            "waitedSeconds": ProcessInfo.processInfo.systemUptime - began, "last": observed])
+        return false
     }
 
     func postWheel(delta: Int32, at location: CGPoint, in target: NSWindow, transaction: UUID? = nil) async throws {
@@ -1826,18 +1859,23 @@ final class ProductionVisualSourcesDriver {
                   let document = scroll.documentView else { return nil }
             return boardProbe(id, root: document, window: target, scroll: scroll)
         }
-        return WorkspaceUIAcceptance.findProbe(in: root, identifier: id)
+        // The one shown probe wins over a hidden or unsized duplicate that precedes it in the view tree.
+        return shownProbe(id, root: root, window: target) ?? WorkspaceUIAcceptance.findProbe(in: root, identifier: id)
+    }
+
+    private func shownProbe(_ id: String, root: NSView, window: NSWindow) -> NSView? {
+        let shown = views(root).filter { view in
+            view is AppRelaunchClickProbeView && view.identifier?.rawValue == id && view.window === window
+                && !view.isHiddenOrHasHiddenAncestor && view.bounds.width > 0 && view.bounds.height > 0
+        }
+        return shown.count == 1 ? shown.first : nil
     }
 
     // The Board lookup is already unique within its scroll view; elsewhere exactly one shown probe may carry the id.
     private func settledProbe(_ id: String, in target: NSWindow) -> NSView? {
         if id == "storyboard.board.content" || id.hasPrefix("storyboard.sketch.sources.") { return probe(id, in: target) }
         guard let root = target.contentView else { return nil }
-        let shown = views(root).filter { view in
-            view is AppRelaunchClickProbeView && view.identifier?.rawValue == id && view.window === target
-                && !view.isHiddenOrHasHiddenAncestor && view.bounds.width > 0 && view.bounds.height > 0
-        }
-        return shown.count == 1 ? shown.first : nil
+        return shownProbe(id, root: root, window: target)
     }
 
     private func boardProbe(_ id: String, root: NSView, window: NSWindow, scroll: NSScrollView? = nil) -> NSView? {
