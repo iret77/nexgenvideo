@@ -237,6 +237,31 @@ def require_session_edit(record, output, recovery, originals, identifier):
 
 
 
+CHECKPOINT_JSON = {"project.json", "media.json", "generation-log.json"}
+RESTORED_INTAKE = {"phase": "brief", "stepID": "brief.script", "title": "Existing story"}
+EMPTY_DIALOG_DRAFT = {"toggles": {}, "direction": "", "customValues": {}, "fileURLs": []}
+
+
+def require_checkpointed(item, recovery, saved, restored_intake):
+    """A reopened document may re-encode its own files; their content must still match the migrated original."""
+    path = item["path"]
+    if digest(saved / path) != item["sha256"]:
+        raise AssertionError("The saved project no longer holds the migrated original of " + path)
+    prior, current = json.loads((saved / path).read_bytes()), json.loads((recovery / path).read_bytes())
+    if prior == current:
+        return
+    if path in CHECKPOINT_JSON or restored_intake is None or "decision" in prior:
+        raise AssertionError("The document checkpoint changed the content of " + path)
+    decision = current.pop("decision", None) or {}
+    key = decision.get("intakeKey") or {}
+    prior.pop("updatedAt", None)
+    current.pop("updatedAt", None)
+    if (decision.get("dialog", {}).get("title") != restored_intake["title"] or key.get("phase") != restored_intake["phase"]
+            or key.get("stepID") != restored_intake["stepID"] or key.get("isRepeat") is not False or "itemNumber" in key
+            or decision.get("draft") != EMPTY_DIALOG_DRAFT or decision.get("selections") != {} or prior != current):
+        raise AssertionError("The restored session changed beyond its restored intake decision: " + path)
+
+
 def gate_approvals(path):
     values, current = {}, None
     for line in path.read_text().splitlines():
@@ -463,7 +488,7 @@ def validate(output, expected_scale=1, expected_scenario=STABLE_PROFILE):
         raise AssertionError("The native upgrade changed the saved package inventory")
     archived = recovery / "pipeline/migration-history" / result["historyFingerprint"]
     history = json.loads((archived / "manifest.v1.json").read_text())
-    retained = ["project_init", "analysis"] if expected_scenario == PREVIEW_PROFILE else []
+    retained = ["project_init", "analysis"] if expected_scenario == PREVIEW_PROFILE else ["project_init"]
     if history.get("completed") is not True or history.get("retainedStartupPhases") != retained:
         raise AssertionError("The actual migration adopted unverified approvals")
     original = history["intent"]
@@ -489,22 +514,20 @@ def validate(output, expected_scale=1, expected_scenario=STABLE_PROFILE):
             if digest(archived / relative) != item["sha256"]:
                 raise AssertionError("Archived exact bytes changed: " + item["path"])
         elif item["path"] not in replaceable and item["path"] != edited_session and digest(recovery / relative) != item["sha256"]:
-            raise AssertionError("Retained original media or timeline bytes changed: " + item["path"])
+            if item["path"] not in CHECKPOINT_JSON and not re.fullmatch(r"chat/[^/]+\.json", item["path"]):
+                raise AssertionError("Retained original media or timeline bytes changed: " + item["path"])
+            require_checkpointed(item, recovery, saved, RESTORED_INTAKE if expected_scenario == PREVIEW_PROFILE else None)
     source, target = state["source"], state["target"]
     for path, binding in ((saved, source), (recovery, target)):
         settings = json.loads((path / "ngv.json").read_text())
         if (settings.get("activePlugin"), settings.get("activePluginVersion"), settings.get("activePluginProjectSchema")) != (
                 binding["id"], binding["version"], binding["projectSchema"]):
             raise AssertionError("The real saved/Recovery version binding is incorrect")
-    gates = (recovery / "pipeline/gates.yaml").read_text()
-    approvals = re.findall(r"^\s+approved:\s*(true|false)\s*$", gates, re.MULTILINE)
+    reset_gates = gate_approvals(recovery / "pipeline/gates.yaml")
+    if len(reset_gates) != 14 or {phase for phase, approved in reset_gates.items() if approved} != set(retained):
+        raise AssertionError("The actual V2 reset retained approvals beyond the verified startup phases")
     if expected_scenario == PREVIEW_PROFILE:
-        reset_gates = gate_approvals(recovery / "pipeline/gates.yaml")
-        if len(reset_gates) != 14 or {phase for phase, approved in reset_gates.items() if approved} != set(retained):
-            raise AssertionError("The actual V2 reset retained approvals beyond verified Init and Analysis")
         require_approved_resume(output, state, result, saved, history)
-    elif len(approvals) != 14 or any(value != "false" for value in approvals):
-        raise AssertionError("The actual V2 gates did not all reset")
     namespace = json.loads((recovery / "pipeline/production-output-namespace.v1.json").read_text())
     if (namespace["sourceFingerprint"] != original["fingerprint"] or namespace["id"] != original["namespaceID"]
             or "pipeline/frames/Retained original still.png" not in namespace["protectedPaths"]):
@@ -582,7 +605,7 @@ def main():
         before.update(targetArchiveSHA256=digest(args.target_pack_zip), baselineArchiveSHA256=digest(args.baseline_pack_zip))
         (output / "byte-binding-before.json").write_text(json.dumps(before, indent=2) + "\n")
     dialogs = bool(os.environ.get("NGV_FILE_DIALOG_PRODUCTS"))
-    # The stable journey opens no file panel; its supervised client only brings each owned process to the foreground.
+    # The stable journey opens one file panel for its Track before the restart and none after it.
     start_case, finish_case = (("packresume-start", "packresume-finish") if args.scenario == PREVIEW_PROFILE
                                else ("packrecovery-start", "packrecovery-finish"))
     with ExitStack() as clients, (output / "pack-recovery.log").open("w") as log:

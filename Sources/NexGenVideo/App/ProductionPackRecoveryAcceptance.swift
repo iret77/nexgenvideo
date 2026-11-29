@@ -221,18 +221,9 @@ enum ProductionPackRecoveryAcceptance {
             let oldRoot = flow.dataRoot
             let oldGates = try YAMLArtifactStore(dataRoot: oldRoot).load(Gates.self, at: PipelineLayout.gatesFile)
             let approved = ["project_init", "analysis", "brief", "production_design", "treatment", "storyboard", "bible"]
-            let preparedTimeline = document.editorViewModel.timeline
-            var originalVideo = preparedTimeline
-            originalVideo.tracks.removeAll { $0.type == .audio }
-            let songClips = preparedTimeline.tracks.filter { $0.type == .audio }.flatMap(\.clips)
             guard approved.allSatisfy({ oldGates.gates[$0]?.approved == true }),
-                  originalVideo == initialTimeline, preparedTimeline.tracks.count == 2,
-                  document.editorViewModel.mediaManifest.entries.filter({ $0.id == initialVideoEntry.id }) == [initialVideoEntry],
-                  let songID = document.editorViewModel.mediaManifest.songAnchorAssetId,
-                  let song = document.editorViewModel.mediaManifest.entries.first(where: { $0.id == songID && $0.type == .audio }),
-                  songClips.count == 1, songClips[0].mediaRef == songID, songClips[0].startFrame == 0,
-                  songClips[0].durationFrames == Int((song.duration * Double(preparedTimeline.fps)).rounded()),
-                  songClips[0].trimStartFrame == 0, songClips[0].trimEndFrame == 0,
+                  let preparedTimeline = timelineWithRetainedSong(document.editorViewModel, initialTimeline: initialTimeline,
+                      initialVideoEntry: initialVideoEntry),
                   let identity = try ConfirmedIdentityAssetStoreV1.load(dataRoot: oldRoot).entries.values.first(where: {
                       $0.role == .location && $0.identitySlug == "stage"
                   }) else { throw GateBlocked("The original preview did not produce genuine approved Storyboard and References evidence.") }
@@ -240,8 +231,20 @@ enum ProductionPackRecoveryAcceptance {
             oldStorySHA256 = try FileDigest.sha256(of: oldRoot.appendingPathComponent(PipelineLayout.treatmentCurrentFile))
             oldIdentitySHA256 = identity.sha256
         } else {
-            document = try await VideoProject.load(from: projectURL, agentService: isolatedAgent())
-            document.makeWindowControllers(); NSDocumentController.shared.addDocument(document)
+            let flow = try await MusicvideoHostFlowAcceptance.openExisting(projectURL: projectURL,
+                evidenceURL: output.appendingPathComponent("legacy-intake"))
+            let track = output.appendingPathComponent("Retained original song.wav")
+            try FullflowAcceptanceFixture.writeTone(to: track, duration: 4.3)
+            try await flow.beginTrackIntake(track: track, lyrics: nil)
+            document = flow.document
+            let gates = try YAMLArtifactStore(dataRoot: flow.dataRoot).load(Gates.self, at: PipelineLayout.gatesFile)
+            guard gates.gates.filter({ $0.value.approved }).keys.sorted() == ["project_init"],
+                  document.editorViewModel.projectState?.nextPhaseName == "analysis",
+                  let preparedTimeline = timelineWithRetainedSong(document.editorViewModel, initialTimeline: initialTimeline,
+                      initialVideoEntry: initialVideoEntry) else {
+                throw GateBlocked("The legacy Track intake did not leave only Project Init approved, Analysis current and the original cut beside its song.")
+            }
+            timeline = preparedTimeline
         }
         AppState.shared.showEditor(for: document)
         guard let editorWindow = document.windowControllers.first?.window else { throw GateBlocked("The legacy editor window did not open.") }
@@ -251,10 +254,7 @@ enum ProductionPackRecoveryAcceptance {
         window.setContentSize(AppTheme.Window.projectMin)
         let driver = ProductionVisualSourcesDriver(window: window, output: output, name: "pack-recovery-before-restart")
         do {
-            try await focus(editorWindow, driver: driver)
-            if !document.editorViewModel.agentPanelVisible {
-                try await AppNativeMenuAcceptance.choose(["View", "Agent Panel"], in: editorWindow, driver: driver)
-            }
+            try await showAgentPanel(document.editorViewModel, window: editorWindow, driver: driver)
             let pointSize = try await measureComposerFont(driver: driver, window: editorWindow, scale: scale)
             let wasEdited = document.isDocumentEdited
             guard wasEdited else { throw GateBlocked("The native composer edit did not mark its document edited.") }
@@ -375,21 +375,24 @@ enum ProductionPackRecoveryAcceptance {
         window.setContentSize(AppTheme.Window.projectMin)
         let driver = ProductionVisualSourcesDriver(window: window, output: output, name: "pack-recovery-after-restart")
         do {
+            let retainedPhases = flow == nil ? ["project_init"] : ["project_init", "analysis"]
             let histories = try await Task.detached { try ProductionWorkflowRecoveryMigration.readCommittedHistories(staging: working) }.value
-            guard histories.contains(where: { $0.intent == reset && $0.completed && $0.retainedStartupPhases == (flow == nil ? [] : ["project_init", "analysis"]) }),
+            guard histories.contains(where: { $0.intent == reset && $0.completed && $0.retainedStartupPhases == retainedPhases }),
                   ProjectPluginSettings.bindingResolution(projectURL: working) == .bound(state.target),
                   ProjectPluginSettings.bindingResolution(projectURL: state.projectURL) == .bound(state.source),
                   document.editorViewModel.timeline == state.timeline,
                   try await Task.detached(operation: { try inventory(state.projectURL) }).value == state.savedFiles else {
                 throw GateBlocked("The real Recovery upgrade changed the saved project, native cut, pin or history.")
             }
-            try await Task.detached { try ProductionWorkflowRecoveryMigration.requireCompleted(reset, staging: working) }.value
+            let restoredIntake = flow == nil ? nil
+                : RestoredIntake(binding: state.target, phase: "brief", stepID: "brief.script", title: "Existing story")
+            try await Task.detached {
+                try requireRetainedRecovery(reset, staging: working, savedProject: state.projectURL, restoredIntake: restoredIntake)
+            }.value
             let gates = try YAMLArtifactStore(dataRoot: root).load(Gates.self, at: PipelineLayout.gatesFile)
             let namespace = try JSONArtifactStore(dataRoot: root).load(ProductionWorkflowRecoveryMigration.OutputNamespace.self,
                 at: ProductionWorkflowRecoveryMigration.OutputNamespace.relativePath)
-            guard gates.gates.allSatisfy({ phase, gate in
-                gate.approved == (flow != nil && ["project_init", "analysis"].contains(phase))
-            }),
+            guard gates.gates.allSatisfy({ phase, gate in gate.approved == retainedPhases.contains(phase) }),
                   namespace.protectedPaths.contains("pipeline/frames/Retained original still.png") else {
                 throw GateBlocked("The new production workflow silently retained approval or lost its output protection.")
             }
@@ -399,7 +402,7 @@ enum ProductionPackRecoveryAcceptance {
             } catch is ProductionWorkflowRecoveryMigration.MigrationError { }
             _ = try ProductionWorkflowRecoveryMigration.outputPath(area: "frames", leaf: "Future frame.png", dataRoot: root)
             await document.editorViewModel.refreshEngineState()
-            let nextPhase = flow == nil ? "project_init" : "brief"
+            let nextPhase = flow == nil ? "analysis" : "brief"
             guard document.editorViewModel.projectState?.nextPhaseName == nextPhase else {
                 throw GateBlocked("The upgraded native workflow did not resume at " + nextPhase + ".")
             }
@@ -418,10 +421,7 @@ enum ProductionPackRecoveryAcceptance {
                 let beforeSession = try Data(contentsOf: working.appendingPathComponent(sessionPath))
                 try beforeSession.write(to: output.appendingPathComponent("pack-recovery-session-before-input.json"), options: .atomic)
                 // The supervised client for the restart starts only after the initial process has exited.
-                try await focus(window, driver: driver, seconds: 180)
-                if !document.editorViewModel.agentPanelVisible {
-                    try await AppNativeMenuAcceptance.choose(["View", "Agent Panel"], in: window, driver: driver)
-                }
+                try await showAgentPanel(document.editorViewModel, window: window, driver: driver, focusSeconds: 180)
                 pointSize = try await measureComposerFont(driver: driver, window: window, scale: scale)
                 try document.checkpointForProductionUpgrade()
                 let afterSession = try Data(contentsOf: working.appendingPathComponent(sessionPath))
@@ -437,12 +437,13 @@ enum ProductionPackRecoveryAcceptance {
                 "projectURL": state.projectURL.path, "recoveryURL": working.path, "source": state.source.version,
                 "target": state.target.version, "historyFingerprint": reset.fingerprint, "savedUnchanged": flow == nil,
                 "savedUnchangedBeforeContinuationSave": true,
-                "timelineUnchanged": document.editorViewModel.timeline == state.timeline, "canonicalHistoryVerified": true, "allApprovalsReset": flow == nil, "productionApprovalsReset": true,
+                "timelineUnchanged": document.editorViewModel.timeline == state.timeline, "canonicalHistoryVerified": true, "retainedStartupApprovals": retainedPhases, "productionApprovalsReset": true,
                 "mediaNamespaceProtected": true, "requestedVersionAfterIntent": requestedAfterIntent as Any? ?? NSNull(),
                 "nextPhase": nextPhase, "driver": driver.result(), "effectiveScale": try viewport(window, scale: scale)["scale"]!,
                 "viewport": [window.contentView?.bounds.width ?? 0, window.contentView?.bounds.height ?? 0],
                 "renderedFontPointSize": pointSize,
-                "localFakes": [flow == nil ? "agent readiness only; no API key or agent run" : "existing RecordingRuntime; supplied creative proposals; no live LLM",
+                "localFakes": [flow == nil ? "existing RecordingRuntime for the Track intake handoffs before restart; agent readiness only after restart; no API key or live LLM"
+                    : "existing RecordingRuntime; supplied creative proposals; no live LLM",
                     "catalog ZIP transport only"], "providerGeneration": false]
             if let flow {
                 result["approvedResume"] = try await continueApprovedPreview(flow: flow, state: state,
@@ -562,6 +563,40 @@ enum ProductionPackRecoveryAcceptance {
         try await driver.wait("editor window key", seconds: seconds) { AppNativeMenuAcceptance.isFrontKey(window) }
     }
 
+    // Opening ends with the harness's async intake reconciliation, which can show the panel and own the composer.
+    private static func showAgentPanel(_ editor: EditorViewModel, window: NSWindow, driver: ProductionVisualSourcesDriver,
+                                       focusSeconds: Double = 10) async throws {
+        await editor.refreshEngineState()
+        let service = editor.agentService
+        if service.isStreaming || service.composerBlocker != nil {
+            let owner = service.pendingDialog.map { "\"\($0.title)\"" } ?? "a pending agent decision or turn"
+            throw GateBlocked("The opened Recovery project has no free composer: \(owner) owns the input.")
+        }
+        try await focus(window, driver: driver, seconds: focusSeconds)
+        if !editor.agentPanelVisible {
+            try await AppNativeMenuAcceptance.choose(["View", "Agent Panel"], in: window, driver: driver)
+        }
+        try await driver.wait("native Recovery Agent Panel shown") {
+            editor.agentPanelVisible && WorkspaceUIAcceptance.probeFrame(identifier: "production.activity", in: window) != nil
+        }
+    }
+
+    private static func timelineWithRetainedSong(_ editor: EditorViewModel, initialTimeline: Timeline,
+                                                 initialVideoEntry: MediaManifestEntry) -> Timeline? {
+        let prepared = editor.timeline
+        var originalVideo = prepared
+        originalVideo.tracks.removeAll { $0.type == .audio }
+        let songClips = prepared.tracks.filter { $0.type == .audio }.flatMap(\.clips)
+        guard originalVideo == initialTimeline, prepared.tracks.count == 2,
+              editor.mediaManifest.entries.filter({ $0.id == initialVideoEntry.id }) == [initialVideoEntry],
+              let songID = editor.mediaManifest.songAnchorAssetId,
+              let song = editor.mediaManifest.entries.first(where: { $0.id == songID && $0.type == .audio }),
+              songClips.count == 1, songClips[0].mediaRef == songID, songClips[0].startFrame == 0,
+              songClips[0].durationFrames == Int((song.duration * Double(prepared.fps)).rounded()),
+              songClips[0].trimStartFrame == 0, songClips[0].trimEndFrame == 0 else { return nil }
+        return prepared
+    }
+
     private static func measureComposerFont(driver: ProductionVisualSourcesDriver, window: NSWindow, scale: Double) async throws -> Double {
         let id = "agent.composer.input"
         let task = "Apply a project change"
@@ -630,6 +665,100 @@ enum ProductionPackRecoveryAcceptance {
                 + ((view as? NSButton).map { [$0.title] } ?? []) + view.subviews.flatMap(text)
         }
         return window.contentView.map { text($0).joined(separator: "\n") } ?? ""
+    }
+
+    private struct RestoredIntake: Sendable {
+        let binding: ProjectPackBinding
+        let phase: String
+        let stepID: String
+        let title: String
+    }
+
+    // The reopened document may checkpoint only its own files; every other retained byte stays exact.
+    nonisolated private static func requireRetainedRecovery(_ reset: ProductionWorkflowRecoveryMigration.Intent, staging: URL,
+                                                            savedProject: URL, restoredIntake: RestoredIntake?) throws {
+        try ProductionWorkflowRecoveryMigration.requireCommittedHistory(reset, staging: staging)
+        guard case .pack(let target) = reset.target, let root = DataRootResolver.dataRoot(of: staging) else {
+            throw GateBlocked("The Recovery copy has no production pack workflow.")
+        }
+        let archive = root.appendingPathComponent("migration-history/" + reset.fingerprint)
+        let history = try JSONDecoder().decode(ProductionWorkflowRecoveryMigration.History.self,
+            from: Data(contentsOf: archive.appendingPathComponent("manifest.v1.json")))
+        let replaceable = Set(["pipeline/" + PipelineLayout.gatesFile, "pipeline/" + PipelineLayout.lineageFile, ProjectPluginSettings.filename])
+        for original in reset.files {
+            let current = staging.appendingPathComponent(original.path)
+            if reset.archivePaths.contains(original.path) {
+                guard try FileDigest.sha256(of: archive.appendingPathComponent(original.path)) == original.sha256,
+                      replaceable.contains(original.path) || !FileManager.default.fileExists(atPath: current.path) else {
+                    throw GateBlocked("The Recovery archive or working copy changed archived bytes: \(original.path)")
+                }
+                continue
+            }
+            if replaceable.contains(original.path) { continue }
+            guard FileManager.default.fileExists(atPath: current.path) else {
+                throw GateBlocked("The Recovery copy lost a retained file: \(original.path)")
+            }
+            if try FileDigest.sha256(of: current) == original.sha256 { continue }
+            try requireCheckpointedContent(original, current: current, savedProject: savedProject, restoredIntake: restoredIntake)
+        }
+        let gates = try YAMLArtifactStore(dataRoot: root).load(Gates.self, at: PipelineLayout.gatesFile)
+        let lineage = try PipelineLineageStore.loadIfPresent(dataRoot: root)
+        let namespace = try JSONArtifactStore(dataRoot: root).load(ProductionWorkflowRecoveryMigration.OutputNamespace.self,
+            at: ProductionWorkflowRecoveryMigration.OutputNamespace.relativePath)
+        guard ProjectPluginSettings.bindingResolution(projectURL: staging) == .bound(target),
+              ProjectPluginSettings.productionContractResolution(projectURL: staging) == .absent,
+              gates.gates.filter({ $0.value.approved }).keys.sorted() == history.retainedStartupPhases.sorted(),
+              Set(gates.gates.keys) == Set(ProductionWorkflowV2.musicvideoPhases),
+              Set(lineage?.phases.keys.map { $0 } ?? []) == Set(history.retainedStartupPhases),
+              history.retainedStartupPhases.allSatisfy({ ["project_init", "analysis"].contains($0) }),
+              namespace.schema == "production-output-namespace/v1" else {
+            throw GateBlocked("The Recovery pin, gates, lineage or output namespace differ from the committed migration.")
+        }
+    }
+
+    nonisolated private static func requireCheckpointedContent(_ original: ProductionWorkflowRecoveryMigration.File, current: URL,
+                                                               savedProject: URL, restoredIntake: RestoredIntake?) throws {
+        let path = original.path
+        let isSession = path.hasPrefix(ChatSessionStore.dirName + "/") && path.hasSuffix(".json") && path.split(separator: "/").count == 2
+        guard [Project.timelineFilename, Project.manifestFilename, Project.generationLogFilename].contains(path) || isSession else {
+            throw GateBlocked("The Recovery copy changed retained bytes outside the document checkpoint: \(path)")
+        }
+        let saved = savedProject.appendingPathComponent(path)
+        guard try FileDigest.sha256(of: saved) == original.sha256 else {
+            throw GateBlocked("The saved project no longer holds the migrated original of \(path).")
+        }
+        let before = try Data(contentsOf: saved), after = try Data(contentsOf: current)
+        let decoder = JSONDecoder()
+        let equal: Bool
+        switch path {
+        case Project.timelineFilename: equal = try decoder.decode(Timeline.self, from: before) == decoder.decode(Timeline.self, from: after)
+        case Project.manifestFilename: equal = try decoder.decode(MediaManifest.self, from: before) == decoder.decode(MediaManifest.self, from: after)
+        case Project.generationLogFilename:
+            equal = try decoder.decode(GenerationLog.self, from: before) == decoder.decode(GenerationLog.self, from: after)
+        default: equal = try checkpointedSessionMatches(before, after, restoredIntake: restoredIntake)
+        }
+        guard equal else { throw GateBlocked("The document checkpoint changed the content of \(path).") }
+    }
+
+    // Only the restored intake may add its empty decision, which also stamps the session's updatedAt.
+    nonisolated private static func checkpointedSessionMatches(_ before: Data, _ after: Data, restoredIntake: RestoredIntake?) throws -> Bool {
+        func content(_ data: Data, without keys: [String]) throws -> NSDictionary {
+            guard var object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                throw GateBlocked("A restored chat session is not a JSON object.")
+            }
+            for key in keys { object.removeValue(forKey: key) }
+            return object as NSDictionary
+        }
+        if try content(before, without: []).isEqual(content(after, without: [])) { return true }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let saved = try decoder.decode(ChatSession.self, from: before), restored = try decoder.decode(ChatSession.self, from: after)
+        guard let restoredIntake, saved.decision == nil, let decision = restored.decision, let key = decision.intakeKey,
+              decision.dialog.purpose == .workflowIntake, decision.dialog.title == restoredIntake.title,
+              decision.origin == .direct, decision.draft == AgentDialogDraft(), decision.selections.isEmpty,
+              key.packBinding == restoredIntake.binding, key.phase == restoredIntake.phase, key.stepID == restoredIntake.stepID,
+              key.itemNumber == nil, !key.isRepeat else { return false }
+        return try content(before, without: ["updatedAt", "decision"]).isEqual(content(after, without: ["updatedAt", "decision"]))
     }
 
     nonisolated private static func inventory(_ root: URL) throws -> [ProductionWorkflowRecoveryMigration.File] {

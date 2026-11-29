@@ -137,8 +137,10 @@ final class FileDialogTests: XCTestCase {
             let project = base.appendingPathComponent("fixture/Pinned original format.ngv")
             let movie = Step.open(project.appendingPathComponent("media/Retained original moving shot.mov"))
             return [movie, movie, movie, .directory(project)]
-        case "packrecovery-start", "packrecovery-finish":
-            // Activation only: the stable upgrade journey opens no file panel.
+        case "packrecovery-start":
+            return [.open(base.appendingPathComponent("Retained original song.wav"))]
+        case "packrecovery-finish":
+            // Activation only: the resumed stable journey opens no file panel.
             return []
         case "bpy", "bpy-storage-isolation":
             var steps: [Step] = []
