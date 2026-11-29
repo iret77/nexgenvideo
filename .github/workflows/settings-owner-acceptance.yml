@@ -208,7 +208,7 @@ jobs:
           python3 scripts/release_acceptance_identity.py restore --identity "$RUNNER_TEMP/settings-release-input" \
             --identity-sha256 "$NGV_IDENTITY_SHA" --output "$RUNNER_TEMP/settings-runtime"
       - name: Restore the app producer’s file dialog XCTest
-        if: matrix.family == 'settings' || matrix.family == 'packresume172'
+        if: matrix.family == 'settings' || matrix.family == 'packresume172' || matrix.family == 'packrecovery'
         uses: ./.github/actions/file-dialog-products
         env:
           PACKAGING_PRODUCER_SOURCE: ${{ inputs.release_binding != '' && fromJSON(inputs.release_binding).packaging.producerSourceSHA || '' }}

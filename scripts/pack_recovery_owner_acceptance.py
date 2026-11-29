@@ -581,9 +581,12 @@ def main():
     if before is not None:
         before.update(targetArchiveSHA256=digest(args.target_pack_zip), baselineArchiveSHA256=digest(args.baseline_pack_zip))
         (output / "byte-binding-before.json").write_text(json.dumps(before, indent=2) + "\n")
-    dialogs = args.scenario == PREVIEW_PROFILE and bool(os.environ.get("NGV_FILE_DIALOG_PRODUCTS"))
+    dialogs = bool(os.environ.get("NGV_FILE_DIALOG_PRODUCTS"))
+    # The stable journey opens no file panel; its supervised client only brings each owned process to the foreground.
+    start_case, finish_case = (("packresume-start", "packresume-finish") if args.scenario == PREVIEW_PROFILE
+                               else ("packrecovery-start", "packrecovery-finish"))
     with ExitStack() as clients, (output / "pack-recovery.log").open("w") as log:
-        first = clients.enter_context(session(executable.parents[2], env, output, "packresume-start" if dialogs else None,
+        first = clients.enter_context(session(executable.parents[2], env, output, start_case if dialogs else None,
                                              scale=round(args.scale * 100)))
         process = subprocess.Popen([str(executable), "-NSTreatUnknownArgumentsAsOpen", "NO",
                                     "-ApplePersistenceIgnoreState", "YES", "-interfaceTextScale", str(args.scale),
@@ -601,7 +604,7 @@ def main():
                 raise RuntimeError("The actual initial native pack-upgrade process failed: " + detail)
             clients.close()
             if dialogs:
-                second = clients.enter_context(session(executable.parents[2], env, output, "packresume-finish",
+                second = clients.enter_context(session(executable.parents[2], env, output, finish_case,
                                                        scale=round(args.scale * 100)))
                 resumed_record = output / "pack-recovery-process-resumed.json"
                 while not resumed_record.exists() and time.monotonic() < deadline:
