@@ -7,9 +7,14 @@ enum PostproductionControlsAcceptance {
     static func run(editor: EditorViewModel, clipID: String, window: NSWindow,
                     driver: ProductionVisualSourcesDriver) async throws -> [String: Any] {
         let baseline = editor.timeline
+        let found = editor.clipFor(id: clipID)
         guard editor.selectedClipIds == [clipID], editor.activePreviewTab == .timeline,
-              let selected = editor.clipFor(id: clipID), selected.contains(timelineFrame: editor.currentFrame),
-              (selected.effects ?? []).isEmpty else { throw GateBlocked("Finishing needs a selected ungraded clip at its actual playhead.") }
+              let selected = found, selected.contains(timelineFrame: editor.currentFrame),
+              (selected.effects ?? []).isEmpty else {
+            throw GateBlocked("Finishing needs a selected ungraded clip at its actual playhead (selected: \(editor.selectedClipIds.sorted()), "
+                + "target: \(clipID), preview: \(editor.activePreviewTab.id), frame: \(editor.currentFrame), "
+                + "clip: \(found.map { "\($0.startFrame)..<\($0.endFrame)" } ?? "missing"), effects: \((found?.effects ?? []).map(\.type))).")
+        }
         let ungraded = try await readablePreview(editor)
         var verified: [String] = []
         func clip() -> Clip? { editor.clipFor(id: clipID) }
