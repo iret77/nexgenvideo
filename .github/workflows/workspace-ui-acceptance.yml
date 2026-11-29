@@ -335,7 +335,7 @@ jobs:
     needs: [source, bpy-source]
     if: inputs.runtime_artifact == '' && inputs.runtime_run_id == ''
     runs-on: macrunner
-    timeout-minutes: 25
+    timeout-minutes: 45
     outputs:
       app_ready: ${{ steps.upload_app.outcome == 'success' && steps.upload_app.outputs.artifact-id != '' }}
       app_artifact_id: ${{ steps.upload_app.outputs.artifact-id }}
