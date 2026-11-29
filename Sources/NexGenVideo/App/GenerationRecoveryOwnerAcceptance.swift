@@ -94,7 +94,7 @@ enum GenerationRecoveryOwnerAcceptance {
         } else if stage == "resume" {
             try await resume(document: document, bytes: bytes, driver: driver, window: window)
         } else {
-            try await historyWithoutAuthority(document: document, driver: driver, window: window, session: session)
+            try await historyWithoutAuthority(document: document, driver: driver, window: window, session: session, configuredBeforeLoad: configuredBeforeLoad)
         }
         } catch { driver.failure(error); throw error }
         guard let home = editor.workingRoot else { throw GateBlocked("The recovery project closed before evidence capture.") }
@@ -145,25 +145,27 @@ enum GenerationRecoveryOwnerAcceptance {
             try closed.0.write(to: directory.appendingPathComponent("authoritylost-closed-batch.json"), options: .atomic)
             try closed.1.write(to: directory.appendingPathComponent("authoritylost-closed-journal.json"), options: .atomic)
             try closed.2.write(to: directory.appendingPathComponent("authoritylost-closed-spend.json"), options: .atomic)
-            guard try JSONDecoder().decode(GenerationBatch.self, from: closed.0) == snapshot.batch,
-                  try JSONDecoder().decode(GenerationBatchJournal.self, from: closed.1) == snapshot.journal,
-                  try GenerationPackageV1.canonicalData(JSONDecoder().decode(GenerationLog.self, from: closed.2))
-                    == Data(contentsOf: directory.appendingPathComponent("authoritylost-spend.json")) else {
+            let closedHistoryMatches = try JSONDecoder().decode(GenerationBatch.self, from: closed.0) == snapshot.batch
+                && JSONDecoder().decode(GenerationBatchJournal.self, from: closed.1) == snapshot.journal
+                && GenerationPackageV1.canonicalData(JSONDecoder().decode(GenerationLog.self, from: closed.2))
+                    == Data(contentsOf: directory.appendingPathComponent("authoritylost-spend.json"))
+            guard closedHistoryMatches else {
                 throw GateBlocked("Closing history changed the saved batch, journal or spend history.")
             }
             let finalTasks = await withCheckedContinuation { continuation in
                 session.getAllTasks { tasks in continuation.resume(returning: tasks.count) }
             }
-            guard finalTasks == 0, editor.generationService.reconcilingHomes.isEmpty,
+            let documentClosed = editor.workingRoot == nil && !window.isVisible
+            guard documentClosed, finalTasks == 0, editor.generationService.reconcilingHomes.isEmpty,
                   GenerationRecoveryHTTP.requests.isEmpty, GenerationRecoveryHTTP.billingRequests.isEmpty else {
                 throw GateBlocked("Provider work appeared while reading the closed history package.")
             }
-            try driver.record("history-only document closed after restoration", fields: ["documentClosed": true,
+            try driver.record("history-only document closed after restoration", fields: ["documentClosed": documentClosed,
                 "providerRequests": GenerationRecoveryHTTP.requests.count, "billingLookups": GenerationRecoveryHTTP.billingRequests.count,
                 "sessionTasks": finalTasks,
                 "reconcilingProjects": editor.generationService.reconcilingHomes.count,
                 "quiescenceSeconds": elapsed, "quiescenceSamples": samples.count,
-                "savedPackageHistoryReadAfterClose": true])
+                "savedPackageHistoryReadAfterClose": closedHistoryMatches])
         }
         try JSONEncoder().encode(GenerationRecoveryHTTP.billingRequests).write(to: directory.appendingPathComponent(stage + "-billing.json"), options: .atomic)
         guard GenerationRecoveryHTTP.unexpected.isEmpty else { throw GateBlocked("Unexpected recovery transport request: " + GenerationRecoveryHTTP.unexpected.joined(separator: ", ")) }
@@ -223,10 +225,15 @@ enum GenerationRecoveryOwnerAcceptance {
         try driver.capture("remaining-canceled-known-job-retained", target: stoppedActivity)
         guard let home = editor.workingRoot else { throw GateBlocked("The recovery project closed during its batch.") }
         let snapshot = try GenerationBatchStore.load(id: batch.id, home: home)
+        let stoppedStates = snapshot.journal.executions.map(\.state)
+        let submissions = GenerationRecoveryHTTP.requests.filter({ $0.method == "POST" }).count
         guard let firstID = snapshot.journal.executions[0].outputAssetIDs.first,
-              let first = editor.mediaAssets.first(where: { $0.id == firstID }),
-              try FileDigest.sha256(of: first.url) == FileDigest.sha256(of: bytes),
-              GenerationRecoveryHTTP.requests.filter({ $0.method == "POST" }).count == 2 else {
+              let first = editor.mediaAssets.first(where: { $0.id == firstID }) else {
+            throw GateBlocked("Native stop discarded the completed result.")
+        }
+        let completedRetained = try stoppedStates.first == .complete && FileDigest.sha256(of: first.url) == FileDigest.sha256(of: bytes)
+        let thirdCanceledWithoutSubmission = stoppedStates.count == 3 && stoppedStates[2] == .canceled && submissions == 2
+        guard completedRetained, thirdCanceledWithoutSubmission else {
             throw GateBlocked("Native stop discarded the completed result or submitted the canceled request.")
         }
         let saved = Saved(processID: ProcessInfo.processInfo.processIdentifier, batchID: batch.id, itemIDs: items.map(\.id),
@@ -244,8 +251,8 @@ enum GenerationRecoveryOwnerAcceptance {
         try FileManager.default.copyItem(at: try require(document.fileURL), to: driver.output.appendingPathComponent("History only.ngv"))
         try Data(contentsOf: first.url).write(to: driver.output.appendingPathComponent("first-output.wav"))
         try driver.record("native queued requests stopped before process restart", fields: ["batchID": batch.id,
-            "acceptedRequestID": saved.acceptedRequestID, "providerSubmissions": 2,
-            "completedRetained": true, "thirdCanceledWithoutSubmission": true])
+            "acceptedRequestID": saved.acceptedRequestID, "providerSubmissions": submissions,
+            "completedRetained": completedRetained, "thirdCanceledWithoutSubmission": thirdCanceledWithoutSubmission])
     }
 
     private static func resume(document: VideoProject, bytes: Data, driver: ProductionVisualSourcesDriver, window: NSWindow) async throws {
@@ -279,17 +286,23 @@ enum GenerationRecoveryOwnerAcceptance {
               GenerationRecoveryHTTP.requests.contains(where: { $0.url.hasSuffix(saved.acceptedRequestID + "/status") }) else {
             throw GateBlocked("Restart lost a result, changed the known job identity, or submitted another paid request.")
         }
+        let resumedStates = snapshot.journal.executions.map(\.state)
+        let completedRetained = try resumedStates.first == .complete && FileDigest.sha256(of: first.url) == saved.firstOutputSHA256
+        let thirdStillCanceled = resumedStates.count == 3 && resumedStates[2] == .canceled
+        let resumedSubmissions = GenerationRecoveryHTTP.requests.filter({ $0.method == "POST" }).count
         try await driver.click("generation-batch.open." + first.id, in: activity)
         try await driver.wait("native completed-result selection") { editor.selectedMediaAssetIds == [first.id] }
+        let firstOpened = editor.selectedMediaAssetIds == [first.id]
         let history = try await activityWindow(parent: window, driver: driver, identifier: "generation-batch.open." + second.id)
         try await driver.click("generation-batch.open." + second.id, in: history)
         try await driver.wait("native resumed-result selection") { editor.selectedMediaAssetIds == [second.id] }
+        let nativeHistoryResultsOpened = firstOpened && editor.selectedMediaAssetIds == [second.id]
         try driver.capture("restarted-history-and-results", target: history)
         try Data(contentsOf: second.url).write(to: driver.output.appendingPathComponent("second-output.wav"))
         try driver.record("actual process restart resumes only the recorded audio job", fields: ["previousProcessID": saved.processID,
-            "acceptedRequestID": saved.acceptedRequestID, "providerSubmissions": 0,
+            "acceptedRequestID": saved.acceptedRequestID, "providerSubmissions": resumedSubmissions,
             "firstOutputSHA256": try FileDigest.sha256(of: first.url), "secondOutputSHA256": try FileDigest.sha256(of: second.url),
-            "completedRetained": true, "thirdStillCanceled": true, "nativeHistoryResultsOpened": true])
+            "completedRetained": completedRetained, "thirdStillCanceled": thirdStillCanceled, "nativeHistoryResultsOpened": nativeHistoryResultsOpened])
         window.makeKeyAndOrderFront(nil)
         try driver.pressKey(1, characters: "s", modifiers: .command, in: window)
         try await driver.wait("save resumed outputs before testing older saved history", seconds: 30) { !document.isDocumentEdited }
@@ -303,7 +316,7 @@ enum GenerationRecoveryOwnerAcceptance {
     }
 
     private static func historyWithoutAuthority(document: VideoProject, driver: ProductionVisualSourcesDriver,
-                                                window: NSWindow, session: URLSession) async throws {
+                                                window: NSWindow, session: URLSession, configuredBeforeLoad: Bool) async throws {
         let editor = document.editorViewModel
         let saved = try JSONDecoder().decode(Saved.self, from: Data(contentsOf: driver.output.appendingPathComponent("state.json")))
         guard saved.processID != ProcessInfo.processInfo.processIdentifier, !editor.recoveredUnsavedWork else {
@@ -313,10 +326,12 @@ enum GenerationRecoveryOwnerAcceptance {
             throw GateBlocked("The actual project restoration pass did not start.")
         }
         await restoration.value
-        guard !restoration.isCancelled, let home = editor.workingRoot,
-              editor.generationService.lastReconciliation[home] != nil,
-              editor.generationService.reconciliation.session === session,
-              !editor.generationService.reconcilingHomes.contains(home) else {
+        guard let home = editor.workingRoot else { throw GateBlocked("The history-only project closed during restoration.") }
+        let restorationCompleted = !restoration.isCancelled
+        let reconciliationCompleted = editor.generationService.lastReconciliation[home] != nil
+            && !editor.generationService.reconcilingHomes.contains(home)
+        guard restorationCompleted, reconciliationCompleted, configuredBeforeLoad,
+              editor.generationService.reconciliation.session === session else {
             throw GateBlocked("The actual provider reconciliation pass did not finish.")
         }
         try await driver.wait("saved batch is history only on a host without authority") {
@@ -352,8 +367,9 @@ enum GenerationRecoveryOwnerAcceptance {
         try Data(contentsOf: first.url).write(to: driver.output.appendingPathComponent("history-output.wav"))
         try driver.record("missing local authority preserves readable history without execution", fields: [
             "projectKey": editor.projectId ?? "", "coordinatorIdle": editor.generationBatchCoordinator.activeBatchID == nil,
-            "restorationCompleted": true, "reconciliationCompleted": true,
-            "configurationInstalledBeforeRestoration": true, "injectedSessionRetained": true,
+            "restorationCompleted": restorationCompleted, "reconciliationCompleted": reconciliationCompleted,
+            "configurationInstalledBeforeRestoration": configuredBeforeLoad,
+            "injectedSessionRetained": editor.generationService.reconciliation.session === session,
             "reconciledAt": editor.generationService.lastReconciliation[home]?.timeIntervalSince1970 ?? 0,
             "billingLookups": GenerationRecoveryHTTP.billingRequests.count,
             "coordinatorErrorFree": editor.generationBatchCoordinator.error == nil,
