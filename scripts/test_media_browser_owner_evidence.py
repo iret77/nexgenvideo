@@ -287,7 +287,8 @@ class MediaBrowserOwnerEvidenceTests(unittest.TestCase):
             "oldGeneration": "20000000-0000-4000-8000-000000000001", "newGeneration": "20000000-0000-4000-8000-000000000002",
             "originalHashes": {path.name: self.digest(path) for path in original.iterdir()}, "externalHashes": hashes,
             "oldQueryCompletedWhileCurrentHeld": True, "currentOnlySettled": True,
-            "original": original.name, "copy": copied.name, "isolatedQueryEncoder": True, "liveSearchModel": False}
+            "original": original.name, "copy": copied.name, "encodedQueries": ["harbor", "old-cut"],
+            "isolatedQueryEncoder": True, "liveSearchModel": False}
         task_ids = ["30000000-0000-4000-8000-00000000000" + str(i) for i in range(1, 5)]
         value["startedQueries"] = [{"taskID": identifier, "query": query, "generation": value[field]}
             for identifier, query, field in ((task_ids[0], "old-cut", "oldGeneration"),
@@ -327,6 +328,7 @@ class MediaBrowserOwnerEvidenceTests(unittest.TestCase):
 
     def test_search_overlap_requires_old_completion_and_unchanged_external_bytes(self):
         for key, value in (("completedTaskIDs", []), ("preparedResults", []), ("oldQueryCompletedWhileCurrentHeld", False),
+                           ("currentOnlySettled", False), ("isolatedQueryEncoder", False), ("encodedQueries", ["old-cut"]),
                            ("newGeneration", self.row["searchSaveAs"]["oldGeneration"])):
             changed = copy.deepcopy(self.row)
             changed["searchSaveAs"][key] = value

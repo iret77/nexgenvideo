@@ -39,7 +39,8 @@ def search_overlap(value, directory, interactions):
         uuid.UUID(value[field])
     if (value["originalID"] == value["copyID"] or value["oldGeneration"] == value["newGeneration"]
         or any(value.get(key) is not True for key in ("oldQueryCompletedWhileCurrentHeld", "currentOnlySettled", "isolatedQueryEncoder"))
-        or value.get("liveSearchModel") is not False):
+        or value.get("liveSearchModel") is not False
+        or not isinstance(value.get("encodedQueries"), list) or not {"old-cut", "harbor"}.issubset(value["encodedQueries"])):
         return False
     original, copied = _local(directory, value["original"]), _local(directory, value["copy"])
     if original == copied or _hashes(original) != value["originalHashes"]:
