@@ -2934,7 +2934,9 @@ extension WorkspaceUIAcceptance {
                 return "the conversation is not shown beside the open decision"
             }
             let pixel = 1 / max(window.backingScaleFactor, 1)
-            let height = transcript.convert(transcript.visibleRect, to: host).intersection(host.bounds).height
+            // Since macOS 14 visibleRect may extend past the view's own bounds.
+            let visible = transcript.visibleRect.intersection(transcript.bounds)
+            let height = visible.isEmpty ? 0 : transcript.convert(visible, to: host).intersection(host.bounds).height
             guard height >= AppTheme.ComponentSize.agentTranscriptMinHeight * scale - pixel else {
                 return "the open decision collapsed the conversation to \(height) pt"
             }
