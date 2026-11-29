@@ -701,7 +701,11 @@ extension MusicvideoHostFlowAcceptance {
             let oldAnalysis = try retain(selected.analysis.path, as: "playback-reanalysis-old-analysis.json")
             _ = try capture("initial-native-excerpt")
             let beforeRewind = try retain(PipelineLayout.gatesFile, as: "playback-reanalysis-before-rewind.yaml")
-            try await driver.menu("pipeline.overview.actions.analysis", title: "Rewind to here…", in: window)
+            try await driver.click("pipeline.overview.select.analysis", in: window, enabled: false)
+            try await driver.wait("approved Audio Analysis offers revision") {
+                self.editor.productionSelectedPhase == "analysis" && driver.state("pipeline.overview.dock.revise", in: self.window) == true
+            }
+            try await driver.click("pipeline.overview.dock.revise", in: window)
             try await SettingsOwnerAcceptance.dialog("Rewind to " + PhaseDisplay.label("analysis"), driver: driver)
             try await driver.wait("actual analysis rewind") { self.editor.projectState?.nextPhaseName == "analysis" && !self.service.isStreaming }
             try await driver.click("pipeline.overview.select.analysis", in: window, enabled: false)

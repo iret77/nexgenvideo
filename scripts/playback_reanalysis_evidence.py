@@ -76,7 +76,9 @@ def validate(directory, current_gates, scale):
             and second['nextPhase'] == second['handoffPhase'] == 'brief' and second['handoffHidden'] is True
             and second['blockedBeforeApproval'] is True and second['readyBeforeClick'] is True and second['approvedPersisted'] is True,
             'Current phase join lost the actual second native analysis approval')
-    rewinds = [i for i, e in enumerate(events) if e.get('kind') == 'menu' and e.get('id') == 'pipeline.overview.actions.analysis' and e.get('item') == 'Rewind to here…']
+    selections = [i for i, e in enumerate(events) if e.get('kind') == 'pointer' and e.get('id') == 'pipeline.overview.select.analysis']
+    rewinds = [i for i, e in enumerate(events) if e.get('kind') == 'pointer' and e.get('id') == 'pipeline.overview.dock.revise'
+               and any(applies[0] < s < i for s in selections)]
     confirmations = [i for i, e in enumerate(events) if e.get('kind') == 'verified-state' and e.get('label') == 'native-dialog-pointer' and e.get('evidence', {}).get('title') == 'Rewind to Audio Analysis']
     continues = [i for i, e in enumerate(events) if e.get('kind') == 'pointer' and e.get('id') == 'pipeline.overview.dock.continue']
     approvals = [i for i, e in enumerate(events) if e.get('kind') == 'pointer' and e.get('id') == 'agent.gate.approve']
