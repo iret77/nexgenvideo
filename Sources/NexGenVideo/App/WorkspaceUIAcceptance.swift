@@ -3221,6 +3221,57 @@ extension WorkspaceUIAcceptance {
         var screenshots: [String] = []
         var decisions: [[String: Any]] = []
         var activityNavigation: [[String: Any]] = []
+        func unmet(_ conditions: KeyValuePairs<String, Bool>) -> [String] {
+            conditions.filter { !$0.value }.map(\.key)
+        }
+        func probeReport(_ identifier: String, in target: NSWindow) -> String {
+            guard let root = target.contentView else { return "\(identifier)=no content view" }
+            let found = probes(in: root, identifier: identifier)
+            guard !found.isEmpty else { return "\(identifier)=absent" }
+            let views: [String] = found.map { probe in
+                let frame = probe.convert(probe.bounds, to: root)
+                let probeView = probe as? AppRelaunchClickProbeView
+                let state = probeView?.acceptanceState.map { "\($0)" } ?? "nil"
+                let fields: [String] = [
+                    "window \(probe.window?.windowNumber ?? -1)", "hidden \(probe.isHiddenOrHasHiddenAncestor)",
+                    "frame \(frame.integral)", "inside \(root.bounds.contains(frame))",
+                    "state \(state)", "text \(probeView?.acceptanceText ?? "nil")",
+                ]
+                return "[" + fields.joined(separator: " ") + "]"
+            }
+            return "\(identifier)=" + views.joined(separator: " ")
+        }
+        func editorReport() -> String {
+            let maximized = editor.maximizedPanel.map { "\($0)" } ?? "nil"
+            let presentedMaximized = editor.presentedMaximizedPanel.map { "\($0)" } ?? "nil"
+            let decision = service.pendingGateApproval.map { "\($0.phase) \($0.id)" } ?? "nil"
+            let fields: [String] = [
+                "workspace \(editor.workspaceFocus.rawValue)", "phase \(editor.productionSelectedPhase ?? "nil")",
+                "activity \(editor.showsAgentActivity)", "maximized \(maximized)", "presented maximized \(presentedMaximized)",
+                "inspector \(editor.inspectorPanelVisible)", "sidebar \(editor.mediaPanelVisible)", "theater \(editor.theaterActive)",
+                "tab \(editor.cockpitTab.rawValue)", "decision \(decision)", "gate error \(service.gateApprovalError ?? "nil")",
+                "writing \(service.gateApprovalIsWriting)", "sheet \(window.attachedSheet != nil)", "key \(window.isKeyWindow)",
+                "host \(host.bounds.size)",
+            ]
+            return fields.joined(separator: ", ")
+        }
+        func failure(_ message: String, unmet conditions: [String], probes identifiers: [String] = [],
+                     popover: NSWindow? = nil, screenshot: String? = nil) -> ToolError {
+            let conditionText = conditions.isEmpty ? "none" : conditions.joined(separator: "; ")
+            var detail = "\(message) Unmet: \(conditionText). State: \(editorReport())."
+            var reports = identifiers.map { probeReport($0, in: window) }
+            if let popover {
+                reports.append(probeReport("agent.open-production", in: popover)
+                    + " popover visible \(popover.isVisible) key \(popover.isKeyWindow)")
+            }
+            if !reports.isEmpty { detail += " Probes: " + reports.joined(separator: "; ") + "." }
+            if let screenshot {
+                let name = "scale-\(scaleLabel(scale))-\(screenshot)-failed.png"
+                if snapshot(host, at: evidenceURL.appendingPathComponent(name)) { detail += " Screenshot: \(name)." }
+            }
+            return ToolError(detail)
+        }
+        let decisionProbes = ["agent.gate.approve", "agent.gate.decline"]
         func uniqueDecision(_ identifier: String) -> NSView? {
             let matches = probes(in: host, identifier: identifier).filter {
                 !$0.isHiddenOrHasHiddenAncestor && $0.bounds.width > 0 && $0.bounds.height > 0
@@ -3233,28 +3284,40 @@ extension WorkspaceUIAcceptance {
         }
         func activate(_ id: String) async throws {
             if editor.showsAgentActivity, id.hasPrefix("agent.gate."), uniqueDecision(id) == nil {
-                throw ToolError("The phase decision does not have a unique target outside activity: \(id).")
+                throw failure("The phase decision does not have a unique target outside activity: \(id).", unmet: [],
+                    probes: [id, "production.activity"])
             }
-            guard await revealProbe(id, in: window), click(identifier: id, in: window) == nil else {
-                throw ToolError("Activity decision control is not reachable: \(id).")
+            guard await revealProbe(id, in: window) else {
+                throw failure("Activity decision control is not reachable: \(id).", unmet: ["revealed"], probes: [id])
+            }
+            if let reason = click(identifier: id, in: window) {
+                throw failure("Activity decision control is not reachable: \(id).", unmet: ["clicked: \(reason)"], probes: [id])
             }
         }
-        func activityIsUsable() -> Bool {
+        func activityUnmet() -> [String] {
             host.layoutSubtreeIfNeeded()
-            guard let activity = shownProbe(in: host, identifier: "production.activity"),
-                  activity.window === window,
-                  visibleProbe(identifier: "production.activity.close", in: window, containedBy: host.bounds),
-                  visibleProbe(identifier: "agent.gate.approve", in: window, containedBy: host.bounds),
-                  visibleProbe(identifier: "agent.gate.decline", in: window, containedBy: host.bounds),
-                  probeState(identifier: "agent.gate.approve", in: window) == true,
-                  let primary = uniqueDecision("agent.gate.approve"),
-                  let decline = uniqueDecision("agent.gate.decline") else { return false }
-            let area = activity.convert(activity.bounds, to: host)
-            return !area.intersects(primary.convert(primary.bounds, to: host))
-                && !area.intersects(decline.convert(decline.bounds, to: host))
-                && abs(host.bounds.width - AppTheme.Window.projectMin.width) < 1
-                && abs(host.bounds.height - AppTheme.Window.projectMin.height) < 1
-                && window.attachedSheet == nil
+            let activity = shownProbe(in: host, identifier: "production.activity")
+            let area = activity.map { $0.convert($0.bounds, to: host) }
+            let primary = uniqueDecision("agent.gate.approve")
+            let decline = uniqueDecision("agent.gate.decline")
+            func clear(_ decision: NSView?) -> Bool {
+                guard let area, let decision else { return false }
+                return !area.intersects(decision.convert(decision.bounds, to: host))
+            }
+            return unmet([
+                "activity docked in the document window": activity?.window === window,
+                "activity close shown": visibleProbe(identifier: "production.activity.close", in: window, containedBy: host.bounds),
+                "approve shown": visibleProbe(identifier: "agent.gate.approve", in: window, containedBy: host.bounds),
+                "decline shown": visibleProbe(identifier: "agent.gate.decline", in: window, containedBy: host.bounds),
+                "approve enabled": probeState(identifier: "agent.gate.approve", in: window) == true,
+                "one approve outside activity": primary != nil,
+                "one decline outside activity": decline != nil,
+                "approve clear of activity": clear(primary),
+                "decline clear of activity": clear(decline),
+                "minimum width": abs(host.bounds.width - AppTheme.Window.projectMin.width) < 1,
+                "minimum height": abs(host.bounds.height - AppTheme.Window.projectMin.height) < 1,
+                "no attached sheet": window.attachedSheet == nil,
+            ])
         }
         for operation in ["decline", "approve", "rewind"] {
             let phase = operation == "rewind" ? "storyboard" : "brief"
@@ -3278,58 +3341,104 @@ extension WorkspaceUIAcceptance {
                     editor.maximizedPanel = .inspector
                     window.makeKeyAndOrderFront(nil)
                     try await activate("editor.workspace.\(workspace.rawValue)")
-                    guard await waitUntil(timeout: .seconds(5), {
-                        editor.workspaceFocus == workspace && !editor.showsAgentActivity
-                            && probeState(identifier: "editor.workspace.\(workspace.rawValue)", in: window) == true
-                    }), service.pendingGateApproval?.id == decisionID else {
-                        throw ToolError("Activity navigation lost its source workspace or pending decision.")
+                    func sourceUnmet() -> [String] {
+                        unmet([
+                            "workspace \(workspace.rawValue)": editor.workspaceFocus == workspace,
+                            "activity closed": !editor.showsAgentActivity,
+                            "workspace tab selected": probeState(identifier: "editor.workspace.\(workspace.rawValue)", in: window) == true,
+                        ])
+                    }
+                    guard await waitUntil(timeout: .seconds(5), { sourceUnmet().isEmpty }),
+                          service.pendingGateApproval?.id == decisionID else {
+                        throw failure("Activity navigation lost its source workspace or pending decision.",
+                            unmet: sourceUnmet() + (service.pendingGateApproval?.id == decisionID ? [] : ["decision \(decisionID) unchanged"]),
+                            screenshot: "activity-source-\(workspace.rawValue)")
                     }
                     let navigationBefore = try Data(contentsOf: PipelineLayout.url(PipelineLayout.gatesFile, in: root))
                     guard navigationBefore == before else {
                         throw ToolError("Changing workspace altered gates before Activity navigation.")
                     }
                     try await activate("production.ai")
+                    func otherWindows() -> String {
+                        NSApp.windows.filter { $0 !== window }.map {
+                            "\(type(of: $0)) \($0.windowNumber) visible \($0.isVisible) return state "
+                                + (probeState(identifier: "agent.open-production", in: $0).map { "\($0)" } ?? "nil")
+                        }.joined(separator: ", ")
+                    }
                     guard await waitUntil(timeout: .seconds(5), {
                         NSApp.windows.contains { $0 !== window && $0.isVisible
                             && probeState(identifier: "agent.open-production", in: $0) == true }
-                    }) else { throw ToolError("Activity has no native return action in its popover.") }
+                    }) else {
+                        throw failure("Activity has no native return action in its popover.",
+                            unmet: ["visible window with an enabled return action; windows: \(otherWindows())"],
+                            probes: ["production.ai"], screenshot: "activity-popover-\(workspace.rawValue)")
+                    }
                     let popovers = NSApp.windows.filter { $0 !== window && $0.isVisible
                         && probeState(identifier: "agent.open-production", in: $0) == true }
                     guard popovers.count == 1, let popover = popovers.first,
                           let popoverHost = popover.contentView,
                           editor.workspaceFocus == workspace, editor.showsAgentActivity else {
-                        throw ToolError("The Activity return action does not belong to one external popover.")
+                        throw failure("The Activity return action does not belong to one external popover.",
+                            unmet: unmet([
+                                "one popover (\(popovers.count))": popovers.count == 1,
+                                "popover content": popovers.first?.contentView != nil,
+                                "workspace \(workspace.rawValue)": editor.workspaceFocus == workspace,
+                                "activity open": editor.showsAgentActivity,
+                            ]) + ["windows: \(otherWindows())"])
                     }
                     popover.makeKeyAndOrderFront(nil)
-                    guard await revealProbe("agent.open-production", in: popover),
-                          visibleProbe(identifier: "agent.open-production", in: popover,
+                    let revealed = await revealProbe("agent.open-production", in: popover)
+                    guard revealed, visibleProbe(identifier: "agent.open-production", in: popover,
                             containedBy: popoverHost.bounds, requiredState: true) else {
-                        throw ToolError("The Activity return action is not fully visible in the popover.")
+                        throw failure("The Activity return action is not fully visible in the popover.",
+                            unmet: revealed ? ["return action inside the popover and enabled"] : ["return action revealed"],
+                            popover: popover)
                     }
                     let sourceScreenshot = "scale-\(scaleLabel(scale))-activity-return-\(workspace.rawValue)-popover.png"
                     let destinationScreenshot = "scale-\(scaleLabel(scale))-activity-return-\(workspace.rawValue)-production.png"
                     let sourceWorkspace = editor.workspaceFocus.rawValue
                     let popoverWindowNumber = popover.windowNumber
-                    guard sourceWorkspace == workspace.rawValue, service.pendingGateApproval?.id == decisionID,
-                          try Data(contentsOf: PipelineLayout.url(PipelineLayout.gatesFile, in: root)) == navigationBefore,
-                          snapshot(popoverHost, at: evidenceURL.appendingPathComponent(sourceScreenshot)),
-                          click(identifier: "agent.open-production", in: popover) == nil else {
-                        throw ToolError("The native Activity return action could not be captured and clicked.")
+                    let gatesUnchanged = try Data(contentsOf: PipelineLayout.url(PipelineLayout.gatesFile, in: root)) == navigationBefore
+                    let sourceUnchanged = unmet([
+                        "workspace \(workspace.rawValue)": sourceWorkspace == workspace.rawValue,
+                        "decision \(decisionID) unchanged": service.pendingGateApproval?.id == decisionID,
+                        "gates unchanged": gatesUnchanged,
+                    ])
+                    guard sourceUnchanged.isEmpty else {
+                        throw failure("The Activity return source changed before the click.", unmet: sourceUnchanged, popover: popover)
                     }
-                    guard await waitUntil(timeout: .seconds(10), {
-                        editor.workspaceFocus == .production && editor.productionSelectedPhase == phase
-                            && !editor.showsAgentActivity && !popover.isVisible
-                            && editor.maximizedPanel == nil
-                            && service.pendingGateApproval?.id == decisionID
-                            && visibleProbe(identifier: "agent.gate.approve", in: window,
-                                containedBy: host.bounds, requiredState: true)
-                            && visibleProbe(identifier: "agent.gate.decline", in: window,
-                                containedBy: host.bounds, requiredState: true)
-                    }), let remainingDecisionID = service.pendingGateApproval?.id,
+                    guard snapshot(popoverHost, at: evidenceURL.appendingPathComponent(sourceScreenshot)) else {
+                        throw failure("The native Activity return action could not be captured.", unmet: ["popover captured"],
+                            popover: popover)
+                    }
+                    if let reason = click(identifier: "agent.open-production", in: popover) {
+                        throw failure("The native Activity return action could not be clicked.",
+                            unmet: ["clicked: \(reason)"], popover: popover)
+                    }
+                    func returnUnmet() -> [String] {
+                        host.layoutSubtreeIfNeeded()
+                        return unmet([
+                            "workspace production": editor.workspaceFocus == .production,
+                            "phase \(phase) selected": editor.productionSelectedPhase == phase,
+                            "activity closed": !editor.showsAgentActivity,
+                            "popover closed": !popover.isVisible,
+                            "nothing maximized": editor.maximizedPanel == nil,
+                            "decision \(decisionID) unchanged": service.pendingGateApproval?.id == decisionID,
+                            "approve shown and enabled": visibleProbe(identifier: "agent.gate.approve", in: window,
+                                containedBy: host.bounds, requiredState: true),
+                            "decline shown and enabled": visibleProbe(identifier: "agent.gate.decline", in: window,
+                                containedBy: host.bounds, requiredState: true),
+                        ])
+                    }
+                    guard await waitUntil(timeout: .seconds(10), { returnUnmet().isEmpty }),
+                          let remainingDecisionID = service.pendingGateApproval?.id,
                           let primary = shownProbe(in: host, identifier: "agent.gate.approve"),
                           let decline = shownProbe(in: host, identifier: "agent.gate.decline"),
                           window.attachedSheet == nil else {
-                        throw ToolError("Activity navigation did not reveal the unchanged central phase decision.")
+                        throw failure("Activity navigation from \(workspace.rawValue) did not reveal the unchanged central phase decision.",
+                            unmet: returnUnmet() + (window.attachedSheet == nil ? [] : ["no attached sheet"]),
+                            probes: decisionProbes + ["production.dock", "production.artifact"], popover: popover,
+                            screenshot: "activity-return-\(workspace.rawValue)")
                     }
                     let navigationAfter = try Data(contentsOf: PipelineLayout.url(PipelineLayout.gatesFile, in: root))
                     guard navigationAfter == navigationBefore,
@@ -3358,11 +3467,19 @@ extension WorkspaceUIAcceptance {
             editor.showsAgentActivity = false
             let visibleWindows = Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber))
             try await activate("production.ai")
-            guard await waitUntil(timeout: .seconds(10), activityIsUsable),
-                  !editor.inspectorPanelVisible, editor.maximizedPanel == .project,
-                  Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber)).isSubset(of: visibleWindows),
-                  try Data(contentsOf: PipelineLayout.url(PipelineLayout.gatesFile, in: root)) == before else {
-                throw ToolError("Activity covered the phase decision, changed preferences or mutated gates before a decision.")
+            let usable = await waitUntil(timeout: .seconds(10), { activityUnmet().isEmpty })
+            let gatesBeforeDecision = try Data(contentsOf: PipelineLayout.url(PipelineLayout.gatesFile, in: root))
+            let preserved = unmet([
+                "inspector preference hidden": !editor.inspectorPanelVisible,
+                "project maximize preference kept": editor.maximizedPanel == .project,
+                "no new window": Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber)).isSubset(of: visibleWindows),
+                "gates unchanged": gatesBeforeDecision == before,
+            ])
+            guard usable, preserved.isEmpty else {
+                throw failure("Activity covered the phase decision, changed preferences or mutated gates before the \(operation) decision.",
+                    unmet: activityUnmet() + preserved,
+                    probes: decisionProbes + ["production.activity", "production.activity.close"],
+                    screenshot: "activity-\(operation)")
             }
             let screenshot = "scale-\(scaleLabel(scale))-activity-\(operation).png"
             guard snapshot(host, at: evidenceURL.appendingPathComponent(screenshot)) else {
@@ -3372,7 +3489,8 @@ extension WorkspaceUIAcceptance {
             guard let activity = shownProbe(in: host, identifier: "production.activity"),
                   let primary = uniqueDecision("agent.gate.approve"),
                   let decline = uniqueDecision("agent.gate.decline") else {
-                throw ToolError("The simultaneous decision controls disappeared before clicking.")
+                throw failure("The simultaneous decision controls disappeared before clicking.", unmet: activityUnmet(),
+                    probes: decisionProbes + ["production.activity"])
             }
             let activityFrame = frameDescription(activity.convert(activity.bounds, to: host))
             let primaryFrame = frameDescription(primary.convert(primary.bounds, to: host))
@@ -3381,7 +3499,10 @@ extension WorkspaceUIAcceptance {
             try await activate(control)
             guard await waitUntil(timeout: .seconds(10), { service.pendingGateApproval == nil }),
                   editor.showsAgentActivity else {
-                throw ToolError("The decision did not finish with activity still open.")
+                throw failure("The \(operation) decision did not finish with activity still open.", unmet: unmet([
+                    "decision resolved": service.pendingGateApproval == nil,
+                    "activity open": editor.showsAgentActivity,
+                ]), probes: decisionProbes + ["production.activity"], screenshot: "activity-\(operation)-decision")
             }
             gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
             let after = try Data(contentsOf: PipelineLayout.url(PipelineLayout.gatesFile, in: root))
@@ -3389,17 +3510,26 @@ extension WorkspaceUIAcceptance {
                 : operation == "approve" ? gates.get("brief").approved
                 : !gates.get("storyboard").approved && gates.get("brief").approved
             guard expectedState else {
-                throw ToolError("The native decision did not persist its expected gate state.")
+                throw failure("The native \(operation) decision did not persist its expected gate state.", unmet: [
+                    "gates unchanged \(after == before), brief approved \(gates.get("brief").approved), "
+                        + "storyboard approved \(gates.get("storyboard").approved)"])
             }
             decisions.append(["operation": operation, "phase": phase, "controlID": control,
                 "activityStayedOpen": true, "disjointControls": true, "nativeClick": true,
                 "activityFrame": activityFrame, "primaryFrame": primaryFrame, "declineFrame": declineFrame,
                 "gatesBeforeSHA256": FileDigest.sha256(of: before), "gatesAfterSHA256": FileDigest.sha256(of: after)])
             try await activate("production.activity.close")
-            guard await waitUntil(timeout: .seconds(5), {
-                !editor.showsAgentActivity && !editor.presentedInspectorVisible
-                    && editor.presentedMaximizedPanel == .project
-            }) else { throw ToolError("Closing activity lost the saved panel visibility or maximize preference.") }
+            func closedUnmet() -> [String] {
+                unmet([
+                    "activity closed": !editor.showsAgentActivity,
+                    "inspector hidden": !editor.presentedInspectorVisible,
+                    "project maximized": editor.presentedMaximizedPanel == .project,
+                ])
+            }
+            guard await waitUntil(timeout: .seconds(5), { closedUnmet().isEmpty }) else {
+                throw failure("Closing activity lost the saved panel visibility or maximize preference.", unmet: closedUnmet(),
+                    screenshot: "activity-\(operation)-closed")
+            }
         }
         editor.maximizedPanel = nil
         editor.inspectorPanelVisible = true
@@ -3409,18 +3539,32 @@ extension WorkspaceUIAcceptance {
         try await activate("production.activity.close")
         guard await waitUntil(timeout: .seconds(5), {
             probeText(identifier: "storyboard.inspector", in: window) == selection.step.id
-        }) else { throw ToolError("Closing activity lost the selected Storyboard inspector.") }
+        }) else {
+            throw failure("Closing activity lost the selected Storyboard inspector.", unmet: [
+                "inspector shows \(selection.step.id)", "selection \(editor.storyboardSelection?.step.id ?? "nil")"],
+                probes: ["storyboard.inspector", "production.activity"], screenshot: "activity-storyboard-inspector")
+        }
         editor.setWorkspaceFocus(.edit)
         try await activate("production.ai")
         guard await waitUntil(timeout: .seconds(5), { editor.showsAgentActivity }) else {
-            throw ToolError("Activity could not open outside Production.")
+            throw failure("Activity could not open outside Production.", unmet: ["activity open"], probes: ["production.ai"],
+                screenshot: "activity-outside-production")
         }
         editor.setWorkspaceFocus(.production)
-        guard await waitUntil(timeout: .seconds(5), {
-            editor.showsAgentActivity && shownProbe(in: host, identifier: "production.activity")?.window === window
-        }) else { throw ToolError("Entering Production dismissed activity instead of docking it.") }
+        func dockedUnmet() -> [String] {
+            unmet([
+                "activity open": editor.showsAgentActivity,
+                "activity docked in the document window": shownProbe(in: host, identifier: "production.activity")?.window === window,
+            ])
+        }
+        guard await waitUntil(timeout: .seconds(5), { dockedUnmet().isEmpty }) else {
+            throw failure("Entering Production dismissed activity instead of docking it.", unmet: dockedUnmet(),
+                probes: ["production.activity"], screenshot: "activity-docked")
+        }
         editor.setWorkspaceFocus(.edit)
-        guard !editor.showsAgentActivity else { throw ToolError("Leaving Production reopened an activity popover.") }
+        guard !editor.showsAgentActivity else {
+            throw failure("Leaving Production reopened an activity popover.", unmet: ["activity closed"])
+        }
         emit("production-activity", scale: scale, fields: ["decisions": decisions, "activityNavigation": activityNavigation,
             "minimumViewport": frameDescription(host.bounds), "inspectorRestored": true,
             "preferencesPreserved": true, "workspaceTransitions": true, "screenshots": screenshots])
