@@ -119,15 +119,17 @@ enum PostproductionControlsAcceptance {
         try await driver.fill("inspector.adjust.value.color.exposure.ev", value: "1.00", in: window, requireFocusExit: true)
         try await driver.wait("exposure change") { clip()?.effects?.first?.params["ev"]?.value == 1 }
         let exposed = try await changedPreview(editor, from: ungraded)
+        var changedDifferences = ["exposure": difference(exposed, ungraded)]
+        var matchedDifferences: [String: Double] = [:]
         try await driver.click("inspector.adjust.bypass.Basic Correction", in: window)
         try await driver.wait("actual correction bypass") { clip()?.effects?.allSatisfy { !$0.enabled } == true }
-        try await matchingPreview(editor, expected: ungraded)
+        matchedDifferences["exposureBypass"] = try await matchingPreview(editor, expected: ungraded)
         try await driver.click("inspector.adjust.bypass.Basic Correction", in: window)
         try await driver.wait("actual correction restored") { clip()?.effects?.allSatisfy(\.enabled) == true }
-        try await matchingPreview(editor, expected: exposed)
+        matchedDifferences["exposureRestore"] = try await matchingPreview(editor, expected: exposed)
         try await driver.click("inspector.reset.Reset basic correction", in: window)
         try await driver.wait("actual correction reset") { editor.timeline == baseline }
-        try await matchingPreview(editor, expected: ungraded)
+        matchedDifferences["exposureReset"] = try await matchingPreview(editor, expected: ungraded)
         verified.append("Basic Correction bypass/reset and rendered exposure")
         try await section("Basic Correction", expanded: false)
         try await section("Color Wheels", expanded: true)
@@ -138,7 +140,8 @@ enum PostproductionControlsAcceptance {
                 let value = clip()?.effects?.first(where: { $0.type == "color.wheels" })?.params[prefix + "_x"]?.value ?? 0
                 return value > 0.25 && value < 0.55
             }
-            _ = try await changedPreview(editor, from: ungraded)
+            let wheeled = try await changedPreview(editor, from: ungraded)
+            changedDifferences[prefix] = difference(wheeled, ungraded)
             try driver.capture("finishing-wheel-" + prefix, target: window)
             try await undo(name + " color and rendered composition")
             try await driver.click("inspector.wheel.level." + name, in: window, fraction: .init(x: 0.8, y: 0.5))
@@ -179,9 +182,15 @@ enum PostproductionControlsAcceptance {
         }
         try await driver.click("inspector.tab.Video", in: window, enabled: false)
         try await driver.wait("return to video inspector") { driver.state("inspector.tab.Video", in: window) == true && editor.timeline == baseline }
-        try driver.record("native finishing controls", fields: ["verified": verified,
-            "playerItemCompositionExposureAndWheels": true, "baselineRestored": true])
-        return ["controls": verified, "playerItemCompositionExposureAndWheels": true, "baselineRestored": true]
+        let restoredDifference = try await matchingPreview(editor, expected: ungraded)
+        let composition = Set(changedDifferences.keys) == ["exposure", "lift", "gamma", "gain"]
+            && changedDifferences.values.allSatisfy { $0 > 2 } && matchedDifferences.values.allSatisfy { $0 < 0.1 }
+        let baselineRestored = editor.timeline == baseline && restoredDifference < 0.1
+        let fields: [String: Any] = ["playerItemCompositionExposureAndWheels": composition, "baselineRestored": baselineRestored,
+            "changedPixelDifferences": changedDifferences, "matchedPixelDifferences": matchedDifferences,
+            "restoredPixelDifference": restoredDifference]
+        try driver.record("native finishing controls", fields: fields.merging(["verified": verified]) { current, _ in current })
+        return fields.merging(["controls": verified]) { current, _ in current }
     }
 
     static func readablePreview(_ editor: EditorViewModel) async throws -> [UInt8] {
@@ -232,12 +241,14 @@ enum PostproductionControlsAcceptance {
         throw GateBlocked("The player composition did not render the finishing edit. " + (lastError?.localizedDescription ?? ""))
     }
 
-    static func matchingPreview(_ editor: EditorViewModel, expected: [UInt8]) async throws {
+    @discardableResult
+    static func matchingPreview(_ editor: EditorViewModel, expected: [UInt8]) async throws -> Double {
         let deadline = ProcessInfo.processInfo.systemUptime + 10
         var lastError: Error?
         while ProcessInfo.processInfo.systemUptime < deadline {
             do {
-                if difference(try await previewPixels(editor), expected) < 0.1 { return }
+                let measured = difference(try await previewPixels(editor), expected)
+                if measured < 0.1 { return measured }
             } catch { lastError = error }
             try await Task.sleep(for: .milliseconds(100))
         }
