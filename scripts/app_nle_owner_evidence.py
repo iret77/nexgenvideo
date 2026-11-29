@@ -46,6 +46,10 @@ CAPTURES = {
     "reload-retry-loading", "reload-recovered-editor",
 }
 
+# The fixed FileDialogUI appnle scenario: New cancel, New, two imports, export, Save As, three opens.
+DIALOGS = (("cancel", "file-panel-cancel"), ("save", "save-panel"), ("open", "file-panel"), ("open", "file-panel"),
+    ("save", "save-panel"), ("save", "save-panel"), ("open", "file-panel"), ("open", "file-panel"), ("open", "file-panel"))
+
 
 def sha(value):
     return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
@@ -56,6 +60,30 @@ def local(directory, name):
         return None
     file = directory / name
     return file if file.is_file() and not file.is_symlink() else None
+
+
+def dialog_steps(output, interactions):
+    report = output / "dialogs-appnle"
+    panels = [(index, item) for index, item in enumerate(interactions) if "dialogTestStep" in item]
+    steps = local(report, "dialog-test-steps")
+    if report.is_symlink() or steps is None or steps.read_text() != str(len(DIALOGS)) or len(panels) != len(DIALOGS):
+        return False
+    pids = set()
+    for number, ((_, item), (action, kind)) in enumerate(zip(panels, DIALOGS), 1):
+        prefix = "file-panel-" + str(number) + "-"
+        visible = json.loads(local(report, prefix + "visible.json").read_text())
+        if (item.get("kind") != kind or item.get("dialogTestStep") != number or item.get("externalInput") != prefix + "input.json"
+            or visible.get("step") != number or visible.get("action") != action or type(visible.get("window")) is not int
+            or visible["window"] <= 0 or item.get("dismissedWindow") != visible["window"]):
+            return False
+        pids.add(visible.get("pid"))
+        if action != "save":
+            proof = json.loads(local(report, prefix + ("cancel-action.json" if action == "cancel" else "default-action.json")).read_text())
+            if (proof.get("sentEscape" if action == "cancel" else "sentReturn") is not True or proof.get("window") != visible["window"]
+                or not proof.get("visibleTargetWindows") or proof["visibleTargetWindows"][0] != visible["window"]):
+                return False
+    home_new = [index for index, item in enumerate(interactions) if item.get("kind") == "pointer" and item.get("id") == "home.new"]
+    return len(pids) == 1 and type(next(iter(pids))) is int and bool(home_new) and panels[0][0] < home_new[0] < panels[1][0]
 
 
 def validate(row, output, scale):
@@ -222,7 +250,7 @@ def validate(row, output, scale):
             return False
         if not reload_retry(row["reload"], directory, interactions):
             return False
-        return True
+        return dialog_steps(output, interactions)
     except (KeyError, TypeError, ValueError, OSError, AttributeError):
         return False
 

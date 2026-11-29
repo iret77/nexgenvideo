@@ -1577,7 +1577,7 @@ final class ProductionVisualSourcesDriver {
         if selection != nil { observed["selected"] = panel.url?.standardizedFileURL.resolvingSymlinksInPath().path }
         try JSONSerialization.data(withJSONObject: observed).write(to: root.appendingPathComponent(prefix + "observed"), options: .atomic)
         try await waitForPanelDismissal(panel, number: number, parent: parent, returnsToParent: returnsToParent)
-        if isOpen {
+        if isOpen || selection == nil {
             let cancelled = selection == nil
             let name = prefix + (cancelled ? "cancel-action.json" : "default-action.json")
             let url = root.appendingPathComponent(name)
@@ -1612,9 +1612,10 @@ final class ProductionVisualSourcesDriver {
         try capture("file-panel", target: panel)
         if try await observeTestPanel(panel, selection: url, parent: sheet, returnsToParent: returnsToParent) { return }
         guard let url else {
-            try key(53, "\u{1b}", in: panel)
+            try await wait("file panel keyboard focus") { panel.isKeyWindow }
+            try cancelWithSystemEscape(panel)
             try await waitForPanelDismissal(panel, number: number, parent: sheet, returnsToParent: true)
-            interactions.append(["kind": "file-panel-cancel"]); try persist(); return
+            return
         }
         try key(5, "G", modifiers: [.command, .shift], in: panel)
         let app = AXUIElementCreateApplication(getpid())
@@ -1654,6 +1655,30 @@ final class ProductionVisualSourcesDriver {
         try await waitForPanelDismissal(panel, number: number, parent: sheet, returnsToParent: returnsToParent)
         interactions.append(["kind": "file-panel", "path": url.lastPathComponent, "selectedURLVerified": true,
             "nativePathEditorVerified": true])
+        try persist()
+    }
+
+    func cancelFilePanel(_ panel: NSSavePanel, parent: NSWindow, returnsToParent: Bool = true) async throws {
+        let number = panel.windowNumber
+        try await wait("file panel keyboard focus") { panel.isVisible && panel.isKeyWindow }
+        if try await observeTestPanel(panel, selection: nil, parent: parent, returnsToParent: returnsToParent) { return }
+        try cancelWithSystemEscape(panel)
+        try await waitForPanelDismissal(panel, number: number, parent: parent, returnsToParent: returnsToParent)
+    }
+
+    // File panel content runs in openAndSavePanelService, which ignores events posted inside this process.
+    func cancelWithSystemEscape(_ panel: NSSavePanel) throws {
+        guard panel.isVisible, panel.isKeyWindow, NSRunningApplication.current.isActive else {
+            throw GateBlocked("The file panel to cancel is not the active native window.")
+        }
+        guard CGPreflightPostEventAccess() else { throw GateBlocked("Cancelling the native file panel needs event-posting permission.") }
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: down) else {
+                throw GateBlocked("The native Escape key is unavailable.")
+            }
+            event.post(tap: .cghidEventTap)
+        }
+        interactions.append(["kind": "file-panel-cancel", "input": "system-escape", "window": panel.windowNumber])
         try persist()
     }
 

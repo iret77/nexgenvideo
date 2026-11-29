@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from app_nle_owner_evidence import APP_MENUS, CAPTURES, ROOT_FLAGS, EDIT_FLAGS, VIEW_FLAGS, HELP_FLAGS, app_nle_owner_evidence, validate
+from app_nle_owner_evidence import APP_MENUS, CAPTURES, DIALOGS, ROOT_FLAGS, EDIT_FLAGS, VIEW_FLAGS, HELP_FLAGS, app_nle_owner_evidence, validate
 
 
 class AppNLEEvidenceTests(unittest.TestCase):
@@ -28,7 +28,8 @@ class AppNLEEvidenceTests(unittest.TestCase):
             "source.overwrite.source-b", "source.clear.source-b"}
         controls |= {"editor.workspace." + key for key in ("media", "production", "postproduction", "export", "edit")}
         controls |= {"source." + kind + "." + asset for asset in source_ids for kind in ("in", "out", "insert")}
-        interactions = [{"kind": "pointer", "id": key} for key in sorted(controls)]
+        dialogs = self.write_dialog_report(DIALOGS)
+        interactions = dialogs[:1] + [{"kind": "pointer", "id": key} for key in sorted(controls)]
         interactions += [{"kind": "verified-state", "label": "application-menu", "evidence": {"path": path, "closed": True}}
             for path in sorted(APP_MENUS)]
         interactions += [{"kind": "menu", "id": key, "item": value, "closed": True} for key, value in (
@@ -72,6 +73,7 @@ class AppNLEEvidenceTests(unittest.TestCase):
             {"kind": "pointer", "id": "home.project.actual-id"},
             {"kind": "verified-state", "label": "layout after reopen", "evidence": reopened_layout},
         ]
+        interactions += dialogs[1:]
         # JSON-normalize the fixture so progress equality tests compare actual JSON types.
         interactions = json.loads(json.dumps(interactions))
         screenshots = [self.name + "-" + label + ".png" for label in sorted(CAPTURES)]
@@ -90,6 +92,23 @@ class AppNLEEvidenceTests(unittest.TestCase):
             "screenshots": screenshots, "interactions": interactions, "progress": self.name + ".json"}
         self.add_reload_observation()
         self.persist(self.row)
+
+    def write_dialog_report(self, sequence):
+        report = self.output / "dialogs-appnle"
+        report.mkdir(exist_ok=True)
+        for stale in report.iterdir():
+            stale.unlink()
+        (report / "dialog-test-steps").write_text(str(len(sequence)))
+        interactions = []
+        for number, (action, kind) in enumerate(sequence, 1):
+            prefix, window = "file-panel-" + str(number) + "-", 100 + number
+            (report / (prefix + "visible.json")).write_text(json.dumps({"step": number, "pid": 4242, "window": window, "action": action}))
+            if action != "save":
+                key = "sentEscape" if action == "cancel" else "sentReturn"
+                (report / (prefix + ("cancel-action.json" if action == "cancel" else "default-action.json"))).write_text(
+                    json.dumps({"window": window, "visibleTargetWindows": [window, 7], key: True}))
+            interactions.append({"kind": kind, "dialogTestStep": number, "externalInput": prefix + "input.json", "dismissedWindow": window})
+        return interactions
 
     def persist(self, row):
         (self.output / row["progress"]).write_text(json.dumps(row))
@@ -206,6 +225,44 @@ class AppNLEEvidenceTests(unittest.TestCase):
                 drag["to"][0] = 288.5
             self.persist(changed)
             self.assertFalse(validate(changed, self.output, 1.5), defect)
+
+    def test_new_cancel_is_the_first_supervised_dialog_step(self):
+        dialogs = [item for item in self.row["interactions"] if "dialogTestStep" in item]
+        self.assertEqual([item["kind"] for item in dialogs], [kind for _, kind in DIALOGS])
+        changed = copy.deepcopy(self.row)
+        legacy = self.write_dialog_report(DIALOGS[1:])
+        changed["interactions"] = [item for item in changed["interactions"] if "dialogTestStep" not in item] + legacy
+        self.persist(changed)
+        self.assertFalse(validate(changed, self.output, 1.5))
+        self.write_dialog_report(DIALOGS)
+        self.persist(self.row)
+        self.assertTrue(validate(self.row, self.output, 1.5))
+        changed = copy.deepcopy(self.row)
+        cancel = next(item for item in changed["interactions"] if item.get("dialogTestStep") == 1)
+        changed["interactions"].remove(cancel)
+        home = next(index for index, item in enumerate(changed["interactions"]) if item.get("id") == "home.new")
+        changed["interactions"].insert(home + 1, cancel)
+        self.persist(changed)
+        self.assertFalse(validate(changed, self.output, 1.5))
+        self.persist(self.row)
+
+    def test_dialog_report_must_prove_each_external_action(self):
+        report = self.output / "dialogs-appnle"
+        for name, edit in (("dialog-test-steps", lambda _: "8"),
+                           ("file-panel-1-visible.json", lambda text: text.replace('"cancel"', '"save"')),
+                           ("file-panel-1-cancel-action.json", lambda text: text.replace('"sentEscape": true', '"sentEscape": false')),
+                           ("file-panel-1-cancel-action.json", lambda text: text.replace('[101, 7]', '[7, 101]')),
+                           ("file-panel-3-default-action.json", lambda text: text.replace('"sentReturn": true', '"sentReturn": false')),
+                           ("file-panel-5-visible.json", lambda text: text.replace('4242', '4243'))):
+            original = (report / name).read_text()
+            changed = edit(original)
+            self.assertNotEqual(changed, original, name)
+            (report / name).write_text(changed)
+            self.assertFalse(validate(self.row, self.output, 1.5), name)
+            (report / name).write_text(original)
+        self.assertTrue(validate(self.row, self.output, 1.5))
+        (report / "file-panel-1-cancel-action.json").unlink()
+        self.assertFalse(validate(self.row, self.output, 1.5))
 
     def test_independent_artifact_tampering_and_missing_completion(self):
         complete = {"event": "completed", "case": "appnle", "scale": 1.5}

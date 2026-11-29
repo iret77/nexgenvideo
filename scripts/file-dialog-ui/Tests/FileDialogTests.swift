@@ -117,7 +117,7 @@ final class FileDialogTests: XCTestCase {
         case "appnle":
             let directory = base.appendingPathComponent("app-nle-owner-\(scale)")
             let original = directory.appendingPathComponent("Original portrait.ngv"), copy = directory.appendingPathComponent("Independent copy.ngv")
-            return [.save(original), .open(directory.appendingPathComponent("Moving shapes with tone.mov")),
+            return [.cancel, .save(original), .open(directory.appendingPathComponent("Moving shapes with tone.mov")),
                     .open(directory.appendingPathComponent("Second moving source.mov")), .save(directory.appendingPathComponent("Portrait 30fps.mp4")),
                     .save(copy), .directory(original), .directory(copy), .directory(copy)]
         case "genericnle":

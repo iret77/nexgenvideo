@@ -34,7 +34,7 @@ enum AppWorkspaceOwnerAcceptance {
             try await driver.wait("native New save dialog") { NSApp.windows.contains { $0 is NSSavePanel && $0.isVisible } }
             guard let cancelledPanel = NSApp.windows.compactMap({ $0 as? NSSavePanel }).first(where: \.isVisible) else { throw GateBlocked("New Project has no real save panel.") }
             try driver.capture("new-cancel", target: cancelledPanel)
-            try driver.pressKey(53, characters: "\u{1b}", in: cancelledPanel)
+            try await driver.cancelFilePanel(cancelledPanel, parent: home)
             try await driver.wait("native New cancellation") { !cancelledPanel.isVisible && home.isKeyWindow }
             guard NSDocumentController.shared.documents.count == documentsBefore else { throw GateBlocked("Cancelled New created a hidden document.") }
             try await driver.waitForPresentation(of: home, control: "home.new")
