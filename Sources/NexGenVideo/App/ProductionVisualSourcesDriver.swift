@@ -2628,6 +2628,14 @@ enum NativeAcceptancePointer {
                     kind = "gesture-surface"
                 }
             } else {
+                let probeInHit = probe.convert(probe.bounds, to: hit)
+                if !(hit is NSControl || hit is NSTextView), probe === hit || probe.isDescendant(of: hit),
+                   !hit.visibleRect.contains(probeInHit) {
+                    hitEvidence["hitClass"] = String(reflecting: type(of: hit))
+                    hitEvidence["probeInHit"] = [probeInHit.minX, probeInHit.minY, probeInHit.width, probeInHit.height]
+                    hitEvidence["hitVisibleRect"] = [hit.visibleRect.minX, hit.visibleRect.minY, hit.visibleRect.width, hit.visibleRect.height]
+                    throw GateBlocked("The native pointer control extends beyond the view that receives it.")
+                }
                 let textArea = (hit as? NSTextView).flatMap { $0.isFieldEditor ? nil : $0 }
                 let container = editingContainer(of: hit)
                 let bounds = container.convert(container.bounds, to: root)
