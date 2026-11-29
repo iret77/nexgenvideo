@@ -57,11 +57,14 @@ def card_coverage_complete(card):
         height, start, end = frame.get("height"), interval.get("start"), interval.get("end")
         if any(type(value) not in (int, float) for value in (height, start, end)):
             return False
-        if not (0 <= start < end <= height + 1e-6):
+        if not 0 <= start < end:
             return False
         heights.append(height)
         intervals.append((start, end))
-    if heights[0] <= 0 or max(heights) - min(heights) > 1e-6:
+    # Swift pages within BorderWidth.thin of the first slice's card height and clamps intervals to it.
+    if heights[0] <= 0 or any(abs(height - heights[0]) > 1 for height in heights):
+        return False
+    if any(end > heights[0] + 1e-6 for _, end in intervals):
         return False
     covered = 0.0
     for start, end in sorted(intervals):

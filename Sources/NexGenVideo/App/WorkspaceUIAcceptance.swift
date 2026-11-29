@@ -2934,7 +2934,7 @@ extension WorkspaceUIAcceptance {
                 return "the conversation is not shown beside the open decision"
             }
             let pixel = 1 / max(window.backingScaleFactor, 1)
-            let height = transcript.convert(transcript.bounds, to: host).height
+            let height = transcript.convert(transcript.visibleRect, to: host).intersection(host.bounds).height
             guard height >= AppTheme.ComponentSize.agentTranscriptMinHeight * scale - pixel else {
                 return "the open decision collapsed the conversation to \(height) pt"
             }
@@ -3312,9 +3312,9 @@ extension WorkspaceUIAcceptance {
                     let sketchMomentIDs = shot.moments.filter { $0.asset != nil }.map(\.id)
                     let framingText = ["Shot scale: Wide", "Camera view: Frontal", shot.framing.composition, "Moment 1"]
                     // The action heads the card and returns as the moment intent below its sketch.
+                    let cardOrder = [subject] + framingText + [subject]
                     func contentRead(_ pass: StoryboardCardPass) -> Bool {
-                        pass.slicesHaveText && pass.occurrences(of: subject) >= 2
-                            && framingText.allSatisfy { pass.occurrences(of: $0) > 0 }
+                        pass.slicesHaveText && pass.showsInOrder(cardOrder)
                     }
                     guard await revealBoardCard(card, in: window) else {
                         fail("storyboard card is not reachable: \(shot.id)", scale: scale)
@@ -3331,8 +3331,8 @@ extension WorkspaceUIAcceptance {
                     let leaked = pass.leaked(tokens)
                     let renderedDescription = pass.rendered.contains(subject)
                     let missingText = framingText.filter { pass.occurrences(of: $0) == 0 }
-                    let framingRendered = missingText.isEmpty
-                    let momentIntentRendered = pass.occurrences(of: subject) >= 2
+                    let framingRendered = missingText.isEmpty && pass.showsInOrder([subject] + framingText)
+                    let momentIntentRendered = pass.showsInOrder(cardOrder)
                     let coveredFraction = pass.coveredFraction
                     let sketchThumbnailsShown = !sketchMomentIDs.isEmpty && pass.thumbnails.count == sketchMomentIDs.count
                         && pass.thumbnails.allSatisfy { $0["shown"] as? Bool == true }
@@ -3868,11 +3868,23 @@ extension WorkspaceUIAcceptance {
         }
 
         // OCR wraps lines and slices overlap, so a phrase matches word by word in reading order, raw or corrected.
+        private static func wordPattern(_ phrase: String) -> String {
+            phrase.split(whereSeparator: \.isWhitespace).map { NSRegularExpression.escapedPattern(for: String($0)) }
+                .joined(separator: "[\\s\\S]{1,40}?")
+        }
+
         func occurrences(of phrase: String) -> Int {
-            let words = phrase.split(whereSeparator: \.isWhitespace).map { NSRegularExpression.escapedPattern(for: String($0)) }
-            guard !words.isEmpty,
-                  let pattern = try? NSRegularExpression(pattern: words.joined(separator: "[\\s\\S]{1,40}?")) else { return 0 }
+            let words = Self.wordPattern(phrase)
+            guard !words.isEmpty, let pattern = try? NSRegularExpression(pattern: words) else { return 0 }
             return [rendered, corrected].map { pattern.numberOfMatches(in: $0, range: NSRange($0.startIndex..., in: $0)) }.max() ?? 0
+        }
+
+        // OCR lines run top to bottom, so an overlap duplicate cannot stand in for an earlier missing phrase.
+        func showsInOrder(_ phrases: [String]) -> Bool {
+            let parts = phrases.map(Self.wordPattern)
+            guard !parts.isEmpty, !parts.contains(where: \.isEmpty),
+                  let pattern = try? NSRegularExpression(pattern: parts.joined(separator: "[\\s\\S]*?")) else { return false }
+            return [rendered, corrected].contains { pattern.firstMatch(in: $0, range: NSRange($0.startIndex..., in: $0)) != nil }
         }
 
         var coveredFraction: Double {
