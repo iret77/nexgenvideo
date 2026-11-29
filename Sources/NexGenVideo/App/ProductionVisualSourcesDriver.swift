@@ -600,6 +600,12 @@ final class ProductionVisualSourcesDriver {
         try await click(id, in: target, enabled: enabled, fraction: fraction, transaction: transaction, preDown: preDown)
     }
 
+    func clickField(_ id: String, in target: NSWindow) async throws {
+        let transaction = try NativeAcceptancePointer.claim()
+        defer { NativeAcceptancePointer.release(transaction) }
+        try await click(id, in: target, transaction: transaction, editingText: true)
+    }
+
     private func click(_ id: String, in target: NSWindow, enabled: Bool = true,
                        fraction: NSPoint = .init(x: 0.5, y: 0.5), transaction: UUID,
                        localButton: (title: String, target: LocalButtonTarget)? = nil, editingText: Bool = false,

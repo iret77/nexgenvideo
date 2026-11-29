@@ -172,7 +172,7 @@ enum NativeEditingOwnerAcceptance {
         let before = editor.timeline, originalName = asset.libraryDisplayName
         let claims = AcceptanceClaims()
         try await driver.contextMenu("media.asset." + asset.id, path: ["Rename"], in: window)
-        try await driver.click("media.rename." + asset.id, in: window)
+        try await driver.clickField("media.rename." + asset.id, in: window)
         var typography: [String: Any] = [:]
         try await driver.wait("actual rename field owns keyboard and uses interface scale") {
             guard let field = window.firstResponder as? NSTextView, field.isEditable, field.string == originalName,
@@ -238,6 +238,7 @@ enum NativeEditingOwnerAcceptance {
         for (trackID, kind) in [(videoTrack, "hidden"), (audioTrack, "muted"), (audioTrack, "syncLocked")] {
             let before = editor.timeline
             guard let index = before.tracks.firstIndex(where: { $0.id == trackID }) else { throw GateBlocked("The target track is missing.") }
+            try await LayeredTimelineOwnerAcceptance.revealTrack(trackID, editor: editor, window: window, driver: driver)
             header.displayIfNeeded()
             let rect = kind == "hidden" ? header.hideButtonRects[index] : kind == "muted" ? header.muteButtonRects[index] : header.syncLockButtonRects[index]
             guard let rect, header.visibleRect.contains(rect) else { throw GateBlocked("The actual track control is clipped: " + kind) }
@@ -259,6 +260,7 @@ enum NativeEditingOwnerAcceptance {
         }
         let before = editor.timeline
         guard let index = before.tracks.firstIndex(where: { $0.id == videoTrack }) else { throw GateBlocked("The resize track disappeared.") }
+        try await LayeredTimelineOwnerAcceptance.revealTrack(videoTrack, editor: editor, window: window, driver: driver)
         let geometry = TimelineGeometry(editor: editor, bounds: header.bounds)
         let point = NSPoint(x: header.bounds.midX, y: geometry.trackY(at: index) + geometry.trackHeight(at: index))
         try await AppNativeMenuAcceptance.drag(from: point, to: .init(x: point.x, y: point.y + 24), in: header,

@@ -256,7 +256,7 @@ enum LayeredTimelineOwnerAcceptance {
         return header
     }
 
-    private static func revealTrack(_ id: String, editor: EditorViewModel, window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
+    static func revealTrack(_ id: String, editor: EditorViewModel, window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
         let transaction = try NativeAcceptancePointer.claim()
         defer { NativeAcceptancePointer.release(transaction) }
         guard let root = window.contentView, let screen = NSScreen.screens.first,
