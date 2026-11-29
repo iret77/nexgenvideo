@@ -559,11 +559,7 @@ enum WorkspaceUIAcceptance {
             emit("completed", scale: scale)
             exit(0)
         }
-        if ["musicvideo-intake", "filmreview", "performance"].contains(scenario) {
-            NativeDocumentAcceptanceDelegate.run(app)
-        } else {
-            app.run()
-        }
+        NativeDocumentAcceptanceDelegate.run(app)
         exit(1)
     }
 

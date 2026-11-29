@@ -27,7 +27,7 @@ enum MainMenuBuilder {
         updatesItem.target = Updater.shared
         menu.addItem(updatesItem)
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Settings…", action: #selector(AppDelegate.showSettings(_:)), keyEquivalent: ",")
+        menu.addItem(withTitle: "Settings…", action: #selector(AppCommandResponder.showSettings(_:)), keyEquivalent: ",")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit NexGenVideo", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.submenu = menu
@@ -39,11 +39,11 @@ enum MainMenuBuilder {
     private static func fileMenu() -> NSMenuItem {
         let item = NSMenuItem()
         let menu = NSMenu(title: "File")
-        let newItem = menu.addItem(withTitle: "New", action: #selector(AppDelegate.newProject(_:)), keyEquivalent: "n")
+        let newItem = menu.addItem(withTitle: "New", action: #selector(AppCommandResponder.newProject(_:)), keyEquivalent: "n")
         newItem.target = NSApp.delegate
-        let openItem = menu.addItem(withTitle: "Open…", action: #selector(AppDelegate.openProject(_:)), keyEquivalent: "o")
+        let openItem = menu.addItem(withTitle: "Open…", action: #selector(AppCommandResponder.openProject(_:)), keyEquivalent: "o")
         openItem.target = NSApp.delegate
-        let packItem = menu.addItem(withTitle: "Install Format Pack…", action: #selector(AppDelegate.installFormatPack(_:)), keyEquivalent: "")
+        let packItem = menu.addItem(withTitle: "Install Format Pack…", action: #selector(AppCommandResponder.installFormatPack(_:)), keyEquivalent: "")
         packItem.target = NSApp.delegate
         packItem.identifier = NSUserInterfaceItemIdentifier("file.install-format-pack")
         menu.addItem(.separator())
@@ -239,16 +239,16 @@ enum MainMenuBuilder {
     private static func helpMenu() -> NSMenuItem {
         let item = NSMenuItem()
         let menu = NSMenu(title: "Help")
-        menu.addItem(withTitle: "Tutorial", action: #selector(AppDelegate.showTutorial(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: "Tutorial", action: #selector(AppCommandResponder.showTutorial(_:)), keyEquivalent: "")
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Keyboard Shortcuts", action: #selector(AppDelegate.showKeyboardShortcuts(_:)), keyEquivalent: "?")
-        menu.addItem(withTitle: "MCP Instructions", action: #selector(AppDelegate.showMCPInstructions(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: "Keyboard Shortcuts", action: #selector(AppCommandResponder.showKeyboardShortcuts(_:)), keyEquivalent: "?")
+        menu.addItem(withTitle: "MCP Instructions", action: #selector(AppCommandResponder.showMCPInstructions(_:)), keyEquivalent: "")
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Send Feedback…", action: #selector(AppDelegate.showFeedback(_:)), keyEquivalent: "")
-        menu.addItem(withTitle: "Reveal Diagnostics", action: #selector(AppDelegate.revealDiagnostics(_:)), keyEquivalent: "")
-        menu.addItem(withTitle: "Configure Hang Recording…", action: #selector(AppDelegate.configureHangDiagnostics(_:)), keyEquivalent: "")
-        menu.addItem(withTitle: "Export Hang Recording…", action: #selector(AppDelegate.exportHangDiagnostics(_:)), keyEquivalent: "")
-        menu.addItem(withTitle: "Delete Hang Recordings…", action: #selector(AppDelegate.deleteHangDiagnostics(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: "Send Feedback…", action: #selector(AppCommandResponder.showFeedback(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: "Reveal Diagnostics", action: #selector(AppCommandResponder.revealDiagnostics(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: "Configure Hang Recording…", action: #selector(AppCommandResponder.configureHangDiagnostics(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: "Export Hang Recording…", action: #selector(AppCommandResponder.exportHangDiagnostics(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: "Delete Hang Recordings…", action: #selector(AppCommandResponder.deleteHangDiagnostics(_:)), keyEquivalent: "")
         item.submenu = menu
         return item
     }

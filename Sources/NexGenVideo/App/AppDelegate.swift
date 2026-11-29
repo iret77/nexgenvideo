@@ -1,8 +1,83 @@
 import AppKit
 import NexGenEngine
 
+// Menu items target the application delegate, so every delegate the app runs with inherits these commands.
 @MainActor
-final class NativeDocumentAcceptanceDelegate: NSObject, NSApplicationDelegate {
+class AppCommandResponder: NSObject, NSMenuItemValidation {
+    @MainActor
+    @objc func newProject(_ sender: Any?) {
+        AppState.shared.createNewProject()
+    }
+
+    @MainActor
+    @objc func openProject(_ sender: Any?) {
+        AppState.shared.openProjectFromPanel()
+    }
+
+    @MainActor
+    @objc func installFormatPack(_ sender: Any?) {
+        LocalPackImport.presentPanel()
+    }
+
+    @MainActor
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(installFormatPack(_:)) {
+            return !LocalPackImport.isPresenting && AppState.shared.permitsNewProjectWork
+        }
+        return true
+    }
+
+    @MainActor
+    @objc func showSettings(_ sender: Any?) {
+        SettingsWindowController.shared.show()
+    }
+
+    @MainActor
+    @objc func showKeyboardShortcuts(_ sender: Any?) {
+        HelpWindowController.shared.show(tab: .shortcuts)
+    }
+
+    @MainActor
+    @objc func showMCPInstructions(_ sender: Any?) {
+        HelpWindowController.shared.show(tab: .mcp)
+    }
+
+    @MainActor
+    @objc func showFeedback(_ sender: Any?) {
+        FeedbackWindowController.shared.show()
+    }
+
+    @MainActor
+    @objc func revealDiagnostics(_ sender: Any?) {
+        let directory = MainThreadHangWatchdog.diagnosticsDirectory
+        try? FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true
+        )
+        NSWorkspace.shared.open(directory)
+    }
+
+    @MainActor
+    @objc func showTutorial(_ sender: Any?) {
+        guard let editor = AppState.shared.activeProject?.editorViewModel else { return }
+        editor.tour.start(in: editor)
+    }
+
+    @MainActor @objc func configureHangDiagnostics(_ sender: Any?) {
+        HangDiagnosticRecorder.shared.configure()
+    }
+
+    @MainActor @objc func exportHangDiagnostics(_ sender: Any?) {
+        HangDiagnosticUI.export()
+    }
+
+    @MainActor @objc func deleteHangDiagnostics(_ sender: Any?) {
+        HangDiagnosticUI.delete()
+    }
+}
+
+@MainActor
+final class NativeDocumentAcceptanceDelegate: AppCommandResponder, NSApplicationDelegate {
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
         AppDelegate().applicationShouldOpenUntitledFile(sender)
     }
@@ -14,7 +89,7 @@ final class NativeDocumentAcceptanceDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+final class AppDelegate: AppCommandResponder, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         MainThreadHangWatchdog.shared.start()
         AppRelaunchSelfTest.checkpoint("delegate-started")
@@ -130,77 +205,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             AppState.shared.showHome()
         }
         return true
-    }
-
-    @MainActor
-    @objc func newProject(_ sender: Any?) {
-        AppState.shared.createNewProject()
-    }
-
-    @MainActor
-    @objc func openProject(_ sender: Any?) {
-        AppState.shared.openProjectFromPanel()
-    }
-
-    @MainActor
-    @objc func installFormatPack(_ sender: Any?) {
-        LocalPackImport.presentPanel()
-    }
-
-    @MainActor
-    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        if menuItem.action == #selector(installFormatPack(_:)) {
-            return !LocalPackImport.isPresenting && AppState.shared.permitsNewProjectWork
-        }
-        return true
-    }
-
-    @MainActor
-    @objc func showSettings(_ sender: Any?) {
-        SettingsWindowController.shared.show()
-    }
-
-    @MainActor
-    @objc func showKeyboardShortcuts(_ sender: Any?) {
-        HelpWindowController.shared.show(tab: .shortcuts)
-    }
-
-    @MainActor
-    @objc func showMCPInstructions(_ sender: Any?) {
-        HelpWindowController.shared.show(tab: .mcp)
-    }
-
-    @MainActor
-    @objc func showFeedback(_ sender: Any?) {
-        FeedbackWindowController.shared.show()
-    }
-
-    @MainActor
-    @objc func revealDiagnostics(_ sender: Any?) {
-        let directory = MainThreadHangWatchdog.diagnosticsDirectory
-        try? FileManager.default.createDirectory(
-            at: directory,
-            withIntermediateDirectories: true
-        )
-        NSWorkspace.shared.open(directory)
-    }
-
-    @MainActor
-    @objc func showTutorial(_ sender: Any?) {
-        guard let editor = AppState.shared.activeProject?.editorViewModel else { return }
-        editor.tour.start(in: editor)
-    }
-
-    @MainActor @objc func configureHangDiagnostics(_ sender: Any?) {
-        HangDiagnosticRecorder.shared.configure()
-    }
-
-    @MainActor @objc func exportHangDiagnostics(_ sender: Any?) {
-        HangDiagnosticUI.export()
-    }
-
-    @MainActor @objc func deleteHangDiagnostics(_ sender: Any?) {
-        HangDiagnosticUI.delete()
     }
 
     private var runtimeTerminationPending = false

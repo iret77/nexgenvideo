@@ -13,7 +13,7 @@ enum ProductionPackRecoveryAcceptance {
     private static let resumeArgument = "--ngv-native-pack-recovery-resume"
     private static let ownerArgumentPrefix = "--ngv-pack-recovery-owner="
 
-    @MainActor private final class TerminationDelegate: NSObject, NSApplicationDelegate {
+    @MainActor private final class TerminationDelegate: AppCommandResponder, NSApplicationDelegate {
         private let production = AppDelegate()
         func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
             production.applicationShouldTerminate(sender)
