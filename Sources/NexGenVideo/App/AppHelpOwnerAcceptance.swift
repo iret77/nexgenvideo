@@ -106,7 +106,7 @@ enum AppHelpOwnerAcceptance {
             "feedbackOpenedSendDisabled": feedbackSendDisabled, "feedbackNotSent": feedbackFormRemained,
             "updateOpenedWithoutInstall": updateDismissed && updateUnchanged,
             "update": ["dismissedWith": dismiss ?? "window.close", "executableSHA256Before": executableBefore as Any? ?? NSNull(),
-                "executableSHA256After": executableAfter as Any? ?? NSNull()],
+                "executableSHA256After": executableAfter as Any? ?? NSNull()] as [String: Any],
             "diagnosticFinderExactDirectory": finderDirectory == MainThreadHangWatchdog.diagnosticsDirectory.standardizedFileURL.resolvingSymlinksInPath().path,
             "diagnosticEntryDecisionsPreserveRecordings": configureKeptRecording && recordingsPreserved && recordingUnchanged,
             "recordingsBefore": entriesBefore.count, "recordingsAfter": entriesAfter.count,
