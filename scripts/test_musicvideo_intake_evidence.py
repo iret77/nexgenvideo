@@ -89,6 +89,19 @@ class MusicvideoIntakeEvidenceTests(unittest.TestCase):
                     (directory / name).write_text(json.dumps(result))
                 with self.assertRaises(ValueError): validate(directory, report)
 
+    def test_each_observed_intake_block_must_hold(self):
+        for stage, key in ((0, "creativeIntakeAbsent"), (1, "fileWithoutNameBlocked"), (1, "partialAttachBlocked"),
+                           (1, "partialDoneBlocked"), (1, "clearPreservedConfirmedIdentity"), (1, "doneAdvancedToStyle")):
+            with self.subTest(key=key), tempfile.TemporaryDirectory() as temporary:
+                directory = Path(temporary)
+                report = intake_fixture(directory)
+                filename = report["nativeIntakeEvidence"][stage]
+                result = json.loads((directory / filename).read_text())
+                result["interactions"][-1]["evidence"][key] = False
+                for name in (filename, result["progress"]):
+                    (directory / name).write_text(json.dumps(result))
+                with self.assertRaises(ValueError): validate(directory, report)
+
     def test_partial_item_cannot_change_confirmed_material_or_use_flags_alone(self):
         for defect in ("changed-after", "lost-file", "wrong-name", "partial-done", "missing-stage", "unsafe-image", "song-bytes", "typed-name"):
             with self.subTest(defect=defect), tempfile.TemporaryDirectory() as temporary:

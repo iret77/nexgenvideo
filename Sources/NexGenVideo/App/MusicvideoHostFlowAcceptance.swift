@@ -126,13 +126,14 @@ final class MusicvideoHostFlowAcceptance {
         if let lyrics { try await intakeDriver.chooseFile(lyrics, in: window, trigger: "agent.dialog.choose-file") }
         try await intakeDriver.clickButton("agent.dialog.confirm", title: "Continue", in: window, settledTarget: .hoveredButton)
         try await waitForHandoff("project_init")
-        try require(service.pendingDialog == nil, "A creative intake appeared before analysis")
+        let creativeIntakeAbsent = service.pendingDialog == nil
+        try require(creativeIntakeAbsent, "A creative intake appeared before analysis")
         try Data(contentsOf: track, options: .mappedIfSafe).write(to: evidenceURL.appendingPathComponent("intake-track-source.bin"), options: .atomic)
         try Data(contentsOf: song[0], options: .mappedIfSafe).write(to: evidenceURL.appendingPathComponent("intake-track-assigned.bin"), options: .atomic)
         try intakeDriver.record("native Track and optional Lyrics intake", fields: ["projectKey": editor.projectId ?? "", "settingsSHA256": try Self.retainIntakeProject(editor: editor, output: evidenceURL), "trackName": track.lastPathComponent,
             "trackSHA256": try FileDigest.sha256(of: track), "lyricsSupplied": lyrics != nil,
             "lyricsName": lyrics?.lastPathComponent as Any? ?? NSNull(),
-            "nextPhase": "project_init", "creativeIntakeAbsent": true])
+            "nextPhase": "project_init", "creativeIntakeAbsent": creativeIntakeAbsent])
         try recordIntake(intakeDriver)
         try await approve("project_init")
         try await waitForHandoff("analysis", requireSelectedPhase: true)
@@ -203,9 +204,9 @@ final class MusicvideoHostFlowAcceptance {
         try require(service.dialogDraft.fileURLs.isEmpty && service.dialogDraft.direction.isEmpty,
             "Canceling the picker changed the prepared location")
         try await intakeDriver.chooseFile(reference, in: window, trigger: "agent.dialog.choose-file")
-        try require(WorkspaceUIAcceptance.probeState(identifier: "agent.dialog.confirm", in: window) == false
-            && WorkspaceUIAcceptance.probeState(identifier: "agent.dialog.complete", in: window) == false,
-            "A reference without an identity name can bypass the repeatable intake")
+        let fileWithoutNameBlocked = WorkspaceUIAcceptance.probeState(identifier: "agent.dialog.confirm", in: window) == false
+            && WorkspaceUIAcceptance.probeState(identifier: "agent.dialog.complete", in: window) == false
+        try require(fileWithoutNameBlocked, "A reference without an identity name can bypass the repeatable intake")
         try intakeDriver.capture("location-without-name", target: window)
         try await intakeDriver.fill("agent.dialog.direction", value: "Stage", in: window)
         try require(service.dialogDraft.direction == "Stage", "Native identity input did not reach the actual draft")
@@ -220,9 +221,9 @@ final class MusicvideoHostFlowAcceptance {
         let completeManifest = try ConfirmedIdentityAssetStoreV1.load(dataRoot: dataRoot)
         try JSONEncoder().encode(completeManifest).write(to: evidenceURL.appendingPathComponent("intake-before-partial.json"))
         try await intakeDriver.fill("agent.dialog.direction", value: "Unfinished location", in: window)
-        try require(WorkspaceUIAcceptance.probeState(identifier: "agent.dialog.confirm", in: window) == false
-            && WorkspaceUIAcceptance.probeState(identifier: "agent.dialog.complete", in: window) == false,
-            "An unfinished repeated location can be attached or discarded with Done")
+        let partialAttachBlocked = WorkspaceUIAcceptance.probeState(identifier: "agent.dialog.confirm", in: window) == false
+        let partialDoneBlocked = WorkspaceUIAcceptance.probeState(identifier: "agent.dialog.complete", in: window) == false
+        try require(partialAttachBlocked && partialDoneBlocked, "An unfinished repeated location can be attached or discarded with Done")
         try intakeDriver.visible(["agent.dialog.confirm", "agent.dialog.complete", "agent.dialog.clear-item"], in: window)
         try intakeDriver.capture("second-location-incomplete", target: window)
         try await intakeDriver.clickButton("agent.dialog.clear-item", title: "Clear item", in: window, settledTarget: .hoveredButton)
@@ -233,16 +234,18 @@ final class MusicvideoHostFlowAcceptance {
         }
         try await intakeDriver.clickButton("agent.dialog.complete", title: "Done", in: window, settledTarget: .hoveredButton)
         try await waitForDialog("Style references", attachAs: "style")
+        let doneAdvancedToStyle = service.pendingDialog?.title == "Style references" && service.pendingDialog?.fileIntake?.attachAs == "style"
         let afterManifest = try ConfirmedIdentityAssetStoreV1.load(dataRoot: dataRoot)
-        try require(afterManifest == completeManifest, "Clearing the second item lost or invented a confirmed identity")
+        let clearPreservedConfirmedIdentity = afterManifest == completeManifest
+        try require(clearPreservedConfirmedIdentity, "Clearing the second item lost or invented a confirmed identity")
         try JSONEncoder().encode(afterManifest).write(to: evidenceURL.appendingPathComponent("intake-after-partial.json"))
         try Data(contentsOf: reference).write(to: evidenceURL.appendingPathComponent("intake-location.png"))
         try Data(contentsOf: ProjectLocalFile.requireHash(confirmed[0].sha256, at: confirmed[0].path, dataRoot: dataRoot))
             .write(to: evidenceURL.appendingPathComponent("intake-confirmed-location.png"))
         try intakeDriver.record("native incomplete repeated location", fields: ["firstName": "Stage", "nextTitle": "Prepared location 2",
             "partialName": "Unfinished location", "sourceSHA256": confirmed[0].sha256, "confirmedID": confirmed[0].id,
-            "fileWithoutNameBlocked": true, "partialAttachBlocked": true, "partialDoneBlocked": true,
-            "clearPreservedConfirmedIdentity": true, "doneAdvancedToStyle": true])
+            "fileWithoutNameBlocked": fileWithoutNameBlocked, "partialAttachBlocked": partialAttachBlocked, "partialDoneBlocked": partialDoneBlocked,
+            "clearPreservedConfirmedIdentity": clearPreservedConfirmedIdentity, "doneAdvancedToStyle": doneAdvancedToStyle])
         try recordIntake(intakeDriver)
         let precedingTurns = runtime.handoffs.count
         try await clickMaterialAction("agent.dialog.confirm", title: "Continue", card: "style-references")
@@ -756,8 +759,9 @@ extension MusicvideoHostFlowAcceptance {
                     && self.runtime.handoffs.count > priorTurns
             }
             let handoffs = Array(runtime.handoffs.dropFirst(priorTurns))
+            let handoffHidden = service.messages.last(where: { $0.role == .user }).map({ $0.hidden && $0.userPresentation == nil }) == true
             guard handoffs.count == 1, let handoff = handoffs.first, handoff.phase == "brief", handoff.instructionsSHA256 != nil,
-                  service.messages.last(where: { $0.role == .user }).map({ $0.hidden && $0.userPresentation == nil }) == true else { throw Failure("The reanalysis approval did not deliver its actual hidden Brief handoff") }
+                  handoffHidden else { throw Failure("The reanalysis approval did not deliver its actual hidden Brief handoff") }
             let gatesAfter = try Data(contentsOf: root.appendingPathComponent(PipelineLayout.gatesFile))
             let persisted = try YAMLArtifactStore(dataRoot: root).load(Gates.self, at: PipelineLayout.gatesFile)
             let approvedImage = try capture("remeasured-analysis-approved")
@@ -766,7 +770,7 @@ extension MusicvideoHostFlowAcceptance {
                 openControlID: "agent.gate.open", surface: editor.workspaceFocus.rawValue, artifactTitle: "Analysis", openedFromPhase: "project_init",
                 artifactSHA256: interpreted["sha256"]!, gatesBeforeSHA256: FileDigest.sha256(of: gatesBefore), gatesAfterSHA256: FileDigest.sha256(of: gatesAfter),
                 blockedReason: reason, blockedBeforeApproval: !blocked.approval.isReady, readyBeforeClick: ready.approval.isReady, approvedPersisted: persisted.get("analysis").approved,
-                selectedPhaseAfter: editor.productionSelectedPhase ?? "missing", handoffPhase: handoff.phase, handoffHidden: true,
+                selectedPhaseAfter: editor.productionSelectedPhase ?? "missing", handoffPhase: handoff.phase, handoffHidden: handoffHidden,
                 packagedInstructions: handoff.instructionsSHA256 != nil, handoffTurnID: handoff.turnID, handoffInstructionsSHA256: handoff.instructionsSHA256,
                 screenshots: [blockedImage, readyImage, approvedImage])
             let afterApproval = try retain(PipelineLayout.gatesFile, as: "playback-reanalysis-after-approval.yaml")
@@ -801,12 +805,15 @@ extension MusicvideoHostFlowAcceptance {
             _ = try capture("explicit-full-song-current")
             transitions.append("native reanalysis: Analysis approved again; range explicitly reconfirmed")
             gateApprovals[index] = secondApproval
+            let currentAnalysisGateReplacesEarlierApproval = persisted.get("analysis").approved
+                && firstApproval.artifactSHA256 != secondApproval.artifactSHA256 && secondApproval.artifactSHA256 == interpreted["sha256"]
+                && gateApprovals.filter({ $0.phase == "analysis" }).map(\.artifactSHA256) == [secondApproval.artifactSHA256]
             try driver.record("native range reanalysis confirmed", fields: ["projectKey": editor.projectId ?? "", "viewport": try ProductionV2OwnerAcceptance.actualViewport(window), "sameSourceSHA256": current.audio.sha256,
                 "oldSelection": oldSelection, "currentSelection": currentSelection, "oldAnalysis": oldAnalysis, "currentAnalysis": interpreted, "appliedRange": applied, "appliedRangeFromUI": appliedRangeFromUI,
                 "beforeRewind": beforeRewind, "afterRewind": afterRewind, "afterApproval": afterApproval,
                 "reanalysisRequest": nativeAnalysisRequests.last ?? [], "reanalysisResultIsError": nativeAnalysisResults.last?.isError ?? true,
                 "firstApproval": try ProductionPlanningAcceptanceFixture.object(firstApproval), "secondApproval": try ProductionPlanningAcceptanceFixture.object(secondApproval),
-                "currentAnalysisGateReplacesEarlierApproval": true, "liveAgent": false, "liveAnalyzerQualityClaim": false])
+                "currentAnalysisGateReplacesEarlierApproval": currentAnalysisGateReplacesEarlierApproval, "liveAgent": false, "liveAnalyzerQualityClaim": false])
             try JSONSerialization.data(withJSONObject: driver.result(), options: [.prettyPrinted, .sortedKeys])
                 .write(to: evidenceURL.appendingPathComponent("playback-reanalysis-result.json"), options: .atomic)
         } catch { driver.failure(error); throw error }
