@@ -196,10 +196,21 @@ enum MusicvideoNativeAcceptance {
         try await waitFor("restored artifact enables approval") {
             hostSettled(window) && WorkspaceUIAcceptance.probeState(identifier: controlID, in: window) == true
         }
-        let ready = await NativeGateWriter.controlReadiness(projectDir: home, phase: phase,
+        let readyDeadline = Date().addingTimeInterval(hostJobSeconds)
+        var ready = await NativeGateWriter.controlReadiness(projectDir: home, phase: phase,
             declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
             executionCoordinator: editor.pipelinePhaseRunCoordinator)
-        guard ready.approval.isReady else { throw FullflowAcceptanceFixture.Failure("Restored \(phase) is not ready for approval.") }
+        while !ready.approval.isReady, Date() < readyDeadline {
+            try await Task.sleep(for: .milliseconds(250))
+            ready = await NativeGateWriter.controlReadiness(projectDir: home, phase: phase,
+                declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
+                executionCoordinator: editor.pipelinePhaseRunCoordinator)
+        }
+        guard ready.approval.isReady, WorkspaceUIAcceptance.probeState(identifier: controlID, in: window) == true else {
+            throw FullflowAcceptanceFixture.Failure("Restored \(phase) is not ready for approval: blocker=\(ready.approval.blocker ?? "none"), "
+                + "operation=\(ready.activeOperation ?? "none"), running=\(editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) ?? "none"), "
+                + "control=\(WorkspaceUIAcceptance.probeState(identifier: controlID, in: window).map(String.init(describing:)) ?? "missing").")
+        }
         screenshots.append(try capture(window, name: prefix + "-ready", evidenceURL: evidenceURL))
         let turnCount = runtime.phases.count
         try await click(controlID, in: window)
