@@ -62,9 +62,11 @@ enum AnimationAudioAcceptance {
             try await driver.click("editing.keyframe-ruler", in: window, fraction: .init(x: Double(frame) / 120, y: 0.5))
             try await driver.wait("native keyframe seek \(frame)") { editor.activeFrame == frame }
         }
+        var undoRestored: [String: Bool] = [:]
         func undo(_ expected: Timeline, _ label: String) async throws {
             try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
             try await driver.wait(label) { editor.timeline == expected }
+            undoRestored[label] = editor.timeline == expected
         }
         func inspect(_ clip: Clip, tab: String) async throws {
             try await GenericNLEAcceptance.pointerOnClip(clip, editor: editor, window: window, driver: driver)
@@ -90,29 +92,41 @@ enum AnimationAudioAcceptance {
                 }
             }
             let opacity = editor.timeline
+            let opacityKeys = opacity.tracks.flatMap(\.clips).first(where: { $0.id == visual.id })?.opacityTrack?.keyframes ?? []
+            var interpolatedOpacity: [String: Double] = [:]
+            var interpolationMatched: [Bool] = []
             for (label, expected) in [("Hold", 0.25), ("Linear", 0.375), ("Smooth", 0.328125)] {
                 try await driver.contextMenu("editing.keyframe.opacity.30", path: [label], in: window)
                 try await driver.wait("actual opacity " + label) {
                     guard let clip = editor.clipFor(id: visual.id) else { return false }
                     return abs(clip.rawOpacityAt(frame: 45) - expected) < 0.00001
                 }
+                guard let measured = editor.clipFor(id: visual.id)?.rawOpacityAt(frame: 45) else { throw GateBlocked("The animated clip disappeared.") }
+                interpolatedOpacity[label] = measured
+                interpolationMatched.append(abs(measured - expected) < 0.00001)
             }
             try await seek(60)
             try await driver.click("editing.keyframe.opacity.previous", in: window)
             try await driver.wait("native previous keyframe") { editor.activeFrame == 30 }
+            let previousFrame = editor.activeFrame
             try await driver.click("editing.keyframe.opacity.next", in: window)
             try await driver.wait("native next keyframe") { editor.activeFrame == 90 }
+            let nextFrame = editor.activeFrame
             let beforeMove = editor.timeline
             try await driver.drag("editing.keyframe-lane.opacity", from: .init(x: 0.75, y: 0.5), to: .init(x: 0.5, y: 0.5), in: window)
             try await driver.wait("native keyframe move") { editor.clipFor(id: visual.id)?.keyframeFrames(for: .opacity) == [30, 60] }
+            let movedFrames = editor.clipFor(id: visual.id)?.keyframeFrames(for: .opacity) ?? []
             try await undo(beforeMove, "native keyframe move undo")
             try await driver.contextMenu("editing.keyframe.opacity.90", path: ["Delete Keyframe"], in: window)
             try await driver.wait("native keyframe deletion") { editor.clipFor(id: visual.id)?.keyframeFrames(for: .opacity) == [30] }
+            let deletedFrames = editor.clipFor(id: visual.id)?.keyframeFrames(for: .opacity) ?? []
             try await undo(beforeMove, "native keyframe delete undo")
             try await driver.contextMenu("editing.keyframe.opacity.30", path: ["Clear Animation"], in: window)
             try await driver.wait("native clear opacity animation") { editor.clipFor(id: visual.id)?.opacityTrack?.isActive != true }
+            let opacityCleared = editor.clipFor(id: visual.id)?.opacityTrack?.isActive != true
             try await undo(beforeMove, "native clear animation undo")
             guard editor.timeline == opacity else { throw GateBlocked("Native keyframe navigation or Undo changed unrelated values.") }
+            let opacityRestored = editor.timeline == opacity
             try capture("opacity-keyframes")
             try await driver.click("inspector.tab.Adjust", in: window, enabled: false)
             try await driver.wait("actual animated adjustment") { driver.state("inspector.tab.Adjust", in: window) == true }
@@ -125,28 +139,34 @@ enum AnimationAudioAcceptance {
                         .first(where: { $0.frame == frame })?.value == Double(value)
                 }
             }
+            func exposureKeys() -> [Keyframe<Double>] {
+                editor.clipFor(id: visual.id)?.effects?.first(where: { $0.type == "color.exposure" })?.params["ev"]?.track?.keyframes ?? []
+            }
+            func exposureFrames() -> [Int] {
+                editor.clipFor(id: visual.id).map { InspectorKeyframeTarget.effect(type: "color.exposure", key: "ev").frames(in: $0) } ?? []
+            }
+            let stampedEffectKeys = exposureKeys()
             try await seek(60)
             try await driver.click("editing.effect.color.exposure.ev.previous", in: window)
             try await driver.wait("native previous effect keyframe") { editor.activeFrame == 30 }
+            let effectPreviousFrame = editor.activeFrame
             try await driver.click("editing.effect.color.exposure.ev.next", in: window)
             try await driver.wait("native next effect keyframe") { editor.activeFrame == 90 }
+            let effectNextFrame = editor.activeFrame
             let beforeEffectMove = editor.timeline
             try await driver.drag("editing.keyframe-lane.effect.color.exposure.ev", from: .init(x: 0.75, y: 0.5), to: .init(x: 0.5, y: 0.5), in: window)
-            try await driver.wait("native effect keyframe move") {
-                guard let clip = editor.clipFor(id: visual.id) else { return false }
-                return InspectorKeyframeTarget.effect(type: "color.exposure", key: "ev").frames(in: clip) == [30, 60]
-            }
+            try await driver.wait("native effect keyframe move") { exposureFrames() == [30, 60] }
+            let effectMovedFrames = exposureFrames()
             try await undo(beforeEffectMove, "native effect move undo")
             try await driver.contextMenu("editing.keyframe.effect.color.exposure.ev.90", path: ["Delete Keyframe"], in: window)
-            try await driver.wait("native effect keyframe deletion") {
-                guard let clip = editor.clipFor(id: visual.id) else { return false }
-                return InspectorKeyframeTarget.effect(type: "color.exposure", key: "ev").frames(in: clip) == [30]
-            }
+            try await driver.wait("native effect keyframe deletion") { exposureFrames() == [30] }
+            let effectDeletedFrames = exposureFrames()
             try await undo(beforeEffectMove, "native effect delete undo")
             try await driver.contextMenu("editing.keyframe.effect.color.exposure.ev.30", path: ["Clear Animation"], in: window)
             try await driver.wait("native effect clear") {
                 editor.clipFor(id: visual.id)?.effects?.first(where: { $0.type == "color.exposure" })?.params["ev"]?.track?.isActive != true
             }
+            let effectCleared = editor.clipFor(id: visual.id)?.effects?.first(where: { $0.type == "color.exposure" })?.params["ev"]?.track?.isActive != true
             try await undo(beforeEffectMove, "native effect clear undo")
             try await driver.contextMenu("editing.keyframe.effect.color.exposure.ev.30", path: ["Hold"], in: window)
             try await seek(60)
@@ -154,12 +174,14 @@ enum AnimationAudioAcceptance {
             let held = try await PostproductionControlsAcceptance.readablePreview(editor)
             try await driver.contextMenu("editing.keyframe.effect.color.exposure.ev.30", path: ["Linear"], in: window)
             try await driver.wait("effect field follows interpolated value") { driver.text("inspector.adjust.value.color.exposure.ev", in: window) == "0.00" }
-            _ = try await PostproductionControlsAcceptance.changedPreview(editor, from: held)
+            let interpolated = try await PostproductionControlsAcceptance.changedPreview(editor, from: held)
+            let compositionDifference = PostproductionControlsAcceptance.difference(interpolated, held)
             try await driver.fill("inspector.adjust.value.color.exposure.ev", value: "1.50", in: window, requireFocusExit: true)
             try await driver.wait("editing animated effect preserves earlier and later keys") {
-                let keys = editor.clipFor(id: visual.id)?.effects?.first(where: { $0.type == "color.exposure" })?.params["ev"]?.track?.keyframes
-                return keys?.map(\.frame) == [30, 60, 90] && keys?.map(\.value) == [-1, 1.5, 1]
+                let keys = exposureKeys()
+                return keys.map(\.frame) == [30, 60, 90] && keys.map(\.value) == [-1, 1.5, 1]
             }
+            let editedEffectKeys = exposureKeys()
             try capture("effect-keyframes")
             try await inspect(audio, tab: "Audio")
             for (frame, value) in [(30, "-12.0"), (90, "-6.0")] {
@@ -170,29 +192,38 @@ enum AnimationAudioAcceptance {
                     editor.clipFor(id: audio.id)?.volumeTrack?.keyframes.first(where: { $0.frame == frame })?.value == Double(value)
                 }
             }
+            let volumeKeys = editor.clipFor(id: audio.id)?.volumeTrack?.keyframes ?? []
             try await driver.contextMenu("editing.keyframe.volume.30", path: ["Linear"], in: window)
             try await driver.wait("native audio interpolation") {
                 guard let clip = editor.clipFor(id: audio.id) else { return false }
                 return clip.interpolation(for: .volume, atFrame: 30) == .linear
                     && clip.volumeTrack?.sample(at: 60, fallback: 0) == -9
             }
+            let volumeInterpolationLinear = editor.clipFor(id: audio.id)?.interpolation(for: .volume, atFrame: 30) == .linear
+            let volumeAt60 = editor.clipFor(id: audio.id)?.volumeTrack?.sample(at: 60, fallback: 0) ?? .nan
             try await driver.fill("editing.audio.fade-in", value: "0.50", in: window, requireFocusExit: true)
             try await driver.fill("editing.audio.fade-out", value: "1.00", in: window, requireFocusExit: true)
             try await driver.wait("native independent audio fades") {
                 editor.clipFor(id: audio.id)?.fadeInFrames == 15 && editor.clipFor(id: audio.id)?.fadeOutFrames == 30
                     && editor.clipFor(id: secondAudio.id) == secondAudio
             }
+            let fadeFrames = [editor.clipFor(id: audio.id)?.fadeInFrames, editor.clipFor(id: audio.id)?.fadeOutFrames]
+            let secondAudioAfterFades = editor.clipFor(id: secondAudio.id) == secondAudio
             let beforeSpeed = editor.timeline
             try await driver.fill("inspector.value.Speed", value: "2.00", in: window, requireFocusExit: true)
             try await driver.wait("native audio tempo") { editor.clipFor(id: audio.id)?.speed == 2 && editor.clipFor(id: audio.id)?.durationFrames == 60 }
+            let tempoDurationFrames = editor.clipFor(id: audio.id)?.speed == 2 ? editor.clipFor(id: audio.id)?.durationFrames : nil
             try await undo(beforeSpeed, "native tempo undo")
             try capture("volume-and-fades")
             let completed = editor.timeline
-            guard document.isDocumentEdited else { throw GateBlocked("Animation and audio edits did not mark the document unsaved.") }
+            let wasEdited = document.isDocumentEdited
+            guard wasEdited else { throw GateBlocked("Animation and audio edits did not mark the document unsaved.") }
             try driver.pressKey(1, characters: "s", modifiers: .command, in: window)
+            var savedTimeline: Timeline?
             try await driver.wait("save native animation and audio", seconds: 30) {
                 guard !document.isDocumentEdited, let bytes = try? Data(contentsOf: package.appendingPathComponent(Project.timelineFilename)),
                       let saved = try? JSONDecoder().decode(Timeline.self, from: bytes) else { return false }
+                savedTimeline = saved
                 return saved == completed
             }
             document.close(); closed = true
@@ -200,14 +231,39 @@ enum AnimationAudioAcceptance {
             NSDocumentController.shared.addDocument(reopened)
             reopened.makeWindowControllers()
             defer { reopened.close() }
-            guard reopened.editorViewModel.timeline == completed else { throw GateBlocked("Native animation or audio edits were lost on reopen.") }
+            let reopenedTimeline = reopened.editorViewModel.timeline
+            guard reopenedTimeline == completed else { throw GateBlocked("Native animation or audio edits were lost on reopen.") }
+            let completedSecondAudio = completed.tracks.flatMap(\.clips).first(where: { $0.id == secondAudio.id })
+            func undone(_ labels: [String]) -> Bool { labels.allSatisfy { undoRestored[$0] == true } }
+            func keys(_ keyframes: [Keyframe<Double>], _ frames: [Int], _ values: [Double]) -> Bool {
+                keyframes.map(\.frame) == frames && keyframes.map(\.value) == values
+            }
+            let opacityMoveDeleteClear: Bool = movedFrames == [30, 60] && deletedFrames == [30] && opacityCleared && opacityRestored
+                && undone(["native keyframe move undo", "native keyframe delete undo", "native clear animation undo"])
+            let effectKeys: Bool = keys(stampedEffectKeys, [30, 90], [-1, 1]) && keys(editedEffectKeys, [30, 60, 90], [-1, 1.5, 1])
+            let effectMoveDeleteClear: Bool = effectMovedFrames == [30, 60] && effectDeletedFrames == [30] && effectCleared
+                && undone(["native effect move undo", "native effect delete undo", "native effect clear undo"])
+            let fadesAndTempo: Bool = fadeFrames == [15, 30] && tempoDurationFrames == 60 && undone(["native tempo undo"])
+            let claims: [String: Bool] = [
+                "nativeOpacityKeys": keys(opacityKeys, [30, 90], [0.25, 0.75]),
+                "nativeInterpolation": interpolationMatched == [true, true, true],
+                "nativePreviousNext": previousFrame == 30 && nextFrame == 90,
+                "nativeMoveDeleteClearUndo": opacityMoveDeleteClear,
+                "nativeEffectKeys": effectKeys,
+                "nativeEffectMoveDeleteClearUndo": effectMoveDeleteClear,
+                "nativeEffectPreviousNext": effectPreviousFrame == 30 && effectNextFrame == 90,
+                "nativeAudioInterpolation": volumeInterpolationLinear && volumeAt60 == -9,
+                "playerItemCompositionAnimation": compositionDifference > 2,
+                "nativeVolumeKeys": keys(volumeKeys, [30, 90], [-12, -6]),
+                "nativeFadesAndTempoUndo": fadesAndTempo,
+                "unselectedAudioPreserved": secondAudioAfterFades && completedSecondAudio == secondAudio,
+                "nativeSaveAndReopen": wasEdited && savedTimeline == completed && reopenedTimeline == completed,
+            ]
             var result = driver.result()
             result.merge(["scale": scale, "effectiveScale": AppTheme.Typography.validatedScale(UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey)),
-                "viewport": [960, 640], "screenshotEvidence": screenshotEvidence, "nativeOpacityKeys": true, "nativeInterpolation": true,
-                "nativePreviousNext": true, "nativeMoveDeleteClearUndo": true, "nativeEffectKeys": true,
-                "nativeEffectMoveDeleteClearUndo": true, "nativeEffectPreviousNext": true, "nativeAudioInterpolation": true,
-                "playerItemCompositionAnimation": true, "nativeVolumeKeys": true, "nativeFadesAndTempoUndo": true,
-                "unselectedAudioPreserved": true, "nativeSaveAndReopen": true]) { _, new in new }
+                "viewport": [960, 640], "screenshotEvidence": screenshotEvidence,
+                "interpolatedOpacityAtFrame45": interpolatedOpacity, "compositionPixelDifference": compositionDifference]) { _, new in new }
+            for (key, value) in claims { result[key] = value }
             return result
         } catch { driver.failure(error); throw error }
     }
