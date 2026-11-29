@@ -97,8 +97,14 @@ struct PhaseDockCurrentPhaseView: View {
                 if let stable = layout.stable {
                     actions(stable)
                 } else {
-                    // No result yet: keep the incomplete layout's space without offering an action.
-                    PhaseDockPrimaryAction(settling: true) { continueButton(enabled: false).hidden() }
+                    // No result yet: keep the actions' space without offering one.
+                    PhaseDockPrimaryAction(settling: true) {
+                        WrapLayout(spacing: AppTheme.Spacing.sm) {
+                            PhaseApproveButton(phase: phase, enabled: false, probed: false, action: {})
+                            continueButton(enabled: false, primary: true)
+                        }
+                        .hidden()
+                    }
                     Button("Diagnostics") {}.buttonStyle(.inlineAction(.neutral)).disabled(true).hidden()
                 }
             }
@@ -108,14 +114,14 @@ struct PhaseDockCurrentPhaseView: View {
 
     @ViewBuilder
     private func actions(_ stable: PhaseDockReadiness) -> some View {
+        // Continue stays available to redo a revised result; Approve stays visibly disabled while blocked.
         PhaseDockPrimaryAction(settling: layout.settling) {
-            if stable.approves {
-                PhaseApproveButton(phase: phase, enabled: approveEnabled,
+            let continues = !layout.settling && controlsReady
+            WrapLayout(spacing: AppTheme.Spacing.sm) {
+                PhaseApproveButton(phase: phase, enabled: stable.approves && approveEnabled,
                                    unavailableHelp: layout.settling ? layout.message : nil, action: approve)
-            } else {
-                let enabled = !layout.settling && controlsReady
-                continueButton(enabled: enabled)
-                    .background { PipelineAcceptanceProbe(part: "dock.continue", enabled: enabled) }
+                continueButton(enabled: continues, primary: !stable.approves)
+                    .background { PipelineAcceptanceProbe(part: "dock.continue", enabled: continues) }
             }
         }
         if stable.offersRetry {
@@ -132,9 +138,9 @@ struct PhaseDockCurrentPhaseView: View {
         }
     }
 
-    private func continueButton(enabled: Bool) -> some View {
+    private func continueButton(enabled: Bool, primary: Bool) -> some View {
         Button("Continue \(PhaseDisplay.label(phase))", action: continuePhase)
-            .buttonStyle(.inlineAction(.pack))
+            .buttonStyle(.inlineAction(primary ? .pack : .neutral))
             .disabled(!enabled)
     }
 
@@ -202,6 +208,7 @@ struct PhaseApproveButton: View {
     let phase: String
     let enabled: Bool
     var unavailableHelp: String?
+    var probed = true
     let action: () -> Void
 
     var body: some View {
@@ -213,7 +220,7 @@ struct PhaseApproveButton: View {
         }
         .buttonStyle(.inlineAction(.approval))
         .disabled(!enabled)
-        .background { PipelineAcceptanceProbe(part: "approve.\(phase)", enabled: enabled) }
+        .background { if probed { PipelineAcceptanceProbe(part: "approve.\(phase)", enabled: enabled) } }
         .help(enabled
               ? "Approve \(PhaseDisplay.label(phase)) and move to the next phase"
               : unavailableHelp ?? "Complete \(PhaseDisplay.label(phase)) before approving")
