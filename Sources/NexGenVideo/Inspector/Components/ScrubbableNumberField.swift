@@ -21,7 +21,6 @@ struct ScrubbableNumberField: View {
     @State private var isEditing = false
     @State private var editText = ""
     @State private var hasError = false
-    @FocusState private var editFocused: Bool
 
     @State private var isDragging = false
     @State private var dragStartValue: Double = 0
@@ -81,19 +80,11 @@ struct ScrubbableNumberField: View {
         HStack(spacing: AppTheme.Spacing.xs) {
             ZStack {
                 if isEditing {
-                    TextField("", text: $editText)
-                        .textFieldStyle(.plain)
-                        .multilineTextAlignment(.trailing)
-                        .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.medium).monospacedDigit()
-                        .foregroundStyle(AppTheme.Text.primaryColor)
-                        .accessibilityLabel(accessibilityLabelText)
-                        .focused($editFocused)
-                        .onAppear { editFocused = true }
-                        .onSubmit { editFocused = false }
-                        .onExitCommand {
-                            isEditing = false
-                            editFocused = false
-                        }
+                    ScrubEditField(text: $editText, fontSize: AppTheme.Typography.ui * interfaceScale,
+                                   accessibilityLabel: accessibilityLabelText) { committed in
+                        if let committed { commitEdit(committed) }
+                        isEditing = false
+                    }
                 } else {
                     Text(displayText)
                         .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.medium).monospacedDigit()
@@ -124,12 +115,6 @@ struct ScrubbableNumberField: View {
         .onAppear { liveValue = value ?? range.lowerBound }
         .onChange(of: value) { _, new in
             if !isDragging { liveValue = new ?? liveValue }
-        }
-        .onChange(of: editFocused) { _, focused in
-            if !focused && isEditing {
-                commitEdit()
-                isEditing = false
-            }
         }
     }
 
@@ -177,8 +162,9 @@ struct ScrubbableNumberField: View {
         }
     }
 
-    private func commitEdit() {
-        let trimmed = editText.trimmingCharacters(in: .whitespaces)
+    private func commitEdit(_ text: String) {
+        editText = text
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
         let withoutSuffix: String = {
             guard !valueSuffix.isEmpty, trimmed.hasSuffix(valueSuffix) else { return trimmed }
             return String(trimmed.dropLast(valueSuffix.count))
@@ -195,6 +181,102 @@ struct ScrubbableNumberField: View {
         let raw = (parsed / mult).clamped(to: range)
         liveValue = raw
         onCommit(raw)
+    }
+}
+
+// Focuses itself once attached; a SwiftUI focus request in onAppear can precede the field's window.
+private struct ScrubEditField: NSViewRepresentable {
+    @Binding var text: String
+    let fontSize: CGFloat
+    let accessibilityLabel: String
+    let onEnd: (_ committed: String?) -> Void
+
+    func makeNSView(context: Context) -> EditField {
+        let field = EditField()
+        field.isBezeled = false
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.alignment = .right
+        field.usesSingleLineMode = true
+        field.lineBreakMode = .byClipping
+        field.cell?.wraps = false
+        field.cell?.isScrollable = true
+        field.textColor = AppTheme.Text.primary
+        field.stringValue = text
+        field.delegate = context.coordinator
+        let coordinator = context.coordinator
+        field.onFocusRefused = { [weak coordinator] in coordinator?.end(nil) }
+        apply(to: field)
+        return field
+    }
+
+    func updateNSView(_ field: EditField, context: Context) {
+        context.coordinator.parent = self
+        apply(to: field)
+        if field.currentEditor() == nil, field.stringValue != text { field.stringValue = text }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: EditField, context: Context) -> CGSize? {
+        let intrinsic = nsView.intrinsicContentSize
+        return CGSize(width: proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? max(intrinsic.width, 0), height: intrinsic.height)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    private func apply(to field: EditField) {
+        let font = NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: AppTheme.AppKitFontWeight.medium)
+        if field.font != font { field.font = font }
+        field.setAccessibilityLabel(accessibilityLabel)
+    }
+
+    @MainActor final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: ScrubEditField
+        private var ended = false
+
+        init(parent: ScrubEditField) { self.parent = parent }
+
+        func controlTextDidChange(_ notification: Notification) {
+            guard let field = notification.object as? NSTextField else { return }
+            parent.text = field.stringValue
+        }
+
+        func controlTextDidEndEditing(_ notification: Notification) {
+            guard let field = notification.object as? NSTextField else { return }
+            end(field.stringValue)
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            switch commandSelector {
+            case #selector(NSResponder.insertNewline(_:)): end(textView.string)
+            case #selector(NSResponder.cancelOperation(_:)): end(nil)
+            default: return false
+            }
+            control.window?.makeFirstResponder(nil)
+            return true
+        }
+
+        func end(_ committed: String?) {
+            guard !ended else { return }
+            ended = true
+            parent.onEnd(committed)
+        }
+    }
+
+    final class EditField: NSTextField {
+        var onFocusRefused: (() -> Void)?
+        private var focusRequested = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil, !focusRequested else { return }
+            focusRequested = true
+            // Leave SwiftUI's insertion transaction before changing the responder.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if self.window?.makeFirstResponder(self) != true { self.onFocusRefused?() }
+            }
+        }
     }
 }
 
