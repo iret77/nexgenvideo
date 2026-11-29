@@ -224,8 +224,8 @@ struct ProductionPlanTechnicalEditor: View {
                 .reviewAcceptanceProbe("production.technical.end.positions", text: endPositions)
             TextField("Gaze at the end", text: $endGaze)
                 .reviewAcceptanceProbe("production.technical.end.gaze", text: endGaze)
-            TextField("Visible zones at the end (one per line)", text: $endZones, axis: .vertical)
-                .reviewAcceptanceProbe("production.technical.end.zones", text: endZones)
+            LabeledTextField(title: "Visible zones at the end", prompt: "One zone per line", text: $endZones,
+                probe: "production.technical.end.zones")
             TextField("End framing", text: $endFraming)
                 .reviewAcceptanceProbe("production.technical.end.framing", text: endFraming)
             TextField("End camera angle", text: $endAngle)

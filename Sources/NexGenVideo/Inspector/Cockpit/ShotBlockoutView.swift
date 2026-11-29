@@ -98,8 +98,8 @@ struct ShotBlockoutView: View {
                             .reviewAcceptanceProbe("shot.blockout.preview")
                         Toggle("I watched this interval and confirmed its camera, layout and blocking for this shot", isOn: $reviewed).disabled(!active)
                             .reviewAcceptanceProbe("shot.blockout.reviewed", state: reviewed)
-                        TextField("What matches this shot's confirmed state", text: $observation, axis: .vertical).disabled(!active)
-                            .reviewAcceptanceProbe("shot.blockout.observation", text: observation)
+                        LabeledTextField(title: "Observation", prompt: "What matches this shot's confirmed state", text: $observation,
+                            probe: "shot.blockout.observation").disabled(!active)
                         Text("The original file and selected interval are preserved. Confirming replaces any generated Clay conditioning assignment for this shot.")
                             .foregroundStyle(AppTheme.Text.secondaryColor)
                         Button("Use geometry clip") { attach(imported: source) }.buttonStyle(CapsuleButtonStyle(variant: .prominent)).disabled(!canAttach)

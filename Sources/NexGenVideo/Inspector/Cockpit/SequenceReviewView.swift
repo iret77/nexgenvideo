@@ -225,8 +225,8 @@ struct SequenceReviewView: View {
                 .reviewAcceptanceProbe("sequence.start", text: String(startFrame))
             TextField("End frame", value: Binding(get: { endFrame }, set: { endFrame = $0 }), format: .number)
                 .reviewAcceptanceProbe("sequence.end", text: String(endFrame))
-            TextField("Describe only what you observed", text: Binding(get: { evidence }, set: { evidence = $0 }), axis: .vertical)
-                .reviewAcceptanceProbe("sequence.evidence", text: evidence)
+            LabeledTextField(title: "Observation", prompt: "Describe only what you observed",
+                text: Binding(get: { evidence }, set: { evidence = $0 }), probe: "sequence.evidence")
                 .disabled(busy)
             Button("Add finding") { addFinding(snapshot: snapshot) }
                 .buttonStyle(InlineActionButtonStyle())
