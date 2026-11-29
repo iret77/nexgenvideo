@@ -173,7 +173,8 @@ enum AppWorkspaceOwnerAcceptance {
                 "nativeSaveAsIndependentIdentity": true, "nativeFileAndHomeOpen": true,
                 "recentRemovalPreservesFile": true, "deleteCancelPreservesFile": true, "confirmedDeleteMovesExactCopyToTrash": true,
                 "nativeRecentOpen": true, "finderExactProjectSelection": true,
-                "homeViewport": [home.contentView?.bounds.width ?? 0, home.contentView?.bounds.height ?? 0],
+                // Home's content view runs under its transparent title bar; the layout rect is the requested content area.
+                "homeViewport": [home.contentLayoutRect.width, home.contentLayoutRect.height],
                 "projectSettingsAndFPSUndo": true, "genericWithoutPipeline": true,
                 "originalID": originalID, "copyID": copyID,
                 "timelineSHA256": savedSHA, "mediaHashes": assets, "editing": editing, "viewing": viewing,
