@@ -101,9 +101,6 @@ def validate_blockout_recovery(directory, entry, scale):
     from blockout_recovery_binding import validate_bindings
     item, name = validate_bindings(directory, entry, scale)
     require(item.get("directory") == name, "missing actual blockout recovery directory")
-    for flag in ("missingReceiptRecovery", "tamperedReceiptRecovery", "explicitConfirmation", "nativeSingleRemoval",
-                 "nativeReattachment", "nativeUndoAfterFileRestore", "staleSnapshotRejected", "competingLeaseRejected"):
-        require(item.get(flag) is True, "missing native blockout recovery: " + flag)
     root = local(directory, name)
     snapshots = item.get("canonicalSnapshots", {})
     expected_names = {"before", "cleared", "reattached"} | {state + suffix for state in ("missing", "tampered") for suffix in ("-snapshot", "-removed", "-undo")}
@@ -174,6 +171,7 @@ def validate_blockout_recovery(directory, entry, scale):
                 and begin.get("snapshotSHA256") == end.get("snapshotSHA256") == snapshot_hash
                 and end.get("removedSHA256") == snapshots[state + "-removed"]["sha256"]
                 and end.get("undoSHA256") == snapshots[state + "-undo"]["sha256"], "recovery event hashes differ")
+        require(end.get("restoredReceiptSHA256") == original["sha256"], "native Undo ran without the restored original receipt bytes")
         previous_end, prior_name, prior = end_index, state + "-undo", undone
     single = canonical("cleared")
     single_shots = json.loads(json.dumps(prior["shots"]))

@@ -77,13 +77,16 @@ class BlockoutRecoveryBindingTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "single removal must precede"):
                     validate(self.root)
 
-    def test_legacy_foreign_process_claim_does_not_replace_competing_lease(self):
-        def change(actions):
-            value = next(action["evidence"] for action in actions if action.get("label") == "native blockout recovery")
-            value["foreignLeaseRejected"] = value.pop("competingLeaseRejected")
-        self.edit_events(change)
-        with self.assertRaisesRegex(ValueError, "competingLeaseRejected"):
-            validate(self.root)
+    def test_undo_requires_the_restored_original_receipt_bytes(self):
+        for state in ("missing", "tampered"):
+            with self.subTest(state=state):
+                fixture(self.root)
+                def change(actions):
+                    value = next(action["evidence"] for action in actions if action.get("label") == "blockout recovery complete " + state)
+                    value["restoredReceiptSHA256"] = "0" * 64
+                self.edit_events(change)
+                with self.assertRaisesRegex(ValueError, "restored original receipt"):
+                    validate(self.root)
 
 
 if __name__ == "__main__":

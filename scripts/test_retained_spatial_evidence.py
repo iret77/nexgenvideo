@@ -75,7 +75,8 @@ def blockout_recovery_fixture(directory, entry, scale):
             {"kind": "pointer", "id": "shot-planning.blockout.recover"},
             {"kind": "verified-state", "label": "native-pointer", "evidence": {"target": "button.Remove all assignments"}},
             {"kind": "verified-state", "label": "blockout recovery complete " + state, "evidence": {"state": state, "snapshotSHA256": snapshot_sha,
-                "removedSHA256": snapshots[state + "-removed"]["sha256"], "undoSHA256": snapshots[state + "-undo"]["sha256"]}}]
+                "removedSHA256": snapshots[state + "-removed"]["sha256"], "undoSHA256": snapshots[state + "-undo"]["sha256"],
+                "restoredReceiptSHA256": original["sha256"]}}]
     cleared = copy.deepcopy(prior)
     cleared["header"]["revision"] += 1
     cleared["shots"][0]["camera"].pop("blockingReference")
@@ -96,8 +97,6 @@ def blockout_recovery_fixture(directory, entry, scale):
     canonical("reattached", after)
     evidence = {"directory": name, "shotID": "shot", "receiptSHA256": original["sha256"], "reattachedSHA256": replacement["sha256"],
                 "canonicalSnapshots": snapshots, "reattachedOutput": {"media": "reattached.mov", "outputSHA256": media["sha256"], "durationValue": 24, "durationTimescale": 24}}
-    evidence.update({flag: True for flag in ("missingReceiptRecovery", "tamperedReceiptRecovery", "explicitConfirmation",
-                    "nativeSingleRemoval", "nativeReattachment", "nativeUndoAfterFileRestore", "staleSnapshotRejected", "competingLeaseRejected")})
     entry["interactions"] += [{"kind": "pointer", "id": "shot.blockout.remove"}, {"kind": "pointer", "id": "shot.blockout.plan"},
                               {"kind": "verified-state", "label": "native blockout recovery", "evidence": evidence}]
     put(directory / entry["progress"], {"interactions": entry["interactions"], "screenshots": entry["screenshots"], "failure": None})

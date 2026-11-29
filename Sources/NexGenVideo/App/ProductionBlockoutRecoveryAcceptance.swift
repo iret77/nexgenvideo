@@ -102,6 +102,8 @@ enum ProductionBlockoutRecoveryAcceptance {
                   removed.draft.storyboardRevision == prior.draft.storyboardRevision else { throw failed("Recovery did not remove exactly the displayed assignments.") }
             try save(removed, as: damage + "-removed")
             try bytes.write(to: receiptURL, options: .atomic); restored = true
+            let restoredSHA = try FileDigest.sha256(of: receiptURL)
+            guard restoredSHA == ref.sha256 else { throw failed("The original blockout receipt bytes were not restored before Undo.") }
             try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
             let expectedUndo = try PlanningWriterIO.json(ShotPlanningDraftV1(header: .init(projectID: prior.draft.header.projectID,
                 revision: removed.draft.header.revision + 1, origin: .userRevision, inputs: prior.draft.header.inputs),
@@ -113,7 +115,8 @@ enum ProductionBlockoutRecoveryAcceptance {
             guard undone.bytes == expectedUndo else { throw failed("Native Undo did not publish the exact restored state in its next revision.") }
             try save(undone, as: damage + "-undo")
             try driver.record("blockout recovery complete " + damage, fields: ["state": damage,
-                "snapshotSHA256": snapshot.sha256, "removedSHA256": removed.sha256, "undoSHA256": undone.sha256])
+                "snapshotSHA256": snapshot.sha256, "removedSHA256": removed.sha256, "undoSHA256": undone.sha256,
+                "restoredReceiptSHA256": restoredSHA])
             prior = undone
         }
         try await open(shotID, driver: driver)
@@ -169,10 +172,7 @@ enum ProductionBlockoutRecoveryAcceptance {
         try driver.record("native blockout recovery", fields: ["directory": directory.lastPathComponent,
             "shotID": shotID, "receiptSHA256": ref.sha256, "reattachedSHA256": replacement.sha256,
             "canonicalSnapshots": snapshots, "reattachedOutput": ["media": outputEvidence.0, "outputSHA256": outputEvidence.1,
-                "durationValue": outputEvidence.2, "durationTimescale": outputEvidence.3],
-            "missingReceiptRecovery": true, "tamperedReceiptRecovery": true, "explicitConfirmation": true,
-            "nativeSingleRemoval": true, "nativeReattachment": true, "nativeUndoAfterFileRestore": true,
-            "staleSnapshotRejected": true, "competingLeaseRejected": true])
+                "durationValue": outputEvidence.2, "durationTimescale": outputEvidence.3]])
     }
 
     private static func open(_ shotID: String, driver: ProductionVisualSourcesDriver) async throws {
