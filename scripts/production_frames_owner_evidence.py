@@ -82,7 +82,11 @@ def validate_auto_sketches(native, directory):
                 return False
             previous = position
             prefix = row["evidencePrefix"]
-            if (row.get("nativeSpendApproval") is not True or row.get("staleAssignmentRejected") is not True
+            if (type(row.get("requestsBeforeApproval")) is not int or row["requestsBeforeApproval"] != 0
+                or not isinstance(row.get("itemID"), str) or not row["itemID"] or row.get("approvedUnpricedItemIDs") != [row["itemID"]]
+                or not isinstance(row.get("staleAssignmentError"), str) or not row["staleAssignmentError"].strip()
+                or not isinstance(row.get("fingerprintBeforeStaleAssignment"), str) or not row["fingerprintBeforeStaleAssignment"]
+                or row.get("fingerprintAfterStaleAssignment") != row["fingerprintBeforeStaleAssignment"]
                 or row.get("liveProvider") is not False or row.get("livePricing") is not False
                 or prefix != "automatic-sketch-" + row["momentID"] or not files(directory, row["files"])
                 or clicks["storyboard.sketch.inspect." + row["momentID"]] < 1):

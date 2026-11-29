@@ -43,7 +43,9 @@ def auto_sketch_fixture(directory, interactions, forged_package=False):
         hashes = {name: write(name, data) for name, data in artifacts.items()}
         click("generation-batch.approve"); click("storyboard.sketch.inspect." + moment)
         state("automatic Storyboard sketch through actual tools", {"shotID": "shot", "momentID": moment, "assetID": moment,
-            "evidencePrefix": prefix, "files": hashes, "nativeSpendApproval": True, "staleAssignmentRejected": True,
+            "evidencePrefix": prefix, "files": hashes, "itemID": "sketch-item-" + str(index), "requestsBeforeApproval": 0,
+            "approvedUnpricedItemIDs": ["sketch-item-" + str(index)], "staleAssignmentError": "The Storyboard changed.",
+            "fingerprintBeforeStaleAssignment": "fingerprint-" + str(index), "fingerprintAfterStaleAssignment": "fingerprint-" + str(index),
             "liveProvider": False, "livePricing": False, "imageSHA256": digest(image), "proofSHA256": digest(proof_bytes),
             "packageSHA256": package["id"], "promptSHA256": digest(prompt)})
 
@@ -229,6 +231,14 @@ class FrameOwnerEvidenceTests(unittest.TestCase):
         (self.directory / name).write_bytes(raw)
         row["files"][name] = row["proofSHA256"] = digest(raw)
         self.assertFalse(validate_auto_sketches(self.report["nativeEvidence"], self.directory))
+
+    def test_sketch_requires_observed_spend_approval_and_stale_refusal(self):
+        for key, value in (("requestsBeforeApproval", 1), ("approvedUnpricedItemIDs", []), ("staleAssignmentError", ""),
+                           ("fingerprintAfterStaleAssignment", "changed"), ("fingerprintBeforeStaleAssignment", None)):
+            changed = copy.deepcopy(self.report)
+            next(row["evidence"] for row in changed["nativeEvidence"]["interactions"]
+                 if row.get("label") == "automatic Storyboard sketch through actual tools")[key] = value
+            self.assertFalse(validate_auto_sketches(changed["nativeEvidence"], self.directory))
 
     def test_six_approvals_must_precede_their_own_six_generations(self):
         changed = copy.deepcopy(self.report)

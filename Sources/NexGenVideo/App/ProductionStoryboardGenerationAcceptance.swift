@@ -55,6 +55,7 @@ enum ProductionStoryboardGenerationAcceptance {
             try await driver.reveal("generation-batch.approve", in: window)
             try driver.visible(["generation-batch.decline", "generation-batch.approve", "generation-batch.cost"], in: window)
             try driver.capture("automatic-sketch-unapproved-" + moment.id, target: window)
+            let requestsBeforeApproval = MusicvideoGenerationHTTP.requests.count
             try await driver.click("generation-batch.approve", in: window)
             try await driver.wait("actual automatic sketch output completed", seconds: 60) {
                 guard let state = try? GenerationBatchStore.load(id: batch.id, home: home).journal.executions.first?.state else { return false }
@@ -82,7 +83,8 @@ enum ProductionStoryboardGenerationAcceptance {
                 "compilation_receipt": compilation, "expected_fingerprint": String(repeating: "0", count: 64)],
                 origin: .inAppChat(sessionID: session), toolUseID: "stale-sketch-" + UUID().uuidString)
             let unchanged = try await Task.detached { try PlanningWriterIO.storyboard(dataRoot: root) }.value
-            guard rejected.isError, unchanged.fingerprint == before.fingerprint else {
+            let staleError = rejected.content.compactMap { if case .text(let text) = $0 { return text }; return nil }.joined(separator: "\n")
+            guard rejected.isError, !staleError.isEmpty, unchanged.fingerprint == before.fingerprint else {
                 throw failed("A stale generated-sketch assignment changed the canonical Storyboard.")
             }
             _ = try await result("assign_storyboard_sketch", args: ["media_ref": assetID,
@@ -130,8 +132,10 @@ enum ProductionStoryboardGenerationAcceptance {
             try driver.record("automatic Storyboard sketch through actual tools", fields: ["shotID": shot.id, "momentID": moment.id,
                 "assetID": assetID, "packageSHA256": package.id, "compilationReceipt": compilation,
                 "imageSHA256": assigned.image.sha256, "proofPath": assigned.proof.path, "proofSHA256": assigned.proof.sha256,
-                "promptSHA256": FileDigest.sha256(of: Data(prompt.utf8)), "nativeSpendApproval": true,
-                "staleAssignmentRejected": true, "files": files, "evidencePrefix": prefix,
+                "promptSHA256": FileDigest.sha256(of: Data(prompt.utf8)), "itemID": item.id,
+                "requestsBeforeApproval": requestsBeforeApproval, "approvedUnpricedItemIDs": stored.journal.pricingOverrideItemIDs ?? [],
+                "staleAssignmentError": staleError, "fingerprintBeforeStaleAssignment": before.fingerprint,
+                "fingerprintAfterStaleAssignment": unchanged.fingerprint, "files": files, "evidencePrefix": prefix,
                 "provider": "isolated Fal HTTP with inspected fixture bytes", "liveProvider": false, "livePricing": false])
         }
     }
