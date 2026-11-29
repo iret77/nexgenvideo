@@ -12,7 +12,7 @@ struct StoryboardPlanningSelection: Equatable {
 }
 
 // Framing fields are free text; agents often write tokens such as "wide" or "three_quarter_left".
-enum StoryboardFramingDisplay {
+enum FramingDisplay {
     static func value(_ raw: String) -> String {
         let text = raw.replacingOccurrences(of: "_", with: " ")
         return text.prefix(1).uppercased() + text.dropFirst()
@@ -29,8 +29,8 @@ struct StoryboardPlanningInspector: View {
                 ForEach(selection.steps, id: \.id) { step in Text(step.action).textSelection(.enabled) }
                 field("Starts at", seconds(selection.shot.startTicks))
                 field("Duration", seconds(selection.shot.durationTicks))
-                field("Shot scale", StoryboardFramingDisplay.value(selection.shot.framing.scale))
-                field("Camera view", StoryboardFramingDisplay.value(selection.shot.framing.cameraView))
+                field("Shot scale", FramingDisplay.value(selection.shot.framing.scale))
+                field("Camera view", FramingDisplay.value(selection.shot.framing.cameraView))
                 field("Composition", selection.shot.framing.composition)
                 if let camera = selection.shot.cameraID { field("Camera", camera) }
                 Text("Sketch moments").fontWeight(AppTheme.FontWeight.semibold)

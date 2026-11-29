@@ -2788,6 +2788,9 @@ extension WorkspaceUIAcceptance {
                 )
             )).approval
         } catch { fail("could not request the Storyboard approval: \(error.localizedDescription)", scale: scale) }
+        // The conversation stays beside the open decision, as in a real review.
+        let reviewNote = AgentMessage(role: .assistant, blocks: [.text("The Storyboard is ready for your review.")])
+        editor.agentService.messages.append(reviewNote)
         editor.cockpitTab = .pipeline
         editor.cockpitPackSurfaceID = nil
         let reviewStyle: NSWindow.StyleMask = [.titled, .closable]
@@ -2924,6 +2927,25 @@ extension WorkspaceUIAcceptance {
         let controlsUsable = await waitUntil(timeout: .seconds(5), approvalControlsUsable)
         guard controlsUsable else {
             reject("the approval controls changed or were covered after the tab round trip")
+        }
+        func transcriptDefect() -> String? {
+            host.layoutSubtreeIfNeeded()
+            guard let message = shown("agent.result.\(reviewNote.id.uuidString)"), let transcript = message.enclosingScrollView else {
+                return "the conversation is not shown beside the open decision"
+            }
+            let pixel = 1 / max(window.backingScaleFactor, 1)
+            let height = transcript.convert(transcript.bounds, to: host).height
+            guard height >= AppTheme.ComponentSize.agentTranscriptMinHeight * scale - pixel else {
+                return "the open decision collapsed the conversation to \(height) pt"
+            }
+            for id in ["agent.transcript.latest", "agent.transcript.reply"]
+                where !visibleProbe(identifier: id, in: window, containedBy: host.bounds) {
+                return "\(id) is not fully visible beside the open decision"
+            }
+            return nil
+        }
+        if !(await waitUntil(timeout: .seconds(5), { transcriptDefect() == nil })), let defect = transcriptDefect() {
+            reject(defect)
         }
 
         let revised: StoryboardBundleSnapshot
@@ -3288,6 +3310,12 @@ extension WorkspaceUIAcceptance {
                     let subject = actions[index]
                     let tokens = forbidden + shot.moments.compactMap { $0.asset.map { String($0.image.sha256.prefix(12)) } }
                     let sketchMomentIDs = shot.moments.filter { $0.asset != nil }.map(\.id)
+                    let framingText = ["Shot scale: Wide", "Camera view: Frontal", shot.framing.composition, "Moment 1"]
+                    // The action heads the card and returns as the moment intent below its sketch.
+                    func contentRead(_ pass: StoryboardCardPass) -> Bool {
+                        pass.slicesHaveText && pass.occurrences(of: subject) >= 2
+                            && framingText.allSatisfy { pass.occurrences(of: $0) > 0 }
+                    }
                     guard await revealBoardCard(card, in: window) else {
                         fail("storyboard card is not reachable: \(shot.id)", scale: scale)
                     }
@@ -3295,13 +3323,16 @@ extension WorkspaceUIAcceptance {
                         in: window, artifactHost: artifactHost)
                     let clock = ContinuousClock()
                     let deadline = clock.now.advanced(by: .seconds(5))
-                    while pass.error == nil, !pass.rendered.contains(subject) || !pass.leaked(tokens).isEmpty,
+                    while pass.error == nil, !pass.rendered.contains(subject) || !pass.leaked(tokens).isEmpty || !contentRead(pass),
                           clock.now < deadline, await revealBoardCard(card, in: window) {
                         pass = await pageStoryboardCard(shot: shot, sketchMomentIDs: sketchMomentIDs,
                             in: window, artifactHost: artifactHost)
                     }
                     let leaked = pass.leaked(tokens)
                     let renderedDescription = pass.rendered.contains(subject)
+                    let missingText = framingText.filter { pass.occurrences(of: $0) == 0 }
+                    let framingRendered = missingText.isEmpty
+                    let momentIntentRendered = pass.occurrences(of: subject) >= 2
                     let coveredFraction = pass.coveredFraction
                     let sketchThumbnailsShown = !sketchMomentIDs.isEmpty && pass.thumbnails.count == sketchMomentIDs.count
                         && pass.thumbnails.allSatisfy { $0["shown"] as? Bool == true }
@@ -3319,7 +3350,10 @@ extension WorkspaceUIAcceptance {
                     let slicesSaved = !slices.isEmpty && slices.allSatisfy { $0["saved"] as? Bool == true }
                     let verified = pass.error == nil && pass.cardBound && pass.headerVisible && coveredFraction >= 1
                         && sketchThumbnailsShown && renderedDescription && leaked.isEmpty
+                        && framingRendered && momentIntentRendered && pass.slicesHaveText
                     var diagnostic: [String: Any] = ["shotID": shot.id, "missingSubject": !renderedDescription,
+                        "missingText": missingText, "momentIntentRendered": momentIntentRendered,
+                        "slicesHaveText": pass.slicesHaveText,
                         "leakedTokens": leaked, "renderedText": pass.rendered, "languageCorrectedText": pass.corrected,
                         "coveredFraction": coveredFraction, "fitsBoard": pass.fits, "frame": frameDescription(pass.frame),
                         "viewportHeight": Double(pass.viewportHeight), "sketchThumbnails": pass.thumbnails,
@@ -3332,14 +3366,15 @@ extension WorkspaceUIAcceptance {
                         _ = snapshot(host, at: evidenceURL.appendingPathComponent(name))
                         diagnostic["screenshot"] = name
                         emit("storyboard-text-diagnostic", scale: scale, fields: diagnostic)
-                        fail("storyboard card was not read whole, lacks its action or sketch, or leaks planning fields: \(shot.id)", scale: scale)
+                        fail("storyboard card was not read whole, lacks its action, framing, moment or sketch, or leaks planning fields: \(shot.id)", scale: scale)
                     }
                     let screenshot = slices[0]["screenshot"] as? String ?? ""
                     storyboardCards.append(["shotID": shot.id, "stepID": shot.primaryStepID, "subject": subject,
                         "cardBound": pass.cardBound, "headerVisible": pass.headerVisible, "coveredFraction": coveredFraction,
                         "fitsBoard": pass.fits, "sketchThumbnailsShown": sketchThumbnailsShown,
                         "sketchThumbnails": pass.thumbnails, "renderedDescription": renderedDescription,
-                        "rawFieldsAbsent": leaked.isEmpty, "renderedText": pass.rendered,
+                        "framingRendered": framingRendered, "momentIntentRendered": momentIntentRendered,
+                        "slicesHaveText": pass.slicesHaveText, "rawFieldsAbsent": leaked.isEmpty, "renderedText": pass.rendered,
                         "languageCorrectedText": pass.corrected, "screenshot": screenshot, "slices": slices])
                 }
             }
@@ -3828,6 +3863,17 @@ extension WorkspaceUIAcceptance {
 
         var rendered: String { rawText.joined(separator: " ") }
         var corrected: String { correctedText.joined(separator: " ") }
+        var slicesHaveText: Bool {
+            !rawText.isEmpty && rawText.allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        }
+
+        // OCR wraps lines and slices overlap, so a phrase matches word by word in reading order, raw or corrected.
+        func occurrences(of phrase: String) -> Int {
+            let words = phrase.split(whereSeparator: \.isWhitespace).map { NSRegularExpression.escapedPattern(for: String($0)) }
+            guard !words.isEmpty,
+                  let pattern = try? NSRegularExpression(pattern: words.joined(separator: "[\\s\\S]{1,40}?")) else { return 0 }
+            return [rendered, corrected].map { pattern.numberOfMatches(in: $0, range: NSRange($0.startIndex..., in: $0)) }.max() ?? 0
+        }
 
         var coveredFraction: Double {
             guard frame.height > 0 else { return 0 }

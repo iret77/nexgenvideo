@@ -42,9 +42,13 @@ class NativeQualificationTests(unittest.TestCase):
         production["storyboardCards"] = [
             {"shotID": shot, "stepID": step, "subject": subject, "screenshot": f"card-{index}-slice-1.png", "coveredFraction": 1.0,
              "cardBound": True, "headerVisible": True, "renderedDescription": True, "rawFieldsAbsent": True,
-             "sketchThumbnailsShown": True, "slices": [
-                 {"visibleFrame": {"x": 0, "y": top, "width": 600, "height": 500}, "screenshot": f"card-{index}-slice-{part}.png"}
-                 for part, top in ((1, 0), (2, 452))]}
+             "sketchThumbnailsShown": True, "framingRendered": True, "momentIntentRendered": True, "slicesHaveText": True,
+             "fitsBoard": False, "slices": [
+                 {"frame": {"x": 0, "y": -top, "width": 600, "height": 948},
+                  "visibleFrame": {"x": 0, "y": 0, "width": 600, "height": 500},
+                  "cardInterval": {"start": top, "end": top + 500 if part == 1 else 948},
+                  "screenshot": f"card-{index}-slice-{part}.png"}
+                 for part, top in ((1, 0), (2, 448))]}
             for index, (shot, step, subject) in enumerate([
                 ("shot-first", "step-event-red", "A red circle crosses a pale wall."),
                 ("shot-second", "step-event-blue", "A blue square fills the empty frame.")])]
@@ -72,7 +76,8 @@ class NativeQualificationTests(unittest.TestCase):
         self.assertEqual(len(rows[1]["shotInspectorSelections"]), 2)
         self.assertTrue({"card-0-slice-1.png", "card-0-slice-2.png", "card-1-slice-1.png", "card-1-slice-2.png"} <= set(images))
         for defect in ("missing", "duplicate", "foreign", "subject", "step", "unbound", "header", "fraction",
-                       "description", "raw", "shared-image", "thumbnails", "no-slices", "shared-slice", "slice-image"):
+                       "description", "raw", "shared-image", "thumbnails", "no-slices", "shared-slice", "slice-image",
+                       "framing", "intent", "slice-text", "gap", "no-interval", "short-cover", "single-slice", "height-change"):
             changed = copy.deepcopy(rows)
             cards = changed[1]["storyboardCards"]
             if defect == "missing": cards.pop(1)
@@ -86,8 +91,16 @@ class NativeQualificationTests(unittest.TestCase):
             elif defect == "no-slices": cards[1]["slices"] = []
             elif defect == "shared-slice": cards[1]["slices"][1]["screenshot"] = cards[0]["slices"][1]["screenshot"]
             elif defect == "slice-image": cards[1]["slices"][1]["screenshot"] = "unavailable-slice.png"
+            elif defect == "gap": cards[1]["slices"][1]["cardInterval"]["start"] = 520
+            elif defect == "no-interval": cards[1]["slices"][1].pop("cardInterval")
+            elif defect == "short-cover": cards[1]["slices"][1]["cardInterval"]["end"] = 900
+            elif defect == "single-slice":
+                cards[1]["slices"] = [cards[1]["slices"][0]]
+                cards[1]["slices"][0]["cardInterval"]["end"] = 948
+            elif defect == "height-change": cards[1]["slices"][1]["frame"]["height"] = 960
             else: cards[1][{"unbound": "cardBound", "header": "headerVisible", "description": "renderedDescription",
-                            "raw": "rawFieldsAbsent"}[defect]] = False
+                            "raw": "rawFieldsAbsent", "framing": "framingRendered", "intent": "momentIntentRendered",
+                            "slice-text": "slicesHaveText"}[defect]] = False
             with self.subTest(defect=defect):
                 self.assertFalse(validate_case("storyboard", changed, self.root, 1.5)[0])
 

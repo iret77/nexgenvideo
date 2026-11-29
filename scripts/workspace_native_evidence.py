@@ -43,6 +43,34 @@ def validate_case(case, rows, output, scale):
         return False, []
 
 
+def card_coverage_complete(card):
+    """Recomputes the paged card coverage from its slices instead of trusting the reported fraction."""
+    slices = card.get("slices")
+    if not isinstance(slices, list) or not slices:
+        return False
+    heights, intervals = [], []
+    for item in slices:
+        frame = item.get("frame") if isinstance(item, dict) else None
+        interval = item.get("cardInterval") if isinstance(item, dict) else None
+        if not isinstance(frame, dict) or not isinstance(interval, dict):
+            return False
+        height, start, end = frame.get("height"), interval.get("start"), interval.get("end")
+        if any(type(value) not in (int, float) for value in (height, start, end)):
+            return False
+        if not (0 <= start < end <= height + 1e-6):
+            return False
+        heights.append(height)
+        intervals.append((start, end))
+    if heights[0] <= 0 or max(heights) - min(heights) > 1e-6:
+        return False
+    covered = 0.0
+    for start, end in sorted(intervals):
+        if start > covered + 1e-6:
+            return False
+        covered = max(covered, end)
+    return abs(covered - heights[0]) < 1e-6 and (card.get("fitsBoard") is True or len(slices) >= 2)
+
+
 def valid_image(root, name):
     if not isinstance(name, str) or not name or Path(name).is_absolute() or ".." in Path(name).parts:
         return False
@@ -168,8 +196,9 @@ def legacy_case(case, rows, output, scale):
             and all(isinstance(card, dict) and card.get("shotID") == shot and card.get("stepID") == step
                 and card.get("subject") == subject
                 and flags(card, ("cardBound", "headerVisible", "renderedDescription", "rawFieldsAbsent",
-                                 "sketchThumbnailsShown"))
+                                 "sketchThumbnailsShown", "framingRendered", "momentIntentRendered", "slicesHaveText"))
                 and type(card.get("coveredFraction")) in (int, float) and abs(card["coveredFraction"] - 1) < 1e-6
+                and card_coverage_complete(card)
                 and isinstance(card.get("screenshot"), str)
                 and isinstance(card.get("slices"), list) and len(card["slices"]) > 0
                 and all(isinstance(item, dict) and isinstance(item.get("screenshot"), str) and item["screenshot"]

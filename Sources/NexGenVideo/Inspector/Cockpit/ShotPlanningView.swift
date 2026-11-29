@@ -319,7 +319,9 @@ private struct ShotPlanningRow: View {
             }
             DisclosureSection("Camera and continuity", probe: "shot-planning.camera.disclosure.\(shot.shotID)") {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-                    Text("\(shot.camera.framing.scale) · \(shot.camera.framing.cameraView) · \(shot.camera.framing.composition)")
+                    Text("Shot scale: \(FramingDisplay.value(shot.camera.framing.scale)) · Camera view: \(FramingDisplay.value(shot.camera.framing.cameraView))")
+                        .foregroundStyle(AppTheme.Text.secondaryColor)
+                    Text(shot.camera.framing.composition)
                         .foregroundStyle(AppTheme.Text.secondaryColor)
                     Picker("Camera movement", selection: $movement) {
                         ForEach(CameraMovement.allCases, id: \.self) { value in

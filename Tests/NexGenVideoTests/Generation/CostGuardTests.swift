@@ -699,11 +699,14 @@ struct CostGuardTests {
         )
         let coordinator = editor.pipelinePhaseRunCoordinator
         let lease = try #require(coordinator.beginMutation(projectRoot: dataRoot, label: "Production workflow upgrade"))
+        var leaseHeld = true
+        defer { if leaseHeld { coordinator.endMutation(projectRoot: dataRoot, id: lease) } }
         let intent = try ProductionWorkflowRecoveryMigration.preview(projectURL: package, sourceRoot: home,
             source: .core, target: .core)
         try ProjectPackMigration.migrateCoreWorkingCopy(projectURL: package, workingCopyKey: key, intent: intent)
         try editor.reloadProductionWorkflowDeclaration(ownedMutation: lease)
         coordinator.endMutation(projectRoot: dataRoot, id: lease)
+        leaseHeld = false
         #expect(editor.declaredProductionContract == .current)
         #expect(try ProjectPackGate.captureMutationDeclaration(projectURL: home).productionContract == .current)
         #expect(DataRootResolver.dataRoot(of: home) == dataRoot)

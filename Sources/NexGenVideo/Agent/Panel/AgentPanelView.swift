@@ -783,9 +783,9 @@ struct AgentPanelView: View {
             && service.canStream && service.pendingFunction == nil
     }
 
-    // A decision dock above the transcript shrinks into its own scroll instead of collapsing the transcript.
+    // Decision docks shrink into their own scroll instead of collapsing the transcript; the repair dock cannot.
     private func transcriptMinHeight(hasItems: Bool) -> CGFloat {
-        guard presentation == .tasks, surfaceState.dockOwner != .composer, surfaceState.dockOwner != .backendRecovery,
+        guard presentation == .tasks, ![.composer, .backendRecovery, .repairRecovery].contains(surfaceState.dockOwner),
               hasItems || showsTaskChoices || statusOwnerIsRunning else { return AppTheme.Spacing.none }
         return AppTheme.ComponentSize.agentTranscriptMinHeight * interfaceScale
     }

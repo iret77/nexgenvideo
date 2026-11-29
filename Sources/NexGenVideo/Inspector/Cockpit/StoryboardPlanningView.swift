@@ -254,7 +254,7 @@ struct StoryboardPlanningView: View {
                                     .buttonStyle(InlineActionButtonStyle()).disabled(!canAttachSketch)
                             }
                         }
-                        Text("Shot scale: \(StoryboardFramingDisplay.value(shot.framing.scale)) · Camera view: \(StoryboardFramingDisplay.value(shot.framing.cameraView))")
+                        Text("Shot scale: \(FramingDisplay.value(shot.framing.scale)) · Camera view: \(FramingDisplay.value(shot.framing.cameraView))")
                             .foregroundStyle(AppTheme.Text.secondaryColor).textSelection(.enabled)
                         Text(shot.framing.composition)
                             .foregroundStyle(AppTheme.Text.secondaryColor).textSelection(.enabled)
