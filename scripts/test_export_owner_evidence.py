@@ -196,6 +196,17 @@ class ExportEvidenceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Wrong independent source dimension' if fault == 'dimension' else 'Retry finished-film receipt|Rejected preparation published'):
                 preparation_evidence(self.root, result, actions, images)
 
+    def test_observed_hold_or_rejection_failure_is_rejected(self):
+        for label, field, value in [('preparation held timeline', 'startEnabled', True), ('preparation held timeline', 'startEnabled', None),
+                                    ('preparation observation cancel', 'outputExists', True), ('preparation observation manifest', 'jobsAfter', ['old', 'late'])]:
+            with self.subTest(label=label, field=field, value=value):
+                result, actions, images = self.preparation_fixture()
+                evidence = next(action for action in actions if action.get('label') == label)['evidence']
+                evidence[field] = value
+                if label.startswith('preparation observation'):
+                    next(row for row in result['observations'] if row['variant'] == label.rsplit(' ', 1)[1])[field] = value
+                with self.assertRaises(ValueError): preparation_evidence(self.root, result, actions, images)
+
     def test_second_export_deferred_state_is_required(self):
         for field, value in [('showExportDialog', True), ('ownerHasAttachedSheet', True), ('runLoopCheckpoint', False), ('savePanelIDs', [7, 8]), ('startEnabled', True)]:
             with self.subTest(field=field):

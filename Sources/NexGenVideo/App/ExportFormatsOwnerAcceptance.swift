@@ -27,11 +27,12 @@ enum ExportFormatsOwnerAcceptance {
             try await driver.click("export.start", in: window)
             try await driver.saveFile(rejectedURL, in: window)
             try await driver.wait("unreviewed generic export refused") { driver.text("export.error", in: window) != nil }
-            guard !FileManager.default.fileExists(atPath: rejectedURL.path),
-                  Set(ExportQueue.shared.jobs(ownerKey: editor.openWorkingCopyKey).map(\.id)) == existingJobs else { throw Support.failed("The required-review export published or enqueued an unreviewed film.") }
+            let rejectedExists = FileManager.default.fileExists(atPath: rejectedURL.path)
+            let jobsAfterRefusal = Set(ExportQueue.shared.jobs(ownerKey: editor.openWorkingCopyKey).map(\.id))
+            guard !rejectedExists, jobsAfterRefusal == existingJobs else { throw Support.failed("The required-review export published or enqueued an unreviewed film.") }
             try await driver.reveal("export.error", in: window); try driver.capture("review-required-refusal", target: window)
             try driver.record("explicit review requirement blocks publication", fields: ["error": driver.text("export.error", in: window) ?? "",
-                "outputExists": false, "jobCount": existingJobs.count])
+                "outputExists": rejectedExists, "jobCount": jobsAfterRefusal.count])
             try await driver.click("export.require-sequence", in: window, enabled: false)
             try await driver.wait("plain editing review option disabled") { driver.state("export.require-sequence", in: window) == false }
 
@@ -181,11 +182,12 @@ enum ExportFormatsOwnerAcceptance {
         try await missing.driver.wait("stale native project export refused") {
             missing.driver.text("export.error", in: missing.window) == "The project changed while choosing the export destination."
         }
-        guard !FileManager.default.fileExists(atPath: rejected.path),
+        let staleExists = FileManager.default.fileExists(atPath: rejected.path)
+        guard !staleExists,
               !ExportQueue.shared.jobs.contains(where: { $0.destinationURL == rejected }) else { throw Support.failed("The stale project chooser exported the replacement document.") }
         try await missing.driver.reveal("export.error", in: missing.window)
         try missing.driver.capture("stale-project-refused", target: missing.window)
         try missing.driver.record("deliberate source-owner invalidation refuses publication", fields: ["previousOwner": owner ?? "", "currentOwner": newOwner ?? "",
-            "outputExists": false, "error": missing.driver.text("export.error", in: missing.window) ?? ""])
+            "outputExists": staleExists, "error": missing.driver.text("export.error", in: missing.window) ?? ""])
     }
 }
