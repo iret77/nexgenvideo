@@ -36,7 +36,7 @@ enum MediaOrganizationAcceptance {
             try await driver.wait("organization media workspace") { editor.workspaceFocus == .media }
             try await driver.click("media.breadcrumb.__root__", in: window)
         }
-        func propose(revision: Bool = false) async throws {
+        @discardableResult func propose(revision: Bool = false) async throws -> Bool {
             try await media()
             runtime.nextChanges = [["assetId": video.id, "name": revision ? "Second opening" : "Selected opening", "folderPath": ["Reviewed", "Shots"]],
                                    ["assetId": image.id, "name": "Unselected image", "folderPath": ["Unused"]]]
@@ -52,40 +52,51 @@ enum MediaOrganizationAcceptance {
                 ? "Reviewed / Shots / Selected opening → Reviewed / Shots / Second opening"
                 : "Archive / Selected / Opening movement → Reviewed / Shots / Selected opening",
                 image.id: "Incoming / Reference → Unused / Unselected image"]
+            var shown: [String?] = []
             for row in plan.rows {
                 try await driver.reveal("media.organization.choice." + row.id, in: window)
-                guard driver.text("media.organization.choice." + row.id, in: window) == expected[row.id] else {
+                shown.append(driver.text("media.organization.choice." + row.id, in: window))
+                guard shown.last == expected[row.id] else {
                     throw GateBlocked("The proposal does not show its exact before/after paths.")
                 }
             }
+            return shown == plan.rows.map { expected[$0.id] } && driver.state("agent.dialog.confirm", in: window) == false
         }
         do {
-            try await propose()
-            guard editor.mediaManifest == before, editor.timeline == timeline else { throw GateBlocked("Preparing organization mutated the project.") }
+            let firstProposalShown = try await propose()
+            let proposalLeftProject = editor.mediaManifest == before && editor.timeline == timeline
+            guard proposalLeftProject else { throw GateBlocked("Preparing organization mutated the project.") }
             try driver.capture("proposal", target: window)
             try await driver.click("agent.dialog.cancel", in: window)
             try await driver.wait("native organization cancel") { service.pendingDialog == nil && !service.isStreaming }
-            guard editor.mediaManifest == before, editor.timeline == timeline else { throw GateBlocked("Cancel changed the library.") }
-            try await propose()
+            let cancelPreserved = editor.mediaManifest == before && editor.timeline == timeline && service.pendingDialog == nil
+            guard cancelPreserved else { throw GateBlocked("Cancel changed the library.") }
+            let secondProposalShown = try await propose()
             try await driver.click("media.organization.choice." + video.id, in: window)
             try await driver.wait("single native organization selection") { service.dialogChoiceSelections["organization"] == [video.id] }
             try driver.capture("selected-change", target: window)
             try await driver.click("agent.dialog.confirm", in: window)
             try await driver.wait("native selected organization apply") { service.pendingDialog == nil && !service.isStreaming && video.name == "Selected opening" }
             let applied = editor.mediaManifest
-            guard editor.folderPath(for: video.folderId).map(\.name) == ["Reviewed", "Shots"],
-                  !editor.folders.contains(where: { $0.name == "Unused" }),
-                  applied.entries.first(where: { $0.id == image.id }) == before.entries.first(where: { $0.id == image.id }),
-                  editor.timeline == timeline else { throw GateBlocked("Organization changed unselected media or timeline clips.") }
-            guard editor.undoManager?.undoActionName == "Organize Media" else { throw GateBlocked("The organization undo label is incorrect.") }
+            let selectiveApplied = video.name == "Selected opening" && editor.folderPath(for: video.folderId).map(\.name) == ["Reviewed", "Shots"]
+                && !editor.folders.contains(where: { $0.name == "Unused" })
+                && applied.entries.first(where: { $0.id == image.id }) == before.entries.first(where: { $0.id == image.id })
+                && editor.timeline == timeline
+            guard selectiveApplied else { throw GateBlocked("Organization changed unselected media or timeline clips.") }
+            var undoLabels = [editor.undoManager?.undoActionName]
+            guard undoLabels.last == "Organize Media" else { throw GateBlocked("The organization undo label is incorrect.") }
             try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
             try await driver.wait("one native organization undo") { editor.mediaManifest == before && editor.timeline == timeline }
-            guard editor.undoManager?.redoActionName == "Organize Media" else { throw GateBlocked("Organization redo misleadingly names a destructive action.") }
+            let organizationUndone = editor.mediaManifest == before && editor.timeline == timeline
+            undoLabels.append(editor.undoManager?.redoActionName)
+            guard undoLabels.last == "Organize Media" else { throw GateBlocked("Organization redo misleadingly names a destructive action.") }
             try driver.pressKey(6, characters: "Z", modifiers: [.command, .shift], in: window)
             try await driver.wait("one native organization redo") { editor.mediaManifest == applied && editor.timeline == timeline }
-            guard editor.undoManager?.undoActionName == "Organize Media" else { throw GateBlocked("Organization redo lost its undo identity.") }
+            let organizationRedone = editor.mediaManifest == applied && editor.timeline == timeline
+            undoLabels.append(editor.undoManager?.undoActionName)
+            guard undoLabels.last == "Organize Media" else { throw GateBlocked("Organization redo lost its undo identity.") }
             try driver.capture("applied-undo-redo", target: window)
-            try await propose(revision: true)
+            let revisionProposalShown = try await propose(revision: true)
             try await media()
             try await driver.menu("media.menu.View", title: MediaBrowserViewMode.flat.title, in: window)
             try await driver.contextMenu("media.asset." + image.id, path: ["Rename"], in: window)
@@ -97,13 +108,14 @@ enum MediaOrganizationAcceptance {
             try await driver.click("media.organization.choice." + video.id, in: window)
             try await driver.click("agent.dialog.confirm", in: window)
             try await driver.wait("visible stale organization refusal") { driver.text("agent.dialog.error", in: window)?.contains("library changed") == true }
-            guard editor.mediaManifest == staleBaseline, editor.timeline == timeline else { throw GateBlocked("A stale organization proposal partially applied.") }
+            let staleRefusal = driver.text("agent.dialog.error", in: window) ?? ""
+            let staleRefused = staleRefusal.contains("library changed") && editor.mediaManifest == staleBaseline && editor.timeline == timeline
+            guard staleRefused else { throw GateBlocked("A stale organization proposal partially applied.") }
             try driver.capture("stale-proposal", target: window)
             try await driver.click("agent.dialog.cancel", in: window)
             try await driver.wait("dismiss stale organization") { service.pendingDialog == nil && !service.isStreaming }
-            for asset in editor.mediaAssets {
-                guard try FileDigest.sha256(of: asset.url) == sourceHashes[asset.id] else { throw GateBlocked("Organization changed original source bytes.") }
-            }
+            let sourceHashesAfter = try Dictionary(uniqueKeysWithValues: editor.mediaAssets.map { ($0.id, try FileDigest.sha256(of: $0.url)) })
+            guard sourceHashesAfter == sourceHashes else { throw GateBlocked("Organization changed original source bytes.") }
             try driver.pressKey(1, characters: "s", modifiers: .command, in: window)
             try await driver.wait("native organization save", seconds: 30) { !document.isDocumentEdited }
             document.close(); closed = true
@@ -111,16 +123,21 @@ enum MediaOrganizationAcceptance {
             NSDocumentController.shared.addDocument(reopened)
             reopened.makeWindowControllers()
             defer { reopened.close() }
-            guard reopened.editorViewModel.mediaManifest == staleBaseline, reopened.editorViewModel.timeline == timeline,
-                  try Data(contentsOf: savedProject.appendingPathComponent(Project.manifestFilename)) == originalManifest,
-                  try Data(contentsOf: savedProject.appendingPathComponent(Project.timelineFilename)) == originalTimeline,
+            let reopenedExact = reopened.editorViewModel.mediaManifest == staleBaseline && reopened.editorViewModel.timeline == timeline
+            let originalPreserved = try Data(contentsOf: savedProject.appendingPathComponent(Project.manifestFilename)) == originalManifest
+                && Data(contentsOf: savedProject.appendingPathComponent(Project.timelineFilename)) == originalTimeline
+            guard reopenedExact, originalPreserved,
                   runtime.mutationRefusals == 6, runtime.reproposalRefusals == 3 else { throw GateBlocked("Organization did not preserve its saved project or reject direct agent mutation.") }
+            let claims: [String: Bool] = ["nativeProposal": firstProposalShown && secondProposalShown && revisionProposalShown && proposalLeftProject,
+                "nativeCancel": cancelPreserved, "nativeSelectiveApply": selectiveApplied,
+                "nativeSingleUndoRedo": organizationUndone && organizationRedone, "nativeStaleRefusal": staleRefused,
+                "nativeSaveAndReopen": reopenedExact, "sourceBytesPreserved": sourceHashesAfter == sourceHashes,
+                "originalProjectPreserved": originalPreserved, "stableUndoLabels": undoLabels == ["Organize Media", "Organize Media", "Organize Media"]]
             var result = driver.result()
-            result.merge(["selectedAssetID": video.id, "unselectedAssetID": image.id, "nativeProposal": true,
-                          "nativeCancel": true, "nativeSelectiveApply": true, "nativeSingleUndoRedo": true,
-                          "nativeStaleRefusal": true, "nativeSaveAndReopen": true, "sourceBytesPreserved": true,
-                          "originalProjectPreserved": true, "directMutationRefusals": runtime.mutationRefusals,
-                          "completedProposalRefusals": runtime.reproposalRefusals, "stableUndoLabels": true,
+            for (key, value) in claims { result[key] = value }
+            result.merge(["selectedAssetID": video.id, "unselectedAssetID": image.id,
+                          "directMutationRefusals": runtime.mutationRefusals,
+                          "completedProposalRefusals": runtime.reproposalRefusals,
                           "liveAgent": false]) { _, new in new }
             return result
         } catch { driver.failure(error); throw error }
