@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import AVKit
 import Darwin
 import SwiftUI
 import Testing
@@ -2800,6 +2801,11 @@ extension NativePointerInteractionTests {
         #expect(ProductionVisualSourcesDriver.ownsWheelHit(innerDocument, scroll: inner))
         #expect(!ProductionVisualSourcesDriver.ownsWheelHit(innerDocument, scroll: outer))
         #expect(!ProductionVisualSourcesDriver.ownsWheelHit(inner, scroll: outer))
+        let player = AVPlayerView(), playerContent = NSView()
+        outerDocument.addSubview(player)
+        player.addSubview(playerContent)
+        #expect(!ProductionVisualSourcesDriver.ownsWheelHit(player, scroll: outer))
+        #expect(!ProductionVisualSourcesDriver.ownsWheelHit(playerContent, scroll: outer))
         let target = CGRect(x: 10, y: 662, width: 128, height: 48)
         for flipped in [true, false] {
             for initialOrigin in [CGFloat(0.5), 431.5, 472.5, 890.5] {

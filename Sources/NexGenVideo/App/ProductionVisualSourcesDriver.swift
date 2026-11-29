@@ -282,7 +282,13 @@ final class ProductionVisualSourcesDriver {
     }
 
     static func ownsWheelHit(_ hit: NSView, scroll: NSScrollView) -> Bool {
-        (hit as? NSScrollView ?? hit.enclosingScrollView) === scroll
+        // An embedded player consumes wheel events instead of passing them to the page scroll.
+        var view: NSView? = hit
+        while let current = view, current !== scroll {
+            if current is AVPlayerView { return false }
+            view = current.superview
+        }
+        return (hit as? NSScrollView ?? hit.enclosingScrollView) === scroll
     }
 
     private func ownsWheel(at point: NSPoint, clip: NSClipView, scroll: NSScrollView, root: NSView, window: NSWindow) -> Bool {
