@@ -143,6 +143,47 @@ struct PhaseApprovalReadinessTests {
         #expect(model.settled == nil)
     }
 
+    @Test("Asking again for unchanged inputs keeps the verdict; a changed input or a retry checks again")
+    func identicalRequestKeepsVerdict() async throws {
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("approval-readiness-\(UUID().uuidString).ngv")
+        try Fixtures.prepareProjectPackage(at: home)
+        _ = try ProjectScaffold.initProject(home: home, name: "Approval readiness", mode: .beat)
+        let editor = EditorViewModel()
+        editor.projectURL = home
+        defer { editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: home) }
+        await editor.refreshEngineState()
+        let phase = try #require(editor.projectState?.nextPhaseName)
+        let dataRoot = try #require(editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) })
+        let model = editor.phaseApprovalReadiness
+        func verdict() -> PhaseApprovalVerdict { model.verdict(phase: phase, rewind: false, editor: editor) }
+
+        model.refresh(phase: phase, editor: editor)
+        try await settle(model)
+        try #require(verdict() == .ready)
+        // Every panel and decision card asks after the same engine refresh; a late identical request must not withdraw approval.
+        model.refresh(phase: phase, editor: editor)
+        #expect(!model.isRefreshing)
+        #expect(verdict() == .ready)
+
+        let lease = try #require(editor.pipelinePhaseRunCoordinator.beginMutation(projectRoot: dataRoot, label: "Competing edit"))
+        model.refresh(phase: phase, editor: editor)
+        #expect(verdict() == .checking)
+        try await settle(model)
+        let busy = try #require(PhaseControlReadiness.busy("Competing edit").dockMessage)
+        #expect(verdict() == .blocked(busy))
+        editor.pipelinePhaseRunCoordinator.endMutation(projectRoot: dataRoot, id: lease)
+        model.refresh(phase: phase, editor: editor)
+        #expect(verdict() == .checking)
+        try await settle(model)
+        #expect(verdict() == .ready)
+
+        model.refresh(phase: phase, editor: editor, force: true)
+        #expect(verdict() == .checking)
+        try await settle(model)
+        #expect(verdict() == .ready)
+    }
+
     @Test("A reset discards the refresh it interrupts")
     func resetDiscardsPendingRefresh() async throws {
         let home = FileManager.default.temporaryDirectory

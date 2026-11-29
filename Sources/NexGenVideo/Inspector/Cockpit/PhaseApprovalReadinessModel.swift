@@ -1,4 +1,5 @@
 import Foundation
+import NexGenEngine
 import Observation
 
 enum PhaseApprovalVerdict: Equatable {
@@ -52,6 +53,37 @@ final class PhaseApprovalReadinessModel {
     @ObservationIgnored private var token = 0
     @ObservationIgnored private var queued = false
     @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var request: Request?
+
+    /// Every input of one check; the engine revision stamps the project files, the rest it does not.
+    private struct Request: Equatable {
+        struct Medium: Equatable {
+            let id: String
+            let url: URL
+        }
+
+        let phase: String?
+        let root: URL
+        let revision: Int
+        let stateLoaded: Bool
+        let operation: String?
+        let streaming: Bool
+        let timeline: Timeline?
+        let media: [Medium]?
+
+        @MainActor init?(phase: String?, editor: EditorViewModel) {
+            guard let root = editor.workingRoot else { return nil }
+            self.phase = phase
+            self.root = root
+            revision = editor.engineStateRevision
+            stateLoaded = editor.projectState != nil
+            operation = DataRootResolver.dataRoot(of: root)
+                .flatMap { editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: $0) }
+            streaming = editor.agentService.isStreaming
+            timeline = phase == "render" ? editor.timeline : nil
+            media = phase == "render" ? editor.mediaAssets.map { Medium(id: $0.id, url: $0.url) } : nil
+        }
+    }
 
     var snapshot: PhaseApprovalSnapshot {
         PhaseApprovalSnapshot(phase: phase, root: root, revision: revision, refreshing: isRefreshing,
@@ -65,6 +97,7 @@ final class PhaseApprovalReadinessModel {
     func reset() {
         token += 1
         queued = false
+        request = nil
         phase = nil
         approval = PhaseApprovalSnapshot.unavailable
         mutation = .checking
@@ -74,7 +107,11 @@ final class PhaseApprovalReadinessModel {
         noOpenPhase = false
     }
 
-    func refresh(phase requested: String?, editor: EditorViewModel) {
+    /// Asking again for unchanged inputs keeps the pending or settled verdict; only an explicit retry forces a new check.
+    func refresh(phase requested: String?, editor: EditorViewModel, force: Bool = false) {
+        let request = Request(phase: requested, editor: editor)
+        if !force, let request, request == self.request, isRefreshing || mutation == .ready { return }
+        self.request = request
         token += 1
         revision = nil
         noOpenPhase = false

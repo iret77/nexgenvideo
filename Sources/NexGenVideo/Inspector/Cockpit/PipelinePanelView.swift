@@ -381,7 +381,7 @@ struct PipelinePanelView: View {
                         controlsReady: mutationReadiness.isReady, checkInFlight: sharedReadiness.isRefreshing,
                         showsDiagnostics: $showsReadinessDiagnostics,
                         approve: { approve(phase) }, continuePhase: { continuePhase(phase.phase) },
-                        retry: { refreshApprovalReadiness() })
+                        retry: { refreshApprovalReadiness(force: true) })
                 } else if !hostOwned && !isCurrent && phase.approved {
                     PhaseDockRevisionView(phase: phase.phase, status: status, layout: revisionLayout,
                         reviseEnabled: !gateWriting && !workIsRunning && mutationReadiness.isReady,
@@ -392,7 +392,7 @@ struct PipelinePanelView: View {
                             pendingRewind = RewindRequest(home: home, revision: editor.engineStateRevision,
                                 phase: phase.phase, affected: data.phases[index...].map(\.phase))
                         },
-                        retry: { refreshApprovalReadiness() })
+                        retry: { refreshApprovalReadiness(force: true) })
                 } else {
                     PhaseDockStatusLabel(phase: phase.phase, status: status)
                         .background { acceptanceProbe("dock.status", text: status.label) }
@@ -987,10 +987,10 @@ struct PipelinePanelView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func refreshApprovalReadiness() {
+    private func refreshApprovalReadiness(force: Bool = false) {
         // The shared check serves every panel; only a loaded panel knows the current phase.
         guard case .loaded(let data) = state, let data, editor.workingRoot != nil else { return }
-        sharedReadiness.refresh(phase: data.nextPhaseName, editor: editor)
+        sharedReadiness.refresh(phase: data.nextPhaseName, editor: editor, force: force)
     }
 
     private func load(showProgress: Bool = true) async {
