@@ -661,6 +661,65 @@ struct CostGuardTests {
     }
 
     @MainActor
+    @Test func productionUpgradeDuringApprovalFailsBeforeCallingTheProvider() async throws {
+        let package = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent("spend-upgrade-\(UUID().uuidString).ngv")
+        try Fixtures.prepareProjectPackage(at: package)
+        _ = try ProjectScaffold.initProject(home: package, name: "Spend upgrade", mode: .generic)
+        let editor = EditorViewModel()
+        editor.projectURL = package
+        defer {
+            editor.releaseWorkingCopy()
+            try? FileManager.default.removeItem(at: package)
+        }
+        let home = try #require(editor.workingRoot)
+        let key = try #require(editor.openWorkingCopyKey)
+        let dataRoot = try #require(DataRootResolver.dataRoot(of: home))
+        #expect(editor.declaredProductionContract == nil)
+        let scope = try #require(
+            try ToolExecutor(editor: editor).spendPipelineScope(tool: .generateImage, editor: editor)
+        )
+        #expect(scope.declaredProductionContract == nil)
+        let selected = option(modelId: "m1", name: "Model One", provider: .fal, credits: 120)
+        var providerWasCalled = false
+        _ = try editor.agentService.requestSpendApproval(
+            SpendApproval(
+                id: "production-upgrade-during-approval",
+                recommendedOptionId: selected.id,
+                options: [selected],
+                actionLabel: "Generate image"
+            ),
+            origin: .direct,
+            editor: editor,
+            pipelineScope: scope,
+            execute: { _, _ in
+                providerWasCalled = true
+                return .ok("unexpected")
+            }
+        )
+        let coordinator = editor.pipelinePhaseRunCoordinator
+        let lease = try #require(coordinator.beginMutation(projectRoot: dataRoot, label: "Production workflow upgrade"))
+        let intent = try ProductionWorkflowRecoveryMigration.preview(projectURL: package, sourceRoot: home,
+            source: .core, target: .core)
+        try ProjectPackMigration.migrateCoreWorkingCopy(projectURL: package, workingCopyKey: key, intent: intent)
+        try editor.reloadProductionWorkflowDeclaration(ownedMutation: lease)
+        coordinator.endMutation(projectRoot: dataRoot, id: lease)
+        #expect(editor.declaredProductionContract == .current)
+        #expect(try ProjectPackGate.captureMutationDeclaration(projectURL: home).productionContract == .current)
+        #expect(DataRootResolver.dataRoot(of: home) == dataRoot)
+
+        await editor.agentService.approveSpend(selected)
+
+        #expect(!providerWasCalled)
+        #expect(editor.agentService.pendingSpendApproval != nil)
+        #expect(
+            editor.agentService.spendApprovalError
+                == "The project format changed while approval was open. Review the request and try again."
+        )
+        editor.agentService.declineSpend()
+    }
+
+    @MainActor
     @Test func providerStatusConfirmsOnlyTheRunningSpend() async throws {
         let editor = EditorViewModel()
         let service = AgentService(

@@ -14,6 +14,7 @@ enum AppTheme {
         static let musicvideoViewport = CGSize(width: 1380, height: 950)
         static let workbenchViewport = CGSize(width: 1470, height: 950)
         static let pipelineOverviewWidth: CGFloat = 540
+        static let storyboardCardSliceOverlap: CGFloat = 48
     }
 
     // MARK: - Backgrounds
@@ -450,6 +451,7 @@ enum AppTheme {
         static let agentComposerMinHeight: CGFloat = 92
         static let agentComposerMaxHeight: CGFloat = 280
         static let agentComposerGrabHeight: CGFloat = 10
+        static let agentTranscriptMinHeight: CGFloat = 72
         static let agentDecisionMaxHeight: CGFloat = 318
         static let productionArtifactMinHeight: CGFloat = 120
         static let productionDecisionSummaryMinHeight: CGFloat = 48

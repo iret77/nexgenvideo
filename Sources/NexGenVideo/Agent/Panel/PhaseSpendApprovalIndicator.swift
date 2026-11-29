@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Compact persistent sign above the status scroll that every paid agent run of one phase is approved, with its withdraw action.
+/// Compact persistent sign above the live status that every paid agent run of one phase is approved, with its withdraw action.
 struct PhaseSpendApprovalIndicator: View {
     @Environment(\.interfaceScale) private var interfaceScale
     let editor: EditorViewModel
@@ -18,7 +18,7 @@ struct PhaseSpendApprovalIndicator: View {
                         .foregroundStyle(AppTheme.Accent.primary)
                         .frame(width: iconColumnWidth)
                         .accessibilityHidden(true)
-                    Text("Paid runs approved")
+                    Text("Paid runs approved · \(phase)")
                         .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.medium)
                         .foregroundStyle(AppTheme.Text.primaryColor)
                         .fixedSize(horizontal: false, vertical: true)
@@ -36,7 +36,7 @@ struct PhaseSpendApprovalIndicator: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("phase-approval.indicator")
             .padding(.horizontal, AppTheme.Spacing.mdLg)
-            .padding(.bottom, AppTheme.Spacing.sm)
+            .padding(.top, AppTheme.Spacing.sm)
             .frame(maxWidth: AppTheme.Layout.chatColumnMax, alignment: .leading)
             .frame(maxWidth: .infinity)
             .fixedSize(horizontal: false, vertical: true)
@@ -120,7 +120,7 @@ struct PhaseSpendApprovalRunsView: View {
     var body: some View {
         if let approval = editor.phaseSpendApproval.current {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-                Text("Paid-run approval for \(PhaseDisplay.label(approval.phase)) ends when the phase is approved or rewound, or when NexGenVideo quits.")
+                Text("Paid-run approval for \(PhaseDisplay.label(approval.phase)) ends when the phase is approved or rewound, when you withdraw it, or when NexGenVideo quits.")
                     .interfaceFont(size: AppTheme.Typography.ui)
                     .foregroundStyle(AppTheme.Text.tertiaryColor)
                     .fixedSize(horizontal: false, vertical: true)
@@ -147,8 +147,8 @@ struct PhaseSpendApprovalRunsView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, AppTheme.Spacing.md)
-            .padding(.bottom, AppTheme.Spacing.md)
+            .padding(.horizontal, AppTheme.Spacing.mdLg)
+            .padding(.bottom, AppTheme.Spacing.sm)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("phase-approval.runs")
         }

@@ -3,6 +3,7 @@ import SwiftUI
 
 struct AgentPanelView: View {
     @Environment(EditorViewModel.self) var editor
+    @Environment(\.interfaceScale) private var interfaceScale
     var presentation: AgentPanelPresentation = .tasks
     var replayTranscriptOnly = false
     var onClose: (() -> Void)?
@@ -495,9 +496,10 @@ struct AgentPanelView: View {
         }
     }
 
-    // Panel-level siblings: title, actions and approval sign keep full height; the status scroll and transcript share the rest.
+    // Panel-level siblings: approval sign, title and actions keep full height; the status scroll and transcript share the rest.
     @ViewBuilder private var statusRegion: some View {
         let status = liveStatus
+        PhaseSpendApprovalIndicator(editor: editor)
         AgentLiveStatusView(
             status: status,
             onCancel: {
@@ -510,16 +512,18 @@ struct AgentPanelView: View {
             onOpenPipeline: editor.hasProductionPipeline || presentation == .activity
                 ? { openProduction() } : nil
         )
-        PhaseSpendApprovalIndicator(editor: editor)
         ScrollView {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.none) {
-                WrapLayout(spacing: AppTheme.Spacing.xs) { taskHistoryButtons }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(AppTheme.Spacing.md)
                 AgentLiveStatusDetailView(detail: status.detail)
-                activityProgress
-                PhaseSpendApprovalRunsView(editor: editor)
-                workTimeSummary
+                Group {
+                    activityProgress
+                    PhaseSpendApprovalRunsView(editor: editor)
+                    workTimeSummary
+                    WrapLayout(spacing: AppTheme.Spacing.xs) { taskHistoryButtons }
+                        .padding(.horizontal, AppTheme.Spacing.mdLg)
+                        .padding(.bottom, AppTheme.Spacing.md)
+                }
+                .modifier(AgentStatusTextColumn())
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                 if height.isFinite, height >= 0 { statusRegionHeight = height }
@@ -779,6 +783,13 @@ struct AgentPanelView: View {
             && service.canStream && service.pendingFunction == nil
     }
 
+    // A decision dock above the transcript shrinks into its own scroll instead of collapsing the transcript.
+    private func transcriptMinHeight(hasItems: Bool) -> CGFloat {
+        guard presentation == .tasks, surfaceState.dockOwner != .composer, surfaceState.dockOwner != .backendRecovery,
+              hasItems || showsTaskChoices || statusOwnerIsRunning else { return AppTheme.Spacing.none }
+        return AppTheme.ComponentSize.agentTranscriptMinHeight * interfaceScale
+    }
+
     private var taskResult: some View {
         let items = taskItems
         let latestMessage = items.compactMap { item -> AgentMessage? in
@@ -846,6 +857,7 @@ struct AgentPanelView: View {
             }
             .scrollPosition($messageScrollPosition)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .frame(minHeight: transcriptMinHeight(hasItems: !items.isEmpty))
             if let last = items.last {
                 WrapLayout(spacing: AppTheme.Spacing.sm) {
                     Button("Latest message") { messageScrollPosition.scrollTo(id: last.id, anchor: .bottom) }
@@ -1201,6 +1213,21 @@ struct AgentPanelView: View {
             mediaOrganizationScope: starter.mediaOrganization ? .init(folderID: nil) : nil))
     }
 
+}
+
+// Same leading inset and column cap as AgentLiveStatusDetailView, so the status scroll reads as one text column.
+private struct AgentStatusTextColumn: ViewModifier {
+    @Environment(\.interfaceScale) private var interfaceScale
+
+    private var iconColumnWidth: CGFloat { AppTheme.IconSize.sm * interfaceScale }
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, iconColumnWidth + AppTheme.Spacing.smMd)
+            .frame(maxWidth: AppTheme.Layout.chatColumnMax, alignment: .leading)
+            .frame(maxWidth: .infinity)
+    }
 }
 
 private struct AgentStarterPrompt: Identifiable {

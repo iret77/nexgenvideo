@@ -19,7 +19,7 @@ enum AgentActivityAcceptance {
             runtimeAdapterFactory: { _ in runtime }, runtimeReadinessOverride: { needsAuthentication ? .authenticationRequired : nil },
             runtimeHostContextOverride: { .hostOwned(tools: []) })
         let package = home.appendingPathComponent("Activity.ngv", isDirectory: true)
-        try makeCurrentProductionProject(at: package)
+        _ = try CurrentProductionProjectFixture.create(at: package, name: "Activity")
         let editor = EditorViewModel(agentService: service)
         editor.projectURL = package
         defer { editor.releaseWorkingCopy() }
@@ -94,7 +94,7 @@ enum AgentActivityAcceptance {
         }
         let idleStop = visibleProbes("agent.stop", in: host).count
         let restoredAnswerVisible = visibleProbes(resultID, in: host).count == 1
-        try await requireLiveStatus(in: host, state: "restored", stops: 0, withdraws: 0, history: true)
+        try await requireLiveStatus(in: host, state: "restored", stops: 0, withdraws: 0, scale: scale, history: true)
         var screenshots = [try capture(host, name: "agent-resumed", scale: scale, directory: evidenceURL)]
         guard editor.continueProductionPhase(phase) else {
             throw Failure("Could not start the current phase work order")
@@ -109,7 +109,7 @@ enum AgentActivityAcceptance {
         guard visibleProbes("agent.stop", in: host).first?.acceptanceText == "Stop task" else {
             throw Failure("The streaming action does not name the task")
         }
-        try await requireLiveStatus(in: host, state: "streaming task", stops: 1, withdraws: 0)
+        try await requireLiveStatus(in: host, state: "streaming task", stops: 1, withdraws: 0, scale: scale)
         let streamingStop = visibleProbes("agent.stop", in: host).count
         let phaseRelease = DispatchSemaphore(value: 0)
         defer { phaseRelease.signal() }
@@ -127,7 +127,7 @@ enum AgentActivityAcceptance {
                 && visibleProbes("agent.stop", in: host).count == 1
                 && visibleProbes("agent.stop", in: host).first?.acceptanceText == "Stop agent"
         }
-        try await requireLiveStatus(in: host, state: "streaming phase", stops: 1, withdraws: 0)
+        try await requireLiveStatus(in: host, state: "streaming phase", stops: 1, withdraws: 0, scale: scale)
         screenshots.append(try capture(host, name: "agent-streaming", scale: scale, directory: evidenceURL))
         try await activate("agent.stop", in: activityWindow, evidenceURL: evidenceURL, scale: scale)
         try await waitUntil { !service.isStreaming && service.currentTaskPhase == nil }
@@ -169,7 +169,7 @@ enum AgentActivityAcceptance {
             throw Failure("The generation action does not name generation")
         }
         let generationStop = visibleProbes("agent.stop", in: host).count
-        try await requireLiveStatus(in: host, state: "generating", stops: 1, withdraws: 1)
+        try await requireLiveStatus(in: host, state: "generating", stops: 1, withdraws: 1, scale: scale)
         screenshots.append(try capture(host, name: "agent-generating", scale: scale, directory: evidenceURL))
         try await activate("agent.stop", in: activityWindow, evidenceURL: evidenceURL, scale: scale)
         try await waitUntil { service.currentSpendRun == nil }
@@ -191,23 +191,6 @@ enum AgentActivityAcceptance {
         FileHandle.standardOutput.write(Data(("SELFTEST_AGENT_ACTIVITY_OK idleStop=\(idleStop) streamingStop=\(streamingStop) "
             + "generationStop=\(generationStop) restoredAnswerVisible=\(restoredAnswerVisible) phase=\(phase)\n").utf8))
         return screenshots
-    }
-
-    // Same declaration and scaffold sequence as EditorViewModel.startProduction for a current project.
-    private static func makeCurrentProductionProject(at package: URL) throws {
-        try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
-        try JSONEncoder().encode(Timeline()).write(to: package.appendingPathComponent(Project.timelineFilename))
-        try JSONEncoder().encode(MediaManifest()).write(to: package.appendingPathComponent(Project.manifestFilename))
-        try JSONEncoder().encode(GenerationLog()).write(to: package.appendingPathComponent(Project.generationLogFilename))
-        _ = try ProjectIdentity.uuid(for: package)
-        try ProjectPluginSettings.setProductionContract(.current, projectURL: package)
-        let dataRoot = try ProjectScaffold.initProject(home: package, name: "Activity", mode: .generic,
-            extraDirs: PackCatalog.projectDirs(activePack: nil))
-        guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: nil,
-            expectedProductionContract: .current), workflow.isProductionV2 else {
-            throw Failure("The activity fixture did not resolve the current production workflow")
-        }
-        try PhaseContractRuntime.initializeWorkflowStateIfNeeded(dataRoot: dataRoot, workflow: workflow)
     }
 
     private static func advanceToProductionDesign(editor: EditorViewModel) async throws -> String {
@@ -262,17 +245,18 @@ enum AgentActivityAcceptance {
     }
 
     // Measured before any reveal: a scroll would hide exactly the clipping this guards against.
-    private static func requireLiveStatus(in host: NSView, state: String, stops: Int, withdraws: Int,
+    private static func requireLiveStatus(in host: NSView, state: String, stops: Int, withdraws: Int, scale: Double,
                                           history: Bool = false) async throws {
         _ = try? await waitUntil {
-            liveStatusDefect(in: host, state: state, stops: stops, withdraws: withdraws, history: history) == nil
+            liveStatusDefect(in: host, state: state, stops: stops, withdraws: withdraws, scale: scale, history: history) == nil
         }
-        if let defect = liveStatusDefect(in: host, state: state, stops: stops, withdraws: withdraws, history: history) {
+        if let defect = liveStatusDefect(in: host, state: state, stops: stops, withdraws: withdraws, scale: scale, history: history) {
             throw Failure(defect)
         }
     }
 
-    private static func liveStatusDefect(in host: NSView, state: String, stops: Int, withdraws: Int, history: Bool) -> String? {
+    private static func liveStatusDefect(in host: NSView, state: String, stops: Int, withdraws: Int, scale: Double,
+                                         history: Bool) -> String? {
         host.layoutSubtreeIfNeeded()
         // One device pixel absorbs coordinate rounding between the panel and its last row, nothing more.
         let pixel = 1 / max(host.window?.backingScaleFactor ?? 1, 1)
@@ -286,6 +270,9 @@ enum AgentActivityAcceptance {
             "bounds \(NSStringFromRect(probe.bounds)), visible \(NSStringFromRect(probe.visibleRect)), "
                 + "in window \(NSStringFromRect(windowFrame(probe))) of \(NSStringFromRect(host.bounds))"
         }
+        // Distance below the host's top edge, whichever way the host is flipped.
+        func top(_ frame: NSRect) -> CGFloat { host.isFlipped ? frame.minY : host.bounds.maxY - frame.maxY }
+        func bottom(_ frame: NSRect) -> CGFloat { host.isFlipped ? frame.maxY : host.bounds.maxY - frame.minY }
         func overlaps(_ first: NSRect, _ second: NSRect) -> Bool {
             let overlap = first.intersection(second)
             return !overlap.isNull && overlap.width > 0 && overlap.height > 0
@@ -359,9 +346,34 @@ enum AgentActivityAcceptance {
             case .failure(let failure): return failure.message
             }
         }
-        for detail in shownProbes("agent.live.detail", in: host) where !detail.visibleRect.isEmpty {
-            texts.append(("detail", detail.convert(detail.visibleRect, to: host)))
+        // The detail continues the title: its first line needs no scroll and no other status block sits between them.
+        let details = column("agent.live.detail")
+        guard details.count == 1, let detail = details.first else {
+            return "The \(state) activity shows \(details.count) live status details instead of one"
         }
+        let detailFrame = windowFrame(detail)
+        let detailShown = detail.convert(detail.visibleRect, to: host)
+        let font = NSFont.systemFont(ofSize: AppTheme.Typography.ui * scale)
+        let firstLine = min(detailFrame.height, (font.ascender - font.descender + font.leading).rounded(.up))
+        guard !detail.bounds.isEmpty, !detail.visibleRect.isEmpty, abs(top(detailShown) - top(detailFrame)) <= pixel,
+              detailShown.height >= firstLine - pixel, host.bounds.contains(detailShown), panelLimit.contains(detailShown) else {
+            return "The \(state) live status detail's first line is not visible inside its panel "
+                + "\(NSStringFromRect(panel)) before any scroll: \(geometry(detail))"
+        }
+        let titleEnd = ([titleFrame] + actions.filter { $0.id != "phase-approval.withdraw" }.map { $0.frame })
+            .map(bottom).max() ?? bottom(titleFrame)
+        guard top(detailFrame) >= titleEnd - pixel else {
+            return "The \(state) live status detail \(NSStringFromRect(detailFrame)) starts above the end of its title and actions"
+        }
+        for id in ["phase-approval.sign", "agent.decisions", "agent.diagnostics", "agent.sessions"] {
+            for probe in column(id) {
+                let middle = (top(windowFrame(probe)) + bottom(windowFrame(probe))) / 2
+                if middle > titleEnd, middle < top(detailFrame) {
+                    return "The \(state) \(id) separates the live status title from its detail: \(geometry(probe))"
+                }
+            }
+        }
+        texts.append(("detail", detailShown))
         for text in texts {
             for action in actions where overlaps(text.frame, action.frame) {
                 return "The \(state) live status \(text.name) \(NSStringFromRect(text.frame)) overlaps \(action.id) "
@@ -411,13 +423,16 @@ enum AgentActivityAcceptance {
                     + "\(NSStringFromRect(block.frame))"
             }
         }
-        // The history row leads the status scroll, so at least its first button needs no scroll.
+        // The history row closes the status scroll, below the detail it must never displace.
         if history {
-            for id in ["agent.decisions", "agent.diagnostics", "agent.sessions"] where shownProbes(id, in: host).count != 1 {
-                return "The \(state) activity shows \(shownProbes(id, in: host).count) \(id) actions instead of one"
-            }
-            if let first = shownProbes("agent.decisions", in: host).first, unclipped(first) == nil {
-                return "The \(state) history row is not at the top of the status scroll: agent.decisions \(geometry(first))"
+            for id in ["agent.decisions", "agent.diagnostics", "agent.sessions"] {
+                let probes = column(id)
+                guard probes.count == 1, let probe = probes.first else {
+                    return "The \(state) activity shows \(probes.count) \(id) actions instead of one"
+                }
+                guard top(windowFrame(probe)) >= bottom(detailFrame) - pixel else {
+                    return "The \(state) \(id) is not below the live status detail: \(geometry(probe))"
+                }
             }
         }
         return nil
@@ -434,7 +449,7 @@ enum AgentActivityAcceptance {
                 throw Failure("The activity flyout cannot open \(utility)")
             }
             if utility == "sessions" {
-                try await requireLiveStatus(in: flyout, state: "restored edit-focus", stops: 0, withdraws: 0, history: true)
+                try await requireLiveStatus(in: flyout, state: "restored edit-focus", stops: 0, withdraws: 0, scale: scale, history: true)
             }
             try await activate(action, in: window, evidenceURL: evidenceURL, scale: scale)
             try await waitUntil { utilityWindow(done) != nil }
