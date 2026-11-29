@@ -119,7 +119,8 @@ enum AppNativeMenuAcceptance {
         try pointer(point, in: root, window: window, driver: driver, label: "button." + title)
     }
 
-    static func requireFinderSelection(_ url: URL, driver: ProductionVisualSourcesDriver) async throws {
+    @discardableResult
+    static func requireFinderSelection(_ url: URL, driver: ProductionVisualSourcesDriver) async throws -> Bool {
         let expected = url.standardizedFileURL.resolvingSymlinksInPath().path
         var observed: String?
         try await driver.wait("Finder selected actual project", seconds: 15) {
@@ -146,6 +147,7 @@ enum AppNativeMenuAcceptance {
         try driver.record("finder-project-selection", fields: ["filename": url.lastPathComponent,
             "selectedFilename": observed.map { URL(fileURLWithPath: $0).lastPathComponent } as Any? ?? NSNull(), "exactSelectedURL": observed == expected])
         try await returnFromFinder(driver: driver)
+        return observed == expected
     }
 
     @discardableResult
