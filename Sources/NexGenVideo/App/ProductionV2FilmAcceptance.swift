@@ -339,6 +339,12 @@ enum ProductionV2FilmAcceptance {
               !snapshot.style.criteria.isEmpty else { throw failed("The film has no required Production Design criteria.") }
         guard (try? TimelineStyleReview.requireCurrent(snapshot)) == nil else { throw failed("The fixture preapproved the timeline style.") }
         try await ProductionV2PlanningAcceptance.selectPhase("production_design", context: context, driver: driver)
+        // The approved style section starts collapsed; its timeline review is reached by expanding it.
+        try await driver.wait("production style section shown") { driver.text("style.disclosure", in: window) != nil }
+        if driver.text("style.disclosure", in: window) == "collapsed" {
+            try await driver.click("style.disclosure", in: window, enabled: false)
+            try await driver.wait("production style section expanded") { driver.text("style.disclosure", in: window) == "expanded" }
+        }
         try await driver.click("style.begin", in: window)
         try await driver.wait("unreviewed timeline style is blocked") { driver.state("style.record", in: window) == false }
         var observations: [String: String] = [:]
