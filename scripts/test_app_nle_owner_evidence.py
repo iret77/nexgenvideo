@@ -133,6 +133,29 @@ class AppNLEEvidenceTests(unittest.TestCase):
                 self.persist(changed)
                 self.assertFalse(validate(changed, self.output, 1.5), (path, flag))
 
+    def test_each_observed_native_state_flag_is_required(self):
+        for label, key in (("native-viewer-wheel", "timelineUnchanged"), ("native-pan-overlay-isolation", "transformDragged"),
+                           ("native-pan-overlay-isolation", "cropDragged"), ("native-pan-overlay-isolation", "exactUndo"),
+                           ("native-track-controls", "visibility"), ("native-track-controls", "mute"),
+                           ("native-track-controls", "syncLock"), ("native-track-controls", "exactUndoRedo"),
+                           ("native-project-persistence", "originalPreserved"), ("native-project-persistence", "copyReadbackEqual"),
+                           ("native-project-persistence", "removedRecentFilePreserved"), ("native-project-persistence", "confirmedCopyInTrash"),
+                           ("text-versus-timeline-clipboard", "textUndoIsolated"), ("text-versus-timeline-clipboard", "cutUndoRedo"),
+                           ("text-versus-timeline-clipboard", "pastePreservedSourceAndLink"), ("finder-project-selection", "exactSelectedURL")):
+            changed = copy.deepcopy(self.row)
+            next(item for item in changed["interactions"] if item.get("label") == label)["evidence"][key] = False
+            self.persist(changed)
+            self.assertFalse(validate(changed, self.output, 1.5), (label, key))
+        for path in (("portraitExport", "qc"), ("editing", "typography", "ownsEditor")):
+            changed = copy.deepcopy(self.row)
+            target = changed
+            for key in path[:-1]:
+                target = target[key]
+            target[path[-1]] = False
+            self.persist(changed)
+            self.assertFalse(validate(changed, self.output, 1.5), path)
+        self.persist(self.row)
+
     def test_wrong_identity_clock_pan_or_capture_is_rejected(self):
         for path, value in (
             (("copyID",), self.row["originalID"]), (("viewport",), [1000, 800]),
