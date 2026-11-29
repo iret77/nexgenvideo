@@ -587,6 +587,11 @@ final class ToolExecutor {
                     )
                 }
             }
+            if ProductionWorkflowV2.newWriterNames.contains(tool.rawValue), !result.isError,
+               result.turnDisposition == .continueTurn {
+                // These writers record their own phase change; the visible project state still has to follow it.
+                await editor.refreshEngineState()
+            }
             // Record any edit that actually changed the timeline so `undo` can revert it.
             if tool != .undo, !result.isError, editor.timeline != before,
                let actionName = editor.undoManager?.undoActionName {
