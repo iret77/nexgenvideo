@@ -66,6 +66,9 @@ final class PhaseApprovalReadinessModel {
         let root: URL
         let revision: Int
         let stateLoaded: Bool
+        let declaredPack: String?
+        let declaredBinding: ProjectPackBinding?
+        let declaredContract: HostProductionContractBinding?
         let operation: String?
         let streaming: Bool
         let timeline: Timeline?
@@ -77,6 +80,9 @@ final class PhaseApprovalReadinessModel {
             self.root = root
             revision = editor.engineStateRevision
             stateLoaded = editor.projectState != nil
+            declaredPack = editor.declaredPluginName
+            declaredBinding = editor.declaredPluginBinding
+            declaredContract = editor.declaredProductionContract
             operation = DataRootResolver.dataRoot(of: root)
                 .flatMap { editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: $0) }
             streaming = editor.agentService.isStreaming
