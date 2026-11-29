@@ -39,6 +39,7 @@ struct StoryboardPlanningInspector: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .interfaceFont(size: AppTheme.Typography.ui)
+        .reviewAcceptanceProbe("storyboard.inspector", text: selection.shot.id)
     }
 
     private func field(_ title: String, _ value: String) -> some View {
@@ -46,6 +47,7 @@ struct StoryboardPlanningInspector: View {
             Text(title).foregroundStyle(AppTheme.Text.secondaryColor)
             Text(value).textSelection(.enabled)
         }
+        .reviewAcceptanceProbe(StoryboardShotInspector.fieldProbePrefix + title, text: value)
     }
 
     private func seconds(_ ticks: Int64) -> String { String(format: "%.2f s", selection.timebase.seconds(for: ticks)) }

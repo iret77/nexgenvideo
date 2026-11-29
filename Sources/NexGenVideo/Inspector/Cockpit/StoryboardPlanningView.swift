@@ -229,6 +229,7 @@ struct StoryboardPlanningView: View {
                             .buttonStyle(InlineActionButtonStyle())
                             .accessibilityLabel("Inspect Shot \(index + 1)")
                             .accessibilityAddTraits(editor.storyboardPlanningSelection?.shot.id == shot.id ? .isSelected : [])
+                            .reviewAcceptanceProbe("storyboard.shot.\(shot.id)")
                             Spacer(minLength: AppTheme.Spacing.sm)
                             Text(duration(shot.durationTicks)).foregroundStyle(AppTheme.Text.secondaryColor)
                             Menu("Edit shot") {

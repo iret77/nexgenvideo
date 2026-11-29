@@ -718,7 +718,7 @@ enum ProductionPlanningAcceptanceFixture {
         try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
     }
 
-    private static func imageBytes(index: Int) throws -> Data {
+    static func imageBytes(index: Int) throws -> Data {
         guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 320, pixelsHigh: 180,
             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
             colorSpaceName: .deviceRGB, bitmapFormat: .alphaNonpremultiplied,

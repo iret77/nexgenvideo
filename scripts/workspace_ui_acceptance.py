@@ -166,25 +166,39 @@ def valid_bible_blocker(row):
     )
 
 
+STORYBOARD_ACTIONS = ["A red circle crosses a pale wall.", "A blue square fills the empty frame."]
+STORYBOARD_STEPS = ["step-event-red", "step-event-blue"]
+
+
 def valid_production_workbench(row):
     if not isinstance(row, dict) or not all(row.get(key) is True for key in (
-        "threeColumns", "noTimelineOrEmptyPreview", "shotInspectorBound", "twoStoryboardSections", "statusVisible",
+        "threeColumns", "noTimelineOrEmptyPreview", "shotInspectorBound", "twoStoryboardShots", "statusVisible",
     )) or len(row.get("screenshots", [])) != 3:
         return False
-    expected = [
-        ("verse1.01", [("Section", "Verse 1"), ("Section timing", "0.0–12.0 s"), ("Camera", "Slow dolly"),
-                       ("Framing", "Wide"), ("Angle", "Frontal"), ("Height", "Eye Level")]),
-        ("chorus1.01", [("Section", "Chorus 1"), ("Section timing", "12.0–24.0 s"), ("Camera", "Slow push in"),
-                        ("Framing", "Medium"), ("Angle", "Frontal"), ("Lens Hint", "Wide"), ("Location view", "Wide · Noon")]),
-    ]
+    if row.get("productionContract") != "core.production.v2" or row.get("workflowPhases") != CORE_V2_PHASES:
+        return False
+    screens = row.get("productionScreens")
+    if (not isinstance(screens, list) or len(screens) != 3 or not all(isinstance(item, dict) for item in screens)
+        or [item.get("phase") for item in screens] != ["project_init", "brief", "storyboard"]
+        or [item.get("screenshot") for item in screens] != row["screenshots"]
+        or not all(item.get("enrollmentOffered") is False and item.get("workflowSidebarShown") is True for item in screens)):
+        return False
+    planned = row.get("plannedShotIDs")
+    if (not isinstance(planned, list) or len(planned) != 2 or len(set(planned)) != 2
+        or not all(isinstance(shot, str) and shot.startswith("shot-") for shot in planned)):
+        return False
+    expected = [[("Starts at", start), ("Duration", "4.00 s"), ("Framing", "wide"), ("Camera view", "frontal"),
+                 ("Composition", "Shape centered against an uncluttered pale background."), ("Moment 1 \u00b7 0.00 s", action)]
+                for start, action in zip(("0.00 s", "4.00 s"), STORYBOARD_ACTIONS)]
     selections = row.get("shotInspectorSelections")
     return isinstance(selections, list) and len(selections) == len(expected) and all(
-        isinstance(item, dict) and item.get("shotID") == shot
+        isinstance(item, dict) and item.get("shotID") == shot and item.get("inspectorShotID") == shot
         and item.get("controlID") == f"storyboard.shot.{shot}"
         and item.get("renderedFields") == [{"label": label, "value": value} for label, value in fields]
         and item.get("rawFieldsAbsent") is True and item.get("previousSelectionAbsent") is True
-        for item, (shot, fields) in zip(selections, expected)
-    )
+        and sha256_string(item.get("sketchSHA256")) and item.get("shownSketchSHA256") == item["sketchSHA256"]
+        for item, shot, fields in zip(selections, planned, expected)
+    ) and len({item["sketchSHA256"] for item in selections}) == len(expected)
 
 
 def native_film_screenshots(row):
@@ -1603,8 +1617,11 @@ def activity_evidence(rows, output, scale):
         or not all(row.get(key) is True for key in ("inspectorRestored", "preferencesPreserved", "workspaceTransitions"))
         or row.get("minimumViewport", {}).get("width") != 960
         or row.get("minimumViewport", {}).get("height") != 640
+        or not isinstance(row.get("expectedInspectorShotID"), str) or not row["expectedInspectorShotID"].startswith("shot-")
+        or row.get("restoredInspectorShotID") != row["expectedInspectorShotID"]
         or [item.get("operation") for item in decisions] != ["decline", "approve", "rewind"]
-        or [item.get("phase") for item in decisions] != ["brief", "brief", "storyboard"]):
+        or [item.get("phase") for item in decisions] != ["storyboard", "storyboard", "storyboard"]
+        or [item.get("nextPhaseAfter") for item in decisions] != ["storyboard", "shot_planning", "storyboard"]):
         return False, []
 
     def rect(value):
@@ -1641,7 +1658,7 @@ def activity_evidence(rows, output, scale):
     document_window = navigation[0].get("documentWindowNumber")
     navigation_images = []
     for item in navigation:
-        if (item.get("destinationWorkspace") != "production" or item.get("phase") != "brief"
+        if (item.get("destinationWorkspace") != "production" or item.get("phase") != "storyboard"
             or item.get("controlID") != "agent.open-production"
             or item.get("decisionBeforeID") != decision_id or item.get("decisionAfterID") != decision_id
             or not all(item.get(key) is True for key in ("popoverClosed", "approveEnabled", "declineEnabled"))

@@ -161,27 +161,32 @@ def legacy_case(case, rows, output, scale):
     else:
         row = one("storyboard-review"); production = one("production-workbench"); utility = one("agent-activity")
         cards = production.get("storyboardCards", [])
-        expected_cards = [
-            ("verse1.01", "The singer stops at the platform edge."),
-            ("verse1.02", "A train passes the empty platform."),
-            ("chorus1.01", "The singer turns toward the morning light."),
-        ]
-        cards_valid = (isinstance(cards, list) and len(cards) == len(expected_cards)
-            and all(isinstance(card, dict) and card.get("shotID") == shot and card.get("subject") == subject
-                and flags(card, ("fullyVisible", "renderedDescription", "rawFieldsAbsent"))
+        planned = production.get("plannedShotIDs")
+        expected_cards = (list(zip(planned, checks.STORYBOARD_STEPS, checks.STORYBOARD_ACTIONS))
+                          if isinstance(planned, list) and len(planned) == len(checks.STORYBOARD_STEPS) else [])
+        cards_valid = (len(expected_cards) == 2 and isinstance(cards, list) and len(cards) == len(expected_cards)
+            and all(isinstance(card, dict) and card.get("shotID") == shot and card.get("stepID") == step
+                and card.get("subject") == subject
+                and flags(card, ("cardBound", "headerVisible", "renderedDescription", "rawFieldsAbsent"))
+                and type(card.get("visibleFraction")) in (int, float) and 0 < card["visibleFraction"] <= 1
                 and isinstance(card.get("screenshot"), str)
-                for card, (shot, subject) in zip(cards, expected_cards))
+                for card, (shot, step, subject) in zip(cards, expected_cards))
             and len({card["screenshot"] for card in cards}) == len(expected_cards))
         activity_valid, activity_images = checks.activity_evidence(rows, output, scale)
         approved = row.get("approvalSHA256")
-        bytes_valid = (checks.sha256_string(approved) and row.get("shownSHA256") == approved
-            and row.get("pipelineShownSHA256") == approved and checks.sha256_string(row.get("revisedSHA256"))
-            and row["revisedSHA256"] != approved and row.get("changedShownSHA256") == row["revisedSHA256"]
+        requested = row.get("requestedFingerprint")
+        bytes_valid = (checks.sha256_string(approved) and row.get("requestedStoryboardSHA256") == approved
+            and checks.sha256_string(requested) and row.get("shownFingerprint") == requested
+            and row.get("pipelineShownFingerprint") == requested
+            and checks.sha256_string(row.get("revisedStoryboardSHA256")) and row["revisedStoryboardSHA256"] != approved
+            and checks.sha256_string(row.get("revisedFingerprint")) and row["revisedFingerprint"] != requested
+            and row.get("changedShownFingerprint") == row["revisedFingerprint"]
             and unchanged(row, "gates", "project"))
         valid = (row.get("cardDestination") == "Storyboard" and row.get("pipelineDestination") == "Storyboard"
-            and bytes_valid
+            and row.get("productionContract") == "core.production.v2" and bytes_valid
             and flags(row, ("openedTabWithoutModal", "tabRoundTrip", "pipelineActionSameTarget", "approvalControlsUsable",
-                "shownBytesMatchApproval", "changeMarked", "declinedFromStoryboard", "gatesUnchanged", "savedProjectUnchanged"))
+                "approvalReadyForRequestedRevision", "shownBytesMatchApproval", "changeMarked", "declinedFromStoryboard",
+                "gatesUnchanged", "savedProjectUnchanged"))
             and len(row.get("screenshots", [])) == 2 and checks.valid_production_workbench(production)
             and cards_valid and len(utility.get("screenshots", [])) == 3
             and activity_valid)
