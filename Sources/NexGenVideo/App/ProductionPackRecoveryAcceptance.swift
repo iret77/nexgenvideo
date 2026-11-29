@@ -565,14 +565,15 @@ enum ProductionPackRecoveryAcceptance {
     private static func measureComposerFont(driver: ProductionVisualSourcesDriver, window: NSWindow, scale: Double) async throws -> Double {
         let id = "agent.composer.input"
         let task = "Apply a project change"
-        // The panel appears on a later pass and swaps generic starters for the pack's; require one settled surface.
-        var previous: String?
+        // The panel appears on a later pass and swaps generic starters for the pack's; the surface must hold half a second.
+        var held: (surface: String, since: TimeInterval)?
         try await driver.wait("native Recovery task choice available") {
             let frames = AppNativeMenuAcceptance.accessibilityButtonFrames(task, in: window)
-            let current = driver.state("agent.task.choose", in: window) != nil ? "menu"
-                : frames.count == 1 ? "button \(frames[0])" : nil
-            defer { previous = current }
-            return current != nil && current == previous
+            let now = ProcessInfo.processInfo.systemUptime
+            guard let current = driver.state("agent.task.choose", in: window) != nil ? "menu"
+                    : frames.count == 1 ? "button \(frames[0])" : nil else { held = nil; return false }
+            if held?.surface != current { held = (current, now) }
+            return now - (held?.since ?? now) >= 0.5
         }
         if driver.state("agent.task.choose", in: window) != nil {
             try await driver.menu("agent.task.choose", title: task, in: window)

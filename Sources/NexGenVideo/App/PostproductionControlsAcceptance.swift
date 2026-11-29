@@ -23,6 +23,8 @@ enum PostproductionControlsAcceptance {
         let ungraded = try await readablePreview(editor)
         var verified: [String] = []
         func clip() -> Clip? { editor.clipFor(id: clipID) }
+        let carrier = selected.effects?.filter { $0.type == ClipAnimationEnvelope.effectType } ?? []
+        func carrierIntact() -> Bool { (clip()?.effects?.filter { $0.type == ClipAnimationEnvelope.effectType } ?? []) == carrier }
         func undo(_ label: String) async throws {
             try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
             try await driver.wait("undo " + label) { editor.timeline == baseline }
@@ -135,12 +137,12 @@ enum PostproductionControlsAcceptance {
         var matchedDifferences: [String: Double] = [:]
         try await driver.click("inspector.adjust.bypass.Basic Correction", in: window)
         try await driver.wait("actual correction bypass") {
-            let grades = gradingEffects(clip()); return !grades.isEmpty && grades.allSatisfy { !$0.enabled }
+            let grades = gradingEffects(clip()); return !grades.isEmpty && grades.allSatisfy { !$0.enabled } && carrierIntact()
         }
         matchedDifferences["exposureBypass"] = try await matchingPreview(editor, expected: ungraded)
         try await driver.click("inspector.adjust.bypass.Basic Correction", in: window)
         try await driver.wait("actual correction restored") {
-            let grades = gradingEffects(clip()); return !grades.isEmpty && grades.allSatisfy(\.enabled)
+            let grades = gradingEffects(clip()); return !grades.isEmpty && grades.allSatisfy(\.enabled) && carrierIntact()
         }
         matchedDifferences["exposureRestore"] = try await matchingPreview(editor, expected: exposed)
         try await driver.click("inspector.reset.Reset basic correction", in: window)

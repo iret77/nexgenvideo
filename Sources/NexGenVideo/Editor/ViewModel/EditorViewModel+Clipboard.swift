@@ -66,7 +66,7 @@ extension EditorViewModel {
         if let trackIndex, !timeline.tracks.indices.contains(trackIndex) { return }
         let baseFrame = max(0, startFrame)
 
-        // A Cut prunes emptied tracks; an entry without a compatible destination gets its source track's kind back.
+        // A Cut prunes emptied tracks; an entry without a compatible destination returns to its source track or its kind.
         var placements: [ClonePlacement] = []
         var createdTracks: [String: Track] = [:], newTracks: [Track] = []
         for entry in clipClipboard {
@@ -74,6 +74,10 @@ extension EditorViewModel {
             if let dstTrack = trackIndex.map({ $0 + entry.trackOffset }), timeline.tracks.indices.contains(dstTrack),
                timeline.tracks[dstTrack].type.isCompatible(with: entry.clip.mediaType) {
                 trackId = timeline.tracks[dstTrack].id
+            } else if let source = timeline.tracks.first(where: {
+                $0.id == entry.sourceTrackId && $0.type.isCompatible(with: entry.clip.mediaType)
+            }) {
+                trackId = source.id
             } else if let created = createdTracks[entry.sourceTrackId] {
                 trackId = created.id
             } else {
