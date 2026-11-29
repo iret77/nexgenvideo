@@ -610,7 +610,6 @@ struct MediaTab: View {
                 .interfaceFont(size: AppTheme.Typography.ui)
                 .foregroundStyle(AppTheme.Text.tertiaryColor)
             TextField("Search", text: Binding(get: { searchQuery }, set: { searchQuery = $0 }))
-                .reviewAcceptanceProbe("media.search", text: searchQuery)
                 .textFieldStyle(.plain)
                 .interfaceFont(size: AppTheme.Typography.ui)
                 .foregroundStyle(AppTheme.Text.primaryColor)
@@ -637,6 +636,7 @@ struct MediaTab: View {
             Capsule(style: .continuous)
                 .strokeBorder(AppTheme.Text.primaryColor.opacity(AppTheme.Opacity.faint), lineWidth: AppTheme.BorderWidth.thin)
         )
+        .reviewAcceptanceProbe("media.search", text: searchQuery)
     }
 
     private func toolbarButton(
