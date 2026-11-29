@@ -108,8 +108,8 @@ enum AppNativeMenuAcceptance {
         try await driver.wait("native window close") { !window.isVisible }
     }
 
-    static func accessibilityClick(_ title: String, in window: NSWindow, driver: ProductionVisualSourcesDriver) throws {
-        guard let root = window.contentView else { throw GateBlocked("The actual window content is missing.") }
+    static func accessibilityButtonFrames(_ title: String, in window: NSWindow) -> [NSRect] {
+        guard let root = window.contentView else { return [] }
         var pending: [any NSAccessibilityProtocol] = [root], visited = Set<ObjectIdentifier>(), frames: [NSRect] = []
         while let element = pending.popLast(), visited.count < 2048 {
             guard visited.insert(ObjectIdentifier(element)).inserted else { continue }
@@ -119,6 +119,12 @@ enum AppNativeMenuAcceptance {
                frame.width > 0, frame.height > 0, window.frame.contains(frame), !frames.contains(frame) { frames.append(frame) }
             pending += (element.accessibilityChildren() ?? []).compactMap { $0 as? any NSAccessibilityProtocol }
         }
+        return frames
+    }
+
+    static func accessibilityClick(_ title: String, in window: NSWindow, driver: ProductionVisualSourcesDriver) throws {
+        guard let root = window.contentView else { throw GateBlocked("The actual window content is missing.") }
+        let frames = accessibilityButtonFrames(title, in: window)
         guard frames.count == 1, let frame = frames.first else { throw GateBlocked("The native button has no unique visible accessibility target: " + title) }
         let point = root.convert(window.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY)), from: nil)
         try pointer(point, in: root, window: window, driver: driver, label: "button." + title)
