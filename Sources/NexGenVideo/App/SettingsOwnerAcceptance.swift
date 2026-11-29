@@ -111,6 +111,11 @@ enum SettingsOwnerAcceptance {
         guard let defaults = UserDefaults(suiteName: suite) else { throw GateBlocked("The isolated Settings store could not be opened.") }
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(scale, forKey: AppTheme.Typography.scaleKey)
+        // Every UserDefaults instance reads the argument domain first, so a launch argument would mask the picker's writes.
+        guard UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)[AppTheme.Typography.scaleKey] == nil,
+              defaults.double(forKey: AppTheme.Typography.scaleKey) == scale else {
+            throw GateBlocked("A launch argument overrides the isolated interface scale.")
+        }
         let local = LocalState(defaults: defaults, directory: directory)
         for name in ["cache.bin", "index.bin", "model.bin"] { try Data(repeating: 7, count: 128).write(to: local.file(name)) }
         let preferences = ModelPreferences(defaults: defaults)
