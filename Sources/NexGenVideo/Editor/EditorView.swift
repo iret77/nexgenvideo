@@ -233,10 +233,15 @@ final class EditorSplitViewController: PaddedDividerSplitViewController {
                 applyCollapsed(item: item, collapsed: toCollapse.contains(ObjectIdentifier(item)))
             }
         } else {
-            setAutosaveSuspended(false)
-            walkSplitItems(self) { item in
-                applyCollapsed(item: item, collapsed: self.restoredCollapseState(for: item))
+            let restore = {
+                self.walkSplitItems(self) { item in
+                    self.applyCollapsed(item: item, collapsed: self.restoredCollapseState(for: item))
+                }
             }
+            // Expand before autosave returns so restored frames never meet maximize-collapsed siblings.
+            restore()
+            setAutosaveSuspended(false)
+            restore()
         }
     }
 
