@@ -142,17 +142,20 @@ enum AppReloadFailureOwnerAcceptance {
             state.attempts == 2 && !editor.needsSavedProjectReload && !editor.recoveryDiscardInProgress
                 && !editor.recoveredUnsavedWork && editor.timeline == savedTimeline && editor.mediaManifest == savedManifest
         }
+        let hashesAfter = try AppSearchSaveAsOwnerAcceptance.packageHashes(package)
+        let savedBytesPreserved = hashesAfter == packageHashes && ProjectIdentity.existingUUID(for: package) == projectID
         guard let generation = editor.openWorkingCopyGeneration, generation != oldGeneration,
-              let working = editor.workingRoot, !editor.isProjectEditingPaused,
-              try Data(contentsOf: working.appendingPathComponent(Project.timelineFilename)) == timelineBytes,
-              try AppSearchSaveAsOwnerAcceptance.packageHashes(package) == packageHashes,
-              ProjectIdentity.existingUUID(for: package) == projectID else { throw GateBlocked("Retry did not restore the same saved project bytes and identity.") }
+              let working = editor.workingRoot, savedBytesPreserved else { throw GateBlocked("Retry did not restore the same saved project bytes and identity.") }
+        let restored = try !editor.isProjectEditingPaused && editor.timeline == savedTimeline && editor.mediaManifest == savedManifest
+            && Data(contentsOf: working.appendingPathComponent(Project.timelineFilename)) == timelineBytes
+        guard restored else { throw GateBlocked("Retry did not restore the same saved project bytes and identity.") }
         try await NativeEditingOwnerAcceptance.workspace(.edit, editor: editor, window: window, driver: driver)
         try driver.capture("reload-recovered-editor", target: window)
         let result: [String: Any] = ["projectID": projectID, "package": package.lastPathComponent,
-            "packageHashes": packageHashes, "oldGeneration": oldGeneration.uuidString, "newGeneration": generation.uuidString,
+            "packageHashes": packageHashes, "packageHashesAfterRetry": hashesAfter,
+            "oldGeneration": oldGeneration.uuidString, "newGeneration": generation.uuidString,
             "reloadAttempts": state.attempts, "pausedTexts": pausedTexts, "blockedNativeKeys": ["s", "z", "Z", "i", "e"],
-            "savedBytesPreserved": true, "realRetryRestoredSavedState": true,
+            "savedBytesPreserved": savedBytesPreserved, "realRetryRestoredSavedState": restored,
             "faultInjection": "The first installed working-copy timeline is deliberately unreadable; the saved package stays intact."]
         try driver.record("persistent failed reload and native Retry", fields: result)
         return result

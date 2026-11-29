@@ -300,6 +300,7 @@ class AppNLEEvidenceTests(unittest.TestCase):
                 "Editing and saving are paused to protect your saved project. Retry reload, or close and reopen this project."],
             "blockedNativeKeys": ["s", "z", "Z", "i", "e"], "savedBytesPreserved": True, "realRetryRestoredSavedState": True,
             "faultInjection": "The first installed working-copy timeline is deliberately unreadable; the saved package stays intact."}
+        value["packageHashesAfterRetry"] = dict(value["packageHashes"])
         self.row["reload"] = value
         for code, text in ((1, "s"), (6, "z"), (6, "Z"), (34, "i"), (14, "e")):
             self.row["interactions"].append({"kind": "verified-state", "label": "paused native command delivered",
@@ -307,7 +308,8 @@ class AppNLEEvidenceTests(unittest.TestCase):
         self.row["interactions"].append({"kind": "verified-state", "label": "persistent failed reload and native Retry", "evidence": value})
 
     def test_persistent_reload_requires_retry_commands_and_saved_bytes(self):
-        for key, value in (("reloadAttempts", 1), ("realRetryRestoredSavedState", False),
+        for key, value in (("reloadAttempts", 1), ("realRetryRestoredSavedState", False), ("savedBytesPreserved", False),
+                           ("packageHashesAfterRetry", {"project.json": "0" * 64}),
                            ("blockedNativeKeys", ["s"]), ("pausedTexts", [])):
             changed = copy.deepcopy(self.row)
             changed["reload"][key] = value

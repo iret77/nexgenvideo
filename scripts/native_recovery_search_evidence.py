@@ -114,6 +114,7 @@ def reload_retry(value, directory, interactions):
         uuid.UUID(value[field])
     if (value["oldGeneration"] == value["newGeneration"] or type(value["reloadAttempts"]) is not int
         or value["reloadAttempts"] != 2 or value.get("savedBytesPreserved") is not True
+        or value.get("packageHashesAfterRetry") != value["packageHashes"]
         or value.get("realRetryRestoredSavedState") is not True
         or value["blockedNativeKeys"] != ["s", "z", "Z", "i", "e"]
         or value["faultInjection"] != "The first installed working-copy timeline is deliberately unreadable; the saved package stays intact."):
