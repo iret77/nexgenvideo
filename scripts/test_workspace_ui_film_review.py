@@ -145,7 +145,7 @@ class GenericNLEEvidenceTests(unittest.TestCase):
                 (output / name).write_bytes(b"\x89PNG\r\n\x1a\n" + b"image" * 250)
             interactions = [{"kind": "keyboard", "characters": key} for key in ("k", "z", "Z", "c", "v", "s")]
             interactions += finishing_interactions + lut_interactions
-            record = {"event": "generic-nle", "scale": 1.5, "viewport": [960, 640],
+            record = {"event": "generic-nle", "scale": 1.5, "requestedViewport": [960, 640], "viewport": [960, 640],
                       "decodedFrames": 240, "durationSeconds": 8, "motionPixels": 50,
                       "finishingControls": {"controls": sorted(POSTPRODUCTION_CONTROL_IDS),
                           "playerItemCompositionExposureAndWheels": True, "baselineRestored": True},
@@ -163,7 +163,8 @@ class GenericNLEEvidenceTests(unittest.TestCase):
                                      "visibleQC", "nativeSaveAndReopen", "noProductionEnrollment", "splitBoundaryVerified",
                                      "unsavedBaselineVerified")),
                                  ("durationSeconds", 8.1), ("posterSHA256", ""), ("finishingControls", {}), ("interactions", interactions[:5]),
-                                 ("screenshots", images[:5]), ("viewport", [1470, 950])):
+                                 ("screenshots", images[:5]), ("viewport", [1470, 950]), ("viewport", [959, 640]),
+                                 ("requestedViewport", [1470, 950]), ("requestedViewport", None)):
                 with self.subTest(field=field):
                     self.assertFalse(generic_nle_evidence([{**record, field: value}, completed], output, 1.5)[0])
             self.assertFalse(generic_nle_evidence([record], output, 1.5)[0])

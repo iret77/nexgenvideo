@@ -34,7 +34,8 @@ enum AnimationAudioAcceptance {
         guard let window = document.windowControllers.first?.window else { throw GateBlocked("The animation and audio project did not open.") }
         document.showWindows()
         NSApp.mainMenu = MainMenuBuilder.buildMenu()
-        window.setContentSize(NSSize(width: 960, height: 640)); window.makeKeyAndOrderFront(nil)
+        let requestedViewport = NSSize(width: 960, height: 640)
+        window.setContentSize(requestedViewport); window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         let editor = document.editorViewModel
         let driver = ProductionVisualSourcesDriver(window: window, output: output, name: name)
@@ -215,6 +216,7 @@ enum AnimationAudioAcceptance {
             let tempoDurationFrames = editor.clipFor(id: audio.id)?.speed == 2 ? editor.clipFor(id: audio.id)?.durationFrames : nil
             try await undo(beforeSpeed, "native tempo undo")
             try capture("volume-and-fades")
+            guard let observedViewport = window.contentView?.bounds.size else { throw GateBlocked("The native animation window has no content.") }
             let completed = editor.timeline
             let wasEdited = document.isDocumentEdited
             guard wasEdited else { throw GateBlocked("Animation and audio edits did not mark the document unsaved.") }
@@ -261,7 +263,8 @@ enum AnimationAudioAcceptance {
             ]
             var result = driver.result()
             result.merge(["scale": scale, "effectiveScale": AppTheme.Typography.validatedScale(UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey)),
-                "viewport": [960, 640], "screenshotEvidence": screenshotEvidence,
+                "requestedViewport": [requestedViewport.width, requestedViewport.height],
+                "viewport": [observedViewport.width, observedViewport.height], "screenshotEvidence": screenshotEvidence,
                 "interpolatedOpacityAtFrame45": interpolatedOpacity, "compositionPixelDifference": compositionDifference]) { _, new in new }
             for (key, value) in claims { result[key] = value }
             return result

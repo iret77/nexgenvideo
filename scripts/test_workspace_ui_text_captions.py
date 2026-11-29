@@ -34,7 +34,7 @@ class TextCaptionEvidenceTests(unittest.TestCase):
         self.row["interactions"] += [{"kind": "verified-state", "label": "visible pending title edit",
             "evidence": {"textWidth": 200, "textHeight": 60, "glyphWidth": 160, "glyphHeight": 23, "documentEdited": True}}]
         self.row["interactions"] += [{"kind": "verified-state", "label": "title size undo includes fitted frame",
-            "evidence": {"fontSize": 72, "restoredExactTimeline": True}}]
+            "evidence": {"requestedFontSize": 72, "fontSize": 72, "restoredExactTimeline": True}}]
         self.row["interactions"] += [{"kind": "menu", "id": key, "path": [label], "closed": True} for key, label in
             (("captions.source", "A1 · 1 clip"), ("captions.language", "English (United States)"), ("captions.case", "UPPERCASE"), ("captions.actions", "Remove filler words from captions"))]
         self.row["interactions"] += [{"kind": "text", "field": {"id": key, "expected": value, "actual": value,
@@ -70,9 +70,18 @@ class TextCaptionEvidenceTests(unittest.TestCase):
         for key, value in self.row.items():
             if value is True:
                 self.assertFalse(self.accepts({**self.row, key: False}), key)
+        for key, value in (("restoredExactTimeline", False), ("fontSize", 96), ("fontSize", None), ("fontSize", True),
+                           ("requestedFontSize", 96), ("extra", 1)):
+            changed = copy.deepcopy(self.row)
+            next(item for item in changed["interactions"] if item.get("label") == "title size undo includes fitted frame")["evidence"][key] = value
+            with self.subTest(key=key, value=value):
+                self.assertFalse(self.accepts(changed))
         changed = copy.deepcopy(self.row)
-        next(item for item in changed["interactions"] if item.get("label") == "title size undo includes fitted frame")["evidence"]["restoredExactTimeline"] = False
+        evidence = next(item for item in changed["interactions"] if item.get("label") == "title size undo includes fitted frame")["evidence"]
+        evidence.update(requestedFontSize=96, fontSize=96)
         self.assertFalse(self.accepts(changed))
+        for key, value in (("captionStart", 31), ("captionDuration", 44), ("captionStart", None)):
+            self.assertFalse(self.accepts({**self.row, key: value}), key)
 
     def test_edit_after_save_requires_dirty_document_and_preserved_focus(self):
         for key, value in (("savedText", "Release title"), ("pendingText", "Release titleX"), ("focusPreserved", False), ("documentEdited", False)):

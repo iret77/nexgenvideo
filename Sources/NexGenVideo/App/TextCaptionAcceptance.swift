@@ -119,17 +119,20 @@ enum TextCaptionAcceptance {
             try await driver.wait("restore title through native typing") { editor.clipFor(id: title.id)?.textContent == "Release title" }
             try driver.pressKey(48, characters: "\t", in: window)
             let beforeSize = editor.timeline
-            try await driver.fill("inspector.value.Text size", value: "72", in: window, requireFocusExit: true)
+            let requestedTitleSize = 72
+            try await driver.fill("inspector.value.Text size", value: String(requestedTitleSize), in: window, requireFocusExit: true)
             let afterSize = editor.timeline
+            let observedTitleSize = afterSize.tracks.flatMap(\.clips).first(where: { $0.id == title.id })?.textStyle?.fontSize
             let sizeUndone = try await undo(beforeSize); let sizeRedone = try await undo(afterSize, redo: true)
-            try driver.record("title size undo includes fitted frame", fields: ["fontSize": 72,
+            try driver.record("title size undo includes fitted frame", fields: ["requestedFontSize": requestedTitleSize,
+                "fontSize": observedTitleSize as Any? ?? NSNull(),
                 "restoredExactTimeline": afterSize != beforeSize && sizeUndone && sizeRedone])
             try await driver.fill("inspector.value.Text opacity", value: "60", in: window, requireFocusExit: true)
             for control in ["Background", "Border", "Shadow"] { try await driver.click("text.toggle." + control, in: window) }
             try await driver.click("text.alignment", in: window, fraction: .init(x: 5.0 / 6.0, y: 0.5))
             func styled() -> Bool {
                 guard let clip = editor.clipFor(id: title.id), let style = clip.textStyle else { return false }
-                return style.fontSize == 72 && clip.opacity == 0.6 && style.background.enabled && style.border.enabled
+                return style.fontSize == Double(requestedTitleSize) && clip.opacity == 0.6 && style.background.enabled && style.border.enabled
                     && !style.shadow.enabled && style.alignment == .right
             }
             try await driver.wait("native title style") { styled() }
@@ -184,6 +187,7 @@ enum TextCaptionAcceptance {
             guard captionOptions, captionPlaced else {
                 throw GateBlocked("The actual caption controls or original source timing did not reach placement.")
             }
+            let placedCaption = captions[0]
             try driver.capture("generated-captions", target: window)
             try await driver.menu("captions.actions", title: "Remove filler words from captions", in: window)
             try await driver.wait("native filler proposal") { editor.agentService.pendingDialog?.purpose == .captionRevision }
@@ -224,7 +228,7 @@ enum TextCaptionAcceptance {
             result.merge(["viewport": measuredViewport, "interfaceScale": measuredScale,
                 "transcriptionSeam": "source-bound-client", "baseline": name + "-baseline.json",
                 "project": name + ".ngv", "titlePixelDifference": titlePixelDifference,
-                "liveTranscription": false, "isolatedSpeechRequests": speech.calls, "captionStart": 30, "captionDuration": 45]) { _, new in new }
+                "liveTranscription": false, "isolatedSpeechRequests": speech.calls, "captionStart": placedCaption.startFrame, "captionDuration": placedCaption.durationFrames]) { _, new in new }
             return result
         } catch { driver.failure(error); throw error }
     }

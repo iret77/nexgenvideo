@@ -698,7 +698,8 @@ def generic_nle_evidence(rows, output, scale):
     interactions = row.get("interactions", [])
     color_valid, color_images = color_reference_evidence(row.get("colorReference"), output, scale)
     rendered_valid, rendered_images = rendered_postproduction_evidence(row.get("renderedPostproduction"), output, scale)
-    valid = (rendered_valid and color_valid and row.get("viewport") == [960, 640]
+    valid = (rendered_valid and color_valid and row.get("requestedViewport") == [960, 640]
+        and row.get("viewport") == row["requestedViewport"]
         and postproduction_control_evidence(row.get("finishingControls"))
         and postproduction_native_evidence(interactions, screenshots)
         and native_lut_evidence(row.get("nativeLUT"), interactions, screenshots)
@@ -801,7 +802,11 @@ def text_captions_evidence(rows, output, scale):
         and after_save[0].get("documentEdited") is True)
     valid = (persisted and visible_pending and saved_pending and pointers.count("editing.add-text") == 3 and pointers.count("captions.generate") == 3
         and any(item.get("kind") == "verified-state" and item.get("label") == "title size undo includes fitted frame"
-            and item.get("evidence") == {"fontSize": 72, "restoredExactTimeline": True} for item in actions)
+            and isinstance(item.get("evidence"), dict)
+            and set(item["evidence"]) == {"requestedFontSize", "fontSize", "restoredExactTimeline"}
+            and item["evidence"]["requestedFontSize"] == 72 and type(item["evidence"]["fontSize"]) in (int, float)
+            and item["evidence"]["fontSize"] == item["evidence"]["requestedFontSize"]
+            and item["evidence"]["restoredExactTimeline"] is True for item in actions)
         and pointers.count("captions.cancel") == 1 and all(key in pointers for key in
             ("text.toggle.Background", "text.toggle.Border", "text.toggle.Shadow", "text.alignment", "captions.censor"))
         and keys.count("z") >= 4 and keys.count("Z") >= 2 and "s" in keys
@@ -938,7 +943,8 @@ def animation_audio_evidence(rows, output, scale):
         return False, []
     row = records[0]
     inputs, images = row.get("interactions"), row.get("screenshots")
-    if (row.get("viewport") != [960, 640] or row.get("effectiveScale") != scale or not all(row.get(key) is True for key in (
+    if (row.get("requestedViewport") != [960, 640] or row.get("viewport") != row["requestedViewport"]
+        or row.get("effectiveScale") != scale or not all(row.get(key) is True for key in (
         "nativeOpacityKeys", "nativeInterpolation", "nativePreviousNext", "nativeMoveDeleteClearUndo", "nativeEffectKeys",
         "nativeEffectMoveDeleteClearUndo", "nativeEffectPreviousNext", "nativeAudioInterpolation",
         "playerItemCompositionAnimation", "nativeVolumeKeys", "nativeFadesAndTempoUndo", "unselectedAudioPreserved", "nativeSaveAndReopen"))

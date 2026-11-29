@@ -26,7 +26,8 @@ enum GenericNLEAcceptance {
         guard let window = document.windowControllers.first?.window else { throw GateBlocked("The plain editing window did not open.") }
         document.showWindows()
         NSApp.mainMenu = MainMenuBuilder.buildMenu()
-        window.setContentSize(NSSize(width: 960, height: 640))
+        let requestedViewport = NSSize(width: 960, height: 640)
+        window.setContentSize(requestedViewport)
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         let editor = document.editorViewModel
@@ -188,6 +189,7 @@ enum GenericNLEAcceptance {
                 savedTimeline = saved
                 return saved == finished && FileManager.default.fileExists(atPath: attemptPath)
             }
+            guard let observedViewport = window.contentView?.bounds.size else { throw GateBlocked("The plain editing window has no content.") }
             document.close()
             documentClosed = true
             try NativeLUTAcceptance.requireSaved(lut, in: package)
@@ -241,7 +243,8 @@ enum GenericNLEAcceptance {
                 "nativeSaveAndReopen": reopenedExact && persisted == receipt, "noProductionEnrollment": unenrolled && reopenedUnenrolled,
                 "splitBoundaryVerified": splitIntervals && decodedSplitBoundary, "unsavedBaselineVerified": unsavedBaseline]
             for (key, value) in claims { result[key] = value }
-            result.merge(["scale": scale, "viewport": [960, 640], "finishingControls": finishing,
+            result.merge(["scale": scale, "requestedViewport": [requestedViewport.width, requestedViewport.height],
+                "viewport": [observedViewport.width, observedViewport.height], "finishingControls": finishing,
                 "nativeLUT": lut, "colorReference": colorReference, "renderedPostproduction": renderedPostproduction,
                 "decodedFrames": decoded.frames, "durationSeconds": decoded.duration, "motionPixels": decoded.motionPixels,
                 "timelineSHA256": finishedSHA, "outputSHA256": receipt.outputSHA256 ?? "", "posterSHA256": poster.pngSHA256]) { _, new in new }
