@@ -64,7 +64,7 @@ struct TakeWorkspaceView: View {
                         .buttonStyle(InlineActionButtonStyle())
                 }
                 if let snapshot {
-                    VideoPlayer(player: player)
+                    NativeVideoPlayer(player: player)
                         .scrollViewportFittedHeight(AppTheme.Layout.reviewPlayerMaxHeight)
                         .reviewAcceptanceProbe("take.workspace.player", text: snapshot.take.id)
                     Text("\(takes.first(where: { $0.id == snapshot.take.id })?.shotLabel ?? snapshot.take.shotID) · \(snapshot.take.generationInput.model) · \(snapshot.durationSeconds, specifier: "%.2f") s")

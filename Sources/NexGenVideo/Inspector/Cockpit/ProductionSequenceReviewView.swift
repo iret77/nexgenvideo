@@ -113,7 +113,7 @@ struct ProductionSequenceReviewView: View {
                 Text("Review the actual edited film, including its picture, transitions and sound. Changes to the cut, sources or output range require another review.")
                     .foregroundStyle(AppTheme.Text.secondaryColor)
                 if let snapshot {
-                    VideoPlayer(player: player)
+                    NativeVideoPlayer(player: player)
                         .scrollViewportFittedHeight(AppTheme.Layout.reviewPlayerMaxHeight)
                         .reviewAcceptanceProbe("sequence.player")
                     Text("\(snapshot.durationFrames) frames · \(snapshot.cutFrames.count) picture boundaries · \(snapshot.input.references.count) bound sources and production records")

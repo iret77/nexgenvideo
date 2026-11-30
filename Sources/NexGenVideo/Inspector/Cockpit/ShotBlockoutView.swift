@@ -90,7 +90,7 @@ struct ShotBlockoutView: View {
                                 .foregroundStyle(AppTheme.Status.warningColor)
                         }
                         if let player {
-                            VideoPlayer(player: player).frame(height: AppTheme.Layout.productionAssetPreviewHeight)
+                            NativeVideoPlayer(player: player).frame(height: AppTheme.Layout.productionAssetPreviewHeight)
                                 .accessibilityLabel("Selected blockout interval")
                                 .reviewAcceptanceProbe("shot.blockout.player", text: source.sha256)
                         }

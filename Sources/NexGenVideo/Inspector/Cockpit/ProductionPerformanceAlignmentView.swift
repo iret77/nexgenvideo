@@ -138,7 +138,7 @@ private struct ProductionPerformanceAlignmentSheet: View {
                     Text("Watch the selected image range and listen to the original song together. Confirm the visible timing against this phrase.")
                         .foregroundStyle(AppTheme.Text.secondaryColor)
                     if let snapshot {
-                        VideoPlayer(player: player).frame(height: AppTheme.Layout.productionAssetPreviewHeight)
+                        NativeVideoPlayer(player: player).frame(height: AppTheme.Layout.productionAssetPreviewHeight)
                             .reviewAcceptanceProbe("performance.alignment.player", text: snapshot.previewSHA256)
                         Text("Song: \(snapshot.binding.songStart.cmTime.seconds, specifier: "%.3f")–\(CMTimeAdd(snapshot.binding.songStart.cmTime, snapshot.binding.duration.cmTime).seconds, specifier: "%.3f") s · \(snapshot.phrase.sampleRate) Hz")
                             .monospacedDigit().reviewAcceptanceProbe("performance.alignment.range",

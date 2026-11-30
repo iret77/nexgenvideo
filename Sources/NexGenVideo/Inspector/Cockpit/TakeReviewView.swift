@@ -65,7 +65,7 @@ struct TakeReviewView: View {
                         .reviewAcceptanceProbe("take.picker", text: selectedID)
                 }.disabled(busy)
                 if let snapshot {
-                    VideoPlayer(player: player).frame(minHeight: AppTheme.Layout.previewMinHeight)
+                    NativeVideoPlayer(player: player).frame(minHeight: AppTheme.Layout.previewMinHeight)
                         .reviewAcceptanceProbe("take.preview.player")
                     TakeRangeReviewView(snapshot: snapshot, wholeTakePlayer: player, canWrite: canWrite, fitsScrollViewport: false).id(snapshot.take.id)
                     TakeRepairView(snapshot: snapshot, canWrite: canWrite).id(snapshot.take.id)

@@ -46,9 +46,9 @@ struct TakeRangeReviewView: View {
                     Group {
                         // A content-sized sheet has no stable viewport height to fit against.
                         if fitsScrollViewport {
-                            VideoPlayer(player: player).scrollViewportFittedHeight(AppTheme.Layout.reviewPlayerMaxHeight)
+                            NativeVideoPlayer(player: player).scrollViewportFittedHeight(AppTheme.Layout.reviewPlayerMaxHeight)
                         } else {
-                            VideoPlayer(player: player).frame(height: AppTheme.Layout.reviewPlayerMaxHeight)
+                            NativeVideoPlayer(player: player).frame(height: AppTheme.Layout.reviewPlayerMaxHeight)
                         }
                     }
                     .reviewAcceptanceProbe("take.range.player")

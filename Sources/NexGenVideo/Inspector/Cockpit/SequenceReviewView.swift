@@ -107,7 +107,7 @@ struct SequenceReviewView: View {
                     .buttonStyle(InlineActionButtonStyle())
                     .reviewAcceptanceProbe("sequence.play", state: playing)
                     .disabled(busy)
-                    VideoPlayer(player: player)
+                    NativeVideoPlayer(player: player)
                         .scrollViewportFittedHeight(AppTheme.Layout.reviewPlayerMaxHeight)
                         .reviewAcceptanceProbe("sequence.player")
                     Text("\(snapshot.plan.selectedMedia.count) sources · \(snapshot.reel.durationFrames) frames · exact EDL \(snapshot.reel.edlSHA256.prefix(10))")
