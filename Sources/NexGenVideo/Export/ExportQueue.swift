@@ -1146,7 +1146,8 @@ final class ExportQueue {
                     resolution: payload.resolution,
                     outputURL: temporaryURL,
                     acquireSlot: false,
-                    event: event
+                    event: event,
+                    filmReviewResolver: payload.resolver
                 )
             case .interchange(let payload):
                 await service.export(
