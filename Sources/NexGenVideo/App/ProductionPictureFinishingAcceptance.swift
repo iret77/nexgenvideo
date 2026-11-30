@@ -67,7 +67,12 @@ enum ProductionPictureFinishingAcceptance {
         try await driver.click("editor.workspace.production", in: window, enabled: false)
         try await driver.wait("production review after native finishing") { editor.workspaceFocus == .production }
         try await ProductionV2PlanningAcceptance.selectPhase("render", context: context, driver: driver)
-        try await driver.wait("current film can be reviewed after native finishing") { driver.state("sequence.build", in: window) == true }
+        // Build stays disabled while the film review re-hashes every source of the changed cut.
+        let filmSeconds = Double(expected.totalFrames) / Double(max(expected.fps, 1))
+        try await driver.wait("current film can be reviewed after native finishing",
+            seconds: ProductionV2FilmAcceptance.ceiling(30, filmSeconds: filmSeconds, perFilmSecond: 0.5)) {
+            driver.state("sequence.build", in: window) == true
+        }
         guard editor.timeline == expected else { throw failed("Returning to film review discarded the native picture correction.") }
         return receipt
     }

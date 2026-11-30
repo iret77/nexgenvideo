@@ -105,7 +105,7 @@ enum ProductionV2FilmAcceptance {
             "shotIDs": proof.placements.map(\.shotID), "clipIDs": proof.placements.map(\.clipID)])
         try await ProductionV2PlanningAcceptance.approve("render", artifact: PipelineLayout.renderManifestFile(phase: "final"),
             next: nil, context: context, driver: driver)
-        try await driver.wait("approved production film surface") {
+        try await driver.wait("approved production film surface", seconds: ceiling(30, filmSeconds: plannedSeconds, perFilmSecond: 0.5)) {
             driver.text("production.render.review-surface", in: window) == "film"
                 && driver.state("sequence.build", in: window) == true
         }
@@ -343,7 +343,8 @@ enum ProductionV2FilmAcceptance {
         editor.timeline = timeline
         try await driver.click("editor.workspace.production", in: window, enabled: false)
         try await ProductionV2PlanningAcceptance.selectPhase("render", context: context, driver: driver)
-        try await driver.wait("return to unchanged cut loads its persisted review", seconds: 30) {
+        try await driver.wait("return to unchanged cut loads its persisted review",
+            seconds: ceiling(30, filmSeconds: Double(frames) / fps, perFilmSecond: 0.5)) {
             driver.state("sequence.finding.open." + finding.id, in: window) == true
                 && driver.state("sequence.whole", in: window) == true
                 && editor.productionSequenceReviewDraft.snapshot?.reel == review.reel
