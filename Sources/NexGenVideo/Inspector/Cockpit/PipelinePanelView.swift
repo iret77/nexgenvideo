@@ -126,6 +126,7 @@ struct PipelinePanelView: View {
     /// True while a gate mutation (approve / needs-revision / rewind) is being written + reloaded.
     @State private var gateWriting = false
     @State private var dataRoot: URL?
+    @State private var loadedRoot: URL?
     private var sharedReadiness: PhaseApprovalReadinessModel { editor.phaseApprovalReadiness }
     private var readinessRevision: Int? { sharedReadiness.revision }
     private var approvalPhase: String? { sharedReadiness.phase }
@@ -189,7 +190,7 @@ struct PipelinePanelView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: presentation == .dock ? nil : .infinity, alignment: .top)
         .background { acceptanceProbe("root") }
-        .task(id: editor.projectURL) { await load() }
+        .task(id: editor.projectURL) { await load(keepsShownWorkflow: true) }
         // Re-read when the engine state changes (e.g. production just started) — projectURL is unchanged
         // then, so without this the panel would keep showing the stale "Start production" state.
         .onChange(of: editor.engineStateRevision) { _, _ in
@@ -993,21 +994,23 @@ struct PipelinePanelView: View {
         sharedReadiness.refresh(phase: data.nextPhaseName, editor: editor, force: force)
     }
 
-    private func load(showProgress: Bool = true) async {
+    // A reappearing panel keeps this project's shown workflow while it refreshes instead of blanking its rows.
+    private func load(showProgress: Bool = true, keepsShownWorkflow: Bool = false) async {
         if ProcessInfo.processInfo.environment["NGV_DIAGNOSTIC_REPLAY"] != nil {
             dataRoot = nil
+            loadedRoot = nil
             state = .loaded(editor.projectState)
             return
         }
         guard let dir = editor.workingRoot else {
             dataRoot = nil
+            loadedRoot = nil
             state = .failed(.noProject)
             return
         }
         let root = DataRootResolver.dataRoot(of: dir)
-        // A reappearing panel keeps this project's workflow on screen while it refreshes instead of blanking its rows.
         let showsThisProject: Bool
-        if case .loaded = state { showsThisProject = root == dataRoot } else { showsThisProject = false }
+        if keepsShownWorkflow, case .loaded = state { showsThisProject = loadedRoot == root } else { showsThisProject = false }
         dataRoot = root
         loadToken += 1
         let token = loadToken
@@ -1020,12 +1023,14 @@ struct PipelinePanelView: View {
         guard token == loadToken else { return }
         switch result {
         case .success(let data):
+            loadedRoot = root
             state = .loaded(data)
             if presentation == .sidebar, editor.productionSelectedPhase == nil, let phase = data?.nextPhaseName {
                 selectPhase(phase)
             }
             refreshApprovalReadiness()
         case .failure(let error):
+            loadedRoot = nil
             state = .failed(error)
         }
     }

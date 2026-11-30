@@ -70,7 +70,7 @@ enum ProductionV2PlanningAcceptance {
         try await driver.wait("selected phase " + phase) { context.editor.productionSelectedPhase == phase }
     }
 
-    // The Workflow overview reloads after a workspace switch; its row exists only once loading ends.
+    // The Workflow overview loads when it first appears; its rows exist only once that load ends.
     static func clickOverviewRow(_ phase: String, in window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
         let id = "pipeline.overview.select." + phase
         try await driver.wait("Workflow overview lists " + phase, seconds: 30) { driver.text(id, in: window) != nil }
