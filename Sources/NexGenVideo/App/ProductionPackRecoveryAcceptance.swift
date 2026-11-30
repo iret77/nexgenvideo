@@ -181,8 +181,11 @@ enum ProductionPackRecoveryAcceptance {
         }.value
         try still.write(to: root.appendingPathComponent(retainedImage))
         if scenario == stableScenario {
-            let brief = root.appendingPathComponent(PipelineLayout.briefFile)
-            try Data("Legacy unapproved creative proposal to archive unchanged.\n".utf8).write(to: brief)
+            // The Track intake reads an existing Brief, so the unapproved legacy proposal must be a readable one.
+            let legacyBrief = try Brief(project: "Retained native edit", generated: "legacy unapproved proposal", mission: .demo,
+                targetPlatform: "web", aspectRatio: .landscape16x9, projectMode: "beat", conceptType: .abstract,
+                visualMedium: .liveActionRealistic, figures: .none, lyricsIntegration: .ignored)
+            try YAMLArtifactStore(dataRoot: root).save(legacyBrief, to: PipelineLayout.briefFile)
             _ = try ProjectLocalFile.ensureDirectory("treatment", dataRoot: root)
             try Data("Legacy unapproved treatment revision to archive unchanged.\n".utf8)
                 .write(to: root.appendingPathComponent("treatment/v4.md"))
