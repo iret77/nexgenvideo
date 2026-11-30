@@ -298,27 +298,57 @@ def record_analysis_failure(report, started, state):
     copied = []
     try:
         crashes = report / "crash-reports"
-        for directory in (Path(pwd.getpwuid(os.getuid()).pw_dir) / "Library/Logs/DiagnosticReports",
-                          Path("/Library/Logs/DiagnosticReports")):
-            try:
-                candidates = sorted(directory.glob("NexGenVideo*.ips"))
-            except OSError:
-                continue
-            for path in candidates:
+        directories = (Path(pwd.getpwuid(os.getuid()).pw_dir) / "Library/Logs/DiagnosticReports",
+                       Path("/Library/Logs/DiagnosticReports"))
+        # ReportCrash writes its report after the process is gone, so a signalled app gets a bounded wait for it.
+        exit_code = state.get("nativeExit")
+        deadline = time.monotonic() + (45 if isinstance(exit_code, int) and exit_code < 0 else 0)
+        while True:
+            for directory in directories:
                 try:
-                    info = path.lstat()
-                    if path.is_symlink() or not path.is_file() or info.st_mtime < started or info.st_size > 32 * 1024 * 1024:
-                        continue
-                    crashes.mkdir(exist_ok=True)
-                    destination = crashes / (str(len(copied)) + "-" + path.name)
-                    destination.write_bytes(path.read_bytes())
-                    copied.append(dict(original=str(path), file=destination.name, bytes=info.st_size))
+                    candidates = sorted(directory.glob("NexGenVideo*.ips"))
                 except OSError:
                     continue
+                for path in candidates:
+                    try:
+                        info = path.lstat()
+                        if path.is_symlink() or not path.is_file() or info.st_mtime < started or info.st_size > 32 * 1024 * 1024:
+                            continue
+                        crashes.mkdir(exist_ok=True)
+                        destination = crashes / (str(len(copied)) + "-" + path.name)
+                        destination.write_bytes(path.read_bytes())
+                        copied.append(dict(original=str(path), file=destination.name, bytes=info.st_size))
+                    except OSError:
+                        continue
+            if copied or time.monotonic() >= deadline:
+                break
+            time.sleep(1)
+        app_logs = {}
+        # The app resolves its home through Foundation; both the fixed test home and the account home are checked.
+        for home in (os.environ.get("CFFIXED_USER_HOME"), pwd.getpwuid(os.getuid()).pw_dir):
+            if not home or "crashLog" in app_logs:
+                continue
+            crash_log = Path(home) / "Library/Logs/NexGenVideo/crash.log"
+            try:
+                info = crash_log.lstat()
+                if not crash_log.is_symlink() and crash_log.is_file() and info.st_mtime >= started and info.st_size <= 8 * 1024 * 1024:
+                    (report / "app-crash.log").write_bytes(crash_log.read_bytes())
+                    app_logs["crashLog"] = dict(path=str(crash_log), bytes=info.st_size)
+            except OSError:
+                continue
+        if native is not None:
+            try:
+                shown = subprocess.run(["/usr/bin/log", "show", "--style", "compact", "--last", "10m",
+                                        "--predicate", "processID == " + str(native.pid)],
+                                       stdin=subprocess.DEVNULL, capture_output=True, timeout=180, check=False)
+                (report / "app-unified.log").write_bytes(shown.stdout[-8 * 1024 * 1024:] + shown.stderr[-64 * 1024:])
+                app_logs["unifiedLog"] = dict(exit=shown.returncode, bytes=len(shown.stdout))
+            except (OSError, subprocess.SubprocessError) as error:
+                app_logs["unifiedLog"] = dict(error=type(error).__name__)
         with (report / ("analysis-error-" + str(time.time_ns()) + ".json")).open("x") as out:
             json.dump(dict(traceback=failure, nativePID=native.pid if native else None,
-                           nativeExitBeforeTeardown=state.get("nativeExit"), testExitBeforeTeardown=state.get("testExit"),
-                           crashReports=copied), out)
+                           nativeExitBeforeTeardown=exit_code, testExitBeforeTeardown=state.get("testExit"),
+                           crashReports=copied, appLogs=app_logs), out)
     except Exception:
         print("Private analysis failure record incomplete", file=sys.stderr)
 
