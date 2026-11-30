@@ -476,7 +476,8 @@ final class ProductionVisualSourcesDriver {
                 try await wait("native scroll ended with settled target geometry " + id, seconds: 2) {
                     root.layoutSubtreeIfNeeded()
                     let control = self.settledProbe(id, in: target)
-                    let absent = control == nil && self.probe(id, in: target) == nil
+                    // A lazy stack hides or drops a row scrolled out of view; either way no shown control remains.
+                    let absent = control == nil && self.shownProbes(id, in: target).isEmpty
                     guard completion.ended, target.contentView === root, control != nil || absent,
                           control.map({ $0.window === target }) ?? true, scroll.window === target, scroll.contentView === clip,
                           scroll.documentView === document else {
@@ -520,7 +521,11 @@ final class ProductionVisualSourcesDriver {
                     "sameDocument": scroll.documentView === document, "before": NSStringFromRect(originalBounds),
                     "after": NSStringFromRect(clip.bounds), "documentFrame": NSStringFromRect(document.frame),
                     "targetFrame": targetFrame, "stableSamples": stableSamples,
-                    "stableSeconds": stableSince.map { ProcessInfo.processInfo.systemUptime - $0 } ?? 0])
+                    "stableSeconds": stableSince.map { ProcessInfo.processInfo.systemUptime - $0 } ?? 0,
+                    "probes": views(root).filter { $0 is AppRelaunchClickProbeView && $0.identifier?.rawValue == id }.map { probe in
+                        ["hidden": probe.isHiddenOrHasHiddenAncestor, "bounds": rect(probe.bounds), "sameWindow": probe.window === target,
+                         "sameScroll": probe.enclosingScrollView === scroll, "original": probe === view] as [String: Any]
+                    }])
                 throw error
             }
             previousClip = clip
@@ -1977,11 +1982,19 @@ final class ProductionVisualSourcesDriver {
     }
 
     private func shownProbe(_ id: String, root: NSView, window: NSWindow) -> NSView? {
-        let shown = views(root).filter { view in
+        let shown = shownProbes(id, root: root, window: window)
+        return shown.count == 1 ? shown.first : nil
+    }
+
+    private func shownProbes(_ id: String, in target: NSWindow) -> [NSView] {
+        target.contentView.map { shownProbes(id, root: $0, window: target) } ?? []
+    }
+
+    private func shownProbes(_ id: String, root: NSView, window: NSWindow) -> [NSView] {
+        views(root).filter { view in
             view is AppRelaunchClickProbeView && view.identifier?.rawValue == id && view.window === window
                 && !view.isHiddenOrHasHiddenAncestor && view.bounds.width > 0 && view.bounds.height > 0
         }
-        return shown.count == 1 ? shown.first : nil
     }
 
     // The Board lookup is already unique within its scroll view; elsewhere exactly one shown probe may carry the id.
