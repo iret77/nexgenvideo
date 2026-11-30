@@ -184,7 +184,7 @@ enum PipelinePreviousWorkflowMaterial {
                     unavailable += 1
                     continue
                 }
-                if let owner = subjects.first(where: { entry in entry.value.paths.contains { $0.hasPrefix(folder) } })?.key {
+                if let owner = subjects.keys.sorted().first(where: { key in subjects[key]?.paths.contains { $0.hasPrefix(folder) } == true }) {
                     subjects[owner]?.paths.append(contentsOf: images)
                 } else {
                     let key = "import:" + scope.role.rawValue + ":" + slug
