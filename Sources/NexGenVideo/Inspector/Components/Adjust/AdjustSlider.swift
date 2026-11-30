@@ -50,7 +50,11 @@ struct AdjustSlider: View {
         .allowsHitTesting(isEnabled)
         .opacity(isEnabled ? AppTheme.Opacity.opaque : AppTheme.Opacity.disabledControl)
         .accessibilityRepresentation {
-            Slider(value: Binding(get: { value ?? defaultValue }, set: { onChanged($0); onCommit($0) }), in: range) {
+            // Like ScrubbableNumberField, mixed values refuse accessibility steps instead of overwriting every clip.
+            Slider(value: Binding(get: { value ?? defaultValue }, set: { new in
+                guard value != nil else { return }
+                onChanged(new); onCommit(new)
+            }), in: range) {
                 Text(accessibilityName ?? "Adjustment")
             }
             .accessibilityValue(value.map { String($0) } ?? "Mixed values")
