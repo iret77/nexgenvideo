@@ -2,7 +2,9 @@
 import json
 import os
 from pathlib import Path
+import pwd
 import subprocess
+import sys
 import time
 
 from file_dialog_ui import session, wait_for_native
@@ -18,6 +20,60 @@ def atomic_json(path, value):
 
 # Seconds without new case evidence: twice the longest in-app wait budget between evidence writes on the case's path.
 IDLE_LIMITS = {'storyboard': 120, 'genericnle': 180, 'filmreview': 240}
+
+
+# A signalled app leaves its reason only in crash logs, so they join the case evidence.
+def record_crash(output, pid, started):
+    summary = {'pid': pid, 'crashReports': []}
+    try:
+        directories = (Path(pwd.getpwuid(os.getuid()).pw_dir) / 'Library/Logs/DiagnosticReports',
+                       Path('/Library/Logs/DiagnosticReports'))
+        # ReportCrash writes its report after the process is gone.
+        deadline = time.monotonic() + 45
+        while True:
+            for directory in directories:
+                try:
+                    candidates = sorted(directory.glob('NexGenVideo*.ips'))
+                except OSError:
+                    continue
+                for path in candidates:
+                    try:
+                        info = path.lstat()
+                        if path.is_symlink() or not path.is_file() or info.st_mtime < started or info.st_size > 32 * 1024 * 1024:
+                            continue
+                        (output / 'crash-reports').mkdir(exist_ok=True)
+                        destination = output / 'crash-reports' / (str(len(summary['crashReports'])) + '-' + path.name)
+                        destination.write_bytes(path.read_bytes())
+                        summary['crashReports'].append({'original': str(path), 'file': destination.name, 'bytes': info.st_size})
+                    except OSError:
+                        continue
+            if summary['crashReports'] or time.monotonic() >= deadline:
+                break
+            time.sleep(1)
+        for home in (os.environ.get('CFFIXED_USER_HOME'), pwd.getpwuid(os.getuid()).pw_dir):
+            if not home or 'crashLog' in summary:
+                continue
+            crash_log = Path(home) / 'Library/Logs/NexGenVideo/crash.log'
+            try:
+                info = crash_log.lstat()
+                if not crash_log.is_symlink() and crash_log.is_file() and info.st_mtime >= started and info.st_size <= 8 * 1024 * 1024:
+                    (output / 'app-crash.log').write_bytes(crash_log.read_bytes())
+                    summary['crashLog'] = {'path': str(crash_log), 'bytes': info.st_size}
+            except OSError:
+                continue
+        try:
+            shown = subprocess.run(['/usr/bin/log', 'show', '--style', 'compact', '--last', '10m',
+                                    '--predicate', 'processID == ' + str(pid)],
+                                   stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=False)
+            (output / 'app-unified.log').write_bytes(shown.stdout[-8 * 1024 * 1024:] + shown.stderr[-64 * 1024:])
+            summary['unifiedLog'] = {'exit': shown.returncode, 'bytes': len(shown.stdout)}
+        except (OSError, subprocess.SubprocessError) as error:
+            summary['unifiedLog'] = {'error': type(error).__name__}
+        atomic_json(output / 'crash-evidence.json', summary)
+    except Exception:
+        print('Native crash evidence incomplete', file=sys.stderr)
+
+
 BATCH_LIMIT_SECONDS = 300
 
 
@@ -68,6 +124,7 @@ def run_case(executable, output, case, scale):
     atomic_json(result_path, result)
     log_path = output / f'scale-{round(scale * 100)}.log'
     started = time.monotonic()
+    wall = time.time()
     code = 1
     try:
         if case == 'generationrecovery':
@@ -113,6 +170,8 @@ def run_case(executable, output, case, scale):
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:
         result['error'] = str(error)
     finally:
+        if isinstance(code, int) and code < 0 and 'processID' in result:
+            record_crash(output, result['processID'], wall)
         result.update(exitCode=code, elapsedSeconds=time.monotonic() - started)
         atomic_json(result_path, result)
     print(json.dumps(result, sort_keys=True))
