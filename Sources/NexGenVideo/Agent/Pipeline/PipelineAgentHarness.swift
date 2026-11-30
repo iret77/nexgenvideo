@@ -9,13 +9,24 @@ enum IntakePlanner {
         workflowID: String? = nil
     ) -> [HardStep] {
         steps.filter { step in
-            if step.kind == .script, step.phase == "brief", let workflowID,
-               workflowID == HostWorkflowKey.musicvideoV2Contract || workflowID == "core.production.v2" {
+            if step.kind == .script, step.phase == "brief", isProductionV2(workflowID), let workflowID {
                 return (try? PipelineStorySourceWriter.confirmedSelection(dataRoot: dataRoot, workflowID: workflowID)) == nil
             }
             return !ledger.isDeclined(step.id)
-                && !IntakeSatisfaction.isSatisfied(step.kind, dataRoot: dataRoot)
+                && fingerprint(step, dataRoot: dataRoot, workflowID: workflowID) == 0
         }
+    }
+
+    // Production V2 adopts only intake-confirmed identities, so retained files of an earlier workflow stay previous material.
+    static func fingerprint(_ step: HardStep, dataRoot: URL, workflowID: String?) -> Int {
+        guard isProductionV2(workflowID), step.kind == .character || step.kind == .location else {
+            return IntakeSatisfaction.fingerprint(step.kind, dataRoot: dataRoot)
+        }
+        return IntakeSatisfaction.confirmedIdentityCount(step.kind == .location ? .location : .character, dataRoot: dataRoot)
+    }
+
+    private static func isProductionV2(_ workflowID: String?) -> Bool {
+        workflowID == HostWorkflowKey.musicvideoV2Contract || workflowID == "core.production.v2"
     }
 
     static func restoredRepeat(
@@ -29,7 +40,7 @@ enum IntakePlanner {
               steps[index].repeatable, !ledger.isDeclined(key.stepID),
               next(Array(steps.prefix(index)), dataRoot: dataRoot, ledger: ledger, workflowID: workflowID) == nil else { return nil }
         let step = steps[index]
-        let count = IntakeSatisfaction.fingerprint(step.kind, dataRoot: dataRoot)
+        let count = fingerprint(step, dataRoot: dataRoot, workflowID: workflowID)
         guard count > 0, count == key.fingerprint, key.itemNumber == count + 1,
               saved.dialog.hasSameControls(as: AgentDialog(
                 hardStep: step, isRepeat: true, itemNumber: count + 1
@@ -494,7 +505,8 @@ final class PipelineAgentHarness {
             binding: editor.declaredPluginBinding, dataRoot: dataRoot, ledger: ledger,
             workflowID: context.contract.manifest.contractID
            ) {
-            if let failure = present(step, isRepeat: true, dataRoot: dataRoot, editor: editor) {
+            if let failure = present(step, isRepeat: true, dataRoot: dataRoot, workflowID: context.contract.manifest.contractID,
+                                     editor: editor) {
                 return Reconciliation(isReady: false, agentPrompt: nil, failure: failure)
             }
             return .blocked
@@ -507,6 +519,7 @@ final class PipelineAgentHarness {
                     isRepeat: previous.isRepeat,
                     itemNumber: previous.itemNumber,
                     dataRoot: dataRoot,
+                    workflowID: context.contract.manifest.contractID,
                     editor: editor
                 ) {
                     return Reconciliation(isReady: false, agentPrompt: nil, failure: failure)
@@ -554,6 +567,7 @@ final class PipelineAgentHarness {
                 isRepeat: true,
                 itemNumber: repeatStep.itemNumber,
                 dataRoot: dataRoot,
+                workflowID: context.contract.manifest.contractID,
                 editor: editor
             ) {
                 return Reconciliation(isReady: false, agentPrompt: nil, failure: failure)
@@ -595,6 +609,7 @@ final class PipelineAgentHarness {
             step,
             isRepeat: false,
             dataRoot: dataRoot,
+            workflowID: context.contract.manifest.contractID,
             editor: editor
         ) {
             return Reconciliation(isReady: false, agentPrompt: nil, failure: failure)
@@ -1246,9 +1261,10 @@ final class PipelineAgentHarness {
         isRepeat: Bool,
         itemNumber: Int? = nil,
         dataRoot: URL,
+        workflowID: String?,
         editor: EditorViewModel
     ) -> String? {
-        let fingerprint = IntakeSatisfaction.fingerprint(step.kind, dataRoot: dataRoot)
+        let fingerprint = IntakePlanner.fingerprint(step, dataRoot: dataRoot, workflowID: workflowID)
         let resolvedItemNumber = step.repeatable ? (itemNumber ?? fingerprint + 1) : nil
         let dialog = AgentDialog(
             hardStep: step,

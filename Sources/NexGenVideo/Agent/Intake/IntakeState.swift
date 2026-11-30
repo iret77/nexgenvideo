@@ -32,6 +32,16 @@ enum IntakeSatisfaction {
         }
     }
 
+    /// Identities confirmed in the host intake whose file is still at its import destination.
+    static func confirmedIdentityCount(_ role: ConfirmedIdentityAssetRoleV1, dataRoot: URL) -> Int {
+        guard let manifest = try? ConfirmedIdentityAssetStoreV1.load(dataRoot: dataRoot) else { return 0 }
+        let prefix = role == .location ? "import/locations/" : "import/characters/"
+        return Set(manifest.entries.values.filter { entry in
+            entry.role == role && entry.path == entry.originalPath && entry.path.hasPrefix(prefix)
+                && isNonEmptyFile(dataRoot.appendingPathComponent(entry.path))
+        }.map(\.identitySlug)).count
+    }
+
     private static func isNonEmptyFile(_ url: URL) -> Bool {
         let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
         return (values?.isRegularFile ?? false) && (values?.fileSize ?? 0) > 0

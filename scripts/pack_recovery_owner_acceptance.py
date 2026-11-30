@@ -238,6 +238,8 @@ def require_session_edit(record, output, recovery, originals, identifier):
 
 
 CHECKPOINT_JSON = {"project.json", "media.json", "generation-log.json"}
+INTAKE_LEDGER = "pipeline/intake.json"
+BRIEF_INTAKE_ALIASES = {"project_init.script", "project_init.characters", "project_init.locations", "project_init.style"}
 RESTORED_INTAKE = {"phase": "brief", "stepID": "brief.script", "title": "Existing story"}
 EMPTY_DIALOG_DRAFT = {"toggles": {}, "direction": "", "customValues": {}, "fileURLs": []}
 
@@ -263,6 +265,17 @@ def require_checkpointed(item, recovery, saved, saved_originals, restored_intake
             or key.get("stepID") != restored_intake["stepID"] or key.get("isRepeat") is not False or "itemNumber" in key
             or decision.get("draft") != EMPTY_DIALOG_DRAFT or decision.get("selections") != {} or prior != current):
         raise AssertionError("The restored session changed beyond its restored intake decision: " + path)
+
+
+def require_reset_intake(original, reset, original_sha256, retained):
+    """Recovery keeps exactly the intake decisions of its retained startup phases."""
+    if original_sha256 is None or digest(original) != original_sha256:
+        raise AssertionError("The saved project changed its original intake decisions")
+    prior, current = json.loads(original.read_bytes()), json.loads(reset.read_bytes())
+    expected = sorted(step for step in prior.get("declined", [])
+                      if step.split(".", 1)[0] in retained and step not in BRIEF_INTAKE_ALIASES)
+    if current != {"schema": prior.get("schema"), "declined": expected}:
+        raise AssertionError("Recovery kept intake decisions of reset phases or lost retained ones")
 
 
 def gate_approvals(path):
@@ -517,6 +530,8 @@ def validate(output, expected_scale=1, expected_scenario=STABLE_PROFILE):
         if item["path"] in archived_paths:
             if digest(archived / relative) != item["sha256"]:
                 raise AssertionError("Archived exact bytes changed: " + item["path"])
+        elif item["path"] == INTAKE_LEDGER:
+            require_reset_intake(saved / relative, recovery / relative, saved_originals.get(item["path"]), retained)
         elif item["path"] not in replaceable and item["path"] != edited_session and digest(recovery / relative) != item["sha256"]:
             if item["path"] not in CHECKPOINT_JSON and not re.fullmatch(r"chat/[^/]+\.json", item["path"]):
                 raise AssertionError("Retained original media or timeline bytes changed: " + item["path"])

@@ -264,6 +264,11 @@ enum ProductionWorkflowRecoveryMigration {
             }
         }
         try saveGates(gates, root)
+        // Intake decisions belong to their phase approval; reset phases must ask again.
+        if FileManager.default.fileExists(atPath: IntakeLedger.url(dataRoot: root).path) {
+            let kept = Set(retained.flatMap { contract.hardSteps.steps(for: $0).map(\.id) })
+            try IntakeLedger(declined: IntakeLedger.load(dataRoot: root).declined.intersection(kept)).save(dataRoot: root)
+        }
         let archive = root.appendingPathComponent("migration-history/" + intent.fingerprint)
         try encode(History(schema: "production-workflow-migration/v1", intent: intent, retainedStartupPhases: retained, completed: true))
             .write(to: archive.appendingPathComponent("manifest.v1.json"), options: .atomic)
@@ -275,7 +280,8 @@ enum ProductionWorkflowRecoveryMigration {
         let archive = root.appendingPathComponent("migration-history/" + intent.fingerprint)
         let history = try JSONDecoder().decode(History.self, from: Data(contentsOf: archive.appendingPathComponent("manifest.v1.json")))
         try requireCommittedHistory(intent, staging: staging)
-        let replaceable = Set(["pipeline/" + PipelineLayout.gatesFile, "pipeline/" + PipelineLayout.lineageFile, ProjectPluginSettings.filename])
+        let replaceable = Set(["pipeline/" + PipelineLayout.gatesFile, "pipeline/" + PipelineLayout.lineageFile,
+            "pipeline/" + IntakeLedger.filename, ProjectPluginSettings.filename])
         try ProductionMigrationPreflight.perform { control in
             for (index, original) in intent.files.enumerated() {
                 let archived = intent.archivePaths.contains(original.path)
