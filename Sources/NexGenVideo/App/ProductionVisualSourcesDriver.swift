@@ -297,8 +297,22 @@ final class ProductionVisualSourcesDriver {
         return Self.ownsWheelHit(hit, scroll: scroll)
     }
 
-    private func exposedWheelPoint(in clip: NSClipView, scroll: NSScrollView, root: NSView, window: NSWindow) -> NSPoint? {
-        wheelCandidates(in: clip).first { ownsWheel(at: $0, clip: clip, scroll: scroll, root: root, window: window) }
+    // An embedded player takes the wheel once scrolling carries it under the pointer, so a point whose path misses every player wins.
+    private func exposedWheelPoint(in clip: NSClipView, scroll: NSScrollView, root: NSView, window: NSWindow,
+                                   travel: CGFloat = 0, horizontal: Bool = false) -> NSPoint? {
+        let owned = wheelCandidates(in: clip).lazy.filter { self.ownsWheel(at: $0, clip: clip, scroll: scroll, root: root, window: window) }
+        let players = playerFrames(in: scroll, clip: clip)
+        let reach = travel == 0 ? 0 : travel + (travel > 0 ? 1 : -1) * (horizontal ? clip.bounds.width : clip.bounds.height)
+        let clear = owned.first { point in
+            let start = horizontal ? point.x : point.y
+            let path = min(start, start + reach)...max(start, start + reach)
+            return players.allSatisfy { !path.overlaps(horizontal ? $0.minX...$0.maxX : $0.minY...$0.maxY) }
+        }
+        return clear ?? owned.first
+    }
+
+    private func playerFrames(in scroll: NSScrollView, clip: NSClipView) -> [NSRect] {
+        views(scroll).filter { $0 is AVPlayerView && !$0.isHiddenOrHasHiddenAncestor }.map { $0.convert($0.bounds, to: clip) }
     }
 
     // Finer rows follow the coarse grid so a narrow strip beside a large embedded player is still found.
@@ -404,7 +418,8 @@ final class ProductionVisualSourcesDriver {
             let delta = Self.revealWheelDelta(distance: distance, flipped: horizontal || clip.isFlipped,
                                               viewport: horizontal ? clip.bounds.width : clip.bounds.height, prior: prior)
             let visibleArea = clip.visibleRect
-            guard let wheelPoint = exposedWheelPoint(in: clip, scroll: scroll, root: root, window: target) else {
+            guard let wheelPoint = exposedWheelPoint(in: clip, scroll: scroll, root: root, window: target,
+                                                     travel: distance, horizontal: horizontal) else {
                 try record("scroll viewport has no exposed input point", fields: ["id": id, "viewport": rect(visibleArea),
                     "window": target.windowNumber, "key": target.isKeyWindow, "scroll": String(describing: ObjectIdentifier(scroll)),
                     "clipBounds": rect(clip.bounds), "clipInRoot": rect(clip.convert(clip.bounds, to: root)), "flipped": clip.isFlipped,
@@ -526,6 +541,7 @@ final class ProductionVisualSourcesDriver {
                     "after": NSStringFromRect(clip.bounds), "documentFrame": NSStringFromRect(document.frame),
                     "targetFrame": targetFrame, "stableSamples": stableSamples,
                     "stableSeconds": stableSince.map { ProcessInfo.processInfo.systemUptime - $0 } ?? 0,
+                    "wheelPoint": [Double(wheelPoint.x), Double(wheelPoint.y)], "players": playerFrames(in: scroll, clip: clip).map(rect),
                     "probes": views(root).filter { $0 is AppRelaunchClickProbeView && $0.identifier?.rawValue == id }.map { probe in
                         ["hidden": probe.isHiddenOrHasHiddenAncestor, "bounds": rect(probe.bounds),
                          "inRoot": rect(probe.convert(probe.bounds, to: root)), "sameWindow": probe.window === target,
@@ -539,6 +555,7 @@ final class ProductionVisualSourcesDriver {
             response = WheelResponse(delta: delta, displacement: horizontal ? clip.bounds.minX - before.x : clip.bounds.minY - before.y)
             if settledControl == nil { lost = (scroll: scroll, document: document, frame: targetInDocument) }
             interactions.append(["kind": "wheel", "id": id, "delta": delta, "axis": horizontal ? "horizontal" : "vertical",
+                "wheelPoint": [Double(wheelPoint.x), Double(wheelPoint.y)], "players": playerFrames(in: scroll, clip: clip).map(rect),
                 "windowSettle": unreportedSettle ?? [:],
                 "before": [before.x, before.y], "after": [clip.bounds.origin.x, clip.bounds.origin.y],
                 "nativeScrollEnded": completion.ended, "settledGeometry": previousGeometry.map(rect),
