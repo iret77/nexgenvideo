@@ -2025,10 +2025,10 @@ struct NativePointerInteractionTests {
     @MainActor private final class NonElementReceiver: NSView {
         var role: NSAccessibility.Role?
         var element = false
-        var parentElement: (any AnyObject & Sendable)?
+        nonisolated(unsafe) var parentElement: AnyObject?
         override func accessibilityRole() -> NSAccessibility.Role? { MainActor.assumeIsolated { role?.rawValue }.map { NSAccessibility.Role(rawValue: $0) } }
         override func isAccessibilityElement() -> Bool { MainActor.assumeIsolated { element } }
-        override func accessibilityParent() -> Any? { MainActor.assumeIsolated { () -> (any AnyObject & Sendable)? in parentElement } }
+        override func accessibilityParent() -> Any? { parentElement }
     }
 
     @Test func lazyContainersAndIgnoredReceiversStayGestureSurfacesNeverControls() throws {
@@ -2063,7 +2063,7 @@ struct NativePointerInteractionTests {
                                                     role: refusal == "role-less-element" ? .group : .button)
             do {
                 _ = try ancestry(receiver)
-                Issue.record("An ignored receiver qualified a target it does not deliver to: " + refusal)
+                Issue.record("An ignored receiver qualified a target it does not deliver to: \(refusal)")
             } catch {
                 #expect((error as? GateBlocked)?.message == "The pointer accessibility ancestry has an unknown role.")
             }
