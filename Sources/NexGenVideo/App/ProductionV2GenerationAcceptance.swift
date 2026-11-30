@@ -87,8 +87,9 @@ final class ProductionV2GenerationAcceptance {
         let performer = try await Task.detached {
             try loadBible(dataRoot: root)?.characters.first { $0.id == performerID }?.id
         }.value
+        // Sanity refuses generated character blocking without a set anchor; the approved look asset is that set.
         let blocking: [ExecutionBlockingV1] = performer.map {
-            [.init(entityID: $0, relation: "The geometric stand-in occupies the planned composition.")]
+            [.init(entityID: $0, anchorAssetID: assetID, relation: "The geometric stand-in occupies the planned composition.")]
         } ?? []
         let shot = ExecutionShotV1(id: intent.shotID, sourceMode: .generated,
             startState: .init(summary: "The pale background is unobstructed."),

@@ -81,6 +81,11 @@ enum ProductionV2PreRenderAcceptance {
         try await ProductionV2PlanningAcceptance.approve("shotlist", artifact: ProductionPlanProjectionV1.versionPath(projection.header.revision),
             next: "sanity", context: context, driver: driver)
         try await ProductionPlanningAcceptanceFixture.prepareImportedSanity(in: context)
+        let sanity = try await Task.detached { try SanityArtifactStore.load(dataRoot: root) }.value
+        guard sanity.errors.isEmpty else {
+            throw GateBlocked("The actual Sanity audit reported blocking errors: "
+                + sanity.errors.map { "\($0.code)@\($0.shotId ?? "plan")" }.joined(separator: ", "))
+        }
         try await ProductionV2PlanningAcceptance.selectPhase("sanity", context: context, driver: driver)
         try await ProductionV2PlanningAcceptance.approve("sanity", artifact: PipelineLayout.sanityReportFile,
             next: "frames", context: context, driver: driver)
