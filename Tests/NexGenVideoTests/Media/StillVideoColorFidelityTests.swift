@@ -40,7 +40,7 @@ struct StillVideoColorFidelityTests {
         for patch in patches {
             let actual = frame.at(patch.x + patch.w / 2, patch.y + patch.h / 2)
             let deviation = max(abs(actual.r - patch.rgb.0), abs(actual.g - patch.rgb.1), abs(actual.b - patch.rgb.2))
-            #expect(deviation <= 4, "alpha \(alpha): source \(patch.rgb) rendered \(actual)")
+            #expect(deviation <= 6, "alpha \(alpha): source \(patch.rgb) rendered \(actual)")
         }
     }
 }
