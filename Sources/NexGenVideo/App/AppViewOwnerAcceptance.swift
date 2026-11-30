@@ -181,13 +181,51 @@ enum AppViewOwnerAcceptance {
                     }
                 } == true
         }
+        @MainActor final class FullScreenTransitions {
+            var entered = false, exitStarted = false, exited = false, failed = false
+        }
+        let transitions = FullScreenTransitions()
+        let center = NotificationCenter.default
+        let observers = [
+            center.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main) { _ in
+                MainActor.assumeIsolated { transitions.entered = true }
+            },
+            center.addObserver(forName: NSWindow.willExitFullScreenNotification, object: window, queue: .main) { _ in
+                MainActor.assumeIsolated { transitions.exitStarted = true }
+            },
+            center.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main) { _ in
+                MainActor.assumeIsolated { transitions.exited = true }
+            },
+            center.addObserver(forName: NSWindow.didFailToEnterFullScreenNotification, object: window, queue: .main) { _ in
+                MainActor.assumeIsolated { transitions.failed = true }
+            },
+        ]
+        defer { for observer in observers { center.removeObserver(observer) } }
+        func transitionFields() -> [String: Any] {
+            ["fullScreen": window.styleMask.contains(.fullScreen), "entered": transitions.entered,
+             "exitStarted": transitions.exitStarted, "exited": transitions.exited, "failedToEnter": transitions.failed,
+             "content": window.contentView.map { [Double($0.bounds.width), Double($0.bounds.height)] } ?? []]
+        }
         try await AppNativeMenuAcceptance.choose(["View", "Enter Full Screen"], in: window, driver: driver)
-        try await claims.wait("fullScreenRestored", "native full screen", seconds: 20, driver: driver) { window.styleMask.contains(.fullScreen) }
+        // AppKit ignores a full-screen toggle while the previous transition is still running.
+        do {
+            try await claims.wait("fullScreenRestored", "native full screen", seconds: 20, driver: driver) {
+                window.styleMask.contains(.fullScreen) && transitions.entered
+            }
+        } catch {
+            try? driver.record("native full screen not entered", fields: transitionFields())
+            throw error
+        }
         try driver.capture("full-screen", target: window)
         try driver.pressKey(3, characters: "f", modifiers: .command, in: window)
-        try await claims.wait("fullScreenRestored", "native full-screen restoration", seconds: 20, driver: driver) {
-            !window.styleMask.contains(.fullScreen) && abs(window.contentView!.bounds.width - 960) < 2
-                && abs(window.contentView!.bounds.height - 640) < 2 && editor.timeline == timeline && editor.currentFrame == frame
+        do {
+            try await claims.wait("fullScreenRestored", "native full-screen restoration", seconds: 20, driver: driver) {
+                transitions.exited && !window.styleMask.contains(.fullScreen) && abs(window.contentView!.bounds.width - 960) < 2
+                    && abs(window.contentView!.bounds.height - 640) < 2 && editor.timeline == timeline && editor.currentFrame == frame
+            }
+        } catch {
+            try? driver.record("native full screen not restored", fields: transitionFields())
+            throw error
         }
         try await driver.menu("preview.zoom", title: "200%", in: window)
         try await claims.wait("viewerZoomFit", "actual canvas zoom", driver: driver) { editor.canvasZoom == 2 }
