@@ -277,8 +277,19 @@ enum ProductionV2FilmAcceptance {
                     && !view.isHiddenOrHasHiddenAncestor && rows[0].isDescendant(of: view)
             }
         }
-        try await driver.wait("postproduction review restored") {
-            editor.workspaceFocus == .postproduction && driver.state(findingControl, in: window) == true && postproductionShowsFinding()
+        do {
+            try await driver.wait("postproduction review restored") {
+                editor.workspaceFocus == .postproduction && driver.state(findingControl, in: window) == true && postproductionShowsFinding()
+            }
+        } catch {
+            let views = window.contentView.map(AppNativeMenuAcceptance.views) ?? []
+            let rows = views.filter { $0 is AppRelaunchClickProbeView && $0.identifier?.rawValue == findingControl }
+            try? driver.record("postproduction review not restored", fields: ["workspace": String(describing: editor.workspaceFocus),
+                "state": driver.state(findingControl, in: window).map { $0 as Any } ?? NSNull(), "rows": rows.count,
+                "shownRows": rows.filter { !$0.isHiddenOrHasHiddenAncestor }.count,
+                "shownSplits": views.compactMap { $0 as? NSSplitView }.filter { !$0.isHiddenOrHasHiddenAncestor }.map { $0.autosaveName ?? "" },
+                "maximized": editor.presentedMaximizedPanel.map { String(describing: $0) as Any } ?? NSNull()])
+            throw error
         }
         try await driver.waitForPresentation(of: window, control: findingControl)
         let originalZoom = editor.zoomScale
