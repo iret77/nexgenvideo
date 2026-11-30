@@ -78,6 +78,14 @@ enum AppViewOwnerAcceptance {
         return fields
     }
 
+    // The editor rebuilds a preset on a later main-queue pass and names its root split only once it is mounted and positioned.
+    private static func presentedPresetRoot(_ preset: LayoutPreset, in window: NSWindow) -> Bool {
+        guard let root = window.contentView else { return false }
+        return AppNativeMenuAcceptance.views(root).compactMap { $0 as? NSSplitView }.contains {
+            $0.autosaveName == "editor.\(preset.rawValue).preset" && !$0.isHiddenOrHasHiddenAncestor
+        }
+    }
+
     private static func currentDefaultSplit(_ window: NSWindow) -> NSSplitView? {
         guard let root = window.contentView else { return nil }
         return AppNativeMenuAcceptance.views(root).compactMap { $0 as? NSSplitView }.first {
@@ -134,12 +142,14 @@ enum AppViewOwnerAcceptance {
         try await claims.wait("independentPanels", "inspector restored", driver: driver) { editor.isInspectorPresented == inspector && editor.isSidebarPresented == sidebar }
         for preset in LayoutPreset.allCases {
             try await AppNativeMenuAcceptance.choose(["View", "Layout", preset.label], in: window, driver: driver)
-            try await driver.wait("native layout " + preset.label) { editor.layoutPreset == preset }
+            try await driver.wait("native layout " + preset.label) { editor.layoutPreset == preset && presentedPresetRoot(preset, in: window) }
             try driver.visible(["editor.panel.sidebar", "editor.panel.inspector", "preview.canvas"], in: window)
             try driver.capture("layout-" + preset.rawValue, target: window)
         }
         try await AppNativeMenuAcceptance.choose(["View", "Layout", "Default"], in: window, driver: driver)
-        try await driver.wait("default layout") { editor.layoutPreset == .default }
+        try await driver.wait("default layout") {
+            editor.layoutPreset == .default && presentedPresetRoot(.default, in: window) && currentDefaultSplit(window) != nil
+        }
         guard let root = window.contentView,
               let split = AppNativeMenuAcceptance.views(root).compactMap({ $0 as? NSSplitView }).first(where: {
                   $0.isVertical && !$0.isHiddenOrHasHiddenAncestor && $0.subviews.count >= 3 && $0.subviews.allSatisfy { $0.frame.width > 80 }
