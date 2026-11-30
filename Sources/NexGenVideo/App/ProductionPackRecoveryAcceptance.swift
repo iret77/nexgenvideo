@@ -702,7 +702,8 @@ enum ProductionPackRecoveryAcceptance {
                 throw GateBlocked("The Recovery copy lost a retained file: \(original.path)")
             }
             if try FileDigest.sha256(of: current) == original.sha256 { continue }
-            try requireCheckpointedContent(original, current: current, savedProject: savedProject, restoredIntake: restoredIntake)
+            try requireCheckpointedContent(original, saved: reset.savedFiles.first { $0.path == original.path }, current: current,
+                                           savedProject: savedProject, restoredIntake: restoredIntake)
         }
         let gates = try YAMLArtifactStore(dataRoot: root).load(Gates.self, at: PipelineLayout.gatesFile)
         let lineage = try PipelineLineageStore.loadIfPresent(dataRoot: root)
@@ -719,16 +720,19 @@ enum ProductionPackRecoveryAcceptance {
         }
     }
 
-    nonisolated private static func requireCheckpointedContent(_ original: ProductionWorkflowRecoveryMigration.File, current: URL,
-                                                               savedProject: URL, restoredIntake: RestoredIntake?) throws {
+    // The preview checkpoint re-encodes the working copy, so the saved package is bound by its own saved inventory.
+    nonisolated private static func requireCheckpointedContent(_ original: ProductionWorkflowRecoveryMigration.File,
+                                                               saved savedOriginal: ProductionWorkflowRecoveryMigration.File?,
+                                                               current: URL, savedProject: URL, restoredIntake: RestoredIntake?) throws {
         let path = original.path
         let isSession = path.hasPrefix(ChatSessionStore.dirName + "/") && path.hasSuffix(".json") && path.split(separator: "/").count == 2
         guard [Project.timelineFilename, Project.manifestFilename, Project.generationLogFilename].contains(path) || isSession else {
             throw GateBlocked("The Recovery copy changed retained bytes outside the document checkpoint: \(path)")
         }
+        guard let savedOriginal else { throw GateBlocked("The saved project has no saved original of \(path).") }
         let saved = savedProject.appendingPathComponent(path)
-        guard try FileDigest.sha256(of: saved) == original.sha256 else {
-            throw GateBlocked("The saved project no longer holds the migrated original of \(path).")
+        guard try FileDigest.sha256(of: saved) == savedOriginal.sha256 else {
+            throw GateBlocked("The saved project changed its saved original of \(path).")
         }
         let before = try Data(contentsOf: saved), after = try Data(contentsOf: current)
         let decoder = JSONDecoder()

@@ -245,9 +245,11 @@ EMPTY_DIALOG_DRAFT = {"toggles": {}, "direction": "", "customValues": {}, "fileU
 def require_checkpointed(item, recovery, saved, saved_originals, restored_intake):
     """A reopened document may re-encode its own files; their content must still match the saved original."""
     path = item["path"]
-    # The migration binds the open working copy and the saved package separately; only the latter is on disk here.
-    if path not in saved_originals or digest(saved / path) != saved_originals[path]:
-        raise AssertionError("The saved project no longer holds its saved original of " + path)
+    # The preview checkpoint re-encodes the working copy, so the saved package is bound by its own saved inventory.
+    if path not in saved_originals:
+        raise AssertionError("The saved project has no saved original of " + path)
+    if digest(saved / path) != saved_originals[path]:
+        raise AssertionError("The saved project changed its saved original of " + path)
     prior, current = json.loads((saved / path).read_bytes()), json.loads((recovery / path).read_bytes())
     if prior == current:
         return
