@@ -305,7 +305,8 @@ final class ProductionVisualSourcesDriver {
     private func wheelCandidates(in clip: NSClipView) -> [NSPoint] {
         let visible = clip.visibleRect
         let columns: [CGFloat] = [0.5, 0.25, 0.75, 0.1, 0.9]
-        let rows = columns + (1..<32).map { CGFloat($0) / 32 }.filter { !columns.contains($0) }
+        let finer: [CGFloat] = (1..<32).map { CGFloat($0) / 32 }.filter { !columns.contains($0) }
+        let rows = columns + finer
         return rows.flatMap { y in columns.map { x in NSPoint(x: visible.minX + visible.width * x, y: visible.minY + visible.height * y) } }
     }
 
