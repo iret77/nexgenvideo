@@ -308,13 +308,7 @@ struct PreviewContainerView: View {
         .tint(AppTheme.Text.secondaryColor)
         .menuIndicator(.hidden)
         .fixedSize()
-        .background {
-            if WorkspaceUIAcceptance.isRequested {
-                AppRelaunchClickProbe(identifier: "preview.zoom")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .allowsHitTesting(false)
-            }
-        }
+        .reviewAcceptanceProbe("preview.zoom")
         .hoverHighlight()
         .help(help)
     }
