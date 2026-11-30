@@ -267,9 +267,9 @@ def require_checkpointed(item, recovery, saved, saved_originals, restored_intake
         raise AssertionError("The restored session changed beyond its restored intake decision: " + path)
 
 
-def require_reset_intake(original, reset, original_sha256, retained):
+def require_reset_intake(original, reset, original_sha256, working_sha256, retained):
     """Recovery keeps exactly the intake decisions of its retained startup phases."""
-    if original_sha256 is None or digest(original) != original_sha256:
+    if original_sha256 is None or original_sha256 != working_sha256 or digest(original) != original_sha256:
         raise AssertionError("The saved project changed its original intake decisions")
     prior, current = json.loads(original.read_bytes()), json.loads(reset.read_bytes())
     expected = sorted(step for step in prior.get("declined", [])
@@ -531,12 +531,14 @@ def validate(output, expected_scale=1, expected_scenario=STABLE_PROFILE):
             if digest(archived / relative) != item["sha256"]:
                 raise AssertionError("Archived exact bytes changed: " + item["path"])
         elif item["path"] == INTAKE_LEDGER:
-            require_reset_intake(saved / relative, recovery / relative, saved_originals.get(item["path"]), retained)
+            require_reset_intake(saved / relative, recovery / relative, saved_originals.get(item["path"]), item["sha256"], retained)
         elif item["path"] not in replaceable and item["path"] != edited_session and digest(recovery / relative) != item["sha256"]:
             if item["path"] not in CHECKPOINT_JSON and not re.fullmatch(r"chat/[^/]+\.json", item["path"]):
                 raise AssertionError("Retained original media or timeline bytes changed: " + item["path"])
             require_checkpointed(item, recovery, saved, saved_originals,
                                  RESTORED_INTAKE if expected_scenario == PREVIEW_PROFILE else None)
+    if expected_scenario == PREVIEW_PROFILE and INTAKE_LEDGER not in {item["path"] for item in original["files"]}:
+        raise AssertionError("The approved preview has no original intake decisions to reset")
     source, target = state["source"], state["target"]
     for path, binding in ((saved, source), (recovery, target)):
         settings = json.loads((path / "ngv.json").read_text())

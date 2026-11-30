@@ -38,8 +38,16 @@ enum ProductionWorkflowRecoveryMigration {
         let fingerprint: String
 
         var explanation: String {
-            "Brief and every later production approval will reset. Existing story material must be confirmed again; Script, Storyboard sketches, timing and production planning start as new proposals. "
-                + "The current timeline, imported files, historical Takes, generated media and their paths stay intact. "
+            let material: String
+            if case .pack = target {
+                material = "Existing story, prepared characters and locations must be confirmed again and remain available to choose; "
+                    + "Script, Storyboard sketches, timing and production planning start as new proposals. "
+                    + "The current timeline, media library, historical Takes, generated media and their paths stay intact. "
+            } else {
+                material = "Existing story material must be confirmed again; Script, Storyboard sketches, timing and production planning start as new proposals. "
+                    + "The current timeline, imported files, historical Takes, generated media and their paths stay intact. "
+            }
+            return "Brief and every later production approval will reset. " + material
                 + "Project Init and Audio Analysis are retained only when their original evidence and the new workflow checks both pass. The saved project changes only on Save."
         }
     }
@@ -85,7 +93,10 @@ enum ProductionWorkflowRecoveryMigration {
         try requireBinding(source, at: root)
         let files = try inventory(root)
         let saved = try inventory(projectURL)
-        let paths = files.map(\.path).filter(isCanonicalPlanningMetadata)
+        let archivesIdentities: Bool
+        if case .pack = target { archivesIdentities = true } else { archivesIdentities = false }
+        // Prepared identities lose their confirmation here; the pack's intake offers them again from history.
+        let paths = files.map(\.path).filter { isCanonicalPlanningMetadata($0) || (archivesIdentities && isPreparedIdentity($0)) }
         let proofs = try startupProofs(source: source, root: root)
         let name = projectURL.deletingPathExtension().lastPathComponent
         let namespaceID = UUID().uuidString.lowercased()
@@ -495,6 +506,12 @@ enum ProductionWorkflowRecoveryMigration {
             return path.hasSuffix(".json") && !path.hasPrefix("execution/blockout/") && !path.hasPrefix("execution/resources/")
         }
         return false
+    }
+
+    private static func isPreparedIdentity(_ path: String) -> Bool {
+        let parts = path.split(separator: "/")
+        return parts.count >= 5 && parts[0] == "pipeline" && parts[1] == "import"
+            && (parts[2] == "characters" || parts[2] == "locations") && parts.last?.hasPrefix(".") == false
     }
 
     nonisolated private static func dataRoot(_ project: URL) throws -> URL {

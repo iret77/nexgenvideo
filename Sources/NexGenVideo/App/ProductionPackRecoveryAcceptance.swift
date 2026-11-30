@@ -701,6 +701,11 @@ enum ProductionPackRecoveryAcceptance {
             guard FileManager.default.fileExists(atPath: current.path) else {
                 throw GateBlocked("The Recovery copy lost a retained file: \(original.path)")
             }
+            if original.path == DataRootResolver.pipelineDirname + "/" + IntakeLedger.filename {
+                try requireResetIntake(original, saved: reset.savedFiles.first { $0.path == original.path }, savedProject: savedProject,
+                                       recoveryRoot: root, retained: history.retainedStartupPhases)
+                continue
+            }
             if try FileDigest.sha256(of: current) == original.sha256 { continue }
             try requireCheckpointedContent(original, saved: reset.savedFiles.first { $0.path == original.path }, current: current,
                                            savedProject: savedProject, restoredIntake: restoredIntake)
@@ -717,6 +722,21 @@ enum ProductionPackRecoveryAcceptance {
               history.retainedStartupPhases.allSatisfy({ ["project_init", "analysis"].contains($0) }),
               namespace.schema == "production-output-namespace/v1" else {
             throw GateBlocked("The Recovery pin, gates, lineage or output namespace differ from the committed migration.")
+        }
+    }
+
+    // Recovery keeps exactly the intake decisions of its retained startup phases.
+    nonisolated private static func requireResetIntake(_ original: ProductionWorkflowRecoveryMigration.File,
+                                                       saved savedOriginal: ProductionWorkflowRecoveryMigration.File?,
+                                                       savedProject: URL, recoveryRoot: URL, retained: [String]) throws {
+        let savedRoot = savedProject.appendingPathComponent(DataRootResolver.pipelineDirname)
+        guard let savedOriginal, savedOriginal.sha256 == original.sha256,
+              try FileDigest.sha256(of: savedProject.appendingPathComponent(original.path)) == savedOriginal.sha256 else {
+            throw GateBlocked("The saved project changed its original intake decisions.")
+        }
+        let expected = IntakeLedger.load(dataRoot: savedRoot).declined.filter { step in retained.contains { step.hasPrefix($0 + ".") } }
+        guard IntakeLedger.load(dataRoot: recoveryRoot).declined == expected else {
+            throw GateBlocked("The Recovery copy kept intake decisions of reset phases or lost retained ones.")
         }
     }
 
