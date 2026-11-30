@@ -38,7 +38,7 @@ struct CurveEditorView: View {
             .reviewAcceptanceProbe("inspector.curve.channel", text: channel.rawValue)
 
             GeometryReader { geo in
-                let size = CGSize(width: geo.size.width, height: AppTheme.Curve.editorHeight)
+                let size = geo.size
                 ZStack {
                     Canvas { ctx, _ in
                         if histR.count > 1 {
@@ -89,7 +89,7 @@ struct CurveEditorView: View {
                     }
                 }
             }
-            .frame(height: AppTheme.Curve.editorHeight)
+            .scrollViewportFittedHeight(AppTheme.Curve.editorHeight)
             .reviewAcceptanceProbe("inspector.curve.canvas", text: channel.rawValue)
 
             Text("Drag to add or shape a point · double-click to remove")
