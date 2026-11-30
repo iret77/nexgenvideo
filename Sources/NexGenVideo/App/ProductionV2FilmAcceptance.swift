@@ -476,11 +476,13 @@ enum ProductionV2FilmAcceptance {
             let artwork = try ExportArtwork.load(spec: attempt.spec, dataRoot: root, timelineSHA256: attempt.finishedTimelineSHA256)
             return (attempt, artwork, try FileDigest.sha256(of: destination),
                 try FileDigest.sha256(of: ExportArtwork.outputURL(for: destination)),
-                try FileDigest.sha256(of: root.appendingPathComponent(ProductionSequenceReviewV2.relativePath)))
+                try FileDigest.sha256(of: root.appendingPathComponent(ProductionSequenceReviewV2.relativePath)),
+                try PlanningWriterIO.read(ProductionFinishedEvidence.self, at: ProductionFinishedEvidence.currentPath, dataRoot: root))
         }.value
         guard evidence.0.status == .succeeded, evidence.0.probeQC?.passed == true,
-              (evidence.0.probeQC?.audioChannels ?? 0) > 0,
-              evidence.0.sequenceReviewSHA256 == evidence.4, evidence.0.outputSHA256 == evidence.2,
+              (evidence.0.probeQC?.audioChannels ?? 0) > 0, evidence.5.timelineSHA256 == evidence.0.finishedTimelineSHA256,
+              evidence.5.review.path == ProductionSequenceReviewV2.relativePath,
+              evidence.5.review.sha256 == evidence.4, evidence.0.outputSHA256 == evidence.2,
               evidence.0.finishedTimelineSHA256 == review.timeline.sha256,
               let artwork = evidence.1, artwork.selection.source == .filmFrame, artwork.selection.frame == frame,
               artwork.selection.timelineSHA256 == review.timeline.sha256, artwork.pngSHA256 == evidence.3,
