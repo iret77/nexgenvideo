@@ -21,7 +21,7 @@ enum ImageVideoGenerator {
         let duration = generatedDuration
         let size = clampedForEncoder(size)
         let hasAlpha = imageHasAlpha(url: imageURL)
-        let suffix = hasAlpha ? "_ap2" : "_o"
+        let suffix = hasAlpha ? "_ap3" : "_o2"
         let filename = "\(mediaRef)_\(Int(size.width))x\(Int(size.height))\(suffix).mov"
         let outputURL = cacheDirectory.appendingPathComponent(filename)
 
@@ -115,7 +115,10 @@ enum ImageVideoGenerator {
         CVPixelBufferLockBaseAddress(buffer, [])
         defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
 
-        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        // The compositor passes code values through and tags its output Rec. 709, so stills are stored in that encoding.
+        guard let colorSpace = CVImageBufferCreateColorSpaceFromAttachments(videoColorAttachments as CFDictionary)?.takeRetainedValue() else {
+            throw ImageVideoError.pixelBufferCreationFailed
+        }
         guard let context = CGContext(
             data: CVPixelBufferGetBaseAddress(buffer),
             width: width,
@@ -126,6 +129,9 @@ enum ImageVideoGenerator {
             bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         ) else {
             throw ImageVideoError.pixelBufferCreationFailed
+        }
+        for (key, value) in videoColorAttachments {
+            CVBufferSetAttachment(buffer, key, value, .shouldPropagate)
         }
         CVBufferSetAttachment(buffer, kCVImageBufferCGColorSpaceKey, colorSpace, .shouldPropagate)
 
@@ -154,6 +160,12 @@ enum ImageVideoGenerator {
         return buffer
     }
 
+    private static var videoColorAttachments: [CFString: CFString] {
+        [kCVImageBufferColorPrimariesKey: kCVImageBufferColorPrimaries_ITU_R_709_2,
+         kCVImageBufferTransferFunctionKey: kCVImageBufferTransferFunction_ITU_R_709_2,
+         kCVImageBufferYCbCrMatrixKey: kCVImageBufferYCbCrMatrix_ITU_R_709_2]
+    }
+
     private static func writeStillVideo(
         pixelBuffer: CVPixelBuffer,
         to outputURL: URL,
@@ -168,18 +180,17 @@ enum ImageVideoGenerator {
         defer { try? fm.removeItem(at: tempURL) }
 
         let writer = try AVAssetWriter(outputURL: tempURL, fileType: .mov)
-        var outputSettings: [String: Any] = [
+        // Untagged ProRes decodes small frames with the BT.601 matrix, so both codecs carry the Rec. 709 tags.
+        let outputSettings: [String: Any] = [
             AVVideoCodecKey: hasAlpha ? AVVideoCodecType.proRes4444 : AVVideoCodecType.h264,
             AVVideoWidthKey: Int(size.width),
             AVVideoHeightKey: Int(size.height),
-        ]
-        if !hasAlpha {
-            outputSettings[AVVideoColorPropertiesKey] = [
+            AVVideoColorPropertiesKey: [
                 AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
-                AVVideoTransferFunctionKey: AVVideoTransferFunction_IEC_sRGB,
+                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
                 AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
-            ]
-        }
+            ],
+        ]
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: outputSettings)
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
         writer.add(input)
