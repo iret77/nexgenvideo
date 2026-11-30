@@ -264,9 +264,23 @@ enum ProductionV2FilmAcceptance {
         let expectedClips = Set(timeline.tracks.flatMap(\.clips).filter { $0.startFrame < last && $0.endFrame > first }.map(\.id))
         guard !expectedClips.isEmpty else { throw failed("The observed cut has no actual timeline clips.") }
         try await driver.click("editor.workspace.postproduction", in: window, enabled: false)
-        try await driver.wait("postproduction review restored") {
-            editor.workspaceFocus == .postproduction && driver.state("sequence.finding.open." + finding.id, in: window) == true
+        let findingControl = "sequence.finding.open." + finding.id
+        // The split is rebuilt on a later main-queue pass; until then the cockpit still shows the same finding row.
+        func postproductionShowsFinding() -> Bool {
+            guard let root = window.contentView else { return false }
+            let views = AppNativeMenuAcceptance.views(root)
+            let rows = views.filter {
+                $0 is AppRelaunchClickProbeView && $0.identifier?.rawValue == findingControl && !$0.isHiddenOrHasHiddenAncestor
+            }
+            return rows.count == 1 && views.contains { view in
+                (view as? NSSplitView)?.autosaveName == "editor.workspace.postproduction.root.v1"
+                    && !view.isHiddenOrHasHiddenAncestor && rows[0].isDescendant(of: view)
+            }
         }
+        try await driver.wait("postproduction review restored") {
+            editor.workspaceFocus == .postproduction && driver.state(findingControl, in: window) == true && postproductionShowsFinding()
+        }
+        try await driver.waitForPresentation(of: window, control: findingControl)
         let originalZoom = editor.zoomScale
         defer { editor.zoomScale = originalZoom }
         editor.zoomScale = Zoom.max
@@ -287,7 +301,7 @@ enum ProductionV2FilmAcceptance {
         guard targetX < view.visibleRect.minX || targetX > view.visibleRect.maxX else {
             throw failed("The finding navigation fixture did not place its target offscreen.")
         }
-        try await driver.click("sequence.finding.open." + finding.id, in: window)
+        try await driver.click(findingControl, in: window)
         try await driver.wait("film finding opens its exact timeline range", seconds: 30) {
             editor.workspaceFocus == .postproduction && editor.activePreviewTab == .timeline
                 && editor.currentFrame == first && editor.selectedClipIds == expectedClips

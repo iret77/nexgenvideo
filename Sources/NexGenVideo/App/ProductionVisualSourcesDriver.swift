@@ -298,24 +298,19 @@ final class ProductionVisualSourcesDriver {
     }
 
     private func exposedWheelPoint(in clip: NSClipView, scroll: NSScrollView, root: NSView, window: NSWindow) -> NSPoint? {
-        wheelCandidates(in: clip, scroll: scroll).first { ownsWheel(at: $0, clip: clip, scroll: scroll, root: root, window: window) }
+        wheelCandidates(in: clip).first { ownsWheel(at: $0, clip: clip, scroll: scroll, root: root, window: window) }
     }
 
-    // After the unchanged coarse grid come finer rows, then the centres of shown controls in this scroll.
-    private func wheelCandidates(in clip: NSClipView, scroll: NSScrollView) -> [NSPoint] {
+    // Finer rows follow the coarse grid so a narrow strip beside a large embedded player is still found.
+    private func wheelCandidates(in clip: NSClipView) -> [NSPoint] {
         let visible = clip.visibleRect
         let columns: [CGFloat] = [0.5, 0.25, 0.75, 0.1, 0.9]
         let rows = columns + (1..<32).map { CGFloat($0) / 32 }.filter { !columns.contains($0) }
-        let grid = rows.flatMap { y in columns.map { x in NSPoint(x: visible.minX + visible.width * x, y: visible.minY + visible.height * y) } }
-        let controls = views(scroll).filter {
-            $0 is AppRelaunchClickProbeView && $0.enclosingScrollView === scroll && !$0.isHiddenOrHasHiddenAncestor
-                && $0.bounds.width > 0 && $0.bounds.height > 0
-        }.map { $0.convert(NSPoint(x: $0.bounds.midX, y: $0.bounds.midY), to: clip) }.filter { visible.contains($0) }
-        return grid + controls
+        return rows.flatMap { y in columns.map { x in NSPoint(x: visible.minX + visible.width * x, y: visible.minY + visible.height * y) } }
     }
 
     private func wheelCandidateEvidence(in clip: NSClipView, scroll: NSScrollView, root: NSView, window: NSWindow) -> [[String: Any]] {
-        wheelCandidates(in: clip, scroll: scroll).map { point in
+        wheelCandidates(in: clip).map { point in
             var fields: [String: Any] = ["point": [Double(point.x), Double(point.y)], "inBounds": clip.bounds.contains(point)]
             guard let hit = root.hitTest(clip.convert(point, to: root.superview)) else { fields["hit"] = NSNull(); return fields }
             var player = false
@@ -359,7 +354,7 @@ final class ProductionVisualSourcesDriver {
         // A lazy stack drops a row a step scrolled past; its last document frame stays the target of the next step.
         var lost: (scroll: NSScrollView, document: NSView, frame: NSRect)?
         var windowSettle: [String: Any]?, unreportedSettle: [String: Any]?
-        var awaitedLayout = false, awaitedExposure = false
+        var awaitedLayout = false
         for _ in 0..<45 {
             root.layoutSubtreeIfNeeded()
             let view = probe(id, in: target)
@@ -409,14 +404,6 @@ final class ProductionVisualSourcesDriver {
                                               viewport: horizontal ? clip.bounds.width : clip.bounds.height, prior: prior)
             let visibleArea = clip.visibleRect
             guard let wheelPoint = exposedWheelPoint(in: clip, scroll: scroll, root: root, window: target) else {
-                // Panes may still be positioning after a workspace switch; only a settled presentation can refuse.
-                if !awaitedExposure {
-                    awaitedExposure = true
-                    try await waitForPresentation(of: target, control: view?.isHiddenOrHasHiddenAncestor == false ? id : nil)
-                    previousClip = nil
-                    response = nil
-                    continue
-                }
                 try record("scroll viewport has no exposed input point", fields: ["id": id, "viewport": rect(visibleArea),
                     "window": target.windowNumber, "key": target.isKeyWindow, "scroll": String(describing: ObjectIdentifier(scroll)),
                     "clipBounds": rect(clip.bounds), "clipInRoot": rect(clip.convert(clip.bounds, to: root)), "flipped": clip.isFlipped,
@@ -467,7 +454,7 @@ final class ProductionVisualSourcesDriver {
                 throw error
             }
             if !posted {
-                try await waitForPresentation(of: target, control: view?.isHiddenOrHasHiddenAncestor == false ? id : nil)
+                try await waitForPresentation(of: target, control: settledProbe(id, in: target) == nil ? nil : id)
                 previousClip = nil
                 response = nil
                 continue
