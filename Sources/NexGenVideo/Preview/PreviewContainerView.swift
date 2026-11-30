@@ -304,12 +304,13 @@ struct PreviewContainerView: View {
         } label: {
             badgeLabel(label)
         }
-        .menuStyle(.borderlessButton)
+        // SwiftUI draws the badge so it keeps its themed padding and height; the AppKit pop-up ignores both.
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .tint(AppTheme.Text.secondaryColor)
         .menuIndicator(.hidden)
         .fixedSize()
         .reviewAcceptanceProbe("preview.zoom")
-        .hoverHighlight()
         .help(help)
     }
 
@@ -319,6 +320,7 @@ struct PreviewContainerView: View {
             .foregroundStyle(AppTheme.Text.secondaryColor)
             .padding(.horizontal, AppTheme.Spacing.sm)
             .frame(height: AppTheme.IconSize.mdLg)
+            .hoverHighlight()
     }
 
     // MARK: - Image preview
