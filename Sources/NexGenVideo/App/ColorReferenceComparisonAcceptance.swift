@@ -185,13 +185,13 @@ enum ColorReferenceComparisonAcceptance {
                 "status": driver.text("color.reference.status", in: window) ?? ""])
             try retain("discarded", editor.timeline)
             try await measure(); let reviewedExposure = try await propose()
+            guard reviewedExposure > 0 else { throw GateBlocked("The isolated color proposal no longer raises exposure.") }
             let preview = try await PostproductionControlsAcceptance.readablePreview(editor)
             try await driver.click("color.reference.apply", in: window)
             try await driver.wait("explicit native color application") { editor.timeline != before && driver.text("color.reference.status", in: window)?.contains("Color correction applied") == true }
             let after = editor.timeline
             try requireExposureChange(before: before, after: after, clipID: clip.id, value: reviewedExposure)
             try retain("applied", after)
-            guard reviewedExposure > 0 else { throw GateBlocked("The isolated color proposal no longer raises exposure.") }
             // The saved film keeps its red-removing look and half opacity, so the raised exposure shows as many slightly brighter pixels.
             let brightened = try await PostproductionControlsAcceptance.brightenedPreview(editor, from: preview)
             try driver.record("native color correction rendered", fields: ["exposure": reviewedExposure, "brightenedShare": brightened.share,
