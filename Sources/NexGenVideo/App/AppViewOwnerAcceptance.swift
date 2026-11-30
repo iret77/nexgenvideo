@@ -150,10 +150,7 @@ enum AppViewOwnerAcceptance {
         try await driver.wait("default layout") {
             editor.layoutPreset == .default && presentedPresetRoot(.default, in: window) && currentDefaultSplit(window) != nil
         }
-        guard let root = window.contentView,
-              let split = AppNativeMenuAcceptance.views(root).compactMap({ $0 as? NSSplitView }).first(where: {
-                  $0.isVertical && !$0.isHiddenOrHasHiddenAncestor && $0.subviews.count >= 3 && $0.subviews.allSatisfy { $0.frame.width > 80 }
-              }) else { throw GateBlocked("The actual three-panel divider is unavailable.") }
+        guard let split = currentDefaultSplit(window) else { throw GateBlocked("The actual three-panel divider is unavailable.") }
         let originalWidth = split.subviews[0].frame.width
         let point = NSPoint(x: split.subviews[0].frame.maxX + split.dividerThickness / 2, y: split.bounds.midY)
         try await AppNativeMenuAcceptance.drag(from: point, to: .init(x: point.x + 32, y: point.y), in: split,
