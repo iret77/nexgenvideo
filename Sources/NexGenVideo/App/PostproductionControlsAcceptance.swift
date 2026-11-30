@@ -248,15 +248,47 @@ enum PostproductionControlsAcceptance {
 
     static func changedPreview(_ editor: EditorViewModel, from original: [UInt8]) async throws -> [UInt8] {
         let deadline = ProcessInfo.processInfo.systemUptime + 10
-        var lastError: Error?
+        var lastError: Error?, lastDifference: Double?
         while ProcessInfo.processInfo.systemUptime < deadline {
             do {
                 let pixels = try await previewPixels(editor)
-                if difference(pixels, original) > 2 { return pixels }
+                let measured = difference(pixels, original)
+                lastDifference = measured
+                if measured > 2 { return pixels }
             } catch { lastError = error }
             try await Task.sleep(for: .milliseconds(100))
         }
-        throw GateBlocked("The player composition did not render the finishing edit. " + (lastError?.localizedDescription ?? ""))
+        throw GateBlocked("The player composition did not render the finishing edit (mean difference "
+            + (lastDifference.map { String($0) } ?? "unread") + "). " + (lastError?.localizedDescription ?? ""))
+    }
+
+    // Share of pixels whose RGB sum rose by at least `levels`; a look or reduced opacity can damp the mean below any fixed threshold.
+    static func brightenedShare(_ after: [UInt8], from before: [UInt8], levels: Int = 3) -> Double {
+        guard after.count == before.count, after.count >= 4 else { return 0 }
+        var brightened = 0
+        for index in stride(from: 0, to: after.count - 3, by: 4) {
+            let rise = (0..<3).reduce(0) { $0 + Int(after[index + $1]) - Int(before[index + $1]) }
+            if rise >= levels { brightened += 1 }
+        }
+        return Double(brightened) / Double(after.count / 4)
+    }
+
+    static func brightenedPreview(_ editor: EditorViewModel, from original: [UInt8]) async throws -> (pixels: [UInt8], share: Double) {
+        let deadline = ProcessInfo.processInfo.systemUptime + 10
+        var lastError: Error?, lastShare: Double?, lastDifference: Double?
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            do {
+                let pixels = try await previewPixels(editor)
+                let share = brightenedShare(pixels, from: original)
+                lastShare = share
+                lastDifference = difference(pixels, original)
+                if share >= 0.5 { return (pixels, share) }
+            } catch { lastError = error }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw GateBlocked("The player composition did not brighten after the exposure correction (brightened share "
+            + (lastShare.map { String($0) } ?? "unread") + ", mean difference " + (lastDifference.map { String($0) } ?? "unread")
+            + "). " + (lastError?.localizedDescription ?? ""))
     }
 
     @discardableResult

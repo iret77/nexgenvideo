@@ -191,7 +191,11 @@ enum ColorReferenceComparisonAcceptance {
             let after = editor.timeline
             try requireExposureChange(before: before, after: after, clipID: clip.id, value: reviewedExposure)
             try retain("applied", after)
-            _ = try await PostproductionControlsAcceptance.changedPreview(editor, from: preview)
+            guard reviewedExposure > 0 else { throw GateBlocked("The isolated color proposal no longer raises exposure.") }
+            // The saved film keeps its red-removing look and half opacity, so the raised exposure shows as many slightly brighter pixels.
+            let brightened = try await PostproductionControlsAcceptance.brightenedPreview(editor, from: preview)
+            try driver.record("native color correction rendered", fields: ["exposure": reviewedExposure, "brightenedShare": brightened.share,
+                "meanDifference": PostproductionControlsAcceptance.difference(brightened.pixels, preview)])
             try capture("applied")
             try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
             try await driver.wait("native correction undo") { editor.timeline == before }
