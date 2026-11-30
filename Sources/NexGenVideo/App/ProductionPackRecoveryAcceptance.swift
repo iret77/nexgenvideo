@@ -730,11 +730,10 @@ enum ProductionPackRecoveryAcceptance {
             throw GateBlocked("The Recovery copy changed retained bytes outside the document checkpoint: \(path)")
         }
         guard let savedOriginal else { throw GateBlocked("The saved project has no saved original of \(path).") }
-        let saved = savedProject.appendingPathComponent(path)
-        guard try FileDigest.sha256(of: saved) == savedOriginal.sha256 else {
+        let before = try Data(contentsOf: savedProject.appendingPathComponent(path)), after = try Data(contentsOf: current)
+        guard FileDigest.sha256(of: before) == savedOriginal.sha256 else {
             throw GateBlocked("The saved project changed its saved original of \(path).")
         }
-        let before = try Data(contentsOf: saved), after = try Data(contentsOf: current)
         let decoder = JSONDecoder()
         let equal: Bool
         switch path {
