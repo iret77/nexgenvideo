@@ -74,6 +74,7 @@ struct PreviewContainerView: View {
                             ),
                             lineWidth: AppTheme.BorderWidth.thin
                         )
+                        .allowsHitTesting(false)
                 )
                 .position(x: geo.size.width / 2, y: geo.size.height / 2)
                 .offset(x: editor.canvasOffset.width, y: editor.canvasOffset.height)
