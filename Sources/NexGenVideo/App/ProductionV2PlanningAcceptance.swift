@@ -314,6 +314,9 @@ enum ProductionV2PlanningAcceptance {
               let firstImage = first.asset?.image, let secondImage = second.asset?.image,
               firstImage.sha256 != secondImage.sha256 else { throw failed("The two actual source moments need distinct decoded images.") }
         let timelineBefore = try FileDigest.sha256(of: PlanningWriterIO.json(editor.timeline))
+        // The lazy Board may have unloaded this row while the sketch assignments scrolled to the last shot.
+        try await driver.revealStoryboardMoment("storyboard.animatic." + shot.id, shotID: shot.id,
+                                                orderedShots: board.timing.shots.map(\.id), fingerprint: board.fingerprint)
         try await driver.click("storyboard.animatic." + shot.id, in: driver.window)
         try await driver.wait("first Animatic moment") { driver.text("animatic.image", in: driver.window) == first.id + ":" + firstImage.sha256 }
         try driver.capture("animatic-first-moment", target: driver.window)
