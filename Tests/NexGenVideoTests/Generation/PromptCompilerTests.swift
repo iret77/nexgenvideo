@@ -86,6 +86,29 @@ struct PromptCompilerTests {
         ))
     }
 
+    @Test func recompiledAndRememberedPromptsKeepTheHostMedium() async throws {
+        let medium = "Storyboard sketch. Wide. Eye level"
+        let original = try await PromptCompiler.compile(
+            intent: "a lone traveler waiting on a quiet station platform",
+            modelId: "fal-ai/flux-pro",
+            modality: .image,
+            editor: nil,
+            medium: medium
+        )
+        #expect(original.text.contains("Storyboard sketch"))
+        let remembered = try #require(PromptCompiler.rememberedRecipe(
+            token: original.token, text: original.text, modelId: "fal-ai/flux-pro"))
+        #expect(remembered.medium == medium)
+        #expect(remembered.style.isEmpty)
+        let adapted = try await PromptCompiler.recompile(
+            token: original.token,
+            text: original.text,
+            for: "google/gemini-3-pro-image",
+            editor: nil
+        )
+        #expect(adapted.text.contains("Storyboard sketch"))
+    }
+
     @Test func rememberedPromptTracksTheExactOfferingCompositionMode() async throws {
         let original = try await PromptCompiler.compile(
             intent: "apply a flat cel-shaded western treatment",

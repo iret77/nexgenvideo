@@ -141,6 +141,7 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
             && parent.compileRecipe?.lighting == next.compileRecipe?.lighting && parent.compileRecipe?.style == next.compileRecipe?.style
             && parent.compileRecipe?.preserveComposition == next.compileRecipe?.preserveComposition
             && parent.compileRecipe?.styleFingerprint == next.compileRecipe?.styleFingerprint
+            && parent.compileRecipe?.medium == next.compileRecipe?.medium
         let modelChanged = parent.model != next.model || parent.productionRouting?.providerID != next.productionRouting?.providerID
             || parent.productionRouting?.endpointID != next.productionRouting?.endpointID
             || parent.productionRouting?.transportID != next.productionRouting?.transportID

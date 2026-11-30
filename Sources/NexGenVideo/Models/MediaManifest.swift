@@ -156,6 +156,8 @@ struct GenerationCompileRecipe: Codable, Sendable, Equatable {
     let style: String
     let preserveComposition: Bool
     let styleFingerprint: String
+    // Optional so recipes without a host medium keep their encoded bytes.
+    var medium: String? = nil
 }
 
 struct ProductionGenerationRoutingBindingV1: Codable, Sendable, Equatable {
