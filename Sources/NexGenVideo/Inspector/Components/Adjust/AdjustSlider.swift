@@ -49,8 +49,12 @@ struct AdjustSlider: View {
         .frame(height: AppTheme.Slider.thumbSize)
         .allowsHitTesting(isEnabled)
         .opacity(isEnabled ? AppTheme.Opacity.opaque : AppTheme.Opacity.disabledControl)
-        .accessibilityLabel(accessibilityName ?? "Adjustment")
-        .accessibilityValue(value.map { String($0) } ?? "Mixed values")
+        .accessibilityRepresentation {
+            Slider(value: Binding(get: { value ?? defaultValue }, set: { onChanged($0); onCommit($0) }), in: range) {
+                Text(accessibilityName ?? "Adjustment")
+            }
+            .accessibilityValue(value.map { String($0) } ?? "Mixed values")
+        }
     }
 
     @ViewBuilder
