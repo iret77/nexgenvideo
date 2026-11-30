@@ -398,6 +398,7 @@ final class ProductionVisualSourcesDriver {
                 try record("unreachable scroll target", fields: ["id": id, "window": target.windowNumber,
                     "targetInClip": rect(frame), "clipBounds": rect(clip.bounds), "documentFrame": rect(document.frame),
                     "targetInWindow": targetInWindow, "controlLost": view == nil,
+                    "controlHidden": view?.isHiddenOrHasHiddenAncestor == true,
                     "backingScale": target.backingScaleFactor])
                 throw GateBlocked("The control cannot be revealed by scrolling: " + id)
             }
@@ -466,7 +467,7 @@ final class ProductionVisualSourcesDriver {
                 throw error
             }
             if !posted {
-                try await waitForPresentation(of: target, control: view == nil ? nil : id)
+                try await waitForPresentation(of: target, control: view?.isHiddenOrHasHiddenAncestor == false ? id : nil)
                 previousClip = nil
                 response = nil
                 continue
@@ -491,7 +492,7 @@ final class ProductionVisualSourcesDriver {
                 try await wait("native scroll ended with settled target geometry " + id, seconds: 2) {
                     root.layoutSubtreeIfNeeded()
                     let control = self.settledProbe(id, in: target)
-                    // A lazy stack hides or drops a row scrolled out of view; either way no shown control remains.
+                    // A lazy stack may hide or drop a row scrolled out of view; either way no shown control remains.
                     let absent = control == nil && self.shownProbes(id, in: target).isEmpty
                     guard completion.ended, target.contentView === root, control != nil || absent,
                           control.map({ $0.window === target }) ?? true, scroll.window === target, scroll.contentView === clip,
@@ -538,7 +539,8 @@ final class ProductionVisualSourcesDriver {
                     "targetFrame": targetFrame, "stableSamples": stableSamples,
                     "stableSeconds": stableSince.map { ProcessInfo.processInfo.systemUptime - $0 } ?? 0,
                     "probes": views(root).filter { $0 is AppRelaunchClickProbeView && $0.identifier?.rawValue == id }.map { probe in
-                        ["hidden": probe.isHiddenOrHasHiddenAncestor, "bounds": rect(probe.bounds), "sameWindow": probe.window === target,
+                        ["hidden": probe.isHiddenOrHasHiddenAncestor, "bounds": rect(probe.bounds),
+                         "inRoot": rect(probe.convert(probe.bounds, to: root)), "sameWindow": probe.window === target,
                          "sameScroll": probe.enclosingScrollView === scroll, "original": probe === view] as [String: Any]
                     }])
                 throw error
@@ -558,6 +560,9 @@ final class ProductionVisualSourcesDriver {
                 "settledGeometrySeconds": ProcessInfo.processInfo.systemUptime - (stableSince ?? ProcessInfo.processInfo.systemUptime)])
             unreportedSettle = nil
         }
+        try record("wheel input exhausted", fields: ["id": id, "probes": views(root).filter {
+            $0 is AppRelaunchClickProbeView && $0.identifier?.rawValue == id
+        }.map { ["hidden": $0.isHiddenOrHasHiddenAncestor, "inRoot": rect($0.convert($0.bounds, to: root))] as [String: Any] }])
         throw GateBlocked("Wheel input did not reveal the complete control: " + id)
     }
 
