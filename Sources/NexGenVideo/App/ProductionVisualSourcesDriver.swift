@@ -321,7 +321,7 @@ final class ProductionVisualSourcesDriver {
             fields["hitFrame"] = rect(hit.convert(hit.bounds, to: root))
             fields["insideScroll"] = hit === scroll || hit.isDescendant(of: scroll)
             fields["scrollInsideHit"] = scroll.isDescendant(of: hit)
-            fields["nearestScroll"] = nearest.map { $0 === scroll ? "target" : String(reflecting: type(of: $0)) } ?? NSNull()
+            fields["nearestScroll"] = nearest.map { ($0 === scroll ? "target" : String(reflecting: type(of: $0))) as Any } ?? NSNull()
             fields["playerAncestor"] = player
             fields["owns"] = Self.ownsWheelHit(hit, scroll: scroll)
             return fields

@@ -182,7 +182,7 @@ enum AppViewOwnerAcceptance {
                 } == true
         }
         @MainActor final class FullScreenTransitions {
-            var entered = false, exitStarted = false, exited = false, failed = false
+            var entered = false, exitStarted = false, exited = false
         }
         let transitions = FullScreenTransitions()
         let center = NotificationCenter.default
@@ -196,14 +196,11 @@ enum AppViewOwnerAcceptance {
             center.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main) { _ in
                 MainActor.assumeIsolated { transitions.exited = true }
             },
-            center.addObserver(forName: NSWindow.didFailToEnterFullScreenNotification, object: window, queue: .main) { _ in
-                MainActor.assumeIsolated { transitions.failed = true }
-            },
         ]
         defer { for observer in observers { center.removeObserver(observer) } }
         func transitionFields() -> [String: Any] {
             ["fullScreen": window.styleMask.contains(.fullScreen), "entered": transitions.entered,
-             "exitStarted": transitions.exitStarted, "exited": transitions.exited, "failedToEnter": transitions.failed,
+             "exitStarted": transitions.exitStarted, "exited": transitions.exited,
              "content": window.contentView.map { [Double($0.bounds.width), Double($0.bounds.height)] } ?? []]
         }
         try await AppNativeMenuAcceptance.choose(["View", "Enter Full Screen"], in: window, driver: driver)
