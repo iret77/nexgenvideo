@@ -108,7 +108,8 @@ struct AgentLiveStatusView: View {
             .accessibilityIdentifier("agent.stop")
             .background {
                 if WorkspaceUIAcceptance.isRequested {
-                    AppRelaunchClickProbe(identifier: "agent.stop", acceptanceText: status.stopLabel)
+                    AppRelaunchClickProbe(identifier: "agent.stop", acceptanceState: !status.cancellationRequested,
+                                          acceptanceText: status.stopLabel)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .allowsHitTesting(false)
                 }
