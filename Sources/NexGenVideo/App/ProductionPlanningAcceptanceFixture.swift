@@ -701,17 +701,27 @@ enum ProductionPlanningAcceptanceFixture {
         }
     }
 
-    static func run(_ tool: String, args: [String: Any], in context: Context) async throws {
+    @discardableResult
+    static func run(_ tool: String, args: [String: Any], in context: Context) async throws -> String {
         diagnosticStage("tool." + tool + ".before")
         let result = await context.executor.execute(name: tool, args: args)
         diagnosticStage("tool." + tool + ".after")
+        let text = result.content.compactMap { if case .text(let text) = $0 { text } else { nil } }.joined(separator: "\n")
         guard !result.isError, result.turnDisposition == .continueTurn else {
-            let text = result.content.compactMap { if case .text(let text) = $0 { text } else { nil } }.joined(separator: "\n")
             let diagnostic = "[acceptance] writer failed name=\(tool) content=\(text)\n"
             FileHandle.standardError.write(Data(diagnostic.utf8))
             throw GateBlocked("Acceptance writer \(tool) failed: \(text)")
         }
         await context.editor.refreshEngineState()
+        return text
+    }
+
+    static func requireNextFinalShot(_ shotID: String, in context: Context) async throws {
+        let text = try await run("next_render_shot", args: ["phase": "final"], in: context)
+        guard let pending = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+              pending["shot_id"] as? String == shotID, pending["done"] as? Bool == false else {
+            throw GateBlocked("The actual final runner did not offer shot \(shotID) next.")
+        }
     }
 
     static func object<T: Encodable>(_ value: T) throws -> Any {

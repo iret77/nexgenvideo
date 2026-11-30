@@ -168,7 +168,7 @@ final class ProductionSourceModeGenerationAcceptance {
         let spendBefore = editor.generationLog.spendEvents
         if kind == .frameContinuation { ManualVideoModesHTTP.install(endpoint: modelID, output: bytes) }
         else { ProductionRunwaySourceHTTP.install(operation: kind == .aiEnhanced ? .transform : .extend, output: bytes) }
-        try await ProductionPlanningAcceptanceFixture.run("next_render_shot", args: ["phase": "final", "shot_id": shotID, "generate": false], in: active)
+        try await ProductionPlanningAcceptanceFixture.requireNextFinalShot(shotID, in: active)
         let selection = try PipelineProductionRouting.resolveAndWrite(shotID: shotID, dataRoot: root,
             activation: activation, candidateProvider: { _ in self.candidates },
             declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding)

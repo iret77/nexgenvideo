@@ -122,7 +122,7 @@ final class ProductionV2GenerationAcceptance {
         try await ProductionPlanningAcceptanceFixture.run("run_phase", args: ["phase": "render"], in: context)
         let projection = try await Task.detached { try ProductionPlanningLineageV2.projection(dataRoot: root) }.value
         guard let shot = projection.shots.first, shot.sourceMode == .generated else { throw GateBlocked("The first canonical shot is not generated.") }
-        try await ProductionPlanningAcceptanceFixture.run("next_render_shot", args: ["phase": "final", "shot_id": shot.id, "generate": false], in: context)
+        try await ProductionPlanningAcceptanceFixture.requireNextFinalShot(shot.id, in: context)
         let outputBytes = try await Task.detached { try Data(contentsOf: sourceVideo) }.value
         if timingAudio { try MusicvideoGenerationHTTP.installPerformance(endpoint: modelID, output: outputBytes) }
         else { try MusicvideoGenerationHTTP.install(endpoint: modelID, output: outputBytes) }
