@@ -108,8 +108,7 @@ def owner_fixture(output, scale=1.0, kind="musicvideo"):
     review_bytes = json.dumps(review).encode()
     (directory / "owner-v2-film-review.json").write_bytes(review_bytes)
     receipt = {"schema": "delivery-attempt/v1", "status": "succeeded", "output_sha256": hashlib.sha256(movie).hexdigest(),
-               "output_byte_count": len(movie), "probe_qc": {"passed": True, "audio_channels": 2}, "finished_timeline_sha256": "e" * 64,
-               "sequence_review_sha256": hashlib.sha256(review_bytes).hexdigest()}
+               "output_byte_count": len(movie), "probe_qc": {"passed": True, "audio_channels": 2}, "finished_timeline_sha256": "e" * 64}
     (directory / "owner-v2-delivery.json").write_text(json.dumps(receipt))
     from test_export_owner_evidence import film_delivery_fixture
     derived = film_delivery_fixture(directory, "owner-v2-film.mp4")
@@ -193,8 +192,10 @@ def picture_finishing_fixture(directory, row):
     row["canonicalSHA256"]["reviews/sequence/current.v2.json"] = review_sha
     attempt_path = directory / "owner-v2-delivery.json"
     attempt = json.loads(attempt_path.read_text())
-    attempt.update({"sequence_review_sha256": review_sha, "finished_timeline_sha256": receipt["afterSHA256"]})
+    attempt["finished_timeline_sha256"] = receipt["afterSHA256"]
     attempt_path.write_text(json.dumps(attempt))
+    from test_export_owner_evidence import finished_evidence_fixture
+    finished_evidence_fixture(directory)
     delivery["pictureFinishing"] = receipt
     delivery["decodedMedia"].update({"mirroredClipID": "picture-clip", "mirroredFrames": 3,
         "asymmetricFrames": 2, "minimumOriginalDifference": 0.05})
@@ -353,7 +354,10 @@ class V2OwnerEvidenceTests(unittest.TestCase):
             self.assertFalse(owner_evidence(rows, self.output, 1.0, "musicvideo")[0])
 
     def test_movie_poster_receipt_and_review_are_bound_to_actual_bytes(self):
-        for name in ("owner-v2-film.mp4", "owner-v2-film.poster.png", "owner-v2-delivery.json", "owner-v2-film-review.json"):
+        rows = self.fixture()
+        self.assertTrue(owner_evidence(rows, self.output, 1.0, "musicvideo")[0])
+        for name in ("owner-v2-film.mp4", "owner-v2-film.poster.png", "owner-v2-delivery.json", "owner-v2-film-review.json",
+                     "owner-v2-finished-evidence.json"):
             rows = self.fixture()
             (self.output / rows[0]["evidenceDirectory"] / name).write_bytes(b"changed")
             self.assertFalse(owner_evidence(rows, self.output, 1.0, "musicvideo")[0])
@@ -363,6 +367,24 @@ class V2OwnerEvidenceTests(unittest.TestCase):
             path = self.output / rows[0]["evidenceDirectory"] / "owner-v2-delivery.json"
             receipt = json.loads(path.read_text()); receipt[key] = value; path.write_text(json.dumps(receipt))
             self.assertFalse(owner_evidence(rows, self.output, 1.0, "musicvideo")[0])
+        rows = self.fixture()
+        path = self.output / rows[0]["evidenceDirectory"] / "owner-v2-delivery.json"
+        review = (self.output / rows[0]["evidenceDirectory"] / "owner-v2-film-review.json").read_bytes()
+        receipt = json.loads(path.read_text()); receipt["sequence_review_sha256"] = hashlib.sha256(review).hexdigest()
+        path.write_text(json.dumps(receipt))
+        self.assertFalse(owner_evidence(rows, self.output, 1.0, "musicvideo")[0])
+        for mutate in (lambda finished: finished.update(schema="production-finished-evidence/v2"),
+                       lambda finished: finished.update(timelineSHA256="a" * 64),
+                       lambda finished: finished["review"].update(path="reviews/sequence/current.v1.json"),
+                       lambda finished: finished["review"].update(sha256="a" * 64),
+                       lambda finished: finished.pop("review")):
+            rows = self.fixture()
+            path = self.output / rows[0]["evidenceDirectory"] / "owner-v2-finished-evidence.json"
+            finished = json.loads(path.read_text()); mutate(finished); path.write_text(json.dumps(finished))
+            self.assertFalse(owner_evidence(rows, self.output, 1.0, "musicvideo")[0])
+        rows = self.fixture()
+        (self.output / rows[0]["evidenceDirectory"] / "owner-v2-finished-evidence.json").unlink()
+        self.assertFalse(owner_evidence(rows, self.output, 1.0, "musicvideo")[0])
 
     def test_screenshot_and_progress_paths_cannot_escape_the_case_directory(self):
         for value in ("../other.png", "/tmp/other.png"):
@@ -424,7 +446,9 @@ class V2OwnerEvidenceTests(unittest.TestCase):
         raw_review = json.dumps(review).encode()
         review_path.write_bytes(raw_review)
         review_sha = hashlib.sha256(raw_review).hexdigest()
-        attempt.update({"sequence_review_sha256": review_sha, "finished_timeline_sha256": before_sha})
+        attempt["finished_timeline_sha256"] = before_sha
         attempt_path.write_text(json.dumps(attempt))
+        from test_export_owner_evidence import finished_evidence_fixture
+        finished_evidence_fixture(directory)
         rows[0]["canonicalSHA256"]["reviews/sequence/current.v2.json"] = review_sha
         self.assertFalse(owner_evidence(rows, self.output, 1.0, "musicvideo")[0])

@@ -474,10 +474,11 @@ enum ProductionV2FilmAcceptance {
         let evidence = try await Task.detached {
             let attempt = try PipelineDeliveryStore.loadAttempt(id: id, dataRoot: root)
             let artwork = try ExportArtwork.load(spec: attempt.spec, dataRoot: root, timelineSHA256: attempt.finishedTimelineSHA256)
+            let finished = try Data(contentsOf: ProjectLocalFile.resolve(ProductionFinishedEvidence.currentPath, dataRoot: root))
             return (attempt, artwork, try FileDigest.sha256(of: destination),
                 try FileDigest.sha256(of: ExportArtwork.outputURL(for: destination)),
                 try FileDigest.sha256(of: root.appendingPathComponent(ProductionSequenceReviewV2.relativePath)),
-                try PlanningWriterIO.read(ProductionFinishedEvidence.self, at: ProductionFinishedEvidence.currentPath, dataRoot: root))
+                try JSONDecoder().decode(ProductionFinishedEvidence.self, from: finished), FileDigest.sha256(of: finished))
         }.value
         guard evidence.0.status == .succeeded, evidence.0.probeQC?.passed == true,
               (evidence.0.probeQC?.audioChannels ?? 0) > 0, evidence.5.timelineSHA256 == evidence.0.finishedTimelineSHA256,
@@ -526,6 +527,9 @@ enum ProductionV2FilmAcceptance {
             let bytes = try Data(contentsOf: ProjectLocalFile.requireHash(evidence.4,
                 at: ProductionSequenceReviewV2.relativePath, dataRoot: root))
             try bytes.write(to: output.appendingPathComponent("owner-v2-film-review.json"), options: .atomic)
+            let finished = try Data(contentsOf: ProjectLocalFile.requireHash(evidence.6,
+                at: ProductionFinishedEvidence.currentPath, dataRoot: root))
+            try finished.write(to: output.appendingPathComponent("owner-v2-finished-evidence.json"), options: .atomic)
         }.value
         try driver.record("actual exported movie and poster", fields: ["jobID": id, "outputSHA256": evidence.2,
             "posterSHA256": evidence.3, "timelineSHA256": review.timeline.sha256, "filmReviewSHA256": evidence.4])

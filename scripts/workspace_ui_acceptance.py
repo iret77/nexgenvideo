@@ -1501,7 +1501,8 @@ def owner_evidence(rows, output, scale, kind, performance=False):
         or drift.get("editedOpacity") != 0.5 or not drift.get("editedClipID")
         or len(set(drift.get("rebuiltClipIDs", []))) < 2):
         return False, []
-    for key in ("owner-v2-film.mp4", "owner-v2-film.poster.png", "owner-v2-film-review.json", "owner-v2-delivery.json", native.get("progress")):
+    for key in ("owner-v2-film.mp4", "owner-v2-film.poster.png", "owner-v2-film-review.json", "owner-v2-delivery.json",
+                "owner-v2-finished-evidence.json", native.get("progress")):
         if evidence_file(directory, key) is None:
             return False, []
     movie = evidence_file(directory, delivery.get("movie"))
@@ -1514,11 +1515,17 @@ def owner_evidence(rows, output, scale, kind, performance=False):
         attempt = json.loads((directory / "owner-v2-delivery.json").read_text())
         review_path = directory / "owner-v2-film-review.json"
         review = json.loads(review_path.read_text())
+        finished = json.loads((directory / "owner-v2-finished-evidence.json").read_text())
         if (attempt.get("schema") != "delivery-attempt/v1" or attempt.get("status") != "succeeded"
             or attempt.get("output_sha256") != delivery["outputSHA256"]
             or attempt.get("output_byte_count") != movie.stat().st_size
             or attempt.get("probe_qc", {}).get("passed") is not True
-            or attempt.get("sequence_review_sha256") != hashlib.sha256(review_path.read_bytes()).hexdigest()
+            or "sequence_review_sha256" in attempt
+            or finished["schema"] != "production-finished-evidence/v1"
+            or not sha256_string(finished["timelineSHA256"])
+            or finished["timelineSHA256"] != attempt["finished_timeline_sha256"]
+            or finished["review"]["path"] != "reviews/sequence/current.v2.json"
+            or finished["review"]["sha256"] != hashlib.sha256(review_path.read_bytes()).hexdigest()
             or attempt.get("finished_timeline_sha256") != review.get("timeline", {}).get("sha256")
             or review.get("schema") != "production-sequence-review/v2"
             or review.get("wholePlaybackCompleted") is not True or review.get("adjacentPairCompleted") is not True
@@ -1527,7 +1534,7 @@ def owner_evidence(rows, output, scale, kind, performance=False):
             or canonical.get("reviews/sequence/current.v2.json") != hashlib.sha256(review_path.read_bytes()).hexdigest()
             or len(review.get("findings", [])) != len(delivery["reviewedBoundaries"]) + 1):
             return False, []
-    except (OSError, ValueError, TypeError, AttributeError):
+    except (KeyError, OSError, ValueError, TypeError, AttributeError):
         return False, []
     if kind == "musicvideo":
         cover = row.get("cover", {})

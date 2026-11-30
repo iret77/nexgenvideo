@@ -46,6 +46,10 @@ def finite(value):
     return isinstance(value, (float, int)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def digest_string(value):
+    return type(value) is str and len(value) == 64 and set(value) <= set('0123456789abcdef')
+
+
 def film_delivery_evidence(directory, delivery):
     """True only when the native V2 film delivery claims follow from its retained movie, poster, attempt and checks."""
     try:
@@ -54,13 +58,19 @@ def film_delivery_evidence(directory, delivery):
         poster = movie.with_suffix('.poster.png')
         review_path = local(directory, 'owner-v2-film-review.json')
         attempt, review = load(directory, 'owner-v2-delivery.json'), json.loads(review_path.read_text())
+        finished = load(directory, 'owner-v2-finished-evidence.json')
         qc = attempt.get('probe_qc') or {}
         movie_sha, poster_sha = sha(movie), sha(poster)
         if not (movie_sha == delivery.get('outputSHA256') and poster_sha == delivery.get('posterSHA256')
                 and attempt.get('schema') == 'delivery-attempt/v1' and attempt.get('status') == 'succeeded'
                 and attempt.get('output_sha256') == movie_sha and attempt.get('output_byte_count') == movie.stat().st_size
                 and qc.get('passed') is True and type(qc.get('audio_channels')) is int and qc['audio_channels'] > 0
-                and attempt.get('sequence_review_sha256') == sha(review_path)
+                and 'sequence_review_sha256' not in attempt
+                and finished['schema'] == 'production-finished-evidence/v1'
+                and digest_string(finished['timelineSHA256'])
+                and finished['timelineSHA256'] == attempt['finished_timeline_sha256']
+                and finished['review']['path'] == 'reviews/sequence/current.v2.json'
+                and finished['review']['sha256'] == sha(review_path)
                 and attempt.get('finished_timeline_sha256') == review.get('timeline', {}).get('sha256')):
             return False
         selection = delivery.get('posterSelection') or {}
