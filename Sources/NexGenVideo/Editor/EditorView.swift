@@ -802,6 +802,14 @@ private protocol PanelFocusUpdating: AnyObject {
     func applyPanelFocus(_ focusedPanel: EditorViewModel.FocusedPanel?)
 }
 
+// The panel frame's pixel alignment depends on the backing scale.
+private final class PanelContainerView: NSView {
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+}
+
 private final class PanelHostingController<Content: View>: NSViewController, PanelFocusUpdating {
     private let hostingController: NSHostingController<Content>
     private let panel: EditorViewModel.FocusedPanel
@@ -820,7 +828,7 @@ private final class PanelHostingController<Content: View>: NSViewController, Pan
     required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
-        let container = NSView()
+        let container = PanelContainerView()
         container.wantsLayer = true
         container.layer?.backgroundColor = AppTheme.Background.base.cgColor
         view = container
@@ -853,16 +861,21 @@ private final class PanelHostingController<Content: View>: NSViewController, Pan
         let bounds = view.bounds
         let horizontalInset = bounds.width > 2 * inset ? inset : AppTheme.Spacing.none
         let verticalInset = bounds.height > 2 * inset ? inset : AppTheme.Spacing.none
-        let panelFrame = NSRect(x: bounds.minX + horizontalInset, y: bounds.minY + verticalInset,
-            width: bounds.width - 2 * horizontalInset, height: bounds.height - 2 * verticalInset)
+        // At 1x half the gap is half a pixel, which every hosted scroll view would carry as a clip offset.
+        let panelFrame = view.backingAlignedRect(NSRect(x: bounds.minX + horizontalInset, y: bounds.minY + verticalInset,
+            width: bounds.width - 2 * horizontalInset, height: bounds.height - 2 * verticalInset), options: .alignAllEdgesNearest)
         if hostingController.view.frame != panelFrame {
             hostingController.view.frame = panelFrame
         }
+        // At 1x a stroke centred on the aligned panel edge would smear over two half-covered pixels.
+        let ringOutset = focusRing.lineWidth / 2
+        let ringFrame = view.backingAlignedRect(panelFrame.insetBy(dx: -ringOutset, dy: -ringOutset), options: .alignAllEdgesOutward)
+            .insetBy(dx: ringOutset, dy: ringOutset)
         focusRing.frame = bounds
         focusRing.path = CGPath(
-            roundedRect: panelFrame,
-            cornerWidth: min(AppTheme.Radius.sm, panelFrame.width / 2),
-            cornerHeight: min(AppTheme.Radius.sm, panelFrame.height / 2),
+            roundedRect: ringFrame,
+            cornerWidth: min(AppTheme.Radius.sm, ringFrame.width / 2),
+            cornerHeight: min(AppTheme.Radius.sm, ringFrame.height / 2),
             transform: nil
         )
         if let scale = view.window?.backingScaleFactor {
