@@ -115,7 +115,8 @@ struct AgentPreviousWorkflowPicker: View {
         requestID = id
         guard expanded else { return }
         let expected = scope
-        phase = .loading
+        // Reopening refreshes in place, so the loaded rows never vanish under the pointer for a loading line.
+        if case .ready(let loaded, _) = phase, loaded == expected {} else { phase = .loading }
         do {
             let catalog = try await load(expected)
             guard !Task.isCancelled, requestID == id, scope == expected, isCurrent(expected) else { return }
