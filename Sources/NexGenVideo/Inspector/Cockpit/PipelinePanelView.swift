@@ -1004,10 +1004,14 @@ struct PipelinePanelView: View {
             state = .failed(.noProject)
             return
         }
-        dataRoot = DataRootResolver.dataRoot(of: dir)
+        let root = DataRootResolver.dataRoot(of: dir)
+        // A reappearing panel keeps this project's workflow on screen while it refreshes instead of blanking its rows.
+        let showsThisProject: Bool
+        if case .loaded = state { showsThisProject = root == dataRoot } else { showsThisProject = false }
+        dataRoot = root
         loadToken += 1
         let token = loadToken
-        if showProgress {
+        if showProgress, !showsThisProject {
             state = .loading
         }
         let declaration = ProjectPackGate.MutationDeclaration(packName: editor.declaredPluginName,
