@@ -198,10 +198,21 @@ enum AppViewOwnerAcceptance {
             },
         ]
         defer { for observer in observers { center.removeObserver(observer) } }
+        let windowed = window.frame
+        func rectFields(_ rect: NSRect) -> [Double] { [rect.minX, rect.minY, rect.width, rect.height].map { Double($0) } }
         func transitionFields() -> [String: Any] {
             ["fullScreen": window.styleMask.contains(.fullScreen), "entered": transitions.entered,
              "exitStarted": transitions.exitStarted, "exited": transitions.exited,
-             "content": window.contentView.map { [Double($0.bounds.width), Double($0.bounds.height)] } ?? []]
+             "content": window.contentView.map { [Double($0.bounds.width), Double($0.bounds.height)] } ?? [],
+             "frame": rectFields(window.frame), "windowedFrame": rectFields(windowed),
+             "screenFrame": window.screen.map { rectFields($0.frame) } ?? [],
+             "visibleFrame": window.screen.map { rectFields($0.visibleFrame) } ?? []]
+        }
+        // AppKit owns the restored frame and may extend it to the visible top; width, x origin and the visible area still bind it.
+        func windowedAgain() -> Bool {
+            guard let visible = window.screen?.visibleFrame else { return false }
+            return abs(window.frame.width - windowed.width) < 2 && abs(window.frame.minX - windowed.minX) < 2
+                && window.frame.height > windowed.height - 2 && visible.insetBy(dx: -1, dy: -1).contains(window.frame)
         }
         try await AppNativeMenuAcceptance.choose(["View", "Enter Full Screen"], in: window, driver: driver)
         // AppKit ignores a full-screen toggle while the previous transition is still running.
@@ -217,12 +228,18 @@ enum AppViewOwnerAcceptance {
         try driver.pressKey(3, characters: "f", modifiers: .command, in: window)
         do {
             try await claims.wait("fullScreenRestored", "native full-screen restoration", seconds: 20, driver: driver) {
-                transitions.exited && !window.styleMask.contains(.fullScreen) && abs(window.contentView!.bounds.width - 960) < 2
-                    && abs(window.contentView!.bounds.height - 640) < 2 && editor.timeline == timeline && editor.currentFrame == frame
+                transitions.exited && !window.styleMask.contains(.fullScreen) && windowedAgain()
+                    && editor.timeline == timeline && editor.currentFrame == frame
             }
         } catch {
             try? driver.record("native full screen not restored", fields: transitionFields())
             throw error
+        }
+        try driver.record("native full screen restored", fields: transitionFields())
+        // The remaining evidence is compared at the fixed editor viewport.
+        window.setFrame(windowed, display: true)
+        try await driver.wait("editor viewport after full screen") {
+            window.frame == windowed && window.contentView?.bounds.size == NSSize(width: 960, height: 640)
         }
         try await driver.menu("preview.zoom", title: "200%", in: window)
         try await claims.wait("viewerZoomFit", "actual canvas zoom", driver: driver) { editor.canvasZoom == 2 }
