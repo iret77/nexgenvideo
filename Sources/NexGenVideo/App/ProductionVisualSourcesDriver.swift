@@ -301,18 +301,26 @@ final class ProductionVisualSourcesDriver {
     private func exposedWheelPoint(in clip: NSClipView, scroll: NSScrollView, root: NSView, window: NSWindow,
                                    travel: CGFloat = 0, horizontal: Bool = false) -> NSPoint? {
         let owned = wheelCandidates(in: clip).lazy.filter { self.ownsWheel(at: $0, clip: clip, scroll: scroll, root: root, window: window) }
+        guard travel != 0 else { return owned.first }
         let players = playerFrames(in: scroll, clip: clip)
-        let reach = travel == 0 ? 0 : travel + (travel > 0 ? 1 : -1) * (horizontal ? clip.bounds.width : clip.bounds.height)
+        let sign: CGFloat = travel > 0 ? 1 : -1
+        let reach = travel + sign * (horizontal ? clip.bounds.width : clip.bounds.height)
         let clear = owned.first { point in
             let start = horizontal ? point.x : point.y
             let path = min(start, start + reach)...max(start, start + reach)
-            return players.allSatisfy { !path.overlaps(horizontal ? $0.minX...$0.maxX : $0.minY...$0.maxY) }
+            // Only a player in line with the pointer can pass under it.
+            return players.allSatisfy { frame in
+                let inLine = horizontal ? (frame.minY...frame.maxY).contains(point.y) : (frame.minX...frame.maxX).contains(point.x)
+                return !inLine || !path.overlaps(horizontal ? frame.minX...frame.maxX : frame.minY...frame.maxY)
+            }
         }
         return clear ?? owned.first
     }
 
     private func playerFrames(in scroll: NSScrollView, clip: NSClipView) -> [NSRect] {
-        views(scroll).filter { $0 is AVPlayerView && !$0.isHiddenOrHasHiddenAncestor }.map { $0.convert($0.bounds, to: clip) }
+        views(scroll).filter { $0 is AVPlayerView && !$0.isHiddenOrHasHiddenAncestor }.map { $0.convert($0.bounds, to: clip) }.filter {
+            [$0.minX, $0.minY, $0.width, $0.height].allSatisfy(\.isFinite) && $0.width > 0 && $0.height > 0
+        }
     }
 
     // Finer rows follow the coarse grid so a narrow strip beside a large embedded player is still found.
@@ -541,7 +549,8 @@ final class ProductionVisualSourcesDriver {
                     "after": NSStringFromRect(clip.bounds), "documentFrame": NSStringFromRect(document.frame),
                     "targetFrame": targetFrame, "stableSamples": stableSamples,
                     "stableSeconds": stableSince.map { ProcessInfo.processInfo.systemUptime - $0 } ?? 0,
-                    "wheelPoint": [Double(wheelPoint.x), Double(wheelPoint.y)], "players": playerFrames(in: scroll, clip: clip).map(rect),
+                    "wheelPoint": [Double(wheelPoint.x), Double(wheelPoint.y)], "delta": delta,
+                    "players": playerFrames(in: scroll, clip: clip).map(rect),
                     "probes": views(root).filter { $0 is AppRelaunchClickProbeView && $0.identifier?.rawValue == id }.map { probe in
                         ["hidden": probe.isHiddenOrHasHiddenAncestor, "bounds": rect(probe.bounds),
                          "inRoot": rect(probe.convert(probe.bounds, to: root)), "sameWindow": probe.window === target,
