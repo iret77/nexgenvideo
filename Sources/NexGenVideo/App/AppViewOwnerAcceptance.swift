@@ -238,8 +238,13 @@ enum AppViewOwnerAcceptance {
         try driver.record("native full screen restored", fields: transitionFields())
         // The remaining evidence is compared at the fixed editor viewport.
         window.setFrame(windowed, display: true)
-        try await driver.wait("editor viewport after full screen") {
-            window.frame == windowed && window.contentView?.bounds.size == NSSize(width: 960, height: 640)
+        do {
+            try await driver.wait("editor viewport after full screen") {
+                window.frame == windowed && window.contentView?.bounds.size == NSSize(width: 960, height: 640)
+            }
+        } catch {
+            try? driver.record("editor viewport not restored", fields: transitionFields())
+            throw error
         }
         try await driver.menu("preview.zoom", title: "200%", in: window)
         try await claims.wait("viewerZoomFit", "actual canvas zoom", driver: driver) { editor.canvasZoom == 2 }
