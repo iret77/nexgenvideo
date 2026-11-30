@@ -34,7 +34,8 @@ struct ProductionStyleReviewView: View {
     }
 
     var body: some View {
-        Group {
+        // SwiftUI runs no task on an empty Group, and only that task loads the snapshot.
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.none) {
             if let snapshot, snapshot.home == editor.workingRoot {
                 Group {
                     if standalone {
