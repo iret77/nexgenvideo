@@ -59,7 +59,7 @@ enum PipelineStoryboardSketchGeneration {
               editor.projectId == projectKey, editor.generationBatchCoordinator.modelCatalog.image.contains(where: { $0.id == modelID }) else { throw changed() }
         let image = try await PromptCompiler.compile(intent: moment.intent, modelId: modelID, modality: .image,
             editor: editor, setting: shot.framing.composition,
-            style: "Storyboard sketch. " + shot.framing.scale + ". " + shot.framing.cameraView,
+            medium: "Storyboard sketch. " + shot.framing.scale + ". " + shot.framing.cameraView,
             shotId: "none", modelCatalog: editor.generationBatchCoordinator.modelCatalog)
         try access.revalidate()
         let current = try PlanningWriterIO.storyboard(dataRoot: access.dataRoot, requireVisuals: false)

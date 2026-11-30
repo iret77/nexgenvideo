@@ -181,4 +181,25 @@ struct ProductionStylePromptTests {
         }
     }
 
+    @Test("a host rendering medium renders the approved look instead of conflicting with it")
+    func storyboardSketchMedium() async throws {
+        let home = try fixture()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let root = try #require(DataRootResolver.dataRoot(of: home))
+        try YAMLArtifactStore(dataRoot: root).save(
+            Gates(project: "style-test", gates: ["production_design": Gate(approved: true)]), to: PipelineLayout.gatesFile)
+        let medium = "Storyboard sketch. Wide. Eye level"
+        let sketch = try await PromptComposer.compose(intent: "A traveler at a quiet station", modality: .image,
+            modelId: "fal-ai/flux-pro", projectDir: home, medium: medium)
+        #expect(sketch.text.contains("Storyboard sketch"))
+        #expect(sketch.text.contains("Cobalt shadows and amber highlights"))
+        do {
+            _ = try await PromptComposer.compose(intent: "A traveler at a quiet station", modality: .image,
+                modelId: "fal-ai/flux-pro", projectDir: home, style: medium)
+            Issue.record("A free style request replaced the approved look")
+        } catch PromptComposer.ComposeError.lintBlocked(let code, _) {
+            #expect(code == "PROJECT_STYLE_CONFLICT")
+        }
+    }
+
 }
