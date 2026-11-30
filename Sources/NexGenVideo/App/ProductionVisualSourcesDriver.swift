@@ -587,19 +587,28 @@ final class ProductionVisualSourcesDriver {
         guard let frame = WorkspaceUIAcceptance.probeFrame(identifier: id, in: target), let root = target.contentView else {
             throw GateBlocked("The typography control is unavailable: " + id)
         }
-        let fields = views(root).compactMap { view -> (CGFloat?, String)? in
-            guard !view.isHiddenOrHasHiddenAncestor, !view.visibleRect.isEmpty,
-                  frame.insetBy(dx: -1, dy: -1).contains(view.convert(view.visibleRect, to: root)) else { return nil }
-            if let field = view as? NSTextField, field.isEditable { return (field.font?.pointSize, "text-field") }
-            if let text = view as? NSTextView, text.isEditable, !text.isFieldEditor { return (text.font?.pointSize, "text-view") }
-            return nil
-        }
-        guard fields.count == 1, let size = fields[0].0,
-              abs(size - AppTheme.Typography.ui * scale) < 0.5 else {
+        // Text entry resolves the same owner, so the measured font is the one the user types in.
+        let owner = editableOwner(id, in: target)
+        let field = owner as? NSTextField, text = owner as? NSTextView
+        let size = field?.font?.pointSize ?? text?.font?.pointSize
+        guard let owner, !owner.visibleRect.isEmpty, let size, abs(size - AppTheme.Typography.ui * scale) < 0.5 else {
+            let candidates = views(root).compactMap { view -> [String: Any]? in
+                let field = view as? NSTextField, text = view as? NSTextView
+                guard field != nil || text != nil else { return nil }
+                let bounds = view.convert(view.bounds, to: root)
+                guard bounds.intersects(frame) else { return nil }
+                return ["class": String(describing: type(of: view)), "editable": field?.isEditable ?? text?.isEditable ?? false,
+                    "fieldEditor": text?.isFieldEditor ?? false, "frame": rect(bounds),
+                    "visible": rect(view.convert(view.visibleRect, to: root)), "hidden": view.isHiddenOrHasHiddenAncestor,
+                    "pointSize": (field?.font?.pointSize ?? text?.font?.pointSize).map { Double($0) } as Any? ?? NSNull()]
+            }
+            try? record("rendered typography refused", fields: ["id": id, "probe": rect(frame), "scale": scale,
+                "owner": owner.map { String(describing: type(of: $0)) } ?? "none", "candidates": candidates,
+                "firstResponder": target.firstResponder.map { String(describing: type(of: $0)) } ?? "none"])
             throw GateBlocked("The rendered typography does not match the requested scale: " + id)
         }
         try record("rendered typography", fields: ["id": id, "pointSize": size, "baseSize": AppTheme.Typography.ui, "scale": scale,
-            "controlKind": fields[0].1, "window": target.windowNumber])
+            "controlKind": field != nil ? "text-field" : "text-view", "window": target.windowNumber])
         return Double(size)
     }
 
