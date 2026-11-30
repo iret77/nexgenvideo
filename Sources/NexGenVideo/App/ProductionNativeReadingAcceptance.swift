@@ -43,6 +43,7 @@ enum ProductionNativeReadingAcceptance {
         let steps = ceil(2 * (documentHeight + expectedHeight) / page) + 8
         guard steps < CGFloat(Int.max) else { throw GateBlocked("The compiled direction has invalid scroll geometry.") }
         var response: ProductionVisualSourcesDriver.WheelResponse?
+        var wheelCap = Int32.max
         for step in 0..<Int(steps) {
             root.layoutSubtreeIfNeeded()
             guard driver.text(id, in: window) == expected, view.bounds.height == expectedHeight else {
@@ -51,6 +52,7 @@ enum ProductionNativeReadingAcceptance {
             let frame = view.convert(view.bounds, to: clip)
             let windowClip = root.convert(root.bounds, to: clip)
             let visible = frame.intersection(clip.bounds).intersection(windowClip)
+            var unreadAbove = false
             if !visible.isEmpty && visible.width >= frame.width - 1 {
                 let portion = view.convert(visible, from: clip)
                 let first = view.isFlipped ? portion.minY : expectedHeight - portion.maxY
@@ -70,11 +72,16 @@ enum ProductionNativeReadingAcceptance {
                             "coveredHeight": covered, "visiblePages": ranges.count])
                         return
                     }
+                    unreadAbove = first > covered + 1
                 }
             }
-            let down = didReachTop || (clip.isFlipped ? frame.minY >= clip.bounds.maxY : frame.maxY <= clip.bounds.minY)
-            let delta = ProductionVisualSourcesDriver.revealWheelDelta(distance: clip.isFlipped == down ? page : -page,
+            // A settled wheel step can still overshoot a viewport, so reading returns to the first unread line.
+            let targetBelow = clip.isFlipped ? frame.minY >= clip.bounds.maxY : frame.maxY <= clip.bounds.minY
+            let targetAbove = clip.isFlipped ? frame.maxY <= clip.bounds.minY : frame.minY >= clip.bounds.maxY
+            let down = targetBelow || (didReachTop && !targetAbove && !unreadAbove)
+            let calibrated = ProductionVisualSourcesDriver.revealWheelDelta(distance: clip.isFlipped == down ? page : -page,
                 flipped: clip.isFlipped, viewport: viewport.height, prior: response)
+            let delta = calibrated.signum() * min(abs(calibrated), wheelCap)
             guard let screen = NSScreen.screens.first else { throw GateBlocked("The native screen is unavailable.") }
             let local = NSPoint(x: scroll.visibleRect.midX, y: scroll.visibleRect.midY)
             guard window.isKeyWindow, scroll.window === window, !scroll.isHiddenOrHasHiddenAncestor,
@@ -117,6 +124,8 @@ enum ProductionNativeReadingAcceptance {
                     "nativeScrollEnded": completion.ended])
                 throw error
             }
+            // Wheel travel grows faster than its delta, so a fling past a viewport caps later steps at half its delta.
+            if abs(clip.bounds.minY - before.y) > viewport.height { wheelCap = max(1, abs(delta) / 2) }
             response = ProductionVisualSourcesDriver.WheelResponse(delta: delta, displacement: clip.bounds.minY - before.y)
             try driver.record("compiled direction wheel", fields: ["id": id, "delta": delta,
                 "before": [before.x, before.y], "after": [clip.bounds.origin.x, clip.bounds.origin.y],
