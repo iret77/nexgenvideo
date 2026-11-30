@@ -242,11 +242,12 @@ RESTORED_INTAKE = {"phase": "brief", "stepID": "brief.script", "title": "Existin
 EMPTY_DIALOG_DRAFT = {"toggles": {}, "direction": "", "customValues": {}, "fileURLs": []}
 
 
-def require_checkpointed(item, recovery, saved, restored_intake):
-    """A reopened document may re-encode its own files; their content must still match the migrated original."""
+def require_checkpointed(item, recovery, saved, saved_originals, restored_intake):
+    """A reopened document may re-encode its own files; their content must still match the saved original."""
     path = item["path"]
-    if digest(saved / path) != item["sha256"]:
-        raise AssertionError("The saved project no longer holds the migrated original of " + path)
+    # The migration binds the open working copy and the saved package separately; only the latter is on disk here.
+    if path not in saved_originals or digest(saved / path) != saved_originals[path]:
+        raise AssertionError("The saved project no longer holds its saved original of " + path)
     prior, current = json.loads((saved / path).read_bytes()), json.loads((recovery / path).read_bytes())
     if prior == current:
         return
@@ -492,6 +493,7 @@ def validate(output, expected_scale=1, expected_scenario=STABLE_PROFILE):
     if history.get("completed") is not True or history.get("retainedStartupPhases") != retained:
         raise AssertionError("The actual migration adopted unverified approvals")
     original = history["intent"]
+    saved_originals = {item["path"]: item["sha256"] for item in original["savedFiles"]}
     if original["fingerprint"] != result["historyFingerprint"]:
         raise AssertionError("The immutable history binding changed")
     archived_paths = set(original["archivePaths"])
@@ -516,7 +518,8 @@ def validate(output, expected_scale=1, expected_scenario=STABLE_PROFILE):
         elif item["path"] not in replaceable and item["path"] != edited_session and digest(recovery / relative) != item["sha256"]:
             if item["path"] not in CHECKPOINT_JSON and not re.fullmatch(r"chat/[^/]+\.json", item["path"]):
                 raise AssertionError("Retained original media or timeline bytes changed: " + item["path"])
-            require_checkpointed(item, recovery, saved, RESTORED_INTAKE if expected_scenario == PREVIEW_PROFILE else None)
+            require_checkpointed(item, recovery, saved, saved_originals,
+                                 RESTORED_INTAKE if expected_scenario == PREVIEW_PROFILE else None)
     source, target = state["source"], state["target"]
     for path, binding in ((saved, source), (recovery, target)):
         settings = json.loads((path / "ngv.json").read_text())
