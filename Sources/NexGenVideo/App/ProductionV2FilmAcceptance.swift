@@ -545,13 +545,12 @@ enum ProductionV2FilmAcceptance {
             throw failed("The file-verification revision is unavailable.")
         }
         try await driver.click("export.qc.recheck", in: window)
-        // Each recheck re-hashes the delivered movie.
+        // Each recheck re-hashes the delivered movie; its result rows can update after the verification probe.
         try await driver.wait("native output recheck " + expected, seconds: ceiling(30, filmSeconds: filmSeconds, perFilmSecond: 0.5)) {
-            driver.state("export.qc.verification", in: window) == true
-                && driver.text("export.qc.verification", in: window) == "\(revision + 1):" + expected
-        }
-        if expected == "passed", driver.text("export.qc", in: window) != "passed" {
-            throw failed("The successful file check has no current QC evidence.")
+            guard driver.state("export.qc.verification", in: window) == true,
+                  driver.text("export.qc.verification", in: window) == "\(revision + 1):" + expected else { return false }
+            return expected == "passed" ? driver.text("export.qc", in: window) == "passed"
+                : driver.text("export.qc", in: window) == nil && driver.text("export.qc.error", in: window)?.isEmpty == false
         }
         guard let observed = driver.text("export.qc.verification", in: window),
               let separator = observed.firstIndex(of: ":"), let current = Int(observed[..<separator]) else {
