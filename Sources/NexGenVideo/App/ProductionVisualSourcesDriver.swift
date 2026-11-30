@@ -298,15 +298,33 @@ final class ProductionVisualSourcesDriver {
     }
 
     private func exposedWheelPoint(in clip: NSClipView, scroll: NSScrollView, root: NSView, window: NSWindow) -> NSPoint? {
+        wheelCandidates(in: clip).first { ownsWheel(at: $0, clip: clip, scroll: scroll, root: root, window: window) }
+    }
+
+    // Finer rows follow the coarse grid so a narrow strip beside a large embedded player is still found.
+    private func wheelCandidates(in clip: NSClipView) -> [NSPoint] {
         let visible = clip.visibleRect
-        let fractions: [CGFloat] = [0.5, 0.25, 0.75, 0.1, 0.9]
-        for y in fractions {
-            for x in fractions {
-                let point = NSPoint(x: visible.minX + visible.width * x, y: visible.minY + visible.height * y)
-                if ownsWheel(at: point, clip: clip, scroll: scroll, root: root, window: window) { return point }
-            }
+        let columns: [CGFloat] = [0.5, 0.25, 0.75, 0.1, 0.9]
+        let rows = columns + (1..<32).map { CGFloat($0) / 32 }.filter { !columns.contains($0) }
+        return rows.flatMap { y in columns.map { x in NSPoint(x: visible.minX + visible.width * x, y: visible.minY + visible.height * y) } }
+    }
+
+    private func wheelCandidateEvidence(in clip: NSClipView, scroll: NSScrollView, root: NSView, window: NSWindow) -> [[String: Any]] {
+        wheelCandidates(in: clip).map { point in
+            var fields: [String: Any] = ["point": [Double(point.x), Double(point.y)], "inBounds": clip.bounds.contains(point),
+                                         "key": window.isKeyWindow]
+            guard let hit = root.hitTest(clip.convert(point, to: root.superview)) else { fields["hit"] = NSNull(); return fields }
+            var player = false
+            var view: NSView? = hit
+            while let current = view, current !== scroll { player = player || current is AVPlayerView; view = current.superview }
+            let nearest = hit as? NSScrollView ?? hit.enclosingScrollView
+            fields["hit"] = String(describing: type(of: hit))
+            fields["insideScroll"] = hit === scroll || hit.isDescendant(of: scroll)
+            fields["nearestScroll"] = nearest.map { $0 === scroll ? "target" : String(describing: type(of: $0)) } ?? NSNull()
+            fields["playerAncestor"] = player
+            fields["owns"] = Self.ownsWheelHit(hit, scroll: scroll)
+            return fields
         }
-        return nil
     }
 
     static func revealWheelDelta(distance: CGFloat, flipped: Bool, viewport: CGFloat, prior: WheelResponse?) -> Int32 {
@@ -385,7 +403,9 @@ final class ProductionVisualSourcesDriver {
             let visibleArea = clip.visibleRect
             guard let wheelPoint = exposedWheelPoint(in: clip, scroll: scroll, root: root, window: target) else {
                 try record("scroll viewport has no exposed input point", fields: ["id": id, "viewport": rect(visibleArea),
-                    "window": target.windowNumber, "scroll": String(describing: ObjectIdentifier(scroll))])
+                    "window": target.windowNumber, "scroll": String(describing: ObjectIdentifier(scroll)),
+                    "clipBounds": rect(clip.bounds), "clipInWindow": rect(clip.convert(clip.bounds, to: nil)), "flipped": clip.isFlipped,
+                    "candidates": wheelCandidateEvidence(in: clip, scroll: scroll, root: root, window: target)])
                 throw GateBlocked("The scroll viewport has no exposed wheel target: " + id)
             }
             let point = target.convertPoint(toScreen: clip.convert(wheelPoint, to: nil))
