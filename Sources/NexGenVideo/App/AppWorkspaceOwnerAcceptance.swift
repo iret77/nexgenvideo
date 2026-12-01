@@ -14,14 +14,31 @@ enum AppWorkspaceOwnerAcceptance {
         HomeWindowController.shared.showWindow(nil)
         guard let home = HomeWindowController.shared.window else { throw GateBlocked("The real Home window is unavailable.") }
         NSApp.mainMenu = MainMenuBuilder.buildMenu()
-        home.setContentSize(NSSize(width: 960, height: AppTheme.Window.homeMin.height)); home.makeKeyAndOrderFront(nil)
+        home.setContentSize(NSSize(width: 960, height: AppTheme.Window.homeMin.height))
+        if let visible = home.screen?.visibleFrame {
+            // The widened Home stays inside the screen's width, as a window a user resized would.
+            home.setFrameTopLeftPoint(NSPoint(x: visible.minX + max(0, visible.width - home.frame.width) / 2, y: visible.maxY))
+        }
+        home.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         let driver = ProductionVisualSourcesDriver(window: home, output: output, name: name)
+        // Evidence only: what resizes Home while the flow hides it and shows it again.
+        let homeResize = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: home, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                let frame = home.frame, layout = home.contentLayoutRect, visible = home.screen?.visibleFrame ?? .zero
+                try? driver.record("home window resized", fields: ["frame": [frame.minX, frame.minY, frame.width, frame.height],
+                    "contentLayout": [layout.width, layout.height], "visibleFrame": [visible.minX, visible.minY, visible.width, visible.height],
+                    "minSize": [home.minSize.width, home.minSize.height], "contentMinSize": [home.contentMinSize.width, home.contentMinSize.height],
+                    "visible": home.isVisible, "stack": Array(Thread.callStackSymbols.prefix(80))])
+            }
+        }
         let package = directory.appendingPathComponent("Original portrait.ngv", isDirectory: true)
         let copy = directory.appendingPathComponent("Independent copy.ngv", isDirectory: true)
         var ownedDocuments: [VideoProject] = []
         let claims = AcceptanceClaims()
         defer { for document in ownedDocuments where document.windowControllers.contains(where: { $0.window?.isVisible == true }) { document.close() } }
+        // Declared after the document cleanup so it runs first and no record follows the returned result.
+        defer { NotificationCenter.default.removeObserver(homeResize) }
         do {
             try await driver.wait("native Home at requested scale") {
                 home.isKeyWindow && AppTheme.Typography.validatedScale(UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey)) == scale
