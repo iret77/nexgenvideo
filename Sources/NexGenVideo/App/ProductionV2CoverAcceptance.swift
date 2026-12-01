@@ -139,7 +139,8 @@ enum ProductionV2CoverAcceptance {
         let noPrice: GenerationBudgetGuard.QuoteLoader = { _, _ in throw GenerationBackendError.transport("The isolated cover HTTP provider has no monetary quote.") }
         let package = try await GenerationController.prepareReviewPackage(prepared, editor: editor, quoteLoader: noPrice)
         if let references = prepared.references { try await GenerationPackageInputs.persist(package: package, snapshot: references, editor: editor) }
-        let item = GenerationBatch.Item(id: UUID().uuidString, purpose: "Create " + name, package: package)
+        // An approved batch item's purpose becomes its output's library name.
+        let item = GenerationBatch.Item(id: UUID().uuidString, purpose: name, package: package)
         let batch = try GenerationBatch(payload: .init(nonce: UUID(), projectKey: package.payload.binding.projectKey, phase: nil, items: [item]))
         let option = SpendOption(modelId: modelID, modelName: offering.model.displayName, target: offering.target,
             credits: nil, requiresCatalogAvailability: true, generationPackage: package)
