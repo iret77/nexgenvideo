@@ -41,24 +41,55 @@ enum AppHelpOwnerAcceptance {
         let existingWindows = Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber))
         let executable = Bundle.main.executableURL
         let executableBefore = try executable.map { try FileDigest.sha256(of: $0) }
-        try await AppNativeMenuAcceptance.choose(["NexGenVideo", "Check for Updates…"], in: window, driver: driver)
-        try await driver.wait("actual updater surface", seconds: 30) {
-            guard let update = NSApp.keyWindow else { return false }
-            return update.isVisible && !existingWindows.contains(update.windowNumber)
+        // Sparkle runs its result alert modally from a main-queue block, which starves main-actor tasks until it closes.
+        @MainActor final class UpdaterSurfaces { var handled: [(window: NSWindow, dismiss: String)] = []; var error: (any Error)? }
+        let surfaces = UpdaterSurfaces()
+        let timer = Timer(timeInterval: 0.05, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                guard surfaces.error == nil, let update = NSApp.keyWindow, update.isVisible, !existingWindows.contains(update.windowNumber),
+                      !surfaces.handled.contains(where: { $0.window === update }) else { return }
+                do {
+                    try driver.capture(surfaces.handled.isEmpty ? "update-check-no-install" : "update-result-no-install", target: update)
+                    let buttons = AppNativeMenuAcceptance.buttons(in: update)
+                    guard !buttons.contains(where: { $0.title == "Cancel Update" }) else {
+                        throw GateBlocked("The update check reported an error instead of its result.")
+                    }
+                    if let dismiss = ["Cancel", "Remind Me Later", "OK"].first(where: { title in
+                        buttons.contains { $0.title == title && $0.enabled }
+                    }) {
+                        surfaces.handled.append((update, dismiss))
+                        try AppNativeMenuAcceptance.accessibilityClick(dismiss, in: update, driver: driver)
+                    } else {
+                        guard let close = update.standardWindowButton(.closeButton), close.isEnabled, !close.isHiddenOrHasHiddenAncestor else {
+                            throw GateBlocked("The updater window offers no dismissal without installing.")
+                        }
+                        surfaces.handled.append((update, "window.close"))
+                        try AppNativeMenuAcceptance.pointer(NSPoint(x: close.bounds.midX, y: close.bounds.midY), in: close,
+                                                            window: update, driver: driver, label: "window.close")
+                    }
+                } catch {
+                    surfaces.error = error
+                    try? driver.record("updater-surface-failed", fields: ["reason": error.localizedDescription, "window": update.windowNumber])
+                    if NSApp.modalWindow === update { NSApp.abortModal() }
+                }
+            }
         }
-        guard let update = NSApp.keyWindow, !existingWindows.contains(update.windowNumber) else { throw GateBlocked("The updater did not present its real window.") }
-        try driver.capture("update-check-no-install", target: update)
-        let updateButtons = AppNativeMenuAcceptance.buttons(in: update)
-        let dismiss = ["Cancel", "Remind Me Later", "OK"].first(where: { title in
-            updateButtons.contains { $0.title == title && $0.enabled }
-        })
-        if let dismiss {
-            try AppNativeMenuAcceptance.accessibilityClick(dismiss, in: update, driver: driver)
-            try await driver.wait("updater dismissed without installing") { !update.isVisible }
-        } else { try await AppNativeMenuAcceptance.close(update, driver: driver) }
+        RunLoop.main.add(timer, forMode: .common)
+        RunLoop.main.add(timer, forMode: .modalPanel)
+        defer { timer.invalidate() }
+        try await AppNativeMenuAcceptance.choose(["NexGenVideo", "Check for Updates…"], in: window, driver: driver)
+        try await driver.wait("actual updater surface", seconds: 30) { !surfaces.handled.isEmpty || surfaces.error != nil }
+        try await driver.wait("updater dismissed without installing", seconds: 30) {
+            surfaces.error != nil || (surfaces.handled.allSatisfy { !$0.window.isVisible } && window.isKeyWindow
+                && !Updater.shared.sessionInProgress)
+        }
+        timer.invalidate()
+        if let error = surfaces.error { throw error }
+        guard !surfaces.handled.isEmpty else { throw GateBlocked("The updater did not present its real window.") }
+        let dismiss = surfaces.handled.first?.dismiss
         try await driver.wait("return from updater") { window.isKeyWindow }
         let executableAfter = try executable.map { try FileDigest.sha256(of: $0) }
-        let updateDismissed = !update.isVisible && !existingWindows.contains(update.windowNumber)
+        let updateDismissed = surfaces.handled.allSatisfy { !$0.window.isVisible && !existingWindows.contains($0.window.windowNumber) }
         let updateUnchanged = executableBefore != nil && executableBefore == executableAfter
         try await AppNativeMenuAcceptance.choose(["Help", "Reveal Diagnostics"], in: window, driver: driver)
         let finderDirectory = try await AppNativeMenuAcceptance.requireFinderSelection(MainThreadHangWatchdog.diagnosticsDirectory,
@@ -109,7 +140,8 @@ enum AppHelpOwnerAcceptance {
             "feedbackOpenedSendDisabled": feedbackSendDisabled, "feedbackNotSent": feedbackFormRemained && submissionsAfterClose == submissionsBeforeFeedback,
             "feedbackSubmissions": ["beforeOpen": submissionsBeforeFeedback, "afterClose": submissionsAfterClose],
             "updateOpenedWithoutInstall": updateDismissed && updateUnchanged,
-            "update": ["dismissedWith": dismiss ?? "window.close", "executableSHA256Before": executableBefore as Any? ?? NSNull(),
+            "update": ["dismissedWith": dismiss ?? "window.close", "surfaces": surfaces.handled.map { $0.dismiss },
+                "executableSHA256Before": executableBefore as Any? ?? NSNull(),
                 "executableSHA256After": executableAfter as Any? ?? NSNull()] as [String: Any],
             "diagnosticFinderExactDirectory": finderDirectory,
             "diagnosticEntryDecisionsPreserveRecordings": configureKeptRecording && recordingsPreserved && recordingUnchanged,

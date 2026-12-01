@@ -10,6 +10,8 @@ final class Updater: NSObject {
 
     private var controller: SPUStandardUpdaterController?
 
+    var sessionInProgress: Bool { controller?.updater.sessionInProgress ?? false }
+
     private override init() {
         super.init()
         guard Bundle.main.bundleURL.pathExtension == "app",
