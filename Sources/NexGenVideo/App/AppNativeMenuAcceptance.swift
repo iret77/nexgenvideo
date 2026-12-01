@@ -28,8 +28,14 @@ enum AppNativeMenuAcceptance {
         presenter.perform(#selector(MenuPopUpPresenter.present), with: nil, afterDelay: 0, inModes: [.common])
         do {
             try await driver.wait("actual application menu " + path.joined(separator: " / ")) { navigator.done }
-        } catch { root.cancelTracking(); throw error }
-        do { _ = try navigator.requireChoice() } catch { root.cancelTracking(); throw error }
+            _ = try navigator.requireChoice()
+        } catch {
+            root.cancelTracking()
+            let failed: [String: Any] = ["path": path, "menus": navigator.menus, "closed": navigator.closed,
+                "trackingSelected": tracking.selected as Any? ?? NSNull()]
+            try? driver.record("application-menu-failed", fields: failed.merging(navigator.evidence) { current, _ in current })
+            throw error
+        }
         let screen = window.convertPoint(toScreen: content.convert(location, to: nil))
         let fields: [String: Any] = ["path": path, "menus": navigator.menus,
             "presentation": "main-menu-submenu-in-key-window", "popupPoint": [screen.x, screen.y],
@@ -260,7 +266,8 @@ final class MenuActionObserver: NSObject {
 
     override init() {
         super.init()
-        NotificationCenter.default.addObserver(self, selector: #selector(receive(_:)), name: NSMenu.didSendActionNotification, object: nil)
+        // An action that runs a modal or nested run loop posts didSend only on return, possibly into a later menu's session.
+        NotificationCenter.default.addObserver(self, selector: #selector(receive(_:)), name: NSMenu.willSendActionNotification, object: nil)
     }
 
     @objc private func receive(_ notification: Notification) {
