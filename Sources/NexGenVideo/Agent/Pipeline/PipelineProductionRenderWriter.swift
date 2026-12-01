@@ -205,7 +205,6 @@ enum PipelineProductionRenderWriter {
         }
         try publish(record: record, input: input, eventID: media.id, submissionFiles: submission.files,
             reviewedSelection: false, selection: nil, preparedLastFrame: nil, access: access)
-        media.url = try ProjectLocalFile.resolve(record.output.path, dataRoot: home)
         return record
     }
 
@@ -327,7 +326,7 @@ enum PipelineProductionRenderWriter {
             _ = try ProjectLocalFile.requireHash(ref.sha256, at: ref.path, dataRoot: dataRoot)
         }
         let projection = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot)
-        guard try PlanningWriterIO.read(ProductionPlanProjectionV1.self, at: record.projection.path, dataRoot: dataRoot) == projection else { throw changed() }
+        guard record.projection.path == ProductionPlanProjectionV1.versionPath(projection.header.revision) else { throw changed() }
         let binding = try PlanningWriterIO.read(RenderSubmissionBindingV1.self, at: record.submission.path, dataRoot: dataRoot)
         guard binding.shotID == record.shotID, binding.requestID == "host-event:" + completed.assetID else { throw changed() }
         try PipelineProductionSubmissionAuthority.requireBinding(binding, dataRoot)
