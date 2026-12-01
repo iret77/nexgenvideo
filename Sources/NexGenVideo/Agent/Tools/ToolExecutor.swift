@@ -569,8 +569,9 @@ final class ToolExecutor {
                     let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root,
                         expectedPack: declaration.binding, expectedProductionContract: declaration.productionContract)
                     if workflow?.isProductionV2 == true {
+                        // V2 render lineage needs the assembled film; the assembly writer captures it.
                         try await editor.pipelineAgentHarness.recordPhaseMutation(phase: phase, dataRoot: root,
-                            captureLineage: captureLineage, declaredPack: declaration.packName,
+                            captureLineage: captureLineage && phase != "render", declaredPack: declaration.packName,
                             declaredBinding: declaration.binding, declaredProductionContract: declaration.productionContract)
                     } else {
                         try await phaseMutationRecorder(editor, phase, root, captureLineage,

@@ -68,7 +68,7 @@ struct TakeReview: Codable, Sendable, Equatable {
             let references = [proof.renderProofEntry?.startFrame, proof.renderProofEntry?.endFrame].compactMap { $0 }
                 + (proof.renderProofEntry?.referenceImages ?? [])
             for reference in references {
-                _ = try ProjectLocalFile.requireHash(reference.sha256, at: reference.path, dataRoot: home)
+                _ = try ProjectLocalFile.requireHash(reference.sha256, at: reference.path, dataRoot: root)
             }
             let url = try ProjectLocalFile.resolve(take.output.path, dataRoot: home)
             guard try FileDigest.sha256(of: url) == take.output.sha256 else { throw ToolError("The take's media bytes changed. Restore its original output before review.") }
