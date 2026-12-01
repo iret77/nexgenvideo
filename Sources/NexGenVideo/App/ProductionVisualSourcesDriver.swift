@@ -306,7 +306,7 @@ final class ProductionVisualSourcesDriver {
         let players = playerFrames(in: scroll, clip: clip)
         let sign: CGFloat = travel > 0 ? 1 : -1
         let reach = travel + sign * (horizontal ? clip.bounds.width : clip.bounds.height)
-        let clear = owned.first { point in
+        func clear(_ point: NSPoint) -> Bool {
             let start = horizontal ? point.x : point.y
             let path = min(start, start + reach)...max(start, start + reach)
             // Only a player in line with the pointer can pass under it.
@@ -315,7 +315,27 @@ final class ProductionVisualSourcesDriver {
                 return !inLine || !path.overlaps(horizontal ? frame.minX...frame.maxX : frame.minY...frame.maxY)
             }
         }
-        return clear ?? owned.first
+        let beside = playerGapCandidates(in: clip, players: players, horizontal: horizontal).lazy
+            .filter { self.ownsWheel(at: $0, clip: clip, scroll: scroll, root: root, window: window) }
+        return owned.first(where: clear) ?? beside.first(where: clear) ?? owned.first
+    }
+
+    // A player spanning every grid column still leaves the strips beside it as a path the player never crosses.
+    private func playerGapCandidates(in clip: NSClipView, players: [NSRect], horizontal: Bool) -> [NSPoint] {
+        let visible = clip.visibleRect
+        let lower = horizontal ? visible.minY : visible.minX, upper = horizontal ? visible.maxY : visible.maxX
+        var cursor = lower, gaps: [CGFloat] = []
+        for (start, end) in players.map({ horizontal ? ($0.minY, $0.maxY) : ($0.minX, $0.maxX) }).sorted(by: { $0.0 < $1.0 })
+        where cursor < upper {
+            let stop = min(start, upper)
+            if stop - cursor >= 2 { gaps.append((cursor + stop) / 2) }
+            cursor = max(cursor, end)
+        }
+        if upper - cursor >= 2 { gaps.append((cursor + upper) / 2) }
+        return Self.wheelRows.flatMap { fraction in gaps.map { gap in
+            horizontal ? NSPoint(x: visible.minX + visible.width * fraction, y: gap)
+                : NSPoint(x: gap, y: visible.minY + visible.height * fraction)
+        } }
     }
 
     private func playerFrames(in scroll: NSScrollView, clip: NSClipView) -> [NSRect] {
@@ -325,12 +345,14 @@ final class ProductionVisualSourcesDriver {
     }
 
     // Finer rows follow the coarse grid so a narrow strip beside a large embedded player is still found.
+    private static let wheelColumns: [CGFloat] = [0.5, 0.25, 0.75, 0.1, 0.9]
+    private static let wheelRows: [CGFloat] = wheelColumns + (1..<32).map { CGFloat($0) / 32 }.filter { !wheelColumns.contains($0) }
+
     private func wheelCandidates(in clip: NSClipView) -> [NSPoint] {
         let visible = clip.visibleRect
-        let columns: [CGFloat] = [0.5, 0.25, 0.75, 0.1, 0.9]
-        let finer: [CGFloat] = (1..<32).map { CGFloat($0) / 32 }.filter { !columns.contains($0) }
-        let rows = columns + finer
-        return rows.flatMap { y in columns.map { x in NSPoint(x: visible.minX + visible.width * x, y: visible.minY + visible.height * y) } }
+        return Self.wheelRows.flatMap { y in
+            Self.wheelColumns.map { x in NSPoint(x: visible.minX + visible.width * x, y: visible.minY + visible.height * y) }
+        }
     }
 
     private func wheelCandidateEvidence(in clip: NSClipView, scroll: NSScrollView, root: NSView, window: NSWindow) -> [[String: Any]] {
