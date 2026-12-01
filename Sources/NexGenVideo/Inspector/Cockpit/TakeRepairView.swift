@@ -5,15 +5,26 @@ struct TakeRepairView: View {
     @Environment(EditorViewModel.self) private var editor
     let snapshot: TakeReview.Snapshot
     let canWrite: Bool
-    @State private var operation = TakeRepairPlan.Operation.revisePrompt
-    @State private var reason = ""
-    @State private var policy = TakeIterationPolicyV1()
+    @State private var operation = Draft.initial.operation
+    @State private var reason = Draft.initial.reason
+    @State private var policy = Draft.initial.policy
     @State private var assessment: TakeIterationAssessmentV1?
     @State private var message: String?
     @State private var busy = false
     @State private var persisted: TakeRepairPlan?
     @State private var reviewSHA256: String?
     @State private var loadedIdentity: LoadIdentity?
+    @State private var synced = Draft.initial
+    @State private var loadToken = UUID()
+
+    private struct Draft: Equatable {
+        var operation: TakeRepairPlan.Operation
+        var reason: String
+        var policy: TakeIterationPolicyV1
+        static var initial: Draft { .init(operation: .revisePrompt, reason: "", policy: TakeIterationPolicyV1()) }
+    }
+
+    private var draft: Draft { .init(operation: operation, reason: reason, policy: policy) }
 
     private struct LoadIdentity: Equatable {
         let home: URL?
@@ -86,6 +97,7 @@ struct TakeRepairView: View {
                     Task {
                         do {
                             try await TakeRepairPlan.save(snapshot: snapshot, operation: choice, reason: explanation, policy: limits, editor: editor)
+                            synced = .init(operation: choice, reason: explanation, policy: limits)
                             await load()
                             if saved { message = "Decision saved. The host checks the actual request against it before generation." }
                         } catch { message = error.localizedDescription }
@@ -119,7 +131,8 @@ struct TakeRepairView: View {
 
     private func load() async {
         let home = snapshot.home, take = snapshot.take, input = snapshot.take.generationInput
-        let identity = loadIdentity
+        let identity = loadIdentity, token = UUID()
+        loadToken = token
         reviewSHA256 = nil; loadedIdentity = nil; assessment = nil; persisted = nil; message = nil
         do {
             let value = try await Task.detached(priority: .utility) {
@@ -133,15 +146,17 @@ struct TakeRepairView: View {
                 return (try TakeRepairPlan.assessment(input: input, dataRoot: root, policy: current?.plan.policy ?? TakeIterationPolicyV1()),
                     current?.plan, bytes.map { FileDigest.sha256(of: $0) })
             }.value
-            guard !Task.isCancelled, editor.workingRoot == home, loadIdentity == identity else { return }
+            guard !Task.isCancelled, loadToken == token, editor.workingRoot == home, loadIdentity == identity else { return }
             assessment = value.0
             reviewSHA256 = value.2; loadedIdentity = identity
             persisted = value.1
-            if reason.isEmpty, let plan = value.1, plan.takeID == snapshot.take.id {
+            // Only an untouched draft follows the saved decision; an edited draft stays the user's.
+            if draft == synced, let plan = value.1, plan.takeID == snapshot.take.id {
                 operation = plan.operation; reason = plan.reason; policy = plan.policy
+                synced = draft
             }
         } catch {
-            guard !Task.isCancelled, editor.workingRoot == home, loadIdentity == identity else { return }
+            guard !Task.isCancelled, loadToken == token, editor.workingRoot == home, loadIdentity == identity else { return }
             persisted = nil; message = error.localizedDescription
         }
     }
