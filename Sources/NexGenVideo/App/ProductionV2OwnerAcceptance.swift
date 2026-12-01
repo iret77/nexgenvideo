@@ -149,6 +149,10 @@ enum ProductionV2OwnerAcceptance {
             let reopened = try await VideoProject.load(from: context.packageURL, agentService: reopenedService)
             var reopenedClosed = false
             defer { if !reopenedClosed { reopened.close() } }
+            // Loading reads the package only; the editor session adopts its working copy.
+            generation.configure(editor: reopened.editorViewModel)
+            NSDocumentController.shared.addDocument(reopened); reopened.makeWindowControllers()
+            await reopened.generationRestorationTask?.value
             guard let home = reopened.editorViewModel.workingRoot, let root = DataRootResolver.dataRoot(of: home) else {
                 throw GateBlocked("The completed film could not reopen its working copy.")
             }
