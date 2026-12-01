@@ -869,7 +869,8 @@ final class ProductionVisualSourcesDriver {
         let point = NSPoint(x: view.bounds.midX, y: view.bounds.midY)
         var location = window.convertPoint(toScreen: view.convert(point, to: nil))
         var quartz = CGPoint(x: location.x, y: screen.frame.maxY - location.y)
-        var local = NativeAcceptancePointer.LocalButtonReadiness(id: id, title: title, allowsGestureSurface: allowsGestureSurface)
+        var local = NativeAcceptancePointer.LocalButtonReadiness(id: id, title: title, allowsGestureSurface: allowsGestureSurface,
+                                                                 allowsLazyContainer: prehover)
         do {
             if prehover {
                 // The surface scales on hover; observe the one hover only at its settled click point.
@@ -2998,16 +2999,18 @@ enum NativeAcceptancePointer {
         let title: String
         fileprivate var hover: (probe: NSView, arrival: Arrival, observation: HoverObservation)?
         private let allowsGestureSurface: Bool
+        private let allowsLazyContainer: Bool
         private var baseline: (target: Target, windowNumber: Int, uptime: TimeInterval)?
         private var stableSeconds = 0.0
         private var samples = 0
         private var lastObservation: [String: Any] = [:]
         private var covers: [[String: Any]] = []
 
-        init(id: String, title: String, allowsGestureSurface: Bool) {
+        init(id: String, title: String, allowsGestureSurface: Bool, allowsLazyContainer: Bool = false) {
             self.id = id
             self.title = title
             self.allowsGestureSurface = allowsGestureSurface
+            self.allowsLazyContainer = allowsLazyContainer
         }
 
         var evidence: [String: Any] {
@@ -3060,7 +3063,10 @@ enum NativeAcceptancePointer {
 
         private func accepts(_ sample: Target, names: [String]) -> Bool {
             if sample.accessibilityRole == .button { return names.contains(title) }
-            return allowsGestureSurface && sample.accessibilityRole == .group && sample.kind == "gesture-surface"
+            guard allowsGestureSurface, sample.kind == "gesture-surface" else { return false }
+            // A hovered lazy-grid item answers hit tests through its row's opaque provider.
+            return sample.accessibilityRole == .group
+                || (allowsLazyContainer && sample.accessibilityRole.rawValue == NativeAcceptancePointer.opaqueProviderGroupRole)
         }
 
         private func names(of sample: Target) -> [String] {
