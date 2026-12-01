@@ -132,7 +132,8 @@ enum AppWorkspaceOwnerAcceptance {
             let finderSelected = try await AppNativeMenuAcceptance.requireFinderSelection(copy, driver: driver)
             claims.note("finderExactProjectSelection", finderSelected)
             try await driver.wait("native return from Finder") { home.isKeyWindow }
-            try await driver.click(id, in: home)
+            // The card springs to its hover scale; click only after it settles.
+            try await driver.clickButton(id, title: "Open " + entry.name, in: home, settledTarget: .hoveredGestureSurface)
             let recent = try await opened(copy, driver: driver); ownedDocuments.append(recent)
             claims.note("nativeRecentOpen", try recent !== reopened && recent.editorViewModel.timeline == savedTimeline
                 && mediaHashes(recent.editorViewModel) == assets && ProjectIdentity.existingUUID(for: copy) == copyID)

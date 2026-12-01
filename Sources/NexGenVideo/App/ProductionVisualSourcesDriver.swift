@@ -10,6 +10,7 @@ final class ProductionVisualSourcesDriver {
         case button
         case buttonOrGestureSurface
         case hoveredButton
+        case hoveredGestureSurface
     }
 
     let window: NSWindow
@@ -778,13 +779,15 @@ final class ProductionVisualSourcesDriver {
         }
         stage = "click " + id
         let readiness: NativeAcceptancePointer.LocalButtonReadiness?
-        let observation = localButton?.target == .hoveredButton ? NativeAcceptancePointer.HoverObservation() : nil
+        let hovered = localButton.map { [.hoveredButton, .hoveredGestureSurface].contains($0.target) } == true
+        let observation = hovered ? NativeAcceptancePointer.HoverObservation() : nil
         defer { observation?.close() }
         let view: NSView, frame: NSRect, point: NSPoint, hit: NSView?, windowPoint: NSPoint
         do {
             if let localButton, let observation {
-                readiness = try await hoverAndSettleButton(id, title: localButton.title, in: target,
-                                                           fraction: fraction, transaction: transaction, observation: observation)
+                let surface = localButton.target == .hoveredGestureSurface
+                readiness = try await hoverAndSettleButton(id, title: localButton.title, in: target, fraction: fraction,
+                    allowsGestureSurface: surface, prehover: surface, transaction: transaction, observation: observation)
             } else if let localButton {
                 readiness = try await settleButton(id, title: localButton.title, in: target, fraction: fraction,
                                                    localTarget: localButton.target)
@@ -855,26 +858,47 @@ final class ProductionVisualSourcesDriver {
         }
     }
 
-    private func hoverAndSettleButton(_ id: String, title: String, in window: NSWindow,
-                                      fraction: NSPoint, transaction: UUID, observation: NativeAcceptancePointer.HoverObservation) async throws
+    private func hoverAndSettleButton(_ id: String, title: String, in window: NSWindow, fraction: NSPoint,
+                                      allowsGestureSurface: Bool, prehover: Bool, transaction: UUID,
+                                      observation: NativeAcceptancePointer.HoverObservation) async throws
         -> NativeAcceptancePointer.LocalButtonReadiness {
         try await wait("enabled " + title) { self.state(id, in: window) == true }
-        guard let view = probe(id, in: window), let screen = NSScreen.screens.first else {
+        guard var view = probe(id, in: window), let screen = NSScreen.screens.first else {
             throw GateBlocked("The button disappeared before hover: " + title)
         }
         let point = NSPoint(x: view.bounds.midX, y: view.bounds.midY)
-        let location = window.convertPoint(toScreen: view.convert(point, to: nil))
-        try observation.start(window: window, at: location)
-        let arrival = try await NativeAcceptancePointer.move(to: CGPoint(x: location.x, y: screen.frame.maxY - location.y),
-                                               window: window, token: transaction, tag: observation.tag) { evidence in
-            try self.record("button hover", fields: evidence)
-        }
-        var local = NativeAcceptancePointer.LocalButtonReadiness(id: id, title: title, allowsGestureSurface: false)
-        local.hover = (view, arrival, observation)
+        var location = window.convertPoint(toScreen: view.convert(point, to: nil))
+        var quartz = CGPoint(x: location.x, y: screen.frame.maxY - location.y)
+        var local = NativeAcceptancePointer.LocalButtonReadiness(id: id, title: title, allowsGestureSurface: allowsGestureSurface)
         do {
+            if prehover {
+                // The surface scales on hover; observe the one hover only at its settled click point.
+                try await NativeAcceptancePointer.move(to: quartz, window: window, token: transaction) { evidence in
+                    try self.record("surface prehover", fields: evidence)
+                }
+                try await wait("prehover settled " + title) {
+                    let enabled = self.state(id, in: window) == true
+                    return local.observe(enabled ? self.probe(id, in: window) : nil, window: window, fraction: fraction)
+                }
+                guard let settled = local.settledQuartzPoint, let current = probe(id, in: window) else {
+                    throw GateBlocked("The hovered surface did not settle: " + title)
+                }
+                view = current
+                quartz = settled
+                location = NSPoint(x: settled.x, y: screen.frame.maxY - settled.y)
+            }
+            try observation.start(window: window, at: location)
+            let arrival = try await NativeAcceptancePointer.move(to: quartz, window: window, token: transaction,
+                                                                 tag: observation.tag) { evidence in
+                try self.record("button hover", fields: evidence)
+            }
+            local.hover = (view, arrival, observation)
             try await wait("settled " + title) {
                 let enabled = self.state(id, in: window) == true
                 return local.observe(enabled ? self.probe(id, in: window) : nil, window: window, fraction: fraction)
+            }
+            if prehover, local.settledQuartzPoint != arrival.point {
+                throw GateBlocked("The hovered surface moved after its observed hover: " + title)
             }
         } catch {
             try record("local button readiness failed", fields: local.evidence)
@@ -2989,6 +3013,8 @@ enum NativeAcceptancePointer {
         var evidence: [String: Any] {
             ["id": id, "title": title, "stableSeconds": stableSeconds, "samples": samples, "observation": lastObservation, "coveringWindows": covers]
         }
+
+        var settledQuartzPoint: CGPoint? { baseline?.target.quartzPoint }
 
         mutating func observe(_ probe: NSView?, window: NSWindow, fraction: NSPoint) -> Bool {
             var rejection: [String: Any] = [:]

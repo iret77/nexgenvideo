@@ -91,8 +91,24 @@ enum ProductionV2TakeAcceptance {
         try await ProductionNativeDisclosureAcceptance.toggle("take.repair.open", content: "take.repair.reason",
             expanded: false, driver: driver, in: sheet)
         try await driver.click("take.use", in: sheet)
-        try await driver.wait("native V2 take selection", seconds: 30) {
-            (try? PipelineProductionRenderWriter.requireSelected(shotID: snapshot.take.shotID, dataRoot: root).selection.takeID) == takeID
+        do {
+            try await driver.wait("native V2 take selection", seconds: 30) {
+                (try? PipelineProductionRenderWriter.requireSelected(shotID: snapshot.take.shotID, dataRoot: root).selection.takeID) == takeID
+            }
+        } catch {
+            // The sheet is the only place the selection reports its refusal.
+            let shotID = snapshot.take.shotID
+            let checks = await Task.detached { () -> [String: String] in
+                var result: [String: String] = [:]
+                do { _ = try PipelineProductionRenderWriter.requireRecord(takeID: takeID, dataRoot: root); result["record"] = "valid" }
+                catch { result["record"] = String(describing: error) }
+                do { _ = try PipelineProductionRenderWriter.requireSelected(shotID: shotID, dataRoot: root); result["selection"] = "valid" }
+                catch { result["selection"] = String(describing: error) }
+                return result
+            }.value
+            try? driver.record("native take selection refused", fields: ["message": driver.text("take.message", in: sheet) ?? "",
+                "useEnabled": driver.state("take.use", in: sheet) == true, "record": checks["record"] ?? "", "selection": checks["selection"] ?? ""])
+            throw error
         }
         let wholeSelection = try await Task.detached { try PipelineProductionRenderWriter.requireSelected(shotID: snapshot.take.shotID, dataRoot: root) }.value
         try await requireNextShot(nextUnrenderedShotID, driver: driver, sheet: sheet)
