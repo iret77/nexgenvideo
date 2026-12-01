@@ -748,6 +748,8 @@ final class EditorSplitViewController: PaddedDividerSplitViewController {
             self.view.layoutSubtreeIfNeeded()
             self.runPendingPositioning()
             self.view.layoutSubtreeIfNeeded()
+            // Positioning moves panels inside nested splits without laying out this root view.
+            self.updateTourFrame()
         }
     }
 

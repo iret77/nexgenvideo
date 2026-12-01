@@ -280,12 +280,17 @@ private struct TourAnchorRegistrar: NSViewRepresentable {
             guard let editor else { return }
             DispatchQueue.main.async { editor.tour.anchorDidLayout() }
         }
-        editor.tour.anchorViews[id] = WeakView(view)
+        // Several workspaces host the same control; only the copy in a window owns the anchor.
+        view.onWindowChange = { [weak editor, weak view, id] in
+            guard let editor, let view, view.window != nil else { return }
+            editor.tour.anchorViews[id] = WeakView(view)
+            DispatchQueue.main.async { editor.tour.anchorDidLayout() }
+        }
         return view
     }
 
     func updateNSView(_ nsView: TourAnchorNSView, context: Context) {
-        if editor.tour.anchorViews[id]?.value !== nsView {
+        if nsView.window != nil, editor.tour.anchorViews[id]?.value !== nsView {
             editor.tour.anchorViews[id] = WeakView(nsView)
         }
     }
@@ -295,9 +300,14 @@ private struct TourAnchorRegistrar: NSViewRepresentable {
 /// or resize inside a panel trigger a fresh highlight-frame computation.
 private final class TourAnchorNSView: NSView {
     var onLayout: (() -> Void)?
+    var onWindowChange: (() -> Void)?
     override func layout() {
         super.layout()
         onLayout?()
+    }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        onWindowChange?()
     }
 }
 
