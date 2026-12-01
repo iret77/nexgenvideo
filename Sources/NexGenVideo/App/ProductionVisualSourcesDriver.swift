@@ -1451,18 +1451,34 @@ final class ProductionVisualSourcesDriver {
                 }
                 var geometry: [NSRect] = []
                 var since = 0.0
-                try await wait("native Board scroll towards " + shotID, seconds: 3) {
-                    guard current(), self.probe(contentID, in: self.window) === marker, scroll.contentView === clip,
-                          scroll.documentView === document, delivery.ended else { return false }
-                    let movement = clip.bounds.minY - viewport.minY
-                    guard (forward == clip.isFlipped ? movement : -movement) > 0 else { return false }
-                    let observed = [clip.bounds, clip.frame, document.frame]
-                    let now = ProcessInfo.processInfo.systemUptime
-                    if geometry != observed { geometry = observed; since = now; return false }
-                    return now - since >= 0.25
+                do {
+                    try await wait("native Board scroll towards " + shotID, seconds: 3) {
+                        guard current(), self.probe(contentID, in: self.window) === marker, scroll.contentView === clip,
+                              scroll.documentView === document else { return false }
+                        // The lazy Board re-anchors its coordinates as rows load, so a realized target counts as arrival.
+                        let arrived = self.probe(control, in: self.window)?.enclosingScrollView === scroll
+                        let movement = clip.bounds.minY - viewport.minY
+                        guard arrived || (delivery.ended && (forward == clip.isFlipped ? movement : -movement) > 0) else { return false }
+                        let observed = [clip.bounds, clip.frame, document.frame]
+                        let now = ProcessInfo.processInfo.systemUptime
+                        if geometry != observed { geometry = observed; since = now; return false }
+                        return now - since >= 0.25
+                    }
+                } catch {
+                    let stalled: [String: Any] = ["delta": delta, "ended": delivery.ended, "flipped": clip.isFlipped, "after": rect(clip.bounds),
+                        "current": current(), "sameMarker": probe(contentID, in: window) === marker,
+                        "sameClip": scroll.contentView === clip, "sameDocument": scroll.documentView === document,
+                        "documentBefore": rect(documentFrame), "documentAfter": rect(document.frame),
+                        "targetInScroll": probe(control, in: window)?.enclosingScrollView === scroll,
+                        "visibleAfter": visibleShotsNow().map { orderedShots[$0] }]
+                    last["stalledScroll"] = stalled
+                    throw error
                 }
+                let arrived = probe(control, in: window)?.enclosingScrollView === scroll
                 try record("native Board scroll towards saved shot", fields: ["shotID": shotID, "control": control,
                     "fingerprint": fingerprint, "delta": delta, "before": rect(viewport), "after": rect(clip.bounds),
+                    "ended": delivery.ended, "arrived": arrived,
+                    "documentBefore": rect(documentFrame), "documentAfter": rect(document.frame),
                     "windowSettle": last.removeValue(forKey: "windowSettle") ?? [String: Any]()])
             }
             throw GateBlocked("The saved Storyboard moment did not appear after native scrolling.")
