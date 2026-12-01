@@ -34,6 +34,10 @@ struct TakeRepairView: View {
             && persisted?.reason == reason && persisted?.policy == policy
     }
 
+    private var prerequisite: String {
+        String(localized: "Complete and save the take review before recording an iteration decision.")
+    }
+
     private var hasCurrentReview: Bool {
         reviewSHA256 != nil && loadedIdentity == loadIdentity && loadedIdentity?.generation != nil
     }
@@ -91,9 +95,9 @@ struct TakeRepairView: View {
                     .disabled(!canSave).reviewAcceptanceProbe("take.repair.save", state: canSave)
                 if !hasCurrentReview {
                     // The reason Save is unavailable belongs beside the disabled button.
-                    Text("Complete and save the take review before recording an iteration decision.")
+                    Text(prerequisite)
                         .foregroundStyle(AppTheme.Text.secondaryColor)
-                        .reviewAcceptanceProbe("take.repair.prerequisite")
+                        .reviewAcceptanceProbe("take.repair.prerequisite", text: prerequisite)
                 }
                 Button("Continue with agent") {
                     guard canContinue else { return }

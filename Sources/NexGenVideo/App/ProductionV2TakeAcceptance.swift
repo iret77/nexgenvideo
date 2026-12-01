@@ -338,29 +338,18 @@ extension ProductionV2TakeAcceptance {
         try await driver.reveal("take.repair.prerequisite", in: sheet)
         try driver.visible(["take.repair.prerequisite", "take.repair.save"], in: sheet)
         let instruction = "Complete and save the take review before recording an iteration decision."
-        guard let root = sheet.contentView else { throw failed("The native take review sheet disappeared.") }
-        let viewport = sheet.convertToScreen(root.convert(root.visibleRect, to: nil))
-        var pending: [any NSAccessibilityProtocol] = [root], visited = Set<ObjectIdentifier>()
-        var instructionFrame: NSRect?
-        while let element = pending.popLast(), visited.count < 2048 {
-            guard visited.insert(ObjectIdentifier(element)).inserted else { continue }
-            let frame = element.accessibilityFrame()
-            if element.accessibilityRole() == .staticText, frame.width > 0, frame.height > 0, viewport.contains(frame),
-               [element.accessibilityTitle(), element.accessibilityLabel(), element.accessibilityValue() as? String].contains(instruction) {
-                instructionFrame = frame; break
-            }
-            pending += (element.accessibilityChildren() ?? []).compactMap { $0 as? any NSAccessibilityProtocol }
-        }
-        guard let instructionFrame, driver.text("take.repair.reason", in: sheet) == reason,
-              driver.state("take.repair.save", in: sheet) == false,
-              try TakeReview.load(take: snapshot.take, dataRoot: context.dataRoot) == nil else {
-            throw failed("An unreviewed take needs a visible review prerequisite and disabled iteration Save with a valid reason.")
+        // SwiftUI builds no in-process accessibility tree without an assistive client, so the shown text is read from its probe.
+        let shownInstruction = driver.text("take.repair.prerequisite", in: sheet), shownReason = driver.text("take.repair.reason", in: sheet)
+        let saveState = driver.state("take.repair.save", in: sheet)
+        let reviewExists = try TakeReview.load(take: snapshot.take, dataRoot: context.dataRoot) != nil
+        guard shownInstruction == instruction, shownReason == reason, saveState == false, !reviewExists else {
+            throw failed("An unreviewed take needs a visible review prerequisite and disabled iteration Save with a valid reason "
+                + "(instruction: \(shownInstruction ?? "none"), reason shown: \(shownReason == reason), "
+                + "Save enabled: \(saveState.map { String($0) } ?? "unknown"), review exists: \(reviewExists)).")
         }
         try driver.capture("take-repair-review-required", target: sheet)
         try driver.record("native take review prerequisite", fields: ["takeID": snapshot.take.id, "reviewExists": false,
-            "reason": reason, "saveEnabled": driver.state("take.repair.save", in: sheet) == true,
-            "instruction": instruction, "instructionFrame": [instructionFrame.minX, instructionFrame.minY, instructionFrame.width, instructionFrame.height],
-            "window": sheet.windowNumber])
+            "reason": reason, "saveEnabled": saveState == true, "instruction": shownInstruction as Any? ?? NSNull(), "window": sheet.windowNumber])
         try await driver.fill("take.repair.reason", value: "", in: sheet, requireFocusExit: true)
         try await ProductionNativeDisclosureAcceptance.toggle("take.repair.open", content: "take.repair.reason",
             expanded: false, driver: driver, in: sheet)
