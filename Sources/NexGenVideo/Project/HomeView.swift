@@ -541,6 +541,8 @@ final class HomeWindowController: NSWindowController, NSWindowDelegate {
         let rootView = HomeView().tint(AppTheme.Accent.primary)
         AppRelaunchSelfTest.checkpoint("home-root-ready")
         let hostingController = NSHostingController(rootView: rootView.interfaceStyle())
+        // Content enforces only Home's minimum; its ideal size must not shrink the frame the user or restore chose.
+        hostingController.sizingOptions = [.minSize]
         AppRelaunchSelfTest.checkpoint("home-hosting-ready")
         let window = NSWindow(contentViewController: hostingController)
         AppRelaunchSelfTest.checkpoint("home-window-ready")
