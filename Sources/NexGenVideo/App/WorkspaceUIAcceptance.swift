@@ -2575,6 +2575,12 @@ enum WorkspaceUIAcceptance {
         return probe.acceptanceState
     }
 
+    static func shownProbeState(identifier: String, in window: NSWindow) -> Bool? {
+        guard let root = window.contentView,
+              let probe = shownProbe(in: root, identifier: identifier) as? AppRelaunchClickProbeView else { return nil }
+        return probe.acceptanceState
+    }
+
     static func probeFrame(identifier: String, in window: NSWindow) -> NSRect? {
         guard let root = window.contentView,
               let probe = shownProbe(in: root, identifier: identifier) else { return nil }
@@ -3051,7 +3057,10 @@ extension WorkspaceUIAcceptance {
             }
             func activate(_ id: String, in target: NSWindow? = nil) async throws {
                 let target = target ?? window
-                guard await revealProbe(id, in: target), click(identifier: id, in: target) == nil else {
+                // A background re-check can disable the control after it was revealed; click it only while enabled.
+                guard await revealProbe(id, in: target),
+                      await waitUntil(timeout: .seconds(10), { shownProbeState(identifier: id, in: target) != false }),
+                      click(identifier: id, in: target) == nil else {
                     throw ToolError("The planning control cannot be reached: \(id).")
                 }
             }

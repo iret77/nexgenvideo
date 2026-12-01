@@ -113,6 +113,26 @@ final class PhaseApprovalReadinessModel {
         noOpenPhase = false
     }
 
+    /// One pass of the shared check owned by its caller, so a later background refresh cannot supersede it.
+    func check(phase requested: String, rewind: Bool, editor: EditorViewModel) async -> PhaseApprovalVerdict {
+        guard let dir = editor.workingRoot else { return .blocked(PhaseApprovalSnapshot.unverifiedMessage) }
+        let checkedPhase = GateApprovalControlState.sharedCheckPhase(state: editor.projectState, lastChecked: phase)
+        let checkedRevision = editor.engineStateRevision
+        let checkedNoOpenPhase = checkedPhase == nil && editor.projectState != nil
+            && editor.projectState?.nextPhaseName == nil
+        let readiness = await NativeGateWriter.controlReadiness(
+            projectDir: dir,
+            phase: checkedPhase,
+            declaredPack: editor.declaredPluginName,
+            declaredBinding: editor.declaredPluginBinding,
+            declaredProductionContract: editor.declaredProductionContract,
+            editor: editor, executionCoordinator: editor.pipelinePhaseRunCoordinator
+        )
+        let snapshot = PhaseApprovalSnapshot(phase: checkedPhase, root: dir, revision: checkedRevision, refreshing: false,
+            mutation: PhaseControlReadiness(readiness), approval: readiness.approval, noOpenPhase: checkedNoOpenPhase)
+        return snapshot.verdict(phase: requested, rewind: rewind, root: editor.workingRoot, revision: editor.engineStateRevision)
+    }
+
     /// Asking again for unchanged inputs keeps the pending or settled verdict; only an explicit retry forces a new check.
     func refresh(phase requested: String?, editor: EditorViewModel, force: Bool = false) {
         let request = Request(phase: requested, editor: editor)

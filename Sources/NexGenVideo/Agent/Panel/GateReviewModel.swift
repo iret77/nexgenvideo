@@ -91,9 +91,16 @@ final class GateReviewModel {
     private var generation = 0
     private(set) var isChecking = true
 
-    func refresh(approval: GateApproval, editor: EditorViewModel) async {
+    /// Returns false when a newer refresh superseded this one; only the newest refresh publishes its verdict.
+    @discardableResult
+    func refresh(approval: GateApproval, editor: EditorViewModel) async -> Bool {
         generation += 1
         let token = generation
+        await evaluate(approval: approval, editor: editor, token: token)
+        return token == generation
+    }
+
+    private func evaluate(approval: GateApproval, editor: EditorViewModel, token: Int) async {
         isChecking = true
         defer { if token == generation { isChecking = false } }
         isReady = false
