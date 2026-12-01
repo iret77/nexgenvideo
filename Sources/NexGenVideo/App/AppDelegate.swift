@@ -54,7 +54,7 @@ class AppCommandResponder: NSObject, NSMenuItemValidation {
             at: directory,
             withIntermediateDirectories: true
         )
-        NSWorkspace.shared.open(directory)
+        NSWorkspace.shared.activateFileViewerSelecting([directory])
     }
 
     @MainActor

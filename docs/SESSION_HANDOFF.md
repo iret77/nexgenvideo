@@ -219,7 +219,7 @@ The locked source documents are:
 - A background main-thread watchdog distinguishes a blocked UI thread from whole-process suspension.
   After eight continuously observed seconds it writes state history and requests a bounded
   three-second macOS process sample under `~/Library/Logs/NexGenVideo`; Help → Reveal Diagnostics
-  opens that folder even when process sampling is unavailable.
+  reveals that folder in Finder even when process sampling is unavailable.
 - The 1.0.6 sample proves a remaining outer panel focus overlay/background participated in the same
   secondary-layer cycle during active Location intake. Panel chrome is now AppKit-owned, and source
   gates cover the complete transcript ancestor chain rather than one local function spelling.

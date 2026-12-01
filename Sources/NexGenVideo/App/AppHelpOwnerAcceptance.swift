@@ -61,7 +61,8 @@ enum AppHelpOwnerAcceptance {
         let updateDismissed = !update.isVisible && !existingWindows.contains(update.windowNumber)
         let updateUnchanged = executableBefore != nil && executableBefore == executableAfter
         try await AppNativeMenuAcceptance.choose(["Help", "Reveal Diagnostics"], in: window, driver: driver)
-        let finderDirectory = try await AppNativeMenuAcceptance.requireFinderDirectory(MainThreadHangWatchdog.diagnosticsDirectory, driver: driver)
+        let finderDirectory = try await AppNativeMenuAcceptance.requireFinderSelection(MainThreadHangWatchdog.diagnosticsDirectory,
+            label: "Finder selected actual diagnostics folder", record: "finder-diagnostic-selection", driver: driver)
         try await driver.wait("return from Diagnostics Finder") { window.isKeyWindow }
         let defaults = UserDefaults.standard, previousMode = defaults.object(forKey: "hangDiagnosticMode")
         let recordingBefore = HangDiagnosticRecorder.shared.isEnabled
@@ -110,7 +111,7 @@ enum AppHelpOwnerAcceptance {
             "updateOpenedWithoutInstall": updateDismissed && updateUnchanged,
             "update": ["dismissedWith": dismiss ?? "window.close", "executableSHA256Before": executableBefore as Any? ?? NSNull(),
                 "executableSHA256After": executableAfter as Any? ?? NSNull()] as [String: Any],
-            "diagnosticFinderExactDirectory": finderDirectory == MainThreadHangWatchdog.diagnosticsDirectory.standardizedFileURL.resolvingSymlinksInPath().path,
+            "diagnosticFinderExactDirectory": finderDirectory,
             "diagnosticEntryDecisionsPreserveRecordings": configureKeptRecording && recordingsPreserved && recordingUnchanged,
             "recordingsBefore": entriesBefore.count, "recordingsAfter": entriesAfter.count,
             "recordingsPreserved": recordingsPreserved, "timelinePreserved": timelinePreserved]

@@ -131,53 +131,43 @@ enum AppNativeMenuAcceptance {
     }
 
     @discardableResult
-    static func requireFinderSelection(_ url: URL, driver: ProductionVisualSourcesDriver) async throws -> Bool {
+    static func requireFinderSelection(_ url: URL, label: String = "Finder selected actual project",
+                                       record: String = "finder-project-selection",
+                                       driver: ProductionVisualSourcesDriver) async throws -> Bool {
         let expected = url.standardizedFileURL.resolvingSymlinksInPath().path
-        var observed: String?
-        try await driver.wait("Finder selected actual project", seconds: 15) {
-            guard let finder = NSWorkspace.shared.frontmostApplication, finder.bundleIdentifier == "com.apple.finder" else { return false }
-            let app = AXUIElementCreateApplication(finder.processIdentifier)
-            AXUIElementSetMessagingTimeout(app, 0.1)
-            let pollDeadline = ProcessInfo.processInfo.systemUptime + 1
-            var pending: [(AXUIElement, Bool)] = [(app, false)], visited: [(AXUIElement, Bool)] = []
-            while let (element, inheritedSelection) = pending.popLast(), visited.count < 4096,
-                  ProcessInfo.processInfo.systemUptime < pollDeadline {
-                guard !visited.contains(where: { CFEqual($0.0, element) && $0.1 == inheritedSelection }) else { continue }
-                visited.append((element, inheritedSelection))
-                let selected = inheritedSelection || attribute(element, kAXSelectedAttribute) as? Bool == true
-                if selected, let raw = attribute(element, kAXURLAttribute) {
-                    let target = (raw as? URL) ?? (raw as? String).flatMap(URL.init(string:))
-                    if let path = target?.standardizedFileURL.resolvingSymlinksInPath().path, path == expected { observed = path; return true }
+        var observed: String?, reads: [String: Int] = [:], selectedURLs: [String] = []
+        do {
+            try await driver.wait(label, seconds: 15) {
+                reads = [:]; selectedURLs = []
+                guard let finder = NSWorkspace.shared.frontmostApplication, finder.bundleIdentifier == "com.apple.finder" else { return false }
+                let app = AXUIElementCreateApplication(finder.processIdentifier)
+                AXUIElementSetMessagingTimeout(app, 0.1)
+                let pollDeadline = ProcessInfo.processInfo.systemUptime + 1
+                let windows = attribute(app, kAXWindowsAttribute, reads: &reads) as? [AXUIElement] ?? []
+                // Windows are visited before the menu bar so the one-second poll reaches Finder's content first.
+                var pending: [(AXUIElement, Bool)] = [(app, false)] + windows.reversed().map { ($0, false) }, visited: [(AXUIElement, Bool)] = []
+                while let (element, inheritedSelection) = pending.popLast(), visited.count < 4096,
+                      ProcessInfo.processInfo.systemUptime < pollDeadline {
+                    guard !visited.contains(where: { CFEqual($0.0, element) && $0.1 == inheritedSelection }) else { continue }
+                    visited.append((element, inheritedSelection))
+                    let selected = inheritedSelection || attribute(element, kAXSelectedAttribute, reads: &reads) as? Bool == true
+                    if selected, let raw = attribute(element, kAXURLAttribute, reads: &reads) {
+                        if selectedURLs.count < 8 { selectedURLs.append(String(describing: raw)) }
+                        if let path = filePath(raw), path == expected { observed = path; return true }
+                    }
+                    for child in attribute(element, kAXSelectedChildrenAttribute, reads: &reads) as? [AXUIElement] ?? [] { pending.append((child, true)) }
+                    for child in attribute(element, kAXSelectedRowsAttribute, reads: &reads) as? [AXUIElement] ?? [] { pending.append((child, true)) }
+                    for child in attribute(element, kAXChildrenAttribute, reads: &reads) as? [AXUIElement] ?? [] { pending.append((child, selected)) }
                 }
-                for child in attribute(element, kAXSelectedChildrenAttribute) as? [AXUIElement] ?? [] { pending.append((child, true)) }
-                for child in attribute(element, kAXSelectedRowsAttribute) as? [AXUIElement] ?? [] { pending.append((child, true)) }
-                for child in attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] { pending.append((child, selected)) }
+                return false
             }
-            return false
+        } catch let blocked as GateBlocked {
+            throw GateBlocked(blocked.message + "; " + finderState(reads: reads, selectedURLs: selectedURLs))
         }
-        try driver.record("finder-project-selection", fields: ["filename": url.lastPathComponent,
+        try driver.record(record, fields: ["filename": url.lastPathComponent,
             "selectedFilename": observed.map { URL(fileURLWithPath: $0).lastPathComponent } as Any? ?? NSNull(), "exactSelectedURL": observed == expected])
         try await returnFromFinder(driver: driver)
         return observed == expected
-    }
-
-    @discardableResult
-    static func requireFinderDirectory(_ url: URL, driver: ProductionVisualSourcesDriver) async throws -> String? {
-        let expected = url.standardizedFileURL.resolvingSymlinksInPath().path
-        var observed: String?
-        try await driver.wait("Finder opened actual diagnostics folder", seconds: 15) {
-            guard let finder = NSWorkspace.shared.frontmostApplication, finder.bundleIdentifier == "com.apple.finder" else { return false }
-            let app = AXUIElementCreateApplication(finder.processIdentifier)
-            AXUIElementSetMessagingTimeout(app, 0.5)
-            observed = (attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []).lazy.compactMap { window -> String? in
-                guard let raw = attribute(window, kAXDocumentAttribute) as? String, let document = URL(string: raw) else { return nil }
-                return document.standardizedFileURL.resolvingSymlinksInPath().path
-            }.first { $0 == expected }
-            return observed != nil
-        }
-        try driver.record("finder-diagnostic-directory", fields: ["exactDirectory": observed == expected])
-        try await returnFromFinder(driver: driver)
-        return observed
     }
 
     static func buttons(in window: NSWindow) -> [(title: String, enabled: Bool, frame: NSRect)] {
@@ -208,10 +198,44 @@ enum AppNativeMenuAcceptance {
 
     static func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
 
-    private static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+    private static func attribute(_ element: AXUIElement, _ name: String, reads: inout [String: Int]) -> CFTypeRef? {
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+        let status = AXUIElementCopyAttributeValue(element, name as CFString, &value)
+        guard status == .success else { reads[name + ":" + String(status.rawValue), default: 0] += 1; return nil }
         return value
+    }
+
+    private static func filePath(_ raw: CFTypeRef) -> String? {
+        let url = (raw as? URL) ?? (raw as? String).flatMap(URL.init(string:))
+        // Finder may report a file reference URL (file:///.file/id=…); compare the resource's actual path.
+        return url.flatMap { ($0 as NSURL).filePathURL }?.standardizedFileURL.resolvingSymlinksInPath().path
+    }
+
+    private static func finderState(reads: [String: Int], selectedURLs: [String]) -> String {
+        var parts = ["frontmost=" + (NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "nil"),
+                     "AXIsProcessTrusted=\(AXIsProcessTrusted())"]
+        if let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first {
+            let app = AXUIElementCreateApplication(finder.processIdentifier)
+            AXUIElementSetMessagingTimeout(app, 0.5)
+            var windows: CFTypeRef?
+            let status = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &windows)
+            parts.append("AXWindows=\(status.rawValue)")
+            for (index, window) in (windows as? [AXUIElement] ?? []).prefix(8).enumerated() {
+                AXUIElementSetMessagingTimeout(window, 0.5)
+                parts.append("window\(index)=" + [kAXRoleAttribute, kAXTitleAttribute, kAXDocumentAttribute]
+                    .map { $0 + ":" + attributeText(window, $0) }.joined(separator: "|"))
+            }
+        } else { parts.append("finder=not-running") }
+        parts.append("failedReads=" + reads.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))
+        parts.append("selectedURLs=\(selectedURLs)")
+        return "Finder " + parts.joined(separator: ", ")
+    }
+
+    private static func attributeText(_ element: AXUIElement, _ name: String) -> String {
+        var value: CFTypeRef?
+        let status = AXUIElementCopyAttributeValue(element, name as CFString, &value)
+        guard status == .success, let value else { return "AXError(\(status.rawValue))" }
+        return String(describing: value)
     }
 }
 
