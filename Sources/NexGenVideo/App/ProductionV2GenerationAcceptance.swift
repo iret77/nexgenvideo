@@ -119,6 +119,9 @@ final class ProductionV2GenerationAcceptance {
         let editor = context.editor, root = context.dataRoot, window = driver.window
         guard let home = editor.workingRoot, let sessionID = editor.agentService.currentSessionId,
               let model = catalog.video.first(where: { $0.id == modelID }) else { throw GateBlocked("The actual acceptance document has no provider or recording-runtime session.") }
+        // Earlier sketch and Bible generations in this project already spent and hold batch authority.
+        let spendBefore = editor.generationLog.spendEvents
+        let batchesBefore = try Set(GenerationBatchStore.all(home: home).map(\.batch.id))
         try await ProductionPlanningAcceptanceFixture.run("run_phase", args: ["phase": "render"], in: context)
         let projection = try await Task.detached { try ProductionPlanningLineageV2.projection(dataRoot: root) }.value
         guard let shot = projection.shots.first, shot.sourceMode == .generated else { throw GateBlocked("The first canonical shot is not generated.") }
@@ -175,7 +178,7 @@ final class ProductionV2GenerationAcceptance {
         let noPrice: GenerationBudgetGuard.QuoteLoader = { _, _ in throw GenerationBackendError.transport("The HTTP simulator has no monetary quote.") }
         let package = try await GenerationController.prepareReviewPackage(prepared, editor: editor, quoteLoader: noPrice)
         guard let references = prepared.references, MusicvideoGenerationHTTP.requests.isEmpty,
-              editor.generationLog.spendEvents.isEmpty else { throw GateBlocked("Preparing the candidate dispatched or spent before native approval.") }
+              editor.generationLog.spendEvents == spendBefore else { throw GateBlocked("Preparing the candidate dispatched or spent before native approval.") }
         try await GenerationPackageInputs.persist(package: package, snapshot: references, editor: editor)
         let item = GenerationBatch.Item(id: UUID().uuidString, purpose: "Generate the first approved V2 shot", package: package)
         let batch = try GenerationBatch(payload: .init(nonce: UUID(), projectKey: package.payload.binding.projectKey, phase: "render", items: [item]))
@@ -187,9 +190,9 @@ final class ProductionV2GenerationAcceptance {
             try await GenerationController.prepareReviewPackage(prepared, editor: currentEditor, quoteLoader: noPrice)
         }], origin: .inAppChat(sessionID: sessionID), editor: editor)
         try await driver.wait("actual generation package awaits native approval") { driver.state("generation-batch.approve", in: window) == true }
-        let awaitingNativeApproval = try GenerationBatchStore.all(home: home).isEmpty && MusicvideoGenerationHTTP.requests.isEmpty
-            && coordinator.pending?.id == batch.id && coordinator.startsApprovedBatches
-        guard awaitingNativeApproval else { throw GateBlocked("Native batch authority existed before the decision.") }
+        let awaitingNativeApproval = try Set(GenerationBatchStore.all(home: home).map(\.batch.id)) == batchesBefore && MusicvideoGenerationHTTP.requests.isEmpty
+            && editor.generationLog.spendEvents == spendBefore && coordinator.pending?.id == batch.id && coordinator.startsApprovedBatches
+        guard awaitingNativeApproval else { throw GateBlocked("Native batch authority or spend existed before the decision.") }
         try await driver.reveal("generation-batch.approve", in: window)
         try driver.visible(["generation-batch.decline", "generation-batch.approve", "generation-batch.cost"], in: window)
         try driver.capture("generation-unapproved-exact-inputs", target: window)
