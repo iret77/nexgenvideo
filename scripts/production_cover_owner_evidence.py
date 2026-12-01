@@ -3,6 +3,7 @@ import base64
 import binascii
 from collections import Counter
 import json
+import re
 import struct
 import zlib
 
@@ -10,6 +11,7 @@ from production_technical_owner_evidence import digest, read, states
 
 FORMATS = [("square", "1:1", 640, 640), ("landscape", "16:9", 640, 360), ("portrait", "9:16", 360, 640)]
 KEYS = ["square-clean", "landscape-clean", "landscape-typography", "portrait-clean"]
+PROMPT_RECORD = re.compile(r"execution/compiled-prompts/[0-9a-f]{64}\.v1\.json")
 MODEL_LABELS = {"fal-ai/flux/schnell": "FLUX.1 [schnell]", "fal-ai/gemini-25-flash-image/edit": "Nano Banana (Gemini 2.5 Flash)"}
 
 
@@ -121,13 +123,22 @@ def validate(native, directory, cover):
             or len(discovery) != 1 or discovery[0]["liveProvider"] is not False
             or discovery[0]["endpointIDs"] != ["fal-ai/flux/dev", "fal-ai/flux/schnell", "fal-ai/gemini-25-flash-image/edit"]
             or discovery[0]["requests"] != ["https://api.fal.ai/v1/models?category=" + category + "&status=active&limit=100" for category in ("text-to-image", "image-to-image")]
-            or begin[0]["pipeline"] != end[0]["pipeline"]
             or not {"project.yaml", "brief.yaml", "gates.yaml", "lineage.json"}.issubset(begin[0]["pipeline"])
             or len(begin[0]["pipeline"]) <= 4):
             return False
+        # PromptCompiler records every Production V2 visual compile as provenance; covers may add only those records.
+        before, after, records = begin[0]["pipeline"], end[0]["pipeline"], end[0]["promptRecords"]
+        if ({name: sha for name, sha in after.items() if name not in before} != records or len(records) != len(KEYS)
+            or any(after.get(name) != sha for name, sha in before.items()) or not all(PROMPT_RECORD.fullmatch(name) for name in records)):
+            return False
         for when in ("before", "after"):
-            for name, sha in begin[0]["pipeline"].items():
+            for name, sha in before.items():
                 if digest(read(directory, "cover-evidence/" + when + "/" + name)) != sha: return False
+        prompts = {}
+        for name, sha in records.items():
+            raw = read(directory, "cover-evidence/after/" + name); record = json.loads(raw)
+            if digest(raw) != sha or record["schema"] != "production-compiled-prompt/v1" or record["shotID"] != "none": return False
+            prompts[name] = (record["modelID"], record["text"], record["binding"])
         start = next(i for i, row in enumerate(rows) if row.get("label") == "native cover formats begin")
         finish = next(i for i, row in enumerate(rows) if row.get("label") == "native cover formats completed")
         scoped = rows[start:finish]
@@ -215,6 +226,9 @@ def validate(native, directory, cover):
                 or package["payload"]["binding"]["shotId"] != "none" or package["payload"]["destination"]["kind"] != "media_library"
                 or asset["generationInput"]["generationPackageID"] != package["id"] or receipt["input"] != package["payload"]["generationInput"]): return False
             payload = package["payload"]; execution = stored["journal"]["executions"]
+            matched = [name for name, value in prompts.items() if value == (payload["target"]["modelId"], payload["prompt"], payload["binding"])]
+            if len(matched) != 1: return False
+            prompts.pop(matched[0])
             if (len(execution) != 1 or execution[0]["state"] != "complete" or execution[0]["outputAssetIDs"] != [asset["id"]]
                 or stored["batch"]["payload"].get("phase") is not None or len(stored["batch"]["payload"]["items"]) != 1
                 or stored["batch"]["payload"]["items"][0]["package"] != package

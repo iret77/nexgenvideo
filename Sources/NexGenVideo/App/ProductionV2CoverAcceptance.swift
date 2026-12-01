@@ -61,14 +61,28 @@ enum ProductionV2CoverAcceptance {
             } else { typographyDeclines.append(typographyAnswered) }
         }
         let after = try await ProductionCoverOwnerEvidence.pipeline(root: root, output: output, label: "after")
-        let pipelineUnchanged = before == after
-        guard pipelineUnchanged, editor.projectState?.isComplete == true,
-              let main = kept.first(where: { $0["key"] as? String == "square-clean" }),
-              let mainID = main["assetID"] as? String, let mainSHA = main["sha256"] as? String,
-              let mainPackage = main["packageSHA256"] as? String else {
+        // PromptCompiler records every Production V2 visual compile as provenance; covers may add only those records.
+        let promptRecords = after.filter { before[$0.key] == nil }
+        var pipelineUnchanged = before.allSatisfy { after[$0.key] == $0.value }
+            && Set(promptRecords.keys) == Set(outputs.map(\.compiledPrompt)) && promptRecords.count == outputs.count
+        if pipelineUnchanged {
+            for generated in outputs {
+                let bytes = try Data(contentsOf: ProjectLocalFile.resolve(generated.compiledPrompt, dataRoot: root))
+                let record = try JSONDecoder().decode(ProductionCompiledPromptStore.Record.self, from: bytes)
+                let address = try ProductionCompiledPromptStore.path(binding: record.binding, modelID: record.modelID, text: record.text)
+                pipelineUnchanged = pipelineUnchanged && FileDigest.sha256(of: bytes) == promptRecords[generated.compiledPrompt]
+                    && record.schema == "production-compiled-prompt/v1" && record.shotID == "none" && address == generated.compiledPrompt
+            }
+        }
+        guard pipelineUnchanged, editor.projectState?.isComplete == true else {
             throw GateBlocked("The optional cover utility changed the approved production pipeline.")
         }
-        try driver.record("native cover formats completed", fields: ["pipeline": after, "kept": kept,
+        guard let main = kept.first(where: { $0["key"] as? String == "square-clean" }),
+              let mainID = main["assetID"] as? String, let mainSHA = main["sha256"] as? String,
+              let mainPackage = main["packageSHA256"] as? String else {
+            throw GateBlocked("The clean square cover was not kept with its exact package and image.")
+        }
+        try driver.record("native cover formats completed", fields: ["pipeline": after, "promptRecords": promptRecords, "kept": kept,
             "liveProvider": false, "claim": "Real native choices, exact uploaded clean reference and downloaded image bytes; isolated provider pixels do not prove live model typography quality."])
         let keys = outputs.map(\.key)
         let cleanCoverKept = outputs.first(where: { $0.key == "square-clean" })?.kept == true
@@ -89,6 +103,7 @@ enum ProductionV2CoverAcceptance {
     private struct Generated {
         let key: String
         let asset: MediaAsset
+        let compiledPrompt: String
         let evidence: [String: Any]
         let modelChosen: Bool, approved: Bool, downloaded: Bool, previewed: Bool, kept: Bool
     }
@@ -183,7 +198,8 @@ enum ProductionV2CoverAcceptance {
         let kept = try await decide(title: "Keep " + name + "?", section: "review", shortLabel: name, options: [("keep", "Keep"), ("revise", "Revise subject or model"), ("skip", "Skip this format")],
             selected: ["keep"], context: context, driver: driver)
         try driver.record("native cover output kept", fields: evidence)
-        return Generated(key: key, asset: asset, evidence: evidence, modelChosen: modelChosen, approved: approved,
+        let compiledPrompt = try ProductionCompiledPromptStore.path(binding: compiled.binding, modelID: modelID, text: compiled.text)
+        return Generated(key: key, asset: asset, compiledPrompt: compiledPrompt, evidence: evidence, modelChosen: modelChosen, approved: approved,
             downloaded: downloaded, previewed: previewed, kept: kept)
     }
 
