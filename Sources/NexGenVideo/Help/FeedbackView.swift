@@ -49,7 +49,9 @@ struct FeedbackView: View {
         }
         .padding(.horizontal, AppTheme.Spacing.xlXxl)
         .padding(.vertical, AppTheme.Spacing.xlXxl)
-        .frame(minWidth: AppTheme.ComponentSize.feedbackWindowMin.width, idealWidth: AppTheme.ComponentSize.feedbackWindowIdeal.width, minHeight: AppTheme.ComponentSize.feedbackWindowMin.height, idealHeight: AppTheme.ComponentSize.feedbackWindowIdeal.height)
+        .frame(width: AppTheme.ComponentSize.feedbackWindowWidth)
+        // The form's height follows the interface text scale, so the window takes the content's own height.
+        .fixedSize(horizontal: false, vertical: true)
         .background(AppTheme.Background.surfaceColor)
         .focusEffectDisabled()
     }
@@ -285,15 +287,9 @@ final class FeedbackWindowController: NSWindowController {
     private init() {
         let initialView = FeedbackView(screenshot: nil).interfaceStyle()
         let hosting = NSHostingController(rootView: AnyView(initialView.interfaceStyle()))
+        // Each new form is fitted explicitly; content-derived limits would clamp it to the previous form.
+        hosting.sizingOptions = []
         let window = NSWindow(contentViewController: hosting)
-        window.setContentSize(NSSize(
-            width: AppTheme.ComponentSize.feedbackWindowIdeal.width,
-            height: AppTheme.ComponentSize.feedbackWindowIdeal.height
-        ))
-        window.minSize = NSSize(
-            width: AppTheme.ComponentSize.feedbackWindowMin.width,
-            height: AppTheme.ComponentSize.feedbackWindowMin.height
-        )
         window.title = "Send feedback"
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = AppTheme.Background.surface
@@ -301,11 +297,16 @@ final class FeedbackWindowController: NSWindowController {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
-        window.styleMask.insert(.fullSizeContentView)
+        window.styleMask.remove(.resizable)
         window.isReleasedWhenClosed = false
-        window.center()
         self.hosting = hosting
         super.init(window: window)
+    }
+
+    private func fitToContent() {
+        guard let hosting, let window else { return }
+        window.setContentSize(hosting.sizeThatFits(in: NSSize(width: AppTheme.ComponentSize.feedbackWindowWidth,
+                                                              height: .greatestFiniteMagnitude)))
     }
 
     @available(*, unavailable)
@@ -319,8 +320,9 @@ final class FeedbackWindowController: NSWindowController {
                 .id(UUID())
                 .interfaceStyle()
         )
-        showWindow(nil)
+        fitToContent()
         window?.center()
+        showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }

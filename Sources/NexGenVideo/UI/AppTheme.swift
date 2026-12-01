@@ -396,8 +396,7 @@ enum AppTheme {
         static let generationNegativePromptMaxHeight: CGFloat = 72
         static let feedbackPreview = CGSize(width: 88, height: 56)
         static let feedbackTextHeight: CGFloat = 160
-        static let feedbackWindowMin = CGSize(width: 480, height: 420)
-        static let feedbackWindowIdeal = CGSize(width: 480, height: 480)
+        static let feedbackWindowWidth: CGFloat = 480
         static let mcpInstructionsWindow = CGSize(width: 680, height: 560)
         static let shortcutsWindow = CGSize(width: 700, height: 520)
         static let shortcutKeyColumnWidth: CGFloat = 118
