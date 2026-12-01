@@ -50,11 +50,6 @@ struct TakeRepairView: View {
     var body: some View {
         DisclosureSection("Iteration decision", probe: "take.repair.open") {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-                if !hasCurrentReview {
-                    Text("Complete and save the take review before recording an iteration decision.")
-                        .foregroundStyle(AppTheme.Text.secondaryColor)
-                        .reviewAcceptanceProbe("take.repair.prerequisite")
-                }
                 if let assessment {
                     Text(guidance(assessment)).foregroundStyle(AppTheme.Text.secondaryColor)
                     Text("\(assessment.iterations.count) recorded prompt revisions · \(assessment.completedFailedIterations) failed iterations on the current axis")
@@ -94,6 +89,12 @@ struct TakeRepairView: View {
                     }
                 }.buttonStyle(InlineActionButtonStyle(variant: .approval))
                     .disabled(!canSave).reviewAcceptanceProbe("take.repair.save", state: canSave)
+                if !hasCurrentReview {
+                    // The reason Save is unavailable belongs beside the disabled button.
+                    Text("Complete and save the take review before recording an iteration decision.")
+                        .foregroundStyle(AppTheme.Text.secondaryColor)
+                        .reviewAcceptanceProbe("take.repair.prerequisite")
+                }
                 Button("Continue with agent") {
                     guard canContinue else { return }
                     let sent = editor.agentService.send(controlTurn: AgentControlTurn(

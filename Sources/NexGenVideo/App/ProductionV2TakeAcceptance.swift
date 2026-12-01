@@ -334,6 +334,7 @@ extension ProductionV2TakeAcceptance {
         try await ProductionNativeDisclosureAcceptance.toggle("take.repair.open", content: "take.repair.reason",
             expanded: true, driver: driver, in: sheet)
         try await driver.fill("take.repair.reason", value: reason, in: sheet, requireFocusExit: true)
+        try await driver.reveal("take.repair.save", in: sheet)
         try await driver.reveal("take.repair.prerequisite", in: sheet)
         try driver.visible(["take.repair.prerequisite", "take.repair.save"], in: sheet)
         let instruction = "Complete and save the take review before recording an iteration decision."
