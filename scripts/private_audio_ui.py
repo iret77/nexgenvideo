@@ -44,12 +44,16 @@ def observe_location_footer(report, pid):
         if time.monotonic() >= deadline:
             raise TimeoutError('Location window observation timed out')
 
+    def uptime():
+        # The app stamps ProcessInfo.systemUptime; before Python 3.10, time.monotonic() starts at process launch.
+        return time.clock_gettime(time.CLOCK_UPTIME_RAW)
+
     def capture(window, path):
-        before = time.monotonic()
+        before = uptime()
         subprocess.run(['/usr/sbin/screencapture', '-x', '-o', '-l', str(window), str(path)],
                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                        check=True, timeout=4)
-        return before, time.monotonic(), path
+        return before, uptime(), path
 
     while not (report / 'hostflow-repeatable-intake-0-file-panel.png').is_file():
         check_deadline()
@@ -79,7 +83,7 @@ def observe_location_footer(report, pid):
                     raise ValueError('Missing delivered hover after the second location field')
             if arrival is None:
                 time.sleep(0.005 if marker.is_file() else 0.02)
-        time.sleep(max(0, arrival['observedUptime'] + 0.15 - time.monotonic()))
+        time.sleep(max(0, arrival['observedUptime'] + 0.15 - uptime()))
         captures = []
         end = time.monotonic() + 2
         while time.monotonic() < end and not result.exists():
