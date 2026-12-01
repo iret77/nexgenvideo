@@ -9,7 +9,9 @@ struct TakeRepairView: View {
     @State private var reason = Draft.initial.reason
     @State private var policy = Draft.initial.policy
     @State private var assessment: TakeIterationAssessmentV1?
-    @State private var message: String?
+    @State private var loadFailure: String?
+    /// A click's own result; a reload clears it only when it replaces the reviewed take state.
+    @State private var outcome: String?
     @State private var busy = false
     @State private var persisted: TakeRepairPlan?
     @State private var reviewSHA256: String?
@@ -31,6 +33,9 @@ struct TakeRepairView: View {
         let generation: UUID?
         let revision: Int
         let takeID: String
+
+        /// The engine revision only triggers a reload; the controls keep the loaded state until the reload replaces it.
+        func sameScope(_ other: Self) -> Bool { home == other.home && generation == other.generation && takeID == other.takeID }
     }
 
     private var loadIdentity: LoadIdentity {
@@ -40,7 +45,7 @@ struct TakeRepairView: View {
 
     private var saved: Bool {
         reviewSHA256 != nil && persisted?.reviewSHA256 == reviewSHA256
-            && loadedIdentity == loadIdentity && loadedIdentity?.generation != nil
+            && loadedIdentity?.sameScope(loadIdentity) == true && loadedIdentity?.generation != nil
             && persisted?.takeID == snapshot.take.id && persisted?.operation == operation
             && persisted?.reason == reason && persisted?.policy == policy
     }
@@ -50,7 +55,7 @@ struct TakeRepairView: View {
     }
 
     private var hasCurrentReview: Bool {
-        reviewSHA256 != nil && loadedIdentity == loadIdentity && loadedIdentity?.generation != nil
+        reviewSHA256 != nil && loadedIdentity?.sameScope(loadIdentity) == true && loadedIdentity?.generation != nil
     }
 
     private var canSave: Bool {
@@ -93,14 +98,19 @@ struct TakeRepairView: View {
                 }.disabled(busy)
                 Button("Save iteration decision") {
                     let choice = operation, explanation = reason, limits = policy
+                    guard let reviewed = reviewSHA256 else { return }
                     busy = true
+                    outcome = nil
                     Task {
                         do {
-                            try await TakeRepairPlan.save(snapshot: snapshot, operation: choice, reason: explanation, policy: limits, editor: editor)
+                            let result = try await TakeRepairPlan.save(snapshot: snapshot, operation: choice, reason: explanation,
+                                policy: limits, reviewSHA256: reviewed, editor: editor)
                             synced = .init(operation: choice, reason: explanation, policy: limits)
+                            persisted = result.plan
+                            outcome = "Decision saved. The host checks the actual request against it before generation."
+                            // Supersedes a reload that started before this write and would restore the previous decision.
                             await load()
-                            if saved { message = "Decision saved. The host checks the actual request against it before generation." }
-                        } catch { message = error.localizedDescription }
+                        } catch { outcome = error.localizedDescription }
                         busy = false
                     }
                 }.buttonStyle(InlineActionButtonStyle(variant: .approval))
@@ -117,23 +127,25 @@ struct TakeRepairView: View {
                         command: "Read get_render_manifest for \(snapshot.take.phase) and the recorded iteration decision for shot \(snapshot.take.shotID). Apply that decision through the canonical workflow. A stop or rescue decision must not start a generation. Changes to approved shot truth require explicit rewind. Any generation still needs the existing spend approval.",
                         selections: [.init(label: "Shot", values: [snapshot.take.shotID]), .init(label: "Decision", values: [operation.label])],
                         typedText: reason))
-                    message = sent ? nil : "The agent could not continue. Check its current status and try again."
+                    outcome = sent ? nil : "The agent could not continue. Check its current status and try again."
                 }.buttonStyle(InlineActionButtonStyle()).disabled(!canContinue)
                     .reviewAcceptanceProbe("take.repair.continue", state: canContinue, text: reviewSHA256 ?? "")
-                if loadedIdentity == loadIdentity, let persisted, persisted.reviewSHA256 != reviewSHA256 {
+                if loadedIdentity?.sameScope(loadIdentity) == true, let persisted, persisted.reviewSHA256 != reviewSHA256 {
                     Text("Take review changed. Save the decision again before continuing.").foregroundStyle(AppTheme.Text.secondaryColor)
                 }
-                if let message { Text(message).foregroundStyle(AppTheme.Text.secondaryColor).reviewAcceptanceProbe("take.repair.message", text: message) }
+                if let message = loadFailure ?? outcome {
+                    Text(message).foregroundStyle(AppTheme.Text.secondaryColor).reviewAcceptanceProbe("take.repair.message", text: message)
+                }
             }.padding(.vertical, AppTheme.Spacing.sm)
         }
         .task(id: loadIdentity) { await load() }
+        .onChange(of: draft) { outcome = nil }
     }
 
     private func load() async {
         let home = snapshot.home, take = snapshot.take, input = snapshot.take.generationInput
         let identity = loadIdentity, token = UUID()
         loadToken = token
-        reviewSHA256 = nil; loadedIdentity = nil; assessment = nil; persisted = nil; message = nil
         do {
             let value = try await Task.detached(priority: .utility) {
                 guard let root = DataRootResolver.dataRoot(of: home), let shotID = input.promptShotId else { throw ToolError("The iteration project is unavailable.") }
@@ -147,9 +159,11 @@ struct TakeRepairView: View {
                     current?.plan, bytes.map { FileDigest.sha256(of: $0) })
             }.value
             guard !Task.isCancelled, loadToken == token, editor.workingRoot == home, loadIdentity == identity else { return }
+            if loadedIdentity?.sameScope(identity) != true || reviewSHA256 != value.2 { outcome = nil }
             assessment = value.0
             reviewSHA256 = value.2; loadedIdentity = identity
             persisted = value.1
+            loadFailure = nil
             // Only an untouched draft follows the saved decision; an edited draft stays the user's.
             if draft == synced, let plan = value.1, plan.takeID == snapshot.take.id {
                 operation = plan.operation; reason = plan.reason; policy = plan.policy
@@ -157,7 +171,8 @@ struct TakeRepairView: View {
             }
         } catch {
             guard !Task.isCancelled, loadToken == token, editor.workingRoot == home, loadIdentity == identity else { return }
-            persisted = nil; message = error.localizedDescription
+            reviewSHA256 = nil; loadedIdentity = nil; assessment = nil; persisted = nil
+            outcome = nil; loadFailure = error.localizedDescription
         }
     }
 

@@ -203,8 +203,8 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
     }
 
     @MainActor
-    static func save(snapshot: TakeReview.Snapshot, operation: Operation, reason: String,
-                     policy: TakeIterationPolicyV1, editor: EditorViewModel) async throws {
+    static func save(snapshot: TakeReview.Snapshot, operation: Operation, reason: String, policy: TakeIterationPolicyV1,
+                     reviewSHA256 expectedReview: String, editor: EditorViewModel) async throws -> (id: String, plan: Self) {
         try policy.validate()
         guard !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ToolError("Explain the single change or the decision to stop.") }
         let refreshed = try await TakeReview.capture(takeID: snapshot.take.id, home: snapshot.home)
@@ -224,6 +224,7 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
             declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
         let reviewBytes = try Data(contentsOf: ProjectLocalFile.resolve(TakeReview.path(takeID: snapshot.take.id), dataRoot: root))
         guard try JSONDecoder().decode(TakeReview.self, from: reviewBytes) == review else { throw ToolError("The take review changed before the decision was saved.") }
+        guard FileDigest.sha256(of: reviewBytes) == expectedReview else { throw ToolError("The take review changed. Check it, then save the decision again.") }
         let plan = Self(schema: "take-repair-plan/v1", takeID: snapshot.take.id, reviewSHA256: FileDigest.sha256(of: reviewBytes),
             operation: operation, reason: reason, policy: policy, decidedBy: "native-user", decidedAt: currentTimestamp())
         let encoder = JSONEncoder()
@@ -240,5 +241,6 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
             try bytes.write(to: current, options: .atomic)
         }
         editor.onPipelineChanged?()
+        return (FileDigest.sha256(of: bytes), plan)
     }
 }
