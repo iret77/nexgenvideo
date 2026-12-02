@@ -40,7 +40,6 @@ struct HomeView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(AppTheme.Background.overlayColor.opacity(AppTheme.Opacity.medium))
         }
-        .frame(minWidth: AppTheme.Window.homeMin.width, minHeight: AppTheme.Window.homeMin.height)
         .background(AppTheme.Background.surfaceColor)
         .focusEffectDisabled()
         .sheet(isPresented: $showFormatSheet) {
@@ -541,8 +540,8 @@ final class HomeWindowController: NSWindowController, NSWindowDelegate {
         let rootView = HomeView().tint(AppTheme.Accent.primary)
         AppRelaunchSelfTest.checkpoint("home-root-ready")
         let hostingController = NSHostingController(rootView: rootView.interfaceStyle())
-        // Content enforces only Home's minimum; its ideal size must not shrink the frame the user or restore chose.
-        hostingController.sizingOptions = [.minSize]
+        // The window owns Home's screen-fitted minimum; content sizing must not override it or the chosen frame.
+        hostingController.sizingOptions = []
         AppRelaunchSelfTest.checkpoint("home-hosting-ready")
         let window = NSWindow(contentViewController: hostingController)
         AppRelaunchSelfTest.checkpoint("home-window-ready")
@@ -551,10 +550,8 @@ final class HomeWindowController: NSWindowController, NSWindowDelegate {
         // too-short builds. A user-resized frame is still honored on later launches.
         let restored = window.setFrameUsingName("NexGenVideoHome-v4")
         window.setFrameAutosaveName("NexGenVideoHome-v4")
-        let visible = (window.screen ?? NSScreen.main)?.visibleFrame
-            ?? NSRect(origin: .zero, size: AppTheme.Window.fallbackVisibleFrame)
-        window.minSize = NSSize(width: min(AppTheme.Window.homeMin.width, visible.width),
-                                height: min(AppTheme.Window.homeMin.height, visible.height))
+        let visible = Self.visibleFrame(of: window)
+        Self.fitMinimum(window, visible: visible)
         if restored {
             window.setFrame(
                 WindowGeometry.restoredFrame(window.frame, minimum: window.minSize, visible: visible),
@@ -590,6 +587,27 @@ final class HomeWindowController: NSWindowController, NSWindowDelegate {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    override func showWindow(_ sender: Any?) {
+        if let window { Self.fitMinimum(window, visible: Self.visibleFrame(of: window)) }
+        super.showWindow(sender)
+    }
+
+    func windowDidChangeScreen(_ notification: Notification) {
+        guard let window else { return }
+        Self.fitMinimum(window, visible: Self.visibleFrame(of: window))
+    }
+
+    /// A minimum taller than the screen makes AppKit narrow Home whenever it is shown again.
+    private static func fitMinimum(_ window: NSWindow, visible: NSRect) {
+        let minimum = NSWindow.frameRect(forContentRect: NSRect(origin: .zero, size: AppTheme.Window.homeMin),
+                                         styleMask: window.styleMask.subtracting(.fullSizeContentView)).size
+        window.minSize = NSSize(width: min(minimum.width, visible.width), height: min(minimum.height, visible.height))
+    }
+
+    private static func visibleFrame(of window: NSWindow) -> NSRect {
+        (window.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(origin: .zero, size: AppTheme.Window.fallbackVisibleFrame)
+    }
 
     /// Closing the launch window ends the session — the app doesn't linger headless in the Dock.
     /// Opening a project HIDES this window with `orderOut` (not a close), so that path is unaffected.

@@ -14,11 +14,11 @@ enum AppWorkspaceOwnerAcceptance {
         HomeWindowController.shared.showWindow(nil)
         guard let home = HomeWindowController.shared.window else { throw GateBlocked("The real Home window is unavailable.") }
         NSApp.mainMenu = MainMenuBuilder.buildMenu()
-        home.setContentSize(NSSize(width: 960, height: AppTheme.Window.homeMin.height))
-        if let visible = home.screen?.visibleFrame {
-            // The widened Home stays inside the screen's width, as a window a user resized would.
-            home.setFrameTopLeftPoint(NSPoint(x: visible.minX + max(0, visible.width - home.frame.width) / 2, y: visible.maxY))
-        }
+        guard let visible = home.screen?.visibleFrame else { throw GateBlocked("The real Home window has no screen.") }
+        // A user can widen Home but not make it taller than the screen; it must keep the frame it fits in.
+        home.setFrame(NSRect(x: visible.minX + max(0, visible.width - 960) / 2, y: visible.maxY - home.minSize.height,
+            width: 960, height: home.minSize.height), display: true)
+        let homeRequested = home.contentLayoutRect.size, homeFrame = home.frame
         home.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         let driver = ProductionVisualSourcesDriver(window: home, output: output, name: name)
@@ -221,6 +221,9 @@ enum AppWorkspaceOwnerAcceptance {
                 "nativeRecentOpen": claims["nativeRecentOpen"], "finderExactProjectSelection": claims["finderExactProjectSelection"],
                 // Home's content view runs under its transparent title bar; the layout rect is the requested content area.
                 "homeViewport": [home.contentLayoutRect.width, home.contentLayoutRect.height],
+                "homeRequestedViewport": [homeRequested.width, homeRequested.height],
+                "homeRequestedFrame": [homeFrame.minX, homeFrame.minY, homeFrame.width, homeFrame.height],
+                "homeVisibleFrame": [visible.minX, visible.minY, visible.width, visible.height],
                 "projectSettingsAndFPSUndo": claims["projectSettingsAndFPSUndo"], "genericWithoutPipeline": claims["genericWithoutPipeline"],
                 "originalID": originalID, "copyID": copyID,
                 "timelineSHA256": savedSHA, "mediaHashes": assets, "editing": editing, "viewing": viewing,

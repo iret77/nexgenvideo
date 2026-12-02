@@ -80,7 +80,8 @@ class AppNLEEvidenceTests(unittest.TestCase):
         for filename in screenshots:
             (self.output / filename).write_bytes(image)
         self.row = {**dict.fromkeys(ROOT_FLAGS, True), "event": "app-nle-owner", "scale": 1.5,
-            "viewport": [960, 640], "homeViewport": [960, 720], "originalID": original, "copyID": copied,
+            "viewport": [960, 640], "homeViewport": [960, 646], "homeRequestedViewport": [960, 646],
+            "homeRequestedFrame": [32, 60, 960, 678], "homeVisibleFrame": [0, 60, 1024, 678], "originalID": original, "copyID": copied,
             "timelineSHA256": "a" * 64, "mediaHashes": {"source-a": "b" * 64, "source-b": "c" * 64, "capture": image_sha},
             "editing": {**dict.fromkeys(EDIT_FLAGS, True), "sourceIDs": source_ids, "fps": 25, "insertFrames": 125,
                 "overwriteFrames": 100, "timelineSHA256": "d" * 64, "typography": typography,
@@ -121,6 +122,28 @@ class AppNLEEvidenceTests(unittest.TestCase):
             changed["interactions"].pop(index)
             self.persist(changed)
             self.assertFalse(validate(changed, self.output, 1.5), index)
+        self.persist(self.row)
+
+    def test_home_keeps_the_widened_frame_it_fits_in(self):
+        fitted, visible = [32, 60, 960, 678], [0, 60, 1024, 678]
+        for home, requested, frame in (([760, 646], [960, 646], fitted), ([960, 600], [960, 646], fitted),
+                                       ([760, 646], [760, 646], [132, 60, 760, 678]), ([960, 752], [960, 752], [32, -14, 960, 784]),
+                                       ([960, 300], [960, 300], [32, 406, 960, 332]), ([960, 646], [960, 646], [32, 40, 960, 678]),
+                                       ([960, 646], [960], fitted), ([960, 646], [960, 646], [32, 60, 960])):
+            changed = copy.deepcopy(self.row)
+            changed["homeViewport"], changed["homeRequestedViewport"], changed["homeRequestedFrame"] = home, requested, frame
+            self.persist(changed)
+            self.assertFalse(validate(changed, self.output, 1.5), (home, requested, frame))
+        for key in ("homeRequestedViewport", "homeRequestedFrame", "homeVisibleFrame"):
+            changed = copy.deepcopy(self.row)
+            changed.pop(key)
+            self.persist(changed)
+            self.assertFalse(validate(changed, self.output, 1.5), key)
+        changed = copy.deepcopy(self.row)
+        changed["homeViewport"] = changed["homeRequestedViewport"] = [960, 716]
+        changed["homeRequestedFrame"], changed["homeVisibleFrame"] = [240, 127, 960, 748], [0, 0, 1440, 875]
+        self.persist(changed)
+        self.assertTrue(validate(changed, self.output, 1.5))
         self.persist(self.row)
 
     def test_each_independent_owner_obligation_is_required(self):

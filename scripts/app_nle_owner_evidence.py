@@ -90,7 +90,13 @@ def validate(row, output, scale):
     try:
         if row["scale"] != scale or scale not in (1, 1.25, 1.5) or row["viewport"] != [960, 640]:
             return False
-        if row["homeViewport"] != [960, 720] or not all(row.get(key) is True for key in ROOT_FLAGS):
+        width, height = row["homeRequestedViewport"]
+        fx, fy, fw, fh = row["homeRequestedFrame"]
+        vx, vy, vw, vh = row["homeVisibleFrame"]
+        fits = vx <= fx and vy <= fy and fx + fw <= vx + vw and fy + fh <= vy + vh
+        # Home keeps the widened frame it fits in; below a 720-pt minimum it must fill the visible height.
+        if (row["homeViewport"] != [width, height] or width != 960 or fw != 960 or not fits or height > 720
+            or not (fh == vh or height >= 700) or not all(row.get(key) is True for key in ROOT_FLAGS)):
             return False
         original, copied = uuid.UUID(row["originalID"]), uuid.UUID(row["copyID"])
         if original == copied or not sha(row["timelineSHA256"]):
