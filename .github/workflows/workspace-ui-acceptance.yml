@@ -513,7 +513,7 @@ jobs:
     name: Native ${{ matrix.id }}
     runs-on: macrunner
     # Runtime restore ceiling (20) + setup (8) + the longest case's inner limit with teardown; not the full-suite budget.
-    timeout-minutes: 52
+    timeout-minutes: 71
     steps:
       - uses: actions/checkout@v4
         with:

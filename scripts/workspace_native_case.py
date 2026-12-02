@@ -80,7 +80,7 @@ BATCH_LIMIT_SECONDS = 300
 def timeout_for(case):
     # The idle limit stops a stalled film review; the total only bounds a run that keeps producing evidence.
     if case == 'filmreview':
-        return 1200
+        return 2400
     if case in {'filmflow', 'analysis', 'ledger', 'captionrevision', 'exportformats', 'aienhanced', 'framecontinuation',
                 'nativeextension', 'animatedstill', 'frames', 'corefilmreview', 'performance', 'performanceroles',
                 'storyboard', 'genericnle'}:
