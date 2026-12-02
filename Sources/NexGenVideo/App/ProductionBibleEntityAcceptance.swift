@@ -68,7 +68,7 @@ enum ProductionBibleEntityAcceptance {
             try await driver.click(probe, in: window)
             try await driver.wait("actual typed source image presented") {
                 guard case .referenceImage(let image) = editor.activePreviewTab else { return false }
-                return image.entity == ref && image.path == sheet.path && image.projectHome == home
+                return image.subject == .entity(ref) && image.path == sheet.path && image.projectHome == home
                     && driver.state("preview.reference.image", in: window) == true
                     && driver.text("preview.reference.image", in: window) == sheet.path
             }

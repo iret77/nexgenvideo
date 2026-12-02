@@ -73,6 +73,17 @@ def validate_case(directory, entry, scale):
     isolated_reference = Path(nav.get("isolatedReferencePath", ""))
     require(str(isolated_reference) not in ("", ".") and not isolated_reference.is_absolute()
             and all(part not in (".", "..") for part in isolated_reference.parts), "changed-reference probe did not retain its isolated home-relative path")
+    reference_id = nav.get("referenceAssetID") if isinstance(nav.get("referenceAssetID"), str) else ""
+    require(nav.get("referenceKind") == "project" and reference_id.startswith(("pipeline-reference:", "frame-reference:")),
+            "the owner path did not open a project-local conditioning reference")
+    shown = nav.get("visibleReferencePath")
+    shown_path = Path(shown) if isinstance(shown, str) and shown.strip() else None
+    require(shown_path is not None and not shown_path.is_absolute()
+            and all(part not in (".", "..") for part in shown_path.parts)
+            and isolated_reference.parts[-len(shown_path.parts):] == shown_path.parts
+            and (reference_id == "pipeline-reference:" + shown if reference_id.startswith("pipeline-reference:")
+                 else reference_id.rsplit(":", 1)[-1] == reference_sha),
+            "preview did not open the exact project-local reference")
     require(isinstance(nav.get("changedOriginalError"), str) and "original input revision changed" in nav["changedOriginalError"], "no precise changed-reference refusal")
     require(nav.get("visibleGenerationReceipt") == "Verified" and nav.get("visibleModelID") == nav.get("modelID"), "actual visible source provenance differs")
     proof = read(directory / "actual-assembly.json")

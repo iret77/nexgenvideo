@@ -10,6 +10,7 @@ enum InspectedObject: Sendable, Hashable {
     case look                                           // the project's single Look
     case shot(String)                                   // ShotSummary.id
     case shotUse(shot: String, entity: BibleEntityRef)  // a Shot's *use* of an entity, distinct from either
+    case projectReference(String)                       // GenerationReferenceReceipt.assetID — a project-local generation input
 }
 
 extension InspectedObject {
@@ -21,6 +22,7 @@ extension InspectedObject {
         case .look: "this project's Look guide"
         case .shot(let id): "shot ID \(id)"
         case .shotUse(let shot, let entity): "shot ID \(shot), use of \(entity.kind.rawValue) ID \(entity.id)"
+        case .projectReference(let id): "project reference input ID \(id)"
         }
     }
 
@@ -35,6 +37,7 @@ extension InspectedObject {
         case .look: "Look"
         case .shot: "Shot"
         case .shotUse(_, let entity): "Use of \(entity.kind.label)"
+        case .projectReference: "Reference Input"
         }
     }
 

@@ -78,11 +78,19 @@ extension EditorViewModel {
         activePreviewTabId = tab.id
         canvasZoom = 1
         canvasOffset = .zero
-        inspectedObject = .entity(image.entity)
+        inspectedObject = image.inspectedObject
         revealInspector()
         maximizedPanel = nil
         videoEngine?.activateTab(tab)
         pushPreviewHistory(tab.id)
+    }
+
+    func projectReferenceImage(_ id: String) -> ProjectReferenceImage? {
+        for tab in [activePreviewTab] + previewTabs {
+            if case .referenceImage(let image) = tab, image.projectHome == workingRoot,
+               image.inspectedObject == .projectReference(id) { return image }
+        }
+        return nil
     }
 
     func closePreviewTab(id: String) {
@@ -153,7 +161,7 @@ extension EditorViewModel {
         case .timeline:
             break
         case .referenceImage(let image):
-            inspectedObject = .entity(image.entity)
+            inspectedObject = image.inspectedObject
             return
         case .mediaAsset(let id, _, _):
             timelineMarkerPreview = nil

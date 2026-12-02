@@ -32,7 +32,8 @@ struct PreviewContainerView: View {
                 ZStack {
                     PreviewView()
                     if let referenceImage {
-                        ProjectReferenceImageView(projectHome: referenceImage.projectHome, path: referenceImage.path)
+                        ProjectReferenceImageView(projectHome: referenceImage.projectHome, path: referenceImage.path,
+                            expectedSHA256: referenceImage.expectedSHA256)
                     } else if isImage {
                         imagePreview
                     }
@@ -596,7 +597,7 @@ struct PreviewContainerView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: AppTheme.Spacing.sm)
-            Text(referenceImage != nil ? "Bible Sheet" : isTimeline ? "Timeline Clip" : "Original Media")
+            Text(referenceImage?.kindLabel ?? (isTimeline ? "Timeline Clip" : "Original Media"))
                 .interfaceFont(size: AppTheme.Typography.metadata)
                 .foregroundStyle(AppTheme.Text.mutedColor)
                 .fixedSize(horizontal: true, vertical: false)

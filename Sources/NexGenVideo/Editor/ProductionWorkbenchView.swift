@@ -47,7 +47,7 @@ struct ProductionInspectorView: View {
         switch editor.inspectedObject {
         case .entity, .look: editor.cockpitTab == .bible
         case .shot, .shotUse: editor.cockpitTab == .shotlist || editor.cockpitTab == .review
-        case .mediaAsset: true
+        case .mediaAsset, .projectReference: true
         case .clip, nil: false
         }
     }

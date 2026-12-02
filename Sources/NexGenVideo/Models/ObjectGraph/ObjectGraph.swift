@@ -167,6 +167,12 @@ extension ObjectGraph {
                 .init(label: shotLabel(shotID) ?? "Shot", object: .shot(shotID)),
                 .init(label: "use of \(entityName(ref) ?? ref.kind.label)", object: object),
             ])
+
+        case .projectReference(let id):
+            return ObjectBreadcrumb(segments: [
+                .init(label: object.kindLabel, object: nil),
+                .init(label: assetName(id) ?? "Reference", object: object),
+            ])
         }
     }
 }

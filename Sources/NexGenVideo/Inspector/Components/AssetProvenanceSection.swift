@@ -17,6 +17,7 @@ struct AssetProvenanceSection: View {
         let input: GenerationInput?
         let package: GenerationPackageV1?
         let failure: String?
+        var projectReferences: [GenerationPackageInputs.ProjectReferenceStatus?] = []
     }
     @State private var loadedReceipt: LoadedReceipt?
     @State private var originalFailure: String?
@@ -36,6 +37,11 @@ struct AssetProvenanceSection: View {
     }
     private var packageUnavailable: Bool {
         loadedReceipt?.identity == loadIdentity && loadedReceipt?.package == nil
+    }
+
+    private func projectReferenceStatus(_ index: Int) -> GenerationPackageInputs.ProjectReferenceStatus? {
+        guard package != nil, let statuses = loadedReceipt?.projectReferences, statuses.indices.contains(index) else { return nil }
+        return statuses[index]
     }
 
     private var events: [GenerationSpendEvent] {
@@ -87,16 +93,26 @@ struct AssetProvenanceSection: View {
                             if reference.submittedSHA256 != reference.sourceSHA256 {
                                 row("Submitted SHA-256", reference.submittedSHA256)
                             }
-                            if let current = editor.mediaAssets.first(where: { $0.id == reference.assetID }) {
-                                Button("Show Original") { showOriginal(current, receipt: reference) }
-                                    .buttonStyle(.inlineAction()).disabled(checkingOriginal)
-                                    .background {
-                                        if WorkspaceUIAcceptance.isRequested {
-                                            AppRelaunchClickProbe(identifier: "asset.\(asset.id).original.\(current.id)")
-                                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                                .allowsHitTesting(false)
-                                        }
+                            if GenerationPackageInputs.isProjectReference(reference) {
+                                switch projectReferenceStatus(index) {
+                                case .verified(let file)?:
+                                    if file.type == .image {
+                                        originalButton(reference.assetID) { showProjectOriginal(reference) }
+                                    } else {
+                                        row("Original", "In this project · " + file.path)
                                     }
+                                case .missing?:
+                                    row("Original", "Missing from this project")
+                                case .changed?:
+                                    row("Original", "Changed since this generation")
+                                case .unverifiable?:
+                                    row("Original", "Not verifiable for this generation")
+                                case nil:
+                                    row("Original", package == nil && !packageUnavailable && loadFailure == nil
+                                        ? "Loading…" : "Unavailable without a verified generation receipt")
+                                }
+                            } else if let current = editor.mediaAssets.first(where: { $0.id == reference.assetID }) {
+                                originalButton(current.id) { showOriginal(current, receipt: reference) }
                             } else {
                                 row("Original", "Unavailable in this library")
                             }
@@ -174,8 +190,12 @@ struct AssetProvenanceSection: View {
                     guard AssetProvenanceEvidence.matches(verified, input: input) else {
                         throw GateBlocked("The stored generation receipt no longer matches this source revision.")
                     }
+                    let projectReferences = verified.payload.references.map {
+                        GenerationPackageInputs.projectReferenceStatus($0, package: verified, home: home)
+                    }
                     try Task.checkCancellation()
-                    return LoadedReceipt(identity: identity, input: input, package: verified, failure: nil)
+                    return LoadedReceipt(identity: identity, input: input, package: verified, failure: nil,
+                        projectReferences: projectReferences)
                 } catch {
                     return LoadedReceipt(identity: identity, input: identity.input, package: nil, failure: error.localizedDescription)
                 }
@@ -201,6 +221,46 @@ struct AssetProvenanceSection: View {
                 editor.selectMediaAsset(original)
             } catch { if loadIdentity == identity { originalFailure = error.localizedDescription } }
         }
+    }
+
+    private func showProjectOriginal(_ receipt: GenerationReferenceReceipt) {
+        guard !checkingOriginal, let recorded = package, let home = editor.workingRoot else { return }
+        let identity = loadIdentity
+        checkingOriginal = true; originalFailure = nil
+        Task { @MainActor in
+            defer { checkingOriginal = false }
+            do {
+                let status = await Task.detached(priority: .utility) {
+                    GenerationPackageInputs.projectReferenceStatus(receipt, package: recorded, home: home)
+                }.value
+                guard loadIdentity == identity, editor.workingRoot == home,
+                      case .verified(let file)? = status, file.type == .image else {
+                    throw GateBlocked(Self.projectOriginalFailure(status))
+                }
+                editor.openReferencePreview(ProjectReferenceImage(projectHome: home, path: file.path, name: file.name,
+                    subject: .generationInput(assetID: file.id, sha256: file.sha256)))
+            } catch { if loadIdentity == identity { originalFailure = error.localizedDescription } }
+        }
+    }
+
+    private static func projectOriginalFailure(_ status: GenerationPackageInputs.ProjectReferenceStatus?) -> String {
+        switch status {
+        case .missing?: "The recorded project file is missing. Restore it before opening it."
+        case .changed?: "The original input revision changed. Restore the recorded project file before opening it."
+        default: "The original input can no longer be verified for this generation."
+        }
+    }
+
+    private func originalButton(_ referenceID: String, action: @escaping () -> Void) -> some View {
+        Button("Show Original", action: action)
+            .buttonStyle(.inlineAction()).disabled(checkingOriginal)
+            .background {
+                if WorkspaceUIAcceptance.isRequested {
+                    AppRelaunchClickProbe(identifier: "asset.\(asset.id).original.\(referenceID)")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .allowsHitTesting(false)
+                }
+            }
     }
 
     private func referenceName(_ reference: GenerationReferenceReceipt, index: Int) -> String {

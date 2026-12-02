@@ -196,7 +196,7 @@ final class EditorViewModel {
     var selectionInspectedObject: InspectedObject? {
         switch activePreviewTab {
         case .referenceImage(let image):
-            return .entity(image.entity)
+            return image.inspectedObject
         case .timeline:
             return InspectedObject.fromSelection(
                 clipIDs: selectedClipIds,
@@ -266,6 +266,9 @@ final class EditorViewModel {
             return "shot \(id) from the shotlist"
         case .shotUse(let shot, let entity):
             return "shot \(shot)'s use of \(entity.kind.rawValue) \(entity.id)"
+        case .projectReference(let id):
+            guard let image = projectReferenceImage(id) else { return "a project reference input" }
+            return "the project reference input \u{201C}\(image.name)\u{201D} (\(image.path))"
         }
     }
 
@@ -1293,6 +1296,8 @@ final class EditorViewModel {
             return findClip(id: id) == nil ? nil : object
         case .mediaAsset(let id):
             return mediaAssets.contains { $0.id == id } ? object : nil
+        case .projectReference(let id):
+            return projectReferenceImage(id) == nil ? nil : object
         default:
             return object
         }

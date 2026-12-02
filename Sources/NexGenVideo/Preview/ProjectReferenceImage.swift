@@ -3,12 +3,48 @@ import NexGenEngine
 import SwiftUI
 
 struct ProjectReferenceImage: Equatable, Sendable {
+    enum Subject: Equatable, Sendable {
+        case entity(BibleEntityRef)
+        case generationInput(assetID: String, sha256: String)
+    }
+
     let projectHome: URL
     let path: String
     let name: String
-    let entity: BibleEntityRef
+    let subject: Subject
 
-    var id: String { "reference:\(projectHome.path):\(entity.compositeID):\(path)" }
+    init(projectHome: URL, path: String, name: String, subject: Subject) {
+        self.projectHome = projectHome
+        self.path = path
+        self.name = name
+        self.subject = subject
+    }
+
+    init(projectHome: URL, path: String, name: String, entity: BibleEntityRef) {
+        self.init(projectHome: projectHome, path: path, name: name, subject: .entity(entity))
+    }
+
+    var id: String {
+        switch subject {
+        case .entity(let entity): "reference:\(projectHome.path):\(entity.compositeID):\(path)"
+        case .generationInput(let assetID, _): "reference:\(projectHome.path):\(assetID):\(path)"
+        }
+    }
+
+    var inspectedObject: InspectedObject {
+        switch subject {
+        case .entity(let entity): .entity(entity)
+        case .generationInput(let assetID, _): .projectReference(assetID)
+        }
+    }
+
+    var expectedSHA256: String? {
+        if case .generationInput(_, let sha256) = subject { sha256 } else { nil }
+    }
+
+    var kindLabel: String {
+        if case .entity = subject { "Bible Sheet" } else { inspectedObject.kindLabel }
+    }
 }
 
 enum ProjectReferenceImageLoader {
@@ -24,6 +60,7 @@ struct ProjectReferenceImageView: View {
     let projectHome: URL?
     let path: String
     var compact = false
+    var expectedSHA256: String? = nil
     @Environment(EditorViewModel.self) private var editor
     @State private var image: NSImage?
     @State private var failed = false
@@ -33,12 +70,13 @@ struct ProjectReferenceImageView: View {
     private struct Identity: Equatable {
         let home: URL?
         let path: String
+        let sha256: String?
         let revision: Int
         let retry: Int
     }
 
     private var identity: Identity {
-        Identity(home: projectHome, path: path, revision: editor.engineStateRevision, retry: retry)
+        Identity(home: projectHome, path: path, sha256: expectedSHA256, revision: editor.engineStateRevision, retry: retry)
     }
 
     var body: some View {
@@ -51,7 +89,9 @@ struct ProjectReferenceImageView: View {
                     Text("Image unavailable")
                         .multilineTextAlignment(.center)
                     if !compact {
-                        Text("The reference image could not be read. Retry after restoring it, or revise the reference in Bible.")
+                        Text(expectedSHA256 == nil
+                            ? "The reference image could not be read. Retry after restoring it, or revise the reference in Bible."
+                            : "The recorded input revision is missing or changed. Restore it, then retry.")
                             .fixedSize(horizontal: false, vertical: true)
                         Button("Retry") { retry += 1 }
                             .buttonStyle(.capsule(.secondary, size: .regular))
@@ -74,8 +114,10 @@ struct ProjectReferenceImageView: View {
         image = nil
         failed = false
         let data = await Task.detached(priority: .utility) { () -> Data? in
-            guard let home = request.home else { return nil }
-            return try? ProjectReferenceImageLoader.bytes(projectHome: home, path: request.path)
+            guard let home = request.home,
+                  let bytes = try? ProjectReferenceImageLoader.bytes(projectHome: home, path: request.path),
+                  request.sha256 == nil || FileDigest.sha256(of: bytes) == request.sha256 else { return nil }
+            return bytes
         }.value
         guard !Task.isCancelled, request == identity else { return }
         image = data.flatMap { NSImage(data: $0) }

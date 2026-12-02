@@ -42,16 +42,15 @@ enum ProductionObjectContextAcceptance {
                 guard editor.projectId == identity, editor.usesProductionPlanningV2,
                       let readContext = ProductionObjectNavigation.Context(editor) else { throw failure("Opening the copy changed its authenticated production identity.") }
                 let navigation = try await Task.detached { try ProductionObjectNavigation.read(readContext) }.value
-                guard let link = navigation.links.first(where: { $0.input != nil && !$0.referenceAssetIDs.isEmpty }),
-                      let input = link.input, let originalID = link.referenceAssetIDs.first,
-                      let reference = editor.mediaAssets.first(where: { $0.id == originalID }),
-                      editor.clipFor(id: link.clipID) != nil, let currentPackage = link.package else {
+                guard let chosen = await conditioningReference(navigation, editor: editor, home: home),
+                      let input = chosen.link.input, let currentPackage = chosen.link.package else {
                     throw failure("This owner path needs a genuinely generated assembled clip with an actual project-local conditioning reference.")
                 }
+                let link = chosen.link, projectReference = chosen.reference, originalID = projectReference.id
                 let packageID = currentPackage.id
                 let mediaURL = try requireURL(editor.mediaResolver.resolveURL(for: link.mediaID))
                 let outputSHA = try await Task.detached { try FileDigest.sha256(of: mediaURL) }.value
-                let originalURL = reference.url
+                let originalURL = projectReference.url
                 let isolatedHome = home.resolvingSymlinksInPath().standardizedFileURL
                 let originalProject = savedProject.resolvingSymlinksInPath().standardizedFileURL
                 let resolvedReference = originalURL.resolvingSymlinksInPath().standardizedFileURL
@@ -80,7 +79,7 @@ enum ProductionObjectContextAcceptance {
                 try JSONEncoder().encode(input).write(to: directory.appendingPathComponent("actual-generation-input.json"))
                 try PlanningWriterIO.json(currentPackage).write(to: directory.appendingPathComponent("actual-generation-package.json"))
                 try FileManager.default.copyItem(at: mediaURL, to: directory.appendingPathComponent("actual-assembled-source.mov"))
-                try FileManager.default.copyItem(at: reference.url, to: directory.appendingPathComponent("actual-input-reference"))
+                try FileManager.default.copyItem(at: originalURL, to: directory.appendingPathComponent("actual-input-reference"))
                 let canonical = try await canonicalBytes(root)
                 guard let bounds = window.contentView?.bounds, bounds.size == AppTheme.Window.projectMin else {
                     throw failure("The actual minimum document viewport changed.")
@@ -156,11 +155,16 @@ enum ProductionObjectContextAcceptance {
                 try driver.capture("changed-original-refused", target: window)
                 try referenceBytes.write(to: originalURL, options: .atomic); referenceRestored = true
                 try await driver.click("asset.\(link.mediaID).original.\(originalID)", in: window)
-                try await driver.wait("actual input reference selected") {
-                    guard case .mediaAsset(let id, _, _) = editor.activePreviewTab, id == originalID else { return false }
-                    return editor.inspectedObject == .mediaAsset(originalID)
+                try await driver.wait("actual project input reference opened") {
+                    guard case .referenceImage(let image) = editor.activePreviewTab, image.projectHome == home,
+                          image.path == projectReference.path,
+                          image.subject == .generationInput(assetID: originalID, sha256: referenceSHA),
+                          editor.inspectedObject == .projectReference(originalID) else { return false }
+                    return driver.state("preview.reference.image", in: window) == true
+                        && driver.text("preview.reference.image", in: window) == projectReference.path
                         && driver.state("production.object.shot." + link.shotID, in: window) == true
                 }
+                let visibleReferencePath = driver.text("preview.reference.image", in: window) ?? ""
                 try driver.capture("actual-reference", target: window)
                 let referenceRelation = driver.text("production.object.shot." + link.shotID, in: window) ?? ""
                 guard referenceRelation.hasSuffix(" · Reference input") else { throw failure("The actual original reference relation did not identify its purpose.") }
@@ -170,7 +174,8 @@ enum ProductionObjectContextAcceptance {
                 }
                 try driver.record("verified object navigation", fields: ["shotID": link.shotID, "clipID": link.clipID,
                     "mediaID": link.mediaID, "referenceAssetID": originalID, "generationPackageID": packageID,
-                    "isolatedReferencePath": isolatedReferencePath,
+                    "isolatedReferencePath": isolatedReferencePath, "referenceKind": "project",
+                    "visibleReferencePath": visibleReferencePath,
                     "modelID": input.model, "outputSHA256": outputSHA, "referenceSHA256": referenceSHA,
                     "visibleModelID": visibleModel, "visibleSubmittedPrompt": visiblePrompt, "visibleGenerationReceipt": visibleReceipt,
                     "visiblePlacedRelation": placedRelation, "visibleReferenceRelation": referenceRelation,
@@ -328,6 +333,24 @@ enum ProductionObjectContextAcceptance {
         }
         try JSONSerialization.data(withJSONObject: results, options: [.prettyPrinted, .sortedKeys]).write(to: output.appendingPathComponent("object-context-result.json"))
         return results
+    }
+
+    private struct ConditioningReference {
+        let link: ProductionObjectNavigation.Link
+        let reference: GenerationPackageInputs.ProjectReference
+    }
+    private static func conditioningReference(_ navigation: ProductionObjectNavigation.Snapshot, editor: EditorViewModel,
+                                              home: URL) async -> ConditioningReference? {
+        for link in navigation.links where link.input != nil && editor.clipFor(id: link.clipID) != nil {
+            guard let package = link.package else { continue }
+            for id in link.referenceAssetIDs {
+                guard let receipt = package.payload.references.first(where: { $0.assetID == id }),
+                      GenerationPackageInputs.isProjectReference(receipt) else { continue }
+                let status = await Task.detached { GenerationPackageInputs.projectReferenceStatus(receipt, package: package, home: home) }.value
+                if case .verified(let file)? = status, file.type == .image { return .init(link: link, reference: file) }
+            }
+        }
+        return nil
     }
 
     private struct LegacyFixture { let session: ChatSession; let sourceSessionID: UUID }

@@ -30,7 +30,7 @@ struct LedgerData: Decodable, Sendable, Equatable {
         case .entity(let ref): "\(ref.kind.rawValue):\(ref.id)"
         case .shot(let id): "shot:\(id)"
         case .look: "look"
-        case .clip, .mediaAsset, .shotUse: nil
+        case .clip, .mediaAsset, .shotUse, .projectReference: nil
         }
     }
 }
