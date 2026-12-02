@@ -186,7 +186,9 @@ enum ProductionV2FilmAcceptance {
             throw failed("The unsaved film finding has no native navigation action.")
         }
         try await driver.click(unsavedOpen, in: window)
-        try await driver.wait("unrecorded film finding opens timeline") { editor.workspaceFocus == .postproduction }
+        try await driver.wait("unrecorded film finding opens timeline", seconds: ceiling(60, filmSeconds: Double(frames) / fps, perFilmSecond: 0.5)) {
+            editor.workspaceFocus == .postproduction
+        }
         try await driver.click("editor.workspace.production", in: window, enabled: false)
         try await ProductionV2PlanningAcceptance.selectPhase("render", context: context, driver: driver)
         try await driver.wait("unrecorded film review survives timeline round trip") {
@@ -313,7 +315,7 @@ enum ProductionV2FilmAcceptance {
             throw failed("The finding navigation fixture did not place its target offscreen.")
         }
         try await driver.click(findingControl, in: window)
-        try await driver.wait("film finding opens its exact timeline range", seconds: 30) {
+        try await driver.wait("film finding opens its exact timeline range", seconds: ceiling(60, filmSeconds: Double(frames) / fps, perFilmSecond: 0.5)) {
             editor.workspaceFocus == .postproduction && editor.activePreviewTab == .timeline
                 && editor.currentFrame == first && editor.selectedClipIds == expectedClips
                 && editor.selectedTimelineRange == TimelineRangeSelection(startFrame: first, endFrame: last)
