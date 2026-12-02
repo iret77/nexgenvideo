@@ -220,6 +220,15 @@ final class EditorViewModel {
             requiresDirection: true, originContext: context.hint)
     }
 
+    /// Outside the Storyboard and V2 Shot List inspectors, any non-clip object stays inspectable; task capture shares this rule.
+    func productionInspectorPresents(_ object: InspectedObject) -> Bool {
+        guard cockpitTab != .storyboard, !(cockpitTab == .shotlist && usesProductionPlanningV2) else { return false }
+        switch object {
+        case .entity, .look, .shot, .shotUse, .mediaAsset, .projectReference: return true
+        case .clip: return false
+        }
+    }
+
     /// Agent grounding: one line describing what the user is currently inspecting/selecting, so scoped
     /// prose ("make this warmer") resolves against the selection instead of a guess — the Photoshop
     /// scope principle (docs/UI_UX_CONCEPT.md §4). Nil when nothing is selected.

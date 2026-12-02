@@ -135,13 +135,7 @@ struct AgentTaskSelectionContext: Codable, Sendable, Equatable {
         // A recorded generation input is hash-bound evidence, not an object agent tools can revise.
         if case .projectReference = object { return false }
         guard editor.workspaceFocus == .production else { return true }
-        guard editor.cockpitTab != .storyboard, !(editor.cockpitTab == .shotlist && editor.usesProductionPlanningV2) else { return false }
-        switch object {
-        case .entity, .look: return editor.cockpitTab == .bible
-        case .shot, .shotUse: return editor.cockpitTab == .shotlist || editor.cockpitTab == .review
-        case .mediaAsset: return true
-        case .clip, .projectReference: return false
-        }
+        return editor.productionInspectorPresents(object)
     }
 
     @MainActor
