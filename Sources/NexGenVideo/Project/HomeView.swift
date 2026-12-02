@@ -588,15 +588,20 @@ final class HomeWindowController: NSWindowController, NSWindowDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// AppKit collapses a shown window to its minimum when its frame leaves the screen or falls below that minimum.
+    /// AppKit's order-in screen adjustment can reset a hidden window to its minimum even when its frame fits the screen.
     override func showWindow(_ sender: Any?) {
-        if let window {
-            let visible = Self.visibleFrame(of: window)
-            let frame = window.isVisible ? window.frame : WindowGeometry.clampToScreen(window.frame, visible: visible)
-            Self.fitMinimum(window, visible: visible, within: frame.size)
-            if frame != window.frame { window.setFrame(frame, display: false) }
-        }
+        guard let window else { return super.showWindow(sender) }
+        let hidden = !window.isVisible, chosen = window.frame
+        Self.place(window, frame: chosen, clamped: hidden)
         super.showWindow(sender)
+        if hidden { Self.place(window, frame: chosen, clamped: true) }
+    }
+
+    private static func place(_ window: NSWindow, frame chosen: NSRect, clamped: Bool) {
+        let visible = visibleFrame(of: window)
+        let frame = clamped ? WindowGeometry.clampToScreen(chosen, visible: visible) : chosen
+        fitMinimum(window, visible: visible, within: frame.size)
+        if frame != window.frame { window.setFrame(frame, display: window.isVisible) }
     }
 
     func windowDidChangeScreen(_ notification: Notification) {
