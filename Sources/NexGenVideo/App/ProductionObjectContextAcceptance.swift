@@ -272,6 +272,7 @@ enum ProductionObjectContextAcceptance {
                 }
                 let retainedAfterCancel = service.sessions.contains { $0.id == seed.id }
                 if !editor.agentConversationHistoryPresented {
+                    try await driver.wait("document window key before reopening history") { window.isKeyWindow }
                     try await AppNativeMenuAcceptance.choose(["Agent", "Conversation History"], in: window, driver: driver)
                     let reopenedHistory = try await containing("agent.history.search", driver: driver)
                     try await driver.fill("agent.history.search", value: seed.title, in: reopenedHistory)
@@ -291,7 +292,9 @@ enum ProductionObjectContextAcceptance {
                     let done = try await containing("agent.sessions.done", driver: driver)
                     try await driver.click("agent.sessions.done", in: done)
                 }
-                try await driver.wait("actual document is dirty before native history Save") { document.isDocumentEdited }
+                try await driver.wait("actual document is dirty before native history Save") {
+                    document.isDocumentEdited && window.isKeyWindow && !editor.agentConversationHistoryPresented
+                }
                 try driver.record("before native history Save", fields: ["documentDirty": document.isDocumentEdited])
                 try driver.pressKey(1, characters: "s", modifiers: .command, in: window)
                 try await driver.wait("native conversation deletion saved", seconds: 30) { !document.isDocumentEdited }
@@ -390,6 +393,7 @@ enum ProductionObjectContextAcceptance {
     }
 
     private static func markTimeline(first: Int, end: Int, editor: EditorViewModel, driver: ProductionVisualSourcesDriver) async throws {
+        try await GenericNLEAcceptance.settledTimeline(in: driver.window, driver: driver)
         for frame in [first, end] {
             for _ in 0..<12 {
                 let timeline = try timelineView(driver.window)
