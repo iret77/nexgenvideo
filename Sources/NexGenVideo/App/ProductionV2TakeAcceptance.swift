@@ -183,6 +183,8 @@ enum ProductionV2TakeAcceptance {
         guard new.count == 1, let range = new.first, range.review.range.startFrame == firstFrame,
               range.review.range.endFrame == endFrame, range.review.findings == rangeFindings,
               range.review.source == snapshot.take.output else { throw failed("The saved native range differs from its actual source and findings.") }
+        // The audio toggle appears with the saved range but stays disabled until the saved list has reloaded.
+        try await driver.wait("saved range controls enabled", seconds: 30) { driver.state("take.range.discard", in: sheet) == true }
         try await driver.click("take.range.audio", in: sheet, enabled: false)
         try await driver.wait("include source audio selected") { driver.state("take.range.audio", in: sheet) == true }
         try await driver.click("take.range.use." + range.id, in: sheet)
