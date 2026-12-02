@@ -588,21 +588,28 @@ final class HomeWindowController: NSWindowController, NSWindowDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    /// AppKit collapses a shown window to its minimum when its frame leaves the screen or falls below that minimum.
     override func showWindow(_ sender: Any?) {
-        if let window { Self.fitMinimum(window, visible: Self.visibleFrame(of: window)) }
+        if let window {
+            let visible = Self.visibleFrame(of: window)
+            let frame = window.isVisible ? window.frame : WindowGeometry.clampToScreen(window.frame, visible: visible)
+            Self.fitMinimum(window, visible: visible, within: frame.size)
+            if frame != window.frame { window.setFrame(frame, display: false) }
+        }
         super.showWindow(sender)
     }
 
     func windowDidChangeScreen(_ notification: Notification) {
         guard let window else { return }
-        Self.fitMinimum(window, visible: Self.visibleFrame(of: window))
+        Self.fitMinimum(window, visible: Self.visibleFrame(of: window), within: window.frame.size)
     }
 
-    /// A minimum taller than the screen makes AppKit narrow Home whenever it is shown again.
-    private static func fitMinimum(_ window: NSWindow, visible: NSRect) {
-        let minimum = NSWindow.frameRect(forContentRect: NSRect(origin: .zero, size: AppTheme.Window.homeMin),
+    private static func fitMinimum(_ window: NSWindow, visible: NSRect, within frame: NSSize? = nil) {
+        let content = NSWindow.frameRect(forContentRect: NSRect(origin: .zero, size: AppTheme.Window.homeMin),
                                          styleMask: window.styleMask.subtracting(.fullSizeContentView)).size
-        window.minSize = NSSize(width: min(minimum.width, visible.width), height: min(minimum.height, visible.height))
+        let bound = frame ?? visible.size
+        window.minSize = NSSize(width: min(content.width, visible.width, bound.width),
+                                height: min(content.height, visible.height, bound.height))
     }
 
     private static func visibleFrame(of window: NSWindow) -> NSRect {
