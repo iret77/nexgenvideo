@@ -132,7 +132,8 @@ jobs:
             ${{ runner.temp }}/bpy-source-closure/*.json
             !${{ runner.temp }}/bpy-source-closure/verified-sources.json
           if-no-files-found: error
-          retention-days: 30
+          # Pinned corresponding source must outlive a release candidate until its release asset exists.
+          retention-days: 90
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: failure() || cancelled()

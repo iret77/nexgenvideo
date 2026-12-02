@@ -53,7 +53,8 @@ Every retained file is rehashed against the current original URL/checksum before
 notices and the final manifest are rebuilt from current metadata. A changed workflow still requires
 a fresh binary measurement. Successful artifacts keep the final tar rather than a duplicate full
 download cache; failed artifacts keep the verified subset for the next explicit continuation.
-Partial source artifacts are retained for seven days, successful evidence for 30 days.
+Partial source artifacts are retained for seven days, successful source artifacts for 90 days and
+successful binary evidence for 30 days.
 Cancellation or timeout may prevent upload; reuse requires an actually uploaded artifact,
 not progress metadata or the fact that files once existed in the terminated job.
 
