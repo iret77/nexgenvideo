@@ -219,7 +219,7 @@ enum PatternRecommendationsAcceptance {
             }
             _ = try await retain("none", snapshot: try await PatternRecommendationsStore.capture(editor: editor, mode: before.mode, excluded: before.excluded))
             let afterGates = try Data(contentsOf: root.appendingPathComponent(PipelineLayout.gatesFile))
-            // Each canonical Brief write rewinds Brief onward and restamps its notes; approvals must stay.
+            // A pattern choice must leave every phase approval unchanged.
             func approvals(_ bytes: Data) throws -> [[String]] {
                 let gates = try YAMLCoding.decode(Gates.self, from: String(decoding: bytes, as: UTF8.self))
                 return [[gates.project, gates.schema]] + gates.gates.sorted { $0.key < $1.key }.map {
