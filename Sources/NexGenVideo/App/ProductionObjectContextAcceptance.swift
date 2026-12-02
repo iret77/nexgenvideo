@@ -198,7 +198,13 @@ enum ProductionObjectContextAcceptance {
                     let visibleStagedTitle = driver.text("agent.task.staged", in: window) ?? ""
                     guard let staged = service.pendingFunction, let hint = staged.originContext,
                           try selection(hint) == expected else { throw failure("The staged task title and actual selection snapshot differ.") }
-                    if switchAfterStaging { try await productionShot() }
+                    if switchAfterStaging {
+                        try await productionShot()
+                        if !editor.productionActivityVisible { try await driver.click("production.ai", in: window) }
+                        try await driver.wait("frozen task visible after workspace change " + kind) {
+                            editor.productionActivityVisible && driver.text("agent.task.staged", in: window) == "Revise: " + expectedLabel
+                        }
+                    }
                     try await driver.fill("agent.composer.input", value: "Describe only this captured \(kind); do not change the project.", in: window)
                     try await driver.click("agent.task.run", in: window)
                     try await driver.wait("actual runtime request " + kind, seconds: 30) { runtime.requests.count == count + 1 && !service.isStreaming }
@@ -232,7 +238,6 @@ enum ProductionObjectContextAcceptance {
                 try await productionShot()
                 try await driver.click("production.object.clip." + link.clipID, in: window)
                 if !editor.mediaPanelVisible { try await AppNativeMenuAcceptance.choose(["View", "Sidebar"], in: window, driver: driver) }
-                try await driver.click("media.breadcrumb.__root__", in: window)
                 try await driver.menu("media.menu.View", title: MediaBrowserViewMode.flat.title, in: window)
                 try await driver.click("media.asset." + link.mediaID, in: window)
                 try await driver.wait("actual source range controls") { driver.state("source.in." + link.mediaID, in: window) == true }

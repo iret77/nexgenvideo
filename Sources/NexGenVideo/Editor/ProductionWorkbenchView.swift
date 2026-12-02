@@ -91,6 +91,7 @@ struct ProductionInspectorView: View {
 struct WorkbenchStatusBar: View {
     @Environment(EditorViewModel.self) private var editor
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var isEnabled
     @State private var showsBudget = false
     @State private var showsExports = false
 
@@ -128,7 +129,7 @@ struct WorkbenchStatusBar: View {
             }
             .background {
                 if WorkspaceUIAcceptance.isRequested || ChatHangReplay.isRequested {
-                    AppRelaunchClickProbe(identifier: "production.ai")
+                    AppRelaunchClickProbe(identifier: "production.ai", acceptanceState: isEnabled)
                         .allowsHitTesting(false)
                 }
             }
