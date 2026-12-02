@@ -256,7 +256,7 @@ struct AssetProvenanceSection: View {
             .buttonStyle(.inlineAction()).disabled(checkingOriginal)
             .background {
                 if WorkspaceUIAcceptance.isRequested {
-                    AppRelaunchClickProbe(identifier: "asset.\(asset.id).original.\(referenceID)")
+                    AppRelaunchClickProbe(identifier: "asset.\(asset.id).original.\(referenceID)", acceptanceState: !checkingOriginal)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .allowsHitTesting(false)
                 }
