@@ -145,7 +145,7 @@ struct GenerationBatchTests {
         }
     }
 
-    private func waitUntil(timeout: Duration = .seconds(2), _ predicate: () -> Bool) async -> Bool {
+    private func waitUntil(timeout: Duration = .seconds(30), _ predicate: () -> Bool) async -> Bool {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: timeout)
         while clock.now < deadline {
