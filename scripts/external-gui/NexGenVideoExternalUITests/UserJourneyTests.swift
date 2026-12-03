@@ -94,7 +94,7 @@ final class UserJourneyTests: XCTestCase {
         let source = URL(fileURLWithPath: try string("source"))
         try openPanel(source)
         let sourceTitle = source.deletingPathExtension().lastPathComponent
-        let assetLabel = app.staticTexts[sourceTitle]
+        let assetLabel = app.buttons[sourceTitle]
         try wait("imported readable source title") { assetLabel.exists && assetLabel.isHittable }
         try key("s", modifiers: .command)
         try wait("saved media manifest") { (try? self.manifest(project).count) == 1 }
