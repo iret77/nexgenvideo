@@ -426,14 +426,20 @@ def verify_manifest(manifest, source, run_id):
     return manifest
 
 
-def internal_image_evidence(run, jobs, source):
+def internal_image_evidence(run, jobs, source, *, harness_paths=None):
     run_id = run['id']
+    harness = source if harness_paths is None else os.environ['GITHUB_SHA']
     require(run.get('run_attempt') == 1 and run.get('actor', {}).get('login') == 'iret77'
             and run.get('head_branch') == 'iret77/rc-delivery-base-795' and run.get('head_sha') == source
-            and source == os.environ['GITHUB_SHA'] == subprocess.check_output(
+            and harness == os.environ['GITHUB_SHA'] == subprocess.check_output(
                 ['git', 'rev-parse', 'HEAD'], text=True, timeout=30).strip()
             and not subprocess.check_output(['git', 'status', '--porcelain', '--untracked-files=no'], timeout=30),
             'Internal image requires its exact reviewed checkout')
+    if harness != source:
+        subprocess.run(['git', 'merge-base', '--is-ancestor', source, harness], check=True, timeout=30)
+        changed = subprocess.check_output(['git', 'diff', '--no-renames', '--name-only', '-z', source, harness], timeout=30)
+        require(not set(filter(None, changed.decode().split('\0'))) - set(harness_paths),
+                'Internal image harness changed product inputs')
     inventory = api(f'actions/runs/{run_id}/artifacts?per_page=100')
     require(inventory['total_count'] == len(inventory['artifacts']), 'Incomplete internal image inventory')
 

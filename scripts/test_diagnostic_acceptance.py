@@ -1107,6 +1107,65 @@ class SignedBpyCandidateTests(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 verify_signed_journey(*arguments, [*SIGNED_JOURNEY_HARNESS_PATHS, path])
 
+    def test_internal_image_accepts_only_its_scope_harness_without_cohort_widening(self):
+        import app_cohort_v2
+        import release_checkpoint
+        self.artifact['name'] = 'release-user-journey-input'
+        self.jobs = dict(total_count=2, jobs=[*self.jobs['jobs'], dict(name='acceptance-pending', conclusion='failure')])
+        arguments = [self.run, self.jobs, self.artifact, 12, self.source, 34, self.digest]
+        mounted = dict(sourceSHA=self.source, dmgSHA256='d' * 64)
+        tooling = ['scripts/external-gui/NexGenVideoExternalUITests/UserJourneyTests.swift', 'scripts/release_checkpoint.py']
+        for paths, packaging, accepted in (([], None, True), (tooling, None, True),
+                                           (tooling + ['Sources/NexGenVideo/App/NexGenVideoApp.swift'], None, False),
+                                           (['Package.resolved'], None, False), (['scripts/app_cohort_v2.py'], None, False),
+                                           ([], dict(producerSourceSHA=self.source), False)):
+            with self.subTest(paths=paths, packaging=packaging), \
+                    patch.object(release_checkpoint, 'internal_image_evidence', return_value=mounted) as evidence, \
+                    patch.object(app_cohort_v2, 'has_manifest', return_value=True), \
+                    patch.object(app_cohort_v2, 'consumer_paths', return_value={'scripts/app_cohort_v2.py'}) as cohort:
+                options = {} if packaging is None else {'packaging': packaging}
+                if accepted:
+                    self.assertEqual(verify_signed_journey(*arguments, paths, **options), mounted)
+                    evidence.assert_called_once_with(self.run, self.jobs, self.source,
+                                                     harness_paths=SIGNED_JOURNEY_HARNESS_PATHS)
+                else:
+                    with self.assertRaises(ValueError):
+                        verify_signed_journey(*arguments, paths, **options)
+                    evidence.assert_not_called()
+                cohort.assert_not_called()
+
+    def test_internal_image_checkout_gate_binds_a_clean_descendant_harness(self):
+        import release_checkpoint as checkpoint
+        source, harness = 'a' * 40, 'c' * 40
+        run = dict(id=12, run_attempt=1, actor=dict(login='iret77'), head_branch='iret77/rc-delivery-base-795',
+                   head_sha=source)
+        tooling = ['scripts/external-gui/NexGenVideoExternalUITests/UserJourneyTests.swift', 'scripts/release_checkpoint.py']
+        for variant, head, environment, scope, changed, error in (
+                ('exact', source, source, None, [], RuntimeError),
+                ('exact-scoped', source, source, SIGNED_JOURNEY_HARNESS_PATHS, [], RuntimeError),
+                ('descendant', harness, harness, SIGNED_JOURNEY_HARNESS_PATHS, tooling, RuntimeError),
+                ('unscoped-descendant', harness, harness, None, tooling, ValueError),
+                ('product', harness, harness, SIGNED_JOURNEY_HARNESS_PATHS, tooling + ['Package.resolved'], ValueError),
+                ('other-scope', harness, harness, SIGNED_BPY_HARNESS_PATHS, tooling, ValueError),
+                ('foreign-checkout', source, harness, SIGNED_JOURNEY_HARNESS_PATHS, [], ValueError),
+                ('dirty', harness, harness, SIGNED_JOURNEY_HARNESS_PATHS, tooling, ValueError),
+                ('unrelated', harness, harness, SIGNED_JOURNEY_HARNESS_PATHS, tooling, subprocess.CalledProcessError)):
+            def check_output(arguments, **options):
+                if 'rev-parse' in arguments: return head
+                if 'status' in arguments: return b' M Package.swift' if variant == 'dirty' else b''
+                self.assertEqual(arguments[-2:], [source, harness])
+                return '\0'.join(changed).encode()
+            def run_git(arguments, **options):
+                self.assertEqual(arguments[-2:], [source, harness])
+                if variant == 'unrelated': raise subprocess.CalledProcessError(1, arguments)
+                return subprocess.CompletedProcess(arguments, 0)
+            with self.subTest(variant=variant), patch.dict(os.environ, GITHUB_SHA=environment), \
+                    patch.object(checkpoint.subprocess, 'check_output', side_effect=check_output), \
+                    patch.object(checkpoint.subprocess, 'run', side_effect=run_git), \
+                    patch.object(checkpoint, 'api', side_effect=RuntimeError('checkout accepted')), \
+                    self.assertRaises(error):
+                checkpoint.internal_image_evidence(run, dict(jobs=[]), source, harness_paths=scope)
+
 
 class BpyOpenCandidateTests(unittest.TestCase):
     def setUp(self):

@@ -35,6 +35,7 @@ SIGNED_JOURNEY_BASE_HARNESS_PATHS = SIGNED_BPY_HARNESS_PATHS | {
     "scripts/test_external_gui_test_bundle.py",
 }
 SIGNED_JOURNEY_HARNESS_PATHS = SIGNED_JOURNEY_BASE_HARNESS_PATHS | {
+    "scripts/release_checkpoint.py",
     ".github/workflows/segment-geometry-diagnostic.yml",
     "scripts/segment_geometry_diagnostic.swift",
     "scripts/export_color_diagnostic.swift",
@@ -353,8 +354,8 @@ def verify_signed_bpy(run, jobs, artifact, run_id, source_sha, artifact_id, dige
     import app_cohort_v2
     internal = any(job.get('name') == 'acceptance-pending' and job.get('conclusion') == 'failure'
                    for job in jobs.get('jobs', []))
-    if internal and (packaging is not None or changed_paths):
-        raise ValueError('Internal image must use its exact original source')
+    if internal and packaging is not None:
+        raise ValueError('Internal image must use its exact original packaging')
     if not internal and packaging is None and app_cohort_v2.has_manifest(source_sha):
         import os
         harness_paths = harness_paths | app_cohort_v2.consumer_paths(source_sha, os.environ['GITHUB_SHA'])
@@ -403,7 +404,7 @@ def verify_signed_bpy(run, jobs, artifact, run_id, source_sha, artifact_id, dige
         raise ValueError("application or build inputs changed; retained signed App cannot be used")
     if internal:
         from release_checkpoint import internal_image_evidence
-        return internal_image_evidence(run, jobs, source_sha)
+        return internal_image_evidence(run, jobs, source_sha, harness_paths=harness_paths)
 
 
 

@@ -217,7 +217,16 @@ jobs:
           if (scenario == 'normal-fresh-local-musicvideo' and os.environ.get('EXPECTED_PACK_SHA256')
               != '37fcee05d1ac334b20eb392c61cc3b7a94af165dc3b967c61602bc79d6dc4388'
               and os.environ['RETAINED_SOURCE'] != os.environ['GITHUB_SHA']):
-              raise SystemExit('The local-DMG case requires the qualified original Musicvideo pack lineage')
+              import subprocess
+              from verify_diagnostic_candidate import SIGNED_JOURNEY_HARNESS_PATHS
+              source, harness = os.environ['RETAINED_SOURCE'], os.environ['GITHUB_SHA']
+              lineage = re.fullmatch('[0-9a-f]{40}', source) and subprocess.run(
+                  ['git', 'merge-base', '--is-ancestor', source, harness], stdin=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL, timeout=30).returncode == 0
+              changed = subprocess.check_output(['git', 'diff', '--no-renames', '--name-only', '-z', source, harness],
+                  stdin=subprocess.DEVNULL, timeout=30).decode().split('\0') if lineage else []
+              if not lineage or set(filter(None, changed)) - SIGNED_JOURNEY_HARNESS_PATHS:
+                  raise SystemExit('The local-DMG case requires the qualified original Musicvideo pack lineage')
           if scenario == 'transport':
               if (mode != 'dmg' or scale != '1.5' or not os.environ['RETAINED_SOURCE']
                   or not re.fullmatch('[1-9][0-9]*', os.environ['VERIFIED_PR_RUN'])
