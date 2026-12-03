@@ -1791,6 +1791,12 @@ extension ToolExecutor {
                             + offerings.map(\.offeringID).joined(separator: ", ")
                             + ". Refresh provider capabilities or choose a fully supported route."
                     )
+                case .providerInputsUnsatisfiable(let reasons):
+                    throw ToolError(
+                        "No live provider route can take the inputs shot '\(shotId)' plans: "
+                            + reasons.joined(separator: " ")
+                            + " Choose a model whose schema accepts these inputs, or change the shot's inputs with the user's decision."
+                    )
                 default:
                     throw ToolError(
                         "The production route for shot '\(shotId)' is missing or stale: \(error)."

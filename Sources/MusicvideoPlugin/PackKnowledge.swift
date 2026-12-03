@@ -103,7 +103,7 @@ public enum PackKnowledge {
         return url
     }
 
-    /// Missing or invalid capability data fails closed as UNKNOWN_MODEL.
+    /// Missing or invalid family rules fail closed as MODEL_RULES_UNREADABLE.
     public static func modelCapabilitiesCatalogURL() -> URL? {
         guard let url = packDir("model-capabilities.json"),
               FileManager.default.fileExists(atPath: url.path) else { return nil }

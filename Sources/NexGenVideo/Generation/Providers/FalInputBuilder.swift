@@ -11,6 +11,7 @@ enum FalInputBuilder {
         model: FalModel,
         count: Int
     ) -> [String: Any] {
+        if let dialect = model.schemaDialect { return dialect.imageInput(p, count: count) }
         var input: [String: Any] = ["prompt": p.prompt]
         if count > 1 { input["num_images"] = count }   // 1 is every model's default; omit so edit models never see an unsupported field
         switch model.imageSize {
@@ -51,6 +52,7 @@ enum FalInputBuilder {
     }
 
     static func videoInput(_ p: VideoGenerationParams, model: FalModel) -> [String: Any] {
+        if let dialect = model.schemaDialect { return dialect.videoInput(p) }
         var input: [String: Any] = ["prompt": p.prompt]
         switch model.videoDuration {
         case .plainSeconds, .secondsOrAuto:
@@ -84,6 +86,7 @@ enum FalInputBuilder {
     }
 
     static func audioInput(_ p: AudioGenerationParams, model: FalModel) -> [String: Any] {
+        if let dialect = model.schemaDialect { return dialect.audioInput(p) }
         switch model.audioMode {
         case .tts:
             return ["text": p.prompt, "voice": p.voice ?? "Rachel"]
@@ -102,6 +105,7 @@ enum FalInputBuilder {
     }
 
     static func upscaleInput(_ p: UpscaleGenerationParams, model: FalModel) -> [String: Any] {
+        if let dialect = model.schemaDialect { return dialect.upscaleInput(p) }
         let urlField = (model.upscaleKind == .video) ? "video_url" : "image_url"
         var input: [String: Any] = [urlField: p.sourceURL]
         if let scaleFactor = p.scaleFactor {

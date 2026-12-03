@@ -14,14 +14,14 @@ struct PromptDialectRegistryTests {
         #expect(try dialect("higgsfield/grok-imagine-video").id == "grok-imagine")
     }
 
-    @Test("unknown and merely similar model variants fail closed")
-    func unsupportedFamilies() {
-        #expect(throws: PromptDialectRegistryError.self) {
-            try dialect("unverified/video-model")
-        }
-        #expect(throws: PromptDialectRegistryError.self) {
-            try dialect("fal-ai/minimax/hailuo-02/standard/text-to-video")
-        }
+    @Test("unknown families compile with the generic dialect; fal ids map to their verified family")
+    func unsupportedFamilies() throws {
+        #expect(try dialect("unverified/video-model").id == "generic-video")
+        #expect(try dialect("unverified/video-model").family == .generic)
+        #expect(try dialect("fal-ai/minimax/hailuo-02/standard/text-to-video").family == .generic)
+        #expect(try dialect("minimax/h3-max/image-to-video").id == "minimax-h3")
+        #expect(try dialect("fal-ai/veo3.1/fast").id == "veo")
+        #expect(try dialect("bytedance/seedance-2.0/fast/reference-to-video").id == "seedance")
     }
 
     private func dialect(_ modelID: String) throws -> VideoPromptDialectV1 {

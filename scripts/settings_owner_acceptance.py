@@ -48,7 +48,7 @@ def validate_result(output, isolated_home, baseline, target, scale, *, expected_
         "settings.tab.general", "settings.tab.providers", "settings.tab.models", "settings.tab.agent",
         "settings.tab.storage", "settings.tab.plugins", "settings.general.notifications", "settings.general.telemetry",
         "settings.providers.raw", "settings.provider.key.fal", "settings.provider.save.fal", "settings.provider.remove.fal",
-        "settings.models.enabled.fal-ai/qwen-image", "settings.models.search", "settings.research.accept",
+        "settings.models.setup.image_concept.remove.fal-ai/qwen-image", "settings.models.setup.image_concept.automatic", "settings.models.search", "settings.research.accept",
         "settings.research.decline",
         "settings.research.cancel", "settings.agent.backend", "settings.agent.key", "settings.agent.key.save",
         "settings.agent.key.remove", "settings.agent.mcp", "settings.mcp.add", "settings.mcp.name",

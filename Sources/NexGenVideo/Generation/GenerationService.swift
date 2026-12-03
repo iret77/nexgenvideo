@@ -493,7 +493,12 @@ final class GenerationService {
                         switch target.provider {
                         case .fal:
                             let data = try await FalClient(apiKey: key, session: self.reconciliation.session).result(endpoint: target.endpoint, requestId: requestID)
-                            urls = FalOutput.urls(from: data, shape: try Self.resumedFalOutputShape(package: specification.package))
+                            if let media = (FalModelRegistry.model(for: target.modelId)
+                                ?? FalModelRegistry.model(for: target.endpoint))?.schemaDialect?.output {
+                                urls = FalOutput.urls(from: data, media: media)
+                            } else {
+                                urls = FalOutput.urls(from: data, shape: try Self.resumedFalOutputShape(package: specification.package))
+                            }
                         case .runway:
                             let result = try await RunwayClient(apiKey: key, session: self.reconciliation.session).result(taskId: requestID)
                             urls = result.urls
@@ -1095,12 +1100,22 @@ final class GenerationService {
                     placeholders, "Unknown image model: \(endpoint)",
                     authorization: authorization, editor: editor, onFailure: onFailure)
             }
+            if let violation = falModel.schemaDialect?.imageRequestViolation(p, count: placeholders.count) {
+                return failBeforeSubmission(
+                    placeholders, Self.schemaViolationMessage(falModel, violation),
+                    authorization: authorization, editor: editor, onFailure: onFailure)
+            }
             input = FalInputBuilder.imageInput(p, model: falModel, count: placeholders.count)
             shape = .images
         case .video(let p):
             guard let falModel else {
                 return failBeforeSubmission(
                     placeholders, "Unknown video model: \(endpoint)",
+                    authorization: authorization, editor: editor, onFailure: onFailure)
+            }
+            if let violation = falModel.schemaDialect?.videoRequestViolation(p) {
+                return failBeforeSubmission(
+                    placeholders, Self.schemaViolationMessage(falModel, violation),
                     authorization: authorization, editor: editor, onFailure: onFailure)
             }
             let videoInput = FalInputBuilder.videoInput(p, model: falModel)
@@ -1128,12 +1143,22 @@ final class GenerationService {
                     placeholders, "Unknown audio model: \(endpoint)",
                     authorization: authorization, editor: editor, onFailure: onFailure)
             }
+            if let violation = falModel.schemaDialect?.audioRequestViolation(p) {
+                return failBeforeSubmission(
+                    placeholders, Self.schemaViolationMessage(falModel, violation),
+                    authorization: authorization, editor: editor, onFailure: onFailure)
+            }
             input = FalInputBuilder.audioInput(p, model: falModel)
             shape = .audio
         case .upscale(let p):
             guard let falModel else {
                 return failBeforeSubmission(
                     placeholders, "Unknown upscale model: \(endpoint)",
+                    authorization: authorization, editor: editor, onFailure: onFailure)
+            }
+            if let violation = falModel.schemaDialect?.upscaleRequestViolation(p) {
+                return failBeforeSubmission(
+                    placeholders, Self.schemaViolationMessage(falModel, violation),
                     authorization: authorization, editor: editor, onFailure: onFailure)
             }
             input = FalInputBuilder.upscaleInput(p, model: falModel)
@@ -1144,6 +1169,7 @@ final class GenerationService {
             endpoint: endpoint,
             input: input,
             shape: shape,
+            outputMedia: falModel?.schemaDialect?.output,
             placeholders: placeholders,
             editor: editor,
             authorization: authorization,
@@ -1407,10 +1433,15 @@ final class GenerationService {
         }
     }
 
+    nonisolated static func schemaViolationMessage(_ model: FalModel, _ violation: String) -> String {
+        "\(model.entry.displayName) cannot run this request: \(violation)"
+    }
+
     private func runFalJob(
         endpoint: String,
         input: [String: Any],
         shape: CatalogEntry.ResponseShape,
+        outputMedia: FalOutputMedia? = nil,
         placeholders: [MediaAsset],
         editor: EditorViewModel,
         authorization: GenerationAuthorization,
@@ -1439,7 +1470,8 @@ final class GenerationService {
                 editor: editor
             )
             let outputData = try await client.result(endpoint: endpoint, requestId: submittedId)
-            let urls = FalOutput.urls(from: outputData, shape: shape)
+            let urls = outputMedia.map { FalOutput.urls(from: outputData, media: $0) }
+                ?? FalOutput.urls(from: outputData, shape: shape)
             guard !urls.isEmpty else {
                 throw ProviderRunEndedError(message: "fal returned no output")
             }
@@ -2319,11 +2351,8 @@ final class GenerationService {
                 placeholders, "No placeholder was created for the ElevenLabs request.",
                 authorization: authorization, editor: editor, onFailure: onFailure)
         }
-        guard [
-            "fal-ai/elevenlabs/tts/multilingual-v2",
-            "fal-ai/elevenlabs/sound-effects",
-            "fal-ai/elevenlabs/music",
-        ].contains(endpoint) else {
+        let directTextToSpeech = ElevenLabsDirectCatalog.isTextToSpeechModel(endpoint)
+        guard ElevenLabsClient.directFalEndpointIDs.contains(endpoint) || directTextToSpeech else {
             return failBeforeSubmission(
                 placeholders, "Unsupported ElevenLabs model: \(endpoint)",
                 authorization: authorization, editor: editor, onFailure: onFailure)
@@ -2338,6 +2367,9 @@ final class GenerationService {
             )
             let audio: ElevenLabsClient.Audio
             switch endpoint {
+            case _ where directTextToSpeech:
+                audio = try await client.textToSpeech(
+                    text: params.prompt, voiceName: params.voice ?? "Rachel", modelID: endpoint)
             case "fal-ai/elevenlabs/tts/multilingual-v2":
                 audio = try await client.textToSpeech(text: params.prompt, voiceName: params.voice ?? "Rachel")
             case "fal-ai/elevenlabs/sound-effects":

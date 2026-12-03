@@ -122,8 +122,9 @@ enum SettingsOwnerAcceptance {
         for name in ["cache.bin", "index.bin", "model.bin"] { try Data(repeating: 7, count: 128).write(to: local.file(name)) }
         let preferences = ModelPreferences(defaults: defaults)
         let catalog = ModelCatalog(preferences: preferences)
-        guard let entry = FalModelRegistry.model(for: "fal-ai/qwen-image")?.entry else { throw GateBlocked("The actual image adapter fixture is missing.") }
-        catalog.load(entries: [entry])
+        guard let entry = FalModelRegistry.model(for: "fal-ai/qwen-image")?.entry,
+              let companion = FalModelRegistry.model(for: "fal-ai/flux/dev")?.entry else { throw GateBlocked("The actual image adapter fixture is missing.") }
+        catalog.load(entries: [entry, companion])
         // The store accepts only Application Support or the temporary directory; this one is the isolated home's.
         let storeURL = AppPaths.applicationSupport.appendingPathComponent("ModelCapabilityResearch", isDirectory: true)
             .appendingPathComponent(suite + ".json")
@@ -150,6 +151,7 @@ enum SettingsOwnerAcceptance {
                 return .init(candidate: candidate, proof: .init(cliVersion: "2.0.0", availableTools: [], usedTools: []))
             }, catalog: catalog)
         let services = try await services(local: local, catalog: catalog, preferences: preferences, research: research, pack: pack, isolatedHome: isolatedHome)
+        preferences.useSetups(from: catalog, activation: { services.activation() })
         let controller = SettingsWindowController(services: services, savesFrame: false)
         guard let window = controller.window else { throw GateBlocked("The actual Settings controller did not create its window.") }
         window.setContentSize(.init(width: 960, height: 640))
@@ -213,7 +215,7 @@ enum SettingsOwnerAcceptance {
             }
             try driver.capture("models-refreshing", target: window)
             local.catalogRefreshing = false
-            let discovered = FalModelRegistry.discoveredEntries(availableModelIds: [entry.id])
+            let discovered = FalModelRegistry.discoveredEntries(availableModelIds: [entry.id, companion.id])
             catalog.applyDiscovered(discovered, for: .fal)
             catalog.setProviderDiscoveryState(.ready(modelCount: discovered.count), for: .fal)
             try await driver.wait("model refresh finished and can be requested again") {
@@ -230,16 +232,22 @@ enum SettingsOwnerAcceptance {
             guard catalog.productionRouteCandidates(activation: services.activation()).contains(where: {
                 $0.modelID == entry.id && $0.candidate.providerActivated && $0.candidate.liveAvailable
             }) else { throw GateBlocked("The actual supported generation model was not executable before its visibility change.") }
-            try await driver.click(modelID, in: window)
+            let setupProbe = "settings.models.setup." + GenerationTask.imageConcept.rawValue
+            try await driver.wait("automatic setup cannot be reset") { driver.state(setupProbe + ".automatic", in: window) == false }
+            try await driver.click(setupProbe + ".remove." + entry.id, in: window)
             try await driver.wait("model hidden from actual generation candidates") {
-                !services.preferences.isEnabled(entry.id) && catalog.productionRouteCandidates(activation: services.activation()).allSatisfy { !$0.candidate.liveAvailable }
+                !services.preferences.isEnabled(entry.id) && catalog.productionRouteCandidates(activation: services.activation())
+                    .filter { $0.modelID == entry.id }.allSatisfy { !$0.candidate.liveAvailable }
+                    && driver.state(setupProbe + ".automatic", in: window) == true
             }
-            guard !ModelPreferences(defaults: defaults).isEnabled(entry.id) else { throw GateBlocked("The model preference did not persist.") }
-            try await driver.click(modelID, in: window)
+            guard ModelPreferences(defaults: defaults).manualSetups[.imageConcept] == [companion.id] else {
+                throw GateBlocked("The manual setup did not persist.")
+            }
+            try await driver.click(setupProbe + ".automatic", in: window)
             try await driver.wait("model re-enabled in actual generation candidates") {
                 services.preferences.isEnabled(entry.id) && catalog.productionRouteCandidates(activation: services.activation()).contains {
                     $0.modelID == entry.id && $0.candidate.providerActivated && $0.candidate.liveAvailable
-                }
+                } && driver.state(setupProbe + ".automatic", in: window) == false
             }
             try await researchLifecycle(local: local, catalog: catalog, research: research, modelID: entry.id, driver: driver, window: window)
             try await agentLifecycle(local: local, services: services, driver: driver, window: window)

@@ -3,5 +3,6 @@ MCPB/nexgen.mcpb
 Images
 Changelog
 ModelCapabilities
+ModelKnowledge
 FCPXML DTDs
 ProductionWorkflow

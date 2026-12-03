@@ -1,0 +1,370 @@
+{
+  "schema": "model-knowledge/v1",
+  "observedAt": "2026-12-03",
+  "identity": {
+    "hostingSegments": ["fal-ai", "fal"],
+    "vendorSegments": [
+      "alibaba", "blackforestlabs", "bria", "bytedance", "clarityai", "elevenlabs", "google", "heygen",
+      "ideogram", "kling", "krea", "lightricks", "luma", "minimax", "mureka", "openai", "pixverse",
+      "recraft", "topaz", "veed", "wan", "xai"
+    ],
+    "tierMarkers": [
+      { "token": "fast", "tier": "draft" },
+      { "token": "turbo", "tier": "draft" },
+      { "token": "flash", "tier": "draft" },
+      { "token": "lite", "tier": "draft" },
+      { "token": "mini", "tier": "draft" },
+      { "token": "schnell", "tier": "draft" },
+      { "token": "highspeed", "tier": "draft" },
+      { "token": "distilled", "tier": "draft" },
+      { "token": "distill", "tier": "draft" },
+      { "token": "lightning", "tier": "draft" },
+      { "token": "realtime", "tier": "draft" },
+      { "token": "draft", "tier": "draft", "finalSegmentOnly": true },
+      { "token": "standard", "tier": "production" },
+      { "token": "std", "tier": "production" },
+      { "token": "pro", "tier": "premium" },
+      { "token": "max", "tier": "premium" },
+      { "token": "ultra", "tier": "premium" },
+      { "token": "hd", "tier": "premium" },
+      { "token": "4k", "tier": "premium" },
+      { "token": "prime", "tier": "premium" },
+      { "token": "premium", "tier": "premium" },
+      { "token": "master", "tier": "premium" },
+      { "token": "quality", "tier": "premium" }
+    ],
+    "variantTokens": ["us", "preview", "base", "small", "medium", "large"],
+    "labels": [
+      { "token": "4k", "label": "4K" },
+      { "token": "hd", "label": "HD" },
+      { "token": "us", "label": "US" },
+      { "token": "sfx", "label": "SFX" },
+      { "token": "vace", "label": "VACE" }
+    ],
+    "families": [
+      {
+        "key": "minimax-hailuo",
+        "name": "MiniMax Hailuo",
+        "patterns": ["minimax/h{version}", "fal-ai/minimax/hailuo-{version}", "fal-ai/minimax/video-{version}"],
+        "variantTokens": ["live", "director"]
+      },
+      {
+        "key": "minimax-image",
+        "name": "MiniMax Image",
+        "patterns": ["minimax/h{version}-image", "fal-ai/minimax/image-{version}"]
+      },
+      {
+        "key": "minimax-speech",
+        "name": "MiniMax Speech",
+        "patterns": ["fal-ai/minimax/speech-{version}", "fal-ai/minimax/preview/speech-{version}", "fal-ai/minimax/voice"]
+      },
+      {
+        "key": "minimax-music",
+        "name": "MiniMax Music",
+        "patterns": ["fal-ai/minimax-music", "minimax/music-{version}"]
+      },
+      {
+        "key": "kling",
+        "name": "Kling",
+        "patterns": ["fal-ai/kling-video", "fal-ai/kling-video/v{version}", "fal-ai/kling-image/v{version}", "kling/v{version}"],
+        "generationSuffixes": ["turbo"]
+      },
+      {
+        "key": "kling-o",
+        "name": "Kling O",
+        "patterns": ["fal-ai/kling-video/o{version}", "fal-ai/kling-image/o{version}", "kling/o{version}"],
+        "generationPrefix": "O"
+      },
+      {
+        "key": "kling-avatar",
+        "name": "Kling AI Avatar",
+        "patterns": ["fal-ai/kling-video/ai-avatar/v{version}"]
+      },
+      {
+        "key": "veo",
+        "name": "Veo",
+        "patterns": ["fal-ai/veo{version}"]
+      },
+      {
+        "key": "seedance",
+        "name": "Seedance",
+        "patterns": ["bytedance/seedance-{version}", "fal-ai/bytedance/seedance/v{version}"]
+      },
+      {
+        "key": "seedream",
+        "name": "Seedream",
+        "patterns": ["bytedance/seedream/v{version}", "fal-ai/bytedance/seedream/v{version}"]
+      },
+      {
+        "key": "wan",
+        "name": "Wan",
+        "patterns": ["alibaba/wan-{version}", "wan/v{version}", "fal-ai/wan/v{version}", "fal-ai/wan-{version}", "fal-ai/wan"],
+        "compactVersions": true,
+        "variantTokens": ["vace", "animate"]
+      },
+      {
+        "key": "ltx",
+        "name": "LTX",
+        "patterns": ["fal-ai/ltx-{version}", "lightricks/ltx-{version}", "fal-ai/ltx-video", "fal-ai/ltxv"]
+      },
+      {
+        "key": "pixverse",
+        "name": "PixVerse",
+        "patterns": ["fal-ai/pixverse", "fal-ai/pixverse/v{version}", "pixverse/v{version}"]
+      },
+      {
+        "key": "pixverse-c",
+        "name": "PixVerse C",
+        "patterns": ["fal-ai/pixverse/c{version}"],
+        "generationPrefix": "C"
+      },
+      {
+        "key": "luma-ray",
+        "name": "Luma Ray",
+        "patterns": ["luma/agent/ray/v{version}"]
+      },
+      {
+        "key": "luma-uni",
+        "name": "Luma Uni",
+        "patterns": ["luma/agent/uni-{version}"]
+      },
+      {
+        "key": "flux",
+        "name": "FLUX",
+        "patterns": ["fal-ai/flux", "fal-ai/flux-{version}", "blackforestlabs/flux", "blackforestlabs/flux-{version}"],
+        "variantTokens": ["dev", "krea", "srpo", "flex", "klein"]
+      },
+      {
+        "key": "flux-kontext",
+        "name": "FLUX Kontext",
+        "patterns": ["fal-ai/flux-kontext", "fal-ai/flux-pro/kontext"],
+        "variantTokens": ["dev"]
+      },
+      {
+        "key": "nano-banana",
+        "name": "Nano Banana",
+        "patterns": ["fal-ai/nano-banana", "fal-ai/nano-banana-{version}", "google/nano-banana", "google/nano-banana-{version}"]
+      },
+      {
+        "key": "gemini",
+        "name": "Gemini",
+        "patterns": ["fal-ai/gemini", "fal-ai/gemini-{version}", "google/gemini-{version}"],
+        "compactVersions": true
+      },
+      {
+        "key": "gemini-omni",
+        "name": "Gemini Omni",
+        "patterns": ["google/gemini-omni"]
+      },
+      {
+        "key": "gpt-image",
+        "name": "GPT Image",
+        "patterns": ["openai/gpt-image-{version}", "fal-ai/gpt-image-{version}"],
+        "tierMarkers": [
+          { "token": "flare", "tier": "production" },
+          { "token": "sunburst", "tier": "premium" }
+        ]
+      },
+      {
+        "key": "lyria",
+        "name": "Lyria",
+        "patterns": ["fal-ai/lyria{version}", "google/lyria-{version}"]
+      },
+      {
+        "key": "elevenlabs",
+        "name": "ElevenLabs",
+        "patterns": ["elevenlabs", "elevenlabs/tts", "fal-ai/elevenlabs", "fal-ai/elevenlabs/tts", "fal-ai/elevenlabs/text-to-dialogue"],
+        "variantTokens": ["multilingual"]
+      },
+      {
+        "key": "elevenlabs-music",
+        "name": "ElevenLabs Music",
+        "patterns": ["elevenlabs/music", "fal-ai/elevenlabs/music"]
+      },
+      {
+        "key": "elevenlabs-sound-effects",
+        "name": "ElevenLabs Sound Effects",
+        "patterns": ["elevenlabs/sound-effects", "fal-ai/elevenlabs/sound-effects"]
+      },
+      {
+        "key": "stable-audio",
+        "name": "Stable Audio",
+        "patterns": ["fal-ai/stable-audio", "fal-ai/stable-audio-{version}"],
+        "compactVersions": true,
+        "variantTokens": ["music", "sfx"]
+      },
+      {
+        "key": "mureka",
+        "name": "Mureka",
+        "patterns": ["mureka", "mureka/v{version}"]
+      },
+      {
+        "key": "topaz",
+        "name": "Topaz",
+        "patterns": ["topaz", "fal-ai/topaz"],
+        "variantTokens": ["precision", "creative", "generative", "transparent"]
+      },
+      {
+        "key": "clarity-upscaler",
+        "name": "Clarity Upscaler",
+        "patterns": ["fal-ai/clarity-upscaler"]
+      },
+      {
+        "key": "crystal-upscaler",
+        "name": "Crystal Upscaler",
+        "patterns": ["clarityai/crystal"]
+      },
+      {
+        "key": "bria",
+        "name": "Bria",
+        "patterns": ["bria"]
+      },
+      {
+        "key": "bria-fibo",
+        "name": "Bria FIBO",
+        "patterns": ["bria/fibo", "bria/fibo-{version}"]
+      },
+      {
+        "key": "recraft",
+        "name": "Recraft",
+        "patterns": ["recraft", "recraft/v{version}", "fal-ai/recraft"]
+      },
+      {
+        "key": "ideogram",
+        "name": "Ideogram",
+        "patterns": ["fal-ai/ideogram", "ideogram/v{version}"]
+      },
+      {
+        "key": "imagen",
+        "name": "Imagen",
+        "patterns": ["fal-ai/imagen{version}"]
+      },
+      {
+        "key": "qwen-image",
+        "name": "Qwen Image",
+        "patterns": ["fal-ai/qwen-image", "alibaba/qwen-image-{version}"]
+      },
+      {
+        "key": "stable-diffusion",
+        "name": "Stable Diffusion",
+        "patterns": ["fal-ai/stable-diffusion-v{version}"],
+        "compactVersions": true
+      },
+      {
+        "key": "grok-imagine",
+        "name": "Grok Imagine",
+        "patterns": ["xai/grok-imagine-image", "xai/grok-imagine-video"]
+      },
+      {
+        "key": "krea",
+        "name": "Krea",
+        "patterns": ["krea/v{version}", "fal-ai/krea-{version}"]
+      },
+      {
+        "key": "vidu",
+        "name": "Vidu",
+        "patterns": ["fal-ai/vidu", "fal-ai/vidu/q{version}"],
+        "generationPrefix": "Q"
+      }
+    ]
+  },
+  "tagVocabulary": [
+    "native-audio",
+    "references",
+    "first-last-frame",
+    "long-duration",
+    "high-resolution",
+    "transparency",
+    "mask-edit",
+    "identity",
+    "precision",
+    "fast-iteration"
+  ],
+  "cards": [
+    {
+      "familyKey": "gpt-image",
+      "generation": "2.5",
+      "variant": "Flare",
+      "allVariants": false,
+      "strengths": ["Fast image generation", "High-resolution output", "Transparent output", "Edit route: up to 16 references and mask-guided edits"],
+      "weaknesses": [],
+      "bestFor": "Default sketches, storyboards, Bible sheets, and frames",
+      "tags": ["fast-iteration", "high-resolution", "transparency", "references", "mask-edit"],
+      "source": "owner",
+      "confidence": "verified"
+    },
+    {
+      "familyKey": "gpt-image",
+      "generation": "2.5",
+      "variant": "Sunburst",
+      "allVariants": false,
+      "strengths": ["Precise instruction following", "Identity preservation", "High-resolution output", "Edit route: precise masked edits with up to 16 references"],
+      "weaknesses": ["Slower than Flare"],
+      "bestFor": "Precision-critical keyframes and identity-sensitive images",
+      "tags": ["precision", "identity", "high-resolution", "references", "mask-edit"],
+      "source": "owner",
+      "confidence": "verified"
+    },
+    {
+      "familyKey": "seedance",
+      "generation": "2.5",
+      "allVariants": false,
+      "strengths": ["4–30 s or automatic duration", "Native audio", "Up to 50 mixed references in reference mode"],
+      "weaknesses": [],
+      "bestFor": "Most clips, at 720p",
+      "tags": ["native-audio", "references", "long-duration"],
+      "source": "owner",
+      "confidence": "verified"
+    },
+    { "familyKey": "minimax-hailuo", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "minimax-image", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "minimax-speech", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "minimax-music", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "kling", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "kling-o", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "kling-avatar", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "veo", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "seedance", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "seedream", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "wan", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "ltx", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "pixverse", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "pixverse-c", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "luma-ray", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "luma-uni", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "flux", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "flux-kontext", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "nano-banana", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "gemini", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "gemini-omni", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "gpt-image", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "lyria", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "elevenlabs", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "elevenlabs-music", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "elevenlabs-sound-effects", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "stable-audio", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "mureka", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "topaz", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "clarity-upscaler", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "crystal-upscaler", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "bria", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "bria-fibo", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "recraft", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "ideogram", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "imagen", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "qwen-image", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "stable-diffusion", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "grok-imagine", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "krea", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" },
+    { "familyKey": "vidu", "allVariants": true, "strengths": [], "weaknesses": [], "tags": [], "confidence": "unrated" }
+  ],
+  "unlistedEndpointIDs": [
+    "bytedance/seedance-2.0/text-to-video",
+    "bytedance/seedance-2.0/image-to-video",
+    "bytedance/seedance-2.0/reference-to-video",
+    "bytedance/seedance-2.5/text-to-video",
+    "bytedance/seedance-2.5/image-to-video",
+    "bytedance/seedance-2.5/reference-to-video",
+    "fal-ai/topaz/upscale/video"
+  ]
+}

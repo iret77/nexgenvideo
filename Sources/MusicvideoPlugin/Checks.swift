@@ -380,29 +380,49 @@ public enum MusicvideoChecks {
         return out
     }
 
-    /// Model capability + aspect compatibility. Port of `sanity/checks/compatibility.py`, using the
-    /// bundled cost config for model resolution (`runwayModel`) + `ModelCapabilities`/`AspectResolver`:
-    ///  - UNKNOWN_MODEL (error), DURATION_TRUNCATED (warn), KEYFRAME_NOT_SUPPORTED (error),
-    ///    KEYFRAME_END_NOT_SUPPORTED (error), TOO_MANY_CHARACTERS (warn), RATIO_NOT_SUPPORTED (error).
+    /// Model capability + aspect compatibility per shot, from `ShotCapabilityResolver`.
     public static let compatibilityCheck: SanityCheck = { ctx in
+        compatibilityFindings(ctx, resolutions: ShotCapabilityResolver.resolve(ctx))
+    }
+
+    static func compatibilityFindings(
+        _ ctx: AuditContext,
+        resolutions: [ShotCapabilityResolution],
+        familyRulesValid: Bool = ModelCapabilities.catalogIsValid
+    ) -> [Finding] {
         var out: [Finding] = []
-        let costs = CostsConfig.bundledDefault
-        for shot in ctx.shotlist.shots {
-            let model = costs.runwayModel(for: shot, phase: .final)
-            guard let cap = ModelCapabilities.capability(model) else {
-                out.append(Finding(level: .error, code: "UNKNOWN_MODEL", shotId: shot.id,
-                    message: "resolved model \"\(model)\" isn't in the capabilities registry."))
+        if !familyRulesValid {
+            out.append(Finding(level: .error, code: "MODEL_RULES_UNREADABLE",
+                message: "the pack's model family rules (model-capabilities.json) are missing or invalid."))
+        }
+        var ratioSources: [String: ShotModelCapabilities] = [:]
+        for (shot, resolution) in zip(ctx.shotlist.shots, resolutions) {
+            let cap: ShotModelCapabilities
+            switch resolution {
+            case .generic:
                 continue
+            case .unreadable(let reason):
+                out.append(Finding(level: .error, code: "PRODUCTION_ROUTE_UNREADABLE", shotId: shot.id,
+                    message: "shot \(shot.id): its selected production route can't be verified — \(reason). "
+                        + "Re-resolve the route before its capabilities can be checked."))
+                continue
+            case .resolved(let value):
+                cap = value
             }
-            if shot.durationS > cap.maxDurationS {
+            let model = cap.label
+            // A fact the route does not publish gets no check; only a published value can block.
+            if let ratios = cap.supportedRatios, !ratios.isEmpty {
+                ratioSources[model + "\n" + ratios.joined(separator: ",")] = cap
+            }
+            if let maximum = cap.maxDurationS, shot.durationS > maximum {
                 out.append(Finding(level: .warn, code: "DURATION_TRUNCATED", shotId: shot.id,
-                    message: "duration_s=\(shot.durationS) > \(model) max=\(cap.maxDurationS)s — truncated."))
+                    message: "duration_s=\(shot.durationS) > \(model) max=\(maximum)s — truncated."))
             }
-            if shot.keyframeStrategy == .start && !cap.supportsKeyframeStart {
+            if shot.keyframeStrategy == .start && cap.supportsKeyframeStart == false {
                 out.append(Finding(level: .error, code: "KEYFRAME_NOT_SUPPORTED", shotId: shot.id,
                     message: "\(model) doesn't support a start keyframe."))
             }
-            if shot.keyframeStrategy == .startEnd && !cap.supportsKeyframeEnd {
+            if shot.keyframeStrategy == .startEnd && cap.supportsKeyframeEnd == false {
                 out.append(Finding(level: .error, code: "KEYFRAME_END_NOT_SUPPORTED", shotId: shot.id,
                     message: "\(model) doesn't support an end keyframe."))
             }
@@ -410,23 +430,20 @@ public enum MusicvideoChecks {
                 shot,
                 bible: ctx.bible
             )
-            if visibleCharacterCount > cap.maxCharactersInFrame {
+            if let limit = cap.maxCharactersInFrame, visibleCharacterCount > limit {
                 out.append(Finding(level: .warn, code: "TOO_MANY_CHARACTERS", shotId: shot.id,
-                    message: "\(visibleCharacterCount) characters > \(model) stable max "
-                        + "\(cap.maxCharactersInFrame)."))
+                    message: "\(visibleCharacterCount) characters > \(model) stable max \(limit)."))
             }
         }
         if let brief = ctx.brief,
            let aspect = AspectResolver.resolveBriefAspect(
                aspectRatio: brief.aspectRatio.rawValue, aspectOther: brief.aspectRatioOther) {
-            var used = Set<String>()
-            for shot in ctx.shotlist.shots { used.insert(costs.runwayModel(for: shot, phase: .final)) }
-            for model in used.sorted() {
-                guard let cap = ModelCapabilities.capability(model) else { continue }
-                if AspectResolver.resolveForModel(aspect, supportedRatios: cap.supportedRatios) == nil {
+            for key in ratioSources.keys.sorted() {
+                guard let cap = ratioSources[key], let ratios = cap.supportedRatios else { continue }
+                if AspectResolver.resolveForModel(aspect, supportedRatios: ratios) == nil {
                     out.append(Finding(level: .error, code: "RATIO_NOT_SUPPORTED",
-                        message: "aspect \(aspect) isn't supported by \(model) "
-                            + "(supported: \(cap.supportedRatios.joined(separator: ", ")))."))
+                        message: "aspect \(aspect) isn't supported by \(cap.label) "
+                            + "(supported: \(ratios.joined(separator: ", ")))."))
                 }
             }
         }

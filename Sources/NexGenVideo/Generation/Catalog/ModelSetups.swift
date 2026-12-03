@@ -1,0 +1,141 @@
+import Foundation
+
+enum ModelSetupMode: String, Sendable {
+    case automatic
+    case manual
+}
+
+/// The models one use case offers, first = default.
+struct ModelSetup: Sendable, Equatable, Identifiable {
+    static let capacity = 4
+
+    let task: GenerationTask
+    let mode: ModelSetupMode
+    /// Stored order; a manual setup keeps models that can no longer run.
+    let modelIDs: [String]
+    let runnableIDs: [String]
+    /// The heuristic's current result, also for a manual setup.
+    let automaticIDs: [String]
+
+    var id: String { task.rawValue }
+    var usesAutomaticFallback: Bool { mode == .manual && runnableIDs.isEmpty }
+    /// What pickers and the agent use: runnable members, or the automatic result when none can run.
+    var effectiveIDs: [String] { usesAutomaticFallback ? automaticIDs : runnableIDs }
+    var isFull: Bool { modelIDs.count >= Self.capacity }
+}
+
+/// The user's persisted setup choices.
+struct ModelSetupChoices: Sendable, Equatable {
+    var manual: [GenerationTask: [String]] = [:]
+    /// Models disabled before setups existed; the heuristic never picks them.
+    var excluded: Set<String> = []
+}
+
+struct ModelSetupChange: Sendable, Equatable {
+    let removed: [String]
+    let added: [String]
+
+    init?(seen: [String], current: [String]) {
+        removed = seen.filter { !current.contains($0) }
+        added = current.filter { !seen.contains($0) }
+        if removed.isEmpty, added.isEmpty { return nil }
+    }
+}
+
+enum ModelSetupHeuristic {
+    /// Tier representatives in default order.
+    static let tierOrder: [ModelTier] = [.production, .premium, .draft]
+
+    /// Newest runnable generation per family; known families first, one per tier, unknown families fill gaps.
+    static func automaticIDs(
+        for task: GenerationTask,
+        index: ModelCatalogIndex,
+        excluded: Set<String>
+    ) -> [String] {
+        let pool = index.listings(serving: task).filter { listing in
+            guard index.isRunnable(listing.id), !excluded.contains(listing.id),
+                  let tags = index.tags[listing.id] else { return false }
+            return tags.kind == .model && tags.status != .deprecated
+        }
+        let newest = ModelShortlist.rank(
+            task: task,
+            requirements: ModelRequirements(),
+            candidates: pool.map { $0.candidate(for: task) },
+            profileTier: nil
+        ).entries.filter { $0.isNewestGeneration }
+        func isKnown(_ entry: ModelShortlist.Entry) -> Bool {
+            index.listing(entry.candidate.id)?.isRecognizedFamily ?? false
+        }
+        let known = newest.filter(isKnown)
+        let ordered = known + newest.filter { !isKnown($0) }
+        let leaders = known.isEmpty ? ordered : known
+
+        var picked: [ModelShortlist.Entry] = []
+        func take(_ entry: ModelShortlist.Entry) {
+            guard picked.count < ModelSetup.capacity,
+                  !picked.contains(where: { $0.candidate.id == entry.candidate.id }) else { return }
+            picked.append(entry)
+        }
+        for tier in tierOrder {
+            if let entry = leaders.first(where: { $0.candidate.identity.tier == tier }) { take(entry) }
+        }
+        for entry in leaders where !picked.contains(where: {
+            $0.candidate.identity.familyKey == entry.candidate.identity.familyKey
+        }) {
+            take(entry)
+        }
+        for entry in ordered { take(entry) }
+        return picked.map(\.candidate.id)
+    }
+}
+
+/// Setups for one catalog revision plus the enabled set derived from them.
+struct ModelSetupState: Sendable {
+    let index: ModelCatalogIndex
+    let setups: [ModelSetup]
+    /// Union of every setup's members and effective models.
+    let enabledIDs: Set<String>
+    /// Models an open project's approved route uses.
+    let protectedIDs: Set<String>
+    let excludedIDs: Set<String>
+    private let restrictedTasks: Set<GenerationTask>
+
+    static let empty = ModelSetupState(index: .empty, choices: ModelSetupChoices(), protectedIDs: [])
+
+    /// A setup exists for each use case with a runnable model, and for each manual choice.
+    init(index: ModelCatalogIndex, choices: ModelSetupChoices, protectedIDs: Set<String>) {
+        var setups: [ModelSetup] = []
+        for task in GenerationTask.allCases {
+            let manual = choices.manual[task]
+            let servable = index.listings(serving: task).contains { index.isRunnable($0.id) }
+            guard manual != nil || servable else { continue }
+            let automatic = ModelSetupHeuristic.automaticIDs(for: task, index: index, excluded: choices.excluded)
+            let members = manual ?? automatic
+            setups.append(ModelSetup(
+                task: task,
+                mode: manual == nil ? .automatic : .manual,
+                modelIDs: members,
+                runnableIDs: members.filter(index.isRunnable),
+                automaticIDs: automatic
+            ))
+        }
+        self.index = index
+        self.setups = setups
+        enabledIDs = Set(setups.flatMap { $0.modelIDs + $0.effectiveIDs })
+        self.protectedIDs = protectedIDs
+        excludedIDs = choices.excluded
+        restrictedTasks = Set(setups.map(\.task))
+    }
+
+    func setup(for task: GenerationTask) -> ModelSetup? {
+        setups.first { $0.task == task }
+    }
+
+    /// A use case without a setup has nothing runnable to restrict, so its models stay as before setups.
+    func isEnabled(_ id: String) -> Bool {
+        if index.overview.hiddenIDs.contains(id) { return false }
+        if enabledIDs.contains(id) || protectedIDs.contains(id) { return true }
+        let tasks = index.listing(id)?.tasks ?? []
+        return !tasks.contains(where: restrictedTasks.contains) && !excludedIDs.contains(id)
+    }
+}

@@ -7,7 +7,7 @@ import NexGenEngine
 // avoid redeclaration across the other check files.
 //
 // (expanding_camera now lives in ExpandingCamera.swift — its blocker, a model-capability registry, is
-// resolved via CostsConfig.bundledDefault.runwayModel + ModelCapabilities.supportsKeyframeEnd.)
+// resolved via ShotCapabilityResolver's supportsKeyframeEnd.)
 extension MusicvideoChecks {
 
     // MARK: - provider_consistency.py (Block 17)

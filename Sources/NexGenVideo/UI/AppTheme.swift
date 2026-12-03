@@ -759,3 +759,9 @@ extension ClipType {
         }
     }
 }
+
+extension AppTheme.Layout {
+    static let modelSetupSheetWidth: CGFloat = 640
+    static let modelSetupSheetHeight: CGFloat = 620
+    static let modelSetupFacetLabelWidth: CGFloat = 96
+}

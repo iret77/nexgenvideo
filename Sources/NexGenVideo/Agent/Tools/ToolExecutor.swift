@@ -105,6 +105,7 @@ final class ToolExecutor {
     let productionRouteCandidates: ProductionRouteCandidateProvider
     let catalogReadiness: CatalogReadiness
     let isModelEnabled: @MainActor (String) -> Bool
+    let modelSetupChoices: @MainActor () -> ModelSetupChoices
     let modelCatalog: ModelCatalog
     private let phaseMutationRecorder: PhaseMutationRecorder
     let configureAudioAnalysis: AudioAnalysisConfiguration
@@ -123,6 +124,7 @@ final class ToolExecutor {
         productionRouteCandidates: ProductionRouteCandidateProvider? = nil,
         catalogReadiness: @escaping CatalogReadiness = { await CatalogDiscovery.ensureCurrent() },
         isModelEnabled: @escaping @MainActor (String) -> Bool = { ModelPreferences.shared.isEnabled($0) },
+        modelSetupChoices: @escaping @MainActor () -> ModelSetupChoices = { ModelPreferences.shared.choices },
         phaseMutationRecorder: @escaping PhaseMutationRecorder = ToolExecutor.defaultPhaseMutationRecorder,
         configureAudioAnalysis: @escaping AudioAnalysisConfiguration = { AudioAnalysisRuntime.configure($0) },
         generationQuoteLoader: @escaping GenerationBudgetGuard.QuoteLoader = LiveGenerationPricing.quote
@@ -133,6 +135,7 @@ final class ToolExecutor {
         self.modelCatalog = modelCatalog
         self.catalogReadiness = catalogReadiness
         self.isModelEnabled = isModelEnabled
+        self.modelSetupChoices = modelSetupChoices
         self.phaseMutationRecorder = phaseMutationRecorder
         self.configureAudioAnalysis = configureAudioAnalysis
         self.generationQuoteLoader = generationQuoteLoader
@@ -149,6 +152,7 @@ final class ToolExecutor {
         productionRouteCandidates: ProductionRouteCandidateProvider? = nil,
         catalogReadiness: @escaping CatalogReadiness = { await CatalogDiscovery.ensureCurrent() },
         isModelEnabled: @escaping @MainActor (String) -> Bool = { ModelPreferences.shared.isEnabled($0) },
+        modelSetupChoices: @escaping @MainActor () -> ModelSetupChoices = { ModelPreferences.shared.choices },
         phaseMutationRecorder: @escaping PhaseMutationRecorder = ToolExecutor.defaultPhaseMutationRecorder,
         configureAudioAnalysis: @escaping AudioAnalysisConfiguration = { AudioAnalysisRuntime.configure($0) },
         generationQuoteLoader: @escaping GenerationBudgetGuard.QuoteLoader = LiveGenerationPricing.quote
@@ -159,6 +163,7 @@ final class ToolExecutor {
         self.modelCatalog = modelCatalog
         self.catalogReadiness = catalogReadiness
         self.isModelEnabled = isModelEnabled
+        self.modelSetupChoices = modelSetupChoices
         self.phaseMutationRecorder = phaseMutationRecorder
         self.configureAudioAnalysis = configureAudioAnalysis
         self.generationQuoteLoader = generationQuoteLoader

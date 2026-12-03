@@ -1,17 +1,6 @@
 import Foundation
 import NexGenEngine
 
-enum PromptDialectRegistryError: LocalizedError, Equatable {
-    case unsupported(modelID: String, endpointID: String, modeID: String)
-
-    var errorDescription: String? {
-        switch self {
-        case .unsupported(let modelID, let endpointID, let modeID):
-            return "No verified prompt dialect is registered for model '\(modelID)', endpoint '\(endpointID)', mode '\(modeID)'. Select a supported route before generating."
-        }
-    }
-}
-
 enum PromptDialectRegistry {
     static func requireVideoDialect(
         modelID: String,
@@ -29,8 +18,8 @@ enum PromptDialectRegistry {
                 evidence: "ai-film-production/video-prompting ch.12,14"
             )
         }
-        if identity.contains("minimax-h3") || identity.contains("hailuo-3")
-            || identity.contains("hailuo 3") {
+        if identity.contains("minimax-h3") || identity.contains("minimax/h3")
+            || identity.contains("hailuo-3") || identity.contains("hailuo 3") {
             return VideoPromptDialectV1(
                 id: "minimax-h3",
                 version: 1,
@@ -70,10 +59,12 @@ enum PromptDialectRegistry {
                 evidence: "Runway official prompting guide"
             )
         }
-        throw PromptDialectRegistryError.unsupported(
-            modelID: modelID,
-            endpointID: endpointID ?? modelID,
-            modeID: modeID
+        // Runtime-discovered models without a verified guide still compile through the engine.
+        return VideoPromptDialectV1(
+            id: "generic-video",
+            version: 1,
+            family: .generic,
+            evidence: "No model-specific prompt guide verified; generic structured prompt"
         )
     }
 }

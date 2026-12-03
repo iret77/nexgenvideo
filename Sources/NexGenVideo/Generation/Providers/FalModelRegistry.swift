@@ -66,6 +66,31 @@ struct FalModel: Sendable {
     var imageSendsOutputOptions = false
     var imageSendsMask = false
     var upscaleScaleField: FalUpscaleScaleField = .upscaleFactor
+    var schemaDialect: FalSchemaDialect? = nil
+}
+
+extension FalModel {
+    static func schemaModel(
+        from contract: FalEndpointContract,
+        displayName: String? = nil
+    ) -> Result<FalModel, FalSchemaExclusion> {
+        FalSchemaDialect.make(contract: contract).map { (dialect: FalSchemaDialect) -> FalModel in
+            var model = dialect.falModel(displayName: displayName ?? contract.metadata.displayName)
+            var entry = model.entry
+            entry.offers = [ProviderOffer(
+                provider: .fal,
+                providerRef: contract.endpointID,
+                productionQualityTargetIDs: FalModelRegistry.productionQualityTargets(for: model),
+                productionInputPolicy: FalModelRegistry.productionInputPolicy(for: entry),
+                resolvedVideoCapabilities: FalModelRegistry.resolvedVideoCapabilities(
+                    for: entry,
+                    supportsNativeAudio: model.videoGeneratesAudio
+                )
+            )]
+            model.entry = entry
+            return model
+        }
+    }
 }
 
 enum FalModelRegistry {
@@ -76,7 +101,7 @@ enum FalModelRegistry {
         var e = resolved.entry
         // ElevenLabs-family models are served BOTH directly by ElevenLabs and by fal's hosted
         // endpoint; everything else here is fal. Declared as data — the resolver routes on this.
-        e.offers = e.id.hasPrefix("fal-ai/elevenlabs")
+        e.offers = ElevenLabsClient.directFalEndpointIDs.contains(e.id)
             ? [ProviderOffer(provider: .elevenlabs, providerRef: e.id), ProviderOffer(provider: .fal, providerRef: e.id)]
             : [ProviderOffer(
                 provider: .fal,
@@ -96,7 +121,26 @@ enum FalModelRegistry {
     private static let byId: [String: FalModel] =
         Dictionary(models.map { ($0.entry.id, $0) }, uniquingKeysWith: { a, _ in a })
 
-    static func model(for id: String) -> FalModel? { byId[id] }
+    static func model(for id: String) -> FalModel? { model(for: id, runtime: .shared) }
+
+    /// Curated first; the runtime store only answers for endpoints the curated list does not cover.
+    static func model(for id: String, runtime: FalRuntimeCatalog) -> FalModel? {
+        byId[id] ?? runtime.model(for: id)
+    }
+
+    /// Live fal endpoint ids that serve a curated model, preferred first.
+    static func liveEndpointAliases(for internalID: String) -> [String] {
+        switch internalID {
+        case "fal-ai/gemini-25-flash-image/edit":
+            ["fal-ai/nano-banana/edit", internalID]
+        case let id where id.hasPrefix("fal-ai/gpt-image-2"):
+            ["openai/" + String(id.dropFirst("fal-ai/".count)), id]
+        default:
+            [internalID]
+        }
+    }
+
+    static let curatedEndpointCoverage: Set<String> = Set(models.flatMap { liveEndpointAliases(for: $0.entry.id) })
 
     static func gptImage25VerifiedGenerationPriceUSD(
         modelID: String,
@@ -338,43 +382,41 @@ enum FalModelRegistry {
     }
 
     static func discoveredEntries(availableModelIds: Set<String>) -> [CatalogEntry] {
-        return models
-            .filter { $0.entry.kind == .image }
-            .compactMap { model -> CatalogEntry? in
-                let internalID = model.entry.id
-                let aliases: [String] = switch internalID {
-                case "fal-ai/gemini-25-flash-image/edit":
-                    ["fal-ai/nano-banana/edit", internalID]
-                case let id where id.hasPrefix("fal-ai/gpt-image-2"):
-                    ["openai/" + String(id.dropFirst("fal-ai/".count)), id]
-                default:
-                    [internalID]
-                }
-                let liveEndpoint = aliases.first(where: availableModelIds.contains)
-                guard let liveEndpoint else { return nil }
-                var entry = model.entry
-                entry.offers = [ProviderOffer(
-                    provider: .fal,
-                    providerRef: liveEndpoint,
-                    productionQualityTargetIDs: productionQualityTargets(for: model),
-                    productionInputPolicy: productionInputPolicy(for: entry)
-                )]
-                return entry
-            }
+        liveEntries(availableModelIds: availableModelIds).filter { $0.kind == .image }
     }
 
-    private static func productionQualityTargets(for model: FalModel) -> [String]? {
+    /// Curated entries of every modality whose fal endpoint is live, each with its fal offer only.
+    static func liveEntries(availableModelIds: Set<String>) -> [CatalogEntry] {
+        models.compactMap { model -> CatalogEntry? in
+            let aliases = liveEndpointAliases(for: model.entry.id)
+            guard let liveEndpoint = aliases.first(where: availableModelIds.contains) else { return nil }
+            var entry = model.entry
+            entry.offers = [ProviderOffer(
+                provider: .fal,
+                providerRef: liveEndpoint,
+                productionQualityTargetIDs: productionQualityTargets(for: model),
+                productionInputPolicy: productionInputPolicy(for: entry),
+                resolvedVideoCapabilities: resolvedVideoCapabilities(
+                    for: entry,
+                    supportsNativeAudio: model.videoGeneratesAudio
+                )
+            )]
+            return entry
+        }
+    }
+
+    static func productionQualityTargets(for model: FalModel) -> [String]? {
         model.productionQualityTargetIDs.isEmpty ? nil : model.productionQualityTargetIDs
     }
 
-    private static func productionInputPolicy(
+    static func productionInputPolicy(
         for entry: CatalogEntry
     ) -> ProviderProductionInputPolicyV1? {
         guard case .video(let capabilities) = entry.uiCapabilities else { return nil }
         return ProviderProductionInputPolicyV1(videoCapabilities: capabilities)
     }
 
-    private static func resolvedVideoCapabilities(
+    static func resolvedVideoCapabilities(
         for entry: CatalogEntry,
         supportsNativeAudio: Bool
     ) -> ResolvedVideoOfferingCapabilitiesV1? {
@@ -543,7 +585,7 @@ enum FalModelRegistry {
 
     // MARK: - Audio (text-to-speech / sfx / music)
 
-    private static let elevenLabsVoices = [
+    static let elevenLabsVoices = [
         "Rachel", "Aria", "Roger", "Sarah", "Laura", "Charlie",
         "George", "Callum", "River", "Liam", "Charlotte", "Alice",
     ]
@@ -570,7 +612,7 @@ enum FalModelRegistry {
         )
     }
 
-    private static let ttsCaps = AudioCaps(
+    static let ttsCaps = AudioCaps(
         category: "tts", voices: elevenLabsVoices, defaultVoice: "Rachel",
         supportsLyrics: false, supportsInstrumental: false, supportsStyleInstructions: false,
         durations: nil, minPromptLength: 1, inputs: ["text"],

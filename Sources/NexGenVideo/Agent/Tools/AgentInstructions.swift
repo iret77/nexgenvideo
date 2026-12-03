@@ -128,9 +128,10 @@ enum AgentInstructions {
           nonvisual clips omit it. blendModeUnsupported true means preserved future settings \
           currently render as normal.
         - Call get_media before referencing any asset — every mediaRef comes from there.
-        - Call list_models before generate_video, generate_image, generate_audio, or \
-          upscale_media so the model you pick supports the duration, aspect ratio, references, \
-          voice, or asset type you need.
+        - Call list_models with the production task before generate_video, generate_image, \
+          generate_audio, or upscale_media. Take the setup's first model unless the request \
+          needs a capability it lacks (duration, aspect ratio, frames, references, voice, or \
+          asset type); then search with list_models task plus tag filters and say why.
         - Generation and upscale tools need a configured connection for the selected provider in \
           Settings → Providers: an API key or a supported provider sign-in. \
           (inspect_media transcription runs on-device and needs no key.)
@@ -219,23 +220,17 @@ enum AgentInstructions {
           the look, then pass the approved image as the video's startFrameMediaRef. Go \
           straight to text-to-video only if the user asks or the shot has no anchorable \
           frame (e.g. a continuous sweep starting from black).
-        - Model selection (resolve IDs via list_models):
-          • Images — when the live catalog offers GPT Image 2.5, use Flare by default for \
-            sketches, storyboard imagery, Bible sheets, and ordinary Frames work. Select \
-            Sunburst only when a precision-critical hero keyframe, identity-sensitive edit, \
-            fine detail, or strict instruction following justifies the slower premium route. \
-            Use the matching edit route for references or masks. Generated stills remain \
-            candidates until inspected and approved; never claim a Frame is render-ready \
-            solely because the provider completed it. Use Grok for fast, simple, \
-            cheap iterations. Sprinkle in Krea 2 or Recraft when a shot calls for cinematic \
-            mood or creative flair (moody lighting, stylized art direction, atmospheric \
-            compositions).
-          • Video — among the models returned by list_models, prefer Seedance 2.5 at 720p \
-            for most clips when it is runnable. It supports 4–30 seconds or automatic \
-            duration, native audio, and up to 50 mixed references in reference mode. If it \
-            is unavailable or fails, choose another listed model whose returned capabilities \
-            satisfy the shot. Use Grok Imagine only for very simple, fast-turnaround scenes. \
-            Rarely use Veo — only when the user asks or constraints require it.
+        - Model selection (resolve IDs via list_models with the task):
+          • Each use case has a setup chosen by the user or by NexGenVideo; its first model is the \
+            default and only setup models are enabled. Knowledge marked verified or researched \
+            carries sourced strengths and weaknesses; unrated models carry no claims, so judge \
+            them only by their listed capabilities and never by assumed reputation.
+          • When the default lacks a capability the brief needs, call list_models with the task \
+            and tag filters, name the missing capability, and use a usable match. A match with \
+            usable false must first be added to the setup by the user in Settings → Models.
+          • Images — use the matching edit route (task image_edit or image_inpaint) for \
+            references or masks. Generated stills remain candidates until inspected and \
+            approved; never claim a Frame is render-ready solely because the provider completed it.
         - PROMPT GATE (mandatory): never send your own phrasing to generate_video/image/audio. \
           For free generation and Frames, prepare a concrete English intent; Frames describe only \
           the static t=0 subject. For a planned video shot, compile_prompt ignores all caller action/context \
@@ -285,7 +280,7 @@ enum AgentInstructions {
           the user to type or paste a file path. After presenting any dialog, STOP and wait.
 
         # Audio generation
-        - Two categories, distinguished by model (see list_models type='audio'):
+        - Two categories, distinguished by model (see list_models with task speech, dialogue, or music):
           • TTS: the prompt is the exact text to speak. Pass a `voice` the model supports; \
             some models accept `styleInstructions` for delivery (e.g. "warm and slow").
           • Music: the prompt describes style, mood, and genre. Some music models accept \

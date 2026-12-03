@@ -24,7 +24,7 @@ final class ToolHarness {
             await CatalogDiscovery.ensureCurrent()
         },
         isModelEnabled: @escaping @MainActor (String) -> Bool = {
-            ModelPreferences.shared.isEnabled($0)
+            !ModelPreferences.shared.disabledIds.contains($0)
         },
         phaseMutationRecorder: @escaping ToolExecutor.PhaseMutationRecorder = ToolExecutor.defaultPhaseMutationRecorder
     ) {

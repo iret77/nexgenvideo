@@ -90,6 +90,9 @@ final class ModelCatalog {
     @ObservationIgnored private var discoveredByProvider: [GenerationProvider: [CatalogEntry]] = [:]
     @ObservationIgnored private var completedDiscoveryProviders = Set<GenerationProvider>()
     @ObservationIgnored private(set) var routeChecks: [GenerationRouteReceipt.Check] = []
+    /// Live endpoint ids from a provider's last completed runtime pass; its absent offers are hidden.
+    @ObservationIgnored private var liveEndpointIDsByProvider: [GenerationProvider: Set<String>] = [:]
+    private(set) var runtimeCatalogDiscovery: [GenerationProvider: RuntimeCatalogDiscoveryState] = [:]
 
     func recordRouteChecks(_ checks: [GenerationRouteReceipt.Check], for provider: GenerationProvider) {
         routeChecks.removeAll { $0.provider == provider }
@@ -101,6 +104,7 @@ final class ModelCatalog {
     func configure() {
         guard !didConfigure else { return }
         didConfigure = true
+        FalRuntimeCatalog.shared.preload()
         let epoch = researchEpoch
         Task {
             do {
@@ -123,10 +127,22 @@ final class ModelCatalog {
 
     /// Replace the runtime-discovered models for one provider (empty clears them), then rebuild the
     /// union. Called when a provider signs in / out or its MCP discovery re-runs.
-    func applyDiscovered(_ entries: [CatalogEntry], for provider: GenerationProvider) {
+    func applyDiscovered(
+        _ entries: [CatalogEntry],
+        for provider: GenerationProvider,
+        liveEndpointIDs: Set<String>? = nil
+    ) {
         completedDiscoveryProviders.insert(provider)
         discoveredByProvider[provider] = entries.isEmpty ? nil : entries
+        liveEndpointIDsByProvider[provider] = entries.isEmpty ? nil : liveEndpointIDs
         rebuild()
+    }
+
+    func setRuntimeCatalogDiscoveryState(
+        _ state: RuntimeCatalogDiscoveryState,
+        for provider: GenerationProvider
+    ) {
+        runtimeCatalogDiscovery[provider] = state
     }
 
     func beginDirectDiscovery(for provider: GenerationProvider) {
@@ -144,6 +160,7 @@ final class ModelCatalog {
     func setDiscovered(_ byProvider: [GenerationProvider: [CatalogEntry]]) {
         completedDiscoveryProviders = Set(byProvider.keys)
         discoveredByProvider = byProvider.filter { !$0.value.isEmpty }
+        liveEndpointIDsByProvider = liveEndpointIDsByProvider.filter { discoveredByProvider[$0.key] != nil }
         rebuild()
     }
 
@@ -227,7 +244,8 @@ final class ModelCatalog {
         }
         let base = Self.gatingCompletedDirectProviders(
             in: baseEntries,
-            completedProviders: completedDiscoveryProviders
+            completedProviders: completedDiscoveryProviders,
+            liveEndpointIDsByProvider: liveEndpointIDsByProvider
         )
         add(base)
         for provider in GenerationProvider.allCases {
@@ -262,12 +280,14 @@ final class ModelCatalog {
         return merged
     }
 
+    /// An API offer whose endpoint is absent from its provider's completed live set is removed.
     static func gatingCompletedDirectProviders(
         in entries: [CatalogEntry],
-        completedProviders: Set<GenerationProvider>
+        completedProviders: Set<GenerationProvider>,
+        liveEndpointIDsByProvider: [GenerationProvider: Set<String>] = [:]
     ) -> [CatalogEntry] {
         let gated = completedProviders.intersection(DirectImageDiscovery.providers)
-        guard !gated.isEmpty else { return entries }
+        guard !gated.isEmpty || !liveEndpointIDsByProvider.isEmpty else { return entries }
         let everyModality = gated.intersection([.runway])
         return entries.compactMap { entry in
             let providers: Set<GenerationProvider>
@@ -276,11 +296,17 @@ final class ModelCatalog {
             } else {
                 providers = everyModality
             }
-            guard !providers.isEmpty else { return entry }
-            var filtered = entry
             let offers = entry.offers ?? ProviderManifest.defaultOffers(forModelId: entry.id)
-            filtered.offers = offers.filter { !providers.contains($0.provider) }
-            return filtered.offers?.isEmpty == false ? filtered : nil
+            let kept = offers.filter { offer in
+                guard !providers.contains(offer.provider) else { return false }
+                guard offer.transport == .api,
+                      let live = liveEndpointIDsByProvider[offer.provider] else { return true }
+                return live.contains(offer.providerRef ?? entry.id)
+            }
+            if providers.isEmpty, kept.count == offers.count { return entry }
+            var filtered = entry
+            filtered.offers = kept
+            return kept.isEmpty ? nil : filtered
         }
     }
 

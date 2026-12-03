@@ -20,7 +20,7 @@ Use estimate_cost for proven money, provider credits in their own units, unknown
 
 Offer chord/stem use only when the approved analysis actually produced those data; an absent optional stage is not a new failure. Never claim chord or lyric timing was computed from a nonempty-looking label. Surface real failed/degraded stages accurately. Check contradictions among concept, figures, medium, mode, target and executable model choices without inventing another startup interview.
 
-Use list_models with the currently enabled providers before choosing an image offering. When available and suitable, GPT Image 2.5 Flare is the default for ordinary images; reserve Sunburst for precision-critical work with an explicit reason. Otherwise choose another executable offering with the required reference, ratio and output capabilities; a model name never proves availability.
+Call list_models with task="image_concept", or task="image_edit" when the image must use reference images, before choosing an image offering. Use the first runnable model of that setup unless the image needs a reference, ratio or output capability it lacks; then search with the list_models tag filters and state the reason. A model name never proves availability.
 
 ## Canonical publication
 
