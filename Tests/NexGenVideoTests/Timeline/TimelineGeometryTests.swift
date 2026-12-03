@@ -126,6 +126,32 @@ struct TimelineGeometryTests {
         #expect(g.insertionLineY(for: .newTrackAt(2)) == 184)
     }
 
+    // MARK: - Track reveal
+
+    // 960x640 at 1.5x text: a 124 pt lane viewport showed V1 (84...134) only down to 124.
+    @Test func revealScrollsTheOnlyTrackIntoAShortViewportAndKeepsTheTopDropZone() {
+        let g = TimelineGeometry(pixelsPerFrame: 4, trackHeights: [50])
+        let y = g.trackRevealOriginY(from: 0, viewportHeight: 124)
+        #expect(y == 10)
+        #expect(y + g.rulerHeight < g.trackY(at: 0))
+        #expect(g.dropTargetAt(y: Double(y + g.rulerHeight + 1)) == .newTrackAt(0))
+    }
+
+    @Test func revealKeepsAViewportThatAlreadyShowsEveryTrack() {
+        #expect(geometry().trackRevealOriginY(from: 0, viewportHeight: 300) == 0)
+        #expect(geometry().trackRevealOriginY(from: 30, viewportHeight: 300) == 30)
+    }
+
+    @Test func revealScrollsUpWhenTheTracksSitUnderTheRuler() {
+        #expect(geometry().trackRevealOriginY(from: 90, viewportHeight: 200) == 60)
+    }
+
+    @Test func revealLeavesTracksTallerThanTheViewportToTheUser() {
+        #expect(geometry().trackRevealOriginY(from: 0, viewportHeight: 150) == 0)
+        #expect(TimelineGeometry(pixelsPerFrame: 4, trackHeights: []).trackRevealOriginY(from: 5, viewportHeight: 124) == 5)
+        #expect(geometry().trackRevealOriginY(from: 0, viewportHeight: .nan) == 0)
+    }
+
     @Test func insertionLineYAtBottomReturnsLastBottom() {
         let g = geometry()
         // index == trackCount → last cumulativeY + last height = 184 + 50 = 234.

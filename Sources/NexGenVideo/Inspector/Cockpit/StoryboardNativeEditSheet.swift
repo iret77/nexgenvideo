@@ -82,8 +82,9 @@ struct StoryboardNativeEditSheet: View {
                     .reviewAcceptanceProbe("storyboard.edit.cancel")
                 Spacer(minLength: AppTheme.Spacing.sm)
                 Button("Apply") { apply() }.buttonStyle(.capsule(.prominent, size: .regular))
+                    .reviewAcceptanceProbe("storyboard.edit.apply")
                     .disabled(!enabled || validation != nil || !hasChanges)
-                    .keyboardShortcut(.defaultAction).reviewAcceptanceProbe("storyboard.edit.apply")
+                    .keyboardShortcut(.defaultAction)
             }
         }
         .interfaceFont(size: AppTheme.Typography.ui)

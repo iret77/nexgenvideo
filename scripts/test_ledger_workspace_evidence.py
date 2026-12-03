@@ -1,4 +1,3 @@
-import copy
 import json
 from pathlib import Path
 import tempfile
@@ -40,9 +39,12 @@ class LedgerWorkspaceEvidenceTests(unittest.TestCase):
                 self.assertFalse(ledger_owner_evidence(rows, self.root, 1.25)[0])
 
     def test_report_cannot_replace_actual_native_or_canonical_evidence(self):
-        wrong = copy.deepcopy(self.rows)
-        wrong[1]["nativeUndoRedo"] = False
-        self.assertFalse(ledger_owner_evidence(wrong, self.root, 1.25)[0])
+        undo = self.directory / "ledger-undo-edit.json"
+        original = undo.read_bytes()
+        undo.write_bytes(b"{}")
+        self.assertFalse(ledger_owner_evidence(self.rows, self.root, 1.25)[0])
+        undo.write_bytes(original)
+        self.assertTrue(ledger_owner_evidence(self.rows, self.root, 1.25)[0])
         (self.directory / "ledger-edit.yaml").write_bytes(b"altered canonical ledger")
         self.assertFalse(ledger_owner_evidence(self.rows, self.root, 1.25)[0])
 

@@ -133,6 +133,36 @@ struct CostGuardTests {
         return (editor, dataRoot, package)
     }
 
+    @MainActor
+    private func coreProductionEditor() throws -> (
+        editor: EditorViewModel,
+        dataRoot: URL,
+        package: URL
+    ) {
+        let package = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent("spend-core-\(UUID().uuidString).ngv")
+        try Fixtures.prepareProjectPackage(at: package)
+        let root = try ProjectScaffold.initProject(home: package, name: "Spend core", mode: .generic)
+        try ProjectPluginSettings.setProductionContract(.current, projectURL: package)
+        try PhaseContractRuntime.initializeWorkflowState(
+            dataRoot: root,
+            workflow: HostWorkflowKey.core(.current)
+        )
+        let editor = EditorViewModel()
+        editor.projectURL = package
+        let workingRoot = try #require(editor.workingRoot)
+        let dataRoot = try #require(DataRootResolver.dataRoot(of: workingRoot))
+        let store = YAMLArtifactStore(dataRoot: dataRoot)
+        var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
+        for phase in ProductionWorkflowV2.corePhases {
+            GatesOperations.approve(&gates, phase: phase)
+        }
+        try store.save(gates, to: PipelineLayout.gatesFile)
+        #expect(editor.declaredPluginName == nil)
+        #expect(editor.declaredProductionContract == .current)
+        return (editor, dataRoot, package)
+    }
+
     @Test func freeRenderNeverNeedsApproval() {
         withThreshold(0) { #expect(CostGuard.needsApproval(credits: 0) == false) }
     }
@@ -532,6 +562,164 @@ struct CostGuardTests {
                 .contains("format binding changed") == true
         )
         fixture.editor.agentService.declineSpend()
+    }
+
+    @MainActor
+    @Test func approvedSpendStartsInACoreProductionProject() async throws {
+        let fixture = try coreProductionEditor()
+        defer {
+            fixture.editor.releaseWorkingCopy()
+            try? FileManager.default.removeItem(at: fixture.package)
+        }
+        let scope = try #require(
+            try ToolExecutor(editor: fixture.editor).spendPipelineScope(
+                tool: .generateImage,
+                editor: fixture.editor
+            )
+        )
+        let selected = option(
+            modelId: "m1",
+            name: "Model One",
+            provider: .fal,
+            credits: 120
+        )
+        var providerWasCalled = false
+        _ = try fixture.editor.agentService.requestSpendApproval(
+            SpendApproval(
+                id: "core-production-spend",
+                recommendedOptionId: selected.id,
+                options: [selected],
+                actionLabel: "Generate image"
+            ),
+            origin: .direct,
+            editor: fixture.editor,
+            pipelineScope: scope,
+            execute: { _, _ in
+                providerWasCalled = true
+                return .ok("rendered")
+            }
+        )
+
+        await fixture.editor.agentService.approveSpend(selected)
+
+        #expect(fixture.editor.agentService.spendApprovalError == nil)
+        #expect(fixture.editor.agentService.pendingSpendApproval == nil)
+        await waitUntil { providerWasCalled }
+        #expect(providerWasCalled)
+        await waitUntil { !fixture.editor.agentService.spendApprovalIsRunning }
+    }
+
+    @MainActor
+    @Test func changedCoreProductionContractFailsBeforeCallingTheProvider() async throws {
+        let fixture = try coreProductionEditor()
+        defer {
+            fixture.editor.releaseWorkingCopy()
+            try? FileManager.default.removeItem(at: fixture.package)
+        }
+        let scope = try #require(
+            try ToolExecutor(editor: fixture.editor).spendPipelineScope(
+                tool: .generateImage,
+                editor: fixture.editor
+            )
+        )
+        let selected = option(
+            modelId: "m1",
+            name: "Model One",
+            provider: .fal,
+            credits: 120
+        )
+        var providerWasCalled = false
+        _ = try fixture.editor.agentService.requestSpendApproval(
+            SpendApproval(
+                id: "core-production-contract-change",
+                recommendedOptionId: selected.id,
+                options: [selected],
+                actionLabel: "Generate image"
+            ),
+            origin: .direct,
+            editor: fixture.editor,
+            pipelineScope: scope,
+            execute: { _, _ in
+                providerWasCalled = true
+                return .ok("unexpected")
+            }
+        )
+        try ProjectPluginSettings.setProductionContract(
+            nil,
+            projectURL: try #require(fixture.editor.workingRoot)
+        )
+
+        await fixture.editor.agentService.approveSpend(selected)
+
+        #expect(!providerWasCalled)
+        #expect(fixture.editor.agentService.pendingSpendApproval != nil)
+        #expect(
+            fixture.editor.agentService.spendApprovalError?
+                .contains("format binding changed") == true
+        )
+        fixture.editor.agentService.declineSpend()
+    }
+
+    @MainActor
+    @Test func productionUpgradeDuringApprovalFailsBeforeCallingTheProvider() async throws {
+        let package = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent("spend-upgrade-\(UUID().uuidString).ngv")
+        try Fixtures.prepareProjectPackage(at: package)
+        _ = try ProjectScaffold.initProject(home: package, name: "Spend upgrade", mode: .generic)
+        let editor = EditorViewModel()
+        editor.projectURL = package
+        defer {
+            editor.releaseWorkingCopy()
+            try? FileManager.default.removeItem(at: package)
+        }
+        let home = try #require(editor.workingRoot)
+        let key = try #require(editor.openWorkingCopyKey)
+        let dataRoot = try #require(DataRootResolver.dataRoot(of: home))
+        #expect(editor.declaredProductionContract == nil)
+        let scope = try #require(
+            try ToolExecutor(editor: editor).spendPipelineScope(tool: .generateImage, editor: editor)
+        )
+        #expect(scope.declaredProductionContract == nil)
+        let selected = option(modelId: "m1", name: "Model One", provider: .fal, credits: 120)
+        var providerWasCalled = false
+        _ = try editor.agentService.requestSpendApproval(
+            SpendApproval(
+                id: "production-upgrade-during-approval",
+                recommendedOptionId: selected.id,
+                options: [selected],
+                actionLabel: "Generate image"
+            ),
+            origin: .direct,
+            editor: editor,
+            pipelineScope: scope,
+            execute: { _, _ in
+                providerWasCalled = true
+                return .ok("unexpected")
+            }
+        )
+        let coordinator = editor.pipelinePhaseRunCoordinator
+        let lease = try #require(coordinator.beginMutation(projectRoot: dataRoot, label: "Production workflow upgrade"))
+        var leaseHeld = true
+        defer { if leaseHeld { coordinator.endMutation(projectRoot: dataRoot, id: lease) } }
+        let intent = try ProductionWorkflowRecoveryMigration.preview(projectURL: package, sourceRoot: home,
+            source: .core, target: .core)
+        try ProjectPackMigration.migrateCoreWorkingCopy(projectURL: package, workingCopyKey: key, intent: intent)
+        try editor.reloadProductionWorkflowDeclaration(ownedMutation: lease)
+        coordinator.endMutation(projectRoot: dataRoot, id: lease)
+        leaseHeld = false
+        #expect(editor.declaredProductionContract == .current)
+        #expect(try ProjectPackGate.captureMutationDeclaration(projectURL: home).productionContract == .current)
+        #expect(DataRootResolver.dataRoot(of: home) == dataRoot)
+
+        await editor.agentService.approveSpend(selected)
+
+        #expect(!providerWasCalled)
+        #expect(editor.agentService.pendingSpendApproval != nil)
+        #expect(
+            editor.agentService.spendApprovalError
+                == "The project format changed while approval was open. Review the request and try again."
+        )
+        editor.agentService.declineSpend()
     }
 
     @MainActor

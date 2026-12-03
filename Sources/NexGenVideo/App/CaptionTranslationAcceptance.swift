@@ -122,7 +122,7 @@ enum CaptionTranslationAcceptance {
             try JSONSerialization.data(withJSONObject: runtime.requests, options: [.prettyPrinted, .sortedKeys]).write(to: output.appendingPathComponent("requests.json"))
             var result = driver.result()
             result.merge(["language": "German", "viewport": [bounds.width, bounds.height], "scale": scale,
-                "renderedFontPointSize": Double(font), "savedAndReopened": true, "liveAgent": false,
+                "renderedFontPointSize": Double(font), "liveAgent": false,
                 "initialFixture": "Two existing English caption clips with a real gap; language choice and selective text decisions are native."] as [String: Any]) { _, new in new }
             try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]).write(to: output.appendingPathComponent("translation-result.json"))
             return result

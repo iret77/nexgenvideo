@@ -10,20 +10,86 @@ from uuid import UUID
 CASES = {
     "nativeSceneUI": ("native scene camera transform undo redo",
         {"spatial.location.create", "spatial.object.add", "spatial.transform.apply", "spatial.undo", "spatial.redo",
-         "spatial.camera.apply", "spatial.camera.render", "spatial.camera.return"},
-        {"invalidRatioBlocked", "undoRestoredMatrix", "redoRestoredMatrix", "cameraRenderPreservedScene"}),
+         "spatial.camera.apply", "spatial.camera.render", "spatial.camera.return"}, set()),
     "nativePoseUI": ("native complete shot poses",
         {"shot-planning.spatial.cancel", "shot-planning.spatial.confirm", "shot-planning.spatial.discard",
-         "shot-planning.spatial.scrubber", "shot-planning.spatial.set", "shot-planning.spatial.remove"},
-        {"cancelPreservedDraft", "pendingTransformBlocked", "sparseReopenPreserved"}),
+         "shot-planning.spatial.scrubber", "shot-planning.spatial.set", "shot-planning.spatial.remove"}, set()),
     "nativeClayUI": ("native full shot Clay render and inspect",
         {"shot-planning.clay.render", "shot-planning.clay.close", "production.input.video.close"}, set()),
     "nativeBibleUI": ("Bible cancel during actual caller hash",
-        {"bible.spatial.render", "bible.spatial.cancel", "bible.spatial.assign", "bible.spatial.inspect"}, {"callerCancelled"}),
+        {"bible.spatial.render", "bible.spatial.cancel", "bible.spatial.assign", "bible.spatial.inspect",
+         "production.image-inspection.close", "bible.spatial.reload"}, {"callerCancelled"}),
     "nativeSpatialStoryboardUI": ("native location sketch assigned",
-        {"storyboard.spatial.scene", "storyboard.spatial.camera", "storyboard.spatial.assign", "storyboard.spatial.cancel"},
-        {"cancelPreservedStoryboard"}),
+        {"storyboard.spatial.scene", "storyboard.spatial.camera", "storyboard.spatial.assign", "storyboard.spatial.cancel"}, set()),
 }
+
+
+REQUESTED_VIEWPORT = {"nativeBibleUI"}
+
+
+def viewport_matches(case, row):
+    if row.get("viewport") != [960, 640]:
+        return False
+    return case not in REQUESTED_VIEWPORT or (row.get("requestedViewport") == [960, 640]
+        and row["viewport"] == row["requestedViewport"])
+
+
+def sha256_text(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+def text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def matrix(value):
+    return (isinstance(value, list) and bool(value)
+            and all(type(number) in (int, float) and math.isfinite(number) for number in value))
+
+
+def scene_observed(state, row):
+    return (state.get("invalidRatioApplyEnabled") is False and text(state.get("invalidRatioError"))
+            and text(state.get("headBeforeInvalidRatio")) and state.get("headAfterInvalidRatio") == state["headBeforeInvalidRatio"]
+            and all(matrix(state.get(key)) for key in ("originalMatrix", "movedMatrix", "undoneMatrix", "redoneMatrix"))
+            and state["undoneMatrix"] == state["originalMatrix"] != state["movedMatrix"] == state["redoneMatrix"]
+            and text(state.get("headBeforeRender")) and state.get("headAfterRender") == state["headBeforeRender"])
+
+
+def pose_observed(state, row):
+    return (all(sha256_text(state.get(key)) for key in ("draftSHA256Before", "draftSHA256AfterCancel", "draftSHA256Written", "draftSHA256AfterReopen"))
+            and state["draftSHA256AfterCancel"] == state["draftSHA256Before"] != state["draftSHA256Written"] == state["draftSHA256AfterReopen"]
+            and state.get("pendingControlsEnabled") == [False, False, False]
+            and isinstance(state.get("positionBeforePending"), str) and state.get("positionAfterDiscard") == state["positionBeforePending"]
+            and state.get("reopenedKeyframes") == state.get("authoringFrames"))
+
+
+def storyboard_observed(state, row):
+    return (sha256_text(state.get("fingerprintBeforeCancel")) and state.get("fingerprintAfterCancel") == state["fingerprintBeforeCancel"]
+            and sha256_text(state.get("fingerprintAfterAssign")) and state["fingerprintAfterAssign"] != state["fingerprintBeforeCancel"])
+
+
+def bible_observed(state, row):
+    percent = int(row["scale"] * 100)
+    selections = row.get("cameraSelections")
+    if (not isinstance(selections, list) or not all(isinstance(value, dict) for value in selections)
+        or [value.get("view") for value in selections] != [f"{name}_{percent}" for name in ("interrupted", "cancel", "native", "stale", "recovered")]
+        or not text(selections[0].get("sceneID")) or not text(selections[0].get("cameraID"))
+        or any(value.get("sceneID") != selections[0]["sceneID"] or value.get("cameraID") != selections[0]["cameraID"]
+               or value.get("renderEnabledWithoutPurpose") is not False or value.get("renderEnabledWithPurpose") is not True
+               for value in selections)):
+        return False
+    cancels = [row.get(key) for key in ("bibleSHA256BeforeCancel", "bibleSHA256AfterLoadingClose", "bibleSHA256AfterHashCancel", "bibleSHA256AfterPreparedCancel")]
+    return (row.get("viewID") == f"native_{percent}" and row.get("recoveredViewID") == f"recovered_{percent}"
+            and sha256_text(row.get("previewSHA256")) and row.get("imageSHA256") == row["previewSHA256"] and row.get("imageDecoded") is True
+            and sha256_text(row.get("recoveredImageSHA256")) and row.get("recoveredAssignedSHA256") == row["recoveredImageSHA256"]
+            and all(sha256_text(value) for value in cancels) and len(set(cancels)) == 1
+            and sha256_text(row.get("bibleSHA256BeforeStale")) and sha256_text(row.get("bibleSHA256StaleTarget"))
+            and row["bibleSHA256StaleTarget"] != row["bibleSHA256BeforeStale"]
+            and row.get("bibleSHA256AfterStaleAssign") == row["bibleSHA256StaleTarget"] and text(row.get("staleError")))
+
+
+OBSERVATIONS = {"nativeSceneUI": scene_observed, "nativePoseUI": pose_observed,
+                "nativeSpatialStoryboardUI": storyboard_observed, "nativeBibleUI": bible_observed}
 
 CANCELLATIONS = {
     "nativeClayUI": ("Clay close during loading", "Clay cancel during actual caller hash"),
@@ -69,8 +135,6 @@ def require_cancellations(case, row):
                      and states[-1].get("notice") == "Render cancelled. Clay video unchanged.")
         except (ValueError, TypeError, AttributeError): valid = False
         if not valid: raise ValueError("native Clay reload state")
-    if row.get("cancelDuringHash") is not True or row.get("closeDuringLoading") is not True:
-        raise ValueError("native spatial cancellation completed cases")
     prefix = ("spatial-clay-" if case == "nativeClayUI" else "visual-bible-") + str(int(row["scale"] * 100))
     if not any(re.fullmatch(prefix + r"-\d+-cancelled-during-hash\.png", name) for name in row["screenshots"]):
         raise ValueError("native spatial cancellation screenshot")
@@ -91,9 +155,10 @@ def validate_cases(report, directory, cases):
                 interactions = row["interactions"]
                 states = {item.get("label"): item.get("evidence", {}) for item in interactions if item.get("kind") == "verified-state"}
                 pointers = {item.get("id") for item in interactions if item.get("kind") == "pointer"}
-                if (row.get("viewport") != [960, 640] or not controls.issubset(pointers) or label not in states
+                if (not viewport_matches(case, row) or not controls.issubset(pointers) or label not in states
                     or not all(states[label].get(key) is True for key in flags)
-                    or not any(item.get("kind") == "visible-group" and item.get("frames") for item in interactions)):
+                    or not any(item.get("kind") == "visible-group" and item.get("frames") for item in interactions)
+                    or (case in OBSERVATIONS and not OBSERVATIONS[case](states[label], row))):
                     return False
                 require_cancellations(case, row)
                 if case in {"nativeClayUI", "nativeSpatialStoryboardUI"}:

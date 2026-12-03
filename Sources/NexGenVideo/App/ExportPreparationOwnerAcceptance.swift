@@ -92,10 +92,12 @@ enum ExportPreparationOwnerAcceptance {
             try await driver.click("export.start", in: window)
             try await driver.saveFile(destination, in: window)
             try await driver.wait("actual prepared snapshot held before guards", seconds: 45) { barrier.entered && driver.text("export.preparing", in: window) == "Preparing export…" }
-            guard !barrier.exited, driver.state("export.start", in: window) == false,
-                  Set(ExportQueue.shared.jobs(ownerKey: editor.openWorkingCopyKey).map(\.id)) == beforeJobs else { throw Support.failed("Preparation was not held before registration.") }
+            let heldStartEnabled = driver.state("export.start", in: window)
+            let heldJobs = Set(ExportQueue.shared.jobs(ownerKey: editor.openWorkingCopyKey).map(\.id))
+            guard !barrier.exited, heldStartEnabled == false, heldJobs == beforeJobs else { throw Support.failed("Preparation was not held before registration.") }
             try driver.capture("preparing-" + variant, target: window)
-            try driver.record("preparation held " + variant, fields: ["preparing": driver.text("export.preparing", in: window) ?? "", "startEnabled": false, "jobIDs": beforeJobs.sorted()])
+            try driver.record("preparation held " + variant, fields: ["preparing": driver.text("export.preparing", in: window) ?? "",
+                "startEnabled": heldStartEnabled as Any? ?? NSNull(), "jobIDs": heldJobs.sorted()])
             if variant == "cancel" {
                 try await driver.click("export.cancel-preparation", in: window)
                 try await driver.wait("actual cancellation while owned preparation is held") {
@@ -127,12 +129,14 @@ enum ExportPreparationOwnerAcceptance {
                     && (variant == "cancel" ? driver.text("export.result", in: window) == "Export cancelled."
                         : driver.text("export.error", in: window) == "The project changed while preparing the export. Prepare the export again from the current edit.")
             }
-            guard !FileManager.default.fileExists(atPath: destination.path), try deliveryHashes(home) == beforeFiles,
-                  Set(ExportQueue.shared.jobs(ownerKey: editor.openWorkingCopyKey).map(\.id)) == beforeJobs else { throw Support.failed("Rejected preparation published late output, delivery bytes or a job.") }
+            let outputExists = FileManager.default.fileExists(atPath: destination.path)
+            let afterFiles = try deliveryHashes(home)
+            let afterJobs = Set(ExportQueue.shared.jobs(ownerKey: editor.openWorkingCopyKey).map(\.id))
+            guard !outputExists, afterFiles == beforeFiles, afterJobs == beforeJobs else { throw Support.failed("Rejected preparation published late output, delivery bytes or a job.") }
             try driver.capture("preparation-finished-" + variant, target: window)
             var row: [String: Any] = ["variant": variant, "before": before, "current": current,
-                "output": destination.lastPathComponent, "outputExists": false, "jobsBefore": beforeJobs.sorted(), "jobsAfter": beforeJobs.sorted(),
-                "deliveryBefore": beforeFiles, "deliveryAfter": try deliveryHashes(home), "barrierExited": barrier.exited,
+                "output": destination.lastPathComponent, "outputExists": outputExists, "jobsBefore": beforeJobs.sorted(), "jobsAfter": afterJobs.sorted(),
+                "deliveryBefore": beforeFiles, "deliveryAfter": afterFiles, "barrierExited": barrier.exited,
                 "error": driver.text("export.error", in: window) as Any? ?? NSNull(), "result": driver.text("export.result", in: window) as Any? ?? NSNull()]
             if variant == "metadata" { try originalIdentity.write(to: identityURL, options: .atomic) }
             PipelineDeliveryStore.nativeAcceptanceAfterAdoptionSnapshot = nil

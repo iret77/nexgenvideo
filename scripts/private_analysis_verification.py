@@ -322,9 +322,8 @@ def project_evidence(root, analysis, song, lyrics, canonicalizer):
     check(flow.get('complete') is True and flow.get('owner') == owner, 'PROJECT')
     check(owner.get('workflow') == 'musicvideo' and owner.get('executionFixture') == 'private_song_imported'
         and owner.get('retainedProject') == 'approved-project.ngv' and owner.get('phases') == PHASES, 'PHASES')
-    check(all(owner.get(key) is True for key in ('allPhasesApproved', 'savedAndReopened', 'nativeScriptEdit',
-        'nativeMultipleMoments', 'nativeStoryboardUndoRedo', 'nativeMomentAssignments', 'nativeAnimaticMomentChange',
-        'nativeShotSourceAndRange', 'nativeShotUndoRedo', 'nativePreRenderReview')), 'PROJECT')
+    from workspace_ui_acceptance import owner_planning_evidence
+    check(owner_planning_evidence(owner, generated=False), 'PROJECT')
     project = root / 'approved-project.ngv'
     data = project / 'pipeline'
     check(project.is_dir() and not project.is_symlink() and data.is_dir() and not data.is_symlink()
@@ -413,7 +412,10 @@ def project_evidence(root, analysis, song, lyrics, canonicalizer):
     moments = states['multiple moments with native Undo and Redo'][0].get('momentIDs')
     check(isinstance(moments, list) and len(set(moments)) == len(moments) >= 2, 'PROJECT')
     animatic = states['two moments within one shot'][0]
-    check(all(animatic.get(k) is True for k in ('cutUnchanged', 'playingWhenLeaving', 'stoppedAfterLeaving', 'playbackDetached'))
+    check(all(animatic.get(k) is True for k in ('playingWhenLeaving', 'stoppedAfterLeaving', 'playbackDetached'))
+        and isinstance(animatic.get('boardFingerprintBefore'), str) and animatic['boardFingerprintBefore']
+        and animatic.get('boardFingerprintAfter') == animatic['boardFingerprintBefore']
+        and SHA.fullmatch(str(animatic.get('timelineSHA256Before'))) and animatic.get('timelineSHA256After') == animatic['timelineSHA256Before']
         and type(animatic.get('stoppedTick')) is int and type(animatic.get('endTick')) is int
         and 0 <= animatic['stoppedTick'] < animatic['endTick'], 'PROJECT')
     shot = states['native Shot Planning Undo and Redo'][0]
@@ -435,8 +437,7 @@ def project_evidence(root, analysis, song, lyrics, canonicalizer):
     style = states['native timeline style'][0]
     check(isinstance(style.get('fingerprint'), str) and SHA.fullmatch(style['fingerprint'])
         and type(style.get('findingCount')) is int and style['findingCount'] >= 1, 'PROJECT')
-    changes = states['native delivery byte changes rejected'][0]
-    check(all(changes.get(k) is True for k in ('changedMovieRejected', 'changedPosterRejected', 'exactRestorationReverified'))
+    check(states['native delivery byte changes rejected'][0] == owner.get('delivery', {}).get('outputChangeRejection')
         and any(i.get('kind') == 'save-panel' and i.get('exactURLVerified') is True for i in native['interactions']), 'PROJECT')
     for name in native['screenshots']:png(root, name)
     from musicvideo_intake_evidence import validate as validate_intake, observation, read
@@ -472,9 +473,8 @@ def project_evidence(root, analysis, song, lyrics, canonicalizer):
             and recognition.get('source_sha256') == checksum(local(data, recognition['source_path']))
             and recognition.get('transcript_sha256') == canonicalizer(measured, 'recognized_lyrics', root / 'recognized-canonical.json'), 'MEASUREMENT')
     delivery = owner.get('delivery', {})
-    check(all(delivery.get(k) is True for k in ('nativeAssembly', 'nativeFullFilmReview', 'nativeStyleReview',
-        'nativeExportWorkspace', 'nativeSaveDestination', 'posterSelectedRemovedRestored', 'movieAndPosterPublished',
-        'actualOutputQC', 'changedOutputRejected')), 'PROJECT')
+    from export_owner_evidence import film_delivery_evidence
+    check(film_delivery_evidence(root, delivery), 'PROJECT')
     movie = local(root, delivery.get('movie'))
     check(checksum(movie) == delivery.get('outputSHA256') and movie.stat().st_size > 1000, 'PROJECT')
     poster = movie.with_suffix('.poster.png')

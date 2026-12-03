@@ -69,6 +69,15 @@ class GenericNLEEvidenceTests(unittest.TestCase):
 
     def test_lut_recovery_requires_missing_resource_and_unchanged_original_package(self):
         value, interactions, images = self.lut_inputs()
+        for key in ("openedWithVisibleProblem", "nativeRemoveUndo", "nativeRelink", "nativeSaveAndReopen",
+                    "originalProjectPreserved", "replacementAbsentBeforeSave"):
+            changed = copy.deepcopy(value)
+            changed["legacyRecovery"][key] = False
+            with self.subTest(key=key):
+                self.assertFalse(native_lut_evidence(changed, interactions, images))
+        for key in ("exportGradeVerified", "nativeSaveAndReopen"):
+            with self.subTest(key=key):
+                self.assertFalse(native_lut_evidence({**value, key: False}, interactions, images))
         for key, invalid in (("replacementAbsentBeforeSave", False), ("originalPackageSHA256Before", ""),
                              ("originalPackageSHA256After", "f" * 64)):
             changed = copy.deepcopy(value)
@@ -136,7 +145,7 @@ class GenericNLEEvidenceTests(unittest.TestCase):
                 (output / name).write_bytes(b"\x89PNG\r\n\x1a\n" + b"image" * 250)
             interactions = [{"kind": "keyboard", "characters": key} for key in ("k", "z", "Z", "c", "v", "s")]
             interactions += finishing_interactions + lut_interactions
-            record = {"event": "generic-nle", "scale": 1.5, "viewport": [960, 640],
+            record = {"event": "generic-nle", "scale": 1.5, "requestedViewport": [960, 640], "viewport": [960, 640],
                       "decodedFrames": 240, "durationSeconds": 8, "motionPixels": 50,
                       "finishingControls": {"controls": sorted(POSTPRODUCTION_CONTROL_IDS),
                           "playerItemCompositionExposureAndWheels": True, "baselineRestored": True},
@@ -148,10 +157,14 @@ class GenericNLEEvidenceTests(unittest.TestCase):
                       **{key: "a" * 64 for key in ("timelineSHA256", "outputSHA256", "posterSHA256")}}
             completed = {"event": "completed", "case": "genericnle", "scale": 1.5}
             self.assertTrue(generic_nle_evidence([record, completed], output, 1.5)[0])
-            for field, value in (("motionPixels", 0), ("decodedFrames", 239), ("nativeSaveAndReopen", False), ("colorReference", None), ("renderedPostproduction", None),
-                                 ("visibleQC", False), ("splitBoundaryVerified", False), ("unsavedBaselineVerified", False),
+            for field, value in (("motionPixels", 0), ("decodedFrames", 239), ("colorReference", None), ("renderedPostproduction", None),
+                                 *((key, False) for key in ("nativeImport", "libraryImportDidNotInsert", "nativeSourceInsert",
+                                     "nativeSplitUndoRedo", "nativeClipboardUndoRedo", "nativePostproduction", "nativeExportAndPoster",
+                                     "visibleQC", "nativeSaveAndReopen", "noProductionEnrollment", "splitBoundaryVerified",
+                                     "unsavedBaselineVerified")),
                                  ("durationSeconds", 8.1), ("posterSHA256", ""), ("finishingControls", {}), ("interactions", interactions[:5]),
-                                 ("screenshots", images[:5]), ("viewport", [1470, 950])):
+                                 ("screenshots", images[:5]), ("viewport", [1470, 950]), ("viewport", [959, 640]),
+                                 ("requestedViewport", [1470, 950]), ("requestedViewport", None)):
                 with self.subTest(field=field):
                     self.assertFalse(generic_nle_evidence([{**record, field: value}, completed], output, 1.5)[0])
             self.assertFalse(generic_nle_evidence([record], output, 1.5)[0])
@@ -165,13 +178,14 @@ class ActivityEvidenceTests(unittest.TestCase):
         self.output = Path(self.directory.name)
         self.row = {"event": "production-activity", "scale": 1.5,
                     "inspectorRestored": True, "preferencesPreserved": True, "workspaceTransitions": True,
+                    "expectedInspectorShotID": "shot-first", "restoredInspectorShotID": "shot-first",
                     "minimumViewport": {"width": 960, "height": 640}, "decisions": [], "screenshots": []}
         for operation in ("decline", "approve", "rewind"):
             name = f"activity-{operation}.png"
             (self.output / name).write_bytes(b"\x89PNG\r\n\x1a\nfixture")
             self.row["screenshots"].append(name)
-            self.row["decisions"].append({"operation": operation,
-                "phase": "storyboard" if operation == "rewind" else "brief",
+            self.row["decisions"].append({"operation": operation, "phase": "storyboard",
+                "nextPhaseAfter": "shot_planning" if operation == "approve" else "storyboard",
                 "controlID": "agent.gate.decline" if operation == "decline" else "agent.gate.approve",
                 "activityStayedOpen": True, "disjointControls": True, "nativeClick": True,
                 "gatesBeforeSHA256": "a" * 64, "gatesAfterSHA256": ("a" if operation == "decline" else "b") * 64,
@@ -185,8 +199,8 @@ class ActivityEvidenceTests(unittest.TestCase):
             for name in captures:
                 (self.output / name).write_bytes(b"\x89PNG\r\n\x1a\nfixture")
             self.row["activityNavigation"].append({
-                "sourceWorkspace": workspace, "destinationWorkspace": "production", "phase": "brief",
-                "decisionBeforeID": "pending-brief", "decisionAfterID": "pending-brief",
+                "sourceWorkspace": workspace, "destinationWorkspace": "production", "phase": "storyboard",
+                "decisionBeforeID": "pending-storyboard", "decisionAfterID": "pending-storyboard",
                 "controlID": "agent.open-production", "documentWindowNumber": 1,
                 "popoverWindowNumber": 2, "clickWindowNumber": 2, "popoverClosed": True,
                 "approveEnabled": True, "declineEnabled": True,
@@ -198,11 +212,21 @@ class ActivityEvidenceTests(unittest.TestCase):
     def test_native_decisions_need_disjoint_controls_and_matching_gate_changes(self):
         self.assertTrue(activity_evidence([self.row], self.output, 1.5)[0])
         for field, value in (("nativeClick", False), ("activityStayedOpen", False),
-                             ("gatesAfterSHA256", "a" * 64),
+                             ("gatesAfterSHA256", "a" * 64), ("phase", "brief"), ("nextPhaseAfter", "storyboard"),
                              ("primaryFrame", {"x": 750, "y": 500, "width": 180, "height": 40})):
             with self.subTest(field=field):
                 changed = copy.deepcopy(self.row)
                 changed["decisions"][1][field] = value
+                self.assertFalse(activity_evidence([changed], self.output, 1.5)[0])
+
+    def test_restored_inspector_must_show_the_selected_current_shot(self):
+        for field, value in (("restoredInspectorShotID", "shot-other"), ("restoredInspectorShotID", ""),
+                             ("expectedInspectorShotID", "verse1.01"), ("inspectorRestored", False)):
+            with self.subTest(field=field, value=value):
+                changed = copy.deepcopy(self.row)
+                changed[field] = value
+                if field == "expectedInspectorShotID":
+                    changed["restoredInspectorShotID"] = value
                 self.assertFalse(activity_evidence([changed], self.output, 1.5)[0])
 
     def test_missing_scale_restoration_or_capture_cannot_pass(self):
@@ -219,7 +243,7 @@ class ActivityEvidenceTests(unittest.TestCase):
         self.assertEqual(images, self.row["screenshots"] + [
             f"return-{workspace}-{state}.png" for workspace in ("media", "edit", "postproduction", "export")
             for state in ("popover", "production")])
-        for field, value in (("destinationWorkspace", "edit"), ("phase", "storyboard"),
+        for field, value in (("destinationWorkspace", "edit"), ("phase", "brief"),
                              ("decisionAfterID", "different-request"), ("gatesAfterSHA256", "b" * 64),
                              ("gatesBeforeSHA256", "c" * 64), ("popoverClosed", False),
                              ("approveEnabled", False), ("declineEnabled", False),
@@ -393,7 +417,7 @@ class FilmReviewEvidenceTests(unittest.TestCase):
             self.assertEqual(command, ["fixture-app", "-ApplePersistenceIgnoreState", "YES",
                                        "-AppleLanguages", "(en)", "-AppleLocale", "en_US"])
             self.assertEqual(kwargs["env"]["NGV_WORKSPACE_UI_CASE"], "filmreview")
-            self.assertEqual(kwargs["timeout"], 600)
+            self.assertEqual(kwargs["timeout"], 2400)
             scale = float(kwargs["env"]["NGV_WORKSPACE_UI_SCALE"])
             started = {"event": "started", "case": "filmreview", "scale": scale, "restorationIgnored": True}
             return SimpleNamespace(returncode=0, stdout="\n".join(map(json.dumps, [started] + self.film_rows(scale))))
@@ -644,33 +668,78 @@ class FilmReviewEvidenceTests(unittest.TestCase):
         self.row["controls"][0]["control"]["y"] = 630
         self.assertFalse(valid_musicvideo_review(self.row, self.output))
 
-    def test_storyboard_inspector_requires_rendered_fields_for_both_native_selections(self):
-        fields = [
-            ("verse1.01", [("Section", "Verse 1"), ("Section timing", "0.0–12.0 s"), ("Camera", "Slow dolly"),
-                           ("Framing", "Wide"), ("Angle", "Frontal"), ("Height", "Eye Level")]),
-            ("chorus1.01", [("Section", "Chorus 1"), ("Section timing", "12.0–24.0 s"), ("Camera", "Slow push in"),
-                            ("Framing", "Medium"), ("Angle", "Frontal"), ("Lens Hint", "Wide"), ("Location view", "Wide · Noon")]),
-        ]
+    @staticmethod
+    def current_workbench():
+        actions = ["A red circle crosses a pale wall.", "A blue square fills the empty frame."]
+        shots = ["shot-first", "shot-second"]
         row = {key: True for key in ("threeColumns", "noTimelineOrEmptyPreview", "shotInspectorBound",
-                                    "twoStoryboardSections", "statusVisible")}
+                                    "twoStoryboardShots", "statusVisible")}
         row["screenshots"] = ["init.png", "brief.png", "storyboard.png"]
+        row["productionContract"] = "core.production.v2"
+        row["workflowPhases"] = ["project_init", "brief", "production_design", "treatment", "script", "storyboard",
+                                 "shot_planning", "bible", "shotlist", "sanity", "frames", "render_review", "render"]
+        row["productionScreens"] = [
+            {"phase": phase, "screenshot": name, "enrollmentOffered": False, "workflowSidebarShown": True}
+            for phase, name in zip(("project_init", "brief", "storyboard"), row["screenshots"])]
+        row["plannedShotIDs"] = shots
         row["shotInspectorSelections"] = [
-            {"shotID": shot, "controlID": f"storyboard.shot.{shot}", "rawFieldsAbsent": True,
-             "previousSelectionAbsent": True,
-             "renderedFields": [{"label": label, "value": value} for label, value in values]}
-            for shot, values in fields
+            {"shotID": shot, "inspectorShotID": shot, "controlID": f"storyboard.shot.{shot}", "rawFieldsAbsent": True,
+             "previousSelectionAbsent": True, "sketchSHA256": digit * 64, "shownSketchSHA256": digit * 64,
+             "renderedFields": [{"label": label, "value": value} for label, value in (
+                 ("Starts at", start), ("Duration", "4.00 s"), ("Shot scale", "Wide"), ("Camera view", "Frontal"),
+                 ("Composition", "Shape centered against an uncluttered pale background."),
+                 ("Moment 1 \u00b7 0.00 s", action))]}
+            for shot, start, action, digit in zip(shots, ("0.00 s", "4.00 s"), actions, ("e", "f"))
         ]
+        return row
+
+    def test_storyboard_inspector_requires_rendered_fields_for_both_native_selections(self):
+        row = self.current_workbench()
         self.assertTrue(valid_production_workbench(row))
-        for change in ("missing-fields", "stale-selection", "raw-key"):
+        for change in ("missing-fields", "stale-selection", "raw-key", "unbound-inspector", "sketch-not-shown",
+                       "shared-sketch", "legacy-shot", "duplicate-shot"):
             broken = copy.deepcopy(row)
             second = broken["shotInspectorSelections"][1]
             if change == "missing-fields":
                 second["renderedFields"] = []
             elif change == "stale-selection":
-                second["shotID"] = "verse1.01"
+                second["shotID"] = second["inspectorShotID"] = "shot-first"
+            elif change == "raw-key":
+                second["renderedFields"][-1] = {"label": "moment-2", "value": "A blue square fills the empty frame."}
+            elif change == "unbound-inspector":
+                second["inspectorShotID"] = "shot-first"
+            elif change == "sketch-not-shown":
+                second["shownSketchSHA256"] = "missing"
+            elif change == "shared-sketch":
+                second["sketchSHA256"] = second["shownSketchSHA256"] = "e" * 64
+            elif change == "legacy-shot":
+                broken["plannedShotIDs"][1] = "chorus1.01"
             else:
-                second["renderedFields"][-1] = {"label": "location_view_request", "value": "wide.noon"}
-            self.assertFalse(valid_production_workbench(broken))
+                broken["plannedShotIDs"][1] = "shot-first"
+            with self.subTest(change=change):
+                self.assertFalse(valid_production_workbench(broken))
+
+    def test_workbench_requires_the_current_workflow_without_the_legacy_update(self):
+        row = self.current_workbench()
+        self.assertTrue(valid_production_workbench(row))
+        for change in ("enrollment", "sources", "missing-screen", "legacy-contract", "legacy-phases", "legacy-flag"):
+            broken = copy.deepcopy(row)
+            if change == "enrollment":
+                broken["productionScreens"][2]["enrollmentOffered"] = True
+            elif change == "sources":
+                broken["productionScreens"][0]["workflowSidebarShown"] = False
+            elif change == "missing-screen":
+                broken["productionScreens"].pop()
+            elif change == "legacy-contract":
+                broken["productionContract"] = ""
+            elif change == "legacy-phases":
+                broken["workflowPhases"] = ["project_init", "brief", "production_design", "treatment", "storyboard",
+                                            "bible", "shotlist", "sanity", "frames", "render"]
+            else:
+                del broken["twoStoryboardShots"]
+                broken["twoStoryboardSections"] = True
+            with self.subTest(change=change):
+                self.assertFalse(valid_production_workbench(broken))
 
     def test_rejects_larger_window_or_missing_native_input(self):
         row = copy.deepcopy(self.row)

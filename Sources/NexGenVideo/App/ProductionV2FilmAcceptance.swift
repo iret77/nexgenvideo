@@ -28,10 +28,18 @@ enum ProductionV2FilmAcceptance {
             songAnchor = (track.id, try await Task.detached { try FileDigest.sha256(of: url) }.value)
         } else { songAnchor = nil }
         try driver.capture("production-cut-ready", target: window)
+        let plannedSeconds = Double(before.totalFrames) / Double(max(before.fps, 1))
+        guard driver.text("production.assembly.failure", in: window) == nil else { throw failed("The production cut reports an earlier failure.") }
         try await driver.click("production.assembly.build", in: window)
-        try await driver.wait("native production cut completed", seconds: 90) {
-            editor.timeline != before && driver.text("production.assembly.state", in: window) == "assembled"
+        var assemblyFailure: String?
+        try await driver.wait("native production cut completed", seconds: ceiling(90, filmSeconds: plannedSeconds, perFilmSecond: 0.5)) {
+            if let failure = driver.text("production.assembly.failure", in: window) { assemblyFailure = failure; return true }
+            if driver.text("production.assembly.busy", in: window) == nil, driver.text("production.assembly.state", in: window) == "blocked" {
+                assemblyFailure = "The production cut is blocked."; return true
+            }
+            return editor.timeline != before && driver.text("production.assembly.state", in: window) == "assembled"
         }
+        if let assemblyFailure { throw failed("The native production cut failed: " + assemblyFailure) }
         if requiresReviewedTake { try await ProductionAssemblyDriftAcceptance.run(context: context, driver: driver) }
         let assembled = try await PipelineProductionAssemblyController.capture(editor: editor)
         let proof = try await Task.detached {
@@ -97,7 +105,7 @@ enum ProductionV2FilmAcceptance {
             "shotIDs": proof.placements.map(\.shotID), "clipIDs": proof.placements.map(\.clipID)])
         try await ProductionV2PlanningAcceptance.approve("render", artifact: PipelineLayout.renderManifestFile(phase: "final"),
             next: nil, context: context, driver: driver)
-        try await driver.wait("approved production film surface") {
+        try await driver.wait("approved production film surface", seconds: ceiling(30, filmSeconds: plannedSeconds, perFilmSecond: 0.5)) {
             driver.text("production.render.review-surface", in: window) == "film"
                 && driver.state("sequence.build", in: window) == true
         }
@@ -113,9 +121,8 @@ enum ProductionV2FilmAcceptance {
         }
         let style = try await reviewStyle(context: context, driver: driver)
         let result = try await export(context: context, driver: driver, proof: proof, review: review, output: output, finishing: finishing)
-        return result.merging(["nativeAssembly": true, "nativeFullFilmReview": true,
-            "reviewedBoundaries": review.cutFrames, "reviewFilmSHA256": review.reel.sha256,
-            "nativeStyleReview": true, "styleFingerprint": style.fingerprint, "styleFindingCount": style.findings.count]) { _, new in new }
+        return result.merging(["reviewedBoundaries": review.cutFrames, "reviewFilmSHA256": review.reel.sha256,
+            "styleFingerprint": style.fingerprint, "styleFindingCount": style.findings.count]) { _, new in new }
     }
 
     private static func reviewFilm(context: ProductionPlanningAcceptanceFixture.Context,
@@ -132,11 +139,21 @@ enum ProductionV2FilmAcceptance {
             Int(try ProductionPlanAssemblyV1.frameIndex(for: $0.startTicks - interval.startTicks, timebase: proof.timebase))
         }.filter { $0 > 0 && $0 < frames }
         guard !cuts.isEmpty else { throw failed("The owner film acceptance requires an actual picture boundary.") }
+        let draft = editor.productionSequenceReviewDraft, priorOperation = draft.operationID
         try await driver.click("sequence.build", in: window)
-        try await driver.wait("actual review movie decoded", seconds: 90) {
-            ProductionNativePlaybackAcceptance.player("sequence.player", in: window)?.currentItem?.status == .readyToPlay
+        var reviewFailure: String?
+        try await driver.wait("actual review movie decoded", seconds: ceiling(90, filmSeconds: Double(frames) / fps, perFilmSecond: 2)) {
+            if draft.operationID != priorOperation, !draft.busy, draft.message != ProductionSequenceReviewView.reviewReadyMessage {
+                reviewFailure = draft.message ?? "The review build ended without a result."; return true
+            }
+            if ProductionNativePlaybackAcceptance.player("sequence.player", in: window)?.currentItem?.status == .failed {
+                reviewFailure = "The review movie could not be decoded."; return true
+            }
+            return driver.text("sequence.message", in: window) == ProductionSequenceReviewView.reviewReadyMessage
+                && ProductionNativePlaybackAcceptance.player("sequence.player", in: window)?.currentItem?.status == .readyToPlay
                 && driver.state("sequence.whole", in: window) == false
         }
+        if let reviewFailure { throw failed("The review film was not built: " + reviewFailure) }
         guard let player = ProductionNativePlaybackAcceptance.player("sequence.player", in: window),
               player.currentTime().seconds < 1 / fps,
               let item = player.currentItem else { throw failed("The new film did not open at its first frame.") }
@@ -169,7 +186,9 @@ enum ProductionV2FilmAcceptance {
             throw failed("The unsaved film finding has no native navigation action.")
         }
         try await driver.click(unsavedOpen, in: window)
-        try await driver.wait("unrecorded film finding opens timeline") { editor.workspaceFocus == .postproduction }
+        try await driver.wait("unrecorded film finding opens timeline", seconds: ceiling(60, filmSeconds: Double(frames) / fps, perFilmSecond: 0.5)) {
+            editor.workspaceFocus == .postproduction
+        }
         try await driver.click("editor.workspace.production", in: window, enabled: false)
         try await ProductionV2PlanningAcceptance.selectPhase("render", context: context, driver: driver)
         try await driver.wait("unrecorded film review survives timeline round trip") {
@@ -182,7 +201,7 @@ enum ProductionV2FilmAcceptance {
         try driver.record("unrecorded film review preserved", fields: ["samePlayer": true,
             "wholePlaybackRetained": true, "draftObservationRetained": true, "findingAction": unsavedOpen])
         for cut in cuts {
-            try await driver.picker("sequence.cut", title: "Frame \(cut)", expected: String(cut), in: window)
+            try await driver.picker("sequence.cut", title: ProductionSequenceReviewView.boundaryTitle(cut), expected: String(cut), in: window)
             try await driver.click("sequence.inspect-boundary", in: window)
             let start = max(0, cut - Int(fps.rounded(.up))), end = min(frames, cut + Int(fps.rounded(.up)))
             try await driver.wait("picture boundary seek completed") {
@@ -220,7 +239,7 @@ enum ProductionV2FilmAcceptance {
                 value: "Played both actual shots with the original song. The timing-only test shape continues across the cut; provider song audio is muted.", in: window)
         }
         try await driver.click("sequence.record", in: window)
-        try await driver.wait("native film review persisted", seconds: 60) {
+        try await driver.wait("native film review persisted", seconds: ceiling(60, filmSeconds: Double(frames) / fps, perFilmSecond: 0.5)) {
             driver.text("sequence.message", in: window) == "Film review recorded for the current cut."
         }
         let timeline = editor.timeline, resolver = editor.mediaResolver.snapshot()
@@ -247,9 +266,34 @@ enum ProductionV2FilmAcceptance {
         let expectedClips = Set(timeline.tracks.flatMap(\.clips).filter { $0.startFrame < last && $0.endFrame > first }.map(\.id))
         guard !expectedClips.isEmpty else { throw failed("The observed cut has no actual timeline clips.") }
         try await driver.click("editor.workspace.postproduction", in: window, enabled: false)
-        try await driver.wait("postproduction review restored") {
-            editor.workspaceFocus == .postproduction && driver.state("sequence.finding.open." + finding.id, in: window) == true
+        let findingControl = "sequence.finding.open." + finding.id
+        // The split is rebuilt on a later main-queue pass; until then the cockpit still shows the same finding row.
+        func postproductionShowsFinding() -> Bool {
+            guard let root = window.contentView else { return false }
+            let views = AppNativeMenuAcceptance.views(root)
+            let rows = views.filter {
+                $0 is AppRelaunchClickProbeView && $0.identifier?.rawValue == findingControl && !$0.isHiddenOrHasHiddenAncestor
+            }
+            return rows.count == 1 && views.contains { view in
+                (view as? NSSplitView)?.autosaveName == "editor.workspace.postproduction.root.v1"
+                    && !view.isHiddenOrHasHiddenAncestor && rows[0].isDescendant(of: view)
+            }
         }
+        do {
+            try await driver.wait("postproduction review restored") {
+                editor.workspaceFocus == .postproduction && driver.state(findingControl, in: window) == true && postproductionShowsFinding()
+            }
+        } catch {
+            let views = window.contentView.map(AppNativeMenuAcceptance.views) ?? []
+            let rows = views.filter { $0 is AppRelaunchClickProbeView && $0.identifier?.rawValue == findingControl }
+            try? driver.record("postproduction review not restored", fields: ["workspace": String(describing: editor.workspaceFocus),
+                "state": driver.state(findingControl, in: window).map { $0 as Any } ?? NSNull(), "rows": rows.count,
+                "shownRows": rows.filter { !$0.isHiddenOrHasHiddenAncestor }.count,
+                "shownSplits": views.compactMap { $0 as? NSSplitView }.filter { !$0.isHiddenOrHasHiddenAncestor }.map { $0.autosaveName ?? "" },
+                "maximized": editor.presentedMaximizedPanel.map { String(describing: $0) as Any } ?? NSNull()])
+            throw error
+        }
+        try await driver.waitForPresentation(of: window, control: findingControl)
         let originalZoom = editor.zoomScale
         defer { editor.zoomScale = originalZoom }
         editor.zoomScale = Zoom.max
@@ -270,8 +314,8 @@ enum ProductionV2FilmAcceptance {
         guard targetX < view.visibleRect.minX || targetX > view.visibleRect.maxX else {
             throw failed("The finding navigation fixture did not place its target offscreen.")
         }
-        try await driver.click("sequence.finding.open." + finding.id, in: window)
-        try await driver.wait("film finding opens its exact timeline range", seconds: 30) {
+        try await driver.click(findingControl, in: window)
+        try await driver.wait("film finding opens its exact timeline range", seconds: ceiling(60, filmSeconds: Double(frames) / fps, perFilmSecond: 0.5)) {
             editor.workspaceFocus == .postproduction && editor.activePreviewTab == .timeline
                 && editor.currentFrame == first && editor.selectedClipIds == expectedClips
                 && editor.selectedTimelineRange == TimelineRangeSelection(startFrame: first, endFrame: last)
@@ -283,13 +327,14 @@ enum ProductionV2FilmAcceptance {
                 y: view.geometry.trackY(at: track) + view.geometry.trackHeight(at: track) / 2)
             return GenericNLEAcceptance.pointerViewport(view, belowRuler: true).contains(point)
         }
-        guard editor.timeline == timeline, !editor.isPlaying,
+        let navigationTimelineUnchanged = editor.timeline == timeline
+        guard navigationTimelineUnchanged, !editor.isPlaying,
               editor.inspectedObject == editor.selectionInspectedObject else {
             throw failed("Opening a film finding changed the cut or retained an unrelated inspector selection.")
         }
         try driver.capture("review-finding-timeline", target: window)
         try driver.record("native finding timeline navigation", fields: ["findingID": finding.id,
-            "startFrame": first, "endFrame": last, "clipIDs": expectedClips.sorted(), "timelineUnchanged": true])
+            "startFrame": first, "endFrame": last, "clipIDs": expectedClips.sorted(), "timelineUnchanged": navigationTimelineUnchanged])
         guard let track = timeline.tracks.firstIndex(where: { !$0.clips.isEmpty }) else { throw failed("The reviewed cut is empty.") }
         var changed = timeline
         changed.tracks[track].clips[0].opacity = timeline.tracks[track].clips[0].opacity == 1 ? 0.5 : 1
@@ -300,16 +345,20 @@ enum ProductionV2FilmAcceptance {
         editor.timeline = timeline
         try await driver.click("editor.workspace.production", in: window, enabled: false)
         try await ProductionV2PlanningAcceptance.selectPhase("render", context: context, driver: driver)
-        try await driver.wait("return to unchanged cut loads its persisted review", seconds: 30) {
+        try await driver.wait("return to unchanged cut loads its persisted review",
+            seconds: ceiling(30, filmSeconds: Double(frames) / fps, perFilmSecond: 0.5)) {
             driver.state("sequence.finding.open." + finding.id, in: window) == true
                 && driver.state("sequence.whole", in: window) == true
                 && editor.productionSequenceReviewDraft.snapshot?.reel == review.reel
                 && editor.productionSequenceReviewDraft.findings == review.findings
                 && !editor.productionSequenceReviewDraft.stale
         }
-        guard editor.timeline == timeline else { throw failed("Reopening the persisted film review changed its cut.") }
+        let reopenTimelineUnchanged = editor.timeline == timeline
+        guard reopenTimelineUnchanged else { throw failed("Reopening the persisted film review changed its cut.") }
         try driver.record("stale draft replaced by current persisted review", fields: ["sameReelSHA256": review.reel.sha256,
-            "recordedFindingsRestored": true, "timelineUnchanged": true])
+            "recordedFindingsRestored": editor.productionSequenceReviewDraft.findings == review.findings
+                && !editor.productionSequenceReviewDraft.stale,
+            "timelineUnchanged": reopenTimelineUnchanged])
         return review
     }
 
@@ -321,8 +370,18 @@ enum ProductionV2FilmAcceptance {
               !snapshot.style.criteria.isEmpty else { throw failed("The film has no required Production Design criteria.") }
         guard (try? TimelineStyleReview.requireCurrent(snapshot)) == nil else { throw failed("The fixture preapproved the timeline style.") }
         try await ProductionV2PlanningAcceptance.selectPhase("production_design", context: context, driver: driver)
+        // The approved style section starts collapsed; its timeline review is reached by expanding it.
+        try await driver.wait("production style section shown") { driver.text("style.disclosure", in: window) != nil }
+        if driver.text("style.disclosure", in: window) == "collapsed" {
+            try await driver.click("style.disclosure", in: window, enabled: false)
+            try await driver.wait("production style section expanded") { driver.text("style.disclosure", in: window) == "expanded" }
+        }
         try await driver.click("style.begin", in: window)
-        try await driver.wait("unreviewed timeline style is blocked") { driver.state("style.record", in: window) == false }
+        let filmSeconds = Double(timeline.totalFrames) / Double(max(timeline.fps, 1))
+        // Beginning and recording the style review each re-hash every source of the cut.
+        try await driver.wait("unreviewed timeline style is blocked", seconds: ceiling(10, filmSeconds: filmSeconds, perFilmSecond: 0.5)) {
+            driver.state("style.record", in: window) == false
+        }
         var observations: [String: String] = [:]
         for criterion in snapshot.style.criteria {
             guard snapshot.targetsByCriterion[criterion.auditKey]?.isEmpty == false else {
@@ -336,7 +395,7 @@ enum ProductionV2FilmAcceptance {
             try driver.capture("style-finding-" + criterion.auditKey, target: window)
         }
         try await driver.click("style.record", in: window)
-        try await driver.wait("exact timeline style persisted", seconds: 30) {
+        try await driver.wait("exact timeline style persisted", seconds: ceiling(30, filmSeconds: filmSeconds, perFilmSecond: 0.5)) {
             driver.text("style.message", in: window) == "Review recorded for this exact cut. Any change to the cut, source media or style requires another review."
         }
         let review = try await Task.detached {
@@ -384,26 +443,32 @@ enum ProductionV2FilmAcceptance {
         try await driver.wait("exact film frame selected as poster") {
             driver.text("export.artwork.selection", in: window) == "Film frame \(frame)"
         }
+        let selectedPoster = driver.text("export.artwork.selection", in: window) ?? ""
         try driver.capture("export-settings-and-poster", target: window)
         try await driver.click("export.artwork.remove", in: window)
         try await driver.wait("poster removal is effective") { driver.text("export.artwork.selection", in: window) == "none" }
+        let removedPoster = driver.text("export.artwork.selection", in: window) ?? ""
         try await driver.click("export.artwork.frame", in: window)
         try await driver.wait("poster explicitly restored") { driver.text("export.artwork.selection", in: window) == "Film frame \(frame)" }
+        let restoredPoster = driver.text("export.artwork.selection", in: window) ?? ""
         let destination = output.appendingPathComponent("owner-v2-film.mp4")
         let prior = Set(ExportQueue.shared.jobs(ownerKey: owner).map(\.id))
         try await driver.click("export.start", in: window)
         try await driver.saveFile(destination, in: window)
-        try await driver.wait("native export enqueued", seconds: 30) {
+        let filmSeconds = Double(review.durationFrames) / proof.timebase.framesPerSecond
+        // Preparing delivery re-verifies the review and every source of the cut before the job is queued.
+        try await driver.wait("native export enqueued", seconds: ceiling(30, filmSeconds: filmSeconds, perFilmSecond: 0.5)) {
             ExportQueue.shared.jobs(ownerKey: owner).contains { !prior.contains($0.id) }
         }
         let added = ExportQueue.shared.jobs(ownerKey: owner).filter { !prior.contains($0.id) }
         guard added.count == 1, let job = added.first else { throw failed("One native Export action did not produce exactly one queue job.") }
-        try await driver.wait("delivery completed", seconds: 120) { job.status.isTerminal }
+        try await driver.wait("delivery completed", seconds: ceiling(120, filmSeconds: filmSeconds, perFilmSecond: 2)) { job.status.isTerminal }
         guard job.status == .completed, job.canReveal, job.destinationURL?.standardizedFileURL.resolvingSymlinksInPath() == destination.standardizedFileURL.resolvingSymlinksInPath() else {
             throw failed(job.failure ?? "The chosen export did not complete.")
         }
         try await driver.click("export.history." + job.id, in: window)
-        try await driver.wait("real export QC and poster visible", seconds: 30) {
+        // Loading the delivery evidence re-hashes the delivered movie.
+        try await driver.wait("real export QC and poster visible", seconds: ceiling(30, filmSeconds: filmSeconds, perFilmSecond: 0.5)) {
             driver.text("export.qc", in: window) == "passed"
                 && driver.text("export.artwork.verified", in: window)?.count == 64
         }
@@ -411,13 +476,16 @@ enum ProductionV2FilmAcceptance {
         let evidence = try await Task.detached {
             let attempt = try PipelineDeliveryStore.loadAttempt(id: id, dataRoot: root)
             let artwork = try ExportArtwork.load(spec: attempt.spec, dataRoot: root, timelineSHA256: attempt.finishedTimelineSHA256)
+            let finished = try Data(contentsOf: ProjectLocalFile.resolve(ProductionFinishedEvidence.currentPath, dataRoot: root))
             return (attempt, artwork, try FileDigest.sha256(of: destination),
                 try FileDigest.sha256(of: ExportArtwork.outputURL(for: destination)),
-                try FileDigest.sha256(of: root.appendingPathComponent(ProductionSequenceReviewV2.relativePath)))
+                try FileDigest.sha256(of: root.appendingPathComponent(ProductionSequenceReviewV2.relativePath)),
+                try JSONDecoder().decode(ProductionFinishedEvidence.self, from: finished), FileDigest.sha256(of: finished))
         }.value
         guard evidence.0.status == .succeeded, evidence.0.probeQC?.passed == true,
-              (evidence.0.probeQC?.audioChannels ?? 0) > 0,
-              evidence.0.sequenceReviewSHA256 == evidence.4, evidence.0.outputSHA256 == evidence.2,
+              (evidence.0.probeQC?.audioChannels ?? 0) > 0, evidence.5.timelineSHA256 == evidence.0.finishedTimelineSHA256,
+              evidence.5.review.path == ProductionSequenceReviewV2.relativePath,
+              evidence.5.review.sha256 == evidence.4, evidence.0.outputSHA256 == evidence.2,
               evidence.0.finishedTimelineSHA256 == review.timeline.sha256,
               let artwork = evidence.1, artwork.selection.source == .filmFrame, artwork.selection.frame == frame,
               artwork.selection.timelineSHA256 == review.timeline.sha256, artwork.pngSHA256 == evidence.3,
@@ -425,7 +493,7 @@ enum ProductionV2FilmAcceptance {
               driver.text("export.film-binding", in: window) == review.timeline.sha256 else {
             throw failed("Export history, QC, movie, poster and actual reviewed film do not share the same immutable inputs.")
         }
-        try await recheck(expected: "passed", driver: driver)
+        var rejection: [String: Any] = ["initial": try await recheck(expected: "passed", filmSeconds: filmSeconds, driver: driver)]
         for (url, label) in [(destination, "movie"), (ExportArtwork.outputURL(for: destination), "poster")] {
             let original = try await Task.detached { try Data(contentsOf: url) }.value
             guard !original.isEmpty else { throw failed("The delivered " + label + " is empty.") }
@@ -434,21 +502,24 @@ enum ProductionV2FilmAcceptance {
             let altered = changed
             try await Task.detached { try altered.write(to: url, options: .atomic) }.value
             do {
-                try await recheck(expected: "failed", driver: driver)
-                guard driver.text("export.qc.error", in: window)?.isEmpty == false,
+                var rejected = try await recheck(expected: "failed", filmSeconds: filmSeconds, driver: driver)
+                guard let error = driver.text("export.qc.error", in: window), !error.isEmpty,
                       driver.text("export.qc", in: window) == nil else {
                     throw failed("Changed " + label + " bytes retained a successful output check.")
                 }
+                rejected["error"] = error
                 try driver.capture("changed-" + label + "-rejected", target: window)
                 try await Task.detached { try original.write(to: url, options: .atomic) }.value
-                try await recheck(expected: "passed", driver: driver)
+                let restored = try await recheck(expected: "passed", filmSeconds: filmSeconds, driver: driver)
+                let restoredSHA256 = try await Task.detached { try FileDigest.sha256(of: url) }.value
+                rejection[label] = ["originalSHA256": FileDigest.sha256(of: original), "changedSHA256": FileDigest.sha256(of: altered),
+                    "restoredSHA256": restoredSHA256, "rejected": rejected, "restored": restored] as [String: Any]
             } catch {
                 try await Task.detached { try original.write(to: url, options: .atomic) }.value
                 throw error
             }
         }
-        try driver.record("native delivery byte changes rejected", fields: ["changedMovieRejected": true,
-            "changedPosterRejected": true, "exactRestorationReverified": true])
+        try driver.record("native delivery byte changes rejected", fields: rejection)
         try await driver.reveal("export.artwork.verified", in: window)
         try driver.capture("export-verified-movie-and-poster", target: window)
         let decoded = try await ProductionV2MovieAcceptance.verify(output: destination, proof: proof,
@@ -458,17 +529,21 @@ enum ProductionV2FilmAcceptance {
             let bytes = try Data(contentsOf: ProjectLocalFile.requireHash(evidence.4,
                 at: ProductionSequenceReviewV2.relativePath, dataRoot: root))
             try bytes.write(to: output.appendingPathComponent("owner-v2-film-review.json"), options: .atomic)
+            let finished = try Data(contentsOf: ProjectLocalFile.requireHash(evidence.6,
+                at: ProductionFinishedEvidence.currentPath, dataRoot: root))
+            try finished.write(to: output.appendingPathComponent("owner-v2-finished-evidence.json"), options: .atomic)
         }.value
         try driver.record("actual exported movie and poster", fields: ["jobID": id, "outputSHA256": evidence.2,
             "posterSHA256": evidence.3, "timelineSHA256": review.timeline.sha256, "filmReviewSHA256": evidence.4])
-        var result: [String: Any] = ["nativeExportWorkspace": true, "nativeSaveDestination": true, "posterSelectedRemovedRestored": true,
-            "movieAndPosterPublished": true, "actualOutputQC": true, "changedOutputRejected": true, "movie": destination.lastPathComponent,
-            "outputSHA256": evidence.2, "posterSHA256": evidence.3, "decodedMedia": decoded]
+        var result: [String: Any] = ["movie": destination.lastPathComponent,
+            "outputSHA256": evidence.2, "posterSHA256": evidence.3, "decodedMedia": decoded,
+            "posterSelection": ["frame": frame, "selected": selectedPoster, "removed": removedPoster, "restored": restoredPoster] as [String: Any],
+            "outputChangeRejection": rejection]
         if let finishing { result["pictureFinishing"] = finishing.evidence }
         return result
     }
 
-    private static func recheck(expected: String, driver: ProductionVisualSourcesDriver) async throws {
+    private static func recheck(expected: String, filmSeconds: Double, driver: ProductionVisualSourcesDriver) async throws -> [String: Any] {
         let window = driver.window
         try await driver.wait("current file verification settled") { driver.state("export.qc.verification", in: window) == true }
         guard let value = driver.text("export.qc.verification", in: window),
@@ -476,13 +551,23 @@ enum ProductionV2FilmAcceptance {
             throw failed("The file-verification revision is unavailable.")
         }
         try await driver.click("export.qc.recheck", in: window)
-        try await driver.wait("native output recheck " + expected, seconds: 30) {
-            driver.state("export.qc.verification", in: window) == true
-                && driver.text("export.qc.verification", in: window) == "\(revision + 1):" + expected
+        // Each recheck re-hashes the delivered movie; its result rows can update after the verification probe.
+        try await driver.wait("native output recheck " + expected, seconds: ceiling(30, filmSeconds: filmSeconds, perFilmSecond: 0.5)) {
+            guard driver.state("export.qc.verification", in: window) == true,
+                  driver.text("export.qc.verification", in: window) == "\(revision + 1):" + expected else { return false }
+            return expected == "passed" ? driver.text("export.qc", in: window) == "passed"
+                : driver.text("export.qc", in: window) == nil && driver.text("export.qc.error", in: window)?.isEmpty == false
         }
-        if expected == "passed", driver.text("export.qc", in: window) != "passed" {
-            throw failed("The successful file check has no current QC evidence.")
+        guard let observed = driver.text("export.qc.verification", in: window),
+              let separator = observed.firstIndex(of: ":"), let current = Int(observed[..<separator]) else {
+            throw failed("The file-verification result is unavailable.")
         }
+        return ["revision": current, "result": String(observed[observed.index(after: separator)...])]
+    }
+
+    /// Hang ceiling for work that grows with the film; the product's own terminal state ends the wait earlier.
+    static func ceiling(_ base: Double, filmSeconds: Double, perFilmSecond: Double) -> Double {
+        base + (filmSeconds.isFinite ? max(0, filmSeconds) : 0) * perFilmSecond
     }
 
     private static func failed(_ message: String) -> GateBlocked { GateBlocked("Native V2 film: " + message) }

@@ -36,6 +36,7 @@ struct AgentLiveStatus: Equatable {
 
 struct AgentLiveStatusView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.interfaceScale) private var interfaceScale
     let status: AgentLiveStatus
     let onCancel: () -> Void
     let onOpenPipeline: (() -> Void)?
@@ -46,69 +47,74 @@ struct AgentLiveStatusView: View {
         self.onOpenPipeline = onOpenPipeline
     }
 
+    private var iconColumnWidth: CGFloat { AppTheme.IconSize.sm * interfaceScale }
+
+    // Detail lives in the status scroll region; title and actions keep their full height so Stop never scrolls away.
     var body: some View {
-        VStack(spacing: AppTheme.Spacing.none) {
-            Rectangle()
-                .fill(AppTheme.Border.subtleColor)
-                .frame(height: AppTheme.BorderWidth.hairline)
-            HStack(spacing: AppTheme.Spacing.smMd) {
-                HStack(spacing: AppTheme.Spacing.smMd) {
-                    statusIcon
-                        .frame(width: AppTheme.IconSize.sm, height: AppTheme.IconSize.sm)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-                        Text(status.title)
-                            .interfaceFont(
-                                size: AppTheme.Typography.ui,
-                                weight: AppTheme.FontWeight.semibold
-                            )
-                            .foregroundStyle(titleColor)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if let detail = status.detail, !detail.isEmpty {
-                            Text(detail)
-                                .interfaceFont(size: AppTheme.Typography.ui)
-                                .foregroundStyle(AppTheme.Text.secondaryColor)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        if let onOpenPipeline {
-                            Button("Open Production", action: onOpenPipeline)
-                                .buttonStyle(.capsule(.secondary, size: .small))
-                                .reviewAcceptanceProbe("agent.open-production")
-                        }
-                    }
-                }
-                .accessibilityElement(children: .contain)
-                Spacer(minLength: AppTheme.Spacing.sm)
-                if status.canCancel {
-                    Button(status.cancellationRequested ? String(localized: "Stopping…") : status.stopLabel) {
-                        onCancel()
-                    }
-                    .buttonStyle(.capsule(.secondary, size: .small))
-                    .disabled(status.cancellationRequested)
-                    .accessibilityLabel(
-                        status.cancellationRequested
-                            ? "Cancellation requested"
-                            : status.stopLabel
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+            HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.smMd) {
+                statusIcon
+                    .frame(width: iconColumnWidth)
+                    .accessibilityHidden(true)
+                Text(status.title)
+                    .interfaceFont(
+                        size: AppTheme.Typography.ui,
+                        weight: AppTheme.FontWeight.semibold
                     )
-                    .accessibilityIdentifier("agent.stop")
-                    .background {
-                        if WorkspaceUIAcceptance.isRequested {
-                            AppRelaunchClickProbe(identifier: "agent.stop", acceptanceText: status.stopLabel)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .allowsHitTesting(false)
-                        }
-                    }
-                    .help("Stops the current task. Submitted provider jobs may continue.")
-                }
+                    .foregroundStyle(titleColor)
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help(status.title)
+                    .reviewAcceptanceProbe("agent.live.title", text: status.title)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, AppTheme.Spacing.mdLg)
-            .padding(.vertical, AppTheme.Spacing.sm)
+            if onOpenPipeline != nil || status.canCancel {
+                WrapLayout(spacing: AppTheme.Spacing.sm) { actions }
+                    .padding(.leading, iconColumnWidth + AppTheme.Spacing.smMd)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
-        .frame(maxWidth: AppTheme.Layout.chatColumnMax)
+        .accessibilityElement(children: .contain)
+        .padding(.horizontal, AppTheme.Spacing.mdLg)
+        .padding(.vertical, AppTheme.Spacing.sm)
+        .frame(maxWidth: AppTheme.Layout.chatColumnMax, alignment: .leading)
         .frame(maxWidth: .infinity)
+        .fixedSize(horizontal: false, vertical: true)
         .background(AppTheme.Background.surfaceColor)
         .onChange(of: status.title) { _, title in
             AccessibilityNotification.Announcement(title).post()
+        }
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        if let onOpenPipeline {
+            Button("Open Production", action: onOpenPipeline)
+                .buttonStyle(.capsule(.secondary, size: .small))
+                .reviewAcceptanceProbe("agent.open-production")
+        }
+        if status.canCancel {
+            Button(status.cancellationRequested ? String(localized: "Stopping…") : status.stopLabel) {
+                onCancel()
+            }
+            .buttonStyle(.capsule(.secondary, size: .small))
+            .disabled(status.cancellationRequested)
+            .accessibilityLabel(
+                status.cancellationRequested
+                    ? "Cancellation requested"
+                    : status.stopLabel
+            )
+            .accessibilityIdentifier("agent.stop")
+            .background {
+                if WorkspaceUIAcceptance.isRequested {
+                    AppRelaunchClickProbe(identifier: "agent.stop", acceptanceState: !status.cancellationRequested,
+                                          acceptanceText: status.stopLabel)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .allowsHitTesting(false)
+                }
+            }
+            .help("Stops the current task. Submitted provider jobs may continue.")
         }
     }
 
@@ -151,6 +157,30 @@ struct AgentLiveStatusView: View {
         case .failed: AppTheme.Status.errorColor
         case .waiting: AppTheme.Status.warningColor
         default: AppTheme.Text.secondaryColor
+        }
+    }
+}
+
+struct AgentLiveStatusDetailView: View {
+    @Environment(\.interfaceScale) private var interfaceScale
+    let detail: String?
+
+    private var iconColumnWidth: CGFloat { AppTheme.IconSize.sm * interfaceScale }
+
+    var body: some View {
+        if let detail, !detail.isEmpty {
+            Text(detail)
+                .interfaceFont(size: AppTheme.Typography.ui)
+                .foregroundStyle(AppTheme.Text.secondaryColor)
+                .fixedSize(horizontal: false, vertical: true)
+                .reviewAcceptanceProbe("agent.live.detail", text: detail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, iconColumnWidth + AppTheme.Spacing.smMd)
+                .padding(.horizontal, AppTheme.Spacing.mdLg)
+                .padding(.bottom, AppTheme.Spacing.sm)
+                .frame(maxWidth: AppTheme.Layout.chatColumnMax, alignment: .leading)
+                .frame(maxWidth: .infinity)
+                .background(AppTheme.Background.surfaceColor)
         }
     }
 }

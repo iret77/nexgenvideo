@@ -21,7 +21,6 @@ struct ScrubbableNumberField: View {
     @State private var isEditing = false
     @State private var editText = ""
     @State private var hasError = false
-    @FocusState private var editFocused: Bool
 
     @State private var isDragging = false
     @State private var dragStartValue: Double = 0
@@ -52,6 +51,24 @@ struct ScrubbableNumberField: View {
         return max(fieldWidth * interfaceScale, ceil(measured))
     }
 
+    private var accessibilityLabelText: String {
+        [accessibilityName ?? "Value", trailingLabel].compactMap { $0 }.joined(separator: " ")
+    }
+
+    private var accessibilityStep: Double {
+        let digits = format.split(separator: ".").last.flatMap { Int($0.prefix { $0.isNumber }) } ?? 0
+        let mult = displayMultiplier == 0 ? 1 : displayMultiplier
+        return pow(10, -Double(min(digits, 6))) / abs(mult)
+    }
+
+    private func step(by direction: Double) {
+        guard isEnabled, !isMixed else { return }
+        let next = (sourceValue + direction * accessibilityStep).clamped(to: range)
+        guard next != sourceValue else { return }
+        liveValue = next
+        onCommit(next)
+    }
+
     private var inputProbe: AppRelaunchClickProbe? {
         guard WorkspaceUIAcceptance.isRequested || MusicvideoHostFlowAcceptance.isRequested,
               let accessibilityName else { return nil }
@@ -63,24 +80,18 @@ struct ScrubbableNumberField: View {
         HStack(spacing: AppTheme.Spacing.xs) {
             ZStack {
                 if isEditing {
-                    TextField("", text: $editText)
-                        .textFieldStyle(.plain)
-                        .multilineTextAlignment(.trailing)
-                        .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.medium).monospacedDigit()
-                        .foregroundStyle(AppTheme.Text.primaryColor)
-                        .focused($editFocused)
-                        .onAppear { editFocused = true }
-                        .onSubmit { editFocused = false }
-                        .onExitCommand {
-                            isEditing = false
-                            editFocused = false
-                        }
+                    ScrubEditField(text: $editText, fontSize: AppTheme.Typography.ui * interfaceScale,
+                                   accessibilityLabel: accessibilityLabelText) { committed in
+                        if let committed { commitEdit(committed) }
+                        isEditing = false
+                    }
                 } else {
                     Text(displayText)
                         .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.medium).monospacedDigit()
                         .foregroundStyle(isMixed ? AppTheme.Text.tertiaryColor : palette.accent)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                         .lineLimit(1)
+                        .accessibilityHidden(true)
                 }
             }
             .frame(width: measuredFieldWidth, alignment: .trailing)
@@ -97,21 +108,13 @@ struct ScrubbableNumberField: View {
                     .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
                     .foregroundStyle(AppTheme.Text.tertiaryColor)
                     .fixedSize()
+                    .accessibilityHidden(true)
             }
         }
         .fixedSize(horizontal: true, vertical: false)
-        .accessibilityLabel(accessibilityName ?? "Value")
-        .accessibilityValue(isMixed ? "Mixed values" : displayText)
-        .accessibilityHint(hasError ? "Enter a number" : "Drag to adjust or click to type")
         .onAppear { liveValue = value ?? range.lowerBound }
         .onChange(of: value) { _, new in
             if !isDragging { liveValue = new ?? liveValue }
-        }
-        .onChange(of: editFocused) { _, focused in
-            if !focused && isEditing {
-                commitEdit()
-                isEditing = false
-            }
         }
     }
 
@@ -122,7 +125,12 @@ struct ScrubbableNumberField: View {
         } else {
             ScrubMouseArea(
                 canScrub: isEnabled && !isMixed,
+                isEnabled: isEnabled,
+                accessibilityName: accessibilityLabelText,
+                accessibilityText: isMixed ? "Mixed values" : displayText,
+                accessibilityHelpText: hasError ? "Enter a number" : "Drag to adjust or click to type",
                 inputProbe: inputProbe,
+                onStep: { step(by: $0) },
                 onDragStart: {
                     dragStartValue = value ?? liveValue
                     isDragging = true
@@ -154,8 +162,9 @@ struct ScrubbableNumberField: View {
         }
     }
 
-    private func commitEdit() {
-        let trimmed = editText.trimmingCharacters(in: .whitespaces)
+    private func commitEdit(_ text: String) {
+        editText = text
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
         let withoutSuffix: String = {
             guard !valueSuffix.isEmpty, trimmed.hasSuffix(valueSuffix) else { return trimmed }
             return String(trimmed.dropLast(valueSuffix.count))
@@ -175,10 +184,124 @@ struct ScrubbableNumberField: View {
     }
 }
 
+// Focuses itself once attached; a SwiftUI focus request in onAppear can precede the field's window.
+private struct ScrubEditField: NSViewRepresentable {
+    @Binding var text: String
+    let fontSize: CGFloat
+    let accessibilityLabel: String
+    let onEnd: (_ committed: String?) -> Void
+
+    func makeNSView(context: Context) -> EditField {
+        let field = EditField()
+        field.isBezeled = false
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.alignment = .right
+        field.usesSingleLineMode = true
+        field.lineBreakMode = .byClipping
+        field.cell?.wraps = false
+        field.cell?.isScrollable = true
+        field.textColor = AppTheme.Text.primary
+        field.stringValue = text
+        field.delegate = context.coordinator
+        let coordinator = context.coordinator
+        field.onFocusRefused = { [weak coordinator] in coordinator?.end(nil) }
+        apply(to: field)
+        return field
+    }
+
+    func updateNSView(_ field: EditField, context: Context) {
+        context.coordinator.parent = self
+        apply(to: field)
+        if !context.environment.isEnabled {
+            context.coordinator.cancel(field)
+            return
+        }
+        if field.currentEditor() == nil, field.stringValue != text { field.stringValue = text }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: EditField, context: Context) -> CGSize? {
+        let intrinsic = nsView.intrinsicContentSize
+        return CGSize(width: proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? max(intrinsic.width, 0), height: intrinsic.height)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    private func apply(to field: EditField) {
+        let font = NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: AppTheme.AppKitFontWeight.medium)
+        if field.font != font { field.font = font }
+        field.setAccessibilityLabel(accessibilityLabel)
+    }
+
+    @MainActor final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: ScrubEditField
+        private var ended = false
+
+        init(parent: ScrubEditField) { self.parent = parent }
+
+        func controlTextDidChange(_ notification: Notification) {
+            guard let field = notification.object as? NSTextField else { return }
+            parent.text = field.stringValue
+        }
+
+        func controlTextDidEndEditing(_ notification: Notification) {
+            guard let field = notification.object as? NSTextField else { return }
+            end(field.stringValue)
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            switch commandSelector {
+            case #selector(NSResponder.insertNewline(_:)): end(textView.string)
+            case #selector(NSResponder.cancelOperation(_:)): end(nil)
+            default: return false
+            }
+            control.window?.makeFirstResponder(nil)
+            return true
+        }
+
+        func end(_ committed: String?) {
+            guard !ended else { return }
+            ended = true
+            parent.onEnd(committed)
+        }
+
+        // Runs inside a SwiftUI update, so the edit is dropped now and the state change follows it.
+        func cancel(_ field: NSTextField) {
+            guard !ended else { return }
+            ended = true
+            field.abortEditing()
+            field.isEnabled = false
+            DispatchQueue.main.async { [weak self] in self?.parent.onEnd(nil) }
+        }
+    }
+
+    final class EditField: NSTextField {
+        var onFocusRefused: (() -> Void)?
+        private var focusRequested = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil, !focusRequested else { return }
+            focusRequested = true
+            // Leave SwiftUI's insertion transaction before changing the responder.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if self.window?.makeFirstResponder(self) != true { self.onFocusRefused?() }
+            }
+        }
+    }
+}
+
 /// AppKit mouse-tracking area for the scrubbable field.
 private struct ScrubMouseArea: NSViewRepresentable {
     var canScrub: Bool
+    var isEnabled: Bool
+    var accessibilityName: String
+    var accessibilityText: String
+    var accessibilityHelpText: String
     let inputProbe: AppRelaunchClickProbe?
+    var onStep: (Double) -> Void
     var onDragStart: () -> Void
     var onDragChanged: (CGFloat, NSEvent.ModifierFlags) -> Void
     var onDragEnd: () -> Void
@@ -210,6 +333,11 @@ private struct ScrubMouseArea: NSViewRepresentable {
             v.inputMarker?.removeFromSuperview()
         }
         v.canScrub = canScrub
+        v.isEnabled = isEnabled
+        v.accessibilityName = accessibilityName
+        v.accessibilityText = accessibilityText
+        v.accessibilityHelpText = accessibilityHelpText
+        v.onStep = onStep
         v.onDragStart = onDragStart
         v.onDragChanged = onDragChanged
         v.onDragEnd = onDragEnd
@@ -219,6 +347,11 @@ private struct ScrubMouseArea: NSViewRepresentable {
     final class ScrubArea: NSView {
         weak var inputMarker: AppRelaunchClickProbeView?
         var canScrub: Bool = true
+        var isEnabled: Bool = true
+        var accessibilityName = ""
+        var accessibilityText = ""
+        var accessibilityHelpText = ""
+        var onStep: ((Double) -> Void)?
         var onDragStart: (() -> Void)?
         var onDragChanged: ((CGFloat, NSEvent.ModifierFlags) -> Void)?
         var onDragEnd: (() -> Void)?
@@ -228,6 +361,31 @@ private struct ScrubMouseArea: NSViewRepresentable {
         private var isDragging = false
 
         override var acceptsFirstResponder: Bool { false }
+
+        override func isAccessibilityElement() -> Bool { true }
+        override func accessibilityRole() -> NSAccessibility.Role? { .slider }
+        override func accessibilityLabel() -> String? { accessibilityName }
+        override func accessibilityValue() -> Any? { accessibilityText }
+        override func accessibilityHelp() -> String? { accessibilityHelpText }
+        override func isAccessibilityEnabled() -> Bool { isEnabled }
+
+        override func accessibilityPerformIncrement() -> Bool {
+            guard canScrub else { return false }
+            onStep?(1)
+            return true
+        }
+
+        override func accessibilityPerformDecrement() -> Bool {
+            guard canScrub else { return false }
+            onStep?(-1)
+            return true
+        }
+
+        override func accessibilityPerformPress() -> Bool {
+            guard isEnabled else { return false }
+            onClick?()
+            return true
+        }
 
         override func resetCursorRects() {
             if canScrub { addCursorRect(bounds, cursor: .resizeLeftRight) }

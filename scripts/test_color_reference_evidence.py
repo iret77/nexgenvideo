@@ -29,14 +29,13 @@ class ColorReferenceValidatorTests(unittest.TestCase):
             "actualValue": 45, "actualTimescale": 30, "actualEpoch": 0}
         self.actions, self.screenshots = [], []
         self.requests, self.proposals, self.observations = [], [], []
-        self.result = {key: True for key in ("nativeMeasuredComparison", "actualToolReadout", "nativeProposalDiscard",
-            "nativeProposalApply", "nativeUndoRedo", "nativeStaleRefusal", "sourceProjectPreserved")}
+        self.result = {"sourceProjectSHA256Before": "a" * 64, "sourceProjectSHA256After": "a" * 64}
         self.result.update(liveAgent=False, directMutationRefusals=3, clipID="clip", referenceID="reference",
             interactions=self.actions, measurements=self.observations, screenshots=self.screenshots,
             progress="native-color-reference.json", timelines={})
         reference = b"isolated imported reference fixture"
         (self.root / "Cool comparison reference.mov").write_bytes(reference)
-        self.result.update(viewport=[960, 640], scale=1.5, nativeReferenceImport=True, referenceSHA256=self.sha(reference))
+        self.result.update(viewport=[960, 640], scale=1.5, referenceSHA256=self.sha(reference))
         self.before = {"fps": 30, "width": 1920, "height": 1080, "settingsConfigured": True, "markers": [], "tracks": [
             {"id": "track", "clips": [{"id": "clip", "startFrame": 0, "durationFrames": 90, "mediaRef": "source"},
                                       {"id": "untouched", "startFrame": 90, "durationFrames": 30, "mediaRef": "other"}]}]}
@@ -44,6 +43,8 @@ class ColorReferenceValidatorTests(unittest.TestCase):
         self.stale = self.exposed(0.37)
         self.actions.append({"kind": "file-panel", "path": "Cool comparison reference.mov",
                              "selectedURLVerified": True, "nativePathEditorVerified": True})
+        self.state("native reference import", {"assetID": "reference", "importedSHA256": self.sha(reference),
+            "timelineSHA256Before": "b" * 64, "timelineSHA256After": "b" * 64})
         for identifier in ("color.reference.open", "color.reference.choose", "library.pick.reference"):
             self.click(identifier)
         self.timeline("before", self.before)
@@ -65,6 +66,7 @@ class ColorReferenceValidatorTests(unittest.TestCase):
         self.actions.append({"kind": "text", "field": {"id": "inspector.adjust.value.color.exposure.ev", "actual": "0.37",
                             "expected": "0.37", "focusLeftTarget": True}})
         self.timeline("stale-before", self.stale); self.click("color.reference.apply")
+        self.state("native color stale refusal", {"error": "The target clip changed. Measure a new comparison before applying."})
         self.timeline("stale-after", self.stale); self.capture("stale-refusal")
         self.persist()
 
@@ -233,6 +235,24 @@ class ColorReferenceValidatorTests(unittest.TestCase):
 
     def test_stale_apply_mutation_is_rejected(self):
         self.replace_timeline("stale-after", self.applied)
+        self.rejected()
+
+    def test_changed_source_project_is_rejected(self):
+        self.result["sourceProjectSHA256After"] = "c" * 64
+        self.rejected()
+        self.result["sourceProjectSHA256Before"] = self.result["sourceProjectSHA256After"] = None
+        self.rejected()
+
+    def test_reference_import_that_changed_bytes_or_cut_is_rejected(self):
+        imported = next(row["evidence"] for row in self.actions if row.get("label") == "native reference import")
+        for key, value in (("importedSHA256", "d" * 64), ("timelineSHA256After", "e" * 64), ("assetID", "other")):
+            previous = imported[key]; imported[key] = value; self.rejected(); imported[key] = previous
+        self.result["interactions"] = [row for row in self.actions if row.get("label") != "native reference import"]
+        self.rejected()
+
+    def test_stale_apply_without_visible_refusal_is_rejected(self):
+        refusal = next(row["evidence"] for row in self.actions if row.get("label") == "native color stale refusal")
+        refusal["error"] = ""
         self.rejected()
 
     def test_missing_native_file_panel_is_rejected(self):

@@ -135,6 +135,7 @@ enum PromptCompiler {
         let setting: String
         let lighting: String
         let style: String
+        let medium: String
         let preserveComposition: Bool
         let binding: PromptBinding
     }
@@ -174,6 +175,7 @@ enum PromptCompiler {
         setting: String = "",
         lighting: String = "",
         style: String = "",
+        medium: String = "",
         shotId: String = "none",
         shot: PromptComposer.ShotProjection? = nil,
         preserveCompositionOverride: Bool? = nil,
@@ -278,6 +280,7 @@ enum PromptCompiler {
             setting: setting,
             lighting: lighting,
             style: style,
+            medium: medium,
             shot: productionShot,
             preserveComposition: preserveComposition,
             videoContext: videoContext,
@@ -334,6 +337,7 @@ enum PromptCompiler {
                 setting: setting,
                 lighting: lighting,
                 style: style,
+                medium: medium,
                 preserveComposition: preserveComposition,
                 binding: compiledBinding
             )
@@ -383,6 +387,7 @@ enum PromptCompiler {
             setting: recipe.setting,
             lighting: recipe.lighting,
             style: recipe.style,
+            medium: recipe.medium,
             shotId: recipe.binding.shotId,
             shot: try currentShotProjection(editor: editor, shotId: recipe.binding.shotId),
             preserveCompositionOverride: preserveCompositionOverride,
@@ -395,7 +400,8 @@ enum PromptCompiler {
         guard let recipe = recipesByToken[token], recipe.modelId == modelId,
               validate(token: token, text: text, modelId: modelId, binding: recipe.binding) else { return nil }
         return GenerationCompileRecipe(intent: recipe.intent, setting: recipe.setting, lighting: recipe.lighting,
-            style: recipe.style, preserveComposition: recipe.preserveComposition, styleFingerprint: recipe.binding.styleFingerprint)
+            style: recipe.style, preserveComposition: recipe.preserveComposition, styleFingerprint: recipe.binding.styleFingerprint,
+            medium: recipe.medium.isEmpty ? nil : recipe.medium)
     }
 
     @MainActor
@@ -973,6 +979,7 @@ enum PromptCompiler {
         args: [String: Any],
         prompt: String,
         modelId: String,
+        modality: PromptComposer.Modality,
         editor: EditorViewModel? = nil
     ) async throws {
         let shotId = args.string("shotId") ?? "none"
@@ -994,7 +1001,7 @@ enum PromptCompiler {
         let binding = try await currentBinding(
             editor: editor,
             shotId: shotId,
-            modality: modalityForModel(modelId),
+            modality: modality,
             modelId: modelId, frameRole: remembered?.frameRole
         )
         guard let token = args.string("compileToken"),

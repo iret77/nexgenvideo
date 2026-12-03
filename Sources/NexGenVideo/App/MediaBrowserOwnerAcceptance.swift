@@ -1,5 +1,6 @@
 import AppKit
 import NexGenEngine
+import os
 
 @MainActor
 enum MediaBrowserOwnerAcceptance {
@@ -28,7 +29,10 @@ enum MediaBrowserOwnerAcceptance {
         let editor = document.editorViewModel
         let driver = ProductionVisualSourcesDriver(window: window, output: output, name: name)
         let spec = VisualEmbedder.Spec(model: "native-search-fixture", version: 1, embeddingDim: 2, imageSize: 2, contextLength: 4)
-        editor.searchIndex.queryEncoderOverride = .init(spec: spec, encode: { _ in [1, 0] })
+        let encodedQueries = OSAllocatedUnfairLock(initialState: [String]())
+        editor.searchIndex.queryEncoderOverride = .init(spec: spec, encode: { query in
+            encodedQueries.withLock { $0.append(query) }; return [1, 0]
+        })
         func workspace(_ value: EditorViewModel.WorkspaceFocus) async throws {
             try await driver.click("editor.workspace." + value.rawValue, in: window, enabled: false)
             try await driver.wait("media browser workspace") { editor.workspaceFocus == value }
@@ -37,9 +41,10 @@ enum MediaBrowserOwnerAcceptance {
             try await driver.menu("media.menu.View", title: value.title, in: window)
             try await driver.wait("media browser layout") { editor.mediaBrowserState(for: editor.workspaceFocus).viewMode == value }
         }
-        func selection(_ ids: Set<String>, label: String) async throws {
+        @discardableResult func selection(_ ids: Set<String>, label: String) async throws -> Bool {
             try await driver.wait(label) { editor.selectedMediaAssetIds == ids }
             try driver.record(label, fields: ["ids": editor.selectedMediaAssetIds.sorted(), "filenames": editor.mediaAssets.filter { ids.contains($0.id) }.map(\.userFacingFilename).sorted()])
+            return editor.selectedMediaAssetIds == ids
         }
         do {
             try await driver.wait("actual media browser viewport and interface scale") {
@@ -65,19 +70,22 @@ enum MediaBrowserOwnerAcceptance {
             try driver.record("name order", fields: ["ids": editor.mediaPanelOrderedItemIds])
             try await driver.click("media.asset." + a.id, in: window)
             try await driver.modifiedClick("media.asset." + c.id, modifiers: .command, in: window)
-            try await selection([a.id, c.id], label: "command selection")
+            let commandSelected = try await selection([a.id, c.id], label: "command selection")
             try await driver.modifiedClick("media.asset." + a.id, modifiers: .command, in: window)
-            try await selection([c.id], label: "command deselection")
+            let commandDeselected = try await selection([c.id], label: "command deselection")
             try await driver.click("media.asset." + a.id, in: window)
             try await driver.modifiedClick("media.asset." + c.id, modifiers: .shift, in: window)
-            try await selection([a.id, b.id, c.id], label: "shift range")
+            let shiftRange = try await selection([a.id, b.id, c.id], label: "shift range")
+            let nativeSelection = commandSelected && commandDeselected && shiftRange
             try driver.capture("range-selection", target: window)
             try await driver.menu("media.menu.Filter", title: "Image", in: window)
             try await driver.wait("filtered selection pruned") { editor.mediaPanelOrderedItemIds == [d.id] && editor.selectedMediaAssetIds.isEmpty }
+            let filteredPruned = editor.mediaPanelOrderedItemIds == [d.id] && editor.selectedMediaAssetIds.isEmpty
             try driver.record("filtered selection pruned", fields: ["visibleIDs": editor.mediaPanelOrderedItemIds, "selectedIDs": editor.selectedMediaAssetIds.sorted()])
             try await driver.click("media.asset." + d.id, in: window)
             try driver.pressKey(0, characters: "a", modifiers: .command, in: window)
-            try await selection([d.id], label: "filtered select all")
+            let filteredAll = try await selection([d.id], label: "filtered select all")
+            let nativeFilteredSelection = filteredPruned && filteredAll
             try await driver.menu("media.menu.Filter", title: "Video", in: window)
             try await driver.wait("filtered name order") { editor.mediaPanelOrderedItemIds == [a.id, b.id, d.id] }
             let filteredNameOrder = editor.mediaPanelOrderedItemIds
@@ -87,8 +95,10 @@ enum MediaBrowserOwnerAcceptance {
             try driver.record("filtered duration order", fields: ["ids": editor.mediaPanelOrderedItemIds])
             try await driver.click("media.asset." + d.id, in: window)
             try await driver.modifiedClick("media.asset." + a.id, modifiers: .shift, in: window)
-            try await selection([d.id, a.id], label: "filtered sorted shift range")
-            guard !editor.selectedMediaAssetIds.contains(c.id), !editor.selectedMediaAssetIds.contains(b.id) else {
+            let filteredRange = try await selection([d.id, a.id], label: "filtered sorted shift range")
+            let nativeFilteredSortedShiftRange = filteredRange && editor.mediaPanelOrderedItemIds == [d.id, a.id, b.id]
+                && !editor.selectedMediaAssetIds.contains(c.id) && !editor.selectedMediaAssetIds.contains(b.id)
+            guard nativeFilteredSortedShiftRange else {
                 throw GateBlocked("Filtered Shift selection included hidden media or ignored the current sort order.")
             }
             try driver.record("filtered range context", fields: ["beforeOrder": filteredNameOrder,
@@ -104,8 +114,9 @@ enum MediaBrowserOwnerAcceptance {
             try await driver.menu("media.menu.Sort", title: "Duration", in: window)
             try await driver.wait("literal duration order") { editor.mediaPanelOrderedItemIds == [d.id, a.id, b.id, c.id] }
             try driver.record("duration order", fields: ["ids": editor.mediaPanelOrderedItemIds])
-            try await marquee(first: a.id, last: b.id, ordered: editor.mediaPanelOrderedItemIds, driver: driver, window: window)
-            try await selection([a.id, b.id], label: "marquee selection")
+            let marqueeEmptyStart = try await marquee(first: a.id, last: b.id, ordered: editor.mediaPanelOrderedItemIds, driver: driver, window: window)
+            let marqueeSelected = try await selection([a.id, b.id], label: "marquee selection")
+            let nativeMarquee = marqueeEmptyStart && marqueeSelected
             try driver.capture("marquee-selection", target: window)
             try await view(.flat)
             try await driver.menu("media.menu.View", title: "Small", in: window)
@@ -119,10 +130,11 @@ enum MediaBrowserOwnerAcceptance {
             try await driver.reveal("media.asset." + a.id, in: window)
             try driver.visible(["media.asset." + a.id], in: window)
             guard let large = WorkspaceUIAcceptance.probeFrame(identifier: "media.asset." + a.id, in: window) else { throw GateBlocked("No large thumbnail.") }
+            let nativeThumbnailResize = large.width > small.width && large.height > small.height
             try driver.record("thumbnail dimensions", fields: ["id": a.id, "small": rect(small), "large": rect(large)])
             try driver.capture("large-thumbnails", target: window)
             try await driver.menu("media.menu.View", title: "Small", in: window)
-            try await groupFolderDrop(a: a, b: b, editor: editor, driver: driver, window: window)
+            let nativeFolderGroupDropUndo = try await groupFolderDrop(a: a, b: b, editor: editor, driver: driver, window: window)
             guard editor.timeline == initial else { throw GateBlocked("Library organization changed the timeline.") }
             let searchCaches = try await prepareSearch(a: a, b: b, image: d, audio: c, spec: spec, output: directory)
             try await workspace(.edit)
@@ -133,34 +145,44 @@ enum MediaBrowserOwnerAcceptance {
                     && driver.text("media.spoken." + c.id + ".0.5", in: window) == "The harbor lights."
             }
             try await driver.click("media.moment." + a.id + ".1.0", in: window)
-            try await driver.wait("moment exact source time") { editor.activePreviewTabId == PreviewTab.mediaAssetTabId(for: a.id) && editor.sourcePlayheadFrame == 30 }
+            let momentSource = { editor.activePreviewTabId == PreviewTab.mediaAssetTabId(for: a.id) && editor.sourcePlayheadFrame == 30 }
+            try await driver.wait("moment exact source time") { momentSource() }
+            let momentSourceShown = momentSource()
             try driver.record("moment source time", fields: ["filename": "A.mov", "frame": editor.sourcePlayheadFrame])
             try driver.capture("moment-source", target: window)
             try await segmentDrop("media.moment." + a.id + ".1.0", frame: 0, editor: editor, driver: driver, window: window)
-            try await driver.wait("actual moment drag") {
+            let momentDropped = {
                 let clips = editor.timeline.tracks.flatMap(\.clips)
                 return clips.count == 1 && clips[0].mediaRef == a.id && clips[0].startFrame == 0
                     && clips[0].trimStartFrame == 30 && clips[0].durationFrames == 30
             }
+            try await driver.wait("actual moment drag") { momentDropped() }
+            let nativeMomentSourceAndDrop = momentSourceShown && momentDropped()
             let momentTimeline = editor.timeline
             try driver.record("moment drop binding", fields: ["clips": clipRows(momentTimeline)])
             try await driver.click("media.spoken." + c.id + ".0.5", in: window)
-            try await driver.wait("spoken exact source time") { editor.activePreviewTabId == PreviewTab.mediaAssetTabId(for: c.id) && editor.sourcePlayheadFrame == 15 }
+            let spokenSource = { editor.activePreviewTabId == PreviewTab.mediaAssetTabId(for: c.id) && editor.sourcePlayheadFrame == 15 }
+            try await driver.wait("spoken exact source time") { spokenSource() }
+            let spokenSourceShown = spokenSource()
             try driver.record("spoken source time", fields: ["filename": "C.wav", "frame": editor.sourcePlayheadFrame])
             try driver.capture("spoken-source", target: window)
             try await segmentDrop("media.spoken." + c.id + ".0.5", frame: 45, editor: editor, driver: driver, window: window)
-            try await driver.wait("actual spoken drag") {
+            let spokenDropped = {
                 let clips = editor.timeline.tracks.flatMap(\.clips)
                 return clips.count == 2 && clips.contains(where: { $0.mediaRef == c.id && $0.startFrame == 45 && $0.trimStartFrame == 15 && $0.durationFrames == 30 })
                     && clips.contains(momentTimeline.tracks.flatMap(\.clips)[0])
             }
+            try await driver.wait("actual spoken drag") { spokenDropped() }
+            let nativeSpokenSourceAndDrop = spokenSourceShown && spokenDropped()
             try driver.capture("segment-timeline", target: window)
             let expectedTimeline = editor.timeline
             try driver.record("spoken drop binding", fields: ["clips": clipRows(expectedTimeline)])
             try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
             try await driver.wait("segment drop undo") { editor.timeline == momentTimeline }
+            let undoRestored = editor.timeline == momentTimeline
             try driver.pressKey(6, characters: "Z", modifiers: [.command, .shift], in: window)
             try await driver.wait("segment drop redo") { editor.timeline == expectedTimeline }
+            let redoRestored = editor.timeline == expectedTimeline
             guard document.isDocumentEdited else { throw GateBlocked("The browser Save case has no real unsaved change.") }
             try driver.record("segment undo redo", fields: ["undoClips": clipRows(momentTimeline), "redoClips": clipRows(editor.timeline), "unsaved": document.isDocumentEdited])
             try driver.pressKey(1, characters: "s", modifiers: .command, in: window)
@@ -170,6 +192,8 @@ enum MediaBrowserOwnerAcceptance {
                 return saved == expectedTimeline
             }
             guard let content = window.contentView, let projectID = ProjectIdentity.existingUUID(for: package) else { throw GateBlocked("The saved browser document lost its identity or window.") }
+            let savedTimeline = try JSONDecoder().decode(Timeline.self, from: Data(contentsOf: package.appendingPathComponent(Project.timelineFilename)))
+            let nativeSegmentUndoRedoSave = undoRestored && redoRestored && !document.isDocumentEdited && savedTimeline == expectedTimeline
             let manifest = try JSONDecoder().decode(MediaManifest.self, from: Data(contentsOf: package.appendingPathComponent(Project.manifestFilename)))
             guard Set(manifest.entries.map(\.id)) == Set([a.id, b.id, c.id, d.id]),
                   manifest.entries.allSatisfy({ entry in editor.mediaAssets.contains { $0.id == entry.id && $0.folderId == entry.folderId } }) else {
@@ -182,24 +206,29 @@ enum MediaBrowserOwnerAcceptance {
             let saved = ["timelineSHA256": try FileDigest.sha256(of: package.appendingPathComponent(Project.timelineFilename)),
                          "manifestSHA256": try FileDigest.sha256(of: package.appendingPathComponent(Project.manifestFilename))]
             try driver.record("native browser save", fields: ["projectID": projectID, "clips": clipRows(editor.timeline), "hashes": saved])
+            let isolatedQueryEncoder = editor.searchIndex.queryEncoderOverride != nil && encodedQueries.withLock { $0 }.contains("harbor")
+            let isolatedTranscriptInput = try TranscriptCache.diskURL(for: c.url).map { try FileDigest.sha256(of: $0) == searchCaches[c.id]?["sha256"] } ?? false
             let searchSaveAs = try await AppSearchSaveAsOwnerAcceptance.run(directory: directory, incoming: incoming,
                 parent: window, spec: spec, driver: driver)
+            let nativeSearchSaveAsExternalOverlap = ["oldQueryCompletedWhileCurrentHeld", "currentOnlySettled", "isolatedQueryEncoder"]
+                .allSatisfy { searchSaveAs[$0] as? Bool == true }
             var result = driver.result()
             result.merge(["scale": scale, "effectiveScale": AppTheme.Typography.validatedScale(UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey)),
                           "viewport": [content.bounds.width, content.bounds.height], "backingScale": window.backingScaleFactor,
                           "project": name + "/Browser.ngv", "projectID": projectID, "saved": saved,
-                          "isolatedQueryEncoder": true, "isolatedTranscriptInput": true, "liveSearchModel": false,
+                          "isolatedQueryEncoder": isolatedQueryEncoder, "isolatedTranscriptInput": isolatedTranscriptInput, "liveSearchModel": false,
                           "searchCaches": searchCaches, "sources": sources, "clips": clipRows(editor.timeline),
-                          "nativeSelection": true, "nativeFilteredSelection": true, "nativeFilteredSortedShiftRange": true, "nativeMarquee": true,
-                          "nativeFolderGroupDropUndo": true, "nativeThumbnailResize": true,
-                          "nativeMomentSourceAndDrop": true, "nativeSpokenSourceAndDrop": true,
-                          "nativeSegmentUndoRedoSave": true, "nativeSearchSaveAsExternalOverlap": true,
+                          "nativeSelection": nativeSelection, "nativeFilteredSelection": nativeFilteredSelection,
+                          "nativeFilteredSortedShiftRange": nativeFilteredSortedShiftRange, "nativeMarquee": nativeMarquee,
+                          "nativeFolderGroupDropUndo": nativeFolderGroupDropUndo, "nativeThumbnailResize": nativeThumbnailResize,
+                          "nativeMomentSourceAndDrop": nativeMomentSourceAndDrop, "nativeSpokenSourceAndDrop": nativeSpokenSourceAndDrop,
+                          "nativeSegmentUndoRedoSave": nativeSegmentUndoRedoSave, "nativeSearchSaveAsExternalOverlap": nativeSearchSaveAsExternalOverlap,
                           "searchSaveAs": searchSaveAs]) { _, new in new }
             return result
         } catch { driver.failure(error); throw error }
     }
 
-    private static func marquee(first: String, last: String, ordered: [String], driver: ProductionVisualSourcesDriver, window: NSWindow) async throws {
+    private static func marquee(first: String, last: String, ordered: [String], driver: ProductionVisualSourcesDriver, window: NSWindow) async throws -> Bool {
         try await driver.reveal("media.asset." + first, in: window)
         try await driver.reveal("media.asset." + last, in: window)
         try driver.visible(["media.asset." + first, "media.asset." + last], in: window)
@@ -214,18 +243,20 @@ enum MediaBrowserOwnerAcceptance {
         let start = NSPoint(x: (surface.bounds.minX + leftEdge) / 2, y: minY + 1)
         let end = NSPoint(x: min(firstRect.midX, lastRect.midX), y: maxY - 1)
         let selection = NSRect(x: min(start.x, end.x), y: min(start.y, end.y), width: abs(end.x - start.x), height: abs(end.y - start.y))
-        guard leftEdge > surface.bounds.minX, !frames.values.contains(where: { $0.contains(start) }),
+        let emptyStart = !frames.values.contains(where: { $0.contains(start) })
+        guard leftEdge > surface.bounds.minX, emptyStart,
               Set(frames.filter { selection.intersects($0.value) }.keys) == Set([first, last]) else {
             throw GateBlocked("The native marquee has no visible empty start or intersects unintended rows.")
         }
         try driver.record("marquee geometry", fields: ["ids": [first, last].sorted(), "first": rect(firstRect), "last": rect(lastRect),
-            "start": [start.x, start.y], "end": [end.x, end.y], "selection": rect(selection), "surface": rect(surface.bounds), "emptyStart": true])
+            "start": [start.x, start.y], "end": [end.x, end.y], "selection": rect(selection), "surface": rect(surface.bounds), "emptyStart": emptyStart])
         try await driver.dragBetween("media.selection-surface", sourcePoint: start, destination: surface,
                                      point: end, label: "marquee", in: window)
+        return emptyStart
     }
 
     private static func groupFolderDrop(a: MediaAsset, b: MediaAsset, editor: EditorViewModel,
-                                        driver: ProductionVisualSourcesDriver, window: NSWindow) async throws {
+                                        driver: ProductionVisualSourcesDriver, window: NSWindow) async throws -> Bool {
         try await driver.menu("media.menu.View", title: "Folders", in: window)
         guard let incoming = editor.folders.first(where: { $0.name == "Incoming" }) else { throw GateBlocked("The imported folder is missing.") }
         if editor.mediaBrowserState(for: .media).currentFolderId != incoming.id {
@@ -244,11 +275,14 @@ enum MediaBrowserOwnerAcceptance {
         try await driver.dragBetween("media.asset." + a.id, destination: destination,
             point: .init(x: destination.bounds.midX, y: destination.bounds.midY), label: "Selected folder", in: window)
         try await driver.wait("native group folder drop") { a.folderId == folder.id && b.folderId == folder.id }
+        let moved = a.folderId == folder.id && b.folderId == folder.id
         try driver.record("group folder drop", fields: ["ids": [a.id, b.id].sorted(), "from": incoming.id, "to": folder.id, "folder": folder.name])
         try driver.capture("group-folder-drop", target: window)
         try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
         try await driver.wait("one undo restores group folder drop") { a.folderId == incoming.id && b.folderId == incoming.id }
-        try driver.record("group folder drop undo", fields: ["ids": [a.id, b.id].sorted(), "restoredFolder": incoming.id, "destinationRetained": editor.folders.contains { $0.id == folder.id }])
+        let destinationRetained = editor.folders.contains { $0.id == folder.id }
+        try driver.record("group folder drop undo", fields: ["ids": [a.id, b.id].sorted(), "restoredFolder": incoming.id, "destinationRetained": destinationRetained])
+        return moved && destinationRetained && a.folderId == incoming.id && b.folderId == incoming.id
     }
 
     private static func prepareSearch(a: MediaAsset, b: MediaAsset, image: MediaAsset, audio: MediaAsset,

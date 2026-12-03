@@ -34,6 +34,7 @@ struct ProjectCard: View {
     @State private var packLabel: String?
     @State private var packPalette = ProjectPalette.neutral
     @State private var showDeleteConfirmation = false
+    @State private var deleteFailure: String?
 
     private let cardRadius: CGFloat = AppTheme.Radius.mdLg
 
@@ -74,11 +75,16 @@ struct ProjectCard: View {
         }
         .alert("Delete \"\(entry.name)\"?", isPresented: $showDeleteConfirmation) {
             Button("Cancel", role: .cancel) {}
-            Button("Delete", role: .destructive) {
-                ProjectRegistry.shared.delete(entry.url)
-            }
+            Button("Delete", role: .destructive) { delete() }
         } message: {
             Text("The project will be moved to the Trash.")
+        }
+        .alert("Couldn't move \"\(entry.name)\" to the Trash", isPresented: Binding(
+            get: { deleteFailure != nil }, set: { if !$0 { deleteFailure = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text((deleteFailure ?? "") + " The project remains in its current location.")
         }
         .task(id: entry.lastOpenedDate) {
             await loadThumbnail(for: entry.url)
@@ -86,6 +92,14 @@ struct ProjectCard: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .projectPackBindingChanged)) { _ in
             Task { await loadPackIdentity() }
+        }
+    }
+
+    private func delete() {
+        let url = entry.url
+        Task { @MainActor in
+            do { try await ProjectRegistry.shared.delete(url) }
+            catch { deleteFailure = error.localizedDescription }
         }
     }
 

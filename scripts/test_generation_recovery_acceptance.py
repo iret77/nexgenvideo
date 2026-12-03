@@ -226,6 +226,16 @@ class GenerationRecoveryEvidenceTests(unittest.TestCase):
             self.assertFalse(self.accepts())
             self.write("authoritylost-quiescence.json", self.samples)
 
+    def test_observed_stop_and_restart_results_must_hold(self):
+        for stage, key, value in ((0, "completedRetained", False), (0, "thirdCanceledWithoutSubmission", False), (0, "providerSubmissions", 3),
+                                  (1, "completedRetained", False), (1, "thirdStillCanceled", False), (1, "nativeHistoryResultsOpened", False)):
+            with self.subTest(stage=stage, key=key):
+                changed = copy.deepcopy(self.rows)
+                evidence = next(item["evidence"] for item in changed[stage]["interactions"] if item.get("kind") == "verified-state"
+                                and key in item.get("evidence", {}))
+                evidence[key] = value
+                self.assertFalse(self.accepts(changed))
+
     def test_configuration_must_precede_actual_restoration_and_remain_installed(self):
         for key in ("configurationInstalledBeforeRestoration", "injectedSessionRetained"):
             changed = copy.deepcopy(self.rows); changed[2]["interactions"][2]["evidence"][key] = False

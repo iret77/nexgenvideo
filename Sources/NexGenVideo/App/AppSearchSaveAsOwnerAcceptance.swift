@@ -1,5 +1,6 @@
 import AppKit
 import NexGenEngine
+import os
 
 @MainActor
 enum AppSearchSaveAsOwnerAcceptance {
@@ -44,7 +45,11 @@ enum AppSearchSaveAsOwnerAcceptance {
             editor.searchIndex.momentQueryTaskObserver = nil
             reopened?.close(); document.close(); parent.makeKeyAndOrderFront(nil)
         }
-        editor.searchIndex.queryEncoderOverride = .init(spec: spec, encode: { $0 == "old-cut" ? [-1, 0] : [1, 0] })
+        let encodedQueries = OSAllocatedUnfairLock(initialState: [String]())
+        editor.searchIndex.queryEncoderOverride = .init(spec: spec, encode: { query in
+            encodedQueries.withLock { $0.append(query) }
+            return query == "old-cut" ? [-1, 0] : [1, 0]
+        })
         editor.searchIndex.momentQueryPublicationBarrier = { taskID, query, _, generation, result in
             await gate.hold(taskID, query: query, generation: generation, ready: result.status == .ready, hitIDs: result.hits.map(\.assetID))
         }
@@ -98,6 +103,9 @@ enum AppSearchSaveAsOwnerAcceptance {
             observation.started[id]?.0 == "harbor" && observation.started[id]?.2 == newGeneration
         }
         guard !heldCurrentTaskIDs.isEmpty else { throw GateBlocked("No current query is held for release.") }
+        let oldCompletedWhileCurrentHeld = heldOldTaskIDs.isSubset(of: Set(observation.completed.dropFirst(completionCountBeforeRelease)))
+            && heldCurrentTaskIDs.isDisjoint(with: Set(observation.completed))
+            && driver.text("media.search.results", in: window) == "searching"
         let completionCountBeforeCurrentRelease = observation.completed.count
         gate.release("harbor")
         try await driver.wait("only current-generation search results settle") {
@@ -105,7 +113,11 @@ enum AppSearchSaveAsOwnerAcceptance {
                 && driver.text("media.search.results", in: window) == "settled"
                 && driver.text("media.moment." + a.id + ".1.0", in: window) == "1.0...2.0"
         }
-        guard WorkspaceUIAcceptance.probeFrame(identifier: "media.moment." + b.id + ".1.0", in: window) == nil,
+        let currentOnlySettled = heldCurrentTaskIDs.isSubset(of: Set(observation.completed.dropFirst(completionCountBeforeCurrentRelease)))
+            && driver.text("media.search.results", in: window) == "settled"
+            && driver.text("media.moment." + a.id + ".1.0", in: window) == "1.0...2.0"
+            && WorkspaceUIAcceptance.probeFrame(identifier: "media.moment." + b.id + ".1.0", in: window) == nil
+        guard currentOnlySettled,
               try packageHashes(package) == originalHashes, try mediaHashes(editor) == externalHashes,
               try readTimeline(copy) == timeline else { throw GateBlocked("Search Save As changed media, the original, or the saved timeline.") }
         try requireExternal(manifest: JSONDecoder().decode(MediaManifest.self,
@@ -123,6 +135,8 @@ enum AppSearchSaveAsOwnerAcceptance {
               try mediaHashes(opened.editorViewModel) == externalHashes,
               try packageHashes(package) == originalHashes else { throw GateBlocked("The reopened search copy lost external sources or identity.") }
         try driver.capture("search-copy-reopened", target: openedWindow)
+        let encoded = encodedQueries.withLock { $0 }
+        let isolatedEncoder = editor.searchIndex.queryEncoderOverride != nil && Set(["old-cut", "harbor"]).isSubset(of: Set(encoded))
         let result: [String: Any] = ["originalID": originalID, "copyID": copyID,
             "oldGeneration": oldGeneration.uuidString, "newGeneration": newGeneration.uuidString,
             "originalHashes": originalHashes, "externalHashes": externalHashes,
@@ -135,9 +149,9 @@ enum AppSearchSaveAsOwnerAcceptance {
             "completionCountBeforeRelease": completionCountBeforeRelease,
             "releasedCurrentTaskIDs": heldCurrentTaskIDs.map(\.uuidString).sorted(),
             "completionCountBeforeCurrentRelease": completionCountBeforeCurrentRelease,
-            "oldQueryCompletedWhileCurrentHeld": true, "currentOnlySettled": true,
+            "oldQueryCompletedWhileCurrentHeld": oldCompletedWhileCurrentHeld, "currentOnlySettled": currentOnlySettled,
             "original": package.lastPathComponent, "copy": copy.lastPathComponent,
-            "isolatedQueryEncoder": true, "liveSearchModel": false]
+            "encodedQueries": Array(Set(encoded)).sorted(), "isolatedQueryEncoder": isolatedEncoder, "liveSearchModel": false]
         try driver.record("search Save As external overlap", fields: result)
         return result
     }

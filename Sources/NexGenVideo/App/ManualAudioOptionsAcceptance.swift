@@ -84,7 +84,9 @@ enum ManualAudioOptionsAcceptance {
         let musicArtifacts = try ManualGenerationArtifacts.save(name: "audio-instrumental", package: music,
             submit: musicBytes, output: Data(contentsOf: result.url), directory: driver.output)
         try driver.record("native range duration and instrumental reach actual Fal client", fields: ["packageID": music.id, "artifacts": musicArtifacts,
-            "submitFormat": "raw-http-body", "requestedDurationSeconds": duration, "instrumental": true, "initialInstrumental": initialInstrumental,
+            "submitFormat": "raw-http-body", "requestedDurationSeconds": duration,
+            "instrumental": music.payload.generationInput.instrumental == true && musicBody["force_instrumental"] as? Bool == true,
+            "initialInstrumental": initialInstrumental,
             "decodedFixtureDurationSeconds": actualDuration,
             "scope": "Native duration/instrumental controls, actual HTTP adapter and decoded simulator output; no live provider compliance proof."])
     }

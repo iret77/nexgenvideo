@@ -11,6 +11,8 @@ import subprocess
 import zipfile
 
 from file_dialog_ui import session, start, wait_for_native
+
+NATIVE_LIMIT_SECONDS = 360
 from release_acceptance_identity import after_case, before_case, digest, installed_target
 
 
@@ -147,9 +149,9 @@ def main():
             with ExitStack() as stack:
                 client = stack.enter_context(session(executable.parents[2], env, run, "settings", scale=round(scale * 100)))
                 log = stack.enter_context((run / "settings.log").open("w"))
-                process = start(stack, [str(executable), "-ApplePersistenceIgnoreState", "YES",
-                                       "-interfaceTextScale", str(scale)], env=env, log=log)
-                wait_for_native(process, client, 360)
+                # A launch argument would shadow the isolated Settings store the case changes through its picker.
+                process = start(stack, [str(executable), "-ApplePersistenceIgnoreState", "YES"], env=env, log=log)
+                wait_for_native(process, client, NATIVE_LIMIT_SECONDS)
             if process.returncode:
                 raise RuntimeError("The native Settings process failed; inspect " + str(run / "settings.log"))
             expected_tree = before['before']['packTreeSHA256'] if before is not None else None

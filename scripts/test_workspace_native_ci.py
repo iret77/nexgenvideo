@@ -32,63 +32,85 @@ class NativeQualificationTests(unittest.TestCase):
         self.environment.stop(); self.temp.cleanup()
 
     def storyboard_fixture(self):
-        from test_workspace_ui_film_review import ActivityEvidenceTests
+        from test_workspace_ui_film_review import ActivityEvidenceTests, FilmReviewEvidenceTests
         activity = ActivityEvidenceTests()
         activity.setUp()
         self.addCleanup(activity.doCleanups)
         for image in activity.output.iterdir():
             (self.root / image.name).write_bytes(b"\x89PNG\r\n\x1a\n" + b"fixture" * 200)
-        production = {"event": "production-workbench", "screenshots": ["init.png", "brief.png", "storyboard.png"],
-            **dict.fromkeys(("threeColumns", "noTimelineOrEmptyPreview", "shotInspectorBound",
-                            "twoStoryboardSections", "statusVisible"), True)}
-        fields = [
-            ("verse1.01", [("Section", "Verse 1"), ("Section timing", "0.0–12.0 s"), ("Camera", "Slow dolly"),
-                           ("Framing", "Wide"), ("Angle", "Frontal"), ("Height", "Eye Level")]),
-            ("chorus1.01", [("Section", "Chorus 1"), ("Section timing", "12.0–24.0 s"), ("Camera", "Slow push in"),
-                            ("Framing", "Medium"), ("Angle", "Frontal"), ("Lens Hint", "Wide"), ("Location view", "Wide · Noon")]),
-        ]
-        production["shotInspectorSelections"] = [
-            {"shotID": shot, "controlID": "storyboard.shot." + shot, "rawFieldsAbsent": True,
-             "previousSelectionAbsent": True, "renderedFields": [{"label": key, "value": value} for key, value in values]}
-            for shot, values in fields]
+        production = {"event": "production-workbench", **FilmReviewEvidenceTests.current_workbench()}
         production["storyboardCards"] = [
-            {"shotID": shot, "subject": subject, "screenshot": shot + ".png",
-             "fullyVisible": True, "renderedDescription": True, "rawFieldsAbsent": True}
-            for shot, subject in [("verse1.01", "The singer stops at the platform edge."),
-                                  ("verse1.02", "A train passes the empty platform."),
-                                  ("chorus1.01", "The singer turns toward the morning light.")]]
+            {"shotID": shot, "stepID": step, "subject": subject, "screenshot": f"card-{index}-slice-1.png", "coveredFraction": 1.0,
+             "cardBound": True, "headerVisible": True, "renderedDescription": True, "rawFieldsAbsent": True,
+             "sketchThumbnailsShown": True, "framingRendered": True, "momentIntentRendered": True, "slicesHaveText": True,
+             "fitsBoard": False, "slices": [
+                 {"frame": {"x": 0, "y": -top, "width": 600, "height": 948},
+                  "visibleFrame": {"x": 0, "y": 0, "width": 600, "height": 500},
+                  "cardInterval": {"start": top, "end": top + 500 if part == 1 else 948},
+                  "screenshot": f"card-{index}-slice-{part}.png"}
+                 for part, top in ((1, 0), (2, 448))]}
+            for index, (shot, step, subject) in enumerate([
+                ("shot-first", "step-event-red", "A red circle crosses a pale wall."),
+                ("shot-second", "step-event-blue", "A blue square fills the empty frame.")])]
         review = {"event": "storyboard-review", "cardDestination": "Storyboard", "pipelineDestination": "Storyboard",
+            "productionContract": "core.production.v2",
             "screenshots": ["review.png", "decline.png"], **dict.fromkeys(("openedTabWithoutModal", "tabRoundTrip",
-                "pipelineActionSameTarget", "approvalControlsUsable", "shownBytesMatchApproval", "changeMarked",
-                "declinedFromStoryboard", "gatesUnchanged", "savedProjectUnchanged"), True)}
-        utility = {"event": "agent-activity", "complete": True, "screenshots": ["agent1.png", "agent2.png", "agent3.png"]}
+                "pipelineActionSameTarget", "approvalControlsUsable", "approvalReadyForRequestedRevision",
+                "shownBytesMatchApproval", "changeMarked", "declinedFromStoryboard", "gatesUnchanged",
+                "savedProjectUnchanged"), True),
+            "approvalSHA256": "1" * 64, "requestedStoryboardSHA256": "1" * 64,
+            "requestedFingerprint": "6" * 64, "shownFingerprint": "6" * 64, "pipelineShownFingerprint": "6" * 64,
+            "revisedStoryboardSHA256": "2" * 64, "revisedFingerprint": "7" * 64, "changedShownFingerprint": "7" * 64,
+            "gatesSHA256Before": "3" * 64, "gatesSHA256After": "3" * 64,
+            "projectSHA256Before": "4" * 64, "projectSHA256After": "4" * 64}
+        utility = {"event": "agent-activity", "screenshots": ["agent1.png", "agent2.png", "agent3.png"]}
         for name in (production["screenshots"] + review["screenshots"] + utility["screenshots"]
-                     + [card["screenshot"] for card in production["storyboardCards"]]):
+                     + [item["screenshot"] for card in production["storyboardCards"] for item in card["slices"]]):
             (self.root / name).write_bytes(b"\x89PNG\r\n\x1a\n" + b"fixture" * 200)
         return [review, production, utility, activity.row, {"event": "completed", "case": "storyboard", "scale": 1.5}]
 
-    def test_storyboard_join_requires_all_three_readable_native_shot_cards(self):
+    def test_storyboard_join_requires_both_readable_current_shot_cards(self):
         rows = self.storyboard_fixture()
         valid, images = validate_case("storyboard", rows, self.root, 1.5)
         self.assertTrue(valid)
         self.assertEqual(len(rows[1]["shotInspectorSelections"]), 2)
-        self.assertTrue({"verse1.01.png", "verse1.02.png", "chorus1.01.png"} <= set(images))
-        for defect in ("missing", "duplicate", "foreign", "subject", "visibility", "description", "raw", "shared-image"):
+        self.assertTrue({"card-0-slice-1.png", "card-0-slice-2.png", "card-1-slice-1.png", "card-1-slice-2.png"} <= set(images))
+        for defect in ("missing", "duplicate", "foreign", "subject", "step", "unbound", "header", "fraction",
+                       "description", "raw", "shared-image", "thumbnails", "no-slices", "shared-slice", "slice-image",
+                       "framing", "intent", "slice-text", "gap", "no-interval", "short-cover", "single-slice", "height-change"):
             changed = copy.deepcopy(rows)
             cards = changed[1]["storyboardCards"]
             if defect == "missing": cards.pop(1)
             elif defect == "duplicate": cards[1] = copy.deepcopy(cards[0])
-            elif defect == "foreign": cards[1]["shotID"] = "foreign.01"
+            elif defect == "foreign": cards[1]["shotID"] = "chorus1.01"
             elif defect == "subject": cards[1]["subject"] = "Another shot."
+            elif defect == "step": cards[1]["stepID"] = "step-event-red"
+            elif defect == "fraction": cards[1]["coveredFraction"] = 0.999
             elif defect == "shared-image": cards[1]["screenshot"] = cards[0]["screenshot"]
-            else: cards[1][{"visibility": "fullyVisible", "description": "renderedDescription", "raw": "rawFieldsAbsent"}[defect]] = False
+            elif defect == "thumbnails": cards[1].pop("sketchThumbnailsShown")
+            elif defect == "no-slices": cards[1]["slices"] = []
+            elif defect == "shared-slice": cards[1]["slices"][1]["screenshot"] = cards[0]["slices"][1]["screenshot"]
+            elif defect == "slice-image": cards[1]["slices"][1]["screenshot"] = "unavailable-slice.png"
+            elif defect == "gap": cards[1]["slices"][1]["cardInterval"]["start"] = 520
+            elif defect == "no-interval": cards[1]["slices"][1].pop("cardInterval")
+            elif defect == "short-cover": cards[1]["slices"][1]["cardInterval"]["end"] = 900
+            elif defect == "single-slice":
+                cards[1]["slices"] = [cards[1]["slices"][0]]
+                cards[1]["slices"][0]["cardInterval"]["end"] = 948
+            elif defect == "height-change": cards[1]["slices"][1]["frame"]["height"] = 960
+            else: cards[1][{"unbound": "cardBound", "header": "headerVisible", "description": "renderedDescription",
+                            "raw": "rawFieldsAbsent", "framing": "framingRendered", "intent": "momentIntentRendered",
+                            "slice-text": "slicesHaveText"}[defect]] = False
             with self.subTest(defect=defect):
                 self.assertFalse(validate_case("storyboard", changed, self.root, 1.5)[0])
 
     def test_storyboard_join_preserves_original_native_activity_images_and_success_requirements(self):
         rows = self.storyboard_fixture()
         for defect in ("missing-workbench", "missing-activity", "failed-native", "missing-image", "corrupt-image",
-                       "wrong-scale", "missing-inspector", "changed-gates"):
+                       "wrong-scale", "missing-inspector", "changed-gates", "shown-other-bytes", "pipeline-other-bytes",
+                       "revision-not-shown", "unrevised", "unrevised-file", "approval-other-file", "approval-not-ready",
+                       "legacy-contract", "legacy-enrollment", "gates-bytes-changed", "project-bytes-changed",
+                       "missing-utility-image"):
             changed = copy.deepcopy(rows)
             if defect == "missing-workbench": changed.pop(1)
             elif defect == "missing-activity": changed.pop(3)
@@ -98,6 +120,18 @@ class NativeQualificationTests(unittest.TestCase):
                 if defect == "corrupt-image": (self.root / "unavailable.png").write_bytes(b"invalid" * 200)
             elif defect == "wrong-scale": changed[-1]["scale"] = 1
             elif defect == "missing-inspector": changed[1]["shotInspectorSelections"].pop()
+            elif defect == "shown-other-bytes": changed[0]["shownFingerprint"] = "5" * 64
+            elif defect == "pipeline-other-bytes": changed[0]["pipelineShownFingerprint"] = "5" * 64
+            elif defect == "revision-not-shown": changed[0]["changedShownFingerprint"] = "6" * 64
+            elif defect == "unrevised": changed[0]["revisedFingerprint"] = changed[0]["changedShownFingerprint"] = "6" * 64
+            elif defect == "unrevised-file": changed[0]["revisedStoryboardSHA256"] = "1" * 64
+            elif defect == "approval-other-file": changed[0]["requestedStoryboardSHA256"] = "5" * 64
+            elif defect == "approval-not-ready": changed[0]["approvalReadyForRequestedRevision"] = False
+            elif defect == "legacy-contract": changed[0]["productionContract"] = ""
+            elif defect == "legacy-enrollment": changed[1]["productionScreens"][1]["enrollmentOffered"] = True
+            elif defect == "gates-bytes-changed": changed[0]["gatesSHA256After"] = "5" * 64
+            elif defect == "project-bytes-changed": changed[0]["projectSHA256After"] = "5" * 64
+            elif defect == "missing-utility-image": changed[2]["screenshots"].pop()
             else: changed[0]["gatesUnchanged"] = False
             with self.subTest(defect=defect):
                 self.assertFalse(validate_case("storyboard", changed, self.root, 1.5)[0])
@@ -459,7 +493,8 @@ class NativeQualificationTests(unittest.TestCase):
         image = output / 'card.png'; image.write_bytes(b'\x89PNG\r\n\x1a\n' + b'fixture' * 200)
         rows = [{'event': 'started', 'case': 'cards', 'scale': 1, 'restorationIgnored': True},
                 {'event': 'project-cards', 'width': 213, 'height': 170.4, 'openVerified': True,
-                 'unavailableDisabled': True, 'unavailableContentSeparated': True, 'screenshot': 'card.png'},
+                 'unavailableDisabled': True, 'unavailableContentSeparated': True, 'screenshot': 'card.png',
+                 'opened': ['Claude Mouse.ngv'], 'unavailableFrames': [{'x': 0, 'y': 0, 'width': 1, 'height': 1}] * 3},
                 {'event': 'completed', 'case': 'cards', 'scale': 1}]
         (output / 'scale-100.log').write_text('\n'.join(json.dumps(row) for row in rows))
         record = {'schema': 'nexgenvideo/native-case/1', 'identity': self.identity, 'case': 'cards', 'scale': 1,
@@ -470,9 +505,13 @@ class NativeQualificationTests(unittest.TestCase):
     def test_result_cannot_replace_real_native_events_with_a_pass_flag(self):
         root = self.root / 'case'; record = self.cards(root)
         self.assertTrue(ci.verify_result(record, root, self.identity, 'cards', 1))
-        record['events'][1]['unavailableDisabled'] = False
+        for key, value in (('unavailableDisabled', False), ('opened', ['Claude Mouse.ngv', 'Unavailable Project.ngv']),
+                           ('opened', []), ('unavailableFrames', [])):
+            changed = copy.deepcopy(record); changed['events'][1][key] = value
+            (root / 'scale-100.log').write_text('\n'.join(json.dumps(row) for row in changed['events']))
+            with self.subTest(key=key, value=value):
+                self.assertFalse(ci.verify_result(changed, root, self.identity, 'cards', 1))
         (root / 'scale-100.log').write_text('\n'.join(json.dumps(row) for row in record['events']))
-        self.assertFalse(ci.verify_result(record, root, self.identity, 'cards', 1))
         record['events'] = []
         self.assertFalse(ci.verify_result(record, root, self.identity, 'cards', 1))
 
@@ -614,6 +653,170 @@ class NativeQualificationTests(unittest.TestCase):
             ci.latest_native_jobs({('cards', 1)})
 
 
+class LegacyCaseObservationTests(unittest.TestCase):
+    """Each recorded observation behind a legacy native flag must turn the case red when it regresses."""
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def image(self, name):
+        (self.root / name).write_bytes(b"\x89PNG\r\n\x1a\n" + b"fixture" * 200)
+        return name
+
+    def assert_defects(self, case, rows, defects):
+        self.assertTrue(validate_case(case, rows, self.root, 1.5)[0])
+        for label, change in defects.items():
+            changed = copy.deepcopy(rows)
+            change(changed)
+            with self.subTest(defect=label):
+                self.assertFalse(validate_case(case, changed, self.root, 1.5)[0])
+
+    def completed(self, case):
+        return {"event": "completed", "case": case, "scale": 1.5}
+
+    def workspace_rows(self):
+        from workspace_ui_acceptance import EXPECTED_INSPECTOR_CASES, EXPECTED_WORKSPACES
+        rows = [{"event": "workspace", "workspace": name, "screenshot": self.image(name + ".png")} for name in sorted(EXPECTED_WORKSPACES)]
+        rows += [{"event": "panels-hidden", "screenshot": self.image("hidden.png")},
+                 {"event": "narrow-production", "screenshot": self.image("narrow.png"),
+                  "workbenchControls": ["production.sidebar", "production.status"]},
+                 {"event": "media-library", "assetCount": 500, "types": ["audio", "document", "image"],
+                  "nestedFolderOpened": True, "workspaceStatePreserved": True, "searchSelectedAsset": "fixture-498",
+                  "screenshot": self.image("library.png")},
+                 {"event": "text-keyboard-isolation", **dict.fromkeys(("spaceEditsText", "deleteEditsText", "selectAllTargetsText",
+                  "timelineUnchanged", "mediaUnchanged", "selectionUnchanged", "playbackUnchanged"), True)}]
+        for family, keyframes in sorted(EXPECTED_INSPECTOR_CASES, key=str):
+            row = {"event": "inspector", "family": family, "keyframes": keyframes}
+            if keyframes == "open":
+                row["laneLayoutEvidence"] = [{"screenshot": self.image(f"{family}-{mode}.png")} for mode in ("side", "stacked")]
+            else:
+                row["screenshot"] = self.image(f"{family}-{keyframes}.png")
+            rows.append(row)
+        rows.append({"event": "invariants", **dict.fromkeys(("liveStateUnchanged", "projectBytesUnchanged", "undoUnchanged",
+            "workingCopyUnchanged"), True), "projectSHA256Before": "1" * 64, "projectSHA256After": "1" * 64,
+            "workingCopySHA256Before": "2" * 64, "workingCopySHA256After": "2" * 64})
+        return rows + [self.completed("workspace")]
+
+    def test_workspace_invariants_require_unchanged_recorded_bytes(self):
+        rows = self.workspace_rows()
+        def invariant(key, value):
+            return lambda changed: next(row for row in changed if row["event"] == "invariants").__setitem__(key, value)
+        def library(key, value):
+            return lambda changed: next(row for row in changed if row["event"] == "media-library").__setitem__(key, value)
+        with patch("workspace_ui_acceptance.valid_keyframe_lane_evidence", return_value=True):
+            self.assert_defects("workspace", rows, {
+                "project bytes changed": invariant("projectSHA256After", "3" * 64),
+                "working copy changed": invariant("workingCopySHA256After", "3" * 64),
+                "project digest missing": invariant("projectSHA256Before", None),
+                "undo changed": invariant("undoUnchanged", False),
+                "nested folder not open": library("nestedFolderOpened", False),
+                "another asset selected": library("searchSelectedAsset", "fixture-497"),
+            })
+
+    def analysis_rows(self):
+        return [{"event": "analysis-interaction", "selectedStart": 6.0, "playedPosition": 6.4, "zoom": 2.0,
+                 "initialWidth": 400.0, "zoomedWidth": 800.0, "fittedWidth": 400.0,
+                 "fitRestored": True, "changedSourceDisabled": True, "savedProjectUnchanged": True,
+                 "projectSHA256Before": "1" * 64, "projectSHA256After": "1" * 64,
+                 "screenshots": [self.image(f"analysis-{index}.png") for index in range(3)]}, self.completed("analysis")]
+
+    def test_analysis_requires_measured_zoom_fit_and_unchanged_project(self):
+        def change(key, value):
+            return lambda changed: changed[0].__setitem__(key, value)
+        with patch("workspace_ui_acceptance.analysis_remeasurement_evidence", return_value=(True, [])):
+            self.assert_defects("analysis", self.analysis_rows(), {
+                "zoom did not double": change("zoomedWidth", 600.0),
+                "fit did not restore": change("fittedWidth", 800.0),
+                "width missing": change("initialWidth", None),
+                "other start": change("selectedStart", 5.5),
+                "project bytes changed": change("projectSHA256After", "2" * 64),
+                "changed source still enabled": change("changedSourceDisabled", False),
+            })
+
+    def provenance_rows(self):
+        origins = {"imported": {"Source": "Imported media", "Generation route": "Not applicable"},
+                   "generated": {"Model ID": "native-image-fixture", "Provider": "fal.ai"},
+                   "enhanced": {"Model ID": "native-image-fixture", "Provider": "Higgsfield"},
+                   "offline": {"Source": "Imported media", "Generation route": "Not applicable"}}
+        return [{"event": "asset-provenance", "families": ["imported", "generated", "enhanced", "offline"],
+                 "expectedOrigins": origins, "renderedOrigins": copy.deepcopy(origins),
+                 **dict.fromkeys(("syntheticReceipts", "exactOriginRendered", "originalSelected", "offlineActionsCorrect",
+                                  "projectUnchanged", "legacyNameReadable"), True),
+                 "projectSHA256Before": "1" * 64, "projectSHA256After": "1" * 64,
+                 "workingCopySHA256Before": "2" * 64, "workingCopySHA256After": "2" * 64,
+                 "viewportWidth": 440, "viewportHeight": 650,
+                 "screenshots": [self.image(f"provenance-{index}.png") for index in range(7)]}, self.completed("provenance")]
+
+    def test_provenance_requires_rendered_origins_and_unchanged_bytes(self):
+        def change(key, value):
+            return lambda changed: changed[0].__setitem__(key, value)
+        def rendered(changed):
+            changed[0]["renderedOrigins"]["generated"]["Provider"] = "Higgsfield"
+        def missing_family(changed):
+            del changed[0]["expectedOrigins"]["offline"]; del changed[0]["renderedOrigins"]["offline"]
+        self.assert_defects("provenance", self.provenance_rows(), {
+            "rendered origin differs": rendered,
+            "family without origin": missing_family,
+            "saved project changed": change("projectSHA256After", "3" * 64),
+            "working copy changed": change("workingCopySHA256After", "3" * 64),
+            "offline actions wrong": change("offlineActionsCorrect", False),
+        })
+
+    def musicvideo_rows(self):
+        from workspace_ui_acceptance import MUSICVIDEO_V2_PHASES
+        viewed = [{"phase": phase, "selectedPhase": phase, "currentPhase": "project_init", "decision": "Track",
+                   "workflowControlsAbsent": True} for phase in MUSICVIDEO_V2_PHASES[2:]]
+        checks = dict.fromkeys(("currentPhase", "noApprovals", "trackDecision", "timeline", "manifest", "costs",
+                                "documentEdited", "undo", "workingBytes", "savedBytes"), True)
+        return [{"event": "musicvideo-startup", "phases": MUSICVIDEO_V2_PHASES, "viewedPhases": viewed, "invariantChecks": checks,
+                 **dict.fromkeys(("externalPackLoaded", "exactBinding", "libraryDidNotAssignTrack", "viewingDidNotAdvance",
+                     "disabledApprovalDidNotMutate", "intakeCheckpointSettled", "artifactTabsExcludeWorkflowControls",
+                     "pipelineRestored", "tasksReachable"), True),
+                 "screenshots": [self.image(f"musicvideo-{index}.png") for index in range(3)]}, self.completed("musicvideo")]
+
+    def test_musicvideo_requires_each_viewed_phase_observation(self):
+        def viewed(index, key, value):
+            return lambda changed: changed[0]["viewedPhases"][index].__setitem__(key, value)
+        self.assert_defects("musicvideo", self.musicvideo_rows(), {
+            "phase skipped": lambda changed: changed[0]["viewedPhases"].pop(3),
+            "other phase selected": viewed(0, "selectedPhase", "project_init"),
+            "viewing advanced": viewed(2, "currentPhase", "brief"),
+            "Track decision lost": viewed(4, "decision", ""),
+            "workflow controls shown": viewed(5, "workflowControlsAbsent", False),
+            "saved bytes changed": lambda changed: changed[0]["invariantChecks"].__setitem__("savedBytes", False),
+            "invariant omitted": lambda changed: changed[0]["invariantChecks"].pop("undo"),
+        })
+
+    def planning_rows(self):
+        names = ("script", "missing-sketch", "sketches", "animatic", "approval-with-activity", "shot-planning")
+        return [{"event": "production-planning", "scale": 1.5, "workflow": "core.production.v2",
+                 **dict.fromkeys(("actualToolWriters", "nativeScriptEdit", "missingSketchBlocked", "nativeSketchAssignment",
+                     "animaticPlayedAndPaused", "activityDoesNotCoverApproval", "nativeApprovalAdvancedPhase", "shotIDsPreserved"), True),
+                 "scriptRevision": 2, "storyboardFingerprint": "board1", "assignedSketchSHA256": "1" * 64,
+                 "shownSketchSHA256": "1" * 64, "playedTick": 12, "pausedTick": 12,
+                 "approvalFrame": {"x": 10, "y": 10, "width": 80, "height": 20},
+                 "activityFrame": {"x": 100, "y": 10, "width": 200, "height": 300},
+                 "phaseAfterApproval": "shot_planning",
+                 "approvedPhases": ["project_init", "brief", "production_design", "treatment", "script", "storyboard"],
+                 "generatedSketchesTested": False,
+                 "screenshots": [self.image(f"scale-150-planning-{name}.png") for name in names]}, self.completed("planning")]
+
+    def test_planning_requires_recorded_edit_sketch_playback_and_approval(self):
+        def change(key, value):
+            return lambda changed: changed[0].__setitem__(key, value)
+        self.assert_defects("planning", self.planning_rows(), {
+            "script revision not published": change("scriptRevision", 1),
+            "other sketch shown": change("shownSketchSHA256", "2" * 64),
+            "Animatic never advanced": change("playedTick", 0),
+            "activity covers approval": change("activityFrame", {"x": 50, "y": 0, "width": 200, "height": 300}),
+            "approval did not advance": change("phaseAfterApproval", "storyboard"),
+            "approval history differs": change("approvedPhases", ["project_init", "brief", "script", "storyboard"]),
+        })
+
+
 class BpyFollowupBindingTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -708,6 +911,34 @@ class BpyFollowupBindingTests(unittest.TestCase):
              patch.object(ci, 'outputs'):
             result = ci.resolve_bpy_followup(77, self.identity)
         self.assertEqual(result['runtimeArtifactID'], 8)
+
+
+
+
+class NativeIdleWatchdogTests(unittest.TestCase):
+    def run_native(self, script, idle):
+        import sys
+        from file_dialog_ui import wait_for_native
+        from workspace_native_case import evidence_progress
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            with subprocess.Popen([sys.executable, "-I", "-c", script, directory], stdin=subprocess.DEVNULL) as native:
+                try:
+                    return wait_for_native(native, None, 60, idle=idle, progress=lambda: evidence_progress(output))
+                finally:
+                    if native.poll() is None:
+                        native.kill(); native.wait()
+
+    def test_silent_native_run_ends_at_its_idle_limit_not_its_ceiling(self):
+        with self.assertRaises(subprocess.TimeoutExpired) as raised:
+            self.run_native("import time; time.sleep(60)", idle=2)
+        self.assertEqual(raised.exception.timeout, 2)
+
+    def test_native_run_that_keeps_writing_evidence_outlives_its_idle_limit(self):
+        script = ("import pathlib, sys, time\n"
+                  "for index in range(6):\n"
+                  "    (pathlib.Path(sys.argv[1]) / 'progress.json').write_text(str(index)); time.sleep(0.8)\n")
+        self.assertEqual(self.run_native(script, idle=2), 0)
 
 
 if __name__ == '__main__': unittest.main()

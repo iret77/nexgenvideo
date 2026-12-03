@@ -256,34 +256,59 @@ enum LayeredTimelineOwnerAcceptance {
         return header
     }
 
-    private static func revealTrack(_ id: String, editor: EditorViewModel, window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
+    static func revealTrack(_ id: String, editor: EditorViewModel, window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
         let transaction = try NativeAcceptancePointer.claim()
         defer { NativeAcceptancePointer.release(transaction) }
         guard let root = window.contentView, let screen = NSScreen.screens.first,
               let view = AppNativeMenuAcceptance.views(root).compactMap({ $0 as? TimelineView }).first(where: { !$0.isHiddenOrHasHiddenAncestor }) else {
             throw failed("The actual timeline cannot receive native wheel input.")
         }
-        for _ in 0..<25 {
-            let row = try trackIndex(id, editor: editor), geometry = view.geometry
-            let y = geometry.trackY(at: row), height = geometry.trackHeight(at: row)
-            if y >= view.visibleRect.minY + geometry.rulerHeight && y + height + 28 < view.visibleRect.maxY { return }
-            let point = NSPoint(x: view.visibleRect.midX, y: view.visibleRect.maxY - 8)
+        var visible = try await settledViewport(view, driver: driver), pointsPerUnit: CGFloat = 1
+        for _ in 0..<6 {
+            let before = visible, row = try trackIndex(id, editor: editor), geometry = view.geometry
+            let y = geometry.trackY(at: row), height = geometry.trackHeight(at: row), highest = y - geometry.rulerHeight
+            let origin = { (below: CGFloat) -> CGFloat? in
+                let low = max(view.bounds.minY, y + height + below - before.height), high = min(view.bounds.maxY - before.height, highest)
+                return low < high ? (low + high) / 2 : nil
+            }
+            let handle = origin(28)
+            if before.minY <= highest && (handle == nil ? y + height <= before.maxY : y + height + 28 < before.maxY) { return }
+            guard let goal = handle ?? origin(0) else { throw failed("The actual track is clipped at the end of the timeline scroll range.") }
+            let delta = Int32(clamping: Int(((before.minY - goal) / pointsPerUnit).rounded()))
+            guard delta != 0 else { throw failed("The actual track cannot be reached by native wheel input.") }
+            let point = NSPoint(x: before.midX, y: before.maxY - 8)
             guard window.isKeyWindow, let hit = root.hitTest(view.convert(point, to: root.superview)), hit === view || hit.isDescendant(of: view) else {
                 throw failed("Another surface covers the actual timeline wheel target.")
             }
             let global = window.convertPoint(toScreen: view.convert(point, to: nil))
             let location = CGPoint(x: global.x, y: screen.frame.maxY - global.y)
             try await ProductionNativeReadingAcceptance.movePointer(to: location, window: window, driver: driver, transaction: transaction)
-            let before = view.visibleRect
-            for event in try HangDiagnosticReplay.scrollGestureEvents(delta: y < view.visibleRect.minY + geometry.rulerHeight ? 50 : -50,
-                location: location) {
-                guard let cg = event.cgEvent else { throw failed("The actual native wheel event is missing.") }
-                cg.post(tap: .cghidEventTap); try await Task.sleep(for: .milliseconds(30))
+            // A phase-less precise wheel moves by its delta alone, without momentum or rubber-banding.
+            guard let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: delta, wheel2: 0, wheel3: 0) else {
+                throw failed("The actual native wheel event is missing.")
             }
-            try await driver.wait("native layered track reveal") { view.visibleRect != before }
-            try driver.record("layered native wheel", fields: ["trackID": id, "offset": view.visibleRect.minY])
+            wheel.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            wheel.location = location
+            wheel.post(tap: .cghidEventTap)
+            try await driver.wait("native layered track reveal") { view.visibleRect.minY != before.minY }
+            visible = try await settledViewport(view, driver: driver)
+            let moved = abs(visible.minY - before.minY)
+            if moved >= 1 { pointsPerUnit = moved / CGFloat(abs(delta)) }
+            try driver.record("layered native wheel", fields: ["trackID": id, "delta": delta, "before": before.minY,
+                "goal": goal, "offset": visible.minY])
         }
         throw failed("The actual track cannot be reached by native wheel input.")
+    }
+
+    // During rubber-banding the visible rect extends past the document, where the wheel point misses the timeline.
+    private static func settledViewport(_ view: TimelineView, driver: ProductionVisualSourcesDriver) async throws -> NSRect {
+        var last = NSRect.null, since = ProcessInfo.processInfo.systemUptime
+        try await driver.wait("settled layered timeline viewport") {
+            let now = ProcessInfo.processInfo.systemUptime, visible = view.visibleRect
+            guard visible == last else { last = visible; since = now; return false }
+            return now - since >= 0.25 && !visible.isEmpty && view.bounds.contains(visible)
+        }
+        return view.visibleRect
     }
 
     private static func toggle(_ kind: String, trackID: String, editor: EditorViewModel, window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {

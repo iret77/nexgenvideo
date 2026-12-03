@@ -14,6 +14,7 @@ enum AppTheme {
         static let musicvideoViewport = CGSize(width: 1380, height: 950)
         static let workbenchViewport = CGSize(width: 1470, height: 950)
         static let pipelineOverviewWidth: CGFloat = 540
+        static let storyboardCardSliceOverlap: CGFloat = 48
     }
 
     // MARK: - Backgrounds
@@ -395,8 +396,7 @@ enum AppTheme {
         static let generationNegativePromptMaxHeight: CGFloat = 72
         static let feedbackPreview = CGSize(width: 88, height: 56)
         static let feedbackTextHeight: CGFloat = 160
-        static let feedbackWindowMin = CGSize(width: 480, height: 420)
-        static let feedbackWindowIdeal = CGSize(width: 480, height: 480)
+        static let feedbackWindowWidth: CGFloat = 480
         static let mcpInstructionsWindow = CGSize(width: 680, height: 560)
         static let shortcutsWindow = CGSize(width: 700, height: 520)
         static let shortcutKeyColumnWidth: CGFloat = 118
@@ -450,6 +450,7 @@ enum AppTheme {
         static let agentComposerMinHeight: CGFloat = 92
         static let agentComposerMaxHeight: CGFloat = 280
         static let agentComposerGrabHeight: CGFloat = 10
+        static let agentTranscriptMinHeight: CGFloat = 72
         static let agentDecisionMaxHeight: CGFloat = 318
         static let productionArtifactMinHeight: CGFloat = 120
         static let productionDecisionSummaryMinHeight: CGFloat = 48
@@ -541,6 +542,7 @@ enum AppTheme {
         static let markerPanelWidth: CGFloat = 420
         static let markerPanelHeight: CGFloat = 500
         static let markerNoteHeight: CGFloat = 96
+        static let lineListEditorHeight: CGFloat = 84
         static let markerTimeFieldWidth: CGFloat = 84
     }
 

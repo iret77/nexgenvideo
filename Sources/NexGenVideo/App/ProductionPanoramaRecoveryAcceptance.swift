@@ -40,16 +40,17 @@ enum ProductionPanoramaRecoveryAcceptance {
             let message = result.content.compactMap { if case .text(let text) = $0 { text } else { nil } }.joined(separator: "\n")
             guard result.isError, message.contains("A panorama geometry anchor cannot supply appearance, style or identity."),
                   try await bible(root) == first, try await bibleSHA(root) == beforeSHA else { throw failed("The actual write_bible path accepted raw panorama geometry as an appearance sheet.") }
-            let afterBytes = try await bibleBytes(root)
+            let afterBytes = try await bibleBytes(root), afterSHA = try await bibleSHA(root)
             let afterCopy = "bible-negative-after-" + name + ".yaml"
             try afterBytes.write(to: directory.appendingPathComponent(afterCopy))
             let artifact: [String: Any] = ["case": name, "arguments": arguments, "isError": result.isError, "error": message,
-                "bibleSHA256Before": beforeSHA, "bibleSHA256After": try await bibleSHA(root),
+                "bibleSHA256Before": beforeSHA, "bibleSHA256After": afterSHA,
                 "path": path, "sha256": FileDigest.sha256(of: input), "inputCopy": inputCopy,
                 "beforeCopy": "bible-negative-before.yaml", "afterCopy": afterCopy]
             try JSONSerialization.data(withJSONObject: artifact, options: [.prettyPrinted, .sortedKeys])
                 .write(to: directory.appendingPathComponent(name + ".json"))
-            try driver.record("actual panorama sheet refusal " + name, fields: ["error": message, "canonicalUnchanged": true])
+            try driver.record("actual panorama sheet refusal " + name, fields: ["error": message,
+                "bibleSHA256Before": beforeSHA, "bibleSHA256After": afterSHA])
         }
         let secondID = "panorama_recovery_room"
         let createdSecondLocation = !first.locations.contains(where: { $0.id == secondID })
@@ -64,7 +65,8 @@ enum ProductionPanoramaRecoveryAcceptance {
         try await driver.click("bible.panorama.open." + secondID, in: window)
         let sheet = try await driver.sheet("bible.panorama.sheet")
         try await driver.chooseFile(source, in: sheet, trigger: "bible.panorama.choose")
-        try await driver.click("bible.panorama.custom", in: sheet)
+        try await driver.click("bible.panorama.custom", in: sheet, enabled: false)
+        try await driver.wait("custom panorama view selected") { driver.state("bible.panorama.custom", in: sheet) == true }
         try await driver.fillFields([("bible.panorama.name", "panorama"), ("bible.panorama.yaw", "0"),
                                      ("bible.panorama.pitch", "0"), ("bible.panorama.fov", "60")], in: sheet)
         try await driver.click("bible.panorama.extract", in: sheet)
@@ -72,7 +74,8 @@ enum ProductionPanoramaRecoveryAcceptance {
             driver.text("bible.panorama.candidate", in: sheet) != nil && driver.text("bible.panorama.image.panorama", in: sheet) != nil
         }
         for name in defaultFourWallPovs.map(\.name) + ["panorama"] { try await driver.inspect("bible.panorama.inspect." + name, in: sheet) }
-        try await driver.click("bible.panorama.reviewed", in: sheet)
+        try await driver.click("bible.panorama.reviewed", in: sheet, enabled: false)
+        try await driver.wait("panorama views confirmed as reviewed") { driver.state("bible.panorama.reviewed", in: sheet) == true }
         try await driver.click("bible.panorama.confirm", in: sheet)
         try await driver.wait("second genuine panorama selection") { window.attachedSheet == nil }
         let selected = try await bible(root)
@@ -105,7 +108,7 @@ enum ProductionPanoramaRecoveryAcceptance {
         for (index, receipt) in receipts.enumerated() { try receipt.1.write(to: directory.appendingPathComponent("receipt-\(index).json")) }
         var restored = false
         defer { if !restored { for receipt in receipts { try? receipt.1.write(to: root.appendingPathComponent(receipt.0), options: .atomic) } } }
-        var pass = 0
+        var pass = 0, historyEmptyBeforeRemoval = false
         func damage() throws {
             pass += 1
             let original = root.appendingPathComponent(receipts[0].0)
@@ -127,7 +130,8 @@ enum ProductionPanoramaRecoveryAcceptance {
         func removeBoth() async throws -> Bible {
             guard let manager = context.editor.undoManager else { throw failed("The native document has no Undo manager.") }
             manager.removeAllActions()
-            guard !manager.canUndo else { throw failed("The recovery fixture did not start with empty Undo history.") }
+            historyEmptyBeforeRemoval = !manager.canUndo
+            guard historyEmptyBeforeRemoval else { throw failed("The recovery fixture did not start with empty Undo history.") }
             try await driver.click("bible.panorama.open." + locationID, in: window)
             let recovery = try await driver.sheet("bible.panorama.sheet")
             try await driver.wait("both invalid assignments listed before removal") {
@@ -146,7 +150,7 @@ enum ProductionPanoramaRecoveryAcceptance {
                       new.sheets == old.sheets, new.referenceImages == old.referenceImages else { throw failed("Batch recovery did not clear exactly the shown selections.") }
             }
             try await Task.detached { try PipelineProductionAssetEvidence.requireBible(after, dataRoot: root) }.value
-            if pass == 1 { try await requireUndo(context: context, driver: driver, pass: pass) }
+            if pass == 1 { try await requireUndo(context: context, driver: driver, pass: pass, historyInitiallyEmpty: historyEmptyBeforeRemoval) }
             return after
         }
         try damage()
@@ -165,7 +169,7 @@ enum ProductionPanoramaRecoveryAcceptance {
         try restore()
         if driver.text("production.feedback", in: window) != nil { try await driver.click("production.feedback.dismiss", in: window) }
         try await driver.wait("empty feedback before successful native Undo") { context.editor.mediaPanelToast == nil }
-        try driver.record("panorama successful undo feedback baseline", fields: ["empty": true])
+        try driver.record("panorama successful undo feedback baseline", fields: ["empty": context.editor.mediaPanelToast == nil])
         try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
         try await waitForBible(selected, root: root)
         try await driver.wait("native Bible Undo released its production lease") {
@@ -177,8 +181,9 @@ enum ProductionPanoramaRecoveryAcceptance {
                 && window.undoManager === manager && context.editor.mediaPanelToast == nil
                 && driver.text("production.feedback", in: window) == nil
         }
-        guard try await bible(root) == selected else { throw failed("Batch removal was not one complete semantic Undo step.") }
-        try driver.record("panorama semantic undo restored", fields: ["semanticBibleRestored": true,
+        let semanticBibleRestored = try await bible(root) == selected
+        guard semanticBibleRestored else { throw failed("Batch removal was not one complete semantic Undo step.") }
+        try driver.record("panorama semantic undo restored", fields: ["semanticBibleRestored": semanticBibleRestored,
             "canRedo": context.editor.undoManager?.canRedo == true, "redoActionName": context.editor.undoManager?.redoActionName ?? "",
             "managerOwned": window.undoManager === context.editor.undoManager, "feedbackEmpty": context.editor.mediaPanelToast == nil,
             "phaseIdle": context.editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) == nil])
@@ -187,12 +192,13 @@ enum ProductionPanoramaRecoveryAcceptance {
         try damage()
         guard try await removeBoth() == removed else { throw failed("Repeated batch removal changed unrelated Bible fields.") }
         guard context.editor.workspaceFocus == .production else { throw failed("The native Undo refusal must remain in Production.") }
-        try await requireUndo(context: context, driver: driver, pass: pass)
+        try await requireUndo(context: context, driver: driver, pass: pass, historyInitiallyEmpty: historyEmptyBeforeRemoval)
         if driver.text("production.feedback", in: window) != nil { try await driver.click("production.feedback.dismiss", in: window) }
         try await driver.wait("previous production message dismissed before native Undo") {
             context.editor.mediaPanelToast == nil && driver.text("production.feedback", in: window) == nil
         }
-        try driver.record("panorama undo toast baseline", fields: ["empty": true])
+        try driver.record("panorama undo toast baseline", fields: ["empty": context.editor.mediaPanelToast == nil
+            && driver.text("production.feedback", in: window) == nil])
         try await bibleBytes(root).write(to: directory.appendingPathComponent("bible-before-blocked-undo.yaml"))
         try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
         try await driver.wait("broken receipts refuse native Undo visibly") {
@@ -220,29 +226,28 @@ enum ProductionPanoramaRecoveryAcceptance {
             })
         }.value
         try driver.record("native panorama batch recovery", fields: ["locationIDs": ids, "invalidCount": 2,
-            "missingAndTampered": true, "subsetRefused": true, "oneUndoRestoredBoth": true,
-            "brokenUndoRefusedVisibly": true, "noncollidingPanoramaView": true,
-            "initialSecondLocationFixture": createdSecondLocation, "selectedSourceSHA256": selectedSourceSHA256, "canonicalSnapshots": snapshots, "undoError": undoError, "directory": directory.lastPathComponent])
+            "subsetRefused": subsetRefused, "initialSecondLocationFixture": createdSecondLocation, "selectedSourceSHA256": selectedSourceSHA256, "canonicalSnapshots": snapshots, "undoError": undoError, "directory": directory.lastPathComponent])
     }
 
-    private static func requireUndo(context: ProductionPlanningAcceptanceFixture.Context, driver: ProductionVisualSourcesDriver, pass: Int) async throws {
+    private static func requireUndo(context: ProductionPlanningAcceptanceFixture.Context, driver: ProductionVisualSourcesDriver,
+                                    pass: Int, historyInitiallyEmpty: Bool) async throws {
         let editor = context.editor, window = driver.window
         if window.firstResponder is NSTextView { try driver.pressKey(48, characters: "\t", in: window) }
-        var menuTitle = ""
+        var menuTitle = "", menuEnabled = false
         try await driver.wait("actual batch removal registered in the native Undo menu") {
             guard !(window.firstResponder is NSTextView), window.undoManager === editor.undoManager,
                   let manager = editor.undoManager, manager.canUndo,
                   manager.undoActionName == "Remove Invalid Panorama Assignments",
                   let menu = NSApp.mainMenu?.items.first(where: { $0.submenu?.title == "Edit" })?.submenu else { return false }
             menu.update()
-            guard let item = menu.items.first(where: { $0.action == NSSelectorFromString("undo:") }),
-                  item.isEnabled, item.title == manager.undoMenuItemTitle else { return false }
-            menuTitle = item.title
+            guard let item = menu.items.first(where: { $0.action == NSSelectorFromString("undo:") }) else { return false }
+            menuTitle = item.title; menuEnabled = item.isEnabled
+            guard item.isEnabled, item.title == manager.undoMenuItemTitle else { return false }
             return editor.mediaPanelToast?.message.hasPrefix("Bible updated; Undo is unavailable.") != true
         }
-        try driver.record("panorama removal undo ready \(pass)", fields: ["historyInitiallyEmpty": true,
-            "canUndo": true, "managerOwned": window.undoManager === editor.undoManager, "firstResponderIsTextEditor": window.firstResponder is NSTextView,
-            "actionName": editor.undoManager?.undoActionName ?? "", "menuTitle": menuTitle, "menuEnabled": true])
+        try driver.record("panorama removal undo ready \(pass)", fields: ["historyInitiallyEmpty": historyInitiallyEmpty,
+            "canUndo": editor.undoManager?.canUndo == true, "managerOwned": window.undoManager === editor.undoManager, "firstResponderIsTextEditor": window.firstResponder is NSTextView,
+            "actionName": editor.undoManager?.undoActionName ?? "", "menuTitle": menuTitle, "menuEnabled": menuEnabled])
     }
 
     private static func waitForBible(_ expected: Bible, root: URL) async throws {

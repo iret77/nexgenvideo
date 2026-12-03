@@ -21,12 +21,12 @@ struct PrivacyPane: View {
                 SettingsToggleRow(
                     title: "Share crash and error reports",
                     subtitle: "Sends technical diagnostics and coarse project statistics to Sentry. Media files are never attached.",
-                    isOn: $telemetryEnabled
+                    isOn: $telemetryEnabled,
+                    probe: "settings.general.telemetry"
                 )
                 .onChange(of: telemetryEnabled) { _, newValue in
                     save(newValue)
                 }
-                .reviewAcceptanceProbe("settings.general.telemetry", text: String(telemetryEnabled))
 
                 if didChange {
                     SettingsDivider()

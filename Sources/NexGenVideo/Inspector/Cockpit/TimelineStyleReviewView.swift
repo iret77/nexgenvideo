@@ -75,17 +75,18 @@ struct TimelineStyleReviewView: View {
                         Text(criterion.expected).fontWeight(AppTheme.FontWeight.semibold)
                         Text("Evidence: \(criterion.scope.rawValue) · \(criterion.evidenceKind.rawValue)")
                             .foregroundStyle(AppTheme.Text.secondaryColor)
-                        Picker("Finding", selection: Binding<String>(
-                            get: { choices[criterion.auditKey]?.rawValue ?? "unreviewed" },
-                            set: { choices[criterion.auditKey] = ReviewChoice(rawValue: $0) }
-                        )) {
-                            Text("Not reviewed").tag("unreviewed")
-                            ForEach(ReviewChoice.allCases, id: \.rawValue) { choice in
-                                Text(choice.label).tag(choice.rawValue)
-                            }
-                        }
-                        .reviewAcceptanceProbe("style.choice.\(criterion.auditKey)", text: choices[criterion.auditKey]?.rawValue ?? "unreviewed")
-                        .disabled(busy || snapshot.targetsByCriterion[criterion.auditKey]?.isEmpty == true)
+                        LabeledContent("Finding") {
+                            Picker("Finding", selection: Binding<String>(
+                                get: { choices[criterion.auditKey]?.rawValue ?? "unreviewed" },
+                                set: { choices[criterion.auditKey] = ReviewChoice(rawValue: $0) }
+                            )) {
+                                Text("Not reviewed").tag("unreviewed")
+                                ForEach(ReviewChoice.allCases, id: \.rawValue) { choice in
+                                    Text(choice.label).tag(choice.rawValue)
+                                }
+                            }.labelsHidden()
+                            .reviewAcceptanceProbe("style.choice.\(criterion.auditKey)", text: choices[criterion.auditKey]?.rawValue ?? "unreviewed")
+                        }.disabled(busy || snapshot.targetsByCriterion[criterion.auditKey]?.isEmpty == true)
                         TextField("Observation and time range, or reason for accepting the deviation", text: Binding(
                             get: { observations[criterion.auditKey] ?? "" }, set: { observations[criterion.auditKey] = $0 }), axis: .vertical)
                             .reviewAcceptanceProbe("style.observation.\(criterion.auditKey)", text: observations[criterion.auditKey] ?? "")

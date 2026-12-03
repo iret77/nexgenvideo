@@ -5084,6 +5084,8 @@ extension ToolExecutor {
         let sourceFilename = AudioProjectLayout.songFiles(dataRoot: root)
             .first?
             .lastPathComponent
+        // V2 render lineage needs the assembled film; the assembly writer captures it.
+        let captureLineage = !(normalized && phase == "render")
         let coordinatedRunner: EngineRegistry.PhaseRunner = { dataRoot in
             try ProjectWorkingCopy.transactPipeline(
                 at: dataRoot,
@@ -5113,7 +5115,7 @@ extension ToolExecutor {
                 try PipelinePhaseMutationRecorder.record(
                     phase: phase,
                     dataRoot: stagingRoot,
-                    captureLineage: true,
+                    captureLineage: captureLineage,
                     declaredPack: declaredPack,
                     declaredBinding: declaredBinding,
                     declaredProductionContract: declaredProductionContract
@@ -5152,7 +5154,7 @@ extension ToolExecutor {
                     try PipelinePhaseMutationRecorder.record(
                         phase: phase,
                         dataRoot: stagingRoot,
-                        captureLineage: true,
+                        captureLineage: captureLineage,
                         declaredPack: declaredPack,
                         declaredBinding: declaredBinding,
                         declaredProductionContract: declaredProductionContract

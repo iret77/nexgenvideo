@@ -220,7 +220,7 @@ private struct ProductionVideoInspectionView: View {
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
                     .reviewAcceptanceProbe("production.input.video.close")
             }
-            if let player { VideoPlayer(player: player).reviewAcceptanceProbe("production.input.video.player", text: reference.sha256) }
+            if let player { NativeVideoPlayer(player: player).reviewAcceptanceProbe("production.input.video.player", text: reference.sha256) }
             else if let failure { Text(failure).foregroundStyle(AppTheme.Status.errorColor) }
             else { ProgressView("Opening video…") }
         }

@@ -54,6 +54,8 @@ enum NativeLUTRecoveryAcceptance {
                     && driver.text("editor.lut.offline", in: window) == "Old look.cube"
             }
             let broken = editor.timeline
+            let openedWithProblem = editor.unresolvedEffectResourceProblems.count == 1
+                && driver.text("editor.lut.offline", in: window) == "Old look.cube"
             try driver.capture("missing-on-open", target: window)
             try await driver.click("editor.lut.review", in: window)
             try await driver.wait("native missing LUT inspector") {
@@ -66,33 +68,43 @@ enum NativeLUTRecoveryAcceptance {
                 editor.unresolvedEffectResourceProblems.isEmpty
                     && editor.clipFor(id: clipID)?.effects?.contains(where: { $0.type == "color.lut" }) != true
             }
+            let lutRemoved = editor.unresolvedEffectResourceProblems.isEmpty
+                && editor.clipFor(id: clipID)?.effects?.contains(where: { $0.type == "color.lut" }) != true
             try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
             try await driver.wait("native missing LUT removal undo") {
                 editor.timeline == broken && editor.unresolvedEffectResourceProblems.count == 1
             }
+            let removalUndone = editor.timeline == broken && editor.unresolvedEffectResourceProblems.count == 1
             try await driver.chooseFile(replacement, in: window, trigger: "inspector.lut.relink")
-            try await driver.wait("native missing LUT relink") {
+            func relinked() -> Bool {
                 editor.clipFor(id: clipID)?.effects?.first(where: { $0.type == "color.lut" })?.params["path"]?.string == expectedPath
                     && editor.unresolvedEffectResourceProblems.isEmpty
                     && driver.state("inspector.lut.choose", in: window) == true
                     && driver.text("inspector.lut.name", in: window) == replacement.lastPathComponent
             }
+            try await driver.wait("native missing LUT relink") { relinked() }
+            let lutRelinked = relinked()
             try driver.capture("relinked", target: window)
-            guard document.isDocumentEdited,
-                  !FileManager.default.fileExists(atPath: savedReplacement.path),
-                  let workingRoot = editor.workingRoot,
-                  try FileDigest.sha256(of: workingRoot.appendingPathComponent(expectedPath)) == replacementHash,
-                  try JSONDecoder().decode(Timeline.self, from: Data(contentsOf: timelineURL)) == timeline else {
+            guard let workingRoot = editor.workingRoot else { throw GateBlocked("The recovery project has no working copy.") }
+            let replacementAbsent = !FileManager.default.fileExists(atPath: savedReplacement.path)
+            let stagedReplacementSHA = try FileDigest.sha256(of: workingRoot.appendingPathComponent(expectedPath))
+            let packageTimeline = try JSONDecoder().decode(Timeline.self, from: Data(contentsOf: timelineURL))
+            let unsavedRelink = document.isDocumentEdited && replacementAbsent
+                && stagedReplacementSHA == replacementHash && packageTimeline == timeline
+            guard unsavedRelink else {
                 throw GateBlocked("The recovery Save check has no unsaved native relink to prove.")
             }
             let repaired = editor.timeline
             try driver.pressKey(1, characters: "s", modifiers: .command, in: window)
+            var savedTimeline: Timeline?
             try await driver.wait("native relink save", seconds: 30) {
                 guard !document.isDocumentEdited, let bytes = try? Data(contentsOf: timelineURL),
                       let saved = try? JSONDecoder().decode(Timeline.self, from: bytes) else { return false }
+                savedTimeline = saved
                 return saved == repaired
             }
-            guard try FileDigest.sha256(of: package.appendingPathComponent(expectedPath)) == replacementHash else {
+            let savedReplacementSHA = try FileDigest.sha256(of: package.appendingPathComponent(expectedPath))
+            guard savedReplacementSHA == replacementHash else {
                 throw GateBlocked("Saving the recovered project omitted the relinked LUT.")
             }
             document.close(); closed = true
@@ -100,19 +112,25 @@ enum NativeLUTRecoveryAcceptance {
             NSDocumentController.shared.addDocument(reopened)
             reopened.makeWindowControllers()
             defer { reopened.close() }
-            guard reopened.editorViewModel.timeline == repaired, reopened.editorViewModel.unresolvedEffectResourceProblems.isEmpty,
-                  let home = reopened.editorViewModel.workingRoot, ProjectIdentity.existingUUID(for: home) == identity,
-                  try FileDigest.sha256(of: home.appendingPathComponent(expectedPath)) == replacementHash else {
+            guard let home = reopened.editorViewModel.workingRoot else { throw GateBlocked("The recovered LUT project did not reopen.") }
+            let reopenedReplacementSHA = try FileDigest.sha256(of: home.appendingPathComponent(expectedPath))
+            let reopenedExact = savedTimeline == repaired && reopened.editorViewModel.timeline == repaired
+                && reopened.editorViewModel.unresolvedEffectResourceProblems.isEmpty
+                && ProjectIdentity.existingUUID(for: home) == identity && reopenedReplacementSHA == replacementHash
+            guard reopenedExact else {
                 throw GateBlocked("The legacy LUT recovery did not survive reopening.")
             }
             let finalOriginalState = try ExportQueue.PathState.capture(savedProject)
             guard finalOriginalState == originalState else {
                 throw GateBlocked("LUT recovery modified the original project package.")
             }
+            let claims: [String: Bool] = ["openedWithVisibleProblem": openedWithProblem, "nativeRemoveUndo": lutRemoved && removalUndone,
+                "nativeRelink": lutRelinked, "nativeSaveAndReopen": reopenedExact && savedReplacementSHA == replacementHash,
+                "replacementAbsentBeforeSave": replacementAbsent && unsavedRelink,
+                "originalProjectPreserved": finalOriginalState == originalState && finalOriginalState.digest == originalDigest]
             var result = driver.result()
-            result.merge(["openedWithVisibleProblem": true, "nativeRemoveUndo": true, "nativeRelink": true,
-                "nativeSaveAndReopen": true, "replacementSHA256": replacementHash,
-                "replacementAbsentBeforeSave": true, "originalProjectPreserved": true,
+            for (key, value) in claims { result[key] = value }
+            result.merge(["replacementSHA256": replacementHash,
                 "originalPackageSHA256Before": originalDigest,
                 "originalPackageSHA256After": finalOriginalState.digest ?? ""]) { _, new in new }
             return result

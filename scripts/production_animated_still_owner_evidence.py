@@ -8,6 +8,7 @@ import struct
 import zlib
 
 from production_frames_owner_evidence import read, visible_group
+from export_owner_evidence import film_delivery_evidence
 
 
 def require(condition, message):
@@ -159,8 +160,7 @@ def validate(directory):
             and motion["lastFrame"] - motion["firstFrame"] + 1 == result["timelineFrames"],
             "The actual exported shape does not demonstrate the native clip zoom")
     delivery = result["delivery"]
-    require(delivery["nativeFullFilmReview"] and delivery["nativeExportWorkspace"] and delivery["actualOutputQC"]
-            and digest(read(directory, delivery["movie"])) == delivery["outputSHA256"], "The actual exported reviewed movie is missing")
+    require(film_delivery_evidence(directory, delivery), "The actual exported reviewed movie is missing")
     return {"schema": "independent-animated-still-owner-verification/v1", "nativeDecisions": True,
             "actualSelectedFrameSHA256": image_hash, "actualDecodedWidthRatio": ratios[0], "actualDecodedHeightRatio": ratios[1],
             "finalProviderGeneration": False, "imageQualityClaim": False, "offGridSongEndClaim": False}

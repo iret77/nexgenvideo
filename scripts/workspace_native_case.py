@@ -2,7 +2,9 @@
 import json
 import os
 from pathlib import Path
+import pwd
 import subprocess
+import sys
 import time
 
 from file_dialog_ui import session, wait_for_native
@@ -16,14 +18,88 @@ def atomic_json(path, value):
     temporary.replace(path)
 
 
+# Seconds without new case evidence: twice the longest in-app wait budget between evidence writes on the case's path.
+IDLE_LIMITS = {'storyboard': 120, 'genericnle': 180, 'filmreview': 240}
+
+
+# A signalled app leaves its reason only in crash logs, so they join the case evidence.
+def record_crash(output, pid, started):
+    summary = {'pid': pid, 'crashReports': []}
+    try:
+        directories = (Path(pwd.getpwuid(os.getuid()).pw_dir) / 'Library/Logs/DiagnosticReports',
+                       Path('/Library/Logs/DiagnosticReports'))
+        # ReportCrash writes its report after the process is gone.
+        deadline = time.monotonic() + 45
+        while True:
+            for directory in directories:
+                try:
+                    candidates = sorted(directory.glob('NexGenVideo*.ips'))
+                except OSError:
+                    continue
+                for path in candidates:
+                    try:
+                        info = path.lstat()
+                        if path.is_symlink() or not path.is_file() or info.st_mtime < started or info.st_size > 32 * 1024 * 1024:
+                            continue
+                        (output / 'crash-reports').mkdir(exist_ok=True)
+                        destination = output / 'crash-reports' / (str(len(summary['crashReports'])) + '-' + path.name)
+                        destination.write_bytes(path.read_bytes())
+                        summary['crashReports'].append({'original': str(path), 'file': destination.name, 'bytes': info.st_size})
+                    except OSError:
+                        continue
+            if summary['crashReports'] or time.monotonic() >= deadline:
+                break
+            time.sleep(1)
+        for home in (os.environ.get('CFFIXED_USER_HOME'), pwd.getpwuid(os.getuid()).pw_dir):
+            if not home or 'crashLog' in summary:
+                continue
+            crash_log = Path(home) / 'Library/Logs/NexGenVideo/crash.log'
+            try:
+                info = crash_log.lstat()
+                if not crash_log.is_symlink() and crash_log.is_file() and info.st_mtime >= started and info.st_size <= 8 * 1024 * 1024:
+                    (output / 'app-crash.log').write_bytes(crash_log.read_bytes())
+                    summary['crashLog'] = {'path': str(crash_log), 'bytes': info.st_size}
+            except OSError:
+                continue
+        try:
+            shown = subprocess.run(['/usr/bin/log', 'show', '--style', 'compact', '--last', '10m',
+                                    '--predicate', 'processID == ' + str(pid)],
+                                   stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=False)
+            (output / 'app-unified.log').write_bytes(shown.stdout[-8 * 1024 * 1024:] + shown.stderr[-64 * 1024:])
+            summary['unifiedLog'] = {'exit': shown.returncode, 'bytes': len(shown.stdout)}
+        except (OSError, subprocess.SubprocessError) as error:
+            summary['unifiedLog'] = {'error': type(error).__name__}
+        atomic_json(output / 'crash-evidence.json', summary)
+    except Exception:
+        print('Native crash evidence incomplete', file=sys.stderr)
+
+
+BATCH_LIMIT_SECONDS = 300
+
+
 def timeout_for(case):
+    # The idle limit stops a stalled film review; the total only bounds a run that keeps producing evidence.
+    if case == 'filmreview':
+        return 2400
     if case in {'filmflow', 'analysis', 'ledger', 'captionrevision', 'exportformats', 'aienhanced', 'framecontinuation',
-                'nativeextension', 'animatedstill', 'frames', 'filmreview', 'corefilmreview', 'performance', 'performanceroles'}:
+                'nativeextension', 'animatedstill', 'frames', 'corefilmreview', 'performance', 'performanceroles',
+                'storyboard', 'genericnle'}:
         return 600
     if case in {'layeredtimeline', 'timelineediting', 'chronologynegative', 'sanitynegative', 'manualvideomodes',
-                'sourceoperations', 'appnle', 'genericnle', 'animationaudio', 'manualgeneration', 'textcaptions'}:
+                'sourceoperations', 'appnle', 'animationaudio', 'manualgeneration', 'textcaptions'}:
         return 360
     return 180 if case in {'mediabrowser', 'planning', 'medialibrary'} else 90
+
+
+def evidence_progress(output):
+    count, latest, size = 0, 0, 0
+    for path in output.rglob('*'):
+        try:
+            status = path.stat()
+        except OSError:
+            continue
+        count, latest, size = count + 1, max(latest, status.st_mtime_ns), size + status.st_size
+    return count, latest, size
 
 
 def validate_processes(case, rows, scale):
@@ -48,6 +124,7 @@ def run_case(executable, output, case, scale):
     atomic_json(result_path, result)
     log_path = output / f'scale-{round(scale * 100)}.log'
     started = time.monotonic()
+    wall = time.time()
     code = 1
     try:
         if case == 'generationrecovery':
@@ -71,7 +148,9 @@ def run_case(executable, output, case, scale):
                     result['processID'] = process.pid
                     atomic_json(result_path, result)
                     try:
-                        code = wait_for_native(process, client, timeout_for(case))
+                        idle = IDLE_LIMITS.get(case)
+                        code = wait_for_native(process, client, timeout_for(case), idle=idle,
+                                               progress=(lambda: evidence_progress(output)) if idle else None)
                     except subprocess.TimeoutExpired:
                         process.terminate()
                         try:
@@ -91,6 +170,8 @@ def run_case(executable, output, case, scale):
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:
         result['error'] = str(error)
     finally:
+        if isinstance(code, int) and code < 0 and 'processID' in result:
+            record_crash(output, result['processID'], wall)
         result.update(exitCode=code, elapsedSeconds=time.monotonic() - started)
         atomic_json(result_path, result)
     print(json.dumps(result, sort_keys=True))
@@ -117,7 +198,7 @@ def run_batch(executable, output):
              '-AppleLanguages', '(en)', '-AppleLocale', 'en_US'],
              stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, env=environment) as process:
             try:
-                code = process.wait(timeout=300)
+                code = process.wait(timeout=BATCH_LIMIT_SECONDS)
             except subprocess.TimeoutExpired:
                 process.terminate()
                 try: process.wait(timeout=10)

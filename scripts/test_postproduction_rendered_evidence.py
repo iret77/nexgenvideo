@@ -156,6 +156,27 @@ class RenderedOutputEvidenceTests(unittest.TestCase):
                 changed = copy.deepcopy(self.value); changed["interactions"].pop(index); checkpoint(self.output, changed)
                 self.assertFalse(validate(changed, self.output, 1.5)[0])
 
+    def with_rows(self, rows):
+        changed = copy.deepcopy(self.value); changed["interactions"] = rows; checkpoint(self.output, changed)
+        return changed
+
+    def test_driver_settling_rows_are_not_case_inputs(self):
+        rows = []
+        for row in self.value["interactions"]:
+            if row["kind"] in ("pointer", "drag", "segment-accessibility"):
+                rows.append({"kind": "verified-state", "label": "native window presentation stable", "evidence": {}})
+            rows.append(row)
+            if row["kind"] == "text":
+                rows.append({"kind": "verified-state", "label": "text field presentation", "evidence": {"id": row["field"]["id"]}})
+        rows.append({"kind": "verified-state", "label": "button hover", "evidence": {}})
+        self.assertTrue(validate(self.with_rows(rows), self.output, 1.5)[0])
+
+    def test_unknown_state_inside_a_case_is_still_rejected(self):
+        rows = copy.deepcopy(self.value["interactions"])
+        index = next(i for i, row in enumerate(rows) if row["kind"] == "text")
+        rows.insert(index + 1, {"kind": "verified-state", "label": "text field presentation failed", "evidence": {}})
+        self.assertFalse(validate(self.with_rows(rows), self.output, 1.5)[0])
+
     def test_checkpoint_and_measured_scale_are_required(self):
         for key, bad in (("effectiveScale", 1), ("backingScale", True), ("viewport", [1440, 960]), ("cases", CASES[:-1]), ("screenshots", self.value["screenshots"][:-1])):
             changed = {**self.value, key: bad}

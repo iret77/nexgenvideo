@@ -79,11 +79,11 @@ enum AppReloadFailureOwnerAcceptance {
         try driver.capture("reload-failed-alert", target: failureAlert)
         try AppNativeMenuAcceptance.accessibilityClick("Cancel", in: failureAlert, driver: driver)
         try await driver.wait("persistent paused recovery surface") {
-            window.attachedSheet == nil && visibleTexts(window).contains("Saved project could not be loaded")
+            window.attachedSheet == nil && visibleTexts(window, driver: driver).contains("Saved project could not be loaded")
         }
-        let pausedTexts = visibleTexts(window)
+        let pausedTexts = visibleTexts(window, driver: driver)
         guard pausedTexts.contains("Editing and saving are paused to protect your saved project. Retry reload, or close and reopen this project."),
-              AppNativeMenuAcceptance.buttons(in: window).contains(where: { $0.title == "Retry reload" && $0.enabled }),
+              retryEnabled(window, driver: driver) == true,
               editor.isProjectEditingPaused, editor.timeline == recovered else {
             throw GateBlocked("Cancel left no visible explanation and usable recovery action.")
         }
@@ -113,7 +113,7 @@ enum AppReloadFailureOwnerAcceptance {
                     try AppNativeMenuAcceptance.accessibilityClick("Cancel", in: alert, driver: driver)
                 } else {
                     let protection = "The saved project could not be reloaded. Retry reload or close and reopen the project before saving."
-                    guard text == "s", visibleTexts(alert).contains(protection),
+                    guard text == "s", alertTexts(alert).contains(protection),
                           buttons.filter { $0.enabled }.map { $0.title } == ["OK"] else {
                         throw GateBlocked("A command opened an unexpected sheet while recovery was paused.")
                     }
@@ -128,13 +128,11 @@ enum AppReloadFailureOwnerAcceptance {
             }
         }
         try driver.capture("reload-native-commands-blocked", target: window)
-        try AppNativeMenuAcceptance.accessibilityClick("Retry reload", in: window, driver: driver)
+        try await driver.click("reload.retry", in: window)
         try await driver.wait("retry reached real loaded-content apply boundary") {
-            state.retryEntered && visibleTexts(window).contains("Reloading saved project…")
-                && AppNativeMenuAcceptance.buttons(in: window).contains(where: { $0.title == "Retry reload" && !$0.enabled })
+            state.retryEntered && visibleTexts(window, driver: driver).contains("Reloading saved project…") && retryEnabled(window, driver: driver) == false
         }
-        guard visibleTexts(window).contains("Reloading saved project…"),
-              AppNativeMenuAcceptance.buttons(in: window).contains(where: { $0.title == "Retry reload" && !$0.enabled }),
+        guard visibleTexts(window, driver: driver).contains("Reloading saved project…"), retryEnabled(window, driver: driver) == false,
               editor.recoveryDiscardInProgress && editor.isProjectEditingPaused else {
             throw GateBlocked("The held real retry has no honest visible loading state.")
         }
@@ -144,36 +142,37 @@ enum AppReloadFailureOwnerAcceptance {
             state.attempts == 2 && !editor.needsSavedProjectReload && !editor.recoveryDiscardInProgress
                 && !editor.recoveredUnsavedWork && editor.timeline == savedTimeline && editor.mediaManifest == savedManifest
         }
+        let hashesAfter = try AppSearchSaveAsOwnerAcceptance.packageHashes(package)
+        let savedBytesPreserved = hashesAfter == packageHashes && ProjectIdentity.existingUUID(for: package) == projectID
         guard let generation = editor.openWorkingCopyGeneration, generation != oldGeneration,
-              let working = editor.workingRoot, !editor.isProjectEditingPaused,
-              try Data(contentsOf: working.appendingPathComponent(Project.timelineFilename)) == timelineBytes,
-              try AppSearchSaveAsOwnerAcceptance.packageHashes(package) == packageHashes,
-              ProjectIdentity.existingUUID(for: package) == projectID else { throw GateBlocked("Retry did not restore the same saved project bytes and identity.") }
+              let working = editor.workingRoot, savedBytesPreserved else { throw GateBlocked("Retry did not restore the same saved project bytes and identity.") }
+        let restored = try !editor.isProjectEditingPaused && editor.timeline == savedTimeline && editor.mediaManifest == savedManifest
+            && Data(contentsOf: working.appendingPathComponent(Project.timelineFilename)) == timelineBytes
+        guard restored else { throw GateBlocked("Retry did not restore the same saved project bytes and identity.") }
         try await NativeEditingOwnerAcceptance.workspace(.edit, editor: editor, window: window, driver: driver)
         try driver.capture("reload-recovered-editor", target: window)
         let result: [String: Any] = ["projectID": projectID, "package": package.lastPathComponent,
-            "packageHashes": packageHashes, "oldGeneration": oldGeneration.uuidString, "newGeneration": generation.uuidString,
+            "packageHashes": packageHashes, "packageHashesAfterRetry": hashesAfter,
+            "oldGeneration": oldGeneration.uuidString, "newGeneration": generation.uuidString,
             "reloadAttempts": state.attempts, "pausedTexts": pausedTexts, "blockedNativeKeys": ["s", "z", "Z", "i", "e"],
-            "savedBytesPreserved": true, "realRetryRestoredSavedState": true,
+            "savedBytesPreserved": savedBytesPreserved, "realRetryRestoredSavedState": restored,
             "faultInjection": "The first installed working-copy timeline is deliberately unreadable; the saved package stays intact."]
         try driver.record("persistent failed reload and native Retry", fields: result)
         return result
     }
 
-    private static func visibleTexts(_ window: NSWindow) -> [String] {
-        guard let root = window.contentView else { return [] }
-        var pending: [any NSAccessibilityProtocol] = [root], visited = Set<ObjectIdentifier>(), result = Set<String>()
-        while let element = pending.popLast(), visited.count < 2048 {
-            guard visited.insert(ObjectIdentifier(element)).inserted else { continue }
-            let frame = element.accessibilityFrame()
-            if frame.width > 0 && frame.height > 0 && window.frame.contains(frame) {
-                for text in [element.accessibilityValue() as? String, element.accessibilityTitle(), element.accessibilityLabel()].compactMap({ $0 }) {
-                    result.insert(text)
-                }
-            }
-            pending += (element.accessibilityChildren() ?? []).compactMap { $0 as? any NSAccessibilityProtocol }
-        }
-        return result.sorted()
+    // SwiftUI builds no in-process accessibility tree without an assistive client, so the paused surface is read from its probes.
+    private static func visibleTexts(_ window: NSWindow, driver: ProductionVisualSourcesDriver) -> [String] {
+        ["reload.title", "reload.message"].compactMap { id in driver.shown(id, in: window) ? driver.text(id, in: window) : nil }
+    }
+
+    private static func alertTexts(_ alert: NSWindow) -> [String] {
+        func fields(_ view: NSView) -> [NSTextField] { [view as? NSTextField].compactMap { $0 } + view.subviews.flatMap(fields) }
+        return alert.contentView.map(fields)?.filter { !$0.isHiddenOrHasHiddenAncestor }.map(\.stringValue) ?? []
+    }
+
+    private static func retryEnabled(_ window: NSWindow, driver: ProductionVisualSourcesDriver) -> Bool? {
+        driver.shown("reload.retry", in: window) ? driver.state("reload.retry", in: window) : nil
     }
 
     private static func command(_ code: UInt16, text: String, modifiers: NSEvent.ModifierFlags,

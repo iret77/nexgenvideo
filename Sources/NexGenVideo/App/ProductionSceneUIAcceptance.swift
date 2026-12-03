@@ -78,12 +78,14 @@ enum ProductionSceneUIAcceptance {
                 }
                 try await driver.fillFields([("spatial.camera.name", "Wide camera"), ("spatial.camera.fov", "60.0"),
                                              ("spatial.camera.width", "641"), ("spatial.camera.height", "360")], in: window)
-                guard driver.state("spatial.camera.apply", in: window) == false,
-                      !(driver.text("spatial.camera.dimensions-error", in: window) ?? "").isEmpty else {
+                let invalidRatioApply = driver.state("spatial.camera.apply", in: window)
+                let invalidRatioError = driver.text("spatial.camera.dimensions-error", in: window) ?? ""
+                guard invalidRatioApply == false, !invalidRatioError.isEmpty else {
                     throw failed("The non-renderable camera ratio was silently accepted before Save.")
                 }
                 try driver.capture("camera-invalid-ratio", target: window)
-                guard try await read(name: name, root: root).0 == restored.0 else { throw failed("Unsaved camera fields mutated the canonical location.") }
+                let afterInvalidRatio = try await read(name: name, root: root).0
+                guard afterInvalidRatio == restored.0 else { throw failed("Unsaved camera fields mutated the canonical location.") }
                 try await driver.fillFields([("spatial.camera.width", "128"), ("spatial.camera.height", "128")], in: window)
                 if driver.state("spatial.camera.keyframe", in: window) == false {
                     try await driver.click("spatial.camera.keyframe", in: window, enabled: false)
@@ -113,8 +115,12 @@ enum ProductionSceneUIAcceptance {
                 lastHead = final.0
                 try driver.record("native scene camera transform undo redo", fields: ["sceneID": final.0.id.uuidString,
                     "manifestSHA256": final.0.manifestSHA256, "cubeID": cube.id, "cameraID": camera.id,
-                    "invalidRatioBlocked": true, "undoRestoredMatrix": true, "redoRestoredMatrix": true,
-                    "cameraRenderPreservedScene": true])
+                    "invalidRatioApplyEnabled": invalidRatioApply as Any? ?? NSNull(), "invalidRatioError": invalidRatioError,
+                    "headBeforeInvalidRatio": restored.0.selectionIdentity, "headAfterInvalidRatio": afterInvalidRatio.selectionIdentity,
+                    "originalMatrix": cube.matrixWorld, "movedMatrix": movedCube.matrixWorld,
+                    "undoneMatrix": undone.1.snapshot.objects.first(where: { $0.id == cube.id })?.matrixWorld ?? [],
+                    "redoneMatrix": restored.1.snapshot.objects.first(where: { $0.id == cube.id })?.matrixWorld ?? [],
+                    "headBeforeRender": cameraRevision.0.selectionIdentity, "headAfterRender": final.0.selectionIdentity])
                 guard let viewport = window.contentView?.bounds.size else { throw failed("The native document viewport is unavailable.") }
                 results.append(driver.result().merging(["scale": scale, "viewport": [viewport.width, viewport.height]]) { _, new in new })
             } catch {

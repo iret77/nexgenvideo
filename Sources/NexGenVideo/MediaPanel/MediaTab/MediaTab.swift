@@ -114,7 +114,9 @@ struct MediaTab: View {
                 ) {
                     VStack(spacing: AppTheme.Spacing.none) {
                         if showsEmptyState {
-                            emptyStateView
+                            ScrollView(.vertical) { emptyStateView }
+                                .scrollBounceBehavior(.basedOnSize)
+                                .defaultScrollAnchor(.center, for: .alignment)
                         } else if !trimmedSearchQuery.isEmpty {
                             searchResults
                         } else {
@@ -610,7 +612,6 @@ struct MediaTab: View {
                 .interfaceFont(size: AppTheme.Typography.ui)
                 .foregroundStyle(AppTheme.Text.tertiaryColor)
             TextField("Search", text: Binding(get: { searchQuery }, set: { searchQuery = $0 }))
-                .reviewAcceptanceProbe("media.search", text: searchQuery)
                 .textFieldStyle(.plain)
                 .interfaceFont(size: AppTheme.Typography.ui)
                 .foregroundStyle(AppTheme.Text.primaryColor)
@@ -637,6 +638,7 @@ struct MediaTab: View {
             Capsule(style: .continuous)
                 .strokeBorder(AppTheme.Text.primaryColor.opacity(AppTheme.Opacity.faint), lineWidth: AppTheme.BorderWidth.thin)
         )
+        .reviewAcceptanceProbe("media.search", text: searchQuery)
     }
 
     private func toolbarButton(
@@ -713,14 +715,16 @@ struct MediaTab: View {
             }
             .interfaceFont(size: AppTheme.Typography.ui)
             .foregroundStyle(foregroundStyle)
+            .hoverHighlight(isActive: isActive)
         }
         .accessibilityLabel(title)
         .help(title)
-        .menuStyle(.borderlessButton)
+        // SwiftUI draws the icon so it keeps its themed frame; the AppKit pop-up ignores it.
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
         .tint(foregroundStyle)
-        .hoverHighlight(isActive: isActive)
         .accessibilityValue(isActive ? "Active" : "")
         .reviewAcceptanceProbe("media.menu." + title)
     }
@@ -813,7 +817,8 @@ struct MediaTab: View {
         WorkspaceStateView(
             title: "No media yet",
             message: "Drop files here or import them into the project.",
-            systemImage: "photo.on.rectangle.angled"
+            systemImage: "photo.on.rectangle.angled",
+            fillsSpace: false
         ) {
             Button("Import Media", action: importMedia)
                 .buttonStyle(.capsule(.prominent, size: .regular))

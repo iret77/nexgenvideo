@@ -50,8 +50,8 @@ struct CapsuleButtonStyle: ButtonStyle {
                 .padding(.horizontal, hPadding)
                 .padding(.vertical, AppTheme.Spacing.xs)
                 .frame(minHeight: (size == .small ? AppTheme.Control.compactHeight : AppTheme.Control.regularHeight) * textScale)
-                // Scoped so an enabled-state change never animates the button's position when its container relayouts.
-                .animation(reduceMotion ? nil : .easeOut(duration: AppTheme.Anim.hover)) { chrome in
+                // Scoped so a relayout never animates the button's position; disabling is immediate, never a fade from the active look.
+                .animation(reduceMotion || !isEnabled ? nil : .easeOut(duration: AppTheme.Anim.hover)) { chrome in
                     chrome
                         .foregroundStyle(foreground)
                         .background(RoundedRectangle(cornerRadius: AppTheme.Radius.sm, style: .continuous).fill(background))

@@ -43,8 +43,9 @@ enum ProductionV2TakeAcceptance {
             guard let review = try? TakeReview.load(take: snapshot.take, dataRoot: root) else { return false }
             return review.findings.count == 1 && review.findings[0].verdict == .rejected && review.findings[0].observation == rejection
         }
-        guard driver.state("take.use", in: sheet) == false,
-              try PipelineRenderTakeStore.load(dataRoot: root, project: snapshot.take.project, phase: snapshot.take.phase).selected[snapshot.take.shotID] == nil else {
+        let rejectedSelectionBlocked = try driver.state("take.use", in: sheet) == false
+            && PipelineRenderTakeStore.load(dataRoot: root, project: snapshot.take.project, phase: snapshot.take.phase).selected[snapshot.take.shotID] == nil
+        guard rejectedSelectionBlocked else {
             throw failed("A saved rejected take became selectable or selected.")
         }
         try driver.capture("take-rejected", target: sheet)
@@ -90,8 +91,24 @@ enum ProductionV2TakeAcceptance {
         try await ProductionNativeDisclosureAcceptance.toggle("take.repair.open", content: "take.repair.reason",
             expanded: false, driver: driver, in: sheet)
         try await driver.click("take.use", in: sheet)
-        try await driver.wait("native V2 take selection", seconds: 30) {
-            (try? PipelineProductionRenderWriter.requireSelected(shotID: snapshot.take.shotID, dataRoot: root).selection.takeID) == takeID
+        do {
+            try await driver.wait("native V2 take selection", seconds: 30) {
+                (try? PipelineProductionRenderWriter.requireSelected(shotID: snapshot.take.shotID, dataRoot: root).selection.takeID) == takeID
+            }
+        } catch {
+            // The sheet is the only place the selection reports its refusal.
+            let shotID = snapshot.take.shotID
+            let checks = await Task.detached { () -> [String: String] in
+                var result: [String: String] = [:]
+                do { _ = try PipelineProductionRenderWriter.requireRecord(takeID: takeID, dataRoot: root); result["record"] = "valid" }
+                catch { result["record"] = String(describing: error) }
+                do { _ = try PipelineProductionRenderWriter.requireSelected(shotID: shotID, dataRoot: root); result["selection"] = "valid" }
+                catch { result["selection"] = String(describing: error) }
+                return result
+            }.value
+            try? driver.record("native take selection refused", fields: ["message": driver.text("take.message", in: sheet) ?? "",
+                "useEnabled": driver.state("take.use", in: sheet) == true, "record": checks["record"] ?? "", "selection": checks["selection"] ?? ""])
+            throw error
         }
         let wholeSelection = try await Task.detached { try PipelineProductionRenderWriter.requireSelected(shotID: snapshot.take.shotID, dataRoot: root) }.value
         try await requireNextShot(nextUnrenderedShotID, driver: driver, sheet: sheet)
@@ -100,7 +117,7 @@ enum ProductionV2TakeAcceptance {
         }
         try driver.record("native whole-take selection", fields: ["takeID": takeID,
             "reviewSHA256": wholeSelection.selection.review.sha256, "selectionSHA256": wholeSelection.reference.sha256,
-            "rejectedSelectionBlocked": true, "passes": findings.map { $0.pass.rawValue }])
+            "rejectedSelectionBlocked": rejectedSelectionBlocked, "passes": findings.map { $0.pass.rawValue }])
         let projection = try await Task.detached { try ProductionPlanningLineageV2.projection(dataRoot: root) }.value
         guard let timing = projection.timing(for: snapshot.take.shotID), editor.timeline.fps > 0 else { throw failed("The selected take has no canonical planned duration.") }
         let count = projection.timebase.seconds(for: timing.durationTicks) * Double(editor.timeline.fps)
@@ -166,6 +183,8 @@ enum ProductionV2TakeAcceptance {
         guard new.count == 1, let range = new.first, range.review.range.startFrame == firstFrame,
               range.review.range.endFrame == endFrame, range.review.findings == rangeFindings,
               range.review.source == snapshot.take.output else { throw failed("The saved native range differs from its actual source and findings.") }
+        // The audio toggle appears with the saved range but stays disabled until the saved list has reloaded.
+        try await driver.wait("saved range controls enabled", seconds: 30) { driver.state("take.range.discard", in: sheet) == true }
         try await driver.click("take.range.audio", in: sheet, enabled: false)
         try await driver.wait("include source audio selected") { driver.state("take.range.audio", in: sheet) == true }
         try await driver.click("take.range.use." + range.id, in: sheet)
@@ -174,6 +193,7 @@ enum ProductionV2TakeAcceptance {
         }
         try await requireNextShot(nextUnrenderedShotID, driver: driver, sheet: sheet)
         let timelineBeforeInsert = editor.timeline
+        try await driver.wait("reviewed range can be added") { driver.state("take.range.add", in: sheet) == true }
         try await driver.click("take.range.add", in: sheet)
         try await driver.wait("reviewed range inserted", seconds: 30) { editor.timeline != timelineBeforeInsert }
         let oldIDs = Set(timelineBeforeInsert.tracks.flatMap(\.clips).map(\.id))
@@ -203,7 +223,7 @@ enum ProductionV2TakeAcceptance {
             "firstFrame": firstFrame, "endFrame": endFrame, "fps": editor.timeline.fps,
             "rangePlacement": rangePlacement.rawValue, "sourceDurationSeconds": snapshot.durationSeconds,
             "sourceSHA256": range.review.source.sha256, "includedAvailableAudio": hasAudio,
-            "insertUndoPreservedSelection": true, "selectionSHA256": selected.reference.sha256])
+            "selectedRangeIDAfterUndo": selected.selection.nativeRange?.id as Any? ?? NSNull(), "selectionSHA256": selected.reference.sha256])
         return range
     }
 
@@ -272,11 +292,12 @@ enum ProductionV2TakeAcceptance {
         let selectionAfter = try await Task.detached {
             try PipelineProductionRenderWriter.requireSelected(shotID: first.take.shotID, dataRoot: root).reference
         }.value
-        guard final.0 == initial, final.1 == reviewBefore, final.2 == nil, selectionAfter == selectionBefore else {
+        let selectionAndReviewUnchanged = final.0 == initial && final.1 == reviewBefore && final.2 == nil && selectionAfter == selectionBefore
+        guard selectionAndReviewUnchanged else {
             throw failed("Next-shot navigation changed a take selection or review.")
         }
         try driver.record("native next open shot in sheet and workspace", fields: ["firstTakeID": firstTakeID,
-            "nextTakeID": nextTakeID, "nextShotID": next.take.shotID, "selectionAndReviewUnchanged": true,
+            "nextTakeID": nextTakeID, "nextShotID": next.take.shotID, "selectionAndReviewUnchanged": selectionAndReviewUnchanged,
             "selectionSHA256Before": selectionBefore.sha256, "selectionSHA256After": selectionAfter.sha256])
     }
 
@@ -331,32 +352,22 @@ extension ProductionV2TakeAcceptance {
         try await ProductionNativeDisclosureAcceptance.toggle("take.repair.open", content: "take.repair.reason",
             expanded: true, driver: driver, in: sheet)
         try await driver.fill("take.repair.reason", value: reason, in: sheet, requireFocusExit: true)
+        try await driver.reveal("take.repair.save", in: sheet)
         try await driver.reveal("take.repair.prerequisite", in: sheet)
         try driver.visible(["take.repair.prerequisite", "take.repair.save"], in: sheet)
         let instruction = "Complete and save the take review before recording an iteration decision."
-        guard let root = sheet.contentView else { throw failed("The native take review sheet disappeared.") }
-        let viewport = sheet.convertToScreen(root.convert(root.visibleRect, to: nil))
-        var pending: [any NSAccessibilityProtocol] = [root], visited = Set<ObjectIdentifier>()
-        var instructionFrame: NSRect?
-        while let element = pending.popLast(), visited.count < 2048 {
-            guard visited.insert(ObjectIdentifier(element)).inserted else { continue }
-            let frame = element.accessibilityFrame()
-            if element.accessibilityRole() == .staticText, frame.width > 0, frame.height > 0, viewport.contains(frame),
-               [element.accessibilityTitle(), element.accessibilityLabel(), element.accessibilityValue() as? String].contains(instruction) {
-                instructionFrame = frame; break
-            }
-            pending += (element.accessibilityChildren() ?? []).compactMap { $0 as? any NSAccessibilityProtocol }
-        }
-        guard let instructionFrame, driver.text("take.repair.reason", in: sheet) == reason,
-              driver.state("take.repair.save", in: sheet) == false,
-              try TakeReview.load(take: snapshot.take, dataRoot: context.dataRoot) == nil else {
-            throw failed("An unreviewed take needs a visible review prerequisite and disabled iteration Save with a valid reason.")
+        // SwiftUI builds no in-process accessibility tree without an assistive client, so the shown text is read from its probe.
+        let shownInstruction = driver.text("take.repair.prerequisite", in: sheet), shownReason = driver.text("take.repair.reason", in: sheet)
+        let saveState = driver.state("take.repair.save", in: sheet)
+        let reviewExists = try TakeReview.load(take: snapshot.take, dataRoot: context.dataRoot) != nil
+        guard shownInstruction == instruction, shownReason == reason, saveState == false, !reviewExists else {
+            throw failed("An unreviewed take needs a visible review prerequisite and disabled iteration Save with a valid reason "
+                + "(instruction: \(shownInstruction ?? "none"), reason shown: \(shownReason == reason), "
+                + "Save enabled: \(saveState.map { String($0) } ?? "unknown"), review exists: \(reviewExists)).")
         }
         try driver.capture("take-repair-review-required", target: sheet)
         try driver.record("native take review prerequisite", fields: ["takeID": snapshot.take.id, "reviewExists": false,
-            "reason": reason, "saveEnabled": driver.state("take.repair.save", in: sheet) == true,
-            "instruction": instruction, "instructionFrame": [instructionFrame.minX, instructionFrame.minY, instructionFrame.width, instructionFrame.height],
-            "window": sheet.windowNumber])
+            "reason": reason, "saveEnabled": saveState == true, "instruction": shownInstruction as Any? ?? NSNull(), "window": sheet.windowNumber])
         try await driver.fill("take.repair.reason", value: "", in: sheet, requireFocusExit: true)
         try await ProductionNativeDisclosureAcceptance.toggle("take.repair.open", content: "take.repair.reason",
             expanded: false, driver: driver, in: sheet)

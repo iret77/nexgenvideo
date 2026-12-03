@@ -20,9 +20,10 @@ struct SegmentedTabBar: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            tabs.fixedSize(horizontal: true, vertical: false)
+            tabs(fillsScrollViewport: false).fixedSize(horizontal: true, vertical: false)
             ScrollView(.horizontal) {
-                tabs.fixedSize(horizontal: true, vertical: false)
+                // A legacy scroller insets the viewport, so header-height tabs would be shifted and their underline covered.
+                tabs(fillsScrollViewport: true).fixedSize(horizontal: true, vertical: false)
             }
             .scrollIndicators(.automatic)
         }
@@ -30,7 +31,7 @@ struct SegmentedTabBar: View {
         .workspaceHeaderContent()
     }
 
-    private var tabs: some View {
+    private func tabs(fillsScrollViewport: Bool) -> some View {
         HStack(spacing: AppTheme.Spacing.md) {
             ForEach(titles, id: \.self) { title in
                 let isActive = selected == title
@@ -57,7 +58,7 @@ struct SegmentedTabBar: View {
                             .interfaceFont(size: AppTheme.Typography.ui, weight: isActive ? .medium : .regular)
                             .foregroundStyle(foreground)
                     }
-                    .workspaceHeaderContent()
+                    .modifier(SegmentedTabHeight(fillsScrollViewport: fillsScrollViewport))
                     .overlay(alignment: .bottom) {
                         Rectangle()
                             .fill(isActive ? foreground : AnyShapeStyle(AppTheme.Background.clearColor))
@@ -81,12 +82,23 @@ struct SegmentedTabBar: View {
             Spacer()
         }
         .padding(.horizontal, AppTheme.Spacing.lg)
-        .workspaceHeaderContent()
+        .modifier(SegmentedTabHeight(fillsScrollViewport: fillsScrollViewport))
         .background(raisedBackground ? AppTheme.Background.raisedColor : AppTheme.Background.clearColor)
         .overlay(alignment: .bottom) {
             if raisedBackground {
                 Rectangle().fill(AppTheme.Border.primaryColor).frame(height: AppTheme.BorderWidth.thin)
             }
         }
+    }
+}
+
+private struct SegmentedTabHeight: ViewModifier {
+    let fillsScrollViewport: Bool
+    @Environment(\.interfaceScale) private var scale
+
+    func body(content: Content) -> some View {
+        content
+            .frame(height: fillsScrollViewport ? nil : AppTheme.Layout.workspaceHeaderHeight * scale)
+            .frame(maxHeight: fillsScrollViewport ? .infinity : nil)
     }
 }

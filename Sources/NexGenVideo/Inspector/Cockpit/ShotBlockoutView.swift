@@ -57,8 +57,8 @@ struct ShotBlockoutView: View {
                             .reviewAcceptanceProbe("shot.blockout.current", text: receipt.output.sha256)
                         ProductionInputPreview(reference: receipt.output, dataRoot: root, title: "Current blockout")
                         Text(receipt.observation).textSelection(.enabled)
-                        Button("Export MOV…") { export(receipt, root: root) }.buttonStyle(InlineActionButtonStyle()).disabled(busy)
-                            .reviewAcceptanceProbe("shot.blockout.export")
+                        Button("Export MOV…") { export(receipt, root: root) }.buttonStyle(InlineActionButtonStyle()).reviewAcceptanceProbe("shot.blockout.export")
+                            .disabled(busy)
                     }
                     if shot?.camera.blockingReference != nil {
                         Button("Remove blockout assignment") { remove(all: false) }.buttonStyle(InlineActionButtonStyle()).disabled(!active)
@@ -83,23 +83,23 @@ struct ShotBlockoutView: View {
                         Text(source.url.lastPathComponent).reviewAcceptanceProbe("shot.blockout.source", text: source.sha256)
                         Text("Available video: \(source.videoRange.start.seconds.formatted())–\(source.videoRange.end.seconds.formatted()) s")
                             .foregroundStyle(AppTheme.Text.secondaryColor)
-                        TextField("Source start (seconds)", text: $start).disabled(!active)
-                            .reviewAcceptanceProbe("shot.blockout.start", text: start)
+                        TextField("Source start (seconds)", text: $start).reviewAcceptanceProbe("shot.blockout.start", text: start)
+                            .disabled(!active)
                         if selectedRange == nil {
                             Text("Choose a start within the video with enough time for the complete planned shot.")
                                 .foregroundStyle(AppTheme.Status.warningColor)
                         }
                         if let player {
-                            VideoPlayer(player: player).frame(height: AppTheme.Layout.productionAssetPreviewHeight)
+                            NativeVideoPlayer(player: player).frame(height: AppTheme.Layout.productionAssetPreviewHeight)
                                 .accessibilityLabel("Selected blockout interval")
                                 .reviewAcceptanceProbe("shot.blockout.player", text: source.sha256)
                         }
-                        Button("Preview selected interval") { preview() }.buttonStyle(InlineActionButtonStyle()).disabled(!active || selectedRange == nil)
-                            .reviewAcceptanceProbe("shot.blockout.preview")
+                        Button("Preview selected interval") { preview() }.buttonStyle(InlineActionButtonStyle()).reviewAcceptanceProbe("shot.blockout.preview")
+                            .disabled(!active || selectedRange == nil)
                         Toggle("I watched this interval and confirmed its camera, layout and blocking for this shot", isOn: $reviewed).disabled(!active)
                             .reviewAcceptanceProbe("shot.blockout.reviewed", state: reviewed)
-                        TextField("What matches this shot's confirmed state", text: $observation, axis: .vertical).disabled(!active)
-                            .reviewAcceptanceProbe("shot.blockout.observation", text: observation)
+                        LabeledTextField(title: "Observation", prompt: "What matches this shot's confirmed state", text: $observation,
+                            probe: "shot.blockout.observation").disabled(!active)
                         Text("The original file and selected interval are preserved. Confirming replaces any generated Clay conditioning assignment for this shot.")
                             .foregroundStyle(AppTheme.Text.secondaryColor)
                         Button("Use geometry clip") { attach(imported: source) }.buttonStyle(CapsuleButtonStyle(variant: .prominent)).disabled(!canAttach)

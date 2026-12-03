@@ -305,13 +305,16 @@ enum FilmFlowOwnerAcceptance {
             let reopened = try copyPersistence(root: root, label: "reopened", closure: closure)
             guard persisted == reopened else { throw failed("The persisted FilmFlow closure changed during reopen.") }
             let files = try fileInventory(directory)
+            let calls = FilmFlowAcceptanceHTTP.calls()
+            let served = Set(calls.compactMap { $0["sdkTextUTF8SHA256"] == nil ? nil : $0["tool"] })
+            let isolatedTransport = Set(["get_project", "list_scenes", "get_shotlist", "list_entities"]).isSubset(of: served)
             let value: [String: Any] = ["schema": "ngv.filmflow-owner.v1", "scale": scale,
                 "effectiveScale": AppTheme.Typography.validatedScale(UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey)),
                 "viewport": ["width": viewport.width, "height": viewport.height], "backingScale": window.backingScaleFactor,
                 "snapshotSHA256": retained.sha256, "snapshotID": retained.id.uuidString.lowercased(),
-                "liveOAuth": false, "isolatedSDKTransport": true, "calls": FilmFlowAcceptanceHTTP.calls(),
+                "liveOAuth": false, "isolatedSDKTransport": isolatedTransport, "calls": calls,
                 "native": driver.result(), "reopenedSnapshotSHA256": loaded[0].sha256,
-                "offlineReadCallCountBefore": beforeCalls, "offlineReadCallCountAfter": FilmFlowAcceptanceHTTP.calls().count,
+                "offlineReadCallCountBefore": beforeCalls, "offlineReadCallCountAfter": calls.count,
                 "adoptionOutputs": closure, "persistedFiles": persisted, "files": files]
             try JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys]).write(to: directory.appendingPathComponent("result.json"), options: .atomic)
             return value

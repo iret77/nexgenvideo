@@ -208,7 +208,8 @@ enum AgentStructuredResultsOwnerAcceptance {
                 "inspectionSHA256": FileDigest.sha256(of: imageBytes), "dimensions": dimensions,
                 "probeDimensions": probeDimensions, "pointSize": pointSize, "sourceAfterSHA256": sourceAfterSHA,
                 "sessionID": sessionID.uuidString, "sessionFile": package.lastPathComponent + "/" + sessionPath,
-                "sessionSHA256": sessionSHA, "reopenedWithoutRuntime": true,
+                "sessionSHA256": sessionSHA, "reopenedWithoutRuntime": reopenedRuntime.requests.isEmpty && reopenedRuntime.calls.isEmpty,
+                "reopenedRuntimeRequests": reopenedRuntime.requests.count, "reopenedRuntimeCalls": reopenedRuntime.calls.count,
                 "invalidError": errorText, "inspectionToolUseID": inspected.id, "invalidToolUseID": rejected.id,
                 "sourceFile": reference.lastPathComponent, "liveAgent": false,
                 "readOnlyTimeline": true, "readOnlyManifest": true]) { _, new in new }

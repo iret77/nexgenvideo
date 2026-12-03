@@ -1,5 +1,6 @@
 import copy
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -143,6 +144,136 @@ class CompiledAppReleaseTests(unittest.TestCase):
                     with self.assertRaises((ValueError, FileExistsError)):
                         release.commit_source_pair(stage, directory, public, base, anchor)
                 self.assertEqual(list(outside.iterdir()), [])
+
+    def source_carrier_fixture(self, members=None):
+        import consume_bpy_distributable_source as source
+        public = {'filename': 'NexGenVideo-bpy-5.2.2-corresponding-source.tar',
+            'manifestFilename': 'NexGenVideo-bpy-5.2.2-corresponding-source.manifest.json',
+            'sha256': hashlib.sha256(b'original').hexdigest(), 'size': 8,
+            'manifestSHA256': hashlib.sha256(b'{}').hexdigest(), 'releaseTag': 'v1.8.0',
+            'producer': {'repository': release.REPOSITORY, 'workflowPath': '.github/workflows/ci-batch.yml',
+                'runID': 42, 'sourceSHA': 'b' * 40, 'jobID': 9, 'jobAttempt': 1, 'artifactID': 7,
+                'artifactName': 'managed-bpy-source-' + 'b' * 40, 'artifactDigest': 'sha256:' + 'c' * 64,
+                'artifactSize': 1000}}
+        if members is None:
+            members = {public['filename']: b'original', public['manifestFilename']: b'{}',
+                'assembly-progress.json': b'{}', 'validation.json': b'{}', 'evidence.json': b'{}'}
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, 'w') as bundle:
+            for name, data in members.items():
+                bundle.writestr(name, data)
+        payload = buffer.getvalue()
+        sha = 'd' * 40
+        selected = {'runID': 46, 'jobID': 143, 'artifactID': 16, 'sourceSHA': sha,
+            'artifactName': 'managed-bpy-source-' + sha, 'bytes': len(payload),
+            'sha256': hashlib.sha256(payload).hexdigest()}
+        run = {'id': 46, 'head_sha': sha, 'workflow_id': 374856589, 'path': '.github/workflows/ci-batch.yml',
+            'run_attempt': 1, 'event': 'workflow_dispatch', 'actor': {'login': 'iret77'}, 'status': 'completed',
+            'repository': {'full_name': release.REPOSITORY}, 'head_repository': {'full_name': release.REPOSITORY}}
+        job = {'id': 143, 'run_id': 46, 'head_sha': sha, 'run_attempt': 1, 'name': 'bpy-qualification / source',
+            'labels': ['ubuntu-24.04'], 'status': 'completed', 'conclusion': 'success',
+            'started_at': '2026-11-01T00:00:00Z', 'completed_at': '2026-11-01T01:00:00Z'}
+        artifact = {'id': 16, 'name': 'managed-bpy-source-' + sha, 'digest': 'sha256:' + selected['sha256'],
+            'size_in_bytes': len(payload), 'expired': False, 'workflow_run': {'id': 46, 'head_sha': sha},
+            'created_at': '2026-11-01T00:30:00Z', 'updated_at': '2026-11-01T00:30:01Z',
+            'expires_at': '2099-01-01T00:00:00Z'}
+        pins = dict(source.QUALIFIED_HANDOFF, publicSourceAssetSHA256=source.canonical_sha(public))
+        return public, payload, selected, {'run': run, 'job': job, 'artifact': artifact}, pins
+
+    def test_source_pair_carrier_admits_only_the_exact_successful_qualification_rebuild(self):
+        import consume_bpy_distributable_source as source
+        public, payload, selected, carrier, pins = self.source_carrier_fixture()
+        acquired = '2026-11-02T00:00:00Z'
+        mutations = [('run', 'path', '.github/workflows/release.yml'), ('run', 'head_sha', 'a' * 40),
+            ('run', 'run_attempt', 2), ('run', 'event', 'push'), ('run', 'actor', {'login': 'other'}),
+            ('run', 'status', 'in_progress'), ('run', 'head_repository', {'full_name': 'fork/nexgenvideo'}),
+            ('job', 'name', 'release'), ('job', 'name', 'bpy-qualification / binary-evidence'),
+            ('job', 'labels', ['macrunner']), ('job', 'labels', ['ubuntu-24.04', 'self-hosted']),
+            ('job', 'conclusion', 'failure'), ('job', 'run_attempt', 2), ('job', 'id', 144),
+            ('artifact', 'expired', True), ('artifact', 'name', 'NexGenVideo-1.8.0-artifact-only'),
+            ('artifact', 'digest', 'sha256:' + '0' * 64), ('artifact', 'size_in_bytes', len(payload) + 1),
+            ('artifact', 'workflow_run', {'id': 45, 'head_sha': selected['sourceSHA']}),
+            ('artifact', 'created_at', '2026-10-31T23:59:59Z'), ('artifact', 'updated_at', '2026-11-01T01:00:01Z'),
+            ('artifact', 'expires_at', acquired)]
+        with patch.object(release, 'SOURCE_PAIR_CARRIER', selected), patch.object(source, 'QUALIFIED_HANDOFF', pins):
+            release.verify_source_pair_carrier(copy.deepcopy(carrier), public, acquired)
+            for section, key, changed in mutations:
+                broken = copy.deepcopy(carrier); broken[section][key] = changed
+                with self.subTest(section=section, key=key, changed=changed), self.assertRaises(ValueError):
+                    release.verify_source_pair_carrier(broken, public, acquired)
+            for broken, at, pinned in ((dict(carrier, receiptSHA256='e' * 64), acquired, public),
+                    (carrier, '2026-11-01T00:59:59Z', public), (carrier, acquired, dict(public, sha256='0' * 64))):
+                with self.subTest(keys=sorted(broken), at=at, pinned=pinned['sha256']), self.assertRaises(ValueError):
+                    release.verify_source_pair_carrier(broken, pinned, at)
+
+    def test_source_pair_carrier_acquisition_extracts_only_the_pinned_root_pair(self):
+        import consume_bpy_distributable_source as source
+        public, _, _, _, _ = self.source_carrier_fixture()
+        names = (public['filename'], public['manifestFilename'])
+        for case in ('valid', 'tar-differs', 'expired', 'job-name', 'job-label', 'prefixed', 'extra', 'transport'):
+            members = None
+            if case == 'tar-differs':
+                members = {names[0]: b'corrupt!', names[1]: b'{}', 'evidence.json': b'{}'}
+            elif case == 'prefixed':
+                members = {'bpy-source/' + names[0]: b'original', 'bpy-source/' + names[1]: b'{}',
+                    'bpy-source/bpy-source-receipt.json': b'{}'}
+            elif case == 'extra':
+                members = {names[0]: b'original', names[1]: b'{}', 'verified-sources/source.tar.gz': b'x'}
+            public, payload, selected, carrier, pins = self.source_carrier_fixture(members)
+            if case == 'expired': carrier['artifact']['expired'] = True
+            if case == 'job-name': carrier['job']['name'] = 'release'
+            if case == 'job-label': carrier['job']['labels'] = ['macrunner']
+            delivered = self.source_carrier_fixture({names[0]: b'original', names[1]: b'{}'})[1] if case == 'transport' else payload
+            routes = {'actions/runs/46': carrier['run'], 'actions/jobs/143': carrier['job'],
+                'actions/artifacts/16': carrier['artifact']}
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as temporary, \
+                    patch.object(release, 'SOURCE_PAIR_CARRIER', selected), patch.object(source, 'QUALIFIED_HANDOFF', pins), \
+                    patch.object(release, 'api', side_effect=lambda route: copy.deepcopy(routes[route])) as requests, \
+                    patch.object(source, 'download', side_effect=lambda item, destination: destination.write_bytes(delivered)) as fetch:
+                stage = Path(temporary) / 'stage'; stage.mkdir()
+                if case != 'valid':
+                    with self.assertRaises(ValueError): release.acquire_source_pair_carrier(public, stage)
+                    if case in ('expired', 'job-name', 'job-label'): fetch.assert_not_called()
+                    continue
+                actual = release.acquire_source_pair_carrier(public, stage)
+                self.assertEqual(actual, carrier)
+                self.assertEqual(sorted(call.args[0] for call in requests.call_args_list), sorted(routes))
+                self.assertEqual(fetch.call_args.args[0], carrier['artifact'])
+                self.assertEqual({path.name for path in stage.iterdir()}, {*names, 'qualified-bpy-source-carrier.zip'})
+                self.assertEqual((stage / names[0]).read_bytes(), b'original')
+                self.assertEqual((stage / names[1]).read_bytes(), b'{}')
+
+    def test_expired_original_source_is_replaced_only_by_the_recorded_rebuild_carrier(self):
+        import consume_bpy_distributable_source as source
+        public, payload, selected, carrier, pins = self.source_carrier_fixture()
+        producer = public['producer']
+        run = {'id': 42, 'head_sha': producer['sourceSHA'], 'repository': {'full_name': release.REPOSITORY},
+            'head_repository': {'full_name': release.REPOSITORY}, 'run_attempt': 1, 'status': 'completed',
+            'event': 'workflow_dispatch', 'path': producer['workflowPath']}
+        job = {'id': 9, 'run_id': 42, 'head_sha': producer['sourceSHA'], 'run_attempt': 1, 'status': 'completed',
+            'conclusion': 'success', 'labels': ['ubuntu-24.04'], 'name': 'bpy-qualification / source',
+            'started_at': '2026-10-19T17:33:18Z', 'completed_at': '2026-10-19T17:37:56Z'}
+        routes = {'actions/runs/46': carrier['run'], 'actions/jobs/143': carrier['job'],
+            'actions/artifacts/16': carrier['artifact']}
+        acquired = '2026-11-02T00:00:00Z'
+        with tempfile.TemporaryDirectory() as temporary, patch.object(release, 'SOURCE_PAIR_CARRIER', selected), \
+                patch.object(source, 'QUALIFIED_HANDOFF', pins), patch.object(source, 'api', return_value=run), \
+                patch.object(source, 'pages', side_effect=lambda path, key: [] if key == 'artifacts' else [job]), \
+                patch.object(release, 'api', side_effect=lambda route: copy.deepcopy(routes[route])), \
+                patch.object(source, 'download', side_effect=lambda item, destination: destination.write_bytes(payload)):
+            stage = Path(temporary) / 'stage'; stage.mkdir()
+            evidence = json.loads(json.dumps(release.acquire_source_pair(public, stage)))
+            self.assertEqual(evidence, {'run': run, 'job': job, 'sourceCarrier': carrier})
+            release.verify_source_pair(stage, public)
+            release.verify_source_origin(evidence, public, acquired)
+            mutations = [dict(evidence, artifact=carrier['artifact']),
+                dict(evidence, sourceCarrier=dict(carrier, receiptSHA256='e' * 64)),
+                dict(evidence, sourceCarrier=dict(carrier, job=dict(carrier['job'], name='release'))),
+                dict(evidence, sourceCarrier=dict(carrier, artifact=dict(carrier['artifact'], expired=True))),
+                dict(evidence, job=dict(job, id=10))]
+            for index, broken in enumerate(mutations):
+                with self.subTest(index=index), self.assertRaises(ValueError):
+                    release.verify_source_origin(broken, public, acquired)
 
     def test_source_receivers_require_their_actual_linux_or_macos_context(self):
         parent = {'producerSourceSHA': 'c' * 40}
@@ -1039,7 +1170,7 @@ class CompiledAppReleaseTests(unittest.TestCase):
             cohort = changed in ('cohort', 'cohort-source-404')
             if cohort:
                 del routes['actions/artifacts/' + str(release.FINAL_ARTIFACT[0])]
-            source_carrier = {'artifact': {'id': release.SOURCE_PAIR_CARRIER['artifactID']}}
+            source_carrier = {'artifact': {'id': 16000000001}}
             def get(route):
                 if changed == 'cohort-source-404' and route == 'actions/artifacts/12209205072':
                     raise HTTPError(route, 404, 'original corresponding-source artifact expired', {}, None)

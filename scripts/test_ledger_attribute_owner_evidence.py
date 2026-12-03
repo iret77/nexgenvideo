@@ -55,9 +55,8 @@ def ledger_fixture(directory, scale=1.0):
         actions.extend([{"kind": "pointer", "id": "ledger.attribute." + address + "." + key},
                         detail("initial" if step_number == 0 else expected[step_number - 1][0]),
                         {"kind": "pointer", "id": "ledger.revise"},
-                        {"kind": "pointer", "id": "pipeline.overview.select.bible"},
                         {"kind": "text", "field": {"id": "agent.composer.input", "fontPointSize": 13 * scale,
-                            "expected": direction, "actual": direction, "commitInput": "Pointer:pipeline.overview.select.bible", "requiresFocusExit": True, "focusLeftTarget": True}},
+                            "expected": direction, "actual": direction, "commitInput": "Typing", "requiresFocusExit": False, "focusLeftTarget": False}},
                         {"kind": "pointer", "id": "agent.task.run"},
                         {"kind": "verified-state", "label": "actual Ledger " + name, "evidence": step}])
         steps.append(step); previous_sha = current_sha
@@ -110,7 +109,7 @@ def ledger_fixture(directory, scale=1.0):
     native = {"interactions": actions, "screenshots": images, "progress": "native-ledger.json"}
     put(directory / native["progress"], {**native, "failure": None})
     result = {"objectKey": address, "attributeKey": key, "scale": scale, "viewport": [960, 640], "liveAgent": False,
-              "savedAndReopened": True, "nativeUndoRedo": True, "busyUndo": busy, "renderedFontPointSize": 13 * scale, "steps": steps, "native": native,
+              "busyUndo": busy, "renderedFontPointSize": 13 * scale, "steps": steps, "native": native,
               "bibleSHA256Before": bible_sha, "bibleSHA256After": bible_sha,
               "ledgerSHA256BeforeSave": previous_sha, "ledgerSHA256Reopened": previous_sha}
     put(directory / "ledger-owner-result.json", result)
@@ -144,7 +143,7 @@ class LedgerAttributeOwnerEvidenceTests(unittest.TestCase):
         self.assertEqual(validate(self.root, 1.0)["attributeKey"], "lighting")
 
     def test_busy_native_sequence_is_required(self):
-        for fault in ("missing-stop", "menu-enabled", "delivery", "busy-bytes", "missing-image", "missing-subpath", "missing-begin-marker"):
+        for fault in ("missing-stop", "menu-enabled", "delivery", "busy-bytes", "missing-image", "missing-subpath", "missing-begin-marker", "stop-not-released"):
             with self.subTest(fault=fault):
                 result = ledger_fixture(self.root)
                 if fault == "busy-bytes": (self.root / "ledger-busy-after.yaml").write_bytes(b"another revision")
@@ -156,6 +155,10 @@ class LedgerAttributeOwnerEvidenceTests(unittest.TestCase):
                     result.pop("busyUndo")
                     put(self.root / result["native"]["progress"], {**result["native"], "failure": None})
                     put(self.root / "ledger-owner-result.json", result)
+                elif fault == "stop-not-released":
+                    result["busyUndo"]["stopReleasedAgent"] = False
+                    put(self.root / "ledger-owner-result.json", result)
+                    self.edit_actions(lambda rows: next(row for row in rows if row.get("label") == "Ledger busy native Stop completed")["evidence"].update(stopReleasedAgent=False))
                 elif fault == "missing-begin-marker":
                     self.edit_actions(lambda rows: rows.__setitem__(slice(None), [row for row in rows if row.get("label") != "Ledger busy rapid begin"]))
                 elif fault == "missing-stop":
@@ -247,7 +250,7 @@ class LedgerAttributeOwnerEvidenceTests(unittest.TestCase):
         put(self.root / result["native"]["progress"], {**result["native"], "failure": None}); put(self.root / "ledger-owner-result.json", result)
         with self.assertRaises(ValueError): validate(self.root)
         ledger_fixture(self.root)
-        self.edit_actions(lambda rows: rows.__setitem__(slice(None), [row for row in rows if row.get("id") != "pipeline.overview.select.bible"]))
+        self.edit_actions(lambda rows: rows.__setitem__(slice(None), [row for row in rows if row.get("id") != "agent.task.run"]))
         with self.assertRaises(ValueError): validate(self.root)
 
     def test_plain_z_cannot_replace_document_undo(self):
@@ -281,12 +284,16 @@ class LedgerAttributeOwnerEvidenceTests(unittest.TestCase):
         self.edit_actions(lambda rows: next(row for row in rows if row.get("kind") == "text")["field"].update(actual="Different text"))
         with self.assertRaises(ValueError): validate(self.root)
 
-    def test_composer_focus_not_released_rejected(self):
-        self.edit_actions(lambda rows: next(row for row in rows if row.get("kind") == "text")["field"].update(focusLeftTarget=False))
+    def test_direction_must_be_run_from_the_composer_without_another_click(self):
+        def insert(rows):
+            index = next(i for i, row in enumerate(rows) if row.get("kind") == "text")
+            rows.insert(index + 1, {"kind": "pointer", "id": "pipeline.overview.select.bible"})
+        self.edit_actions(insert)
         with self.assertRaises(ValueError): validate(self.root)
 
-    def test_pointer_commit_and_required_focus_exit_cannot_be_substituted(self):
-        for update in ({"commitInput": "Tab"}, {"requiresFocusExit": False}):
+    def test_live_draft_cannot_be_replaced_by_another_commit(self):
+        for update in ({"commitInput": "Tab"}, {"commitInput": "Pointer:pipeline.overview.select.bible"},
+                       {"requiresFocusExit": True}, {"focusLeftTarget": True}):
             with self.subTest(update=update):
                 ledger_fixture(self.root)
                 self.edit_actions(lambda rows: next(row for row in rows if row.get("kind") == "text")["field"].update(update))

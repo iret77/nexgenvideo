@@ -12,6 +12,8 @@ struct GateApprovalCard: View {
     @Environment(\.productionDecisionCompact) private var compact
     @Environment(\.generationDecisionMaximumHeight) private var availableHeight
     @State private var review = GateReviewModel()
+    @State private var approving = false
+    @State private var refusal: String?
     @State private var showsDiagnostics = false
     @State private var showsChanges = false
     @State private var showsReviewDetails = false
@@ -39,15 +41,19 @@ struct GateApprovalCard: View {
         approval.isRewind ? "Inspect the approved work before allowing a revision." : "Review in \(reviewDestination) before approving."
     }
 
+    private var control: GateApprovalControlState {
+        .resolve(reviewChecking: review.isChecking, reviewReady: review.isReady, reviewBlocker: review.blocker,
+                 shared: editor.phaseApprovalReadiness.verdict(phase: approval.phase, rewind: approval.isRewind, editor: editor))
+    }
+
     private var reviewStatusText: String {
         if isBlocked { return "\(approval.phaseLabel) is still being processed. Approval is not available yet." }
-        if review.isChecking {
+        let state = control
+        if state.isChecking {
             return approval.isRewind ? "Checking whether a revision can start…"
                 : "Checking whether \(approval.phaseLabel) can be approved…"
         }
-        guard review.isReady else {
-            return review.blocker ?? "Approval is not available. Request a new approval."
-        }
+        if let blocker = state.blocker { return blocker }
         return approval.isRewind ? "Confirm only if you want to revise this approved work."
             : "Review \(approval.phaseLabel), then approve here to continue."
     }
@@ -58,6 +64,10 @@ struct GateApprovalCard: View {
             else { expandedCard }
         }
         .task(id: readinessKey) {
+            refusal = nil
+            let shared = editor.phaseApprovalReadiness
+            shared.refresh(phase: GateApprovalControlState.sharedCheckPhase(state: editor.projectState, lastChecked: shared.phase),
+                           editor: editor)
             await review.refresh(approval: approval, editor: editor)
         }
         .accessibilityElement(children: .contain)
@@ -110,10 +120,10 @@ struct GateApprovalCard: View {
             }
             if isBlocked {
                 Text("Finish the running phase before approving.").foregroundStyle(AppTheme.Status.warningColor)
-            } else if !review.isReady {
+            } else if !control.isReady {
                 Text(reviewStatusText).foregroundStyle(AppTheme.Text.secondaryColor)
             }
-            if let error { Text(error).foregroundStyle(AppTheme.Status.errorColor) }
+            if let message = refusal ?? error { Text(message).foregroundStyle(AppTheme.Status.errorColor) }
         }
         .interfaceFont(size: AppTheme.Typography.ui)
         .fixedSize(horizontal: false, vertical: true)
@@ -236,8 +246,8 @@ struct GateApprovalCard: View {
             Text(reviewHint)
                 .interfaceFont(size: AppTheme.Typography.ui)
                 .foregroundStyle(AppTheme.Text.secondaryColor)
-            if let error {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
+            if let message = refusal ?? error {
+                Label(message, systemImage: "exclamationmark.triangle.fill")
                     .interfaceFont(size: AppTheme.Typography.ui)
                     .foregroundStyle(AppTheme.Status.errorColor)
                     .fixedSize(horizontal: false, vertical: true)
@@ -275,14 +285,31 @@ struct GateApprovalCard: View {
                 .background { acceptanceProbe("decline", enabled: !(isWorking || isBlocked)) }
             Button {
                 let selectedApproval = approval
+                guard !approving else { return }
+                approving = true
+                refusal = nil
                 Task {
-                    await review.refresh(approval: selectedApproval, editor: editor)
-                    if !Task.isCancelled, review.isReady, review.readyApprovalID == selectedApproval.id {
-                        onApprove(selectedApproval.id)
+                    defer { approving = false }
+                    // Background re-checks can supersede the card's check; the click keeps its own verdict.
+                    for _ in 0..<3 {
+                        guard await review.refresh(approval: selectedApproval, editor: editor) else { continue }
+                        guard review.isReady, review.readyApprovalID == selectedApproval.id else { return }
+                        switch await editor.phaseApprovalReadiness.check(phase: selectedApproval.phase,
+                                                                         rewind: selectedApproval.isRewind, editor: editor) {
+                        case .ready: onApprove(selectedApproval.id); return
+                        case .blocked(let reason): refusal = reason
+                        case .checking: continue
+                        }
+                        break
                     }
+                    if refusal == nil { refusal = "The check could not finish. Choose \(selectedApproval.decisionTitle) again." }
+                    // The card, dock and workflow list share one verdict; recheck it so the control shows this refusal.
+                    let shared = editor.phaseApprovalReadiness
+                    shared.refresh(phase: GateApprovalControlState.sharedCheckPhase(state: editor.projectState, lastChecked: shared.phase),
+                                   editor: editor, force: true)
                 }
             } label: {
-                if isWorking {
+                if isWorking || approving {
                     ProgressView()
                         .controlSize(.small)
                 } else {
@@ -290,10 +317,10 @@ struct GateApprovalCard: View {
                 }
             }
                 .buttonStyle(.capsule(.prominent, size: .regular))
-                .disabled(isWorking || isBlocked || !review.isReady)
+                .disabled(!control.isEnabled(isWorking: isWorking || approving, isBlocked: isBlocked))
                 .background {
-                    acceptanceProbe("approve", enabled: !(isWorking || isBlocked || !review.isReady),
-                        text: review.isChecking ? "Checking the current phase…" : review.isReady ? nil : review.blocker)
+                    acceptanceProbe("approve", enabled: control.isEnabled(isWorking: isWorking || approving, isBlocked: isBlocked),
+                        text: refusal ?? control.probeText)
                 }
                 .accessibilityHint(
                     isBlocked ? "Finish the running phase before approving" : ""

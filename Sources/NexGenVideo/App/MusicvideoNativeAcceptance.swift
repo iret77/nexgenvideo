@@ -47,9 +47,9 @@ enum MusicvideoNativeAcceptance {
         return window
     }
 
-    static func waitUntil(_ step: String = "native control or handoff", diagnostic: (() -> String)? = nil,
+    static func waitUntil(_ step: String = "native control or handoff", seconds: Double = 20, diagnostic: (() -> String)? = nil,
                           file: StaticString = #fileID, line: UInt = #line, _ ready: () throws -> Bool) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(20))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
         while ContinuousClock.now < deadline {
             if try ready() { return }
             try await Task.sleep(for: .milliseconds(50))
@@ -65,11 +65,17 @@ enum MusicvideoNativeAcceptance {
             requiringEnabled ? WorkspaceUIAcceptance.probeState(identifier: identifier, in: window) == true
                 : WorkspaceUIAcceptance.probeFrame(identifier: identifier, in: window) != nil
         }
-        guard await WorkspaceUIAcceptance.revealProbe(identifier, in: window), let host = window.contentView,
-              WorkspaceUIAcceptance.visibleProbe(identifier: identifier, in: window, containedBy: host.bounds,
-                requiredState: requiringEnabled ? true : nil),
-              WorkspaceUIAcceptance.click(identifier: identifier, in: window) == nil else {
-            throw FullflowAcceptanceFixture.Failure("The native control is not reachable: \(identifier).")
+        let revealed = await WorkspaceUIAcceptance.revealProbe(identifier, in: window)
+        let visible = revealed && window.contentView.map {
+            WorkspaceUIAcceptance.visibleProbe(identifier: identifier, in: window, containedBy: $0.bounds,
+                requiredState: requiringEnabled ? true : nil)
+        } == true
+        let clickError = visible ? WorkspaceUIAcceptance.click(identifier: identifier, in: window) : "not sent"
+        guard visible, clickError == nil else {
+            throw FullflowAcceptanceFixture.Failure("The native control is not reachable: \(identifier) (revealed=\(revealed), "
+                + "visible=\(visible), click=\(clickError ?? "none"), "
+                + "enabled=\(String(describing: WorkspaceUIAcceptance.probeState(identifier: identifier, in: window))), "
+                + "text=\(WorkspaceUIAcceptance.probeText(identifier: identifier, in: window) ?? "none")).")
         }
     }
 
@@ -98,13 +104,28 @@ enum MusicvideoNativeAcceptance {
         }
         let next = index + 1 < order.count ? order[index + 1] : "complete"
         let service = editor.agentService
-        func waitFor(_ step: String, until ready: () throws -> Bool) async throws {
-            try await waitUntil("\(phase): \(step)", diagnostic: {
-                "phase=\(editor.projectState?.nextPhaseName ?? "none"), selected=\(editor.productionSelectedPhase ?? "none"), pending=\(service.pendingGateApproval?.phase ?? "none"), dialog=\(service.pendingDialog?.title ?? "none"), streaming=\(service.isStreaming), recorded=\(runtime.phases.joined(separator: ",")), error=\(service.gateApprovalError ?? service.streamError?.localizedDescription ?? "none")"
+        func waitFor(_ step: String, seconds: Double = 20, until ready: () throws -> Bool) async throws {
+            try await waitUntil("\(phase): \(step)", seconds: seconds, diagnostic: {
+                "phase=\(editor.projectState?.nextPhaseName ?? "none"), selected=\(editor.productionSelectedPhase ?? "none"), pending=\(service.pendingGateApproval?.phase ?? "none"), dialog=\(service.pendingDialog?.title ?? "none"), streaming=\(service.isStreaming), recorded=\(runtime.phases.joined(separator: ",")), error=\(service.gateApprovalError ?? service.streamError?.localizedDescription ?? "none"), running=\(editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) ?? "none"), reviewLoaded=\((try? Self.window(for: editor)).flatMap { WorkspaceUIAcceptance.probeText(identifier: "render-review.loaded", in: $0) } ?? "none")/\(editor.engineStateRevision)"
             }, ready)
         }
+        // A refresh restarts the visible Render Review preparation, which holds a mutation lease.
+        func hostSettled(_ window: NSWindow?) -> Bool {
+            guard editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) == nil else { return false }
+            let review = "render-review.loaded"
+            guard let window, WorkspaceUIAcceptance.probeFrame(identifier: review, in: window) != nil else { return true }
+            return WorkspaceUIAcceptance.probeText(identifier: review, in: window) == String(editor.engineStateRevision)
+                && WorkspaceUIAcceptance.probeState(identifier: review, in: window) == true
+        }
+        let editorWindow = try? Self.window(for: editor)
+        // A running preparation or reanalysis passes over the whole song; size like the review-film build.
+        let songSeconds = (try? PlanningWriterIO.read(PlaybackRangeV1.self, at: PlaybackRangeV1.currentPath, dataRoot: root))
+            .map { $0.timebase.seconds(for: $0.audioDurationTicks) } ?? 0
+        let hostJobSeconds = ProductionV2FilmAcceptance.ceiling(90, filmSeconds: songSeconds, perFilmSecond: 2)
         try await waitFor("agent idle") { !service.isStreaming }
+        try await waitFor("host phase job finished", seconds: hostJobSeconds) { editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) == nil }
         await editor.refreshEngineState()
+        try await waitFor("host settled after refresh", seconds: hostJobSeconds) { hostSettled(editorWindow) }
         guard editor.projectState?.nextPhaseName == phase, let session = service.currentSessionId else {
             throw FullflowAcceptanceFixture.Failure("The native approval is not for the current phase: \(phase).")
         }
@@ -150,6 +171,7 @@ enum MusicvideoNativeAcceptance {
         }
         let blocked = await NativeGateWriter.controlReadiness(projectDir: home, phase: phase,
             declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
+            declaredProductionContract: editor.declaredProductionContract, editor: editor,
             executionCoordinator: editor.pipelinePhaseRunCoordinator)
         guard !blocked.approval.isReady, let reason = WorkspaceUIAcceptance.probeText(identifier: controlID, in: window),
               !reason.isEmpty, WorkspaceUIAcceptance.probeState(identifier: controlID, in: window) == false else {
@@ -178,11 +200,49 @@ enum MusicvideoNativeAcceptance {
         restored = true
         guard try Data(contentsOf: artifact) == original else { throw FullflowAcceptanceFixture.Failure("The fixture did not restore exact artifact bytes.") }
         await editor.refreshEngineState()
-        try await waitFor("restored artifact enables approval") { WorkspaceUIAcceptance.probeState(identifier: controlID, in: window) == true }
-        let ready = await NativeGateWriter.controlReadiness(projectDir: home, phase: phase,
-            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
-            executionCoordinator: editor.pipelinePhaseRunCoordinator)
-        guard ready.approval.isReady else { throw FullflowAcceptanceFixture.Failure("Restored \(phase) is not ready for approval.") }
+        func controlEnabled() -> Bool { WorkspaceUIAcceptance.probeState(identifier: controlID, in: window) == true }
+        func sharedVerdict() -> PhaseApprovalVerdict {
+            editor.phaseApprovalReadiness.verdict(phase: approval.phase, rewind: approval.isRewind, editor: editor)
+        }
+        func readinessDiagnostic() -> String {
+            let shared = editor.phaseApprovalReadiness
+            return "shared=\(String(describing: sharedVerdict())), sharedPhase=\(shared.phase ?? "none"), "
+                + "sharedRevision=\(shared.revision.map { String($0) } ?? "none"), revision=\(editor.engineStateRevision), "
+                + "sharedRoot=\(shared.root?.path ?? "none"), root=\(editor.workingRoot?.path ?? "none"), "
+                + "refreshing=\(shared.isRefreshing), running=\(editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) ?? "none")"
+        }
+        func restoredReadiness() async throws -> NativeGateControlReadiness {
+            let deadline = Date().addingTimeInterval(hostJobSeconds)
+            while Date() < deadline {
+                if controlEnabled(), sharedVerdict() != .ready {
+                    // One render pass lets a shared check that just restarted disable the control.
+                    try await Task.sleep(for: .milliseconds(100))
+                    if controlEnabled(), sharedVerdict() != .ready {
+                        throw FullflowAcceptanceFixture.Failure("Restored \(phase) approval is enabled while the shared check is not ready: \(readinessDiagnostic()).")
+                    }
+                }
+                if controlEnabled(), sharedVerdict() == .ready, hostSettled(window) {
+                    let checked = editor.phaseApprovalReadiness.snapshot
+                    let checkedRevision = editor.engineStateRevision
+                    let fresh = await NativeGateWriter.controlReadiness(projectDir: home, phase: phase,
+                        declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
+                        declaredProductionContract: editor.declaredProductionContract, editor: editor,
+                        executionCoordinator: editor.pipelinePhaseRunCoordinator)
+                    if fresh.approval.isReady, controlEnabled(), sharedVerdict() == .ready { return fresh }
+                    try await Task.sleep(for: .milliseconds(100))
+                    if !fresh.approval.isReady, controlEnabled(), editor.engineStateRevision == checkedRevision,
+                       editor.phaseApprovalReadiness.snapshot == checked {
+                        throw FullflowAcceptanceFixture.Failure("Restored \(phase) approval is enabled while the authoritative check is blocked: "
+                            + "blocker=\(fresh.approval.blocker ?? "none"), operation=\(fresh.activeOperation ?? "none"), \(readinessDiagnostic()).")
+                    }
+                }
+                try await Task.sleep(for: .milliseconds(250))
+            }
+            throw FullflowAcceptanceFixture.Failure("Restored \(phase) approval did not become ready: "
+                + "control=\(WorkspaceUIAcceptance.probeState(identifier: controlID, in: window).map(String.init(describing:)) ?? "missing"), "
+                + "settled=\(hostSettled(window)), \(readinessDiagnostic()).")
+        }
+        let ready = try await restoredReadiness()
         screenshots.append(try capture(window, name: prefix + "-ready", evidenceURL: evidenceURL))
         let turnCount = runtime.phases.count
         try await click(controlID, in: window)

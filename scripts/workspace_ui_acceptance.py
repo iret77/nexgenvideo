@@ -15,7 +15,7 @@ from manual_generation_extended_evidence import domain_states, manual_generation
 from app_nle_owner_evidence import app_nle_owner_evidence
 from media_browser_owner_evidence import media_browser_owner_evidence
 from generation_recovery_acceptance import generation_recovery_evidence, run_generation_recovery
-from export_owner_evidence import export_formats_evidence, export_recovery_evidence
+from export_owner_evidence import export_formats_evidence, export_recovery_evidence, film_delivery_evidence
 from filmflow_owner_evidence import filmflow_owner_evidence
 from export_recovery_acceptance import run_export_recovery
 
@@ -55,6 +55,68 @@ MUSICVIDEO_ARTIFACTS = ["Project", "Analysis", "Project Brief", "Production Desi
 
 def sha256_string(value):
     return isinstance(value, str) and len(value) == 64 and all(char in "0123456789abcdef" for char in value)
+
+
+def owner_planning_evidence(row, generated):
+    """True only when the owner film's native planning, reopen and (for generated shots) generation records prove each step."""
+    def ints(*values):
+        return all(type(value) is int for value in values)
+    try:
+        states = {}
+        for item in row["nativeEvidence"]["interactions"]:
+            if item.get("kind") == "verified-state":
+                states.setdefault(item.get("label"), []).append(item.get("evidence"))
+        reopened, canonical = row.get("reopened"), row.get("canonicalSHA256")
+        if (not isinstance(canonical, dict) or not canonical or not isinstance(reopened, dict)
+            or reopened.get("canonicalSHA256") != canonical or reopened.get("approvedPhases") != row.get("phases")
+            or reopened.get("complete") is not True):
+            return False
+        single = {}
+        for label in ("native Script revision", "multiple moments with native Undo and Redo", "two moments within one shot",
+                      "native Shot Planning Undo and Redo", "native pre-render inspection"):
+            if len(states.get(label, [])) != 1:
+                return False
+            single[label] = states[label][0]
+        script, moments = single["native Script revision"], single["multiple moments with native Undo and Redo"]
+        animatic, shot = single["two moments within one shot"], single["native Shot Planning Undo and Redo"]
+        moment_ids = moments.get("momentIDs")
+        if (not ints(script.get("before"), script.get("after")) or script["after"] <= script["before"]
+            or not isinstance(script.get("title"), str) or not script["title"]
+            or not isinstance(moment_ids, list) or len(moment_ids) < 2 or len(set(moment_ids)) != len(moment_ids)
+            or not ints(moments.get("addedRevision"), moments.get("undoneRevision"), moments.get("redoneRevision"))
+            or not moments["addedRevision"] < moments["undoneRevision"] < moments["redoneRevision"]
+            or not all(animatic.get(key) is True for key in ("playingWhenLeaving", "stoppedAfterLeaving", "playbackDetached"))
+            or not isinstance(animatic.get("boardFingerprintBefore"), str) or not animatic["boardFingerprintBefore"]
+            or animatic.get("boardFingerprintAfter") != animatic["boardFingerprintBefore"]
+            or not sha256_string(animatic.get("timelineSHA256Before")) or animatic.get("timelineSHA256After") != animatic["timelineSHA256Before"]
+            or not sha256_string(animatic.get("firstImageSHA256")) or not sha256_string(animatic.get("secondImageSHA256"))
+            or animatic["firstImageSHA256"] == animatic["secondImageSHA256"]
+            or not ints(shot.get("before"), shot.get("applied"), shot.get("undone"), shot.get("redone"))
+            or not shot["before"] < shot["applied"] < shot["undone"] < shot["redone"]
+            or not all(sha256_string(single["native pre-render inspection"].get(key)) for key in ("fingerprint", "reviewEvidenceSHA256"))):
+            return False
+        sketches, ranges = states.get("native sketch assignment", []), states.get("native source range", [])
+        assigned = [sketch.get("momentID") for sketch in sketches]
+        if (not sketches or len(set(assigned)) != len(assigned) or not set(moment_ids) <= set(assigned)
+            or not all(sha256_string(sketch.get("imageSHA256")) and sha256_string(sketch.get("sourceSHA256")) for sketch in sketches)
+            or not ranges or len({item.get("shotID") for item in ranges}) != len(ranges)
+            or not all(isinstance(item.get("shotID"), str) and sha256_string(item.get("sha256")) and item.get("startTicks") == 0
+                       and type(item.get("durationTicks")) is int and item["durationTicks"] > 0 for item in ranges)):
+            return False
+        if generated:
+            references = states.get("native shot reference", [])
+            generations = states.get("real HTTP generation approved natively", [])
+            if (not references or not all(isinstance(item.get("shotID"), str) and isinstance(item.get("assetID"), str)
+                                          and sha256_string(item.get("sha256")) for item in references)
+                or not generations or not all(isinstance(item.get("takeID"), str) and item["takeID"]
+                    and all(sha256_string(item.get(key)) for key in ("outputSHA256", "promptSHA256"))
+                    and type(item.get("providerRequests")) is int and item["providerRequests"] > 0 for item in generations)
+                or len(states.get("native whole-take selection", [])) < 1
+                or len(states.get("native reviewed range selected and inserted", [])) < 1):
+                return False
+        return True
+    except (KeyError, TypeError, AttributeError):
+        return False
 
 
 def valid_native_gate_evidence(rows):
@@ -104,25 +166,39 @@ def valid_bible_blocker(row):
     )
 
 
+STORYBOARD_ACTIONS = ["A red circle crosses a pale wall.", "A blue square fills the empty frame."]
+STORYBOARD_STEPS = ["step-event-red", "step-event-blue"]
+
+
 def valid_production_workbench(row):
     if not isinstance(row, dict) or not all(row.get(key) is True for key in (
-        "threeColumns", "noTimelineOrEmptyPreview", "shotInspectorBound", "twoStoryboardSections", "statusVisible",
+        "threeColumns", "noTimelineOrEmptyPreview", "shotInspectorBound", "twoStoryboardShots", "statusVisible",
     )) or len(row.get("screenshots", [])) != 3:
         return False
-    expected = [
-        ("verse1.01", [("Section", "Verse 1"), ("Section timing", "0.0–12.0 s"), ("Camera", "Slow dolly"),
-                       ("Framing", "Wide"), ("Angle", "Frontal"), ("Height", "Eye Level")]),
-        ("chorus1.01", [("Section", "Chorus 1"), ("Section timing", "12.0–24.0 s"), ("Camera", "Slow push in"),
-                        ("Framing", "Medium"), ("Angle", "Frontal"), ("Lens Hint", "Wide"), ("Location view", "Wide · Noon")]),
-    ]
+    if row.get("productionContract") != "core.production.v2" or row.get("workflowPhases") != CORE_V2_PHASES:
+        return False
+    screens = row.get("productionScreens")
+    if (not isinstance(screens, list) or len(screens) != 3 or not all(isinstance(item, dict) for item in screens)
+        or [item.get("phase") for item in screens] != ["project_init", "brief", "storyboard"]
+        or [item.get("screenshot") for item in screens] != row["screenshots"]
+        or not all(item.get("enrollmentOffered") is False and item.get("workflowSidebarShown") is True for item in screens)):
+        return False
+    planned = row.get("plannedShotIDs")
+    if (not isinstance(planned, list) or len(planned) != 2 or len(set(planned)) != 2
+        or not all(isinstance(shot, str) and shot.startswith("shot-") for shot in planned)):
+        return False
+    expected = [[("Starts at", start), ("Duration", "4.00 s"), ("Shot scale", "Wide"), ("Camera view", "Frontal"),
+                 ("Composition", "Shape centered against an uncluttered pale background."), ("Moment 1 \u00b7 0.00 s", action)]
+                for start, action in zip(("0.00 s", "4.00 s"), STORYBOARD_ACTIONS)]
     selections = row.get("shotInspectorSelections")
     return isinstance(selections, list) and len(selections) == len(expected) and all(
-        isinstance(item, dict) and item.get("shotID") == shot
+        isinstance(item, dict) and item.get("shotID") == shot and item.get("inspectorShotID") == shot
         and item.get("controlID") == f"storyboard.shot.{shot}"
         and item.get("renderedFields") == [{"label": label, "value": value} for label, value in fields]
         and item.get("rawFieldsAbsent") is True and item.get("previousSelectionAbsent") is True
-        for item, (shot, fields) in zip(selections, expected)
-    )
+        and sha256_string(item.get("sketchSHA256")) and item.get("shownSketchSHA256") == item["sketchSHA256"]
+        for item, shot, fields in zip(selections, planned, expected)
+    ) and len({item["sketchSHA256"] for item in selections}) == len(expected)
 
 
 def native_film_screenshots(row):
@@ -636,7 +712,8 @@ def generic_nle_evidence(rows, output, scale):
     interactions = row.get("interactions", [])
     color_valid, color_images = color_reference_evidence(row.get("colorReference"), output, scale)
     rendered_valid, rendered_images = rendered_postproduction_evidence(row.get("renderedPostproduction"), output, scale)
-    valid = (rendered_valid and color_valid and row.get("viewport") == [960, 640]
+    valid = (rendered_valid and color_valid and row.get("requestedViewport") == [960, 640]
+        and row.get("viewport") == row["requestedViewport"]
         and postproduction_control_evidence(row.get("finishingControls"))
         and postproduction_native_evidence(interactions, screenshots)
         and native_lut_evidence(row.get("nativeLUT"), interactions, screenshots)
@@ -739,7 +816,11 @@ def text_captions_evidence(rows, output, scale):
         and after_save[0].get("documentEdited") is True)
     valid = (persisted and visible_pending and saved_pending and pointers.count("editing.add-text") == 3 and pointers.count("captions.generate") == 3
         and any(item.get("kind") == "verified-state" and item.get("label") == "title size undo includes fitted frame"
-            and item.get("evidence") == {"fontSize": 72, "restoredExactTimeline": True} for item in actions)
+            and isinstance(item.get("evidence"), dict)
+            and set(item["evidence"]) == {"requestedFontSize", "fontSize", "restoredExactTimeline"}
+            and item["evidence"]["requestedFontSize"] == 72 and type(item["evidence"]["fontSize"]) in (int, float)
+            and item["evidence"]["fontSize"] == item["evidence"]["requestedFontSize"]
+            and item["evidence"]["restoredExactTimeline"] is True for item in actions)
         and pointers.count("captions.cancel") == 1 and all(key in pointers for key in
             ("text.toggle.Background", "text.toggle.Border", "text.toggle.Shadow", "text.alignment", "captions.censor"))
         and keys.count("z") >= 4 and keys.count("Z") >= 2 and "s" in keys
@@ -876,7 +957,8 @@ def animation_audio_evidence(rows, output, scale):
         return False, []
     row = records[0]
     inputs, images = row.get("interactions"), row.get("screenshots")
-    if (row.get("viewport") != [960, 640] or row.get("effectiveScale") != scale or not all(row.get(key) is True for key in (
+    if (row.get("requestedViewport") != [960, 640] or row.get("viewport") != row["requestedViewport"]
+        or row.get("effectiveScale") != scale or not all(row.get(key) is True for key in (
         "nativeOpacityKeys", "nativeInterpolation", "nativePreviousNext", "nativeMoveDeleteClearUndo", "nativeEffectKeys",
         "nativeEffectMoveDeleteClearUndo", "nativeEffectPreviousNext", "nativeAudioInterpolation",
         "playerItemCompositionAnimation", "nativeVolumeKeys", "nativeFadesAndTempoUndo", "unselectedAudioPreserved", "nativeSaveAndReopen"))
@@ -1006,7 +1088,7 @@ def manual_generation_evidence(rows, output, scale):
     intent = "A single red circle on a pale wall, static wide composition."
     if ([field.get("expected") for field in fields] != [intent, intent + " Soft side lighting.", "Preserve the source composition and motion."]
         or not all(field.get("id") == "generation.media.intent" and field.get("actual") == field["expected"]
-                   and field.get("commitInput") == "Tab" and field.get("stage") == "commit-requested" for field in fields)):
+                   and field.get("commitInput") == "Typing" and field.get("stage") == "commit-requested" for field in fields)):
         return False, []
     boundary = next(index for index, item in enumerate(inputs) if item.get("kind") == "verified-state" and item.get("label") == expected_labels[2])
     sequence = []
@@ -1063,10 +1145,22 @@ def planning_evidence(rows, output, scale):
     plan = plans[0]
     expected_images = [f"scale-{round(scale * 100)}-planning-{name}.png" for name in (
         "script", "missing-sketch", "sketches", "animatic", "approval-with-activity", "shot-planning")]
+    def rect(value):
+        values = [value.get(key) for key in ("x", "y", "width", "height")] if isinstance(value, dict) else []
+        return values if len(values) == 4 and all(type(v) in (int, float) for v in values) and values[2] > 0 and values[3] > 0 else None
+    approval, activity = rect(plan.get("approvalFrame")), rect(plan.get("activityFrame"))
     valid = (plan.get("workflow") == "core.production.v2"
         and all(plan.get(key) is True for key in (
             "actualToolWriters", "nativeScriptEdit", "missingSketchBlocked", "nativeSketchAssignment",
             "animaticPlayedAndPaused", "activityDoesNotCoverApproval", "nativeApprovalAdvancedPhase", "shotIDsPreserved"))
+        and plan.get("scriptRevision") == 2 and isinstance(plan.get("storyboardFingerprint"), str) and plan["storyboardFingerprint"]
+        and sha256_string(plan.get("assignedSketchSHA256")) and plan.get("shownSketchSHA256") == plan["assignedSketchSHA256"]
+        and type(plan.get("playedTick")) is int and plan["playedTick"] > 0
+        and approval is not None and activity is not None
+        and not (approval[0] < activity[0] + activity[2] and activity[0] < approval[0] + approval[2]
+                 and approval[1] < activity[1] + activity[3] and activity[1] < approval[1] + approval[3])
+        and plan.get("phaseAfterApproval") == "shot_planning"
+        and plan.get("approvedPhases") == ["project_init", "brief", "production_design", "treatment", "script", "storyboard"]
         and plan.get("generatedSketchesTested") is False
         and plan.get("screenshots") == expected_images
         and all((output / name).is_file() and (output / name).stat().st_size > 1000
@@ -1329,15 +1423,11 @@ def owner_evidence(rows, output, scale, kind, performance=False):
             validate_patterns(directory / "patterns")
         except (KeyError, TypeError, ValueError, OSError, AttributeError):
             return False, []
-    required = ("nativeScriptEdit", "nativeMultipleMoments", "nativeStoryboardUndoRedo", "nativeMomentAssignments",
-                "nativeAnimaticMomentChange", "nativeShotSourceAndRange", "nativeShotUndoRedo", "nativeReferences",
-                "nativePreRenderReview", "realCompilerAndHTTPGeneration", "nativeTakeReview", "nativeRangeReviewAndInsertUndo",
-                "savedAndReopened", "allPhasesApproved")
     if (row.get("scale") != scale or row.get("evidenceDirectory") != name
         or row.get("phases") != (MUSICVIDEO_V2_PHASES if kind == "musicvideo" else CORE_V2_PHASES)
         or row.get("viewport") != {"width": 960, "height": 640, "textScale": scale}
         or row.get("executionFixture") != "mixed_generated_imported"
-        or not all(row.get(key) is True for key in required)
+        or not owner_planning_evidence(row, generated=True)
         or not valid_v2_gates(row.get("nativeGateApprovals"), kind)):
         return False, []
     canonical = row.get("canonicalSHA256", {})
@@ -1346,8 +1436,7 @@ def owner_evidence(rows, output, scale, kind, performance=False):
     native = row.get("nativeEvidence", {})
     interactions = native.get("interactions", [])
     if (not canonical or not all(sha256_string(value) for value in canonical.values())
-        or not all(delivery.get(key) is True for key in ("nativeAssembly", "nativeFullFilmReview", "nativeStyleReview",
-            "nativeExportWorkspace", "nativeSaveDestination", "posterSelectedRemovedRestored", "movieAndPosterPublished", "actualOutputQC", "changedOutputRejected"))
+        or not film_delivery_evidence(directory, delivery)
         or not all(sha256_string(delivery.get(key)) for key in ("reviewFilmSHA256", "styleFingerprint", "outputSHA256", "posterSHA256"))
         or delivery.get("styleFindingCount", 0) < 1 or not delivery.get("reviewedBoundaries")
         or decoded.get("verifiedShots", 0) < 2 or decoded.get("verifiedFrames") != 3 * decoded.get("verifiedShots", 0)
@@ -1360,7 +1449,6 @@ def owner_evidence(rows, output, scale, kind, performance=False):
                          "storyboard.native-sketch.confirm", "animatic.play", "storyboard.view", "render-review.record-native", "generation-batch.approve",
                          "take.record-pass", "take.save", "take.use", "take.range.play", "take.range.save", "take.range.add",
                          "take.repair.save", "take.repair.continue", "production.assembly.keep", "production.assembly.rebuild",
-                         "production.assembly.cancel-rebuild", "production.assembly.confirm-rebuild",
                          "production.assembly.build", "sequence.build", "sequence.play", "sequence.pause", "sequence.whole",
                          "sequence.inspect-boundary", "sequence.adjacent", "sequence.record", "style.begin", "style.record",
                          "export.start", "export.artwork.frame", "export.artwork.remove", "export.qc.recheck"}
@@ -1372,10 +1460,19 @@ def owner_evidence(rows, output, scale, kind, performance=False):
                        "native whole-take selection", "native reviewed range selected and inserted", "native production assembly",
                        "complete native film playback", "complete native take playback", "complete compiled direction inspected",
                        "native timeline style", "native delivery byte changes rejected", "actual exported movie and poster"}
+    rebuild_decisions = []
+    for index, item in enumerate(interactions):
+        if item.get("kind") == "pointer" and item.get("id") == "production.assembly.rebuild":
+            dialog = next((row for row in interactions[index + 1:] if row.get("kind") == "verified-state"
+                           and row.get("label") == "native-dialog-pointer"), {})
+            rebuild_decisions.append(dialog.get("evidence", {}).get("title"))
     if (not required_controls.issubset(pointers) or not expected_states.issubset(states)
+        or rebuild_decisions != ["Cancel", "Rebuild production cut"]
+        or states["native delivery byte changes rejected"] != delivery.get("outputChangeRejection")
         or states["reference-only Frames contract"].get("generatedFrameClaim") is not False
         or states["reference-only Frames contract"].get("requiredFrameRoles") != []
-        or states["native reviewed range selected and inserted"].get("insertUndoPreservedSelection") is not True
+        or not states["native reviewed range selected and inserted"].get("reviewID")
+        or states["native reviewed range selected and inserted"].get("selectedRangeIDAfterUndo") != states["native reviewed range selected and inserted"]["reviewID"]
         or states["native whole-take selection"].get("passes") != ["identity", "continuity", "timing", "camera", "audio", "style"]
         or states["native whole-take selection"].get("rejectedSelectionBlocked") is not True
         or states["complete native take playback"].get("input") != "nativePointer"
@@ -1404,7 +1501,8 @@ def owner_evidence(rows, output, scale, kind, performance=False):
         or drift.get("editedOpacity") != 0.5 or not drift.get("editedClipID")
         or len(set(drift.get("rebuiltClipIDs", []))) < 2):
         return False, []
-    for key in ("owner-v2-film.mp4", "owner-v2-film.poster.png", "owner-v2-film-review.json", "owner-v2-delivery.json", native.get("progress")):
+    for key in ("owner-v2-film.mp4", "owner-v2-film.poster.png", "owner-v2-film-review.json", "owner-v2-delivery.json",
+                "owner-v2-finished-evidence.json", native.get("progress")):
         if evidence_file(directory, key) is None:
             return False, []
     movie = evidence_file(directory, delivery.get("movie"))
@@ -1417,11 +1515,17 @@ def owner_evidence(rows, output, scale, kind, performance=False):
         attempt = json.loads((directory / "owner-v2-delivery.json").read_text())
         review_path = directory / "owner-v2-film-review.json"
         review = json.loads(review_path.read_text())
+        finished = json.loads((directory / "owner-v2-finished-evidence.json").read_text())
         if (attempt.get("schema") != "delivery-attempt/v1" or attempt.get("status") != "succeeded"
             or attempt.get("output_sha256") != delivery["outputSHA256"]
             or attempt.get("output_byte_count") != movie.stat().st_size
             or attempt.get("probe_qc", {}).get("passed") is not True
-            or attempt.get("sequence_review_sha256") != hashlib.sha256(review_path.read_bytes()).hexdigest()
+            or "sequence_review_sha256" in attempt
+            or finished["schema"] != "production-finished-evidence/v1"
+            or not sha256_string(finished["timelineSHA256"])
+            or finished["timelineSHA256"] != attempt["finished_timeline_sha256"]
+            or finished["review"]["path"] != "reviews/sequence/current.v2.json"
+            or finished["review"]["sha256"] != hashlib.sha256(review_path.read_bytes()).hexdigest()
             or attempt.get("finished_timeline_sha256") != review.get("timeline", {}).get("sha256")
             or review.get("schema") != "production-sequence-review/v2"
             or review.get("wholePlaybackCompleted") is not True or review.get("adjacentPairCompleted") is not True
@@ -1430,7 +1534,7 @@ def owner_evidence(rows, output, scale, kind, performance=False):
             or canonical.get("reviews/sequence/current.v2.json") != hashlib.sha256(review_path.read_bytes()).hexdigest()
             or len(review.get("findings", [])) != len(delivery["reviewedBoundaries"]) + 1):
             return False, []
-    except (OSError, ValueError, TypeError, AttributeError):
+    except (KeyError, OSError, ValueError, TypeError, AttributeError):
         return False, []
     if kind == "musicvideo":
         cover = row.get("cover", {})
@@ -1520,8 +1624,11 @@ def activity_evidence(rows, output, scale):
         or not all(row.get(key) is True for key in ("inspectorRestored", "preferencesPreserved", "workspaceTransitions"))
         or row.get("minimumViewport", {}).get("width") != 960
         or row.get("minimumViewport", {}).get("height") != 640
+        or not isinstance(row.get("expectedInspectorShotID"), str) or not row["expectedInspectorShotID"].startswith("shot-")
+        or row.get("restoredInspectorShotID") != row["expectedInspectorShotID"]
         or [item.get("operation") for item in decisions] != ["decline", "approve", "rewind"]
-        or [item.get("phase") for item in decisions] != ["brief", "brief", "storyboard"]):
+        or [item.get("phase") for item in decisions] != ["storyboard", "storyboard", "storyboard"]
+        or [item.get("nextPhaseAfter") for item in decisions] != ["storyboard", "shot_planning", "storyboard"]):
         return False, []
 
     def rect(value):
@@ -1558,7 +1665,7 @@ def activity_evidence(rows, output, scale):
     document_window = navigation[0].get("documentWindowNumber")
     navigation_images = []
     for item in navigation:
-        if (item.get("destinationWorkspace") != "production" or item.get("phase") != "brief"
+        if (item.get("destinationWorkspace") != "production" or item.get("phase") != "storyboard"
             or item.get("controlID") != "agent.open-production"
             or item.get("decisionBeforeID") != decision_id or item.get("decisionAfterID") != decision_id
             or not all(item.get(key) is True for key in ("popoverClosed", "approveEnabled", "declineEnabled"))

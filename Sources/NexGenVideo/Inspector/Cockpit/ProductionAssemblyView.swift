@@ -48,17 +48,21 @@ struct ProductionAssemblyView: View {
                     }
                 case .assembled:
                     Button("Open cut") { editor.setWorkspaceFocus(.edit) }
-                        .buttonStyle(InlineActionButtonStyle()).disabled(!idle)
-                        .reviewAcceptanceProbe("production.assembly.open")
+                        .buttonStyle(InlineActionButtonStyle()).reviewAcceptanceProbe("production.assembly.open")
+                        .disabled(!idle)
                 case .blocked:
                     Button("Check selected takes again") { Task { await load() } }
-                        .buttonStyle(InlineActionButtonStyle()).disabled(!idle)
-                        .reviewAcceptanceProbe("production.assembly.check")
+                        .buttonStyle(InlineActionButtonStyle()).reviewAcceptanceProbe("production.assembly.check")
+                        .disabled(!idle)
                 }
             }
-            if loading || building { ProgressView(building ? "Building production cut…" : "Checking production cut…") }
+            if loading || building {
+                ProgressView(building ? "Building production cut…" : "Checking production cut…")
+                    .reviewAcceptanceProbe("production.assembly.busy", text: building ? "building" : "loading")
+            }
             if let failure {
                 Text(failure).foregroundStyle(AppTheme.Status.errorColor)
+                    .reviewAcceptanceProbe("production.assembly.failure", text: failure)
                 Button("Check production cut again") { Task { await load() } }
                     .buttonStyle(InlineActionButtonStyle()).disabled(loading || building)
             }

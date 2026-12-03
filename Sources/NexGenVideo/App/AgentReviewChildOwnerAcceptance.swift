@@ -106,7 +106,8 @@ enum AgentReviewChildOwnerAcceptance {
                     && editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) != nil
             }
             try driver.record("actual Cancel waits for owned shutdown", fields: ["pageID": held.pageID,
-                "phaseLeaseHeld": true, "registryActive": true, "state": editor.renderReviewRun.state.rawValue])
+                "phaseLeaseHeld": editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) != nil,
+                "registryActive": service.reviewChildRegistry.activeRunID != nil, "state": editor.renderReviewRun.state.rawValue])
             transport.releaseShutdown()
             try await driver.wait("owned child shutdown before explicit resume", seconds: 30) {
                 editor.renderReviewRun.state == .interrupted && service.reviewChildRegistry.activeRunID == nil

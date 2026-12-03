@@ -68,8 +68,8 @@ struct StoryboardNativeSketchSheet: View {
                     }
                     if let external {
                         Text(external.originalFilename).textSelection(.enabled)
-                        TextField("Source or author of this sketch", text: $sourceDescription, axis: .vertical).disabled(!active)
-                            .reviewAcceptanceProbe("storyboard.native-sketch.source-description", text: sourceDescription)
+                        LabeledTextField(title: "Source", prompt: "Source or author of this sketch", text: $sourceDescription,
+                            probe: "storyboard.native-sketch.source-description").disabled(!active)
                         Text("Confirm that this external image represents the planned moment shown above.")
                             .foregroundStyle(AppTheme.Text.secondaryColor)
                     }

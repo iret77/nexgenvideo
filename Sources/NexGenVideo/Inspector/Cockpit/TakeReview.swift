@@ -28,6 +28,8 @@ struct TakeReview: Codable, Sendable, Equatable {
         let home: URL
         let take: PipelineRenderTakeV1
         let mediaURL: URL
+        /// Where the take's media library entry lives; a V2 take reviews a byte-identical render copy.
+        let libraryURL: URL
         let durationValue: Int64
         let durationTimescale: Int32
         let referenceImages: [RenderInputProof]
@@ -36,10 +38,11 @@ struct TakeReview: Codable, Sendable, Equatable {
         var durationSeconds: Double { Double(durationValue) / Double(durationTimescale) }
 
         init(home: URL, take: PipelineRenderTakeV1, mediaURL: URL, durationValue: Int64, durationTimescale: Int32,
-             referenceImages: [RenderInputProof], shotNumber: Int? = nil, shotName: String? = nil) {
+             referenceImages: [RenderInputProof], shotNumber: Int? = nil, shotName: String? = nil, libraryURL: URL? = nil) {
             self.home = home
             self.take = take
             self.mediaURL = mediaURL
+            self.libraryURL = libraryURL ?? mediaURL
             self.durationValue = durationValue
             self.durationTimescale = durationTimescale
             self.referenceImages = referenceImages
@@ -68,7 +71,7 @@ struct TakeReview: Codable, Sendable, Equatable {
             let references = [proof.renderProofEntry?.startFrame, proof.renderProofEntry?.endFrame].compactMap { $0 }
                 + (proof.renderProofEntry?.referenceImages ?? [])
             for reference in references {
-                _ = try ProjectLocalFile.requireHash(reference.sha256, at: reference.path, dataRoot: home)
+                _ = try ProjectLocalFile.requireHash(reference.sha256, at: reference.path, dataRoot: root)
             }
             let url = try ProjectLocalFile.resolve(take.output.path, dataRoot: home)
             guard try FileDigest.sha256(of: url) == take.output.sha256 else { throw ToolError("The take's media bytes changed. Restore its original output before review.") }
@@ -79,14 +82,18 @@ struct TakeReview: Codable, Sendable, Equatable {
                 expectedProductionContract: declaration.productionContract)
             let number: Int?
             let name: String?
+            let library: URL
             if workflow?.isProductionV2 == true {
                 let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
                 let index = projection.shots.firstIndex { $0.id == take.shotID }
                 number = index.map { $0 + 1 }
                 name = index.map { projection.shots[$0].primaryAction }
-            } else { number = nil; name = nil }
+                let completed = try GenerationOutputReceipt.load(assetID: take.generationEventID, home: home)
+                guard completed.output.sha256 == take.output.sha256 else { throw ToolError("The take's media bytes changed. Restore its original output before review.") }
+                library = try ProjectLocalFile.resolve(completed.output.path, dataRoot: home)
+            } else { number = nil; name = nil; library = url }
             return Snapshot(home: home, take: take, mediaURL: url, durationValue: duration.value, durationTimescale: duration.timescale,
-                referenceImages: references, shotNumber: number, shotName: name)
+                referenceImages: references, shotNumber: number, shotName: name, libraryURL: library)
         }.value
     }
 
@@ -142,7 +149,7 @@ struct TakeReview: Codable, Sendable, Equatable {
         guard editor.workingRoot == snapshot.home else { throw ToolError("The active project changed.") }
         func existing() throws -> MediaAsset? {
             guard let asset = editor.mediaAssets.first(where: { $0.id == snapshot.take.generationEventID }) else { return nil }
-            guard asset.url.standardizedFileURL == snapshot.mediaURL.standardizedFileURL,
+            guard asset.url.standardizedFileURL == snapshot.libraryURL.standardizedFileURL,
                   asset.generationInput == snapshot.take.generationInput else {
                 throw ToolError("The take's library entry no longer matches its recorded source. Restore the original entry before selecting it.")
             }
@@ -150,7 +157,7 @@ struct TakeReview: Codable, Sendable, Equatable {
         }
         if let asset = try existing() { return asset }
         let label = snapshot.shotNumber.map { String(localized: "Shot \($0)") } ?? snapshot.take.shotID
-        let asset = MediaAsset(id: snapshot.take.generationEventID, url: snapshot.mediaURL, type: .video,
+        let asset = MediaAsset(id: snapshot.take.generationEventID, url: snapshot.libraryURL, type: .video,
             name: "\(label) · \(snapshot.take.phase) take", duration: snapshot.durationSeconds, generationInput: snapshot.take.generationInput)
         await asset.loadMetadata()
         guard editor.workingRoot == snapshot.home, let root = DataRootResolver.dataRoot(of: snapshot.home),

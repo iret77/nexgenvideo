@@ -34,7 +34,7 @@ def fixture(root, project_key="project"):
         retained = "bible-typed-source-" + kind + ".png"
         (root / retained).write_bytes(image)
         entities.append(dict(retainedImage=retained, kind=kind, id=identifier, view=view, path=path,
-                             sha256=image_sha, inspectorOpenedFromHidden=True))
+                             sha256=image_sha, inspectorVisibleBefore=False, inspectorVisibleAfter=True))
         pointers += [dict(kind="pointer", id="bible.entity.select." + kind + "." + identifier),
                      dict(kind="pointer", id="bible.sheet." + kind + "." + identifier + "." + view)]
         name = "fixture-typed-bible-" + kind + ".png"
@@ -46,7 +46,7 @@ def fixture(root, project_key="project"):
         (root / name).write_bytes(raw)
     evidence = dict(schema="nexgenvideo/bible-typed-native-evidence/1", status="source-only-pending",
                     humanIdentityQualityClaim=False, projectKey=project_key, bibleSHA256=hashlib.sha256(raw).hexdigest(),
-                    look=look, lookInspectorOpenedFromHidden=True, entities=entities,
+                    look=look, lookInspectorVisibleBefore=False, lookInspectorVisibleAfter=True, entities=entities,
                     beforeSHA256=hashlib.sha256((root / "bible-typed-before.yaml").read_bytes()).hexdigest())
     put(root, "bible-typed-evidence.json", evidence)
     put(root, "bible-typed-pre-save.json", dict(projectKey=project_key, bibleSHA256=evidence["bibleSHA256"]))
@@ -121,15 +121,20 @@ class BibleEntityEvidenceTests(unittest.TestCase):
             native["interactions"] = [row for row in native["interactions"] if row.get("id") != "bible.sheet.prop.owner_prop.front"]
             with self.assertRaises(ValueError):
                 validate(native, root)
-        with TemporaryDirectory() as temp:
-            root = Path(temp)
-            native = fixture(root)
-            evidence = json.loads((root / "bible-typed-evidence.json").read_bytes())
-            evidence["entities"][0]["inspectorOpenedFromHidden"] = False
-            put(root, "bible-typed-evidence.json", evidence)
-            native["interactions"][-1]["evidence"] = evidence
-            with self.assertRaises(ValueError):
-                validate(native, root)
+        for mutate in (lambda value: value["entities"][0].update(inspectorVisibleBefore=True),
+                       lambda value: value["entities"][2].update(inspectorVisibleAfter=False),
+                       lambda value: value["entities"][1].pop("inspectorVisibleAfter"),
+                       lambda value: value.update(lookInspectorVisibleBefore=True),
+                       lambda value: value.update(lookInspectorVisibleAfter=False)):
+            with TemporaryDirectory() as temp:
+                root = Path(temp)
+                native = fixture(root)
+                evidence = json.loads((root / "bible-typed-evidence.json").read_bytes())
+                mutate(evidence)
+                put(root, "bible-typed-evidence.json", evidence)
+                native["interactions"][-1]["evidence"] = evidence
+                with self.assertRaises(ValueError):
+                    validate(native, root)
 
     def test_wrong_canonical_type_project_or_transaction(self):
         for name, mutate in (

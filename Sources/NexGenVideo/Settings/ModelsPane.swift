@@ -107,6 +107,8 @@ struct ModelsPane: View {
             }
             ModelCapabilityResearchPane(catalog: catalog, research: research, activation: activation)
         }
+        // The research pane stays empty until its records load, so it cannot start the load itself.
+        .task { research.start() }
         .onReceive(NotificationCenter.default.publisher(for: .providerKeysChanged)) { _ in
             keyRevision += 1
         }
@@ -135,7 +137,6 @@ struct ModelsPane: View {
                 .interfaceFont(size: AppTheme.Typography.ui)
                 .foregroundStyle(AppTheme.Text.mutedColor)
             TextField("Search models or providers", text: $query)
-                .reviewAcceptanceProbe("settings.models.search", text: query)
                 .textFieldStyle(.plain)
                 .interfaceFont(size: AppTheme.Typography.ui)
                 .foregroundStyle(AppTheme.Text.primaryColor)
@@ -150,6 +151,7 @@ struct ModelsPane: View {
             RoundedRectangle(cornerRadius: AppTheme.Radius.md)
                 .strokeBorder(AppTheme.Border.primaryColor, lineWidth: AppTheme.BorderWidth.thin)
         )
+        .reviewAcceptanceProbe("settings.models.search", text: query)
     }
 
     private func sectionView(_ section: ModelsPaneProjection.Section) -> some View {

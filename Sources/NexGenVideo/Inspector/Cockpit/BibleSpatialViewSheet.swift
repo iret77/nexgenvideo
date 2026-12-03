@@ -102,12 +102,12 @@ struct BibleSpatialViewSheet: View {
                                 }
                             }.disabled(!active)
                         }
-                        TextField("View identifier", text: $viewID).disabled(!active)
-                            .reviewAcceptanceProbe("bible.spatial.view-id", text: viewID)
+                        TextField("View identifier", text: $viewID).reviewAcceptanceProbe("bible.spatial.view-id", text: viewID)
+                            .disabled(!active)
                         Text("Use a short identifier such as entrance_wide; letters, numbers, underscores and hyphens.")
                             .foregroundStyle(AppTheme.Text.tertiaryColor)
-                        TextField("What this view must show", text: $purpose, axis: .vertical).disabled(!active)
-                            .reviewAcceptanceProbe("bible.spatial.purpose", text: purpose)
+                        LabeledTextField(title: "View purpose", prompt: "What this view must show", text: $purpose,
+                            probe: "bible.spatial.purpose").disabled(!active)
                         Button("Render preview") { render() }.buttonStyle(InlineActionButtonStyle()).disabled(!ready)
                             .reviewAcceptanceProbe("bible.spatial.render", state: ready)
                     }

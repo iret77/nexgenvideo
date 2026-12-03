@@ -229,6 +229,7 @@ struct StoryboardPlanningView: View {
                             .buttonStyle(InlineActionButtonStyle())
                             .accessibilityLabel("Inspect Shot \(index + 1)")
                             .accessibilityAddTraits(editor.storyboardPlanningSelection?.shot.id == shot.id ? .isSelected : [])
+                            .reviewAcceptanceProbe("storyboard.shot.\(shot.id)")
                             Spacer(minLength: AppTheme.Spacing.sm)
                             Text(duration(shot.durationTicks)).foregroundStyle(AppTheme.Text.secondaryColor)
                             Menu("Edit shot") {
@@ -241,7 +242,7 @@ struct StoryboardPlanningView: View {
                                 Button("Split…") { edit(.split, shot: shot, snapshot: snapshot) }.disabled(snapshot.timing.mode == .multicam)
                                 Button("Duplicate…") { edit(.duplicate, shot: shot, snapshot: snapshot) }.disabled(snapshot.timing.mode == .multicam)
                                 Button("Delete shot…", role: .destructive) { deletingShot = shot }
-                            }.disabled(!canAttachSketch).reviewAcceptanceProbe("storyboard.shot.edit.\(shot.id)")
+                            }.reviewAcceptanceProbe("storyboard.shot.edit.\(shot.id)").disabled(!canAttachSketch)
                             Button("Open in Animatic") { playback.seek(to: shot.startTicks); playback.cameraID = shot.cameraID; animatic = true }
                                 .buttonStyle(InlineActionButtonStyle())
                                 .reviewAcceptanceProbe("storyboard.animatic.\(shot.id)")
@@ -253,7 +254,9 @@ struct StoryboardPlanningView: View {
                                     .buttonStyle(InlineActionButtonStyle()).disabled(!canAttachSketch)
                             }
                         }
-                        Text("\(shot.framing.scale) · \(shot.framing.cameraView) · \(shot.framing.composition)")
+                        Text("Shot scale: \(FramingDisplay.value(shot.framing.scale)) · Camera view: \(FramingDisplay.value(shot.framing.cameraView))")
+                            .foregroundStyle(AppTheme.Text.secondaryColor).textSelection(.enabled)
+                        Text(shot.framing.composition)
                             .foregroundStyle(AppTheme.Text.secondaryColor).textSelection(.enabled)
                         if shot.moments.isEmpty {
                             Label("Sketches are required before Storyboard approval.", systemImage: "photo.badge.exclamationmark")
@@ -316,8 +319,8 @@ struct StoryboardPlanningView: View {
                                 ? moment.asset?.image.sha256 ?? "missing" : "unavailable")
                         }
                         Button("Add sketch moment…") { edit(.addMoment, shot: shot, snapshot: snapshot) }
-                            .buttonStyle(InlineActionButtonStyle()).disabled(!canAttachSketch)
-                            .reviewAcceptanceProbe("storyboard.moment.add.\(shot.id)")
+                            .buttonStyle(InlineActionButtonStyle()).reviewAcceptanceProbe("storyboard.moment.add.\(shot.id)")
+                            .disabled(!canAttachSketch)
                     }
                     .padding(AppTheme.Spacing.lg)
                     .background(AppTheme.Background.raisedColor)

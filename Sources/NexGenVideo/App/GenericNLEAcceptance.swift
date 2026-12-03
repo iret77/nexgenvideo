@@ -26,7 +26,8 @@ enum GenericNLEAcceptance {
         guard let window = document.windowControllers.first?.window else { throw GateBlocked("The plain editing window did not open.") }
         document.showWindows()
         NSApp.mainMenu = MainMenuBuilder.buildMenu()
-        window.setContentSize(NSSize(width: 960, height: 640))
+        let requestedViewport = NSSize(width: 960, height: 640)
+        window.setContentSize(requestedViewport)
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         let editor = document.editorViewModel
@@ -44,9 +45,14 @@ enum GenericNLEAcceptance {
             try await driver.wait("actual media import", seconds: 30) {
                 editor.mediaAssets.count == 1 && editor.mediaAssets.first?.userFacingFilename == source.lastPathComponent
             }
-            guard let asset = editor.mediaAssets.first, let imported = editor.mediaResolver.resolveURL(for: asset.id),
-                  try await Task.detached(operation: { try FileDigest.sha256(of: imported) }).value == sourceSHA,
-                  editor.timeline.tracks.flatMap(\.clips).isEmpty else {
+            guard let asset = editor.mediaAssets.first, let imported = editor.mediaResolver.resolveURL(for: asset.id) else {
+                throw GateBlocked("Native import did not resolve its imported source.")
+            }
+            let importedSHA = try await Task.detached(operation: { try FileDigest.sha256(of: imported) }).value
+            let importPreservedBytes = importedSHA == sourceSHA && editor.mediaAssets.count == 1
+                && asset.userFacingFilename == source.lastPathComponent
+            let importLeftTimelineEmpty = editor.timeline.tracks.flatMap(\.clips).isEmpty
+            guard importPreservedBytes, importLeftTimelineEmpty else {
                 throw GateBlocked("Native import changed source bytes or inserted a clip without an edit decision.")
             }
             try driver.capture("imported", target: window)
@@ -59,10 +65,9 @@ enum GenericNLEAcceptance {
             }
             try await driver.click("source.insert." + asset.id, in: window)
             try await driver.wait("native source insertion") { editor.timeline.tracks.flatMap(\.clips).count == 1 }
-            guard let first = editor.timeline.tracks.first?.clips.first,
-                  first.mediaRef == asset.id, first.durationFrames == 240, first.startFrame == 0 else {
-                throw GateBlocked("The inserted clip did not preserve the imported eight-second source.")
-            }
+            guard let first = editor.timeline.tracks.first?.clips.first else { throw GateBlocked("The native source insertion produced no clip.") }
+            let sourceInserted = first.mediaRef == asset.id && first.durationFrames == 240 && first.startFrame == 0
+            guard sourceInserted else { throw GateBlocked("The inserted clip did not preserve the imported eight-second source.") }
             try await pointerOnClip(first, editor: editor, window: window, driver: driver)
             try await driver.wait("timeline clip selection") { editor.selectedClipIds == [first.id] && editor.activePreviewTab == .timeline }
             try await pointerOnRuler(frame: 90, window: window, driver: driver)
@@ -71,13 +76,14 @@ enum GenericNLEAcceptance {
             try driver.pressKey(40, characters: "k", modifiers: .command, in: window)
             try await driver.wait("native split") { editor.timeline.tracks.flatMap(\.clips).count == 2 }
             let split = editor.timeline
-            guard split.tracks.flatMap(\.clips).map(\.durationFrames).sorted() == [90, 150], split.totalFrames == 240 else {
-                throw GateBlocked("Split changed the source interval or total film duration.")
-            }
+            let splitIntervals = split.tracks.flatMap(\.clips).map(\.durationFrames).sorted() == [90, 150] && split.totalFrames == 240
+            guard splitIntervals else { throw GateBlocked("Split changed the source interval or total film duration.") }
             try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
             try await driver.wait("native split undo") { editor.timeline == unsplit }
+            let splitUndone = editor.timeline == unsplit
             try driver.pressKey(6, characters: "Z", modifiers: [.command, .shift], in: window)
             try await driver.wait("native split redo") { editor.timeline == split }
+            let splitRedone = editor.timeline == split
             guard let left = split.tracks.first?.clips.first else { throw GateBlocked("The first split clip disappeared.") }
             try await pointerOnClip(left, editor: editor, window: window, driver: driver)
             try await driver.wait("copy source selection") { editor.selectedClipIds == [left.id] }
@@ -85,17 +91,25 @@ enum GenericNLEAcceptance {
             try driver.pressKey(9, characters: "v", modifiers: .command, in: window)
             try await driver.wait("native paste") { editor.timeline.tracks.flatMap(\.clips).count > 2 }
             let pasted = editor.timeline
+            let pastedClipCount = pasted.tracks.flatMap(\.clips).count
             try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
             try await driver.wait("native paste undo") { editor.timeline == split }
+            let pasteUndone = editor.timeline == split
             try driver.pressKey(6, characters: "Z", modifiers: [.command, .shift], in: window)
             try await driver.wait("native paste redo") { editor.timeline == pasted }
+            let pasteRedone = editor.timeline == pasted
             try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
             try await driver.wait("restore edited cut") { editor.timeline == split }
+            let clipboardUndoRedo = pastedClipCount > 2 && pasteUndone && pasteRedone && editor.timeline == split
             try driver.capture("edit-undo-clipboard", target: window)
+            // Selection and playhead are kept per workspace, so the finishing target is chosen in Postproduction.
+            try await workspace(.postproduction, editor: editor, window: window, driver: driver)
+            try await settledTimeline(in: window, driver: driver)
             try await pointerOnClip(left, editor: editor, window: window, driver: driver)
             try await pointerOnRuler(frame: 30, window: window, driver: driver)
-            try await driver.wait("finishing playhead inside selected clip") { editor.currentFrame == 30 && editor.selectedClipIds == [left.id] }
-            try await workspace(.postproduction, editor: editor, window: window, driver: driver)
+            try await driver.wait("finishing playhead inside selected clip") {
+                editor.currentFrame == 30 && editor.selectedClipIds == [left.id] && editor.inspectedObject == .clip(left.id)
+            }
             let finishing = try await PostproductionControlsAcceptance.run(editor: editor, clipID: left.id, window: window, driver: driver)
             var lut = try await NativeLUTAcceptance.run(editor: editor, clipID: left.id, directory: directory, window: window, driver: driver)
             try await driver.fill("inspector.value.Opacity", value: "50", in: window, requireFocusExit: true)
@@ -104,6 +118,7 @@ enum GenericNLEAcceptance {
             }
             try driver.capture("postproduction", target: window)
             let finished = editor.timeline
+            let finishedOpacity = finished.tracks.flatMap(\.clips).first(where: { $0.id == left.id })?.opacity
             let finishedSHA = try ExportArtwork.timelineHash(finished)
             try await workspace(.export, editor: editor, window: window, driver: driver)
             if editor.activePreviewTab != .timeline { try await driver.click("export.artwork.show-film", in: window) }
@@ -126,44 +141,55 @@ enum GenericNLEAcceptance {
             let root = try ExportDataRoot.resolve(in: home)
             let receipt = try PipelineDeliveryStore.loadAttempt(id: job.id, dataRoot: root)
             let loadedPoster = try ExportArtwork.load(spec: receipt.spec, dataRoot: root, timelineSHA256: finishedSHA)
-            guard receipt.probeQC?.passed == true, receipt.finishedTimelineSHA256 == finishedSHA,
-                  let poster = loadedPoster, try FileDigest.sha256(of: ExportArtwork.outputURL(for: movie)) == poster.pngSHA256,
-                  DataRootResolver.dataRoot(of: home) == nil, editor.declaredPluginBinding == nil,
-                  editor.declaredProductionContract == nil else { throw GateBlocked("Plain output lacks its own film/poster proof or enrolled production unexpectedly.") }
+            guard let poster = loadedPoster else { throw GateBlocked("Plain output has no poster for its finished timeline.") }
+            let writtenPosterSHA = try FileDigest.sha256(of: ExportArtwork.outputURL(for: movie))
+            let exportAndPoster = job.status == .completed && receipt.probeQC?.passed == true
+                && receipt.finishedTimelineSHA256 == finishedSHA && writtenPosterSHA == poster.pngSHA256
+            let unenrolled = DataRootResolver.dataRoot(of: home) == nil && editor.declaredPluginBinding == nil
+                && editor.declaredProductionContract == nil
+            guard exportAndPoster, unenrolled else { throw GateBlocked("Plain output lacks its own film/poster proof or enrolled production unexpectedly.") }
             try await driver.reveal("export.qc", in: window)
             try await driver.wait("visible output quality result") { driver.text("export.qc", in: window) == "passed" }
+            let visibleQCText = driver.text("export.qc", in: window)
             try driver.capture("verified-output", target: window)
             try await driver.reveal("export.artwork.verified", in: window)
             try await driver.wait("visible poster proof") { driver.text("export.artwork.verified", in: window) == poster.pngSHA256 }
+            let visiblePosterProof = driver.text("export.artwork.verified", in: window)
             try driver.capture("verified-poster", target: window)
             let decoded = try await decode(movie)
-            guard decoded.frames == 240, abs(decoded.duration - 8) < 0.0001,
-                  decoded.firstRed < 15,
-                  decoded.firstGreen / decoded.lastGreen > 0.35, decoded.firstGreen / decoded.lastGreen < 0.85,
-                  decoded.lastRed > 180, decoded.lastRed < 245, decoded.motionPixels > 20,
-                  abs(decoded.beforeSplitRed - decoded.firstRed) < 8,
-                  abs(decoded.afterSplitRed - decoded.lastRed) < 8,
-                  decoded.afterSplitRed - decoded.beforeSplitRed > 150,
-                  abs(decoded.beforeSplitGreen - decoded.firstGreen) < 8,
-                  abs(decoded.afterSplitGreen - decoded.lastGreen) < 8,
-                  decoded.afterSplitGreen - decoded.beforeSplitGreen > 8 else {
+            let decodedGrade = decoded.frames == 240 && abs(decoded.duration - 8) < 0.0001
+                && decoded.firstRed < 15
+                && decoded.firstGreen / decoded.lastGreen > 0.35 && decoded.firstGreen / decoded.lastGreen < 0.85
+                && decoded.lastRed > 180 && decoded.lastRed < 245 && decoded.motionPixels > 20
+            let decodedSplitBoundary = abs(decoded.beforeSplitRed - decoded.firstRed) < 8
+                && abs(decoded.afterSplitRed - decoded.lastRed) < 8
+                && decoded.afterSplitRed - decoded.beforeSplitRed > 150
+                && abs(decoded.beforeSplitGreen - decoded.firstGreen) < 8
+                && abs(decoded.afterSplitGreen - decoded.lastGreen) < 8
+                && decoded.afterSplitGreen - decoded.beforeSplitGreen > 8
+            guard decodedGrade, decodedSplitBoundary else {
                 throw GateBlocked("Independent movie decoding did not preserve duration, source motion, native LUT and opacity edits.")
             }
-            lut["exportGradeVerified"] = true
+            lut["exportGradeVerified"] = decodedGrade
             let packageTimeline = try JSONDecoder().decode(Timeline.self,
                 from: Data(contentsOf: package.appendingPathComponent(Project.timelineFilename)))
-            guard document.isDocumentEdited, packageTimeline != finished,
-                  home.standardizedFileURL.resolvingSymlinksInPath() != package.standardizedFileURL.resolvingSymlinksInPath(),
-                  !FileManager.default.fileExists(atPath: package.appendingPathComponent("pipeline/delivery/attempts/\(job.id).v1.json").path) else {
+            let attemptPath = package.appendingPathComponent("pipeline/delivery/attempts/\(job.id).v1.json").path
+            let unsavedBaseline = document.isDocumentEdited && packageTimeline != finished
+                && home.standardizedFileURL.resolvingSymlinksInPath() != package.standardizedFileURL.resolvingSymlinksInPath()
+                && !FileManager.default.fileExists(atPath: attemptPath)
+            guard unsavedBaseline else {
                 throw GateBlocked("The native Save check has no unsaved timeline and delivery changes to prove.")
             }
             try driver.pressKey(1, characters: "s", modifiers: .command, in: window)
+            var savedTimeline: Timeline?
             try await driver.wait("native document save", seconds: 30) {
                 guard !document.isDocumentEdited,
                       let bytes = try? Data(contentsOf: package.appendingPathComponent(Project.timelineFilename)),
                       let saved = try? JSONDecoder().decode(Timeline.self, from: bytes) else { return false }
-                return saved == finished && FileManager.default.fileExists(atPath: package.appendingPathComponent("pipeline/delivery/attempts/\(job.id).v1.json").path)
+                savedTimeline = saved
+                return saved == finished && FileManager.default.fileExists(atPath: attemptPath)
             }
+            guard let observedViewport = window.contentView?.bounds.size else { throw GateBlocked("The plain editing window has no content.") }
             document.close()
             documentClosed = true
             try NativeLUTAcceptance.requireSaved(lut, in: package)
@@ -173,14 +199,20 @@ enum GenericNLEAcceptance {
             var reopenedClosed = false
             defer { if !reopenedClosed { reopened.close() } }
             let reopenedEditor = reopened.editorViewModel
-            guard reopenedEditor.timeline == finished, let reopenedHome = reopenedEditor.workingRoot,
-                  ProjectIdentity.existingUUID(for: reopenedHome) == projectID,
-                  DataRootResolver.dataRoot(of: reopenedHome) == nil else {
+            guard let reopenedHome = reopenedEditor.workingRoot else { throw GateBlocked("The reopened plain editing project has no working copy.") }
+            let reopenedExact = savedTimeline == finished && reopenedEditor.timeline == finished
+                && ProjectIdentity.existingUUID(for: reopenedHome) == projectID
+            let reopenedUnenrolled = DataRootResolver.dataRoot(of: reopenedHome) == nil
+            guard reopenedExact, reopenedUnenrolled else {
                 throw GateBlocked("Saving and reopening changed the plain editing project.")
             }
             let reopenedRoot = try ExportDataRoot.resolve(in: reopenedHome)
             try NativeLUTAcceptance.requireSaved(lut, in: reopenedHome)
-            lut["nativeSaveAndReopen"] = true
+            guard let lutPath = lut["secondPath"] as? String, let lutSHA = lut["secondSHA256"] as? String else {
+                throw GateBlocked("The native LUT evidence has no saved resource.")
+            }
+            let reopenedLUTSHA = try FileDigest.sha256(of: reopenedHome.appendingPathComponent(lutPath))
+            lut["nativeSaveAndReopen"] = reopenedLUTSHA == lutSHA && reopenedEditor.timeline == finished
             let persisted = try PipelineDeliveryStore.loadAttempt(id: job.id, dataRoot: reopenedRoot)
             guard persisted == receipt else { throw GateBlocked("The delivery receipt did not survive Save and reopen.") }
             reopened.close(); reopenedClosed = true
@@ -202,13 +234,19 @@ enum GenericNLEAcceptance {
             if let recovery = lut["legacyRecovery"] as? [String: Any], let images = recovery["screenshots"] as? [String] {
                 result["screenshots"] = driver.screenshots + images
             }
-            result.merge(["scale": scale, "viewport": [960, 640], "nativeImport": true,
-                "libraryImportDidNotInsert": true, "nativeSourceInsert": true, "nativeSplitUndoRedo": true,
-                "nativeClipboardUndoRedo": true, "nativePostproduction": true, "finishingControls": finishing,
-                "nativeLUT": lut, "colorReference": colorReference, "renderedPostproduction": renderedPostproduction, "nativeExportAndPoster": true,
-                "visibleQC": true, "nativeSaveAndReopen": true, "noProductionEnrollment": true,
+            let finishingObserved = (finishing["controls"] as? [String])?.isEmpty == false && finishedOpacity == 0.5
+            let claims: [String: Bool] = ["nativeImport": importPreservedBytes, "libraryImportDidNotInsert": importLeftTimelineEmpty,
+                "nativeSourceInsert": sourceInserted, "nativeSplitUndoRedo": splitIntervals && splitUndone && splitRedone,
+                "nativeClipboardUndoRedo": clipboardUndoRedo, "nativePostproduction": finishingObserved,
+                "nativeExportAndPoster": exportAndPoster && persisted == receipt,
+                "visibleQC": visibleQCText == "passed" && visiblePosterProof == poster.pngSHA256,
+                "nativeSaveAndReopen": reopenedExact && persisted == receipt, "noProductionEnrollment": unenrolled && reopenedUnenrolled,
+                "splitBoundaryVerified": splitIntervals && decodedSplitBoundary, "unsavedBaselineVerified": unsavedBaseline]
+            for (key, value) in claims { result[key] = value }
+            result.merge(["scale": scale, "requestedViewport": [requestedViewport.width, requestedViewport.height],
+                "viewport": [observedViewport.width, observedViewport.height], "finishingControls": finishing,
+                "nativeLUT": lut, "colorReference": colorReference, "renderedPostproduction": renderedPostproduction,
                 "decodedFrames": decoded.frames, "durationSeconds": decoded.duration, "motionPixels": decoded.motionPixels,
-                "splitBoundaryVerified": true, "unsavedBaselineVerified": true,
                 "timelineSHA256": finishedSHA, "outputSHA256": receipt.outputSHA256 ?? "", "posterSHA256": poster.pngSHA256]) { _, new in new }
             return result
         } catch { driver.failure(error); throw error }
@@ -321,10 +359,11 @@ enum GenericNLEAcceptance {
     static func pointerReveal(target rect: NSRect, viewport: NSRect, scrolled clip: NSRect, document: NSRect,
                               lane: Bool) -> PointerReveal {
         let preferred = NSPoint(x: rect.midX, y: rect.midY)
-        if !lane, viewport.contains(preferred) { return .point(preferred) }
+        // A ruler frame narrower than the pointer span would let point rounding select a neighbouring frame.
+        if !lane, rect.width >= pointerSpan, viewport.contains(preferred) { return .point(preferred) }
         let visibleWidth = min(rect.maxX, viewport.maxX) - max(rect.minX, viewport.minX)
         let visibleHeight = min(rect.maxY, viewport.maxY) - max(rect.minY, viewport.minY)
-        let wide = visibleWidth >= (lane ? laneTargetWidth : min(rect.width, pointerSpan))
+        let wide = visibleWidth >= (lane ? laneTargetWidth : pointerSpan)
         let tall = visibleHeight >= min(rect.height, lane ? viewport.height : pointerSpan)
         if wide && tall {
             if viewport.contains(preferred) { return .point(preferred) }
@@ -338,9 +377,9 @@ enum GenericNLEAcceptance {
         }
         let distance = rect.midX - viewport.midX
         let room = distance > 0 ? document.maxX - clip.maxX : clip.minX - document.minX
-        if !(rect.minX >= viewport.minX && rect.maxX <= viewport.maxX), room > 0 {
-            return .scrollHorizontally(distance: distance)
-        }
+        let needed = distance > 0 ? rect.maxX - viewport.maxX : viewport.minX - rect.minX
+        // A pan that cannot cover the whole shortfall (a fit-all timeline has at most a sub-point of slack) cannot reveal it.
+        if needed > 0, room >= needed { return .scrollHorizontally(distance: distance) }
         return .zoomIn(anchor: NSPoint(x: min(max(rect.midX, viewport.minX), viewport.maxX),
                                        y: min(max(rect.midY, viewport.minY), viewport.maxY)))
     }
@@ -349,16 +388,29 @@ enum GenericNLEAcceptance {
                                             driver: ProductionVisualSourcesDriver,
                                             target: (TimelineView) throws -> NSRect) async throws -> (TimelineView, NSPoint) {
         var steps: [String] = []
+        var pointsPerUnit: [TimelineWheel: Double] = [.vertical: 1, .horizontal: Zoom.panSpeed]
+        var pending: (kind: TimelineWheel, units: Int32, origin: NSPoint)?
         for _ in 0..<80 {
             let view = try timelineView(in: window)
+            if let wheel = pending, let scroll = view.enclosingScrollView {
+                let clip = scroll.contentView.bounds, document = view.bounds
+                let vertical = wheel.kind == .vertical
+                let moved = vertical ? clip.minY - wheel.origin.y : clip.minX - wheel.origin.x
+                let atEdge = vertical ? clip.minY <= document.minY + 1 || clip.maxY >= document.maxY - 1
+                    : clip.minX <= document.minX + 1 || clip.maxX >= document.maxX - 1
+                pointsPerUnit[wheel.kind] = wheelPointsPerUnit(pointsPerUnit[wheel.kind] ?? 1, units: wheel.units,
+                                                               moved: moved, atEdge: atEdge)
+            }
+            pending = nil
             let rect = try target(view)
             guard [rect.minX, rect.minY, rect.width, rect.height].allSatisfy(\.isFinite), rect.width > 0, rect.height > 0,
                   let scroll = view.enclosingScrollView else {
                 throw GateBlocked("The timeline pointer target has no finite area: " + label)
             }
             let viewport = pointerViewport(view, belowRuler: lane)
-            switch pointerReveal(target: rect, viewport: viewport, scrolled: scroll.contentView.bounds, document: view.bounds,
-                                 lane: lane) {
+            let reveal = pointerReveal(target: rect, viewport: viewport, scrolled: scroll.contentView.bounds,
+                                       document: view.bounds, lane: lane)
+            switch reveal {
             case .point(let point):
                 if !steps.isEmpty {
                     try driver.record("native timeline pointer target revealed", fields: ["target": label, "steps": steps,
@@ -366,14 +418,14 @@ enum GenericNLEAcceptance {
                         "pixelsPerFrame": view.geometry.pixelsPerFrame])
                 }
                 return (view, point)
-            case .scrollVertically(let distance):
-                steps.append("wheel-vertical")
-                try await timelineWheel(timelineWheelDelta(distance, unitsPerPoint: 1), .vertical,
-                                        view: view, window: window, driver: driver)
-            case .scrollHorizontally(let distance):
-                steps.append("wheel-horizontal")
-                try await timelineWheel(timelineWheelDelta(distance, unitsPerPoint: 1 / Zoom.panSpeed), .horizontal,
-                                        view: view, window: window, driver: driver)
+            case .scrollVertically(let distance), .scrollHorizontally(let distance):
+                let kind: TimelineWheel
+                if case .scrollVertically = reveal { kind = .vertical } else { kind = .horizontal }
+                let rate = pointsPerUnit[kind] ?? 1
+                let units = timelineWheelDelta(distance, unitsPerPoint: 1 / rate)
+                steps.append("wheel-\(kind) \(units) at " + String(format: "%.2f", rate) + " pt/unit")
+                pending = (kind, units, scroll.contentView.bounds.origin)
+                try await timelineWheel(units, kind, view: view, window: window, driver: driver)
             case .zoomIn(let anchor):
                 guard view.geometry.pixelsPerFrame < Zoom.max else {
                     throw GateBlocked("The timeline pointer target stays clipped at maximum zoom: " + label)
@@ -397,7 +449,35 @@ enum GenericNLEAcceptance {
         return Int32(distance > 0 ? -units : units)
     }
 
+    // Posted wheel units travel a system-scaled distance; a stop at the document edge only bounds it from below.
+    static func wheelPointsPerUnit(_ current: Double, units: Int32, moved: CGFloat, atEdge: Bool) -> Double {
+        guard units != 0 else { return current }
+        let observed = abs(Double(moved)) / abs(Double(units))
+        guard observed.isFinite, observed > 0 else { return current }
+        return atEdge ? max(current, observed) : observed
+    }
+
     enum TimelineWheel { case vertical, horizontal, zoom }
+
+    static func holdingModifier(_ modifier: (key: CGKeyCode, flag: CGEventFlags)?, _ body: () async throws -> Void) async throws {
+        func post(down: Bool) throws {
+            guard let modifier else { return }
+            guard let key = CGEvent(keyboardEventSource: nil, virtualKey: modifier.key, keyDown: down) else {
+                throw GateBlocked("The native modifier key is unavailable.")
+            }
+            key.flags = down ? modifier.flag : []
+            key.post(tap: .cghidEventTap)
+        }
+        try post(down: true)
+        do {
+            if modifier != nil { try await Task.sleep(for: .milliseconds(30)) }
+            try await body()
+        } catch {
+            try? post(down: false)
+            throw error
+        }
+        try post(down: false)
+    }
 
     static func timelineWheel(_ delta: Int32, _ kind: TimelineWheel, at anchor: NSPoint? = nil, view: TimelineView,
                               window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
@@ -412,24 +492,37 @@ enum GenericNLEAcceptance {
         let location = CGPoint(x: global.x, y: screen.frame.maxY - global.y)
         try await ProductionNativeReadingAcceptance.movePointer(to: location, window: window, driver: driver, transaction: transaction)
         let before = view.visibleRect, zoom = view.geometry.pixelsPerFrame
-        for event in try HangDiagnosticReplay.scrollGestureEvents(delta: delta, location: location) {
-            guard let cg = event.cgEvent else { throw GateBlocked("The native wheel event is unavailable.") }
-            switch kind {
-            case .vertical: break
-            case .horizontal: cg.flags.insert(.maskCommand)
-            case .zoom: cg.flags.insert(.maskAlternate)
-            }
-            cg.post(tap: .cghidEventTap)
-            try await Task.sleep(for: .milliseconds(30))
+        let modifier: (key: CGKeyCode, flag: CGEventFlags)? = switch kind {
+        case .vertical: nil
+        case .horizontal: (55, .maskCommand)
+        case .zoom: (58, .maskAlternate)
         }
-        try await driver.wait("actual timeline wheel delivery") {
-            switch kind {
-            case .vertical: view.visibleRect.minY != before.minY
-            case .horizontal: view.visibleRect.minX != before.minX
-            case .zoom: view.geometry.pixelsPerFrame != zoom
+        // The timeline reads the wheel event's modifier flags, so the modifier is held like a user holds it.
+        try await holdingModifier(modifier) {
+            for event in try HangDiagnosticReplay.scrollGestureEvents(delta: delta, location: location) {
+                guard let cg = event.cgEvent else { throw GateBlocked("The native wheel event is unavailable.") }
+                if let modifier { cg.flags.insert(modifier.flag) }
+                cg.post(tap: .cghidEventTap)
+                try await Task.sleep(for: .milliseconds(30))
             }
+        }
+        let requested: [String: Any] = ["kind": String(describing: kind), "delta": delta, "anchor": [p.x, p.y],
+            "before": [before.minX, before.minY], "pixelsPerFrame": zoom]
+        do {
+            try await driver.wait("actual timeline wheel delivery") {
+                switch kind {
+                case .vertical: view.visibleRect.minY != before.minY
+                case .horizontal: view.visibleRect.minX != before.minX
+                case .zoom: view.geometry.pixelsPerFrame != zoom
+                }
+            }
+        } catch {
+            try? driver.record("timeline wheel not delivered", fields: requested.merging(["after": [view.visibleRect.minX,
+                view.visibleRect.minY], "pixelsPerFrameAfter": view.geometry.pixelsPerFrame]) { _, new in new })
+            throw error
         }
         try driver.record("timeline-wheel", fields: ["horizontal": kind == .horizontal, "zoom": kind == .zoom, "delta": delta,
+            "kind": String(describing: kind), "anchor": [p.x, p.y],
             "before": [before.minX, before.minY], "after": [view.visibleRect.minX, view.visibleRect.minY],
             "pixelsPerFrame": [zoom, view.geometry.pixelsPerFrame]])
     }

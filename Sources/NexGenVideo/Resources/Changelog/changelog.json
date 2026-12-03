@@ -31,6 +31,7 @@
             "Preview and Theater playback controls name their actions consistently for accessibility and show matching tooltips.",
             "Generation request review presents the exact model, source range, references and destination before submission. Late replacement results preserve clips changed during generation.",
             "Export provides delivery settings, output checks and a queue linked to the current cut.",
+            "Delete Project reports when a project can't be moved to the Trash and keeps it in Recent Projects.",
             "AI and export activity distinguish running work, decisions needing attention and failures. Failed or interrupted exports remain visible with their recovery details.",
             "Quitting and restarting wait for active work to close. Canceling quit keeps NexGenVideo open and cancels the pending restart.",
             "3D storage verifies the reserved volume’s identity when passing access from the app to its sandboxed runtime.",
@@ -53,6 +54,7 @@
           "items": [
             "Songs without supplied lyrics use local speech recognition. Recognized text and timing remain explicitly unreviewed; supplied lyrics retain priority.",
             "Music Video 0.6.0 requires NexGenVideo 1.8.0. Existing projects retain their exact pinned pack; adopting the new production contract uses an explicit Recovery-copy upgrade.",
+            "Upgrading a project to a new format pack keeps an unsent agent draft and its staged task. A pending agent question, approval or running agent turn blocks the upgrade, and the notice names it.",
             "After an upgrade, existing story and identity intake offers verified material from the previous workflow for explicit reuse, with readable previews and editable identity names.",
             "Choosing to develop a new story advances to optional character material. An interrupted new-story decision can be retried without replacing the confirmed story choice.",
             "Track, optional lyrics, setup and approved audio analysis precede optional existing story and identity material. Imported footage and generated shots share the production and editing workspaces."

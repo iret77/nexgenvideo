@@ -187,11 +187,10 @@ def source_directory_identity(directory, root, expected=None):
 
 
 SOURCE_PAIR_CARRIER = {
-    'runID': 45592715632, 'jobID': 139176198377, 'artifactID': 15020633018,
-    'sourceSHA': 'aa5b177c30dbb78133b3d7600ca764ce585a7d61',
-    'artifactName': 'NexGenVideo-1.8.0-artifact-only', 'bytes': 3628896149,
-    'sha256': '041cfbcb76712c868a03dcdd79a075bf273e702f09cfba318ef9919221231997',
-    'receiptSHA256': '01eb8ce88529a52e439957bc050443d53faede949f145c5106327161a9863a15',
+    'runID': 46900605800, 'jobID': 143529180840, 'artifactID': 15615817642,
+    'sourceSHA': '5fbcfe03584048214fcddbc0b4a1d210fe9eec16',
+    'artifactName': 'managed-bpy-source-5fbcfe03584048214fcddbc0b4a1d210fe9eec16', 'bytes': 1941295629,
+    'sha256': 'd338a0b7cd7599930f35c765161350bbf960f63f1e1917b8e9243e95e744e894',
 }
 
 
@@ -199,30 +198,30 @@ def verify_source_pair_carrier(carrier, public, acquired_at):
     import consume_bpy_distributable_source as source
     from reuse_bpy_binary_evidence import instant
     selected = SOURCE_PAIR_CARRIER
+    require(type(carrier) is dict and set(carrier) == {'run', 'job', 'artifact'}
+        and source.canonical_sha(public) == source.QUALIFIED_HANDOFF['publicSourceAssetSHA256'],
+        'Corresponding-source carrier does not bind the qualified public pins')
     run, job, artifact = (carrier[name] for name in ('run', 'job', 'artifact'))
-    require(source.canonical_sha(public) == source.QUALIFIED_HANDOFF['publicSourceAssetSHA256']
-        and carrier.get('receiptSHA256') == selected['receiptSHA256']
-        and (run.get('id'), run.get('head_sha'), run.get('workflow_id'), run.get('run_attempt'))
-        == (selected['runID'], selected['sourceSHA'], 303346287, 1)
-        and run.get('path') == '.github/workflows/release.yml'
+    require((run.get('id'), run.get('head_sha'), run.get('workflow_id'), run.get('run_attempt'))
+        == (selected['runID'], selected['sourceSHA'], 374856589, 1)
+        and run.get('path') == '.github/workflows/ci-batch.yml'
         and run.get('actor', {}).get('login') == 'iret77' and run.get('status') == 'completed'
         and run.get('repository', {}).get('full_name') == REPOSITORY
         and run.get('head_repository', {}).get('full_name') == REPOSITORY
-        and run.get('head_branch') == 'iret77/rc-delivery-base-795' and run.get('event') == 'workflow_dispatch'
+        and run.get('event') == 'workflow_dispatch'
         and (job.get('id'), job.get('run_id'), job.get('head_sha'), job.get('run_attempt'))
         == (selected['jobID'], selected['runID'], selected['sourceSHA'], 1)
-        and job.get('name') == 'release' and job.get('labels') == ['macrunner']
-        and job.get('status') == 'completed' and job.get('conclusion') == 'success'
-        and artifact.get('size_in_bytes') == selected['bytes'], 'Corresponding-source carrier producer differs')
-    require((artifact.get('id'), artifact.get('name'), artifact.get('digest'), artifact.get('expired'))
-        == (selected['artifactID'], selected['artifactName'], 'sha256:' + selected['sha256'], False)
+        and job.get('name') == 'bpy-qualification / source' and job.get('labels') == ['ubuntu-24.04']
+        and job.get('status') == 'completed' and job.get('conclusion') == 'success',
+        'Corresponding-source carrier producer differs')
+    require((artifact.get('id'), artifact.get('name'), artifact.get('digest'), artifact.get('size_in_bytes'),
+            artifact.get('expired'))
+        == (selected['artifactID'], selected['artifactName'], 'sha256:' + selected['sha256'], selected['bytes'], False)
         and artifact.get('workflow_run', {}).get('id') == selected['runID']
         and artifact.get('workflow_run', {}).get('head_sha') == selected['sourceSHA'],
         'Corresponding-source carrier archive differs')
-    upload, = [step for step in job['steps'] if step['name'] == 'Upload unpublished candidate']
-    require(upload['conclusion'] == 'success'
-        and instant(upload['started_at']) <= instant(artifact['created_at']) <= instant(artifact['updated_at'])
-        <= instant(upload['completed_at']) <= instant(job['completed_at']) <= instant(acquired_at) < instant(artifact['expires_at']),
+    require(instant(job['started_at']) <= instant(artifact['created_at']) <= instant(artifact['updated_at'])
+        <= instant(job['completed_at']) <= instant(acquired_at) < instant(artifact['expires_at']),
         'Corresponding-source carrier acquisition chronology differs')
 
 
@@ -230,8 +229,7 @@ def source_pair_carrier_metadata(public):
     selected = SOURCE_PAIR_CARRIER
     carrier = {'run': api(f"actions/runs/{selected['runID']}"),
         'job': api(f"actions/jobs/{selected['jobID']}"),
-        'artifact': api(f"actions/artifacts/{selected['artifactID']}"),
-        'receiptSHA256': selected['receiptSHA256']}
+        'artifact': api(f"actions/artifacts/{selected['artifactID']}")}
     verify_source_pair_carrier(carrier, public, datetime.datetime.now(datetime.timezone.utc).isoformat())
     return carrier
 
@@ -245,17 +243,8 @@ def acquire_source_pair_carrier(public, stage):
     transport = stage / 'qualified-bpy-source-carrier.zip'
     source.download(carrier['artifact'], transport)
     source_directory_identity(stage, stage.parent, anchor)
-    with verified_zip(transport, selected['bytes'], qualified_sha=selected['sha256']) as archive:
-        raw = archive_bytes(archive, 'bpy-source/bpy-source-receipt.json', 16 * 1024)
-        require(hashlib.sha256(raw).hexdigest() == selected['receiptSHA256'],
-            'Corresponding-source carrier receipt changed')
-        source.qualified_handoff(json.loads(raw), public, selected['sourceSHA'])
-        for name, maximum in ((public['filename'], public['size']), (public['manifestFilename'], 16 * 1024**2)):
-            info = archive.getinfo('bpy-source/' + name)
-            require(0 < info.file_size <= maximum and stat.S_IFMT(info.external_attr >> 16) in (0, stat.S_IFREG),
-                'Corresponding-source carrier member is unsafe or oversized')
-            with archive.open(info) as origin, (stage / name).open('xb') as target:
-                shutil.copyfileobj(origin, target, 1024 * 1024)
+    with verified_zip(transport, selected['bytes'], qualified_sha=selected['sha256']):
+        source.extract_original(transport, stage, public)
     verify_source_pair(stage, public)
     require(datetime.datetime.now(datetime.timezone.utc) < instant(carrier['artifact']['expires_at']),
         'Corresponding-source carrier expired during verification')

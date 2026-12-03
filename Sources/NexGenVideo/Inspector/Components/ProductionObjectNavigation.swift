@@ -101,10 +101,16 @@ enum ProductionObjectNavigation {
             guard try FileDigest.sha256(of: asset.url) == placement.output.sha256 else { throw changed() }
             let origin = try generationOrigin(placement: placement, root: root, home: context.home)
             var references: [String] = []
-            for ref in origin?.package.payload.references ?? [] {
-                try Task.checkCancellation()
-                if let original = context.assets.first(where: { $0.id == ref.assetID }),
-                   try FileDigest.sha256(of: original.url) == ref.sourceSHA256 { references.append(original.id) }
+            if let package = origin?.package {
+                for ref in package.payload.references {
+                    try Task.checkCancellation()
+                    if GenerationPackageInputs.isProjectReference(ref) {
+                        if case .verified? = GenerationPackageInputs.projectReferenceStatus(ref, package: package, home: context.home) {
+                            references.append(ref.assetID)
+                        }
+                    } else if let original = context.assets.first(where: { $0.id == ref.assetID }),
+                              try FileDigest.sha256(of: original.url) == ref.sourceSHA256 { references.append(original.id) }
+                }
             }
             links.append(.init(clipID: clip.id, mediaID: asset.id, shotID: placement.shotID,
                 trackLabel: trackLabels[track.id] ?? "Track", assetName: asset.name, startFrame: clip.startFrame,

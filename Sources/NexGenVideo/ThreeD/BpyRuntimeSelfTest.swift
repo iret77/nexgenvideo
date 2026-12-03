@@ -106,16 +106,18 @@ enum BpyRuntimeSelfTest {
 
     static func applicationWillTerminate() {
         guard var result = pendingResult, let outputDirectory else { return }
-        guard !BpyRuntimeHost.shared.hasReservedSlots else {
+        let slotsReleased = !BpyRuntimeHost.shared.hasReservedSlots
+        guard slotsReleased else {
             FileHandle.standardError.write(Data("SELFTEST_BPY_FAIL Runtime storage survived AppDelegate shutdown.\n".utf8))
             return
         }
-        guard let terminationOperation, !BpyRuntimeHost.shared.isOperationActive(terminationOperation) else {
+        let operationReleased = terminationOperation.map { !BpyRuntimeHost.shared.isOperationActive($0) } ?? false
+        guard operationReleased else {
             FileHandle.standardError.write(Data("SELFTEST_BPY_FAIL A document operation survived AppDelegate shutdown.\n".utf8))
             return
         }
-        result["operationShutdown"] = true
-        result["appDelegateShutdown"] = true
+        result["operationShutdown"] = operationReleased
+        result["appDelegateShutdown"] = slotsReleased
         result["hostPeakMemoryBytes"] = hostPeakMemoryBytes()
         do {
             result["runtimeObservation"] = try BpyRuntimeObservation.shared.evidence()

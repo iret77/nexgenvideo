@@ -45,13 +45,11 @@ def _validate(root):
 
     result = json.loads(read("color-reference-result.json"))
     if (result.get("viewport") != [960, 640] or type(result.get("scale")) not in (int, float) or result.get("scale") not in (1, 1.25, 1.5)
-        or result.get("nativeReferenceImport") is not True
         or sha(read("Cool comparison reference.mov")) != result.get("referenceSHA256")):
         raise ValueError("The native comparison lacks its actual imported reference or viewport")
-    for key in ("nativeMeasuredComparison", "actualToolReadout", "nativeProposalDiscard", "nativeProposalApply",
-                "nativeUndoRedo", "nativeStaleRefusal", "sourceProjectPreserved"):
-        if result.get(key) is not True:
-            raise ValueError("Missing color owner observation: " + key)
+    source_before, source_after = result.get("sourceProjectSHA256Before"), result.get("sourceProjectSHA256After")
+    if not isinstance(source_before, str) or not source_before or source_before != source_after:
+        raise ValueError("The color comparison changed or did not measure its source project")
     if result.get("liveAgent") is not False or type(result.get("directMutationRefusals")) is not int or result["directMutationRefusals"] != 3:
         raise ValueError("Unproved AI availability or missing actual mutation refusals")
     actions = result["interactions"]
@@ -112,6 +110,11 @@ def _validate(root):
 
     consume(lambda row: row.get("kind") == "file-panel" and row.get("path") == "Cool comparison reference.mov"
             and row.get("selectedURLVerified") is True and row.get("nativePathEditorVerified") is True)
+    imported = state("native reference import")
+    if (imported.get("assetID") != result["referenceID"] or imported.get("importedSHA256") != result["referenceSHA256"]
+        or not isinstance(imported.get("timelineSHA256Before"), str) or len(imported["timelineSHA256Before"]) != 64
+        or imported.get("timelineSHA256After") != imported["timelineSHA256Before"]):
+        raise ValueError("The native reference import changed its source bytes or the cut")
     click("color.reference.open")
     strict_actions = True
     click("color.reference.choose"); click("library.pick." + result["referenceID"])
@@ -220,6 +223,9 @@ def _validate(root):
     stale = timeline("stale-before")
     require_exposure_change(before, stale, result["clipID"], 0.37)
     click("color.reference.apply")
+    refusal = state("native color stale refusal")
+    if not isinstance(refusal.get("error"), str) or "Measure a new comparison" not in refusal["error"]:
+        raise ValueError("Stale Apply was not visibly refused")
     if timeline("stale-after") != stale:
         raise ValueError("Stale Apply changed the independently edited timeline")
     capture("stale-refusal")

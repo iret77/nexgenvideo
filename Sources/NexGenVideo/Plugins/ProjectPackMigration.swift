@@ -65,7 +65,7 @@ enum ProjectPackMigration {
         }
     }
 
-    nonisolated private static let keyPrefix = "NGVPackMigration."
+    nonisolated static let keyPrefix = "NGVPackMigration."
     nonisolated private static let legacyKeyPrefix = "NGVLegacyPackMigration."
     nonisolated private static let resetKeyPrefix = "NGVProductionReset."
 
@@ -195,6 +195,20 @@ enum ProjectPackMigration {
             id: request.target.id,
             version: request.target.version
         )
+    }
+
+    private static var relaunchKeys: Set<String> = []
+
+    // The next launch owns a request committed for a restart; this process's close must not withdraw it.
+    static func commitForRelaunch(_ request: PreparedRequest) {
+        commit(request)
+        relaunchKeys.insert(request.key)
+    }
+
+    static func withdrawOnClose(projectURL: URL) {
+        guard hasPending(projectURL: projectURL) else { return }
+        if let key = ProjectIdentity.existingKey(for: projectURL), relaunchKeys.contains(key) { return }
+        cancel(projectURL: projectURL)
     }
 
     static func scheduleLegacy(
@@ -393,6 +407,7 @@ enum ProjectPackMigration {
     }
 
     static func cancel(projectURL: URL) {
+        ProductionPackRecoveryAcceptance.recordMigrationCancel(projectURL: projectURL)
         if let request = request(for: projectURL) {
             PluginLoader.requestVersionForNextLaunch(
                 id: request.source.id,
@@ -408,6 +423,7 @@ enum ProjectPackMigration {
 
     private static func clear(projectURL: URL) {
         guard let key = ProjectIdentity.existingKey(for: projectURL) else { return }
+        relaunchKeys.remove(key)
         UserDefaults.standard.removeObject(forKey: keyPrefix + key)
         UserDefaults.standard.removeObject(forKey: legacyKeyPrefix + key)
         UserDefaults.standard.removeObject(forKey: resetKeyPrefix + key)

@@ -151,19 +151,21 @@ private struct ProductionObligationRow: View {
             if stale {
                 Text("The prepared references changed. Review the latest choices before confirming this assignment.")
                     .foregroundStyle(AppTheme.Status.warningColor)
-                Button("Reload this reference") { reload() }.buttonStyle(InlineActionButtonStyle()).disabled(saving)
-                    .reviewAcceptanceProbe("production.references.reload.\(shot.shotID).\(obligation.id)")
+                Button("Reload this reference") { reload() }.buttonStyle(InlineActionButtonStyle()).reviewAcceptanceProbe("production.references.reload.\(shot.shotID).\(obligation.id)")
+                    .disabled(saving)
             }
             if let alternative = obligation.allowedSkipReason, !obligation.required {
                 Toggle("Use the planned alternative", isOn: $skip).disabled(!canEdit)
                 Text(alternative).foregroundStyle(AppTheme.Text.secondaryColor)
             }
             if !skip {
-                Picker("Reference", selection: $assetID) {
-                    Text("Choose a prepared asset").tag("")
-                    ForEach(candidates, id: \.id) { asset in Text(assetLabel(asset)).tag(asset.id) }
+                LabeledContent("Reference") {
+                    Picker("Reference", selection: $assetID) {
+                        Text("Choose a prepared asset").tag("")
+                        ForEach(candidates, id: \.id) { asset in Text(assetLabel(asset)).tag(asset.id) }
+                    }.labelsHidden()
+                        .reviewAcceptanceProbe("production.references.asset.\(shot.shotID).\(obligation.id)", text: assetID)
                 }.disabled(!canEdit)
-                    .reviewAcceptanceProbe("production.references.asset.\(shot.shotID).\(obligation.id)", text: assetID)
                 if candidates.isEmpty {
                     Text("No prepared asset satisfies this requirement yet.").foregroundStyle(AppTheme.Status.warningColor)
                 }

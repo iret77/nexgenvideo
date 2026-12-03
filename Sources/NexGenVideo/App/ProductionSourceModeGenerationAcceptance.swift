@@ -9,6 +9,7 @@ final class ProductionSourceModeGenerationAcceptance {
     let activation: ProviderActivation
     let session: URLSession
     let modelID: String
+    private(set) var nativeBatchApprovals: [Bool] = []
 
     var candidates: [CatalogProductionRouteCandidate] {
         catalog.productionRouteCandidates(activation: activation).filter { $0.modelID == modelID || $0.modelID == first.modelID }
@@ -167,7 +168,7 @@ final class ProductionSourceModeGenerationAcceptance {
         let spendBefore = editor.generationLog.spendEvents
         if kind == .frameContinuation { ManualVideoModesHTTP.install(endpoint: modelID, output: bytes) }
         else { ProductionRunwaySourceHTTP.install(operation: kind == .aiEnhanced ? .transform : .extend, output: bytes) }
-        try await ProductionPlanningAcceptanceFixture.run("next_render_shot", args: ["phase": "final", "shot_id": shotID, "generate": false], in: active)
+        try await ProductionPlanningAcceptanceFixture.requireNextFinalShot(shotID, in: active)
         let selection = try PipelineProductionRouting.resolveAndWrite(shotID: shotID, dataRoot: root,
             activation: activation, candidateProvider: { _ in self.candidates },
             declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding)
@@ -210,8 +211,9 @@ final class ProductionSourceModeGenerationAcceptance {
             try await GenerationController.prepareReviewPackage(prepared, editor: current, quoteLoader: noPrice)
         }], origin: .inAppChat(sessionID: sessionID), editor: editor)
         try await driver.wait("native source package awaits approval") { driver.state("generation-batch.approve", in: window) == true }
-        guard requestsAreEmpty, editor.generationLog.spendEvents == spendBefore,
-              editor.generationBatchCoordinator.pending?.id == batch.id else {
+        let awaitingNativeApproval = requestsAreEmpty && editor.generationLog.spendEvents == spendBefore
+            && editor.generationBatchCoordinator.pending?.id == batch.id
+        guard awaitingNativeApproval else {
             throw GateBlocked("The source recipe ran before its actual native decision.")
         }
         try await driver.reveal("generation-batch.approve", in: window)
@@ -224,6 +226,8 @@ final class ProductionSourceModeGenerationAcceptance {
                 && editor.generationBatchCoordinator.activeBatchID == nil && !editor.agentService.isStreaming
         }
         let stored = try GenerationBatchStore.load(id: batch.id, home: home)
+        let nativeBatchApproved = awaitingNativeApproval && stored.authorityAvailable && stored.journal.executions.first?.state == .complete
+        nativeBatchApprovals.append(nativeBatchApproved)
         guard stored.journal.executions.first?.state == .complete,
               let assetID = stored.journal.executions.first?.outputAssetIDs.first,
               let asset = editor.mediaAssets.first(where: { $0.id == assetID }), asset.pendingDownloadURL == nil,
@@ -290,7 +294,7 @@ final class ProductionSourceModeGenerationAcceptance {
             "packageSHA256": package.id, "inputPath": binding.path, "inputSHA256": binding.sha256,
             "inputModality": binding.modality.rawValue, "outputSHA256": take.take.output.sha256,
             "compiledSHA256": FileDigest.sha256(of: Data(compiled.text.utf8)), "durationSeconds": seconds,
-            "providerRequestID": requestID, "submittedEnvelope": envelope, "nativeBatchApproved": true,
+            "providerRequestID": requestID, "submittedEnvelope": envelope, "nativeBatchApproved": nativeBatchApproved,
             "liveProvider": false, "semanticGenerationQualityClaim": false] as [String: Any]
         try driver.record("actual source-mode provider request", fields: evidence)
         try await Task.detached { try uploadedBytes.write(to: output.appendingPathComponent("source-provider-upload.bin")) }.value

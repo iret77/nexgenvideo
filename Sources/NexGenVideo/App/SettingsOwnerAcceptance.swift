@@ -47,11 +47,13 @@ enum SettingsOwnerAcceptance {
         var knownProjects: [ProjectEntry] = []
         var catalogRefreshing = false
         var catalogRefreshRequests = 0
+        var storedKeyValues = Set<String>()
 
         init(defaults: UserDefaults, directory: URL) { self.defaults = defaults; self.directory = directory }
         func key(_ name: String, value: String?) -> Bool {
             guard !rejectSecureWrite else { return false }
             keys[name] = value
+            if let value { storedKeyValues.insert(value) }
             return true
         }
         func file(_ name: String) -> URL { directory.appendingPathComponent(name) }
@@ -111,17 +113,33 @@ enum SettingsOwnerAcceptance {
         guard let defaults = UserDefaults(suiteName: suite) else { throw GateBlocked("The isolated Settings store could not be opened.") }
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(scale, forKey: AppTheme.Typography.scaleKey)
+        // Every UserDefaults instance reads the argument domain first, so a launch argument would mask the picker's writes.
+        guard UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)[AppTheme.Typography.scaleKey] == nil,
+              defaults.double(forKey: AppTheme.Typography.scaleKey) == scale else {
+            throw GateBlocked("A launch argument overrides the isolated interface scale.")
+        }
         let local = LocalState(defaults: defaults, directory: directory)
         for name in ["cache.bin", "index.bin", "model.bin"] { try Data(repeating: 7, count: 128).write(to: local.file(name)) }
         let preferences = ModelPreferences(defaults: defaults)
         let catalog = ModelCatalog(preferences: preferences)
         guard let entry = FalModelRegistry.model(for: "fal-ai/qwen-image")?.entry else { throw GateBlocked("The actual image adapter fixture is missing.") }
         catalog.load(entries: [entry])
-        let store = ModelCapabilityResearchStore(fileURL: directory.appendingPathComponent("research.v1.json"))
+        // The store accepts only Application Support or the temporary directory; this one is the isolated home's.
+        let storeURL = AppPaths.applicationSupport.appendingPathComponent("ModelCapabilityResearch", isDirectory: true)
+            .appendingPathComponent(suite + ".json")
+        guard storeURL.standardizedFileURL.resolvingSymlinksInPath().path
+            .hasPrefix(isolatedHome.standardizedFileURL.resolvingSymlinksInPath().path + "/") else {
+            throw GateBlocked("The platform did not isolate the capability research store.")
+        }
+        let store = ModelCapabilityResearchStore(fileURL: storeURL)
+        let researchRuns = ResearchRunCounter()
+        let cancelledRunWait = Duration.seconds(ModelCapabilityResearchController.maximumResearchDurationSeconds)
         let research = ModelCapabilityResearchController(store: store, locateExecutable: { URL(fileURLWithPath: "/native-acceptance/fake-claude") },
             probe: { .init(executableURL: $0, version: "2.0.0", verifiedFlags: ClaudeCapabilityResearchProbe.requiredFlags) },
             research: { request, _ in
-                try await Task.sleep(for: .milliseconds(750))
+                // The first run stays in progress until the native Cancel ends it.
+                let first = await researchRuns.next() == 1
+                try await Task.sleep(for: first ? cancelledRunWait : .milliseconds(750))
                 guard let host = request.allowedSourceHosts.first else { throw GateBlocked("No source authority is available.") }
                 let evidence = CapabilityEvidenceV1(sourceURL: "https://" + host + "/native-acceptance-synthetic",
                     sourceTitle: "Synthetic native UI acceptance evidence; no research was executed", observedAt: request.observedAt,
@@ -138,6 +156,7 @@ enum SettingsOwnerAcceptance {
         controller.show()
         defer { controller.close() }
         let driver = ProductionVisualSourcesDriver(window: window, output: output, name: name)
+        driver.interfaceScale = { AppTheme.Typography.validatedScale(defaults.double(forKey: AppTheme.Typography.scaleKey)) }
         do {
             try await driver.wait("actual Settings window") { probe("settings.tab.general", in: window) != nil }
             let alternateScale = scale == 1.25 ? 1.5 : 1.25
@@ -194,16 +213,20 @@ enum SettingsOwnerAcceptance {
             }
             try driver.capture("models-refreshing", target: window)
             local.catalogRefreshing = false
-            catalog.setProviderDiscoveryState(.ready(modelCount: 1), for: .fal)
+            let discovered = FalModelRegistry.discoveredEntries(availableModelIds: [entry.id])
+            catalog.applyDiscovered(discovered, for: .fal)
+            catalog.setProviderDiscoveryState(.ready(modelCount: discovered.count), for: .fal)
             try await driver.wait("model refresh finished and can be requested again") {
                 driver.state("settings.catalog.refresh", in: window) == true
                     && driver.text("settings.provider.status.fal", in: window) == "Key saved"
             }
             try await tab(.models, driver: driver, window: window)
-            try await driver.fill("settings.models.search", value: "no-such-native-model", in: window)
-            try await driver.wait("native catalog search excludes unmatched model") { probe("settings.models.enabled." + entry.id, in: window) == nil }
-            try await driver.fill("settings.models.search", value: "", in: window)
             let modelID = "settings.models.enabled." + entry.id
+            try await driver.wait("discovered model listed as runnable") { probe(modelID, in: window) != nil }
+            try await driver.fill("settings.models.search", value: "no-such-native-model", in: window)
+            try await driver.wait("native catalog search excludes unmatched model") { probe(modelID, in: window) == nil }
+            try await driver.fill("settings.models.search", value: "", in: window)
+            try await driver.wait("cleared search lists the model again") { probe(modelID, in: window) != nil }
             guard catalog.productionRouteCandidates(activation: services.activation()).contains(where: {
                 $0.modelID == entry.id && $0.candidate.providerActivated && $0.candidate.liveAvailable
             }) else { throw GateBlocked("The actual supported generation model was not executable before its visibility change.") }
@@ -271,7 +294,8 @@ enum SettingsOwnerAcceptance {
             try await driver.wait("native key removal") { local.keys["fal"] == nil }
             try driver.capture("reopened", target: window)
             return ["schema": "native-settings-owner/v1", "scale": scale, "nativePointerAndKeyboard": true,
-                "realPackInstallerAndLoad": true, "realNetworkRequests": 0, "realCredentials": false,
+                "realPackInstallerAndLoad": true, "realNetworkRequests": 0,
+                "realCredentials": !local.storedKeyValues.isSubset(of: [fakeKey, "native-acceptance-not-a-real-agent-key"]),
                 "localFakes": ["credential vault", "CLI availability", "research backend/evidence", "notification authorization",
                     "MCP service lifecycle", "derived cache/index/model files", "catalog HTTP transport", "application relaunch"],
                 "driver": driver.result(), "recoveryUpgrade": "separate actual project enrollment acceptance required"]
@@ -311,7 +335,7 @@ enum SettingsOwnerAcceptance {
             guard !local.rejectSecureWrite else { return false }
             local.secureValues[account] = value; return true
         }, load: { local.secureValues[$0] }, delete: { local.secureValues[$0] = nil }),
-            makeAccount: { "native-acceptance." + UUID().uuidString })
+            makeAccount: { "external-mcp.native-acceptance-" + UUID().uuidString.lowercased() })
         let provider = ProviderSettingsConnections(loadKey: { local.keys[$0.id] }, saveKey: { local.key($1.id, value: $0) },
             deleteKey: { local.key($0.id, value: nil) }, oauthConnected: { local.oauth.contains($0.id) }, signOut: {
                 guard !local.rejectSecureWrite else { return false }
@@ -545,7 +569,7 @@ enum SettingsOwnerAcceptance {
     }
 
     private static func type(_ id: String, value: String, driver: ProductionVisualSourcesDriver, window: NSWindow) async throws {
-        try await driver.click(id, in: window)
+        try await driver.clickField(id, in: window)
         try await driver.wait("native Settings text focus") { (window.firstResponder as? NSTextView)?.isEditable == true }
         guard let field = window.firstResponder as? NSTextView else { throw GateBlocked("The native Settings field did not own text input.") }
         try driver.pressKey(0, characters: "a", modifiers: .command, in: window)
@@ -577,4 +601,9 @@ enum SettingsOwnerAcceptance {
             !window.isVisible || !window.isKeyWindow || button.window == nil || button.isHiddenOrHasHiddenAncestor
         }
     }
+}
+
+private actor ResearchRunCounter {
+    private var count = 0
+    func next() -> Int { count += 1; return count }
 }

@@ -46,6 +46,10 @@ CAPTURES = {
     "reload-retry-loading", "reload-recovered-editor",
 }
 
+# The fixed FileDialogUI appnle scenario: New cancel, New, two imports, export, Save As, three opens.
+DIALOGS = (("cancel", "file-panel-cancel"), ("save", "save-panel"), ("open", "file-panel"), ("open", "file-panel"),
+    ("save", "save-panel"), ("save", "save-panel"), ("open", "file-panel"), ("open", "file-panel"), ("open", "file-panel"))
+
 
 def sha(value):
     return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
@@ -58,11 +62,41 @@ def local(directory, name):
     return file if file.is_file() and not file.is_symlink() else None
 
 
+def dialog_steps(output, interactions):
+    report = output / "dialogs-appnle"
+    panels = [(index, item) for index, item in enumerate(interactions) if "dialogTestStep" in item]
+    steps = local(report, "dialog-test-steps")
+    if report.is_symlink() or steps is None or steps.read_text() != str(len(DIALOGS)) or len(panels) != len(DIALOGS):
+        return False
+    pids = set()
+    for number, ((_, item), (action, kind)) in enumerate(zip(panels, DIALOGS), 1):
+        prefix = "file-panel-" + str(number) + "-"
+        visible = json.loads(local(report, prefix + "visible.json").read_text())
+        if (item.get("kind") != kind or item.get("dialogTestStep") != number or item.get("externalInput") != prefix + "input.json"
+            or visible.get("step") != number or visible.get("action") != action or type(visible.get("window")) is not int
+            or visible["window"] <= 0 or item.get("dismissedWindow") != visible["window"]):
+            return False
+        pids.add(visible.get("pid"))
+        if action != "save":
+            proof = json.loads(local(report, prefix + ("cancel-action.json" if action == "cancel" else "default-action.json")).read_text())
+            if (proof.get("sentEscape" if action == "cancel" else "sentReturn") is not True or proof.get("window") != visible["window"]
+                or not proof.get("visibleTargetWindows") or proof["visibleTargetWindows"][0] != visible["window"]):
+                return False
+    home_new = [index for index, item in enumerate(interactions) if item.get("kind") == "pointer" and item.get("id") == "home.new"]
+    return len(pids) == 1 and type(next(iter(pids))) is int and bool(home_new) and panels[0][0] < home_new[0] < panels[1][0]
+
+
 def validate(row, output, scale):
     try:
         if row["scale"] != scale or scale not in (1, 1.25, 1.5) or row["viewport"] != [960, 640]:
             return False
-        if row["homeViewport"] != [960, 720] or not all(row.get(key) is True for key in ROOT_FLAGS):
+        width, height = row["homeRequestedViewport"]
+        fx, fy, fw, fh = row["homeRequestedFrame"]
+        vx, vy, vw, vh = row["homeVisibleFrame"]
+        fits = vx <= fx and vy <= fy and fx + fw <= vx + vw and fy + fh <= vy + vh
+        # Home keeps the widened frame it fits in; below a 720-pt minimum it must fill the visible height.
+        if (row["homeViewport"] != [width, height] or width != 960 or fw != 960 or not fits or height > 720
+            or not (fh == vh or height >= 700) or not all(row.get(key) is True for key in ROOT_FLAGS)):
             return False
         original, copied = uuid.UUID(row["originalID"]), uuid.UUID(row["copyID"])
         if original == copied or not sha(row["timelineSHA256"]):
@@ -71,6 +105,11 @@ def validate(row, output, scale):
         for value, required in ((editing, EDIT_FLAGS), (viewing, VIEW_FLAGS), (help_row, HELP_FLAGS)):
             if not all(value.get(key) is True for key in required):
                 return False
+        submissions = help_row["feedbackSubmissions"]
+        if (set(submissions) != {"beforeOpen", "afterClose"}
+            or any(type(submissions[key]) is not int or submissions[key] < 0 for key in submissions)
+            or submissions["afterClose"] != submissions["beforeOpen"]):
+            return False
         if (viewing["nativeWorkspaces"] != ["media", "production", "postproduction", "export", "edit"]
             or viewing["nativeLayouts"] != ["default", "media", "vertical"] or editing["fps"] != 25
             or editing["insertFrames"] != 125 or editing["overwriteFrames"] != 100
@@ -222,7 +261,7 @@ def validate(row, output, scale):
             return False
         if not reload_retry(row["reload"], directory, interactions):
             return False
-        return True
+        return dialog_steps(output, interactions)
     except (KeyError, TypeError, ValueError, OSError, AttributeError):
         return False
 

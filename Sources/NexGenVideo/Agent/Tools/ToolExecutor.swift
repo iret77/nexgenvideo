@@ -313,6 +313,7 @@ final class ToolExecutor {
             tool: tool,
             declaredPack: declaration.packName,
             declaredBinding: declaration.binding,
+            declaredProductionContract: declaration.productionContract,
             bindingResolution: ProjectPluginSettings.bindingResolution(
                 projectURL: FrameInventory.projectHome(of: dataRoot)
             )
@@ -568,8 +569,9 @@ final class ToolExecutor {
                     let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root,
                         expectedPack: declaration.binding, expectedProductionContract: declaration.productionContract)
                     if workflow?.isProductionV2 == true {
+                        // V2 render lineage needs the assembled film; the assembly writer captures it.
                         try await editor.pipelineAgentHarness.recordPhaseMutation(phase: phase, dataRoot: root,
-                            captureLineage: captureLineage, declaredPack: declaration.packName,
+                            captureLineage: captureLineage && phase != "render", declaredPack: declaration.packName,
                             declaredBinding: declaration.binding, declaredProductionContract: declaration.productionContract)
                     } else {
                         try await phaseMutationRecorder(editor, phase, root, captureLineage,
@@ -585,6 +587,11 @@ final class ToolExecutor {
                             + "Repair the phase record before approval: \(error.localizedDescription)"
                     )
                 }
+            }
+            if ProductionWorkflowV2.newWriterNames.contains(tool.rawValue), !result.isError,
+               result.turnDisposition == .continueTurn {
+                // These writers record their own phase change; the visible project state still has to follow it.
+                await editor.refreshEngineState()
             }
             // Record any edit that actually changed the timeline so `undo` can revert it.
             if tool != .undo, !result.isError, editor.timeline != before,

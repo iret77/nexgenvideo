@@ -48,7 +48,7 @@ def extended_fixture(output):
     p["requestParametersJSON"] = '{"image_url":"$reference:0"}'
     evidence, result = archive("upscale", p, {"image_url": "https://media.invalid/stage.png"}, b"source-image", image=True)
     evidence.update(outputSHA256=hashlib.sha256(result).hexdigest(), uploadedSHA256=hashlib.sha256(b"source-image").hexdigest(),
-        discardDidNotDispatch=True, nativeUndoRedo=True, originalRetained=True)
+        discardDidNotDispatch=True, discardRequests=0, nativeUndoRedo=True, originalRetained=True)
     rerun = {"schema": "generation-package/v1", "id": "d" * 64, "payload": copy.deepcopy(p)}
     rerun["payload"]["destination"]["linkedSourcesSHA256"] = "e" * 64
     rerun_name = prefix + "/upscale-rerun-discard-package.json"
@@ -79,13 +79,13 @@ def extended_fixture(output):
         evidence["submitFormat"] = "canonical-mcp-arguments"
         if index == 0:
             evidence.update(sourceTrimStartFrames=30, sourceFramesConsumed=60, sourceFPS=30, nativeDiscardAndApproval=True,
-                discardQuiescenceSeconds=1.1, discardQuiescenceChecks=20, discardCallsAfter=0, discardUploadsAfter=0,
+                discardQuiescenceSeconds=1.1, discardQuiescenceChecks=20, discardCallsAfter=0, discardUploadsAfter=0, discardSpendEventsAfter=0,
                 originalClipRetained=True, decodedSourceDurationSeconds=2, inputSHA256=hashlib.sha256(source).hexdigest(), outputSHA256=hashlib.sha256(result).hexdigest())
         elif index == 1:
             evidence.update(lyricsPreserved=True, compiledDirectionMatched=True, originalRetained=True,
                 sourceFPS=30, sourceTrimStartFrames=30, sourceFramesConsumed=60, decodedSourceDurationSeconds=2, additionalAudioTrack=True)
         else:
-            evidence.update(previewDurationSeconds=2, previewHasNoAudio=True, sourceAndPriorSFXRetained=True,
+            evidence.update(previewDurationSeconds=2, previewAudioTracks=0, previewHasNoAudio=True, sourceAndPriorSFXRetained=True,
                 previewSHA256=hashlib.sha256(source).hexdigest(), composedIntent=composed, direction=direction,
                 mood="Ambient", character=["Sparse", "Warm"], panelDirection=panel_direction, compiledDirectionMatched=True,
                 dialogModelAndInputDisabled=True, nativeStaleBindingUndo=True, staleBindingError="The music input changed. Prepare the direction again.",
@@ -117,7 +117,7 @@ def extended_fixture(output):
     inputs += [{"kind": "menu", "id": "music.actions", "closed": True, "path": path}
         for path in (["Use Timeline Video"], ["Mood", "Ambient"], ["Mood", "Ambient"])]
     inputs += [{"kind": "text", "field": {"id": key, "expected": direction if key == "agent.dialog.direction" else panel_direction if key == "music.intent" else "Actual user text", "actual": direction if key == "agent.dialog.direction" else panel_direction if key == "music.intent" else "Actual user text",
-        "stage": "commit-requested", "commitInput": "Tab"}}
+        "stage": "commit-requested", "commitInput": "Typing" if key == "music.intent" or (key.startswith("generation.edit.") and key != "generation.edit.duration") else "Tab"}}
         for key, count in {"generation.edit.intent": 4, "generation.edit.lyrics": 1, "agent.dialog.direction": 1, "music.intent": 1, "generation.edit.duration": 1}.items()
         for _ in range(count)]
     images = [prefix + "/native-" + label + ".png" for label in IMAGES]
@@ -211,6 +211,15 @@ class ManualAudioEvidenceTests(unittest.TestCase):
         changed = copy.deepcopy(self.row)
         changed["interactions"] = [item for item in changed["interactions"] if item.get("id") != "generation.edit.instrumental"]
         self.assertFalse(self.accepts(changed))
+
+    def test_each_observed_generation_claim_is_required(self):
+        for index, key, value in ((3, "discardDidNotDispatch", False), (3, "discardRequests", 1), (3, "nativeUndoRedo", False),
+            (3, "originalRetained", False), (4, "nativeDiscardAndApproval", False), (4, "originalClipRetained", False),
+            (4, "discardSpendEventsAfter", 1), (5, "lyricsPreserved", False), (5, "compiledDirectionMatched", False),
+            (5, "originalRetained", False), (6, "previewHasNoAudio", False), (6, "previewAudioTracks", 1),
+            (6, "sourceAndPriorSFXRetained", False), (6, "compiledDirectionMatched", False), (8, "instrumental", False)):
+            changed = copy.deepcopy(self.row); changed["interactions"][index]["evidence"][key] = value
+            with self.subTest(index=index, key=key): self.assertFalse(self.accepts(changed))
 
     def test_decoded_duration_tolerance_matches_native_check(self):
         self.row["interactions"][8]["evidence"]["decodedFixtureDurationSeconds"] = 2.99998

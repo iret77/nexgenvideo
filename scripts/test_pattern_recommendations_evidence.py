@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+import yaml
 
 from pattern_recommendations_evidence import validate
 
@@ -28,7 +29,14 @@ def pattern_fixture(directory):
     write_bytes("pattern-selected.recommendations.json", provider_bytes)
     signature = write("pattern-selected.pattern.json", {"id": pattern_id, "asl_range": {"basis": "inferred"}})
     project = b"project: isolated-validator\n"
-    gates = b"brief: pending\n"
+    def gates_yaml(stamp, order):
+        rows = {"analysis": "  analysis:\n    approved: true\n    approved_at: '2026-01-01T00:00:00Z'\n    approved_by: user\n    state: approved\n"}
+        for phase in ("brief", "production_design"):
+            rows[phase] = f"  {phase}:\n    approved: false\n    notes: rewound @ {stamp}\n    state: pending\n"
+        return ("project: isolated-validator\nschema: gates/v2\ngates:\n" + "".join(rows[phase] for phase in order)).encode()
+    gates = gates_yaml("2026-01-01T00:00:01Z", ("analysis", "brief", "production_design"))
+    def rewound(number):
+        return gates_yaml(f"2026-01-01T00:00:{number + 1:02d}Z", ("production_design", "brief", "analysis"))
     interactions = []
     def state(stage, selected_id, number, restored, copy_of=None):
         if copy_of:
@@ -42,7 +50,7 @@ def pattern_fixture(directory):
         decision_id = f"00000000-0000-0000-0000-{number:012d}" if number else None
         brief = ("project: isolated-validator\ndirector_pattern: " + (selected_id or "null") + "\ngenerator: "
                  + ("brief-native@pattern-selection/" + decision_id if decision_id else "initial") + "\n").encode()
-        files = {"project.yaml": project, "brief.yaml": brief, "gates.yaml": gates}
+        files = {"project.yaml": project, "brief.yaml": brief, "gates.yaml": rewound(number) if number else gates}
         if decision_id:
             prefix = "brief/pattern-selections/" + decision_id
             decision = {"schema": "native-pattern-selection/v1", "id": decision_id,
@@ -99,7 +107,9 @@ def pattern_fixture(directory):
                   "responseBinding": binding(raw, excluded), "index": None if excluded else "42", "confidenceCoverage": "0.3|0.4",
                   "library": f"{len(scored)}/{len(scored + unscored + invalid)}"})
     pointer("production.pattern.choose." + pattern_id)
-    interactions.append({"kind": "text", "field": {"id": "production.pattern.reason", "actual": "A deliberate validator fixture choice."}})
+    interactions.append({"kind": "text", "field": {"id": "production.pattern.reason", "expected": "A deliberate validator fixture choice.",
+                                                   "actual": "A deliberate validator fixture choice.", "stage": "commit-requested",
+                                                   "commitInput": "Typing"}})
     pointer("production.pattern.acknowledge")
     pointer("production.pattern.confirm")
     selected = retained("selected", pattern_id, 1, False)
@@ -119,13 +129,11 @@ def pattern_fixture(directory):
         images.append(name)
     evidence = {"interactions": interactions, "screenshots": images, "progress": "native-pattern.json"}
     write("native-pattern.json", {"interactions": interactions, "screenshots": images, "failure": None})
-    result = {key: True for key in ("nativeRecommendations", "exactProviderResult", "nativeExcludeInclude",
-                                   "persistedWarnings", "nativeUndoRedo", "nativeNoPattern", "staleSnapshotRejected", "gatesUnchanged")}
-    result.update(nativeDeliberateChoice=True, liveProvider=False, patternID=pattern_id, evidenceBasis="inferred",
+    result = dict(nativeDeliberateChoice=True, liveProvider=False, patternID=pattern_id, evidenceBasis="inferred",
                   providerSHA256=sha(provider_bytes), decisionSHA256=sha((directory / "pattern-decision.json").read_bytes()), evidence=evidence)
     write("pattern-result.json", result)
-    for name in ("pattern-gates-before.yaml", "pattern-gates-after.yaml"):
-        write_bytes(name, gates)
+    write_bytes("pattern-gates-before.yaml", gates)
+    write_bytes("pattern-gates-after.yaml", rewound(4))
     return pattern_id
 
 
@@ -189,9 +197,39 @@ class PatternEvidenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate(self.root)
 
+    def change_gates(self, raw, update):
+        value = yaml.safe_load(raw)
+        update(value["gates"])
+        return yaml.safe_dump(value).encode()
+
+    def test_brief_rewind_restamps_notes_without_changing_approval(self):
+        self.assertNotEqual((self.root / "pattern-gates-before.yaml").read_bytes(), (self.root / "pattern-gates-after.yaml").read_bytes())
+        self.assertEqual(validate(self.root)["patternID"], self.pattern_id)
+
     def test_phase_was_approved(self):
-        self.write_bytes("pattern-gates-after.yaml", b"brief: approved\n")
-        with self.assertRaises(ValueError):
+        raw = (self.root / "pattern-gates-after.yaml").read_bytes()
+        self.write_bytes("pattern-gates-after.yaml", self.change_gates(raw, lambda gates: gates["brief"].update(
+            approved=True, state="approved", approved_at="2026-01-01T00:00:09Z", approved_by="user")))
+        with self.assertRaisesRegex(ValueError, "changed phase approval"):
+            validate(self.root)
+
+    def test_retained_write_cannot_drop_an_upstream_approval(self):
+        state = json.loads((self.root / "pattern-state-redo.json").read_text())
+        record = next(row for row in state["files"] if row["canonicalPath"] == "gates.yaml")
+        raw = (self.root / record["retainedPath"]).read_bytes()
+        changed = self.write_bytes(record["retainedPath"], self.change_gates(raw, lambda gates: gates.update(
+            analysis={"approved": False, "notes": "rewound @ 2026-01-01T00:00:04Z", "state": "pending"})))
+        record["sha256"] = self.sha(changed)
+        self.write("pattern-state-redo.json", state)
+        self.change_interactions(lambda rows: next(row for row in rows if row.get("label") == "pattern persisted redo").update(evidence=state))
+        with self.assertRaisesRegex(ValueError, "project identity or approval"):
+            validate(self.root)
+
+    def test_evidence_must_start_at_an_unapproved_brief(self):
+        for name in ("pattern-gates-before.yaml", "pattern-gates-after.yaml"):
+            raw = (self.root / name).read_bytes()
+            self.write_bytes(name, self.change_gates(raw, lambda gates: gates["brief"].update(approved=True, state="approved")))
+        with self.assertRaisesRegex(ValueError, "unapproved Brief"):
             validate(self.root)
 
     def test_screenshot_missing(self):
@@ -211,6 +249,19 @@ class PatternEvidenceTests(unittest.TestCase):
         value = json.loads((self.root / ("pattern-state-" + other + ".json")).read_text())
         self.write("pattern-state-" + stage + ".json", value)
         self.change_interactions(lambda rows: next(row for row in rows if row.get("label") == "pattern persisted " + stage).update(evidence=value))
+
+    def test_repeated_driver_settling_rows_are_not_pattern_observations(self):
+        def settle(rows):
+            for index in range(len(rows), 0, -1):
+                rows.insert(index, {"kind": "verified-state", "label": "text field presentation", "evidence": {}})
+                rows.insert(index, {"kind": "verified-state", "label": "local button readiness", "evidence": {}})
+        self.change_interactions(settle)
+        self.assertEqual(validate(self.root)["patternID"], self.pattern_id)
+
+    def test_repeated_owner_observation_is_still_rejected(self):
+        self.change_interactions(lambda rows: rows.append(copy.deepcopy(next(row for row in rows if row.get("label") == "pattern visible provider values"))))
+        with self.assertRaises(ValueError):
+            validate(self.root)
 
     def test_plain_z_keys_do_not_prove_document_undo(self):
         self.change_interactions(lambda rows: [row.update(modifiers=row["modifiers"] & ~(1 << 20))
@@ -240,6 +291,11 @@ class PatternEvidenceTests(unittest.TestCase):
     def test_stale_refusal_cannot_hide_an_actual_project_write(self):
         self.replace_snapshot("after-stale", "none")
         with self.assertRaisesRegex(ValueError, "state sequence"):
+            validate(self.root)
+
+    def test_stale_refusal_must_observe_an_unchanged_brief(self):
+        self.change_interactions(lambda rows: next(row["evidence"] for row in rows if row.get("label") == "pattern stale snapshot refused").update(briefUnchanged=False))
+        with self.assertRaisesRegex(ValueError, "stale snapshot"):
             validate(self.root)
 
     def test_excluded_choice_must_be_actually_disabled(self):
@@ -312,6 +368,14 @@ class PatternEvidenceTests(unittest.TestCase):
                     rows.insert(index + 1, action)
                 self.change_interactions(move)
                 with self.assertRaisesRegex(ValueError, "choose/save interval"):
+                    validate(self.root)
+
+    def test_reason_must_be_typed_into_its_live_field(self):
+        for key, value in (("commitInput", "Tab"), ("commitInput", None), ("stage", "type"), ("expected", "Another reason.")):
+            with self.subTest(key=key, value=value):
+                pattern_fixture(self.root)
+                self.change_interactions(lambda rows: next(row for row in rows if row.get("kind") == "text")["field"].update({key: value}))
+                with self.assertRaisesRegex(ValueError, "actual field"):
                     validate(self.root)
 
     def test_duplicate_visible_state_cannot_shadow_another_observation(self):

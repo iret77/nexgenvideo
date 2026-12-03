@@ -33,12 +33,12 @@ def object_context_fixture(directory, expected_scale=None):
         (case / "actual-assembled-source.mov").write_bytes(b"isolated validator movie fixture")
         (case / "actual-input-reference").write_bytes(b"isolated validator reference fixture")
         output_sha, reference_sha = sha(case / "actual-assembled-source.mov"), sha(case / "actual-input-reference")
-        package_id = "a" * 64
+        package_id, reference_id = "a" * 64, "pipeline-reference:production_design/refs/reference.png"
         generation = {"model": "fixture-model", "generationPackageID": package_id}
         put(case / "actual-generation-input.json", generation)
         put(case / "actual-generation-package.json", {"schema": "generation-package/v1", "id": package_id,
             "payload": {"generationInput": {"model": "fixture-model"}, "prompt": "Compiled fixture prompt",
-                        "references": [{"assetID": "reference", "sourceSHA256": reference_sha}]}})
+                        "references": [{"assetID": reference_id, "sourceSHA256": reference_sha}]}})
         put(case / "actual-output-receipt.json", {"projectKey": "project", "assetID": "event", "input": {"model": "fixture-model"},
             "package": {"id": package_id}, "output": {"sha256": output_sha}})
         put(case / "actual-take.json", {"schema": "production-render-record/v1", "projectKey": "project", "shotID": "shot",
@@ -69,17 +69,18 @@ def object_context_fixture(directory, expected_scale=None):
         record("canonical character usage navigation", {"entityKind": "character", "entityID": "performer", "shotID": "shot",
             "inspectedShotID": "shot", "visibleShotLabel": "Shot 1", "bibleSHA256": sha(case / "actual-bible.json"),
             "planSHA256": sha(case / "actual-production-plan.json")})
-        for control in ("production.plan.select.shot", "production.object.clip.clip", "asset.media.original.reference",
-                        "asset.media.original.reference", "production.object.shot.shot", "agent.history.select.old-session"):
+        for control in ("production.plan.select.shot", "production.object.clip.clip", "asset.media.original." + reference_id,
+                        "asset.media.original." + reference_id, "production.object.shot.shot", "agent.history.select.old-session"):
             if control == "agent.history.select.old-session":
                 actions.append({"kind": "text", "field": {"id": "agent.history.search", "expected": legacy["title"], "actual": legacy["title"]}})
             pointer(control)
-        nav = {"shotID": "shot", "clipID": "clip", "mediaID": "media", "referenceAssetID": "reference",
-               "generationPackageID": package_id, "modelID": "fixture-model", "outputSHA256": output_sha, "isolatedReferencePath": "media/reference.png",
+        nav = {"shotID": "shot", "clipID": "clip", "mediaID": "media", "referenceAssetID": reference_id,
+               "generationPackageID": package_id, "modelID": "fixture-model", "outputSHA256": output_sha, "isolatedReferencePath": "pipeline/production_design/refs/reference.png",
+               "referenceKind": "project", "visibleReferencePath": "production_design/refs/reference.png",
                "referenceSHA256": reference_sha, "visibleModelID": "fixture-model", "visibleSubmittedPrompt": "Compiled fixture prompt",
-               "visibleGenerationReceipt": "Verified", "changedOriginalRefused": True,
+               "visibleGenerationReceipt": "Verified",
                "visiblePlacedRelation": "Shot 1 · Placed clip", "visibleReferenceRelation": "Shot 1 · Reference input",
-               "changedOriginalError": "The original input revision changed. Relink the recorded source before opening it."}
+               "changedOriginalError": "The original input revision changed. Restore the recorded project file before opening it."}
         record("verified object navigation", nav)
         for kind in ("shot", "timeline", "source"):
             captured = {"workspace": "production" if kind == "shot" else "edit", "editingFPS": 30, "timelineFrame": 45,
@@ -111,8 +112,9 @@ def object_context_fixture(directory, expected_scale=None):
         record("before native history Save", {"documentDirty": True})
         actions.append({"kind": "keyboard", "code": 1, "characters": "s", "modifiers": 1 << 20})
         history = {"sessionID": "old-session", "sourceSessionID": "retained", "legacyFormatFixture": True, "oldMessageCount": 2, "continuedTurns": 3,
-                   "prefixSHA256": sha(case / "history-prefix-before.json"), "deleteCancelled": True, "nativeDeleteConfirmed": True,
-                   "nativeSaveReopen": True, "otherConversationsPreserved": True, "originalPackageSHA256": "original",
+                   "prefixSHA256": sha(case / "history-prefix-before.json"), "sessionRetainedAfterCancel": True,
+                   "sessionPresentAfterConfirm": False, "documentDirtyAfterSave": False, "sessionPresentAfterReopen": False,
+                   "originalPackageSHA256": "original",
                    "originalPackageAfterSHA256": "original", "renderedFontPointSize": 13 * scale, "liveAgent": False}
         record("older conversation continued and deleted", history)
         (case / "native.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"isolated validator screenshot fixture" * 40)
@@ -144,6 +146,19 @@ class ProductionObjectContextEvidenceTests(unittest.TestCase):
         put(self.case / entry["progress"], {"interactions": entry["interactions"], "screenshots": entry["screenshots"], "failure": None})
         put(self.case / "object-context-result.json", entry)
         put(self.root / "object-context-result.json", entries)
+
+    def use_reference(self, reference_id, kind, isolated, shown):
+        package = json.loads((self.case / "actual-generation-package.json").read_text())
+        previous = package["payload"]["references"][0]["assetID"]
+        package["payload"]["references"][0]["assetID"] = reference_id
+        put(self.case / "actual-generation-package.json", package)
+        def update(entry):
+            for action in entry["interactions"]:
+                if action.get("kind") == "pointer" and action.get("id") == "asset.media.original." + previous:
+                    action["id"] = "asset.media.original." + reference_id
+            next(action["evidence"] for action in entry["interactions"] if action.get("label") == "verified object navigation").update(
+                referenceAssetID=reference_id, referenceKind=kind, isolatedReferencePath=isolated, visibleReferencePath=shown)
+        self.edit(update)
 
     def request(self, kind, mutate, trailing=None):
         value = json.loads((self.case / ("request-" + kind + ".json")).read_text())
@@ -352,6 +367,50 @@ class ProductionObjectContextEvidenceTests(unittest.TestCase):
         put(self.case / "legacy-source-conversation.json", [{"id": "invented", "role": "user", "blocks": []}])
         with self.assertRaises(ValueError): validate(self.root)
 
+    def test_observed_delete_cancel_confirm_and_save_states_are_required(self):
+        for key, value in (("sessionRetainedAfterCancel", False), ("sessionPresentAfterConfirm", True),
+                           ("sessionPresentAfterReopen", True), ("documentDirtyAfterSave", True), ("documentDirtyAfterSave", None)):
+            with self.subTest(key=key, value=value):
+                self.edit(lambda entry: next(row for row in entry["interactions"] if row.get("label") == "older conversation continued and deleted")["evidence"].update({key: value}))
+                with self.assertRaises(ValueError): validate(self.root)
+                self.edit(lambda entry: next(row for row in entry["interactions"] if row.get("label") == "older conversation continued and deleted")["evidence"].update(
+                    {"sessionRetainedAfterCancel": True, "sessionPresentAfterConfirm": False, "sessionPresentAfterReopen": False, "documentDirtyAfterSave": False}))
+                validate(self.root)
+
+    def test_changed_original_requires_its_visible_refusal(self):
+        self.edit(lambda entry: next(row for row in entry["interactions"] if row.get("label") == "verified object navigation")["evidence"].update(changedOriginalError="Opened"))
+        with self.assertRaises(ValueError): validate(self.root)
+
     def test_reference_probe_must_have_isolated_relative_path(self):
         self.edit(lambda entry: next(row for row in entry["interactions"] if row.get("label") == "verified object navigation")["evidence"].update(isolatedReferencePath="../original/reference.png"))
         with self.assertRaises(ValueError): validate(self.root)
+
+    def test_project_reference_must_be_the_exact_previewed_file(self):
+        reference = "pipeline-reference:production_design/refs/reference.png"
+        for shown in ("production_design/refs/other.png", "../production_design/refs/reference.png", "", None):
+            with self.subTest(shown=shown):
+                self.use_reference(reference, "project", "pipeline/production_design/refs/reference.png", shown)
+                with self.assertRaisesRegex(ValueError, "exact project-local reference"): validate(self.root)
+        for reference_id, isolated in (("pipeline-reference:production_design/refs/other.png", "pipeline/production_design/refs/reference.png"),
+                                       (reference, "pipeline/production_design/refs/other.png")):
+            with self.subTest(reference_id=reference_id, isolated=isolated):
+                self.use_reference(reference_id, "project", isolated, "production_design/refs/reference.png")
+                with self.assertRaisesRegex(ValueError, "exact project-local reference"): validate(self.root)
+
+    def test_frame_reference_id_binds_the_reference_bytes(self):
+        reference_sha = sha(self.case / "actual-input-reference")
+        self.use_reference("frame-reference:0:" + reference_sha, "project", "pipeline/frames/shot/first.png", "frames/shot/first.png")
+        self.assertEqual(len(validate(self.root)), 3)
+        self.use_reference("frame-reference:0:" + "b" * 64, "project", "pipeline/frames/shot/first.png", "frames/shot/first.png")
+        with self.assertRaisesRegex(ValueError, "exact project-local reference"): validate(self.root)
+
+    def test_library_reference_cannot_replace_the_project_reference(self):
+        pipeline = "pipeline-reference:production_design/refs/reference.png"
+        for reference_id, kind, isolated, shown in (
+                ("library-asset", "library", "media/reference.png", None),
+                ("library-asset", "project", "media/reference.png", "media/reference.png"),
+                (pipeline, "library", "pipeline/production_design/refs/reference.png", "production_design/refs/reference.png"),
+                (pipeline, None, "pipeline/production_design/refs/reference.png", "production_design/refs/reference.png")):
+            with self.subTest(reference_id=reference_id, kind=kind):
+                self.use_reference(reference_id, kind, isolated, shown)
+                with self.assertRaisesRegex(ValueError, "project-local conditioning reference"): validate(self.root)

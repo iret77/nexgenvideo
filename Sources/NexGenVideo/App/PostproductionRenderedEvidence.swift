@@ -115,8 +115,35 @@ enum PostproductionRenderedEvidence {
     static func requireForeground(_ raster: Raster, directory: URL) throws {
         let foreground = [UInt8](try Data(contentsOf: directory.appendingPathComponent("Foreground.rgba")))
         guard PostproductionControlsAcceptance.difference(foreground, raster.pixels) <= 3 else {
-            throw failed("The baseline does not show the foreground source in its original orientation.")
+            let detail = try deviation(raster, foreground: foreground, directory: directory)
+            throw failed("The baseline does not match the foreground source. " + detail)
         }
+    }
+
+    // Tells a flipped, covered or tone-shifted baseline apart in the failure itself.
+    private static func deviation(_ raster: Raster, foreground: [UInt8], directory: URL) throws -> String {
+        let background = [UInt8](try Data(contentsOf: directory.appendingPathComponent("Background.rgba")))
+        guard raster.width == 320, raster.height == 180, raster.pixels.count == foreground.count,
+              background.count == foreground.count else { return "The compared dimensions differ." }
+        let row = raster.width * 4
+        let flipped: [UInt8] = (0..<raster.height).reversed().flatMap { raster.pixels[($0 * row)..<(($0 + 1) * row)] }
+        var bars = 0, shift = 0, samples = 0
+        for y in 10..<170 {
+            for x in Array(10..<70) + Array(90..<150) + Array(170..<310) {
+                let offset = (y * 320 + x) * 4
+                for channel in 0..<3 {
+                    let delta = Int(raster.pixels[offset + channel]) - Int(foreground[offset + channel])
+                    if x < 150 { bars = max(bars, abs(delta)) } else { shift += delta; samples += 1 }
+                }
+            }
+        }
+        func level(_ value: Double) -> String { String(format: "%.2f", value) }
+        let mean = level(PostproductionControlsAcceptance.difference(foreground, raster.pixels))
+        let mirrored = level(PostproductionControlsAcceptance.difference(foreground, flipped))
+        let covered = level(PostproductionControlsAcceptance.difference(background, raster.pixels))
+        let gradient = level(Double(shift) / Double(samples))
+        return "Mean difference \(mean), vertically flipped \(mirrored), background \(covered), "
+            + "largest solid-bar deviation \(bars), mean gradient shift \(gradient) levels."
     }
 
     static func requireChroma(_ raster: Raster, directory: URL) throws {

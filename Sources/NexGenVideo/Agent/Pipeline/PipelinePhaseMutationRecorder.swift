@@ -59,10 +59,8 @@ enum PipelinePhaseMutationRecorder {
             )
         }
         let affected = order[index...]
-        if affected.contains(where: {
-            let gate = gates.get($0)
-            return gate.state != .pending || gate.notes != nil
-        }) {
+        // A pending gate carries no approval to invalidate.
+        if affected.contains(where: { gates.get($0).state != .pending }) {
             do {
                 _ = try GatesOperations.rewindTo(
                     &gates,

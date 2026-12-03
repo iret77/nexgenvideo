@@ -12,6 +12,9 @@ import time
 from urllib.parse import unquote, urlsplit
 from file_dialog_ui import session, start, wait_for_native
 
+# The full-length song is rendered twice and played once in real time after ~9 min of intake.
+APP_BUDGET_SECONDS = 70 * 60
+
 
 def config_for():
     root = Path(os.environ["NGV_EXAMPLE_FIXTURE_ROOT"]).resolve(strict=True)
@@ -36,17 +39,21 @@ def observe_location_footer(report, pid):
     marker = report / 'hostflow-repeatable-intake-4-second-location-incomplete.png'
     progress = report / 'hostflow-repeatable-intake.json'
     result = report / 'hostflow-repeatable-intake-result.json'
-    deadline = time.monotonic() + 49 * 60
+    deadline = time.monotonic() + APP_BUDGET_SECONDS
     def check_deadline():
         if time.monotonic() >= deadline:
             raise TimeoutError('Location window observation timed out')
 
+    def uptime():
+        # The app stamps ProcessInfo.systemUptime; before Python 3.10, time.monotonic() starts at process launch.
+        return time.clock_gettime(time.CLOCK_UPTIME_RAW)
+
     def capture(window, path):
-        before = time.monotonic()
+        before = uptime()
         subprocess.run(['/usr/sbin/screencapture', '-x', '-o', '-l', str(window), str(path)],
                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                        check=True, timeout=4)
-        return before, time.monotonic(), path
+        return before, uptime(), path
 
     while not (report / 'hostflow-repeatable-intake-0-file-panel.png').is_file():
         check_deadline()
@@ -76,7 +83,7 @@ def observe_location_footer(report, pid):
                     raise ValueError('Missing delivered hover after the second location field')
             if arrival is None:
                 time.sleep(0.005 if marker.is_file() else 0.02)
-        time.sleep(max(0, arrival['observedUptime'] + 0.15 - time.monotonic()))
+        time.sleep(max(0, arrival['observedUptime'] + 0.15 - uptime()))
         captures = []
         end = time.monotonic() + 2
         while time.monotonic() < end and not result.exists():
@@ -295,27 +302,57 @@ def record_analysis_failure(report, started, state):
     copied = []
     try:
         crashes = report / "crash-reports"
-        for directory in (Path(pwd.getpwuid(os.getuid()).pw_dir) / "Library/Logs/DiagnosticReports",
-                          Path("/Library/Logs/DiagnosticReports")):
-            try:
-                candidates = sorted(directory.glob("NexGenVideo*.ips"))
-            except OSError:
-                continue
-            for path in candidates:
+        directories = (Path(pwd.getpwuid(os.getuid()).pw_dir) / "Library/Logs/DiagnosticReports",
+                       Path("/Library/Logs/DiagnosticReports"))
+        # ReportCrash writes its report after the process is gone, so a signalled app gets a bounded wait for it.
+        exit_code = state.get("nativeExit")
+        deadline = time.monotonic() + (45 if isinstance(exit_code, int) and exit_code < 0 else 0)
+        while True:
+            for directory in directories:
                 try:
-                    info = path.lstat()
-                    if path.is_symlink() or not path.is_file() or info.st_mtime < started or info.st_size > 32 * 1024 * 1024:
-                        continue
-                    crashes.mkdir(exist_ok=True)
-                    destination = crashes / (str(len(copied)) + "-" + path.name)
-                    destination.write_bytes(path.read_bytes())
-                    copied.append(dict(original=str(path), file=destination.name, bytes=info.st_size))
+                    candidates = sorted(directory.glob("NexGenVideo*.ips"))
                 except OSError:
                     continue
+                for path in candidates:
+                    try:
+                        info = path.lstat()
+                        if path.is_symlink() or not path.is_file() or info.st_mtime < started or info.st_size > 32 * 1024 * 1024:
+                            continue
+                        crashes.mkdir(exist_ok=True)
+                        destination = crashes / (str(len(copied)) + "-" + path.name)
+                        destination.write_bytes(path.read_bytes())
+                        copied.append(dict(original=str(path), file=destination.name, bytes=info.st_size))
+                    except OSError:
+                        continue
+            if copied or time.monotonic() >= deadline:
+                break
+            time.sleep(1)
+        app_logs = {}
+        # The app resolves its home through Foundation; both the fixed test home and the account home are checked.
+        for home in (os.environ.get("CFFIXED_USER_HOME"), pwd.getpwuid(os.getuid()).pw_dir):
+            if not home or "crashLog" in app_logs:
+                continue
+            crash_log = Path(home) / "Library/Logs/NexGenVideo/crash.log"
+            try:
+                info = crash_log.lstat()
+                if not crash_log.is_symlink() and crash_log.is_file() and info.st_mtime >= started and info.st_size <= 8 * 1024 * 1024:
+                    (report / "app-crash.log").write_bytes(crash_log.read_bytes())
+                    app_logs["crashLog"] = dict(path=str(crash_log), bytes=info.st_size)
+            except OSError:
+                continue
+        if native is not None:
+            try:
+                shown = subprocess.run(["/usr/bin/log", "show", "--style", "compact", "--last", "10m",
+                                        "--predicate", "processID == " + str(native.pid)],
+                                       stdin=subprocess.DEVNULL, capture_output=True, timeout=180, check=False)
+                (report / "app-unified.log").write_bytes(shown.stdout[-8 * 1024 * 1024:] + shown.stderr[-64 * 1024:])
+                app_logs["unifiedLog"] = dict(exit=shown.returncode, bytes=len(shown.stdout))
+            except (OSError, subprocess.SubprocessError) as error:
+                app_logs["unifiedLog"] = dict(error=type(error).__name__)
         with (report / ("analysis-error-" + str(time.time_ns()) + ".json")).open("x") as out:
             json.dump(dict(traceback=failure, nativePID=native.pid if native else None,
-                           nativeExitBeforeTeardown=state.get("nativeExit"), testExitBeforeTeardown=state.get("testExit"),
-                           crashReports=copied), out)
+                           nativeExitBeforeTeardown=exit_code, testExitBeforeTeardown=state.get("testExit"),
+                           crashReports=copied, appLogs=app_logs), out)
     except Exception:
         print("Private analysis failure record incomplete", file=sys.stderr)
 
@@ -346,7 +383,7 @@ def analyze():
                 state["native"] = native
                 try:
                     observer = start_footer_observer(stack, app, env, report, native)
-                    code = wait_for_native(native, client, 49 * 60)
+                    code = wait_for_native(native, client, APP_BUDGET_SECONDS)
                     if code:
                         raise RuntimeError("The private analysis failed")
                     finish_footer_observer(observer)

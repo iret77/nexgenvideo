@@ -82,7 +82,11 @@ def validate_auto_sketches(native, directory):
                 return False
             previous = position
             prefix = row["evidencePrefix"]
-            if (row.get("nativeSpendApproval") is not True or row.get("staleAssignmentRejected") is not True
+            if (type(row.get("requestsBeforeApproval")) is not int or row["requestsBeforeApproval"] != 0
+                or not isinstance(row.get("itemID"), str) or not row["itemID"] or row.get("approvedUnpricedItemIDs") != [row["itemID"]]
+                or not isinstance(row.get("staleAssignmentError"), str) or not row["staleAssignmentError"].strip()
+                or not isinstance(row.get("fingerprintBeforeStaleAssignment"), str) or not row["fingerprintBeforeStaleAssignment"]
+                or row.get("fingerprintAfterStaleAssignment") != row["fingerprintBeforeStaleAssignment"]
                 or row.get("liveProvider") is not False or row.get("livePricing") is not False
                 or prefix != "automatic-sketch-" + row["momentID"] or not files(directory, row["files"])
                 or clicks["storyboard.sketch.inspect." + row["momentID"]] < 1):
@@ -127,9 +131,17 @@ def validate(report, directory, scale):
             or viewport["width"] != 960 or viewport["height"] != 640 or viewport["textScale"] != scale
             or isinstance(backing, bool) or not isinstance(backing, (int, float)) or not math.isfinite(backing) or backing <= 0
             or frame.get("roles") != ["start", "end"] or frame.get("liveProvider") is not False
-            or not all(frame.get(key) is True for key in ("staleSelectionRejected", "oldAuditRejected", "redoPreservedSelection", "remixPreservedSelection"))
-            or not all(frame["changedEvidence"].get(key) is True for key in ("changedPipelineCopyRejected", "changedHomeSourceRejected", "restoredExactEvidence"))
-            or not all(persistence.get(key) is True for key in ("nativeSave", "candidateHistoryPreserved", "selectedFrameAndAuditsCurrent"))
+            or not all(frame.get(key) is True for key in ("staleSelectionRejected", "oldAuditRejected"))
+            or set(frame["changedEvidence"]) != {"pipelineCopy", "homeSource"}
+            or any(not sha(value.get("originalSHA256")) or not sha(value.get("replacedSHA256"))
+                   or value.get("restoredSHA256") != value["originalSHA256"] or value["replacedSHA256"] == value["originalSHA256"]
+                   or not isinstance(value.get("rejection"), str) or not value["rejection"].strip()
+                   for value in frame["changedEvidence"].values())
+            or persistence.get("editedBeforeSave") is not True or persistence.get("editedAfterSave") is not False
+            or persistence.get("selectedFrameAndAuditsCurrent") is not True
+            or not sha(frame.get("frameManifestSHA256")) or persistence.get("reopenedFrameManifestSHA256") != frame["frameManifestSHA256"]
+            or any(not sha(persistence.get(role + "IndexSHA256Before"))
+                   or persistence.get(role + "IndexSHA256After") != persistence[role + "IndexSHA256Before"] for role in ("start", "end"))
             or persistence.get("reopenMethod") != "VideoProject.load" or not files(directory, persistence["files"])
             or not validate_auto_sketches(native, directory) or not validate_busy_batch(native, directory)):
             return False
@@ -155,6 +167,7 @@ def validate(report, directory, scale):
         ids = frame["candidateIDs"]
         if (len(ids) != 3 or len(set(ids)) != 3 or not all(sha(value) for value in ids)
             or frame["selectedID"] != ids[-1] or frame["selectionHistory"] != ids
+            or frame.get("activeAfterRedo") != ids[0] or frame.get("activeAfterRemix") != ids[1]
             or start["schema"] != "production-frame-candidates/v1" or start["shotID"] != frame["shotID"]
             or start["role"] != "start" or [value["id"] for value in start["candidates"]] != ids
             or start["active"] != ids[-1] or [value["candidateID"] for value in start["decisions"]] != ids
@@ -173,6 +186,8 @@ def validate(report, directory, scale):
         if len(rendered) != 4 or len({value["candidateID"] for value in rendered}) != 4:
             return False
         generated = {value["candidateID"]: value for value in rendered}
+        if any(value["originalSHA256"] != generated[ids[0]]["imageSHA256"] for value in frame["changedEvidence"].values()):
+            return False
         image_hashes = []
         for role, index in [("start", start), ("end", end)]:
             for reference in index["candidates"]:
@@ -194,7 +209,10 @@ def validate(report, directory, scale):
                     or package["id"] != payload_sha(package_bytes)
                     or output["assetID"] != observed["assetID"] or output["output"]["sha256"] != digest(image)
                     or usage["outputSHA256"] != digest(image) or observed["imageSHA256"] != digest(image)
-                    or not image.startswith(b"\x89PNG\r\n\x1a\n") or observed.get("nativeSpendApproval") is not True
+                    or not image.startswith(b"\x89PNG\r\n\x1a\n")
+                    or type(observed.get("requestsBeforeApproval")) is not int or observed["requestsBeforeApproval"] != 0
+                    or not isinstance(observed.get("itemID"), str) or not observed["itemID"]
+                    or observed.get("approvedUnpricedItemIDs") != [observed["itemID"]]
                     or observed.get("liveProvider") is not False or observed["referenceSHA256"] != references
                     or observed["uploadedSHA256"] != references or not references
                     or observed["planSHA256"] != package["payload"]["binding"]["frameReferencePlanSHA256"]

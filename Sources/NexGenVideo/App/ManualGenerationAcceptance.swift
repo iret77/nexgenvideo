@@ -44,6 +44,7 @@ enum ManualGenerationAcceptance {
         window.makeKeyAndOrderFront(nil)
         let driver = ProductionVisualSourcesDriver(window: window, output: directory, name: "manual-generation")
         do {
+            let claims = AcceptanceClaims()
             let initialSpend = editor.generationLog.spendEvents.count
             try await driver.wait("actual native generation panel") { driver.state("generation.media.type.Image", in: window) != nil }
             try await driver.click("generation.media.type.Image", in: window, enabled: false)
@@ -69,14 +70,15 @@ enum ManualGenerationAcceptance {
                   MusicvideoGenerationHTTP.requests.allSatisfy({ $0.method == "GET" }) else {
                 throw GateBlocked("Native preparation changed spend, dispatched before approval or copied another request.")
             }
+            claims.note("copiedPromptMatched", package.payload.prompt == prompt)
             try await driver.fill("generation.media.intent", value: intent + " Soft side lighting.", in: window)
-            try await driver.wait("changed direction invalidates the prior package") { driver.state("generation.media.approve", in: window) == nil }
+            try await claims.wait("changedInputsInvalidateReview", "changed direction invalidates the prior package", driver: driver) { driver.state("generation.media.approve", in: window) == nil }
             try await driver.click("generation.media.review", in: window)
             try await driver.wait("replacement request prepared") { driver.state("generation.media.approve", in: window) == true }
             try await driver.click("generation.media.discard", in: window)
-            guard editor.generationLog.spendEvents.count == initialSpend,
-                  MusicvideoGenerationHTTP.requests.count == 2,
-                  MusicvideoGenerationHTTP.requests.allSatisfy({ $0.method == "GET" }) else {
+            claims.note("discardDidNotSubmit", editor.generationLog.spendEvents.count == initialSpend
+                && MusicvideoGenerationHTTP.requests.count == 2 && MusicvideoGenerationHTTP.requests.allSatisfy({ $0.method == "GET" }))
+            guard claims["discardDidNotSubmit"] else {
                 throw GateBlocked("Discarding a native generation package dispatched or spent money.")
             }
             try await driver.click("generation.media.review", in: window)
@@ -90,6 +92,7 @@ enum ManualGenerationAcceptance {
             let output = try imageBytes()
             try MusicvideoGenerationHTTP.installCover(endpoint: approved.payload.target.endpoint, output: output)
             try driver.capture("request-before-approval", target: window)
+            let postsBeforeApproval = MusicvideoGenerationHTTP.requests.filter { $0.method == "POST" }.count
             try await driver.click("generation.media.approve", in: window)
             try await driver.wait("actual HTTP output reaches the native library", seconds: 60) {
                 editor.mediaAssets.contains { $0.generationInput?.generationPackageID == approved.id && $0.generationStatus == .none }
@@ -102,17 +105,19 @@ enum ManualGenerationAcceptance {
             guard submitted.count == 1, json?["prompt"] as? String == approved.payload.prompt,
                   try FileDigest.sha256(of: asset.url) == FileDigest.sha256(of: output),
                   MusicvideoGenerationHTTP.unexpectedRequests.isEmpty else { throw GateBlocked("The HTTP output or prompt differs from the natively approved package.") }
+            claims.note("nativeApproval", postsBeforeApproval == 0 && submitted.count == 1 && json?["prompt"] as? String == approved.payload.prompt)
             try driver.record("manual image generation uses the native reviewed request", fields: ["packageID": approved.id,
                 "modelID": approved.payload.target.modelId, "modelLabel": imageModel.displayName,
                 "selectedModelID": driver.text("generation.media.model", in: window) ?? "",
                 "discovery": discovery,
-                "outputSHA256": FileDigest.sha256(of: output), "copiedPromptMatched": true, "discardDidNotSubmit": true,
-                "changedInputsInvalidateReview": true, "nativeApproval": true,
+                "outputSHA256": FileDigest.sha256(of: output), "copiedPromptMatched": claims["copiedPromptMatched"],
+                "discardDidNotSubmit": claims["discardDidNotSubmit"], "changedInputsInvalidateReview": claims["changedInputsInvalidateReview"],
+                "postsBeforeApproval": postsBeforeApproval, "nativeApproval": claims["nativeApproval"],
                 "scope": "Actual native controls and Fal HTTP client against an isolated simulator; no live provider or model-quality proof."])
             try await driver.click("generation.media.type.Video", in: window, enabled: false)
             try await driver.picker("generation.media.model", title: sourceOnly.displayName, expected: sourceOnly.id, in: window)
             let sourceIntent = "Preserve the source composition and motion."
-            try await driver.fill("generation.media.intent", value: sourceIntent, in: window, requireFocusExit: true)
+            try await driver.fill("generation.media.intent", value: sourceIntent, in: window)
             let sourceSlotBefore = try require(driver.text("generation.media.slot.Source Video", in: window), "The native source slot is missing.")
             let reviewEnabledBefore = try require(driver.state("generation.media.review", in: window), "The native Review control is missing.")
             guard sourceSlotBefore.isEmpty, !reviewEnabledBefore else {
@@ -151,16 +156,19 @@ enum ManualGenerationAcceptance {
                 throw GateBlocked("The native source review opened a different request.")
             }
             try await driver.click("generation.media.discard", in: window)
-            guard MusicvideoGenerationHTTP.requests.filter({ $0.method == "POST" && $0.url.hasPrefix("https://queue.fal.run/") }).count == 1 else {
+            let postsAfterAssignment = MusicvideoGenerationHTTP.requests.filter({ $0.method == "POST" && $0.url.hasPrefix("https://queue.fal.run/") }).count
+            guard postsAfterAssignment == 1 else {
                 throw GateBlocked("Assigning a native source dispatched a second generation.")
             }
+            let nativeAssignment = sourceSlotBefore.isEmpty && !reviewEnabledBefore && sourceSlotAfter == source.id
+                && reviewEnabledAfter && reviewOpened && sourcePackage.payload.generationInput.sourceVideoAssetId == source.id
             try driver.record("source-only offering and native library picker", fields: ["modelID": sourceOnly.id,
                 "modelLabel": sourceOnly.displayName, "selectedModelID": driver.text("generation.media.model", in: window) ?? "",
                 "sourceSlotBefore": sourceSlotBefore, "sourceSlotAfter": sourceSlotAfter,
                 "reviewEnabledBefore": reviewEnabledBefore, "reviewEnabledAfter": reviewEnabledAfter, "reviewOpened": reviewOpened,
                 "reviewPackageID": sourcePackage.id, "reviewModelID": sourcePackage.payload.target.modelId,
                 "reviewSourceID": sourcePackage.payload.generationInput.sourceVideoAssetId ?? "", "intent": sourcePackage.payload.intent,
-                "sourceID": source.id, "sourceSHA256": try FileDigest.sha256(of: source.url), "nativeAssignment": true])
+                "sourceID": source.id, "sourceSHA256": try FileDigest.sha256(of: source.url), "nativeAssignment": nativeAssignment])
             try await driver.click("media.asset." + asset.id, in: window)
             try await driver.wait("actual generated media selection") { editor.selectedMediaAssetIds == [asset.id] }
             try await driver.click("inspector.tab.AI Edit", in: window, enabled: false)
@@ -169,31 +177,33 @@ enum ManualGenerationAcceptance {
             try await driver.wait("native generated asset rerun action") { driver.state("ai-edit.rerun", in: editWindow) == true }
             try await driver.click("ai-edit.rerun", in: editWindow)
             window.makeKeyAndOrderFront(nil)
-            try await driver.wait("native rerun preserves original intent") {
+            try await claims.wait("originalIntentRestored", "native rerun preserves original intent", driver: driver) {
                 driver.text("generation.media.intent", in: window) == approved.payload.intent
                     && driver.text("generation.media.model", in: window) == approved.payload.target.modelId
             }
             let originalInput = asset.generationInput
             defer { asset.generationInput = originalInput }
             asset.generationInput?.referenceImageAssetIds = ["deliberately-missing-native-reference"]
+            let injected = asset.generationInput?.referenceImageAssetIds == ["deliberately-missing-native-reference"]
+                && !editor.mediaAssets.contains(where: { $0.id == "deliberately-missing-native-reference" })
             editWindow.makeKeyAndOrderFront(nil)
             try await driver.click("ai-edit.rerun", in: editWindow)
             window.makeKeyAndOrderFront(nil)
-            try await driver.wait("missing original reference is a visible native failure") {
+            try await claims.wait("missingReferenceBlocked", "missing original reference is a visible native failure", driver: driver) {
                 driver.text("generation.media.seed-error", in: window)?.contains("missing") == true
                     && driver.state("generation.media.review", in: window) == false
             }
             try driver.capture("missing-rerun-reference-visible", target: window)
             try await driver.click("generation.media.new-request", in: window)
-            try await driver.wait("explicit new request clears the stale reference failure") {
+            try await claims.wait("newRequestIsExplicit", "explicit new request clears the stale reference failure", driver: driver) {
                 driver.text("generation.media.seed-error", in: window) == nil
                     && driver.text("generation.media.slot.Source Video", in: window) == nil
                     && driver.text("generation.media.intent", in: window) == ""
             }
-            try driver.record("native rerun loss is explicit", fields: ["originalIntentRestored": true,
-                "faultInjection": "missing reference asset ID in stored generation input", "injectedDirectlyIntoModel": true,
+            try driver.record("native rerun loss is explicit", fields: ["originalIntentRestored": claims["originalIntentRestored"],
+                "faultInjection": "missing reference asset ID in stored generation input", "injectedDirectlyIntoModel": injected,
                 "scope": "Test-only direct stored generation-input mutation followed by the real native Rerun action; no owner workflow or live-provider proof.",
-                "missingReferenceBlocked": true, "newRequestIsExplicit": true])
+                "missingReferenceBlocked": claims["missingReferenceBlocked"], "newRequestIsExplicit": claims["newRequestIsExplicit"]])
             asset.generationInput = originalInput
             try await ManualUpscaleAcceptance.run(editor: editor, source: asset, services: services, driver: driver)
             try await ManualAudioGenerationAcceptance.run(editor: editor, sourceVideo: source, baseServices: services, driver: driver)

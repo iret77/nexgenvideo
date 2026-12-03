@@ -113,7 +113,7 @@ struct ProductionSequenceReviewView: View {
                 Text("Review the actual edited film, including its picture, transitions and sound. Changes to the cut, sources or output range require another review.")
                     .foregroundStyle(AppTheme.Text.secondaryColor)
                 if let snapshot {
-                    VideoPlayer(player: player)
+                    NativeVideoPlayer(player: player)
                         .scrollViewportFittedHeight(AppTheme.Layout.reviewPlayerMaxHeight)
                         .reviewAcceptanceProbe("sequence.player")
                     Text("\(snapshot.durationFrames) frames · \(snapshot.cutFrames.count) picture boundaries · \(snapshot.input.references.count) bound sources and production records")
@@ -185,20 +185,28 @@ struct ProductionSequenceReviewView: View {
     private var playbackButtons: some View {
         HStack(spacing: AppTheme.Spacing.sm) {
             Button("Play film") { player?.play() }
-                .buttonStyle(InlineActionButtonStyle()).disabled(busy).reviewAcceptanceProbe("sequence.play")
-            Button("Pause") { player?.pause() }.buttonStyle(InlineActionButtonStyle()).disabled(busy).reviewAcceptanceProbe("sequence.pause")
+                .buttonStyle(InlineActionButtonStyle()).reviewAcceptanceProbe("sequence.play").disabled(busy)
+            Button("Pause") { player?.pause() }.buttonStyle(InlineActionButtonStyle()).reviewAcceptanceProbe("sequence.pause").disabled(busy)
         }
     }
 
+    static func boundaryTitle(_ frame: Int) -> String { "Frame " + String(frame) }
+    static let reviewReadyMessage = "Review film ready. Observations apply to these exact picture and sound bytes."
+
     private func boundaryPicker(_ snapshot: PipelineProductionSequenceReviewStore.Snapshot) -> some View {
-        Picker("Picture boundary", selection: Binding(get: { cut }, set: { cut = $0 })) {
-            ForEach(snapshot.cutFrames, id: \.self) { frame in Text("Frame \(frame)").tag(frame) }
-        }.disabled(busy).reviewAcceptanceProbe("sequence.cut", text: String(cut))
+        LabeledContent("Picture boundary") {
+            Picker("Picture boundary", selection: Binding(get: { cut }, set: { cut = $0 })) {
+                ForEach(snapshot.cutFrames, id: \.self) { frame in Text(verbatim: Self.boundaryTitle(frame)).tag(frame) }
+            }
+            .labelsHidden()
+            .reviewAcceptanceProbe("sequence.cut", text: String(cut))
+        }
+        .disabled(busy)
     }
 
     private func inspectButton(_ snapshot: PipelineProductionSequenceReviewStore.Snapshot) -> some View {
-        Button("Inspect boundary") { inspectCut(snapshot) }.buttonStyle(InlineActionButtonStyle()).disabled(busy)
-            .reviewAcceptanceProbe("sequence.inspect-boundary")
+        Button("Inspect boundary") { inspectCut(snapshot) }.buttonStyle(InlineActionButtonStyle()).reviewAcceptanceProbe("sequence.inspect-boundary")
+            .disabled(busy)
     }
 
     private func loadExisting() async {
@@ -249,9 +257,8 @@ struct ProductionSequenceReviewView: View {
                         TextField("Observed end frame", value: coverageBinding(requirement.id, \.endFrame), format: .number)
                             .reviewAcceptanceProbe("sequence.music.end." + requirement.id,
                                 text: String(musicObservations[requirement.id]?.endFrame ?? 0))
-                        TextField("Describe the visible role, hands, body or mouth timing", text: coverageBinding(requirement.id, \.evidence), axis: .vertical)
-                            .reviewAcceptanceProbe("sequence.music.evidence." + requirement.id,
-                                text: musicObservations[requirement.id]?.evidence ?? "")
+                        LabeledTextField(title: "Visible evidence", prompt: "Describe the visible role, hands, body or mouth timing",
+                            text: coverageBinding(requirement.id, \.evidence), probe: "sequence.music.evidence." + requirement.id)
                     }
                 }
             }.disabled(busy || stale)
@@ -278,25 +285,41 @@ struct ProductionSequenceReviewView: View {
     private func findingEditor(_ snapshot: PipelineProductionSequenceReviewStore.Snapshot) -> some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
             Text("Observed finding").fontWeight(AppTheme.FontWeight.semibold)
-            Picker("Scope", selection: Binding(get: { scope }, set: { scope = $0 })) {
-                Text("Complete playback").tag(SequenceReviewScopeV1.wholePlayback)
-                Text("Adjacent cut").tag(SequenceReviewScopeV1.adjacentPair)
-            }.reviewAcceptanceProbe("sequence.scope", text: scope.rawValue)
-            Picker("Category", selection: Binding(get: { category }, set: { category = $0 })) {
-                ForEach(SequenceReviewCategoryV1.allCases, id: \.self) { category in Text(label(category)).tag(category) }
-            }.reviewAcceptanceProbe("sequence.category", text: category.rawValue)
-            Picker("Severity", selection: Binding(get: { severity }, set: { severity = $0 })) {
-                Text("Info").tag(SequenceReviewSeverityV1.info)
-                Text("Warning").tag(SequenceReviewSeverityV1.warning)
-                Text("Blocking").tag(SequenceReviewSeverityV1.blocking)
-            }.reviewAcceptanceProbe("sequence.severity", text: severity.rawValue)
-            Picker("Recommended action", selection: Binding(get: { action }, set: { action = $0 })) {
-                Text("Accept").tag(SequenceReviewActionV1.accept)
-                Text("Local repair").tag(SequenceReviewActionV1.localRepair)
-                Text("Reroll").tag(SequenceReviewActionV1.reroll)
-                Text("Rescue range").tag(SequenceReviewActionV1.rescue)
-                Text("Rewind planning").tag(SequenceReviewActionV1.rewind)
-            }.reviewAcceptanceProbe("sequence.action", text: action.rawValue)
+            LabeledContent("Scope") {
+                Picker("Scope", selection: Binding(get: { scope }, set: { scope = $0 })) {
+                    Text("Complete playback").tag(SequenceReviewScopeV1.wholePlayback)
+                    Text("Adjacent cut").tag(SequenceReviewScopeV1.adjacentPair)
+                }
+                .labelsHidden()
+                .reviewAcceptanceProbe("sequence.scope", text: scope.rawValue)
+            }
+            LabeledContent("Category") {
+                Picker("Category", selection: Binding(get: { category }, set: { category = $0 })) {
+                    ForEach(SequenceReviewCategoryV1.allCases, id: \.self) { category in Text(label(category)).tag(category) }
+                }
+                .labelsHidden()
+                .reviewAcceptanceProbe("sequence.category", text: category.rawValue)
+            }
+            LabeledContent("Severity") {
+                Picker("Severity", selection: Binding(get: { severity }, set: { severity = $0 })) {
+                    Text("Info").tag(SequenceReviewSeverityV1.info)
+                    Text("Warning").tag(SequenceReviewSeverityV1.warning)
+                    Text("Blocking").tag(SequenceReviewSeverityV1.blocking)
+                }
+                .labelsHidden()
+                .reviewAcceptanceProbe("sequence.severity", text: severity.rawValue)
+            }
+            LabeledContent("Recommended action") {
+                Picker("Recommended action", selection: Binding(get: { action }, set: { action = $0 })) {
+                    Text("Accept").tag(SequenceReviewActionV1.accept)
+                    Text("Local repair").tag(SequenceReviewActionV1.localRepair)
+                    Text("Reroll").tag(SequenceReviewActionV1.reroll)
+                    Text("Rescue range").tag(SequenceReviewActionV1.rescue)
+                    Text("Rewind planning").tag(SequenceReviewActionV1.rewind)
+                }
+                .labelsHidden()
+                .reviewAcceptanceProbe("sequence.action", text: action.rawValue)
+            }
             DisclosureSection("Affected planned shots (optional for editorial additions)") {
                 ForEach(Array(snapshot.shotIDs.enumerated()), id: \.element) { index, id in
                     Toggle("Shot \(index + 1)", isOn: Binding(get: { selectedShots.contains(id) }, set: { active in
@@ -308,8 +331,8 @@ struct ProductionSequenceReviewView: View {
                 .reviewAcceptanceProbe("sequence.start", text: String(start))
             TextField("End frame", value: Binding(get: { end }, set: { end = $0 }), format: .number)
                 .reviewAcceptanceProbe("sequence.end", text: String(end))
-            TextField("Describe what you observed", text: Binding(get: { observation }, set: { observation = $0 }), axis: .vertical)
-                .reviewAcceptanceProbe("sequence.evidence", text: observation)
+            LabeledTextField(title: "Observation", prompt: "Describe what you observed",
+                text: Binding(get: { observation }, set: { observation = $0 }), probe: "sequence.evidence")
             Button("Add finding") {
                 findings.append(.init(id: UUID().uuidString.lowercased(), scope: scope, category: category,
                     severity: severity, shotIDs: snapshot.shotIDs.filter { selectedShots.contains($0) }, startFrame: start,
@@ -374,7 +397,7 @@ struct ProductionSequenceReviewView: View {
                     draft.visible = false
                     return ($0.id, draft)
                 })
-                message = "Review film ready. Observations apply to these exact picture and sound bytes."
+                message = Self.reviewReadyMessage
             } catch { if operationID == operation { message = error.localizedDescription } }
         }
     }

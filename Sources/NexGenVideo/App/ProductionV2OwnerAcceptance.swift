@@ -59,7 +59,7 @@ enum ProductionV2OwnerAcceptance {
                 throw GateBlocked("The actual owner workflow differs from the independent V2 phase sequence.")
             }
             if kind == .musicvideo {
-                try await seedMusicvideoScript(context: context, driver: driver)
+                try await seedMusicvideoScript(context: context, driver: driver, directorStyle: "director-wes-anderson-symmetry-deadpan")
             } else { let priorCoreTurns = coreRuntime.phases.count
                 guard editor.agentService.send(text: "Acceptance transport: retain the current Core phase context.", mentions: [], hidden: true) else {
                     throw GateBlocked("The real Core recording runtime could not start its document session.")
@@ -149,6 +149,10 @@ enum ProductionV2OwnerAcceptance {
             let reopened = try await VideoProject.load(from: context.packageURL, agentService: reopenedService)
             var reopenedClosed = false
             defer { if !reopenedClosed { reopened.close() } }
+            // Loading reads the package only; the editor session adopts its working copy.
+            generation.configure(editor: reopened.editorViewModel)
+            NSDocumentController.shared.addDocument(reopened); reopened.makeWindowControllers()
+            await reopened.generationRestorationTask?.value
             guard let home = reopened.editorViewModel.workingRoot, let root = DataRootResolver.dataRoot(of: home) else {
                 throw GateBlocked("The completed film could not reopen its working copy.")
             }
@@ -186,6 +190,9 @@ enum ProductionV2OwnerAcceptance {
                   reopened.editorViewModel.projectState?.phases.allSatisfy(\.approved) == true else {
                 throw GateBlocked("The saved film has not completed every actual V2 phase.")
             }
+            let reopenedEvidence: [String: Any] = ["canonicalSHA256": after,
+                "approvedPhases": reopened.editorViewModel.projectState?.phases.filter(\.approved).map(\.phase) ?? [],
+                "complete": reopened.editorViewModel.projectState?.isComplete ?? false]
             var objectContext: [[String: Any]] = []
             if mixed {
                 reopened.close(); reopenedClosed = true
@@ -215,13 +222,9 @@ enum ProductionV2OwnerAcceptance {
                 return row
             } ?? []
             var result: [String: Any] = ["workflow": kind.rawValue, "phases": expectedPhases,
-                "nativeGateApprovals": startupGates + coreGates + nativeGates, "allPhasesApproved": true,
+                "nativeGateApprovals": startupGates + coreGates + nativeGates,
                 "viewport": viewport, "executionFixture": mixed ? "mixed_generated_imported" : "private_song_imported",
-                "privateSongBinding": privateBinding, "nativeScriptEdit": true, "nativeMultipleMoments": true,
-                "nativeStoryboardUndoRedo": true, "nativeMomentAssignments": true, "nativeAnimaticMomentChange": true,
-                "nativeShotSourceAndRange": true, "nativeShotUndoRedo": true, "nativeReferences": mixed,
-                "nativePreRenderReview": true, "realCompilerAndHTTPGeneration": mixed, "nativeTakeReview": mixed,
-                "nativeRangeReviewAndInsertUndo": mixed, "savedAndReopened": true, "canonicalSHA256": before,
+                "privateSongBinding": privateBinding, "reopened": reopenedEvidence, "canonicalSHA256": before,
                 "delivery": delivery, "cover": cover as Any? ?? NSNull(), "nativeEvidence": driver.result(),
                 "performanceAlignment": performance as Any? ?? NSNull(), "objectContext": objectContext,
                 "patternEvidenceDirectory": kind == .musicvideo && mixed ? "patterns" as Any : NSNull(),
@@ -296,15 +299,17 @@ enum ProductionV2OwnerAcceptance {
     }
 
     static func seedMusicvideoScript(context: ProductionPlanningAcceptanceFixture.Context,
-                                            driver: ProductionVisualSourcesDriver) async throws {
+                                            driver: ProductionVisualSourcesDriver, directorStyle: String? = nil) async throws {
         let root = context.dataRoot
         let path = "production_design/refs/lighting.png"
         _ = try ProjectLocalFile.ensureDirectory("production_design/refs", dataRoot: root)
         try FullflowAcceptanceFixture.writeReference(to: root.appendingPathComponent(path))
-        try await ProductionPlanningAcceptanceFixture.run("write_production_design", args: [
-            "visual_medium": "live_action_realistic", "visual_medium_notes": "",
+        var design: [String: Any] = ["visual_medium": "live_action_realistic", "visual_medium_notes": "",
             "refs": [["path": path, "note": "Hard side light and a pale neutral background."]],
-            "color_script": [], "lighting_anchor": ""], in: context)
+            "color_script": [], "lighting_anchor": ""]
+        // The delivered film is reviewed against the chosen style's criteria before export.
+        if let directorStyle { design["style_selection"] = ["directorID": directorStyle, "signatureDimensions": [], "overrides": []] }
+        try await ProductionPlanningAcceptanceFixture.run("write_production_design", args: design, in: context)
         try await ProductionV2PlanningAcceptance.approve("production_design", artifact: PipelineLayout.productionDesignFile,
             next: "treatment", context: context, driver: driver)
         try await ProductionPlanningAcceptanceFixture.writeTreatment(in: context)

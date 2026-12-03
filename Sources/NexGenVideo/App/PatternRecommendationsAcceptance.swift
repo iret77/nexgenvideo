@@ -24,7 +24,7 @@ enum PatternRecommendationsAcceptance {
             let beforeGates = try Data(contentsOf: root.appendingPathComponent(PipelineLayout.gatesFile))
             try beforeGates.write(to: directory.appendingPathComponent("pattern-gates-before.yaml"))
             try await driver.click("editor.workspace.production", in: window, enabled: false)
-            try await driver.click("pipeline.overview.select.brief", in: window, enabled: false)
+            try await ProductionV2PlanningAcceptance.clickOverviewRow("brief", in: window, driver: driver)
             try await driver.wait("native pattern disclosure") {
                 ["expanded", "collapsed"].contains(driver.text("production.pattern.open", in: window) ?? "missing")
             }
@@ -160,7 +160,7 @@ enum PatternRecommendationsAcceptance {
             let reason = "Use this language deliberately while retaining its stated limitations."
             if result.requiresDeliberateChoice {
                 try await driver.wait("empty deliberate choice disabled") { driver.state("production.pattern.confirm", in: window) == false }
-                try await driver.fill("production.pattern.reason", value: reason, in: window, requireFocusExit: true)
+                try await driver.fill("production.pattern.reason", value: reason, in: window, commitByTyping: true)
                 guard driver.state("production.pattern.confirm", in: window) == false else { throw GateBlocked("An unacknowledged warning was actionable.") }
                 try await driver.click("production.pattern.acknowledge", in: window)
                 try await driver.click("production.pattern.confirm", in: window)
@@ -180,14 +180,22 @@ enum PatternRecommendationsAcceptance {
             guard staleRejected else {
                 throw GateBlocked("A stale native pattern snapshot was not explicitly rejected without mutation.")
             }
-            try driver.record("pattern stale snapshot refused", fields: ["apiNegativeOnly": true, "briefUnchanged": true, "message": staleMessage])
+            let briefUnchanged = try Data(contentsOf: root.appendingPathComponent(PipelineLayout.briefFile)) == selectedTree[PipelineLayout.briefFile]
+            guard briefUnchanged else { throw GateBlocked("The refused stale choice changed the Brief.") }
+            try driver.record("pattern stale snapshot refused", fields: ["apiNegativeOnly": true, "briefUnchanged": briefUnchanged, "message": staleMessage])
             let afterStale = try await PatternRecommendationsStore.capture(editor: editor, mode: before.mode, excluded: before.excluded)
             let afterStaleTree = try await retain("after-stale", snapshot: afterStale)
             guard afterStaleTree == selectedTree, afterStale.decision?.id == selected.decision?.id else {
                 throw GateBlocked("The refused stale choice changed canonical bytes or its selection pointer.")
             }
             try driver.capture("selected", target: window)
-            guard !(window.firstResponder is NSTextView) else { throw GateBlocked("Pattern Undo still targets a text editor.") }
+            func documentOwnsPatternHistory(redo: Bool) async throws {
+                try await driver.wait("document owns native pattern " + (redo ? "Redo" : "Undo")) {
+                    !(window.firstResponder is NSTextView) && window.firstResponder?.undoManager === editor.undoManager
+                        && (redo ? editor.undoManager?.redoActionName : editor.undoManager?.undoActionName) == "Select Director Pattern"
+                }
+            }
+            try await documentOwnsPatternHistory(redo: false)
             try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
             try await driver.wait("native pattern Undo", seconds: 30) {
                 !PatternRecommendationsStore.isBusy(editor: editor) && editor.brief?.directorPattern == before.selectedID
@@ -196,6 +204,7 @@ enum PatternRecommendationsAcceptance {
             }
             _ = try await retain("undo", snapshot: try await PatternRecommendationsStore.capture(editor: editor, mode: before.mode, excluded: before.excluded))
             try driver.capture("undo", target: window)
+            try await documentOwnsPatternHistory(redo: true)
             try driver.pressKey(6, characters: "Z", modifiers: [.command, .shift], in: window)
             try await driver.wait("native pattern Redo", seconds: 30) {
                 !PatternRecommendationsStore.isBusy(editor: editor) && editor.brief?.directorPattern == result.id
@@ -210,7 +219,14 @@ enum PatternRecommendationsAcceptance {
             }
             _ = try await retain("none", snapshot: try await PatternRecommendationsStore.capture(editor: editor, mode: before.mode, excluded: before.excluded))
             let afterGates = try Data(contentsOf: root.appendingPathComponent(PipelineLayout.gatesFile))
-            guard beforeGates == afterGates else { throw GateBlocked("Choosing a pattern changed phase approval.") }
+            // A pattern choice must leave every phase approval unchanged.
+            func approvals(_ bytes: Data) throws -> [[String]] {
+                let gates = try YAMLCoding.decode(Gates.self, from: String(decoding: bytes, as: UTF8.self))
+                return [[gates.project, gates.schema]] + gates.gates.sorted { $0.key < $1.key }.map {
+                    [$0.key, String($0.value.approved), $0.value.state.rawValue, $0.value.approvedAt ?? "", $0.value.approvedBy ?? ""]
+                }
+            }
+            guard try approvals(beforeGates) == approvals(afterGates) else { throw GateBlocked("Choosing a pattern changed phase approval.") }
             try afterGates.write(to: directory.appendingPathComponent("pattern-gates-after.yaml"))
             let decisionBytes = try Data(contentsOf: root.appendingPathComponent("brief/pattern-selections/\(saved.id).v1.json"))
             try decisionBytes.write(to: directory.appendingPathComponent("pattern-decision.json"))
@@ -219,10 +235,7 @@ enum PatternRecommendationsAcceptance {
                     .write(to: directory.appendingPathComponent("pattern-selected." + suffix))
             }
             try driver.capture("optional-no-pattern", target: window)
-            let resultDictionary: [String: Any] = ["nativeRecommendations": true, "exactProviderResult": true,
-                "nativeExcludeInclude": true, "nativeDeliberateChoice": result.requiresDeliberateChoice,
-                "persistedWarnings": true, "nativeUndoRedo": true, "nativeNoPattern": true,
-                "staleSnapshotRejected": true, "gatesUnchanged": true, "patternID": result.id,
+            let resultDictionary: [String: Any] = ["nativeDeliberateChoice": result.requiresDeliberateChoice, "patternID": result.id,
                 "evidenceBasis": field.basis, "providerSHA256": FileDigest.sha256(of: providerBytes),
                 "decisionSHA256": FileDigest.sha256(of: decisionBytes), "liveProvider": false,
                 "evidence": driver.result()]

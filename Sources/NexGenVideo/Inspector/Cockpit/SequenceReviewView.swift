@@ -107,7 +107,7 @@ struct SequenceReviewView: View {
                     .buttonStyle(InlineActionButtonStyle())
                     .reviewAcceptanceProbe("sequence.play", state: playing)
                     .disabled(busy)
-                    VideoPlayer(player: player)
+                    NativeVideoPlayer(player: player)
                         .scrollViewportFittedHeight(AppTheme.Layout.reviewPlayerMaxHeight)
                         .reviewAcceptanceProbe("sequence.player")
                     Text("\(snapshot.plan.selectedMedia.count) sources · \(snapshot.reel.durationFrames) frames · exact EDL \(snapshot.reel.edlSHA256.prefix(10))")
@@ -225,8 +225,8 @@ struct SequenceReviewView: View {
                 .reviewAcceptanceProbe("sequence.start", text: String(startFrame))
             TextField("End frame", value: Binding(get: { endFrame }, set: { endFrame = $0 }), format: .number)
                 .reviewAcceptanceProbe("sequence.end", text: String(endFrame))
-            TextField("Describe only what you observed", text: Binding(get: { evidence }, set: { evidence = $0 }), axis: .vertical)
-                .reviewAcceptanceProbe("sequence.evidence", text: evidence)
+            LabeledTextField(title: "Observation", prompt: "Describe only what you observed",
+                text: Binding(get: { evidence }, set: { evidence = $0 }), probe: "sequence.evidence")
                 .disabled(busy)
             Button("Add finding") { addFinding(snapshot: snapshot) }
                 .buttonStyle(InlineActionButtonStyle())

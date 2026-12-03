@@ -34,6 +34,7 @@ enum ColorReferenceComparisonAcceptance {
                     && AppTheme.Typography.validatedScale(UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey)) == scale
             }
             let baseline = editor.timeline, importedIDs = Set(editor.mediaAssets.map(\.id))
+            let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
             try await driver.click("editor.workspace.media", in: window, enabled: false)
             try await driver.chooseFile(referenceURL, in: window, trigger: "media.action.Import")
             try await driver.wait("actual cool reference import", seconds: 30) {
@@ -42,9 +43,12 @@ enum ColorReferenceComparisonAcceptance {
                 }
             }
             guard let reference = editor.mediaAssets.first(where: { !importedIDs.contains($0.id) && $0.userFacingFilename == referenceURL.lastPathComponent }),
-                  let actualReferenceURL = editor.mediaResolver.resolveURL(for: reference.id),
-                  try await Task.detached(operation: { try FileDigest.sha256(of: actualReferenceURL) }).value == referenceSHA,
-                  editor.timeline == baseline else { throw GateBlocked("Native reference import changed the cut or source bytes.") }
+                  let actualReferenceURL = editor.mediaResolver.resolveURL(for: reference.id) else { throw GateBlocked("Native reference import did not retain its source.") }
+            let importedSHA = try await Task.detached(operation: { try FileDigest.sha256(of: actualReferenceURL) }).value
+            let baselineSHA = try FileDigest.sha256(of: encoder.encode(baseline)), importedTimelineSHA = try FileDigest.sha256(of: encoder.encode(editor.timeline))
+            guard importedSHA == referenceSHA, importedTimelineSHA == baselineSHA else { throw GateBlocked("Native reference import changed the cut or source bytes.") }
+            try driver.record("native reference import", fields: ["assetID": reference.id, "importedSHA256": importedSHA,
+                "timelineSHA256Before": baselineSHA, "timelineSHA256After": importedTimelineSHA])
             try await GenericNLEAcceptance.workspace(.edit, editor: editor, window: window, driver: driver)
             try await GenericNLEAcceptance.settledTimeline(in: window, driver: driver)
             try await GenericNLEAcceptance.pointerOnClip(clip, editor: editor, window: window, driver: driver)
@@ -57,13 +61,15 @@ enum ColorReferenceComparisonAcceptance {
             try await driver.wait("native reference library popover") {
                 NSApp.windows.contains { $0.isVisible && WorkspaceUIAcceptance.probeFrame(identifier: libraryID, in: $0) != nil }
             }
+            try await driver.wait("native reference picker focus") {
+                NSApp.windows.first(where: { $0.isVisible && WorkspaceUIAcceptance.probeFrame(identifier: libraryID, in: $0) != nil })?.isKeyWindow == true
+            }
             guard let library = NSApp.windows.first(where: { $0.isVisible && WorkspaceUIAcceptance.probeFrame(identifier: libraryID, in: $0) != nil }), library.isKeyWindow else {
                 throw GateBlocked("The native reference picker did not take focus.")
             }
             try await driver.click(libraryID, in: library)
             try await driver.wait("return to native comparison") { window.isKeyWindow }
             let before = editor.timeline
-            let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
             var measurements: [[String: String]] = []
             var snapshots: [String: [String: String]] = [:]
             func retain(_ stage: String, _ timeline: Timeline) throws {
@@ -179,13 +185,17 @@ enum ColorReferenceComparisonAcceptance {
                 "status": driver.text("color.reference.status", in: window) ?? ""])
             try retain("discarded", editor.timeline)
             try await measure(); let reviewedExposure = try await propose()
+            guard reviewedExposure > 0 else { throw GateBlocked("The isolated color proposal no longer raises exposure.") }
             let preview = try await PostproductionControlsAcceptance.readablePreview(editor)
             try await driver.click("color.reference.apply", in: window)
             try await driver.wait("explicit native color application") { editor.timeline != before && driver.text("color.reference.status", in: window)?.contains("Color correction applied") == true }
             let after = editor.timeline
             try requireExposureChange(before: before, after: after, clipID: clip.id, value: reviewedExposure)
             try retain("applied", after)
-            _ = try await PostproductionControlsAcceptance.changedPreview(editor, from: preview)
+            // The saved film keeps its red-removing look and half opacity, so the raised exposure shows as many slightly brighter pixels.
+            let brightened = try await PostproductionControlsAcceptance.brightenedPreview(editor, from: preview)
+            try driver.record("native color correction rendered", fields: ["exposure": reviewedExposure, "brightenedShare": brightened.share,
+                "meanDifference": PostproductionControlsAcceptance.difference(brightened.pixels, preview)])
             try capture("applied")
             try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
             try await driver.wait("native correction undo") { editor.timeline == before }
@@ -210,18 +220,19 @@ enum ColorReferenceComparisonAcceptance {
             try retain("stale-before", independentlyChanged)
             try await driver.click("color.reference.apply", in: window)
             try await driver.wait("visible stale color refusal") { driver.text("color.reference.error", in: window)?.contains("Measure a new comparison") == true }
+            let sourceAfter = try ExportQueue.PathState.capture(savedProject)
             guard editor.timeline == independentlyChanged, runtime.mutationRefusals == 3,
-                  try ExportQueue.PathState.capture(savedProject) == original else { throw GateBlocked("Color comparison lost its source, native decision, or stale-target protection.") }
+                  sourceAfter == original else { throw GateBlocked("Color comparison lost its source, native decision, or stale-target protection.") }
+            try driver.record("native color stale refusal", fields: ["error": driver.text("color.reference.error", in: window) ?? ""])
             try retain("stale-after", editor.timeline)
             try capture("stale-refusal")
             guard runtime.requests.count == 3, runtime.proposals.count == 3 else { throw GateBlocked("The three actual bounded runtime turns are missing.") }
             var result = driver.result()
-            result.merge(["nativeMeasuredComparison": true, "actualToolReadout": true, "nativeProposalDiscard": true,
-                "nativeProposalApply": true, "nativeUndoRedo": true, "nativeStaleRefusal": true,
-                "sourceProjectPreserved": true, "directMutationRefusals": runtime.mutationRefusals,
+            result.merge(["sourceProjectSHA256Before": original.digest as Any? ?? NSNull(), "sourceProjectSHA256After": sourceAfter.digest as Any? ?? NSNull(),
+                "directMutationRefusals": runtime.mutationRefusals,
                 "liveAgent": false, "clipID": clip.id, "referenceID": reference.id,
                 "measurements": measurements, "timelines": snapshots,
-                "nativeReferenceImport": true, "referenceSHA256": referenceSHA,
+                "referenceSHA256": referenceSHA,
                 "viewport": window.contentView.map { [Double($0.bounds.width), Double($0.bounds.height)] } ?? [],
                 "scale": AppTheme.Typography.validatedScale(UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey))]) { _, new in new }
             try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]).write(to: directory.appendingPathComponent("color-reference-result.json"))

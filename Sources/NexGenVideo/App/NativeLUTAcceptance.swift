@@ -6,7 +6,7 @@ enum NativeLUTAcceptance {
     static func run(editor: EditorViewModel, clipID: String, directory: URL, window: NSWindow,
                     driver: ProductionVisualSourcesDriver) async throws -> [String: Any] {
         guard let home = editor.workingRoot, editor.selectedClipIds == [clipID],
-              (editor.clipFor(id: clipID)?.effects ?? []).isEmpty else { throw GateBlocked("LUT acceptance needs the actual ungraded clip.") }
+              PostproductionControlsAcceptance.gradingEffects(editor.clipFor(id: clipID)).isEmpty else { throw GateBlocked("LUT acceptance needs the actual ungraded clip.") }
         let baseline = editor.timeline
         let original = try await PostproductionControlsAcceptance.readablePreview(editor)
         let first = directory.appendingPathComponent("first-look/Look.cube")
@@ -37,66 +37,81 @@ enum NativeLUTAcceptance {
             try await driver.click("inspector.section.LUTs", in: window)
         }
         try await driver.chooseFile(nil, in: window, trigger: "inspector.lut.choose")
-        guard editor.timeline == baseline else { throw GateBlocked("Cancelling the LUT chooser changed the film.") }
+        let cancelPreserved = editor.timeline == baseline
+        guard cancelPreserved else { throw GateBlocked("Cancelling the LUT chooser changed the film.") }
+        let claims = AcceptanceClaims()
+        var changed: [String: Double] = [:], matched: [String: Double] = [:]
         try await driver.chooseFile(invalid, in: window, trigger: "inspector.lut.choose")
         let invalidError = LUTStoreError.invalid(invalid.lastPathComponent).errorDescription
         try await driver.wait("invalid LUT visible error") {
             driver.text("inspector.lut.error", in: window) == invalidError && driver.state("inspector.lut.choose", in: window) == true
         }
         let observedInvalidError = driver.text("inspector.lut.error", in: window) ?? ""
-        guard editor.timeline == baseline else { throw GateBlocked("An invalid LUT changed the film.") }
+        let invalidVisible = observedInvalidError == invalidError && editor.timeline == baseline
+        guard invalidVisible else { throw GateBlocked("An invalid LUT changed the film.") }
         try driver.capture("lut-invalid", target: window)
         try await choose(first, expectedPath: firstPath)
         let inverted = try await PostproductionControlsAcceptance.changedPreview(editor, from: original)
+        changed["inverted"] = PostproductionControlsAcceptance.difference(inverted, original)
         try driver.capture("lut-inverted", target: window)
         try await driver.fill("inspector.lut.intensity", value: "50", in: window, requireFocusExit: true)
-        try await driver.wait("native LUT intensity") { effect()?.params["intensity"]?.value == 0.5 }
+        try await claims.wait("intensityBypassReset", "native LUT intensity", driver: driver) { effect()?.params["intensity"]?.value == 0.5 }
         let half = try await PostproductionControlsAcceptance.changedPreview(editor, from: inverted)
-        guard PostproductionControlsAcceptance.difference(half, original) > 2 else {
+        let halfDifference = PostproductionControlsAcceptance.difference(half, original)
+        changed["half"] = halfDifference
+        guard halfDifference > 2 else {
             throw GateBlocked("LUT intensity did not produce a distinct intermediate composition.")
         }
         let halfTimeline = editor.timeline
         try driver.capture("lut-intensity", target: window)
         try await driver.click("inspector.adjust.bypass.LUTs", in: window)
-        try await driver.wait("native LUT bypass") { effect()?.enabled == false }
-        try await PostproductionControlsAcceptance.matchingPreview(editor, expected: original)
+        try await claims.wait("intensityBypassReset", "native LUT bypass", driver: driver) { effect()?.enabled == false }
+        matched["bypass"] = try await PostproductionControlsAcceptance.matchingPreview(editor, expected: original)
         try await driver.click("inspector.adjust.bypass.LUTs", in: window)
-        try await driver.wait("native LUT restore") { editor.timeline == halfTimeline }
-        try await PostproductionControlsAcceptance.matchingPreview(editor, expected: half)
+        try await claims.wait("intensityBypassReset", "native LUT restore", driver: driver) { editor.timeline == halfTimeline }
+        matched["restore"] = try await PostproductionControlsAcceptance.matchingPreview(editor, expected: half)
         try await driver.click("inspector.reset.Reset luts", in: window)
-        try await driver.wait("native LUT reset") { editor.timeline == baseline }
-        try await PostproductionControlsAcceptance.matchingPreview(editor, expected: original)
+        try await claims.wait("intensityBypassReset", "native LUT reset", driver: driver) { editor.timeline == baseline }
+        matched["reset"] = try await PostproductionControlsAcceptance.matchingPreview(editor, expected: original)
         try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
-        try await driver.wait("native LUT reset undo") { editor.timeline == halfTimeline }
-        try await PostproductionControlsAcceptance.matchingPreview(editor, expected: half)
+        try await claims.wait("nativeUndoRedo", "native LUT reset undo", driver: driver) { editor.timeline == halfTimeline }
+        matched["resetUndo"] = try await PostproductionControlsAcceptance.matchingPreview(editor, expected: half)
         try await choose(second, expectedPath: secondPath)
         let replacementTimeline = editor.timeline
         let replacement = try await PostproductionControlsAcceptance.changedPreview(editor, from: original)
-        guard PostproductionControlsAcceptance.difference(replacement, half) > 2 else {
+        let replacementDifference = PostproductionControlsAcceptance.difference(replacement, half)
+        changed["replacement"] = replacementDifference
+        guard replacementDifference > 2 else {
             throw GateBlocked("The replacement LUT did not change the rendered composition.")
         }
-        guard firstPath != secondPath,
-              try Data(contentsOf: home.appendingPathComponent(firstPath)) == firstBytes,
-              try Data(contentsOf: home.appendingPathComponent(secondPath)) == secondBytes else {
+        let firstStored = try Data(contentsOf: home.appendingPathComponent(firstPath))
+        let secondStored = try Data(contentsOf: home.appendingPathComponent(secondPath))
+        let sameFilenameBytesPreserved = firstPath != secondPath && firstStored == firstBytes && secondStored == secondBytes
+        guard sameFilenameBytesPreserved else {
             throw GateBlocked("Loading a second same-named LUT replaced the original project's LUT bytes.")
         }
         try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
-        try await driver.wait("native LUT replacement undo") { editor.timeline == halfTimeline }
-        try await PostproductionControlsAcceptance.matchingPreview(editor, expected: half)
+        try await claims.wait("nativeUndoRedo", "native LUT replacement undo", driver: driver) { editor.timeline == halfTimeline }
+        matched["replacementUndo"] = try await PostproductionControlsAcceptance.matchingPreview(editor, expected: half)
         try driver.pressKey(6, characters: "Z", modifiers: [.command, .shift], in: window)
-        try await driver.wait("native LUT replacement redo") { editor.timeline == replacementTimeline }
-        try await PostproductionControlsAcceptance.matchingPreview(editor, expected: replacement)
+        try await claims.wait("nativeUndoRedo", "native LUT replacement redo", driver: driver) { editor.timeline == replacementTimeline }
+        matched["replacementRedo"] = try await PostproductionControlsAcceptance.matchingPreview(editor, expected: replacement)
         try await driver.fill("inspector.lut.intensity", value: "100", in: window, requireFocusExit: true)
         try await driver.wait("native final LUT strength") { effect()?.params["intensity"]?.value == 1 }
-        _ = try await PostproductionControlsAcceptance.changedPreview(editor, from: replacement)
+        let final = try await PostproductionControlsAcceptance.changedPreview(editor, from: replacement)
+        changed["final"] = PostproductionControlsAcceptance.difference(final, replacement)
         try driver.capture("lut-portable-replacement", target: window)
+        let intensityBypassReset = claims["intensityBypassReset"] && ["bypass", "restore", "reset"].allSatisfy { (matched[$0] ?? .infinity) < 0.1 }
+        let composition = changed.count == 4 && changed.values.allSatisfy { $0 > 2 } && matched.count == 6 && matched.values.allSatisfy { $0 < 0.1 }
         let evidence: [String: Any] = ["firstPath": firstPath, "secondPath": secondPath,
             "firstSHA256": FileDigest.sha256(of: firstBytes), "secondSHA256": FileDigest.sha256(of: secondBytes),
-            "cancelPreservedTimeline": true, "invalidFileVisible": true,
+            "storedFirstSHA256": FileDigest.sha256(of: firstStored), "storedSecondSHA256": FileDigest.sha256(of: secondStored),
+            "cancelPreservedTimeline": cancelPreserved, "invalidFileVisible": invalidVisible,
             "invalidError": observedInvalidError,
-            "sameFilenameBytesPreserved": true,
-            "intensityBypassReset": true, "nativeUndoRedo": true, "readableName": "Look.cube",
-            "playerItemCompositionVerified": true, "selectedIntensity": 1]
+            "sameFilenameBytesPreserved": sameFilenameBytesPreserved,
+            "intensityBypassReset": intensityBypassReset, "nativeUndoRedo": claims["nativeUndoRedo"], "readableName": "Look.cube",
+            "changedPixelDifferences": changed, "matchedPixelDifferences": matched,
+            "playerItemCompositionVerified": composition, "selectedIntensity": effect()?.params["intensity"]?.value as Any? ?? NSNull()]
         try driver.record("native portable LUTs", fields: evidence)
         try await driver.click("inspector.section.LUTs", in: window)
         try await driver.click("inspector.tab.Video", in: window, enabled: false)

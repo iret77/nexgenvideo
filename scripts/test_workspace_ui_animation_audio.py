@@ -40,7 +40,7 @@ class AnimationAudioEvidenceTests(unittest.TestCase):
             ("editing.keyframe.effect.color.exposure.ev.30", "Linear"), ("editing.keyframe.volume.30", "Linear")]
         self.row = {"event": "animation-audio", "scale": 1.5, "effectiveScale": 1.5,
             "screenshotEvidence": [{"filename": name, "sha256": hashlib.sha256((self.output / name).read_bytes()).hexdigest(),
-                                    "bounds": [960, 640], "backingScale": 1, "pixels": [960, 640]} for name in images], "viewport": [960, 640], "screenshots": images,
+                                    "bounds": [960, 640], "backingScale": 1, "pixels": [960, 640]} for name in images], "requestedViewport": [960, 640], "viewport": [960, 640], "screenshots": images,
             **{key: True for key in ("nativeOpacityKeys", "nativeInterpolation", "nativePreviousNext", "nativeMoveDeleteClearUndo",
                 "nativeEffectKeys", "nativeEffectMoveDeleteClearUndo", "nativeEffectPreviousNext", "nativeAudioInterpolation", "playerItemCompositionAnimation", "nativeVolumeKeys", "nativeFadesAndTempoUndo",
                 "unselectedAudioPreserved", "nativeSaveAndReopen")},
@@ -108,6 +108,11 @@ class AnimationAudioEvidenceTests(unittest.TestCase):
             (self.output / item["filename"]).write_bytes(data)
             item.update({"backingScale": 2, "pixels": [1920, 1280], "sha256": hashlib.sha256(data).hexdigest()})
         self.assertTrue(self.accepts(changed))
+
+    def test_observed_viewport_must_match_the_requested_viewport(self):
+        for key, value in (("viewport", [959, 640]), ("viewport", None), ("requestedViewport", [1470, 950]), ("requestedViewport", None)):
+            with self.subTest(key=key, value=value):
+                self.assertFalse(self.accepts({**self.row, key: value}))
 
     def test_non_object_row_is_refused(self):
         self.assertFalse(animation_audio_evidence([self.row, None, self.completed], self.output, 1.5)[0])

@@ -60,9 +60,9 @@ struct ProvidersPane: View {
                     SettingsToggleRow(
                         title: "Allow raw prompts",
                         subtitle: "Send text directly to generation models without NexGenVideo's translation, context, or consistency passes.",
-                        isOn: $allowRawPrompts
+                        isOn: $allowRawPrompts,
+                        probe: "settings.providers.raw"
                     )
-                    .reviewAcceptanceProbe("settings.providers.raw", text: String(allowRawPrompts))
                     if allowRawPrompts {
                         SettingsDivider()
                         SettingsNotice(
@@ -252,7 +252,6 @@ struct ProvidersPane: View {
             HStack(spacing: AppTheme.Spacing.sm) {
                 SecureField(placeholder(provider), text: draftBinding(provider))
                     .accessibilityLabel("\(provider.displayName) API key")
-                    .reviewAcceptanceProbe("settings.provider.key." + provider.id)
                     .textFieldStyle(.plain)
                     .focused($focusedProvider, equals: provider.id)
                     .interfaceFont(size: AppTheme.Typography.ui, design: .monospaced)
@@ -263,6 +262,7 @@ struct ProvidersPane: View {
                     .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.sm).strokeBorder(
                         focusedProvider == provider.id ? AppTheme.Border.primaryColor : AppTheme.Border.subtleColor,
                         lineWidth: AppTheme.BorderWidth.thin))
+                    .reviewAcceptanceProbe("settings.provider.key." + provider.id)
                 trailingControl(provider)
             }
             if connectionState(provider).hasKey,

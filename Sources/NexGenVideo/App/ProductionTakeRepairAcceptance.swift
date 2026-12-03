@@ -38,7 +38,7 @@ enum ProductionTakeRepairAcceptance {
         }
         try driver.capture("take-repair-limits", target: sheet)
         try await driver.click("take.repair.save", in: sheet)
-        try await driver.wait("native stop decision saved", seconds: 30) { driver.state("take.repair.continue", in: sheet) == true }
+        try await requireSaved("native stop decision saved", shotID: shotID, root: root, editor: editor, driver: driver, sheet: sheet)
         let stopped = try await Task.detached { try TakeRepairPlan.current(shotID: shotID, dataRoot: root) }.value
         guard let stopped, stopped.plan.operation == .stop, stopped.plan.reason == reason,
               stopped.plan.takeID == snapshot.take.id, stopped.plan.reviewSHA256 == reviewSHA, stopped.plan.policy == policy,
@@ -70,7 +70,7 @@ enum ProductionTakeRepairAcceptance {
                 "continueEnabled": driver.state("take.repair.continue", in: sheet) == true])
             try await driver.fill("take.repair.reason", value: explanation, in: sheet, requireFocusExit: true)
             try await driver.click("take.repair.save", in: sheet)
-            try await driver.wait("saved native repair " + operation.rawValue, seconds: 30) { driver.state("take.repair.continue", in: sheet) == true }
+            try await requireSaved("saved native repair " + operation.rawValue, shotID: shotID, root: root, editor: editor, driver: driver, sheet: sheet)
             guard let choice = try await Task.detached(operation: { try TakeRepairPlan.current(shotID: shotID, dataRoot: root) }).value,
                   choice.plan.operation == operation, choice.plan.reason == explanation, choice.plan.policy == policy,
                   choice.plan.takeID == snapshot.take.id, choice.plan.reviewSHA256 == reviewSHA, choice.plan.decidedBy == "native-user" else {
@@ -104,7 +104,7 @@ enum ProductionTakeRepairAcceptance {
         let rescueReason = "Inspect the existing source interval; do not generate another candidate."
         try await driver.fill("take.repair.reason", value: rescueReason, in: sheet, requireFocusExit: true)
         try await driver.click("take.repair.save", in: sheet)
-        try await driver.wait("native rescue decision saved", seconds: 30) { driver.state("take.repair.continue", in: sheet) == true }
+        try await requireSaved("native rescue decision saved", shotID: shotID, root: root, editor: editor, driver: driver, sheet: sheet)
         let rescue = try await Task.detached { try TakeRepairPlan.current(shotID: shotID, dataRoot: root) }.value
         guard let rescue, rescue.id != stopped.id, rescue.plan.operation == .rescueRange,
               rescue.plan.reason == rescueReason, rescue.plan.policy == policy, rescue.plan.reviewSHA256 == reviewSHA,
@@ -136,6 +136,27 @@ enum ProductionTakeRepairAcceptance {
             "spendEventsBefore": spends, "spendEventsAfter": editor.generationLog.spendEvents.count])
         try await ProductionNativeDisclosureAcceptance.toggle("take.repair.open", content: "take.repair.reason",
             expanded: false, driver: driver, in: sheet)
+    }
+
+    private static func requireSaved(_ label: String, shotID: String, root: URL, editor: EditorViewModel,
+                                     driver: ProductionVisualSourcesDriver, sheet: NSWindow) async throws {
+        do {
+            try await driver.wait(label, seconds: 30) { driver.state("take.repair.continue", in: sheet) == true }
+        } catch {
+            // The sheet is the only place a refused save reports why.
+            let onDisk = await Task.detached { () -> String in
+                do { return try TakeRepairPlan.current(shotID: shotID, dataRoot: root).map { "\($0.plan.operation.rawValue) review=\($0.plan.reviewSHA256)" } ?? "none" }
+                catch { return String(describing: error) }
+            }.value
+            try? driver.record("native repair save refused", fields: ["message": driver.text("take.repair.message", in: sheet) ?? "",
+                "saveEnabled": driver.state("take.repair.save", in: sheet) == true,
+                "operationEnabled": driver.state("take.repair.operation", in: sheet) == true,
+                "prerequisiteShown": driver.text("take.repair.prerequisite", in: sheet) != nil, "planOnDisk": onDisk,
+                "viewReviewSHA256": driver.text("take.repair.continue", in: sheet) ?? "",
+                "engineRevision": editor.engineStateRevision, "streaming": editor.agentService.isStreaming,
+                "composerBlocker": editor.agentService.composerBlocker.map { "\($0)" } ?? "none", "canStream": editor.agentService.canStream])
+            throw error
+        }
     }
 
     private static func continueDecision(_ plan: TakeRepairPlan, editor: EditorViewModel,

@@ -136,6 +136,31 @@ struct InspectorView: View {
             }
         case .shotUse:
             cockpitObjectTeaser(object)
+        case .projectReference(let id):
+            if let image = editor.projectReferenceImage(id) {
+                projectReferenceInspectorContent(image, id: id)
+            } else {
+                emptyInspectorState
+            }
+        }
+    }
+
+    private func projectReferenceInspectorContent(_ image: ProjectReferenceImage, id: String) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
+                metadataSection(title: "File") {
+                    plainMetadataRow(label: "Type", value: ClipType.image.trackLabel)
+                    plainMetadataRow(label: "Filename", value: image.name, stacked: true)
+                    plainMetadataRow(label: "Project Path", value: image.path, stacked: true)
+                    if let sha256 = image.expectedSHA256 {
+                        plainMetadataRow(label: "Source SHA-256", value: sha256, stacked: true)
+                    }
+                }
+                if editor.usesProductionPlanningV2 { ProductionObjectLinksView(target: .media(id)) }
+            }
+            .padding(.horizontal, AppTheme.Spacing.lg)
+            .padding(.vertical, AppTheme.Spacing.md)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -414,10 +439,8 @@ struct InspectorView: View {
             TextField("Name", text: $entityEditName)
                 .textFieldStyle(.roundedBorder)
                 .interfaceFont(size: AppTheme.Typography.ui)
-            TextField("Visual prompt", text: $entityEditPrompt, axis: .vertical)
+            LabeledTextField(title: "Visual prompt", prompt: "Describe how it should look", text: $entityEditPrompt, lines: 3...6)
                 .textFieldStyle(.roundedBorder)
-                .interfaceFont(size: AppTheme.Typography.ui)
-                .lineLimit(3...6)
             HStack {
                 Spacer()
                 Button("Apply via Agent") { applyEntityEdit(entity) }
@@ -509,7 +532,7 @@ struct InspectorView: View {
         // Selection cleared: keep a cockpit object (entity/shot/look), drop a clip/asset object.
         guard let current = editor.inspectedObject else { return }
         switch current {
-        case .clip, .mediaAsset:
+        case .clip, .mediaAsset, .projectReference:
             editor.inspectedObject = nil
         case .entity, .look, .shot, .shotUse:
             break
@@ -530,6 +553,9 @@ struct InspectorView: View {
         for asset in editor.mediaAssets {
             names[asset.id] = asset.libraryDisplayName
             paths[asset.id] = asset.url.path
+        }
+        if case .projectReference(let id) = editor.inspectedObject, let image = editor.projectReferenceImage(id) {
+            names[id] = image.name
         }
         return ObjectGraph.from(
             bible: editor.bible,

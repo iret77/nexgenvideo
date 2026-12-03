@@ -4,71 +4,43 @@ import NexGenEngine
 
 @MainActor
 enum AppNativeMenuAcceptance {
+    static func isFrontKey(_ window: NSWindow) -> Bool {
+        NSApp.isActive && NSApp.keyWindow === window && window.isVisible && window.isKeyWindow
+            && window.occlusionState.contains(.visible)
+    }
+
     static func choose(_ path: [String], in window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
-        guard path.count >= 2, window.isKeyWindow, let main = NSApp.mainMenu,
-              let entry = main.items.first(where: { $0.submenu?.title == path[0] }), let root = entry.submenu else {
+        guard path.count >= 2, window.isKeyWindow, let main = NSApp.mainMenu, let content = window.contentView,
+              let entry = main.items.first(where: { $0.submenu?.title == path[0] }), let root = entry.submenu,
+              entry.isEnabled, !entry.isHidden else {
             throw GateBlocked("The actual application menu is unavailable: " + path.joined(separator: " / "))
         }
-        @MainActor final class Tracking {
-            var expected: NSMenu?
-            var observed: [[String]] = []
-            var error: String?
-            var ended = false
+        @MainActor final class Tracking { var selected: Bool? }
+        let tracking = Tracking()
+        let navigator = NativeMenuKeyboardPath(path: path.dropFirst().map { .title($0) }, accepts: { $0 === root }, level: { menu in
+            menu.update()
+            return menu.items.filter { !$0.isHidden && !$0.isSeparatorItem && $0.isEnabled }.map(\.title)
+        }, press: { code, characters in try driver.pressKey(code, characters: characters, in: window) })
+        defer { navigator.close() }
+        let location = NSPoint(x: content.bounds.minX, y: content.isFlipped ? content.bounds.minY : content.bounds.maxY)
+        // Own-process AX cannot locate the menu-bar title on the main thread; a run-loop perform tracks the same submenu instead.
+        let presenter = MenuPopUpPresenter(menu: root, location: location, view: content) { tracking.selected = $0 }
+        presenter.perform(#selector(MenuPopUpPresenter.present), with: nil, afterDelay: 0, inModes: [.common])
+        do {
+            try await driver.wait("actual application menu " + path.joined(separator: " / ")) { navigator.done }
+            _ = try navigator.requireChoice()
+        } catch {
+            root.cancelTracking()
+            let failed: [String: Any] = ["path": path, "menus": navigator.menus, "closed": navigator.closed,
+                "trackingSelected": tracking.selected as Any? ?? NSNull()]
+            try? driver.record("application-menu-failed", fields: failed.merging(navigator.evidence) { current, _ in current })
+            throw error
         }
-        let tracking = Tracking(); tracking.expected = root
-        let begin = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { note in
-            guard let menu = note.object as? NSMenu else { return }
-            let menuID = ObjectIdentifier(menu)
-            MainActor.assumeIsolated {
-                guard let menu = tracking.expected, ObjectIdentifier(menu) == menuID else { return }
-                let depth = tracking.observed.count + 1
-                guard depth < path.count else { return }
-                menu.update()
-                let choices = menu.items.filter { !$0.isHidden && !$0.isSeparatorItem && $0.isEnabled }
-                tracking.observed.append(choices.map(\.title))
-                guard let index = choices.firstIndex(where: { $0.title == path[depth] }) else {
-                    tracking.error = "The enabled native menu item is missing: " + path[depth]
-                    menu.cancelTracking(); return
-                }
-                do {
-                    try driver.pressKey(115, characters: "\u{f729}", in: window)
-                    for _ in 0..<index { try driver.pressKey(125, characters: "\u{f701}", in: window) }
-                    if depth + 1 < path.count {
-                        guard let submenu = choices[index].submenu else { throw GateBlocked("The requested native submenu is missing.") }
-                        tracking.expected = submenu
-                        try driver.pressKey(124, characters: "\u{f703}", in: window)
-                    } else { try driver.pressKey(36, characters: "\r", in: window) }
-                } catch { tracking.error = error.localizedDescription; menu.cancelTracking() }
-            }
-        }
-        let end = NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification, object: root, queue: .main) { _ in
-            MainActor.assumeIsolated { tracking.ended = true }
-        }
-        defer { NotificationCenter.default.removeObserver(begin); NotificationCenter.default.removeObserver(end) }
-        let app = AXUIElementCreateApplication(getpid())
-        AXUIElementSetMessagingTimeout(app, 1)
-        guard let bar = attribute(app, kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID(),
-              let items = attribute(bar as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement],
-              let item = items.first(where: { attribute($0, kAXTitleAttribute) as? String == path[0] }),
-              let position = attribute(item, kAXPositionAttribute), let size = attribute(item, kAXSizeAttribute),
-              CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else {
-            throw GateBlocked("The application's menu-bar item has no actual accessibility frame.")
-        }
-        var origin = CGPoint.zero, dimensions = CGSize.zero
-        guard AXValueGetValue(position as! AXValue, .cgPoint, &origin), AXValueGetValue(size as! AXValue, .cgSize, &dimensions),
-              dimensions.width > 0, dimensions.height > 0 else { throw GateBlocked("The menu-bar item has an empty frame.") }
-        let point = CGPoint(x: origin.x + dimensions.width / 2, y: origin.y + dimensions.height / 2)
-        for type in [CGEventType.leftMouseDown, .leftMouseUp] {
-            guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left) else {
-                throw GateBlocked("The native menu-bar pointer event could not be created.")
-            }
-            event.post(tap: .cghidEventTap)
-        }
-        try await driver.wait("actual application menu " + path.joined(separator: " / ")) { tracking.ended || tracking.error != nil }
-        if let error = tracking.error { throw GateBlocked(error) }
-        guard tracking.observed.count == path.count - 1 else { throw GateBlocked("The complete native menu path was not exercised.") }
-        try driver.record("application-menu", fields: ["path": path, "menus": tracking.observed,
-            "screenPoint": [point.x, point.y], "window": window.windowNumber, "closed": tracking.ended])
+        let screen = window.convertPoint(toScreen: content.convert(location, to: nil))
+        let fields: [String: Any] = ["path": path, "menus": navigator.menus,
+            "presentation": "main-menu-submenu-in-key-window", "popupPoint": [screen.x, screen.y],
+            "trackingSelected": tracking.selected as Any? ?? NSNull(), "window": window.windowNumber, "closed": navigator.closed]
+        try driver.record("application-menu", fields: fields.merging(navigator.evidence) { current, _ in current })
     }
 
     static func modalMenu(_ path: [String], in parent: NSWindow, driver: ProductionVisualSourcesDriver,
@@ -85,7 +57,11 @@ enum AppNativeMenuAcceptance {
             timer.invalidate()
             MainActor.assumeIsolated {
                 do { try action(modal) }
-                catch { state.error = error; try? driver.pressKey(53, characters: "\u{1b}", in: modal) }
+                catch {
+                    state.error = error
+                    if let panel = modal as? NSSavePanel { panel.cancel(nil) }
+                    else { try? driver.pressKey(53, characters: "\u{1b}", in: modal) }
+                }
             }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -138,8 +114,8 @@ enum AppNativeMenuAcceptance {
         try await driver.wait("native window close") { !window.isVisible }
     }
 
-    static func accessibilityClick(_ title: String, in window: NSWindow, driver: ProductionVisualSourcesDriver) throws {
-        guard let root = window.contentView else { throw GateBlocked("The actual window content is missing.") }
+    static func accessibilityButtonFrames(_ title: String, in window: NSWindow) -> [NSRect] {
+        guard let root = window.contentView else { return [] }
         var pending: [any NSAccessibilityProtocol] = [root], visited = Set<ObjectIdentifier>(), frames: [NSRect] = []
         while let element = pending.popLast(), visited.count < 2048 {
             guard visited.insert(ObjectIdentifier(element)).inserted else { continue }
@@ -149,51 +125,55 @@ enum AppNativeMenuAcceptance {
                frame.width > 0, frame.height > 0, window.frame.contains(frame), !frames.contains(frame) { frames.append(frame) }
             pending += (element.accessibilityChildren() ?? []).compactMap { $0 as? any NSAccessibilityProtocol }
         }
+        return frames
+    }
+
+    static func accessibilityClick(_ title: String, in window: NSWindow, driver: ProductionVisualSourcesDriver) throws {
+        guard let root = window.contentView else { throw GateBlocked("The actual window content is missing.") }
+        let frames = accessibilityButtonFrames(title, in: window)
         guard frames.count == 1, let frame = frames.first else { throw GateBlocked("The native button has no unique visible accessibility target: " + title) }
         let point = root.convert(window.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY)), from: nil)
         try pointer(point, in: root, window: window, driver: driver, label: "button." + title)
     }
 
-    static func requireFinderSelection(_ url: URL, driver: ProductionVisualSourcesDriver) async throws {
+    @discardableResult
+    static func requireFinderSelection(_ url: URL, label: String = "Finder selected actual project",
+                                       record: String = "finder-project-selection",
+                                       driver: ProductionVisualSourcesDriver) async throws -> Bool {
         let expected = url.standardizedFileURL.resolvingSymlinksInPath().path
-        try await driver.wait("Finder selected actual project", seconds: 15) {
-            guard let finder = NSWorkspace.shared.frontmostApplication, finder.bundleIdentifier == "com.apple.finder" else { return false }
-            let app = AXUIElementCreateApplication(finder.processIdentifier)
-            AXUIElementSetMessagingTimeout(app, 0.1)
-            let pollDeadline = ProcessInfo.processInfo.systemUptime + 1
-            var pending: [(AXUIElement, Bool)] = [(app, false)], visited: [(AXUIElement, Bool)] = []
-            while let (element, inheritedSelection) = pending.popLast(), visited.count < 4096,
-                  ProcessInfo.processInfo.systemUptime < pollDeadline {
-                guard !visited.contains(where: { CFEqual($0.0, element) && $0.1 == inheritedSelection }) else { continue }
-                visited.append((element, inheritedSelection))
-                let selected = inheritedSelection || attribute(element, kAXSelectedAttribute) as? Bool == true
-                if selected, let raw = attribute(element, kAXURLAttribute) {
-                    let target = (raw as? URL) ?? (raw as? String).flatMap(URL.init(string:))
-                    if target?.standardizedFileURL.resolvingSymlinksInPath().path == expected { return true }
+        var observed: String?, reads: [String: Int] = [:], selectedURLs: [String] = []
+        do {
+            try await driver.wait(label, seconds: 15) {
+                reads = [:]; selectedURLs = []
+                guard let finder = NSWorkspace.shared.frontmostApplication, finder.bundleIdentifier == "com.apple.finder" else { return false }
+                let app = AXUIElementCreateApplication(finder.processIdentifier)
+                AXUIElementSetMessagingTimeout(app, 0.1)
+                let pollDeadline = ProcessInfo.processInfo.systemUptime + 1
+                let windows = attribute(app, kAXWindowsAttribute, reads: &reads) as? [AXUIElement] ?? []
+                // Windows are visited before the menu bar so the one-second poll reaches Finder's content first.
+                var pending: [(AXUIElement, Bool)] = [(app, false)] + windows.reversed().map { ($0, false) }, visited: [(AXUIElement, Bool)] = []
+                while let (element, inheritedSelection) = pending.popLast(), visited.count < 4096,
+                      ProcessInfo.processInfo.systemUptime < pollDeadline {
+                    guard !visited.contains(where: { CFEqual($0.0, element) && $0.1 == inheritedSelection }) else { continue }
+                    visited.append((element, inheritedSelection))
+                    let selected = inheritedSelection || attribute(element, kAXSelectedAttribute, reads: &reads) as? Bool == true
+                    if selected, let raw = attribute(element, kAXURLAttribute, reads: &reads) {
+                        if selectedURLs.count < 8 { selectedURLs.append(String(describing: raw)) }
+                        if let path = filePath(raw), path == expected { observed = path; return true }
+                    }
+                    for child in attribute(element, kAXSelectedChildrenAttribute, reads: &reads) as? [AXUIElement] ?? [] { pending.append((child, true)) }
+                    for child in attribute(element, kAXSelectedRowsAttribute, reads: &reads) as? [AXUIElement] ?? [] { pending.append((child, true)) }
+                    for child in attribute(element, kAXChildrenAttribute, reads: &reads) as? [AXUIElement] ?? [] { pending.append((child, selected)) }
                 }
-                for child in attribute(element, kAXSelectedChildrenAttribute) as? [AXUIElement] ?? [] { pending.append((child, true)) }
-                for child in attribute(element, kAXSelectedRowsAttribute) as? [AXUIElement] ?? [] { pending.append((child, true)) }
-                for child in attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] { pending.append((child, selected)) }
+                return false
             }
-            return false
+        } catch let blocked as GateBlocked {
+            throw GateBlocked(blocked.message + "; " + finderState(reads: reads, selectedURLs: selectedURLs))
         }
-        try driver.record("finder-project-selection", fields: ["filename": url.lastPathComponent, "exactSelectedURL": true])
+        try driver.record(record, fields: ["filename": url.lastPathComponent,
+            "selectedFilename": observed.map { URL(fileURLWithPath: $0).lastPathComponent } as Any? ?? NSNull(), "exactSelectedURL": observed == expected])
         try await returnFromFinder(driver: driver)
-    }
-
-    static func requireFinderDirectory(_ url: URL, driver: ProductionVisualSourcesDriver) async throws {
-        let expected = url.standardizedFileURL.resolvingSymlinksInPath().path
-        try await driver.wait("Finder opened actual diagnostics folder", seconds: 15) {
-            guard let finder = NSWorkspace.shared.frontmostApplication, finder.bundleIdentifier == "com.apple.finder" else { return false }
-            let app = AXUIElementCreateApplication(finder.processIdentifier)
-            AXUIElementSetMessagingTimeout(app, 0.5)
-            return (attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []).contains { window in
-                guard let raw = attribute(window, kAXDocumentAttribute) as? String, let document = URL(string: raw) else { return false }
-                return document.standardizedFileURL.resolvingSymlinksInPath().path == expected
-            }
-        }
-        try driver.record("finder-diagnostic-directory", fields: ["exactDirectory": true])
-        try await returnFromFinder(driver: driver)
+        return observed == expected
     }
 
     static func buttons(in window: NSWindow) -> [(title: String, enabled: Bool, frame: NSRect)] {
@@ -224,9 +204,89 @@ enum AppNativeMenuAcceptance {
 
     static func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
 
-    private static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+    private static func attribute(_ element: AXUIElement, _ name: String, reads: inout [String: Int]) -> CFTypeRef? {
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+        let status = AXUIElementCopyAttributeValue(element, name as CFString, &value)
+        guard status == .success else { reads[name + ":" + String(status.rawValue), default: 0] += 1; return nil }
         return value
     }
+
+    private static func filePath(_ raw: CFTypeRef) -> String? {
+        let url = (raw as? URL) ?? (raw as? String).flatMap(URL.init(string:))
+        // Finder may report a file reference URL (file:///.file/id=…); compare the resource's actual path.
+        return url.flatMap { ($0 as NSURL).filePathURL }?.standardizedFileURL.resolvingSymlinksInPath().path
+    }
+
+    private static func finderState(reads: [String: Int], selectedURLs: [String]) -> String {
+        var parts = ["frontmost=" + (NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "nil"),
+                     "AXIsProcessTrusted=\(AXIsProcessTrusted())"]
+        if let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first {
+            let app = AXUIElementCreateApplication(finder.processIdentifier)
+            AXUIElementSetMessagingTimeout(app, 0.5)
+            var windows: CFTypeRef?
+            let status = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &windows)
+            parts.append("AXWindows=\(status.rawValue)")
+            for (index, window) in (windows as? [AXUIElement] ?? []).prefix(8).enumerated() {
+                AXUIElementSetMessagingTimeout(window, 0.5)
+                parts.append("window\(index)=" + [kAXRoleAttribute, kAXTitleAttribute, kAXDocumentAttribute]
+                    .map { $0 + ":" + attributeText(window, $0) }.joined(separator: "|"))
+            }
+        } else { parts.append("finder=not-running") }
+        parts.append("failedReads=" + reads.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))
+        parts.append("selectedURLs=\(selectedURLs)")
+        return "Finder " + parts.joined(separator: ", ")
+    }
+
+    private static func attributeText(_ element: AXUIElement, _ name: String) -> String {
+        var value: CFTypeRef?
+        let status = AXUIElementCopyAttributeValue(element, name as CFString, &value)
+        guard status == .success, let value else { return "AXError(\(status.rawValue))" }
+        return String(describing: value)
+    }
+}
+
+@MainActor
+final class AcceptanceClaims {
+    private var values: [String: Bool] = [:]
+
+    func note(_ key: String, _ value: Bool) { values[key] = (values[key] ?? true) && value }
+
+    func wait(_ key: String, _ label: String, seconds: Double = 10, driver: ProductionVisualSourcesDriver,
+              _ ready: () -> Bool) async throws {
+        try await driver.wait(label, seconds: seconds, ready)
+        note(key, ready())
+    }
+
+    subscript(_ key: String) -> Bool { values[key] == true }
+}
+
+@MainActor
+final class MenuActionObserver: NSObject {
+    private(set) var items: [NSMenuItem] = []
+
+    override init() {
+        super.init()
+        // An action that runs a modal or nested run loop posts didSend only on return, possibly into a later menu's session.
+        NotificationCenter.default.addObserver(self, selector: #selector(receive(_:)), name: NSMenu.willSendActionNotification, object: nil)
+    }
+
+    @objc private func receive(_ notification: Notification) {
+        if let item = notification.userInfo?["MenuItem"] as? NSMenuItem { items.append(item) }
+    }
+
+    func close() { NotificationCenter.default.removeObserver(self) }
+}
+
+@MainActor
+private final class MenuPopUpPresenter: NSObject {
+    private let menu: NSMenu
+    private let location: NSPoint
+    private let view: NSView
+    private let completion: @MainActor (Bool) -> Void
+
+    init(menu: NSMenu, location: NSPoint, view: NSView, completion: @escaping @MainActor (Bool) -> Void) {
+        self.menu = menu; self.location = location; self.view = view; self.completion = completion
+    }
+
+    @objc func present() { completion(menu.popUp(positioning: nil, at: location, in: view)) }
 }

@@ -69,6 +69,7 @@ private extension NSLayoutConstraint.Priority {
 class PaddedDividerSplitViewController: NSSplitViewController {
     fileprivate var hadSavedFrames = false
     fileprivate var pendingAutosaveName: String?
+    fileprivate var suspendedAutosaveName: String?
 
     override init(nibName nibNameOrNil: NSNib.Name?, bundle nibBundleOrNil: Bundle?) {
         super.init(nibName: nibNameOrNil, bundle: nibBundleOrNil)
@@ -211,18 +212,57 @@ final class EditorSplitViewController: PaddedDividerSplitViewController {
     }
 
     func applyMaximize(_ panel: EditorViewModel.FocusedPanel?) {
-        let mountedPanel = panel.flatMap { leafItem(for: $0) == nil ? nil : $0 }
-        guard mountedPanel != currentMaximized else { return }
-        currentMaximized = mountedPanel
-        if let mountedPanel, let leaf = leafItem(for: mountedPanel) {
+        let target = mounted(panel)
+        guard target != currentMaximized else { return }
+        presentMaximize(target)
+    }
+
+    private func mounted(_ panel: EditorViewModel.FocusedPanel?) -> EditorViewModel.FocusedPanel? {
+        panel.flatMap { leafItem(for: $0) == nil ? nil : $0 }
+    }
+
+    /// Assigns the collapse state of every item, so a rebuilt or restored layout keeps no stale collapse.
+    private func presentMaximize(_ panel: EditorViewModel.FocusedPanel?) {
+        currentMaximized = panel
+        if let panel, let leaf = leafItem(for: panel) {
+            // Maximize is presentation only; the autosaved frames keep the user's layout.
+            setAutosaveSuspended(true)
             // Assign final collapse state in one pass so panel-to-panel maximize never restores siblings.
             let toCollapse = Set(ancestorChainSiblings(of: leaf).map { ObjectIdentifier($0) })
             walkSplitItems(self) { item in
                 applyCollapsed(item: item, collapsed: toCollapse.contains(ObjectIdentifier(item)))
             }
         } else {
-            walkSplitItems(self) { item in
-                applyCollapsed(item: item, collapsed: self.restoredCollapseState(for: item))
+            let restore = {
+                self.walkSplitItems(self) { item in
+                    self.applyCollapsed(item: item, collapsed: self.restoredCollapseState(for: item))
+                }
+            }
+            // Expand before autosave returns so restored frames never meet maximize-collapsed siblings.
+            restore()
+            setAutosaveSuspended(false)
+            restore()
+        }
+    }
+
+    private func setAutosaveSuspended(_ suspended: Bool) {
+        walkSplitControllers(self) { controller in
+            guard let controller = controller as? PaddedDividerSplitViewController else { return }
+            if suspended, let name = controller.splitView.autosaveName, !name.isEmpty {
+                controller.suspendedAutosaveName = name
+                controller.splitView.autosaveName = nil
+            } else if !suspended, let name = controller.suspendedAutosaveName {
+                controller.suspendedAutosaveName = nil
+                controller.splitView.autosaveName = name
+            }
+        }
+    }
+
+    private func walkSplitControllers(_ controller: NSSplitViewController, _ visit: (NSSplitViewController) -> Void) {
+        visit(controller)
+        for item in controller.splitViewItems {
+            if let child = item.viewController as? NSSplitViewController {
+                walkSplitControllers(child, visit)
             }
         }
     }
@@ -283,8 +323,12 @@ final class EditorSplitViewController: PaddedDividerSplitViewController {
     }
 
     private func applyCollapsed(item: NSSplitViewItem?, collapsed: Bool) {
-        guard let item, item.isCollapsed != collapsed else { return }
-        item.isCollapsed = collapsed
+        guard let item else { return }
+        if item.isCollapsed != collapsed { item.isCollapsed = collapsed }
+        // A restored autosave can leave an item's view hidden state out of step with the item.
+        if item.viewController.isViewLoaded, item.viewController.view.isHidden != collapsed {
+            item.viewController.view.isHidden = collapsed
+        }
     }
 
     private func buildLayout(
@@ -297,6 +341,10 @@ final class EditorSplitViewController: PaddedDividerSplitViewController {
 
         while !splitViewItems.isEmpty {
             removeSplitViewItem(splitViewItems.last!)
+        }
+        // Collapse hides an item's view; reused panel hosts must enter the next layout expanded.
+        for case let host as NSViewController in panelHosts where host.isViewLoaded {
+            host.view.isHidden = false
         }
         mediaSplitItem = nil
         mediaLibrarySplitItem = nil
@@ -685,6 +733,9 @@ final class EditorSplitViewController: PaddedDividerSplitViewController {
     private func applyAfterLayout(_ apply: @escaping () -> Void) {
         pendingPositioning = { [weak self] in
             guard let self else { return }
+            // Restore and position against the user's layout, never against a maximized presentation.
+            self.presentMaximize(nil)
+            self.view.layoutSubtreeIfNeeded()
             apply()
             self.applyCurrentPresentationState()
         }
@@ -697,6 +748,8 @@ final class EditorSplitViewController: PaddedDividerSplitViewController {
             self.view.layoutSubtreeIfNeeded()
             self.runPendingPositioning()
             self.view.layoutSubtreeIfNeeded()
+            // Positioning moves panels inside nested splits without laying out this root view.
+            self.updateTourFrame()
         }
     }
 
@@ -709,10 +762,7 @@ final class EditorSplitViewController: PaddedDividerSplitViewController {
     }
 
     private func applyCurrentPresentationState() {
-        mediaSplitItem?.isCollapsed = !editor.mediaPanelVisible
-        inspectorSplitItem?.isCollapsed = !editor.presentedInspectorVisible
-        currentMaximized = nil
-        applyMaximize(editor.presentedMaximizedPanel)
+        presentMaximize(mounted(editor.presentedMaximizedPanel))
     }
 
     private weak var mediaLibrarySplitItem: NSSplitViewItem?
@@ -754,6 +804,14 @@ private protocol PanelFocusUpdating: AnyObject {
     func applyPanelFocus(_ focusedPanel: EditorViewModel.FocusedPanel?)
 }
 
+// The panel frame's pixel alignment depends on the backing scale.
+private final class PanelContainerView: NSView {
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+}
+
 private final class PanelHostingController<Content: View>: NSViewController, PanelFocusUpdating {
     private let hostingController: NSHostingController<Content>
     private let panel: EditorViewModel.FocusedPanel
@@ -772,7 +830,7 @@ private final class PanelHostingController<Content: View>: NSViewController, Pan
     required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
-        let container = NSView()
+        let container = PanelContainerView()
         container.wantsLayer = true
         container.layer?.backgroundColor = AppTheme.Background.base.cgColor
         view = container
@@ -805,16 +863,21 @@ private final class PanelHostingController<Content: View>: NSViewController, Pan
         let bounds = view.bounds
         let horizontalInset = bounds.width > 2 * inset ? inset : AppTheme.Spacing.none
         let verticalInset = bounds.height > 2 * inset ? inset : AppTheme.Spacing.none
-        let panelFrame = NSRect(x: bounds.minX + horizontalInset, y: bounds.minY + verticalInset,
-            width: bounds.width - 2 * horizontalInset, height: bounds.height - 2 * verticalInset)
+        // At 1x half the gap is half a pixel, which every hosted scroll view would carry as a clip offset.
+        let panelFrame = view.backingAlignedRect(NSRect(x: bounds.minX + horizontalInset, y: bounds.minY + verticalInset,
+            width: bounds.width - 2 * horizontalInset, height: bounds.height - 2 * verticalInset), options: .alignAllEdgesNearest)
         if hostingController.view.frame != panelFrame {
             hostingController.view.frame = panelFrame
         }
+        // At 1x a stroke centred on the aligned panel edge would smear over two half-covered pixels.
+        let ringOutset = focusRing.lineWidth / 2
+        let ringFrame = view.backingAlignedRect(panelFrame.insetBy(dx: -ringOutset, dy: -ringOutset), options: .alignAllEdgesOutward)
+            .insetBy(dx: ringOutset, dy: ringOutset)
         focusRing.frame = bounds
         focusRing.path = CGPath(
-            roundedRect: panelFrame,
-            cornerWidth: min(AppTheme.Radius.sm, panelFrame.width / 2),
-            cornerHeight: min(AppTheme.Radius.sm, panelFrame.height / 2),
+            roundedRect: ringFrame,
+            cornerWidth: min(AppTheme.Radius.sm, ringFrame.width / 2),
+            cornerHeight: min(AppTheme.Radius.sm, ringFrame.height / 2),
             transform: nil
         )
         if let scale = view.window?.backingScaleFactor {

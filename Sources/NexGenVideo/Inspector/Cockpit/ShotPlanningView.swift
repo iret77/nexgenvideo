@@ -269,12 +269,14 @@ private struct ShotPlanningRow: View {
                 Button("Reload shot") { reload() }.buttonStyle(InlineActionButtonStyle())
                     .reviewAcceptanceProbe("shot-planning.reload.\(shot.shotID)")
             }
-            Picker("Image source", selection: $sourceMode) {
-                Text("AI generation").tag(SourceMode.generated).disabled(requiresAdditionalSourceFootage)
-                Text("Imported footage").tag(SourceMode.imported)
-                Text("AI-enhanced footage").tag(SourceMode.aiEnhanced)
+            LabeledContent("Image source") {
+                Picker("Image source", selection: $sourceMode) {
+                    Text("AI generation").tag(SourceMode.generated).disabled(requiresAdditionalSourceFootage)
+                    Text("Imported footage").tag(SourceMode.imported)
+                    Text("AI-enhanced footage").tag(SourceMode.aiEnhanced)
+                }.labelsHidden()
+                    .reviewAcceptanceProbe("shot-planning.source-mode.\(shot.shotID)", state: canEdit, text: sourceMode.rawValue)
             }.disabled(!canEdit)
-                .reviewAcceptanceProbe("shot-planning.source-mode.\(shot.shotID)", state: canEdit, text: sourceMode.rawValue)
             if requiresAdditionalSourceFootage {
                 Text("Use Revise requirements to change the additional source-footage requirements before choosing AI generation.")
                     .foregroundStyle(AppTheme.Text.secondaryColor)
@@ -292,8 +294,8 @@ private struct ShotPlanningRow: View {
                 Button(candidate.source == nil ? "Choose source video…" : "Replace source video…") {
                     importHome = editor.workingRoot; choosingSource = true
                 }
-                    .buttonStyle(InlineActionButtonStyle()).disabled(!canEdit)
-                    .reviewAcceptanceProbe("shot-planning.choose-source.\(shot.shotID)")
+                    .buttonStyle(InlineActionButtonStyle()).reviewAcceptanceProbe("shot-planning.choose-source.\(shot.shotID)")
+                    .disabled(!canEdit)
                 if let source = candidate.source {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: AppTheme.Spacing.md) { sourceRangeFields }
@@ -317,7 +319,9 @@ private struct ShotPlanningRow: View {
             }
             DisclosureSection("Camera and continuity", probe: "shot-planning.camera.disclosure.\(shot.shotID)") {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-                    Text("\(shot.camera.framing.scale) · \(shot.camera.framing.cameraView) · \(shot.camera.framing.composition)")
+                    Text("Shot scale: \(FramingDisplay.value(shot.camera.framing.scale)) · Camera view: \(FramingDisplay.value(shot.camera.framing.cameraView))")
+                        .foregroundStyle(AppTheme.Text.secondaryColor)
+                    Text(shot.camera.framing.composition)
                         .foregroundStyle(AppTheme.Text.secondaryColor)
                     Picker("Camera movement", selection: $movement) {
                         ForEach(CameraMovement.allCases, id: \.self) { value in
@@ -325,23 +329,27 @@ private struct ShotPlanningRow: View {
                         }
                     }
                     .reviewAcceptanceProbe("shot-planning.movement.\(shot.shotID)", text: movement.rawValue)
-                    TextField(movement == .other ? "Describe camera movement" : "Camera movement detail (optional)", text: $movementDetail, axis: .vertical)
-                        .reviewAcceptanceProbe("shot-planning.movement-detail.\(shot.shotID)", text: movementDetail)
-                    TextField("Blocking — one action per line", text: $blocking, axis: .vertical)
-                        .reviewAcceptanceProbe("shot-planning.blocking.\(shot.shotID)", text: blocking)
+                    LabeledTextField(title: "Movement detail", prompt: movement == .other ? "Describe the camera movement" : "Optional",
+                        text: $movementDetail, probe: "shot-planning.movement-detail.\(shot.shotID)")
+                    LabeledLineListEditor(title: "Blocking", prompt: "One action per line", text: $blocking,
+                        probe: "shot-planning.blocking.\(shot.shotID)")
                     if sourceMode == .generated {
-                        Picker("Connection", selection: $chain) {
-                            Text("Independent shot").tag(ShotPlanningDraftV1.ShotIntent.ChainKind.none)
-                            Text("Continue from the previous final frame").tag(ShotPlanningDraftV1.ShotIntent.ChainKind.frameContinuation)
-                            Text("Extend the previous video").tag(ShotPlanningDraftV1.ShotIntent.ChainKind.nativeExtension)
-                        }.reviewAcceptanceProbe("shot-planning.connection.\(shot.shotID)", text: chain.rawValue)
+                        LabeledContent("Connection") {
+                            Picker("Connection", selection: $chain) {
+                                Text("Independent shot").tag(ShotPlanningDraftV1.ShotIntent.ChainKind.none)
+                                Text("Continue from the previous final frame").tag(ShotPlanningDraftV1.ShotIntent.ChainKind.frameContinuation)
+                                Text("Extend the previous video").tag(ShotPlanningDraftV1.ShotIntent.ChainKind.nativeExtension)
+                            }.labelsHidden().reviewAcceptanceProbe("shot-planning.connection.\(shot.shotID)", text: chain.rawValue)
+                        }
                         if chain != .none {
-                            Picker("Previous shot", selection: $predecessor) {
-                                Text("Choose a shot").tag("")
-                                ForEach(Array(baseline.shots.enumerated()).filter { $0.element.shotID != shot.shotID && $0.element.sourceMode == .generated }, id: \.element.shotID) { index, other in
-                                    Text("Shot \(index + 1)").tag(other.shotID)
-                                }
-                            }.reviewAcceptanceProbe("shot-planning.predecessor.\(shot.shotID)", text: predecessor)
+                            LabeledContent("Previous shot") {
+                                Picker("Previous shot", selection: $predecessor) {
+                                    Text("Choose a shot").tag("")
+                                    ForEach(Array(baseline.shots.enumerated()).filter { $0.element.shotID != shot.shotID && $0.element.sourceMode == .generated }, id: \.element.shotID) { index, other in
+                                        Text("Shot \(index + 1)").tag(other.shotID)
+                                    }
+                                }.labelsHidden().reviewAcceptanceProbe("shot-planning.predecessor.\(shot.shotID)", text: predecessor)
+                            }
                         }
                     }
                 }.padding(.top, AppTheme.Spacing.sm).disabled(!canEdit)
@@ -452,10 +460,10 @@ private struct ShotPlanningRow: View {
     }
 
     @ViewBuilder private var sourceRangeFields: some View {
-        TextField("Source start (seconds)", text: $sourceStart)
-            .reviewAcceptanceProbe("shot-planning.source-start.\(shot.shotID)", text: sourceStart)
-        TextField("Source end (seconds)", text: $sourceEnd)
-            .reviewAcceptanceProbe("shot-planning.source-end.\(shot.shotID)", text: sourceEnd)
+        LabeledTextField(title: "Source start", prompt: "Seconds", text: $sourceStart,
+            probe: "shot-planning.source-start.\(shot.shotID)", axis: .horizontal)
+        LabeledTextField(title: "Source end", prompt: "Seconds", text: $sourceEnd,
+            probe: "shot-planning.source-end.\(shot.shotID)", axis: .horizontal)
     }
 
     private static func startText(_ range: SourceFootageRangeV1?) -> String {

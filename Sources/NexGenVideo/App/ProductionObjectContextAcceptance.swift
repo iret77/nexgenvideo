@@ -42,16 +42,15 @@ enum ProductionObjectContextAcceptance {
                 guard editor.projectId == identity, editor.usesProductionPlanningV2,
                       let readContext = ProductionObjectNavigation.Context(editor) else { throw failure("Opening the copy changed its authenticated production identity.") }
                 let navigation = try await Task.detached { try ProductionObjectNavigation.read(readContext) }.value
-                guard let link = navigation.links.first(where: { $0.input != nil && !$0.referenceAssetIDs.isEmpty }),
-                      let input = link.input, let originalID = link.referenceAssetIDs.first,
-                      let reference = editor.mediaAssets.first(where: { $0.id == originalID }),
-                      editor.clipFor(id: link.clipID) != nil, let currentPackage = link.package else {
+                guard let chosen = await conditioningReference(navigation, editor: editor, home: home),
+                      let input = chosen.link.input, let currentPackage = chosen.link.package else {
                     throw failure("This owner path needs a genuinely generated assembled clip with an actual project-local conditioning reference.")
                 }
+                let link = chosen.link, projectReference = chosen.reference, originalID = projectReference.id
                 let packageID = currentPackage.id
                 let mediaURL = try requireURL(editor.mediaResolver.resolveURL(for: link.mediaID))
                 let outputSHA = try await Task.detached { try FileDigest.sha256(of: mediaURL) }.value
-                let originalURL = reference.url
+                let originalURL = projectReference.url
                 let isolatedHome = home.resolvingSymlinksInPath().standardizedFileURL
                 let originalProject = savedProject.resolvingSymlinksInPath().standardizedFileURL
                 let resolvedReference = originalURL.resolvingSymlinksInPath().standardizedFileURL
@@ -80,7 +79,7 @@ enum ProductionObjectContextAcceptance {
                 try JSONEncoder().encode(input).write(to: directory.appendingPathComponent("actual-generation-input.json"))
                 try PlanningWriterIO.json(currentPackage).write(to: directory.appendingPathComponent("actual-generation-package.json"))
                 try FileManager.default.copyItem(at: mediaURL, to: directory.appendingPathComponent("actual-assembled-source.mov"))
-                try FileManager.default.copyItem(at: reference.url, to: directory.appendingPathComponent("actual-input-reference"))
+                try FileManager.default.copyItem(at: originalURL, to: directory.appendingPathComponent("actual-input-reference"))
                 let canonical = try await canonicalBytes(root)
                 guard let bounds = window.contentView?.bounds, bounds.size == AppTheme.Window.projectMin else {
                     throw failure("The actual minimum document viewport changed.")
@@ -92,7 +91,7 @@ enum ProductionObjectContextAcceptance {
                     }
                     try await driver.click("editor.workspace.production", in: window, enabled: false)
                     if !editor.inspectorPanelVisible { try await AppNativeMenuAcceptance.choose(["View", "Inspector"], in: window, driver: driver) }
-                    try await driver.click("pipeline.overview.select.shotlist", in: window, enabled: false)
+                    try await ProductionV2PlanningAcceptance.clickOverviewRow("shotlist", in: window, driver: driver)
                     try await driver.click("production.plan.select." + link.shotID, in: window)
                     try await driver.wait("actual selected production shot") {
                         editor.productionPlanSelection?.shotID == link.shotID
@@ -156,11 +155,16 @@ enum ProductionObjectContextAcceptance {
                 try driver.capture("changed-original-refused", target: window)
                 try referenceBytes.write(to: originalURL, options: .atomic); referenceRestored = true
                 try await driver.click("asset.\(link.mediaID).original.\(originalID)", in: window)
-                try await driver.wait("actual input reference selected") {
-                    guard case .mediaAsset(let id, _, _) = editor.activePreviewTab, id == originalID else { return false }
-                    return editor.inspectedObject == .mediaAsset(originalID)
+                try await driver.wait("actual project input reference opened") {
+                    guard case .referenceImage(let image) = editor.activePreviewTab, image.projectHome == home,
+                          image.path == projectReference.path,
+                          image.subject == .generationInput(assetID: originalID, sha256: referenceSHA),
+                          editor.inspectedObject == .projectReference(originalID) else { return false }
+                    return driver.state("preview.reference.image", in: window) == true
+                        && driver.text("preview.reference.image", in: window) == projectReference.path
                         && driver.state("production.object.shot." + link.shotID, in: window) == true
                 }
+                let visibleReferencePath = driver.text("preview.reference.image", in: window) ?? ""
                 try driver.capture("actual-reference", target: window)
                 let referenceRelation = driver.text("production.object.shot." + link.shotID, in: window) ?? ""
                 guard referenceRelation.hasSuffix(" · Reference input") else { throw failure("The actual original reference relation did not identify its purpose.") }
@@ -170,11 +174,12 @@ enum ProductionObjectContextAcceptance {
                 }
                 try driver.record("verified object navigation", fields: ["shotID": link.shotID, "clipID": link.clipID,
                     "mediaID": link.mediaID, "referenceAssetID": originalID, "generationPackageID": packageID,
-                    "isolatedReferencePath": isolatedReferencePath,
+                    "isolatedReferencePath": isolatedReferencePath, "referenceKind": "project",
+                    "visibleReferencePath": visibleReferencePath,
                     "modelID": input.model, "outputSHA256": outputSHA, "referenceSHA256": referenceSHA,
                     "visibleModelID": visibleModel, "visibleSubmittedPrompt": visiblePrompt, "visibleGenerationReceipt": visibleReceipt,
                     "visiblePlacedRelation": placedRelation, "visibleReferenceRelation": referenceRelation,
-                    "changedOriginalRefused": true, "changedOriginalError": sourceError])
+                    "changedOriginalError": sourceError])
                 try await AppNativeMenuAcceptance.choose(["Agent", "Conversation History"], in: window, driver: driver)
                 let history = try await containing("agent.history.search", driver: driver)
                 try await driver.fill("agent.history.search", value: seed.title, in: history)
@@ -193,7 +198,13 @@ enum ProductionObjectContextAcceptance {
                     let visibleStagedTitle = driver.text("agent.task.staged", in: window) ?? ""
                     guard let staged = service.pendingFunction, let hint = staged.originContext,
                           try selection(hint) == expected else { throw failure("The staged task title and actual selection snapshot differ.") }
-                    if switchAfterStaging { try await productionShot() }
+                    if switchAfterStaging {
+                        try await productionShot()
+                        if !editor.productionActivityVisible { try await driver.click("production.ai", in: window) }
+                        try await driver.wait("frozen task visible after workspace change " + kind) {
+                            editor.productionActivityVisible && driver.text("agent.task.staged", in: window) == "Revise: " + expectedLabel
+                        }
+                    }
                     try await driver.fill("agent.composer.input", value: "Describe only this captured \(kind); do not change the project.", in: window)
                     try await driver.click("agent.task.run", in: window)
                     try await driver.wait("actual runtime request " + kind, seconds: 30) { runtime.requests.count == count + 1 && !service.isStreaming }
@@ -227,8 +238,8 @@ enum ProductionObjectContextAcceptance {
                 try await productionShot()
                 try await driver.click("production.object.clip." + link.clipID, in: window)
                 if !editor.mediaPanelVisible { try await AppNativeMenuAcceptance.choose(["View", "Sidebar"], in: window, driver: driver) }
-                try await driver.click("media.breadcrumb.__root__", in: window)
                 try await driver.menu("media.menu.View", title: MediaBrowserViewMode.flat.title, in: window)
+                try await ProductionV2AudioAcceptance.revealTile(link.mediaID, editor: editor, driver: driver)
                 try await driver.click("media.asset." + link.mediaID, in: window)
                 try await driver.wait("actual source range controls") { driver.state("source.in." + link.mediaID, in: window) == true }
                 let total = editor.activePreviewDurationFrames
@@ -260,7 +271,9 @@ enum ProductionObjectContextAcceptance {
                     service.sessions.contains { $0.id == seed.id }
                         && !NSApp.windows.contains { $0.isVisible && $0.isKeyWindow && hasButton(deleteTitle, in: $0) }
                 }
+                let retainedAfterCancel = service.sessions.contains { $0.id == seed.id }
                 if !editor.agentConversationHistoryPresented {
+                    try await driver.wait("document window key before reopening history") { window.isKeyWindow }
                     try await AppNativeMenuAcceptance.choose(["Agent", "Conversation History"], in: window, driver: driver)
                     let reopenedHistory = try await containing("agent.history.search", driver: driver)
                     try await driver.fill("agent.history.search", value: seed.title, in: reopenedHistory)
@@ -271,6 +284,7 @@ enum ProductionObjectContextAcceptance {
                 let confirmation = try await confirmationWindow(title: title, driver: driver)
                 try AppNativeMenuAcceptance.accessibilityClick(title, in: confirmation, driver: driver)
                 try await driver.wait("actual historical conversation deleted") { !service.sessions.contains { $0.id == seed.id } }
+                let presentAfterConfirm = service.sessions.contains { $0.id == seed.id }
                 try JSONSerialization.data(withJSONObject: canonical, options: [.sortedKeys]).write(to: directory.appendingPathComponent("canonical-before.json"))
                 try JSONSerialization.data(withJSONObject: try await canonicalBytes(root), options: [.sortedKeys]).write(to: directory.appendingPathComponent("canonical-after.json"))
                 guard preservedSessions.allSatisfy({ id, messages in service.sessions.first(where: { $0.id == id })?.messages == messages }),
@@ -279,10 +293,13 @@ enum ProductionObjectContextAcceptance {
                     let done = try await containing("agent.sessions.done", driver: driver)
                     try await driver.click("agent.sessions.done", in: done)
                 }
-                try await driver.wait("actual document is dirty before native history Save") { document.isDocumentEdited }
+                try await driver.wait("actual document is dirty before native history Save") {
+                    document.isDocumentEdited && window.isKeyWindow && !editor.agentConversationHistoryPresented
+                }
                 try driver.record("before native history Save", fields: ["documentDirty": document.isDocumentEdited])
                 try driver.pressKey(1, characters: "s", modifiers: .command, in: window)
                 try await driver.wait("native conversation deletion saved", seconds: 30) { !document.isDocumentEdited }
+                let dirtyAfterSave = document.isDocumentEdited
                 document.close(); closed = true
                 let reopened = try await VideoProject.load(from: package, agentService: RecordingRuntime().service())
                 var reopenedClosed = false
@@ -304,8 +321,10 @@ enum ProductionObjectContextAcceptance {
                 try driver.record("older conversation continued and deleted", fields: ["sessionID": seed.id.uuidString,
                     "sourceSessionID": legacy.sourceSessionID.uuidString,
                     "legacyFormatFixture": true, "oldMessageCount": seed.messages.count, "continuedTurns": runtime.requests.count,
-                    "prefixSHA256": FileDigest.sha256(of: oldPrefix), "deleteCancelled": true, "nativeDeleteConfirmed": true,
-                    "nativeSaveReopen": true, "otherConversationsPreserved": true, "originalPackageSHA256": original.digest!,
+                    "prefixSHA256": FileDigest.sha256(of: oldPrefix), "sessionRetainedAfterCancel": retainedAfterCancel,
+                    "sessionPresentAfterConfirm": presentAfterConfirm, "documentDirtyAfterSave": dirtyAfterSave,
+                    "sessionPresentAfterReopen": reopened.editorViewModel.agentService.sessions.contains(where: { $0.id == seed.id }),
+                    "originalPackageSHA256": original.digest!,
                     "originalPackageAfterSHA256": try ExportQueue.PathState.capture(savedProject).digest!,
                     "renderedFontPointSize": font, "liveAgent": false])
                 var result = driver.result()
@@ -323,6 +342,24 @@ enum ProductionObjectContextAcceptance {
         }
         try JSONSerialization.data(withJSONObject: results, options: [.prettyPrinted, .sortedKeys]).write(to: output.appendingPathComponent("object-context-result.json"))
         return results
+    }
+
+    private struct ConditioningReference {
+        let link: ProductionObjectNavigation.Link
+        let reference: GenerationPackageInputs.ProjectReference
+    }
+    private static func conditioningReference(_ navigation: ProductionObjectNavigation.Snapshot, editor: EditorViewModel,
+                                              home: URL) async -> ConditioningReference? {
+        for link in navigation.links where link.input != nil && editor.clipFor(id: link.clipID) != nil {
+            guard let package = link.package else { continue }
+            for id in link.referenceAssetIDs {
+                guard let receipt = package.payload.references.first(where: { $0.assetID == id }),
+                      GenerationPackageInputs.isProjectReference(receipt) else { continue }
+                let status = await Task.detached { GenerationPackageInputs.projectReferenceStatus(receipt, package: package, home: home) }.value
+                if case .verified(let file)? = status, file.type == .image { return .init(link: link, reference: file) }
+            }
+        }
+        return nil
     }
 
     private struct LegacyFixture { let session: ChatSession; let sourceSessionID: UUID }
@@ -357,6 +394,7 @@ enum ProductionObjectContextAcceptance {
     }
 
     private static func markTimeline(first: Int, end: Int, editor: EditorViewModel, driver: ProductionVisualSourcesDriver) async throws {
+        try await GenericNLEAcceptance.settledTimeline(in: driver.window, driver: driver)
         for frame in [first, end] {
             for _ in 0..<12 {
                 let timeline = try timelineView(driver.window)

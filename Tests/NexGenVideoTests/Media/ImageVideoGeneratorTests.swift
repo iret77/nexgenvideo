@@ -7,8 +7,8 @@ import UniformTypeIdentifiers
 
 @Suite("ImageVideoGenerator")
 struct ImageVideoGeneratorTests {
-    /// An opaque still (the screenshot case) must encode on the color-tagged H.264 path and tag the
-    /// sRGB transfer it actually contains — tagging 709 made preview apply the wrong EOTF.
+    /// An opaque still (the screenshot case) is converted to the Rec. 709 encoding the compositor outputs,
+    /// so its transfer tag names that encoding; tagging 709 without converting made preview apply the wrong EOTF.
     @Test func stillVideoTagsSRGBTransfer() async throws {
         let imageURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("srgb-\(UUID().uuidString).png")
@@ -24,7 +24,7 @@ struct ImageVideoGeneratorTests {
         let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
         let format = try #require(try await track.load(.formatDescriptions).first)
         let ext = try #require(CMFormatDescriptionGetExtensions(format) as? [CFString: Any])
-        #expect(ext[kCMFormatDescriptionExtension_TransferFunction] as? String == AVVideoTransferFunction_IEC_sRGB)
+        #expect(ext[kCMFormatDescriptionExtension_TransferFunction] as? String == AVVideoTransferFunction_ITU_R_709_2)
     }
 
     /// End-to-end: an opaque sRGB image round-trips through the still-encode path with its color

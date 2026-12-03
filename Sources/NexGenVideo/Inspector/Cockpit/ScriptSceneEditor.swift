@@ -42,7 +42,7 @@ struct ScriptSceneEditor: View {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
                     TextField("Scene title", text: $title)
                         .reviewAcceptanceProbe("script.scene.title", text: title)
-                    TextField("Adaptation from Treatment", text: $adaptation, axis: .vertical)
+                    LabeledTextField(title: "Adaptation from Treatment", prompt: "How this scene adapts the Treatment", text: $adaptation)
                     Toggle("Show previous wording", isOn: $showsComparison)
                     ForEach(scene.events, id: \.id) { event in
                         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
@@ -50,8 +50,10 @@ struct ScriptSceneEditor: View {
                                 Text(event.action).foregroundStyle(AppTheme.Text.secondaryColor).textSelection(.enabled)
                                 if let spoken = event.dialogue { Text(spoken).italic().foregroundStyle(AppTheme.Text.secondaryColor) }
                             }
-                            TextField("Action", text: Binding(get: { actions[event.id] ?? "" }, set: { actions[event.id] = $0 }), axis: .vertical)
-                            TextField("Dialogue (optional)", text: Binding(get: { dialogue[event.id] ?? "" }, set: { dialogue[event.id] = $0 }), axis: .vertical)
+                            LabeledTextField(title: "Action", prompt: "What happens in this beat",
+                                text: Binding(get: { actions[event.id] ?? "" }, set: { actions[event.id] = $0 }))
+                            LabeledTextField(title: "Dialogue", prompt: "Optional",
+                                text: Binding(get: { dialogue[event.id] ?? "" }, set: { dialogue[event.id] = $0 }))
                         }
                     }
                 }.textFieldStyle(.roundedBorder)

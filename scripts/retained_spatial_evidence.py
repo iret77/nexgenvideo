@@ -26,6 +26,15 @@ def local(directory, relative):
     return target
 
 
+def sha256_text(value):
+    return isinstance(value, str) and len(value) == 64 and all(character in "0123456789abcdef" for character in value)
+
+
+BLOCKOUT_APPEARANCE_REFUSAL = "A blockout carries geometry only. Plan/elevation diagrams are planning evidence, not appearance or generation inputs."
+PANORAMA_APPEARANCE_REFUSAL = ("A panorama geometry anchor cannot supply appearance, style or identity. "
+                               "Create a separate approved appearance sheet from this view.")
+
+
 def record(entry, label):
     matches = [item for item in entry.get("interactions", []) if item.get("label") == label]
     require(len(matches) == 1, f"missing unique native observation: {label}")
@@ -55,9 +64,12 @@ def validate_blockout(directory, imported):
         media = f"native-blockout-{kind}-{int(scale * 100)}.mov"
         require(item.get("media") == media, "unexpected blockout movie")
         require(item.get("kind") == ("importedGeometry" if imported else "planElevation"), "blockout semantics changed")
-        require(item.get("appearanceRejected") is True and item.get("nativeUndoRedo") is True, "missing negative/Undo observations")
+        require(item.get("appearanceRefusal") == BLOCKOUT_APPEARANCE_REFUSAL, "blockout bytes were not refused as appearance")
+        shots = item.get("shotsSHA256")
+        require(isinstance(shots, dict) and all(sha256_text(shots.get(key)) for key in ("before", "assigned", "afterUndo", "afterRedo"))
+                and shots["afterUndo"] == shots["before"] != shots["assigned"] == shots["afterRedo"], "native blockout Undo/Redo did not restore exact shots")
         require(item.get("outputSHA256") == digest(directory / media), "actual movie bytes differ")
-        require(item.get("nativeFileExport") is True and item.get("export") == media.replace(".mov", "-export.mov"), "native MOV export missing")
+        require(item.get("export") == media.replace(".mov", "-export.mov"), "native MOV export missing")
         require(digest(local(directory, item["export"])) == item["outputSHA256"], "saved MOV differs")
         require(any(action.get("kind") == "save-panel" and action.get("filename") == item["export"]
                     and action.get("nativeDirectoryAndFilenameTyped") is True and action.get("exactURLVerified") is True
@@ -101,9 +113,6 @@ def validate_blockout_recovery(directory, entry, scale):
     from blockout_recovery_binding import validate_bindings
     item, name = validate_bindings(directory, entry, scale)
     require(item.get("directory") == name, "missing actual blockout recovery directory")
-    for flag in ("missingReceiptRecovery", "tamperedReceiptRecovery", "explicitConfirmation", "nativeSingleRemoval",
-                 "nativeReattachment", "nativeUndoAfterFileRestore", "staleSnapshotRejected", "competingLeaseRejected"):
-        require(item.get(flag) is True, "missing native blockout recovery: " + flag)
     root = local(directory, name)
     snapshots = item.get("canonicalSnapshots", {})
     expected_names = {"before", "cleared", "reattached"} | {state + suffix for state in ("missing", "tampered") for suffix in ("-snapshot", "-removed", "-undo")}
@@ -174,6 +183,7 @@ def validate_blockout_recovery(directory, entry, scale):
                 and begin.get("snapshotSHA256") == end.get("snapshotSHA256") == snapshot_hash
                 and end.get("removedSHA256") == snapshots[state + "-removed"]["sha256"]
                 and end.get("undoSHA256") == snapshots[state + "-undo"]["sha256"], "recovery event hashes differ")
+        require(end.get("restoredReceiptSHA256") == original["sha256"], "native Undo ran without the restored original receipt bytes")
         previous_end, prior_name, prior = end_index, state + "-undo", undone
     single = canonical("cleared")
     single_shots = json.loads(json.dumps(prior["shots"]))
@@ -202,9 +212,7 @@ def validate_panorama_batch(directory, entry, scale, first_receipt):
     ids = item.get("locationIDs", [])
     require(isinstance(ids, list) and all(isinstance(identity, str) and identity for identity in ids), "invalid recovery location IDs")
     require(len(ids) == len(set(ids)) == 2 and ids[0] == first_receipt.get("locationID"), "foreign recovery locations")
-    for flag in ("missingAndTampered", "subsetRefused", "oneUndoRestoredBoth", "brokenUndoRefusedVisibly",
-                 "noncollidingPanoramaView"):
-        require(item.get(flag) is True, "missing batch observation: " + flag)
+    require(item.get("subsetRefused") is True, "missing batch observation: subsetRefused")
     error = item.get("undoError", "")
     require(isinstance(error, str) and "panorama assignment" in error and "missing or changed" in error
             and not error.startswith("Bible updated; Undo is unavailable."), "actual broken Undo error missing")
@@ -298,7 +306,8 @@ def validate_panorama_batch(directory, entry, scale, first_receipt):
                 and negative.get("bibleSHA256After") == digest(local(case, negative["afterCopy"]))
                 and negative["bibleSHA256Before"] == negative["bibleSHA256After"], "actual write_bible negative missing")
         observation = record(entry, "actual panorama sheet refusal " + name)
-        require(observation.get("error") == negative["error"] and observation.get("canonicalUnchanged") is True, "tool refusal differs from observation")
+        require(observation.get("error") == negative["error"] and observation.get("bibleSHA256Before") == negative["bibleSHA256Before"]
+                and observation.get("bibleSHA256After") == negative["bibleSHA256After"], "tool refusal differs from observation")
         arguments = negative.get("arguments", {})
         require(isinstance(arguments, dict) and isinstance(negative.get("path"), str), "invalid negative payload")
         def payload_sheets(key):
@@ -331,9 +340,24 @@ def validate_panorama(directory):
         prefix = f"native-panorama-{int(scale * 100)}-"
         require(isinstance(item.get("locationID"), str) and item["locationID"], "missing location identity")
         require(item.get("panoramaSHA256") == original_hash and item.get("viewCount") == 5, "different panorama/view count")
-        for flag in ("invalidAspectRejected", "appearanceSheetsPreserved", "bibleChanged", "nativeUndoRedo", "nativeRemoval",
-                     "removalUndo", "missingReceiptRecovery", "tamperedReceiptRecovery", "recoveryUndoAfterRestoringOriginalBytes", "appearanceRejected"):
-            require(item.get(flag) is True, "missing panorama observation: " + flag)
+        require(item.get("bibleChanged") is True, "missing panorama observation: bibleChanged")
+        require(item.get("appearanceRefusal") == PANORAMA_APPEARANCE_REFUSAL, "panorama POV was not refused as appearance")
+        require(isinstance(item.get("invalidAspectError"), str) and "2:1" in item["invalidAspectError"], "invalid panorama aspect was not visibly refused")
+        bibles = item.get("bibleSHA256")
+        require(isinstance(bibles, dict) and all(sha256_text(bibles.get(key)) for key in
+                ("before", "afterInvalid", "selected", "afterUndo", "afterRedo", "removed", "afterRemovalUndo")),
+                "missing observed panorama Bible digests")
+        require(bibles["afterInvalid"] == bibles["before"] == bibles["afterUndo"] != bibles["selected"]
+                and bibles["afterRedo"] == bibles["afterRemovalUndo"] == bibles["selected"] != bibles["removed"],
+                "native panorama Undo, Redo or removal did not restore the exact Bible")
+        recoveries = item.get("recoveries")
+        require(isinstance(recoveries, list) and [value.get("state") for value in recoveries if isinstance(value, dict)] == ["missing", "tampered"],
+                "missing and tampered receipt recoveries required")
+        for value in recoveries:
+            require(isinstance(value.get("error"), str) and "missing or changed" in value["error"]
+                    and sha256_text(value.get("bibleSHA256AfterRemoval")) and value["bibleSHA256AfterRemoval"] != bibles["selected"]
+                    and value.get("restoredReceiptSHA256") == item.get("receiptSHA256")
+                    and value.get("bibleSHA256AfterUndo") == bibles["selected"], "receipt recovery or its Undo after restoring bytes differs")
         actions = entry.get("interactions", [])
         for control, count in [("bible.panorama.remove", 1), ("bible.panorama.remove-invalid", 4)]:
             require(sum(action.get("kind") == "pointer" and action.get("id") == control for action in actions) == count,

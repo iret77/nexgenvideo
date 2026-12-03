@@ -4,15 +4,27 @@ import NexGenEngine
 
 @MainActor
 enum PostproductionControlsAcceptance {
+    // The fade-clock carrier rides along with edits and is not a grade.
+    static func gradingEffects(_ clip: Clip?) -> [Effect] {
+        (clip?.effects ?? []).filter { $0.type != ClipAnimationEnvelope.effectType }
+    }
+
     static func run(editor: EditorViewModel, clipID: String, window: NSWindow,
                     driver: ProductionVisualSourcesDriver) async throws -> [String: Any] {
         let baseline = editor.timeline
+        let found = editor.clipFor(id: clipID)
         guard editor.selectedClipIds == [clipID], editor.activePreviewTab == .timeline,
-              let selected = editor.clipFor(id: clipID), selected.contains(timelineFrame: editor.currentFrame),
-              (selected.effects ?? []).isEmpty else { throw GateBlocked("Finishing needs a selected ungraded clip at its actual playhead.") }
+              let selected = found, selected.contains(timelineFrame: editor.currentFrame),
+              gradingEffects(selected).isEmpty else {
+            throw GateBlocked("Finishing needs a selected ungraded clip at its actual playhead (selected: \(editor.selectedClipIds.sorted()), "
+                + "target: \(clipID), preview: \(editor.activePreviewTab.id), frame: \(editor.currentFrame), "
+                + "clip: \(found.map { "\($0.startFrame)..<\($0.endFrame)" } ?? "missing"), effects: \((found?.effects ?? []).map(\.type))).")
+        }
         let ungraded = try await readablePreview(editor)
         var verified: [String] = []
         func clip() -> Clip? { editor.clipFor(id: clipID) }
+        let carrier = selected.effects?.filter { $0.type == ClipAnimationEnvelope.effectType } ?? []
+        func carrierIntact() -> Bool { (clip()?.effects?.filter { $0.type == ClipAnimationEnvelope.effectType } ?? []) == carrier }
         func undo(_ label: String) async throws {
             try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
             try await driver.wait("undo " + label) { editor.timeline == baseline }
@@ -117,17 +129,25 @@ enum PostproductionControlsAcceptance {
         try await section("Basic Correction", expanded: true)
         try await matchingPreview(editor, expected: ungraded)
         try await driver.fill("inspector.adjust.value.color.exposure.ev", value: "1.00", in: window, requireFocusExit: true)
-        try await driver.wait("exposure change") { clip()?.effects?.first?.params["ev"]?.value == 1 }
+        try await driver.wait("exposure change") {
+            clip()?.effects?.first(where: { $0.type == "color.exposure" })?.params["ev"]?.value == 1
+        }
         let exposed = try await changedPreview(editor, from: ungraded)
+        var changedDifferences = ["exposure": difference(exposed, ungraded)]
+        var matchedDifferences: [String: Double] = [:]
         try await driver.click("inspector.adjust.bypass.Basic Correction", in: window)
-        try await driver.wait("actual correction bypass") { clip()?.effects?.allSatisfy { !$0.enabled } == true }
-        try await matchingPreview(editor, expected: ungraded)
+        try await driver.wait("actual correction bypass") {
+            let grades = gradingEffects(clip()); return !grades.isEmpty && grades.allSatisfy { !$0.enabled } && carrierIntact()
+        }
+        matchedDifferences["exposureBypass"] = try await matchingPreview(editor, expected: ungraded)
         try await driver.click("inspector.adjust.bypass.Basic Correction", in: window)
-        try await driver.wait("actual correction restored") { clip()?.effects?.allSatisfy(\.enabled) == true }
-        try await matchingPreview(editor, expected: exposed)
+        try await driver.wait("actual correction restored") {
+            let grades = gradingEffects(clip()); return !grades.isEmpty && grades.allSatisfy(\.enabled) && carrierIntact()
+        }
+        matchedDifferences["exposureRestore"] = try await matchingPreview(editor, expected: exposed)
         try await driver.click("inspector.reset.Reset basic correction", in: window)
         try await driver.wait("actual correction reset") { editor.timeline == baseline }
-        try await matchingPreview(editor, expected: ungraded)
+        matchedDifferences["exposureReset"] = try await matchingPreview(editor, expected: ungraded)
         verified.append("Basic Correction bypass/reset and rendered exposure")
         try await section("Basic Correction", expanded: false)
         try await section("Color Wheels", expanded: true)
@@ -138,7 +158,8 @@ enum PostproductionControlsAcceptance {
                 let value = clip()?.effects?.first(where: { $0.type == "color.wheels" })?.params[prefix + "_x"]?.value ?? 0
                 return value > 0.25 && value < 0.55
             }
-            _ = try await changedPreview(editor, from: ungraded)
+            let wheeled = try await changedPreview(editor, from: ungraded)
+            changedDifferences[prefix] = difference(wheeled, ungraded)
             try driver.capture("finishing-wheel-" + prefix, target: window)
             try await undo(name + " color and rendered composition")
             try await driver.click("inspector.wheel.level." + name, in: window, fraction: .init(x: 0.8, y: 0.5))
@@ -179,9 +200,15 @@ enum PostproductionControlsAcceptance {
         }
         try await driver.click("inspector.tab.Video", in: window, enabled: false)
         try await driver.wait("return to video inspector") { driver.state("inspector.tab.Video", in: window) == true && editor.timeline == baseline }
-        try driver.record("native finishing controls", fields: ["verified": verified,
-            "playerItemCompositionExposureAndWheels": true, "baselineRestored": true])
-        return ["controls": verified, "playerItemCompositionExposureAndWheels": true, "baselineRestored": true]
+        let restoredDifference = try await matchingPreview(editor, expected: ungraded)
+        let composition = Set(changedDifferences.keys) == ["exposure", "lift", "gamma", "gain"]
+            && changedDifferences.values.allSatisfy { $0 > 2 } && matchedDifferences.values.allSatisfy { $0 < 0.1 }
+        let baselineRestored = editor.timeline == baseline && restoredDifference < 0.1
+        let fields: [String: Any] = ["playerItemCompositionExposureAndWheels": composition, "baselineRestored": baselineRestored,
+            "changedPixelDifferences": changedDifferences, "matchedPixelDifferences": matchedDifferences,
+            "restoredPixelDifference": restoredDifference]
+        try driver.record("native finishing controls", fields: fields.merging(["verified": verified]) { current, _ in current })
+        return fields.merging(["controls": verified]) { current, _ in current }
     }
 
     static func readablePreview(_ editor: EditorViewModel) async throws -> [UInt8] {
@@ -221,23 +248,57 @@ enum PostproductionControlsAcceptance {
 
     static func changedPreview(_ editor: EditorViewModel, from original: [UInt8]) async throws -> [UInt8] {
         let deadline = ProcessInfo.processInfo.systemUptime + 10
-        var lastError: Error?
+        var lastError: Error?, lastDifference: Double?
         while ProcessInfo.processInfo.systemUptime < deadline {
             do {
                 let pixels = try await previewPixels(editor)
-                if difference(pixels, original) > 2 { return pixels }
+                let measured = difference(pixels, original)
+                lastDifference = measured
+                if measured > 2 { return pixels }
             } catch { lastError = error }
             try await Task.sleep(for: .milliseconds(100))
         }
-        throw GateBlocked("The player composition did not render the finishing edit. " + (lastError?.localizedDescription ?? ""))
+        throw GateBlocked("The player composition did not render the finishing edit (mean difference "
+            + (lastDifference.map { String($0) } ?? "unread") + "). " + (lastError?.localizedDescription ?? ""))
     }
 
-    static func matchingPreview(_ editor: EditorViewModel, expected: [UInt8]) async throws {
+    // Share of pixels whose RGB sum rose by at least `levels`; a look or reduced opacity can damp the mean below any fixed threshold.
+    static func brightenedShare(_ after: [UInt8], from before: [UInt8], levels: Int = 3) -> Double {
+        guard after.count == before.count, after.count >= 4 else { return 0 }
+        var brightened = 0
+        for index in stride(from: 0, to: after.count - 3, by: 4) {
+            let rise = (0..<3).reduce(0) { $0 + Int(after[index + $1]) - Int(before[index + $1]) }
+            if rise >= levels { brightened += 1 }
+        }
+        return Double(brightened) / Double(after.count / 4)
+    }
+
+    static func brightenedPreview(_ editor: EditorViewModel, from original: [UInt8]) async throws -> (pixels: [UInt8], share: Double) {
+        let deadline = ProcessInfo.processInfo.systemUptime + 10
+        var lastError: Error?, lastShare: Double?, lastDifference: Double?
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            do {
+                let pixels = try await previewPixels(editor)
+                let share = brightenedShare(pixels, from: original)
+                lastShare = share
+                lastDifference = difference(pixels, original)
+                if share >= 0.5 { return (pixels, share) }
+            } catch { lastError = error }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw GateBlocked("The player composition did not brighten after the exposure correction (brightened share "
+            + (lastShare.map { String($0) } ?? "unread") + ", mean difference " + (lastDifference.map { String($0) } ?? "unread")
+            + "). " + (lastError?.localizedDescription ?? ""))
+    }
+
+    @discardableResult
+    static func matchingPreview(_ editor: EditorViewModel, expected: [UInt8]) async throws -> Double {
         let deadline = ProcessInfo.processInfo.systemUptime + 10
         var lastError: Error?
         while ProcessInfo.processInfo.systemUptime < deadline {
             do {
-                if difference(try await previewPixels(editor), expected) < 0.1 { return }
+                let measured = difference(try await previewPixels(editor), expected)
+                if measured < 0.1 { return measured }
             } catch { lastError = error }
             try await Task.sleep(for: .milliseconds(100))
         }

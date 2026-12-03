@@ -156,7 +156,6 @@ struct LibraryAssetPicker: View {
                 .foregroundStyle(AppTheme.Text.tertiaryColor)
             TextField("Search your library\u{2026}", text: Binding(get: { query }, set: { query = $0 }))
                 .textFieldStyle(.plain)
-                .reviewAcceptanceProbe("library.search", text: query)
                 .interfaceFont(size: AppTheme.Typography.ui)
                 .foregroundStyle(AppTheme.Text.primaryColor)
         }
@@ -170,6 +169,7 @@ struct LibraryAssetPicker: View {
             RoundedRectangle(cornerRadius: AppTheme.Radius.sm)
                 .strokeBorder(AppTheme.Border.subtleColor, lineWidth: AppTheme.BorderWidth.hairline)
         )
+        .reviewAcceptanceProbe("library.search", text: query)
     }
 
     private var tabStrip: some View {

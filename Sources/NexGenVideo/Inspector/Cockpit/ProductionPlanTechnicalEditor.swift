@@ -19,6 +19,7 @@ struct ProductionPlanTechnicalEditor: View {
     @State private var endPositions = ""
     @State private var endGaze = ""
     @State private var endZones = ""
+    @State private var zonesFocused = false
     @State private var endFraming = ""
     @State private var endAngle = ""
     @State private var endHeight = ""
@@ -85,12 +86,14 @@ struct ProductionPlanTechnicalEditor: View {
                             Text("Planned duration: \(ProductionTimeEntry.seconds(timing.durationTicks, timebase: snapshot.projection.timebase)) s")
                                 .foregroundStyle(AppTheme.Text.secondaryColor)
                         }
-                        Picker("Output", selection: $delivery) {
-                            Text("Generated video").tag(ShotDeliveryModeV1.providerVideo)
-                            if intent?.sourceMode == .generated && intent?.chainKind == ShotPlanningDraftV1.ShotIntent.ChainKind.none {
-                                Text("Animated still").tag(ShotDeliveryModeV1.timelineAnimatedStill)
-                            }
-                        }.disabled(!editable).reviewAcceptanceProbe("production.technical.delivery", state: editable, text: delivery.rawValue)
+                        LabeledContent("Output") {
+                            Picker("Output", selection: $delivery) {
+                                Text("Generated video").tag(ShotDeliveryModeV1.providerVideo)
+                                if intent?.sourceMode == .generated && intent?.chainKind == ShotPlanningDraftV1.ShotIntent.ChainKind.none {
+                                    Text("Animated still").tag(ShotDeliveryModeV1.timelineAnimatedStill)
+                                }
+                            }.labelsHidden().reviewAcceptanceProbe("production.technical.delivery", state: editable, text: delivery.rawValue)
+                        }.disabled(!editable)
                         if delivery == .providerVideo { videoFields(snapshot) }
                         else {
                             Text("Frames supplies the approved image. The timeline animates it across the complete planned shot.")
@@ -122,7 +125,7 @@ struct ProductionPlanTechnicalEditor: View {
                 Spacer(minLength: AppTheme.Spacing.sm)
                 if applying { ProgressView().controlSize(.small) }
                 Button("Apply production settings") { apply() }
-                    .buttonStyle(.capsule(.prominent, size: .regular)).keyboardShortcut(.defaultAction)
+                    .buttonStyle(.capsule(.prominent, size: .regular)).keyboardShortcut(zonesFocused ? nil : .defaultAction)
                     .disabled(!canApply).reviewAcceptanceProbe("production.technical.apply", state: canApply)
             }
         }
@@ -138,30 +141,36 @@ struct ProductionPlanTechnicalEditor: View {
 
     private func videoFields(_ snapshot: PipelineProductionPlanWriter.CandidateSnapshot) -> some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-            Picker("Model", selection: $candidateID) {
-                Text(snapshot.currentChange.candidateID == nil ? "Choose an available model" : "Choose model").tag(String?.none)
-                ForEach(snapshot.candidates) { candidate in
-                    Text("\(candidate.displayName) · \(candidate.offering.providerID)").tag(Optional(candidate.id))
-                }
-            }.reviewAcceptanceProbe("production.technical.model", state: editable, text: candidateID ?? "")
+            LabeledContent("Model") {
+                Picker("Model", selection: $candidateID) {
+                    Text(snapshot.currentChange.candidateID == nil ? "Choose an available model" : "Choose model").tag(String?.none)
+                    ForEach(snapshot.candidates) { candidate in
+                        Text("\(candidate.displayName) · \(candidate.offering.providerID)").tag(Optional(candidate.id))
+                    }
+                }.labelsHidden().reviewAcceptanceProbe("production.technical.model", state: editable, text: candidateID ?? "")
+            }
             if snapshot.candidates.isEmpty {
                 Text("No connected provider currently offers a verified video model. Connect a provider and refresh its models in Settings.")
                     .foregroundStyle(AppTheme.Status.warningColor)
             }
             if let candidate {
-                Picker("Provider mode", selection: $modeID) {
-                    Text("Choose mode").tag(String?.none)
-                    ForEach(candidate.modeIDs, id: \.self) {
-                        Text($0.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ").capitalized).tag(Optional($0))
-                    }
-                }.reviewAcceptanceProbe("production.technical.mode", state: editable, text: modeID ?? "")
-                Picker("Resolution", selection: $resolution) {
-                    Text("Provider default").tag(String?.none)
-                    if let resolution, !candidate.resolutions.contains(resolution) {
-                        Text("Unavailable: \(resolution)").tag(Optional(resolution)).disabled(true)
-                    }
-                    ForEach(candidate.resolutions, id: \.self) { Text($0).tag(Optional($0)) }
-                }.reviewAcceptanceProbe("production.technical.resolution", state: editable, text: resolution ?? "")
+                LabeledContent("Provider mode") {
+                    Picker("Provider mode", selection: $modeID) {
+                        Text("Choose mode").tag(String?.none)
+                        ForEach(candidate.modeIDs, id: \.self) {
+                            Text($0.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ").capitalized).tag(Optional($0))
+                        }
+                    }.labelsHidden().reviewAcceptanceProbe("production.technical.mode", state: editable, text: modeID ?? "")
+                }
+                LabeledContent("Resolution") {
+                    Picker("Resolution", selection: $resolution) {
+                        Text("Provider default").tag(String?.none)
+                        if let resolution, !candidate.resolutions.contains(resolution) {
+                            Text("Unavailable: \(resolution)").tag(Optional(resolution)).disabled(true)
+                        }
+                        ForEach(candidate.resolutions, id: \.self) { Text($0).tag(Optional($0)) }
+                    }.labelsHidden().reviewAcceptanceProbe("production.technical.resolution", state: editable, text: resolution ?? "")
+                }
                 if !candidate.durationValues.isEmpty {
                     Text("Available durations: \(candidate.durationValues.map { "\($0) s" }.joined(separator: ", "))")
                         .foregroundStyle(AppTheme.Text.secondaryColor)
@@ -169,14 +178,16 @@ struct ProductionPlanTechnicalEditor: View {
                     Text("Available duration: \(minimum)–\(maximum) s").foregroundStyle(AppTheme.Text.secondaryColor)
                 }
             }
-            Picker("Conditioning", selection: $conditioning) {
-                ForEach(conditioningChoices, id: \.self) { Text(conditioningLabel($0)).tag($0) }
-            }.reviewAcceptanceProbe("production.technical.conditioning", state: editable, text: conditioning.rawValue)
+            LabeledContent("Conditioning") {
+                Picker("Conditioning", selection: $conditioning) {
+                    ForEach(conditioningChoices, id: \.self) { Text(conditioningLabel($0)).tag($0) }
+                }.labelsHidden().reviewAcceptanceProbe("production.technical.conditioning", state: editable, text: conditioning.rawValue)
+            }
             if [.end, .startEnd].contains(conditioning) { endBoundaryFields }
-            TextField("Generated duration (s)", text: $nativeDuration)
-                .reviewAcceptanceProbe("production.technical.duration", text: nativeDuration)
-            TextField("Use generated video from (s)", text: $sourceIn)
-                .reviewAcceptanceProbe("production.technical.trim", text: sourceIn)
+            LabeledTextField(title: "Generated duration", prompt: "Seconds", text: $nativeDuration,
+                probe: "production.technical.duration", axis: .horizontal)
+            LabeledTextField(title: "Use generated video from", prompt: "Seconds", text: $sourceIn,
+                probe: "production.technical.trim", axis: .horizontal)
             if let change, let timing = snapshot.projection.timing(for: shotID) {
                 let end = change.sourceInTicks.addingReportingOverflow(timing.durationTicks)
                 if !end.overflow {
@@ -208,20 +219,20 @@ struct ProductionPlanTechnicalEditor: View {
             Text("End frame").fontWeight(AppTheme.FontWeight.semibold)
             Text("Describe the shot's declared final composition. Moving cameras require end framing, angle and height.")
                 .foregroundStyle(AppTheme.Text.secondaryColor)
-            TextField("Visible characters at the end", text: $endCount)
-                .reviewAcceptanceProbe("production.technical.end.count", text: endCount)
-            TextField("Character positions at the end", text: $endPositions)
-                .reviewAcceptanceProbe("production.technical.end.positions", text: endPositions)
-            TextField("Gaze at the end", text: $endGaze)
-                .reviewAcceptanceProbe("production.technical.end.gaze", text: endGaze)
-            TextField("Visible zones at the end (one per line)", text: $endZones, axis: .vertical)
-                .reviewAcceptanceProbe("production.technical.end.zones", text: endZones)
-            TextField("End framing", text: $endFraming)
-                .reviewAcceptanceProbe("production.technical.end.framing", text: endFraming)
-            TextField("End camera angle", text: $endAngle)
-                .reviewAcceptanceProbe("production.technical.end.angle", text: endAngle)
-            TextField("End camera height", text: $endHeight)
-                .reviewAcceptanceProbe("production.technical.end.height", text: endHeight)
+            LabeledTextField(title: "Visible characters at the end", prompt: "Number of characters", text: $endCount,
+                probe: "production.technical.end.count", axis: .horizontal)
+            LabeledTextField(title: "Character positions at the end", prompt: "Where each character stands", text: $endPositions,
+                probe: "production.technical.end.positions", axis: .horizontal)
+            LabeledTextField(title: "Gaze at the end", prompt: "Where the characters look", text: $endGaze,
+                probe: "production.technical.end.gaze", axis: .horizontal)
+            LabeledLineListEditor(title: "Visible zones at the end", prompt: "One zone per line", text: $endZones,
+                probe: "production.technical.end.zones", focused: $zonesFocused)
+            LabeledTextField(title: "End framing", prompt: "Shot size and composition", text: $endFraming,
+                probe: "production.technical.end.framing", axis: .horizontal)
+            LabeledTextField(title: "End camera angle", prompt: "Camera angle", text: $endAngle,
+                probe: "production.technical.end.angle", axis: .horizontal)
+            LabeledTextField(title: "End camera height", prompt: "Camera height", text: $endHeight,
+                probe: "production.technical.end.height", axis: .horizontal)
         }
     }
 

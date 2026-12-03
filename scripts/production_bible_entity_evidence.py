@@ -125,7 +125,9 @@ def validate(native, directory):
                 and (directory / retained_image).read_bytes() == image, "actual per-entity canonical sheet bytes")
         require(entity["sheets"] == {view: row["path"]} and entity["reference_images"] == [row["path"]]
                 and entity["sheets"][view] == row["path"] and row["path"] in entity["reference_images"]
-                and row["sha256"] == image_sha and row["inspectorOpenedFromHidden"] is True, "canonical typed image/source binding")
+                and row["sha256"] == image_sha, "canonical typed image/source binding")
+        require(row.get("inspectorVisibleBefore") is False and row.get("inspectorVisibleAfter") is True,
+                "typed selection must open a hidden inspector")
         if kind == "ensemble":
             require(type(entity["member_count"]) is int and entity["member_count"] == 2, "actual ensemble cardinality")
         require("bible.entity.select." + kind + "." + identifier in pointers
@@ -135,7 +137,8 @@ def validate(native, directory):
         require(Path(screenshots[0]).name == screenshots[0], "native screenshot path")
         data = (directory / screenshots[0]).read_bytes()
         require(len(data) > 1000 and data.startswith(b"\x89PNG\r\n\x1a\n"), "retained native image")
-    require(evidence["lookInspectorOpenedFromHidden"] is True, "Look must open a hidden inspector")
+    require(evidence.get("lookInspectorVisibleBefore") is False and evidence.get("lookInspectorVisibleAfter") is True,
+            "Look must open a hidden inspector")
     for suffix in ("-typed-bible-look.png", "-typed-bible-generation-approval.png"):
         images = [name for name in native["screenshots"] if name.endswith(suffix)]
         require(len(images) == 1 and Path(images[0]).name == images[0], "native Look / budget screenshot")

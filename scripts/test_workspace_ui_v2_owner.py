@@ -45,7 +45,6 @@ def owner_fixture(output, scale=1.0, kind="musicvideo"):
                 "storyboard.native-sketch.confirm", "animatic.play", "storyboard.view", "render-review.record-native", "generation-batch.approve",
                 "take.record-pass", "take.save", "take.use", "take.range.play", "take.range.save", "take.range.add",
                 "production.assembly.keep", "production.assembly.rebuild",
-                "production.assembly.cancel-rebuild", "production.assembly.confirm-rebuild",
                 "production.assembly.build", "sequence.build", "sequence.play", "sequence.pause", "sequence.inspect-boundary",
                 "sequence.whole", "sequence.adjacent", "sequence.record", "style.begin", "style.record",
                 "export.artwork.frame", "export.artwork.remove", "export.start", "export.qc.recheck",
@@ -60,16 +59,25 @@ def owner_fixture(output, scale=1.0, kind="musicvideo"):
               "native additional Music Video audio", "native Music Video audio preserved by assembly",
               "original Music Video song occurs once", "actual Music Video visual arc compiled"]
     states = {label: {} for label in labels}
-    states["two moments within one shot"] = {"playingWhenLeaving": True, "stoppedAfterLeaving": True, "playbackDetached": True, "stoppedTick": 600, "endTick": 1200}
+    states["two moments within one shot"] = {"playingWhenLeaving": True, "stoppedAfterLeaving": True, "playbackDetached": True,
+        "stoppedTick": 600, "endTick": 1200, "firstImageSHA256": "1" * 64, "secondImageSHA256": "2" * 64,
+        "boardFingerprintBefore": "board1", "boardFingerprintAfter": "board1", "timelineSHA256Before": "7" * 64, "timelineSHA256After": "7" * 64}
+    states["native Script revision"] = {"before": 1, "after": 2, "title": "Edited scene"}
+    states["multiple moments with native Undo and Redo"] = {"momentIDs": ["m1", "m2"], "addedRevision": 3, "undoneRevision": 4, "redoneRevision": 5}
+    states["native Shot Planning Undo and Redo"] = {"before": 1, "applied": 2, "undone": 3, "redone": 4}
+    states["native sketch assignment"] = {"momentID": "m1", "imageSHA256": "1" * 64, "sourceSHA256": "3" * 64}
+    states["native source range"] = {"shotID": "shot2", "sha256": "3" * 64, "startTicks": 0, "durationTicks": 2400}
+    states["native shot reference"] = {"shotID": "shot1", "assetID": "asset1", "sha256": "4" * 64}
+    states["real HTTP generation approved natively"] = {"takeID": "take1", "outputSHA256": "5" * 64, "promptSHA256": "c" * 64, "providerRequests": 2}
     states["reference-only Frames contract"] = {"generatedFrameClaim": False, "requiredFrameRoles": []}
-    states["native reviewed range selected and inserted"] = {"insertUndoPreservedSelection": True}
+    states["native reviewed range selected and inserted"] = {"reviewID": "range1", "selectedRangeIDAfterUndo": "range1"}
     states["native whole-take selection"] = {"passes": ["identity", "continuity", "timing", "camera", "audio", "style"],
                                             "rejectedSelectionBlocked": True}
     states["actual Music Video visual arc compiled"] = {"sectionID": "section1", "visualFunction": "Show the actual planned shapes",
         "changeExplanation": "The approved cut changes shape", "compiledSHA256": "c" * 64, "providerPromptMatched": True}
     states["complete native take playback"] = {"input": "nativePointer"}
     states["complete compiled direction inspected"] = {"textSHA256": "c" * 64}
-    states["native pre-render inspection"] = {"fingerprint": "d" * 64}
+    states["native pre-render inspection"] = {"fingerprint": "d" * 64, "reviewEvidenceSHA256": "6" * 64}
     states["inspected direction bound to submission"] = {"promptSHA256": "c" * 64, "reviewFingerprint": "d" * 64}
     states["native take repair stop and rescue"] = {"invalidLimitBlocked": True, "staleContinuationBlocked": True,
         "actualGenerationGuardBlocked": True, "stopSHA256": "a" * 64, "rescueSHA256": "b" * 64, "reviewSHA256": "c" * 64,
@@ -77,7 +85,14 @@ def owner_fixture(output, scale=1.0, kind="musicvideo"):
     states["native assembly drift keep cancel rebuild"] = {"keepPreservedTimeline": True, "cancelPreservedTimeline": True,
         "rebuildRestoredPlan": True, "gatesUnchanged": True, "editedOpacity": 0.5, "editedClipID": "clip1", "rebuiltClipIDs": ["clip2", "clip3"]}
     interactions = [{"kind": "pointer", "id": key} for key in controls]
+    rebuild = interactions.index({"kind": "pointer", "id": "production.assembly.rebuild"})
+    interactions[rebuild + 1:rebuild + 1] = [
+        {"kind": "verified-state", "label": "native-dialog-pointer", "evidence": {"title": "Cancel"}},
+        {"kind": "pointer", "id": "production.assembly.rebuild"},
+        {"kind": "verified-state", "label": "native-dialog-pointer", "evidence": {"title": "Rebuild production cut"}}]
     interactions += [{"kind": "verified-state", "label": key, "evidence": value} for key, value in states.items()]
+    interactions.append({"kind": "verified-state", "label": "native sketch assignment",
+        "evidence": {"momentID": "m2", "imageSHA256": "2" * 64, "sourceSHA256": "3" * 64}})
     interactions += [{"kind": "save-panel", "exactURLVerified": True}, {"kind": "visible-group", "frames": [[0, 0, 100, 50]]}]
     images = ["actual-window.png", "animatic-left-stopped.png"]
     for image in images + [image for gate in gates for image in gate["screenshots"]]:
@@ -93,9 +108,12 @@ def owner_fixture(output, scale=1.0, kind="musicvideo"):
     review_bytes = json.dumps(review).encode()
     (directory / "owner-v2-film-review.json").write_bytes(review_bytes)
     receipt = {"schema": "delivery-attempt/v1", "status": "succeeded", "output_sha256": hashlib.sha256(movie).hexdigest(),
-               "output_byte_count": len(movie), "probe_qc": {"passed": True}, "finished_timeline_sha256": "e" * 64,
-               "sequence_review_sha256": hashlib.sha256(review_bytes).hexdigest()}
+               "output_byte_count": len(movie), "probe_qc": {"passed": True, "audio_channels": 2}, "finished_timeline_sha256": "e" * 64}
     (directory / "owner-v2-delivery.json").write_text(json.dumps(receipt))
+    from test_export_owner_evidence import film_delivery_fixture
+    derived = film_delivery_fixture(directory, "owner-v2-film.mp4")
+    (directory / "owner-v2-delivery.json").write_text(json.dumps(receipt))
+    states["native delivery byte changes rejected"].update(derived["outputChangeRejection"])
     bible = bible_entity_fixture(directory)
     images.extend(bible["screenshots"])
     sketch_interactions = []
@@ -127,8 +145,7 @@ def owner_fixture(output, scale=1.0, kind="musicvideo"):
             interactions.extend([{"kind": "pointer", "id": "agent.gate.approve"},
                 {"kind": "verified-state", "label": "native approval " + gate["phase"], "evidence": gate}])
     (directory / "progress.json").write_text(json.dumps({"interactions": interactions, "screenshots": images, "failure": None}))
-    delivery = {key: True for key in ("nativeAssembly", "nativeFullFilmReview", "nativeStyleReview", "nativeExportWorkspace",
-        "nativeSaveDestination", "posterSelectedRemovedRestored", "movieAndPosterPublished", "actualOutputQC", "changedOutputRejected")}
+    delivery = {"posterSelection": derived["posterSelection"], "outputChangeRejection": derived["outputChangeRejection"]}
     delivery.update({"reviewFilmSHA256": "f" * 64, "styleFingerprint": "b" * 64, "outputSHA256": hashlib.sha256(movie).hexdigest(),
                      "posterSHA256": hashlib.sha256(poster).hexdigest(), "styleFindingCount": 1, "reviewedBoundaries": [120],
                      "movie": "owner-v2-film.mp4", "decodedMedia": {"verifiedShots": 2, "verifiedFrames": 6, "verifiedAudioClips": 2,
@@ -140,16 +157,16 @@ def owner_fixture(output, scale=1.0, kind="musicvideo"):
         from test_production_cover_owner_evidence import cover_fixture
         cover.update(cover_fixture(directory, {"interactions": interactions, "screenshots": images}))
     (directory / "progress.json").write_text(json.dumps({"interactions": interactions, "screenshots": images, "failure": None}))
-    row = {key: True for key in ("nativeScriptEdit", "nativeMultipleMoments", "nativeStoryboardUndoRedo", "nativeMomentAssignments",
-        "nativeAnimaticMomentChange", "nativeShotSourceAndRange", "nativeShotUndoRedo", "nativeReferences", "nativePreRenderReview",
-        "realCompilerAndHTTPGeneration", "nativeTakeReview", "nativeRangeReviewAndInsertUndo", "savedAndReopened", "allPhasesApproved")}
+    row = {}
     row.update({"coreStartup": "core-enrollment-result.json" if kind == "core" else None, "startup": startup, "event": "production-v2-owner", "workflow": kind, "scale": scale, "evidenceDirectory": name,
                 "executionFixture": "mixed_generated_imported", "phases": phases, "patternEvidenceDirectory": "patterns" if kind == "musicvideo" else None, "viewport": {"width": 960, "height": 640, "textScale": scale},
                 "nativeGateApprovals": gates, "canonicalSHA256": {"reviews/sequence/current.v2.json": hashlib.sha256(review_bytes).hexdigest()},
+                "reopened": {"approvedPhases": phases, "complete": True},
                 "delivery": delivery, "cover": cover, "nativeEvidence": {"interactions": interactions, "screenshots": images, "progress": "progress.json"}})
     row["objectContext"] = object_context_fixture(directory / "object-context", expected_scale=scale)
     if kind == "musicvideo":
         picture_finishing_fixture(directory, row)
+    row["reopened"]["canonicalSHA256"] = copy.deepcopy(row["canonicalSHA256"])
     return [row, {"event": "completed", "case": "filmreview" if kind == "musicvideo" else "corefilmreview", "scale": scale}]
 
 
@@ -175,8 +192,10 @@ def picture_finishing_fixture(directory, row):
     row["canonicalSHA256"]["reviews/sequence/current.v2.json"] = review_sha
     attempt_path = directory / "owner-v2-delivery.json"
     attempt = json.loads(attempt_path.read_text())
-    attempt.update({"sequence_review_sha256": review_sha, "finished_timeline_sha256": receipt["afterSHA256"]})
+    attempt["finished_timeline_sha256"] = receipt["afterSHA256"]
     attempt_path.write_text(json.dumps(attempt))
+    from test_export_owner_evidence import finished_evidence_fixture
+    finished_evidence_fixture(directory)
     delivery["pictureFinishing"] = receipt
     delivery["decodedMedia"].update({"mirroredClipID": "picture-clip", "mirroredFrames": 3,
         "asymmetricFrames": 2, "minimumOriginalDifference": 0.05})
@@ -289,9 +308,42 @@ class V2OwnerEvidenceTests(unittest.TestCase):
             changed[0]["nativeEvidence"]["interactions"] = [row for row in changed[0]["nativeEvidence"]["interactions"] if action(row) != key]
             self.assertFalse(owner_evidence(changed, self.output, 1.0, "musicvideo")[0], key)
         for key, value in (("executionFixture", "private_song_imported"), ("phases", PHASES[:5] + PHASES[6:]),
-                           ("viewport", {"width": 960, "height": 640, "textScale": 1.5}), ("savedAndReopened", False)):
+                           ("viewport", {"width": 960, "height": 640, "textScale": 1.5}), ("reopened", None)):
             changed = copy.deepcopy(rows); changed[0][key] = value
             self.assertFalse(owner_evidence(changed, self.output, 1.0, "musicvideo")[0])
+
+    def test_owner_claims_follow_from_their_native_records(self):
+        rows = self.fixture()
+        self.assertTrue(owner_evidence(rows, self.output, 1.0, "musicvideo")[0])
+        def state(row, label):
+            return next(item["evidence"] for item in row["nativeEvidence"]["interactions"] if item.get("label") == label)
+        def reopened(key, value):
+            return lambda row: row["reopened"].__setitem__(key, value)
+        def recorded(label, key, value):
+            return lambda row: state(row, label).__setitem__(key, value)
+        cases = {
+            "reopen changed canonical bytes": lambda row: row["reopened"]["canonicalSHA256"].__setitem__("reviews/sequence/current.v2.json", "0" * 64),
+            "reopened phase unapproved": reopened("approvedPhases", PHASES[:-1]),
+            "reopened film incomplete": reopened("complete", False),
+            "Script unchanged": recorded("native Script revision", "after", 1),
+            "Storyboard Undo not published": recorded("multiple moments with native Undo and Redo", "undoneRevision", 3),
+            "single moment": recorded("multiple moments with native Undo and Redo", "momentIDs", ["m1"]),
+            "moment without sketch": recorded("multiple moments with native Undo and Redo", "momentIDs", ["m1", "m3"]),
+            "same Animatic image": recorded("two moments within one shot", "secondImageSHA256", "1" * 64),
+            "Animatic changed the Storyboard": recorded("two moments within one shot", "boardFingerprintAfter", "board2"),
+            "Animatic changed the cut": recorded("two moments within one shot", "timelineSHA256After", "8" * 64),
+            "Undo lost the selected range": recorded("native reviewed range selected and inserted", "selectedRangeIDAfterUndo", None),
+            "Shot Planning Redo missing": recorded("native Shot Planning Undo and Redo", "redone", 2),
+            "source range offset": recorded("native source range", "startTicks", 10),
+            "empty source range": recorded("native source range", "durationTicks", 0),
+            "no provider request": recorded("real HTTP generation approved natively", "providerRequests", 0),
+            "reference without bytes": recorded("native shot reference", "sha256", None),
+        }
+        for name, mutate in cases.items():
+            with self.subTest(name):
+                changed = copy.deepcopy(rows)
+                mutate(changed[0])
+                self.assertFalse(owner_evidence(changed, self.output, 1.0, "musicvideo")[0])
 
     def test_submission_keeps_the_exact_inspected_direction_and_review(self):
         for key in ("promptSHA256", "reviewFingerprint"):
@@ -302,7 +354,10 @@ class V2OwnerEvidenceTests(unittest.TestCase):
             self.assertFalse(owner_evidence(rows, self.output, 1.0, "musicvideo")[0])
 
     def test_movie_poster_receipt_and_review_are_bound_to_actual_bytes(self):
-        for name in ("owner-v2-film.mp4", "owner-v2-film.poster.png", "owner-v2-delivery.json", "owner-v2-film-review.json"):
+        rows = self.fixture()
+        self.assertTrue(owner_evidence(rows, self.output, 1.0, "musicvideo")[0])
+        for name in ("owner-v2-film.mp4", "owner-v2-film.poster.png", "owner-v2-delivery.json", "owner-v2-film-review.json",
+                     "owner-v2-finished-evidence.json"):
             rows = self.fixture()
             (self.output / rows[0]["evidenceDirectory"] / name).write_bytes(b"changed")
             self.assertFalse(owner_evidence(rows, self.output, 1.0, "musicvideo")[0])
@@ -312,6 +367,24 @@ class V2OwnerEvidenceTests(unittest.TestCase):
             path = self.output / rows[0]["evidenceDirectory"] / "owner-v2-delivery.json"
             receipt = json.loads(path.read_text()); receipt[key] = value; path.write_text(json.dumps(receipt))
             self.assertFalse(owner_evidence(rows, self.output, 1.0, "musicvideo")[0])
+        rows = self.fixture()
+        path = self.output / rows[0]["evidenceDirectory"] / "owner-v2-delivery.json"
+        review = (self.output / rows[0]["evidenceDirectory"] / "owner-v2-film-review.json").read_bytes()
+        receipt = json.loads(path.read_text()); receipt["sequence_review_sha256"] = hashlib.sha256(review).hexdigest()
+        path.write_text(json.dumps(receipt))
+        self.assertFalse(owner_evidence(rows, self.output, 1.0, "musicvideo")[0])
+        for mutate in (lambda finished: finished.update(schema="production-finished-evidence/v2"),
+                       lambda finished: finished.update(timelineSHA256="a" * 64),
+                       lambda finished: finished["review"].update(path="reviews/sequence/current.v1.json"),
+                       lambda finished: finished["review"].update(sha256="a" * 64),
+                       lambda finished: finished.pop("review")):
+            rows = self.fixture()
+            path = self.output / rows[0]["evidenceDirectory"] / "owner-v2-finished-evidence.json"
+            finished = json.loads(path.read_text()); mutate(finished); path.write_text(json.dumps(finished))
+            self.assertFalse(owner_evidence(rows, self.output, 1.0, "musicvideo")[0])
+        rows = self.fixture()
+        (self.output / rows[0]["evidenceDirectory"] / "owner-v2-finished-evidence.json").unlink()
+        self.assertFalse(owner_evidence(rows, self.output, 1.0, "musicvideo")[0])
 
     def test_screenshot_and_progress_paths_cannot_escape_the_case_directory(self):
         for value in ("../other.png", "/tmp/other.png"):
@@ -331,6 +404,15 @@ class V2OwnerEvidenceTests(unittest.TestCase):
                 state = next(item["evidence"] for item in rows[0]["nativeEvidence"]["interactions"] if item.get("label") == label)
                 state[key] = value
                 self.assertFalse(owner_evidence(rows, self.output, 1.0, "musicvideo")[0], (label, key))
+
+    def test_rebuild_requires_a_cancelled_then_confirmed_native_alert(self):
+        for titles in (["Rebuild production cut", "Cancel"], ["Cancel", "Cancel"], ["Cancel"]):
+            rows = self.fixture()
+            interactions = rows[0]["nativeEvidence"]["interactions"]
+            dialogs = [row for row in interactions if row.get("label") == "native-dialog-pointer"]
+            for row, title in zip(dialogs, titles): row["evidence"]["title"] = title
+            if len(titles) < len(dialogs): interactions.remove(dialogs[-1])
+            self.assertFalse(owner_evidence(rows, self.output, 1.0, "musicvideo")[0], titles)
 
     def test_core_late_gate_requires_ordered_retained_native_click(self):
         rows = self.fixture(kind="core")
@@ -364,7 +446,9 @@ class V2OwnerEvidenceTests(unittest.TestCase):
         raw_review = json.dumps(review).encode()
         review_path.write_bytes(raw_review)
         review_sha = hashlib.sha256(raw_review).hexdigest()
-        attempt.update({"sequence_review_sha256": review_sha, "finished_timeline_sha256": before_sha})
+        attempt["finished_timeline_sha256"] = before_sha
         attempt_path.write_text(json.dumps(attempt))
+        from test_export_owner_evidence import finished_evidence_fixture
+        finished_evidence_fixture(directory)
         rows[0]["canonicalSHA256"]["reviews/sequence/current.v2.json"] = review_sha
         self.assertFalse(owner_evidence(rows, self.output, 1.0, "musicvideo")[0])

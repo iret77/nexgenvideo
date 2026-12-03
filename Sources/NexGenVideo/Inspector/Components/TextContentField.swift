@@ -4,9 +4,12 @@ import SwiftUI
 /// NSTextView-backed — SwiftUI `TextEditor`'s binding drops keystrokes when the parent re-renders per-apply.
 struct TextContentField: NSViewRepresentable {
     @Environment(\.interfaceScale) private var interfaceScale
+    @Environment(\.isEnabled) private var isEnabled
     @Binding var text: String
     let onEdit: () -> Void
     let onCommit: (String) -> Void
+    var onFocusChange: (Bool) -> Void = { _ in }
+    var accessibilityLabel: String?
 
     func makeNSView(context: Context) -> NSScrollView {
         let scrollView = ContentScrollView()
@@ -43,6 +46,9 @@ struct TextContentField: NSViewRepresentable {
         textView.isAutomaticSpellingCorrectionEnabled = false
         textView.delegate = context.coordinator
         textView.string = text
+        textView.isEditable = isEnabled
+        textView.setAccessibilityLabel(accessibilityLabel)
+        textView.onFocusChange = { [weak coordinator = context.coordinator] focused in coordinator?.parent.onFocusChange(focused) }
 
         scrollView.documentView = textView
         context.coordinator.textView = textView
@@ -54,6 +60,8 @@ struct TextContentField: NSViewRepresentable {
         guard let textView = nsView.documentView as? NSTextView else { return }
         let size = CGFloat(AppTheme.Typography.ui * interfaceScale)
         if textView.font?.pointSize != size { textView.font = .systemFont(ofSize: size) }
+        if textView.isEditable != isEnabled { textView.isEditable = isEnabled }
+        textView.setAccessibilityLabel(accessibilityLabel)
         // Don't stomp the insertion point mid-type.
         guard textView.window?.firstResponder !== textView else { return }
         if textView.string != text {
@@ -126,6 +134,25 @@ struct TextContentField: NSViewRepresentable {
 
     private final class ContentTextView: NSTextView {
         private let contentUndo = UndoManager()
+        var onFocusChange: ((Bool) -> Void)?
         override var undoManager: UndoManager? { contentUndo }
+
+        override func becomeFirstResponder() -> Bool {
+            let became = super.becomeFirstResponder()
+            if became { report(true) }
+            return became
+        }
+
+        override func resignFirstResponder() -> Bool {
+            let resigned = super.resignFirstResponder()
+            if resigned { report(false) }
+            return resigned
+        }
+
+        // Responder changes can arrive inside a SwiftUI update, so the state change waits for the next turn.
+        private func report(_ focused: Bool) {
+            guard let onFocusChange else { return }
+            Task { @MainActor in onFocusChange(focused) }
+        }
     }
 }

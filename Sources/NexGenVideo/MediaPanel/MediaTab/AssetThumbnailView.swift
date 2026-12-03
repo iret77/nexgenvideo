@@ -31,7 +31,36 @@ struct AssetThumbnailView: View {
         .contextMenu { contextMenuItems }
         .opacity(isSwapDimmed ? AppTheme.Opacity.muted : AppTheme.Opacity.opaque)
         .allowsHitTesting(!isSwapDimmed)
+        .accessibilityElement(children: isRenaming ? .contain : .ignore)
+        .accessibilityLabel(asset.libraryDisplayName)
+        .accessibilityValue(accessibilityStatus)
+        .accessibilityAddTraits(isRenaming ? [] : .isButton)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityAction {
+            guard !isRenaming, !isSwapDimmed else { return }
+            handleTap()
+        }
+        .accessibilityActions {
+            if !isRenaming && !isSwapPickMode {
+                Button("Rename") { beginRename() }
+                if !asset.isGenerating && editor.agentService.canAttachTaskReference {
+                    Button("Add to Task") { editor.agentService.attachMention(for: asset) }
+                }
+            }
+        }
         .reviewAcceptanceProbe("media.asset.\(asset.id)", text: asset.libraryDisplayName)
+        .disabled(isSwapDimmed)
+    }
+
+    private var accessibilityStatus: String {
+        var parts = [asset.type.trackLabel]
+        if showsDurationBadge { parts.append(formatDuration(asset.duration)) }
+        if asset.isGenerating { parts.append(asset.generatingLabel) }
+        else if case .failed = asset.generationStatus { parts.append("Failed") }
+        else if isMissing { parts.append("Offline") }
+        if asset.isGenerated && !asset.isGenerating { parts.append("AI Generated") }
+        if isOnTimeline { parts.append("On timeline") }
+        return parts.joined(separator: ", ")
     }
 
     private var gridContent: some View {

@@ -276,7 +276,7 @@ final class AppState {
                 sourceRoot: productionUpgradeSourceRoot(projectURL)
             )
             AppRelaunch.now {
-                ProjectPackMigration.commit(request)
+                ProjectPackMigration.commitForRelaunch(request)
                 AppRelaunchIntentStore.save(.openProject(projectURL))
             }
         } catch {
@@ -318,11 +318,46 @@ final class AppState {
         }
     }
 
+    struct ProductionUpgradeBlocker: Equatable {
+        let message: String
+        let informative: String
+    }
+
+    /// An unsent composer draft or staged task never blocks; it is checkpointed with the Recovery copy.
+    static func productionUpgradeAgentBlocker(_ editor: EditorViewModel) -> ProductionUpgradeBlocker? {
+        let agent = editor.agentService
+        if agent.isStreaming {
+            return .init(message: "Wait for the agent to finish",
+                         informative: "The production workflow can't change while the agent is working. Stop the agent or wait for its reply.")
+        }
+        guard let blocker = agent.composerBlocker
+                ?? (editor.generationBatchCoordinator.pending == nil ? nil : AgentService.ComposerBlocker.generationBatch) else { return nil }
+        switch blocker {
+        case .dialog:
+            return .init(message: "Answer the agent's question first",
+                         informative: "The production workflow can't change while the agent waits for your answer.")
+        case .repairPause:
+            return .init(message: "Resolve the paused repair first",
+                         informative: "The production workflow can't change while a planning repair is paused. Choose how to continue in the agent panel.")
+        case .spendApproval:
+            return .init(message: "Review the spending approval first",
+                         informative: "The production workflow can't change while a paid generation waits for your approval.")
+        case .generationBatch:
+            return .init(message: "Review the generation batch first",
+                         informative: "The production workflow can't change while a generation batch waits for your approval.")
+        case .gateApproval:
+            return .init(message: "Review the phase approval first",
+                         informative: "The production workflow can't change while a phase approval is open.")
+        case .hostFollowUp:
+            return .init(message: "Wait for the agent to continue",
+                         informative: "The agent is resuming after your decision. The production workflow can change once it finishes.")
+        }
+    }
+
     private func productionUpgradeIsIdle(_ project: VideoProject, ownedMutation: UUID? = nil, notifyUser: Bool = true) -> Bool {
         let editor = project.editorViewModel
-        guard !editor.agentService.isStreaming, !editor.agentService.isComposerBlocked,
-              editor.agentService.pendingFunction == nil, editor.generationBatchCoordinator.pending == nil else {
-            if notifyUser { notify(message: "Finish the current agent action first", informative: "Resolve the pending dialog or approval before changing the production workflow.") }
+        if let blocker = Self.productionUpgradeAgentBlocker(editor) {
+            if notifyUser { notify(message: blocker.message, informative: blocker.informative) }
             return false
         }
         let root = editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) } ?? editor.workingRoot

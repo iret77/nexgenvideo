@@ -44,8 +44,10 @@ enum ManualUpscaleAcceptance {
         try driver.capture("upscale-review-before-discard", target: discarded)
         try await driver.click("generation.review.discard", in: discarded)
         try await driver.wait("upscale discard closes its sheet") { parent.attachedSheet == nil }
-        guard editor.timeline == original, MusicvideoGenerationHTTP.requests.isEmpty,
-              editor.generationLog.spendEvents.count == initialSpend else { throw GateBlocked("Discarding upscale changed media, spend or dispatch.") }
+        let discardRequests = MusicvideoGenerationHTTP.requests.count
+        let discardDidNotDispatch = editor.timeline == original && discardRequests == 0
+            && editor.generationLog.spendEvents.count == initialSpend
+        guard discardDidNotDispatch else { throw GateBlocked("Discarding upscale changed media, spend or dispatch.") }
         let sheet = try await review()
         try await driver.click("generation.review.package.details", in: sheet)
         try await driver.click("generation.review.package.copy-package", in: sheet)
@@ -84,9 +86,11 @@ enum ManualUpscaleAcceptance {
         let after = editor.timeline
         parent.makeKeyAndOrderFront(nil)
         try driver.pressKey(6, characters: "z", modifiers: .command, in: parent)
-        try await driver.wait("native upscale Undo restores original clip") { editor.timeline == original }
+        let claims = AcceptanceClaims()
+        try await claims.wait("nativeUndoRedo", "native upscale Undo restores original clip", driver: driver) { editor.timeline == original }
         try driver.pressKey(6, characters: "Z", modifiers: [.command, .shift], in: parent)
-        try await driver.wait("native upscale Redo restores generated clip") { editor.timeline == after }
+        try await claims.wait("nativeUndoRedo", "native upscale Redo restores generated clip", driver: driver) { editor.timeline == after }
+        claims.note("nativeUndoRedo", after != original)
         guard editor.mediaAssets.contains(where: { $0.id == source.id && $0.url == source.url }) else {
             throw GateBlocked("Upscale discarded the original library source.")
         }
@@ -123,11 +127,13 @@ enum ManualUpscaleAcceptance {
         var quiescenceChecks = 0
         repeat {
             try await Task.sleep(for: .milliseconds(50))
-            guard parent.attachedSheet == nil, NSApp.modalWindow == nil, parent.isKeyWindow,
-                  editor.mediaPanelToast == beforeRerunToast, editor.timeline == after,
-                  editor.pendingReplacements.isEmpty, editor.mediaAssets.map(\.id) == beforeRerunAssets,
-                  MusicvideoGenerationHTTP.requests.count == beforeRerunRequests,
-                  editor.generationLog.spendEvents.count == beforeRerunSpend else {
+            claims.note("rerunDiscardNoError", parent.attachedSheet == nil && NSApp.modalWindow == nil && parent.isKeyWindow
+                && editor.mediaPanelToast == beforeRerunToast)
+            claims.note("rerunDiscardDidNotDispatch", editor.timeline == after && editor.pendingReplacements.isEmpty
+                && editor.mediaAssets.map(\.id) == beforeRerunAssets
+                && MusicvideoGenerationHTTP.requests.count == beforeRerunRequests
+                && editor.generationLog.spendEvents.count == beforeRerunSpend)
+            guard claims["rerunDiscardNoError"], claims["rerunDiscardDidNotDispatch"] else {
                 throw GateBlocked("Discarding the upscale rerun showed an error or changed generation state.")
             }
             quiescenceChecks += 1
@@ -140,15 +146,16 @@ enum ManualUpscaleAcceptance {
         let artifacts = try ManualGenerationArtifacts.save(name: "upscale", package: package, submit: submit.body,
             input: Data(contentsOf: source.url), output: Data(contentsOf: result.url), directory: driver.output)
         try driver.record("native upscale package and source replacement", fields: ["sourceID": source.id, "artifacts": artifacts,
-            "outputID": result.id, "packageID": package.id, "discardDidNotDispatch": true,
+            "outputID": result.id, "packageID": package.id, "discardDidNotDispatch": discardDidNotDispatch, "discardRequests": discardRequests,
             "rerunDiscardPackage": driver.output.lastPathComponent + "/" + rerunFile,
             "rerunDiscardPackageSHA256": try FileDigest.sha256(of: rerunBytes), "rerunDiscardPackageID": rerunPackage.id,
-            "rerunDiscardDidNotDispatch": true, "rerunDiscardNoError": true,
+            "rerunDiscardDidNotDispatch": claims["rerunDiscardDidNotDispatch"], "rerunDiscardNoError": claims["rerunDiscardNoError"],
             "rerunScopeRetoggled": rerunScopeRetoggled,
             "rerunQuiescenceSeconds": quiescenceSeconds, "rerunQuiescenceChecks": quiescenceChecks,
             "rerunRequestsBefore": beforeRerunRequests, "rerunRequestsAfter": MusicvideoGenerationHTTP.requests.count,
             "rerunSpendBefore": beforeRerunSpend, "rerunSpendAfter": editor.generationLog.spendEvents.count,
             "uploadedSHA256": try FileDigest.sha256(of: source.url), "outputSHA256": try FileDigest.sha256(of: result.url),
-            "nativeUndoRedo": true, "originalRetained": true])
+            "nativeUndoRedo": claims["nativeUndoRedo"],
+            "originalRetained": editor.mediaAssets.contains(where: { $0.id == source.id && $0.url == source.url })])
     }
 }

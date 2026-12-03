@@ -38,8 +38,16 @@ enum ProductionWorkflowRecoveryMigration {
         let fingerprint: String
 
         var explanation: String {
-            "Brief and every later production approval will reset. Existing story material must be confirmed again; Script, Storyboard sketches, timing and production planning start as new proposals. "
-                + "The current timeline, imported files, historical Takes, generated media and their paths stay intact. "
+            let material: String
+            if case .pack = target {
+                material = "Existing story, prepared characters and locations must be confirmed again and remain available to choose; "
+                    + "Script, Storyboard sketches, timing and production planning start as new proposals. "
+                    + "The current timeline, media library, historical Takes, generated media and their paths stay intact. "
+            } else {
+                material = "Existing story material must be confirmed again; Script, Storyboard sketches, timing and production planning start as new proposals. "
+                    + "The current timeline, imported files, historical Takes, generated media and their paths stay intact. "
+            }
+            return "Brief and every later production approval will reset. " + material
                 + "Project Init and Audio Analysis are retained only when their original evidence and the new workflow checks both pass. The saved project changes only on Save."
         }
     }
@@ -85,7 +93,10 @@ enum ProductionWorkflowRecoveryMigration {
         try requireBinding(source, at: root)
         let files = try inventory(root)
         let saved = try inventory(projectURL)
-        let paths = files.map(\.path).filter(isCanonicalPlanningMetadata)
+        let archivesIdentities: Bool
+        if case .pack = target { archivesIdentities = true } else { archivesIdentities = false }
+        // Prepared identities lose their confirmation here; the pack's intake offers them again from history.
+        let paths = files.map(\.path).filter { isCanonicalPlanningMetadata($0) || (archivesIdentities && isPreparedIdentity($0)) }
         let proofs = try startupProofs(source: source, root: root)
         let name = projectURL.deletingPathExtension().lastPathComponent
         let namespaceID = UUID().uuidString.lowercased()
@@ -264,6 +275,11 @@ enum ProductionWorkflowRecoveryMigration {
             }
         }
         try saveGates(gates, root)
+        // Intake decisions belong to their phase approval; reset phases must ask again.
+        if FileManager.default.fileExists(atPath: IntakeLedger.url(dataRoot: root).path) {
+            let kept = Set(retained.flatMap { contract.hardSteps.steps(for: $0).map(\.id) })
+            try IntakeLedger(declined: IntakeLedger.load(dataRoot: root).declined.intersection(kept)).save(dataRoot: root)
+        }
         let archive = root.appendingPathComponent("migration-history/" + intent.fingerprint)
         try encode(History(schema: "production-workflow-migration/v1", intent: intent, retainedStartupPhases: retained, completed: true))
             .write(to: archive.appendingPathComponent("manifest.v1.json"), options: .atomic)
@@ -275,7 +291,8 @@ enum ProductionWorkflowRecoveryMigration {
         let archive = root.appendingPathComponent("migration-history/" + intent.fingerprint)
         let history = try JSONDecoder().decode(History.self, from: Data(contentsOf: archive.appendingPathComponent("manifest.v1.json")))
         try requireCommittedHistory(intent, staging: staging)
-        let replaceable = Set(["pipeline/" + PipelineLayout.gatesFile, "pipeline/" + PipelineLayout.lineageFile, ProjectPluginSettings.filename])
+        let replaceable = Set(["pipeline/" + PipelineLayout.gatesFile, "pipeline/" + PipelineLayout.lineageFile,
+            "pipeline/" + IntakeLedger.filename, ProjectPluginSettings.filename])
         try ProductionMigrationPreflight.perform { control in
             for (index, original) in intent.files.enumerated() {
                 let archived = intent.archivePaths.contains(original.path)
@@ -489,6 +506,12 @@ enum ProductionWorkflowRecoveryMigration {
             return path.hasSuffix(".json") && !path.hasPrefix("execution/blockout/") && !path.hasPrefix("execution/resources/")
         }
         return false
+    }
+
+    private static func isPreparedIdentity(_ path: String) -> Bool {
+        let parts = path.split(separator: "/")
+        return parts.count >= 5 && parts[0] == "pipeline" && parts[1] == "import"
+            && (parts[2] == "characters" || parts[2] == "locations") && parts.last?.hasPrefix(".") == false
     }
 
     nonisolated private static func dataRoot(_ project: URL) throws -> URL {

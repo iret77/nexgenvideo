@@ -39,9 +39,10 @@ enum TextCaptionAcceptance {
         }, supportedLocales: { [Locale(identifier: "en_US")] })
         var closed = false
         defer { if !closed { document.close() } }
-        func undo(_ expected: Timeline, redo: Bool = false) async throws {
+        @discardableResult func undo(_ expected: Timeline, redo: Bool = false) async throws -> Bool {
             try driver.pressKey(6, characters: redo ? "Z" : "z", modifiers: redo ? [.command, .shift] : .command, in: window)
             try await driver.wait(redo ? "native title redo" : "native title undo") { editor.timeline == expected }
+            return editor.timeline == expected
         }
         func addTitle() async throws -> Clip {
             let oldIDs = Set(editor.timeline.tracks.flatMap(\.clips).map(\.id))
@@ -65,7 +66,8 @@ enum TextCaptionAcceptance {
             let baseline = try await PostproductionControlsAcceptance.readablePreview(editor)
             let title = try await addTitle()
             let added = editor.timeline
-            try await undo(timeline); try await undo(added, redo: true)
+            let titleCreated = title.mediaType == .text && added != timeline
+            let titleUndone = try await undo(timeline); let titleRedone = try await undo(added, redo: true)
             try await GenericNLEAcceptance.pointerOnClip(title, editor: editor, window: window, driver: driver)
             try await driver.click("inspector.tab.Text", in: window, enabled: false)
             try await driver.fill("text.content", value: "Release title", in: window, requireFocusExit: true)
@@ -75,6 +77,7 @@ enum TextCaptionAcceptance {
             try driver.pressKey(124, characters: String(UnicodeScalar(NSRightArrowFunctionKey)!), modifiers: .command, in: window)
             try driver.pressKey(0, characters: "X", in: window)
             try await driver.wait("native text typing") { editor.clipFor(id: title.id)?.textContent == "Release titleX" }
+            let typedText = editor.clipFor(id: title.id)?.textContent
             guard let content = window.firstResponder as? NSTextView, let container = content.textContainer,
                   let layout = content.layoutManager, let scroll = content.enclosingScrollView else {
                 throw GateBlocked("The title content does not own its native text editor.")
@@ -91,6 +94,7 @@ enum TextCaptionAcceptance {
                 "glyphHeight": glyphBounds.height, "documentEdited": document.isDocumentEdited])
             try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
             try await driver.wait("text undo preserves title") { editor.clipFor(id: title.id)?.textContent == "Release title" }
+            let undoneText = editor.clipFor(id: title.id)?.textContent
             try driver.pressKey(48, characters: "\t", in: window)
             try await driver.click("text.content", in: window)
             try driver.pressKey(124, characters: String(UnicodeScalar(NSRightArrowFunctionKey)!), modifiers: .command, in: window)
@@ -115,24 +119,36 @@ enum TextCaptionAcceptance {
             try await driver.wait("restore title through native typing") { editor.clipFor(id: title.id)?.textContent == "Release title" }
             try driver.pressKey(48, characters: "\t", in: window)
             let beforeSize = editor.timeline
-            try await driver.fill("inspector.value.Text size", value: "72", in: window, requireFocusExit: true)
+            let requestedTitleSize = 72
+            try await driver.fill("inspector.value.Text size", value: String(requestedTitleSize), in: window, requireFocusExit: true)
             let afterSize = editor.timeline
-            try await undo(beforeSize); try await undo(afterSize, redo: true)
-            try driver.record("title size undo includes fitted frame", fields: ["fontSize": 72, "restoredExactTimeline": true])
+            let observedTitleSize = afterSize.tracks.flatMap(\.clips).first(where: { $0.id == title.id })?.textStyle?.fontSize
+            let sizeUndone = try await undo(beforeSize); let sizeRedone = try await undo(afterSize, redo: true)
+            try driver.record("title size undo includes fitted frame", fields: ["requestedFontSize": requestedTitleSize,
+                "fontSize": observedTitleSize as Any? ?? NSNull(),
+                "restoredExactTimeline": afterSize != beforeSize && sizeUndone && sizeRedone])
             try await driver.fill("inspector.value.Text opacity", value: "60", in: window, requireFocusExit: true)
             for control in ["Background", "Border", "Shadow"] { try await driver.click("text.toggle." + control, in: window) }
             try await driver.click("text.alignment", in: window, fraction: .init(x: 5.0 / 6.0, y: 0.5))
-            try await driver.wait("native title style") {
+            func styled() -> Bool {
                 guard let clip = editor.clipFor(id: title.id), let style = clip.textStyle else { return false }
-                return style.fontSize == 72 && clip.opacity == 0.6 && style.background.enabled && style.border.enabled
+                return style.fontSize == Double(requestedTitleSize) && clip.opacity == 0.6 && style.background.enabled && style.border.enabled
                     && !style.shadow.enabled && style.alignment == .right
             }
-            _ = try await PostproductionControlsAcceptance.changedPreview(editor, from: baseline)
+            try await driver.wait("native title style") { styled() }
+            let titleStyled = styled()
+            let styledPreview = try await PostproductionControlsAcceptance.changedPreview(editor, from: baseline)
+            let titlePixelDifference = PostproductionControlsAcceptance.difference(styledPreview, baseline)
+            guard titlePixelDifference.isFinite else {
+                throw GateBlocked("The styled title and baseline previews have different pixel buffers (\(styledPreview.count) and \(baseline.count) bytes).")
+            }
             try driver.capture("styled-title", target: window)
             let second = try await addTitle()
             try await driver.click("inspector.tab.Text", in: window, enabled: false)
             try await driver.fill("text.content", value: "Second layer", in: window, requireFocusExit: true)
-            guard editor.clipFor(id: title.id)?.textContent == "Release title", editor.clipFor(id: second.id)?.textContent == "Second layer" else {
+            let independentLayers = second.id != title.id && editor.clipFor(id: title.id)?.textContent == "Release title"
+                && editor.clipFor(id: second.id)?.textContent == "Second layer"
+            guard independentLayers else {
                 throw GateBlocked("Editing the second title changed the first layer.")
             }
             try driver.capture("two-title-layers", target: window)
@@ -149,7 +165,8 @@ enum TextCaptionAcceptance {
             try await driver.wait("isolated speech request") { speech.calls == 1 }
             try await driver.click("captions.cancel", in: window)
             try await driver.wait("visible caption cancellation") { driver.text("captions.note", in: window) == "Caption generation cancelled." }
-            guard editor.timeline == titles else { throw GateBlocked("Cancelling captions changed the film.") }
+            let captionCancelled = driver.text("captions.note", in: window) == "Caption generation cancelled." && editor.timeline == titles
+            guard captionCancelled else { throw GateBlocked("Cancelling captions changed the film.") }
             try driver.capture("caption-cancel", target: window)
             try await driver.click("captions.generate", in: window)
             try await driver.wait("second isolated speech request") { speech.calls == 2 }
@@ -157,62 +174,78 @@ enum TextCaptionAcceptance {
             let changedTimeline = editor.timeline
             speech.waiting = false
             try await driver.wait("late caption source refusal") { driver.text("captions.note", in: window)?.contains("project or timeline changed") == true }
-            guard editor.timeline == changedTimeline else { throw GateBlocked("Late captions modified the edited film.") }
+            let staleCaptionsRefused = driver.text("captions.note", in: window)?.contains("project or timeline changed") == true
+                && editor.timeline == changedTimeline
+            guard staleCaptionsRefused else { throw GateBlocked("Late captions modified the edited film.") }
             try driver.capture("caption-stale", target: window)
-            try await undo(titles)
+            let staleTitleUndone = try await undo(titles)
             try await driver.click("captions.generate", in: window)
             try await driver.wait("native caption placement", seconds: 30) { editor.timeline.tracks.flatMap(\.clips).contains { $0.captionGroupId != nil } }
             let generated = editor.timeline
             let captions = generated.tracks.flatMap(\.clips).filter { $0.captionGroupId != nil }
-            guard speech.calls == 3, captions.count == 1, captions[0].textContent == "UM HELLO WORLD.",
-                  captions[0].startFrame == 30, captions[0].durationFrames == 45,
-                  captions[0].textStyle?.fontSize == 36, editor.clipFor(id: voice.id) == voice else {
+            let captionOptions = speech.calls == 3 && speech.matchedOptions == 3 && captions.count == 1
+                && captions[0].textContent == "UM HELLO WORLD." && captions[0].textStyle?.fontSize == 36
+            let captionPlaced = captions.count == 1 && captions[0].startFrame == 30 && captions[0].durationFrames == 45
+                && editor.clipFor(id: voice.id) == voice
+            guard captionOptions, captionPlaced else {
                 throw GateBlocked("The actual caption controls or original source timing did not reach placement.")
             }
+            let placedCaption = captions[0]
             try driver.capture("generated-captions", target: window)
             try await driver.menu("captions.actions", title: "Remove filler words from captions", in: window)
             try await driver.wait("native filler proposal") { editor.agentService.pendingDialog?.purpose == .captionRevision }
-            guard editor.timeline == generated, driver.state("agent.dialog.confirm", in: window) == false else {
+            let fillerReviewed = editor.timeline == generated && driver.state("agent.dialog.confirm", in: window) == false
+            guard fillerReviewed else {
                 throw GateBlocked("Caption cleanup mutated or preselected changes before review.")
             }
             try await driver.click("captions.revision.choice." + captions[0].id, in: window)
             try await driver.click("agent.dialog.confirm", in: window)
             try await driver.wait("native filler removal") { editor.clipFor(id: captions[0].id)?.textContent == "HELLO WORLD." }
-            guard let cleaned = editor.clipFor(id: captions[0].id), cleaned.startFrame == 30, cleaned.durationFrames == 45,
-                  editor.clipFor(id: title.id)?.textContent == "Release title" else { throw GateBlocked("Caption cleanup changed timing or titles.") }
+            let cleaned = editor.clipFor(id: captions[0].id)
+            let fillerRemoved = cleaned?.textContent == "HELLO WORLD." && cleaned?.startFrame == 30 && cleaned?.durationFrames == 45
+                && editor.clipFor(id: title.id)?.textContent == "Release title"
+            guard fillerRemoved else { throw GateBlocked("Caption cleanup changed timing or titles.") }
             let finished = editor.timeline
             guard editor.clipFor(id: visual.id) == visual, editor.clipFor(id: voice.id) == voice else {
                 throw GateBlocked("Title or caption edits changed the underlying picture or sound.")
             }
-            try await undo(generated); try await undo(finished, redo: true)
+            let fillerUndone = try await undo(generated); let fillerRedone = try await undo(finished, redo: true)
             try driver.capture("caption-cleanup-undo-redo", target: window)
             try driver.pressKey(1, characters: "s", modifiers: .command, in: window)
             try await driver.wait("save title and captions", seconds: 30) { !document.isDocumentEdited }
+            let savedTimeline = try JSONDecoder().decode(Timeline.self, from: Data(contentsOf: package.appendingPathComponent(Project.timelineFilename)))
             document.close(); closed = true
             let reopened = try await VideoProject.load(from: package, agentService: AgentService(refreshBackendStatusOnInit: false))
             NSDocumentController.shared.addDocument(reopened)
             reopened.makeWindowControllers(); defer { reopened.close() }
-            guard reopened.editorViewModel.timeline == finished else { throw GateBlocked("Title or caption edits were lost on reopen.") }
+            let reopenedExact = savedTimeline == finished && reopened.editorViewModel.timeline == finished
+            guard reopenedExact else { throw GateBlocked("Title or caption edits were lost on reopen.") }
+            let claims: [String: Bool] = ["nativeTitleCreationUndoRedo": titleCreated && titleUndone && titleRedone,
+                "nativeTextUndo": typedText == "Release titleX" && undoneText == "Release title", "nativeTitleStyle": titleStyled,
+                "playerItemCompositionTitle": titlePixelDifference > 2, "independentTextLayers": independentLayers,
+                "nativeCaptionOptions": captionOptions, "nativeCaptionCancel": captionCancelled,
+                "nativeCaptionStaleRefusal": staleCaptionsRefused && staleTitleUndone, "nativeCaptionPlacement": captionPlaced,
+                "nativeFillerUndoRedo": fillerReviewed && fillerRemoved && fillerUndone && fillerRedone, "nativeSaveAndReopen": reopenedExact]
             var result = driver.result()
+            for (key, value) in claims { result[key] = value }
             result.merge(["viewport": measuredViewport, "interfaceScale": measuredScale,
                 "transcriptionSeam": "source-bound-client", "baseline": name + "-baseline.json",
-                "project": name + ".ngv", "nativeTitleCreationUndoRedo": true, "nativeTextUndo": true,
-                "nativeTitleStyle": true, "playerItemCompositionTitle": true, "independentTextLayers": true,
-                "nativeCaptionOptions": true, "nativeCaptionCancel": true, "nativeCaptionStaleRefusal": true,
-                "nativeCaptionPlacement": true, "nativeFillerUndoRedo": true, "nativeSaveAndReopen": true,
-                "liveTranscription": false, "isolatedSpeechRequests": speech.calls, "captionStart": 30, "captionDuration": 45]) { _, new in new }
+                "project": name + ".ngv", "titlePixelDifference": titlePixelDifference,
+                "liveTranscription": false, "isolatedSpeechRequests": speech.calls, "captionStart": placedCaption.startFrame, "captionDuration": placedCaption.durationFrames]) { _, new in new }
             return result
         } catch { driver.failure(error); throw error }
     }
 
     @MainActor private final class FixtureSpeech {
         var calls = 0
+        var matchedOptions = 0
         var waiting = false
         func transcribe(_ url: URL, video: Bool, range: ClosedRange<Double>?, censor: Bool, locale: Locale?) async throws -> TranscriptionResult {
             calls += 1
             guard !video, range == 0...7, censor, locale?.identifier == "en_US", FileManager.default.fileExists(atPath: url.path) else {
                 throw GateBlocked("The caption UI supplied different source, locale or censor options.")
             }
+            matchedOptions += 1
             let deadline = ContinuousClock.now.advanced(by: .seconds(20))
             while waiting {
                 guard ContinuousClock.now < deadline else { throw GateBlocked("The controlled speech response was not released.") }

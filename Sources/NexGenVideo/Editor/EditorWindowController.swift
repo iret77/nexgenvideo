@@ -1,9 +1,46 @@
 import AppKit
 
+// AppKit answered the document's manager during a restore despite the delegate; the window asks its controller itself.
+final class EditorWindow: NSWindow {
+    override var undoManager: UndoManager? {
+        (windowController as? EditorWindowController)?.windowWillReturnUndoManager(self) ?? super.undoManager
+    }
+
+    // AppKit's own Undo/Redo action and validation bypass the override above.
+    private var responderUndoManager: UndoManager? { firstResponder?.undoManager ?? undoManager }
+
+    @objc func undo(_ sender: Any?) {
+        guard let manager = responderUndoManager, manager.canUndo else { return }
+        manager.undo()
+    }
+
+    @objc func redo(_ sender: Any?) {
+        guard let manager = responderUndoManager, manager.canRedo else { return }
+        manager.redo()
+    }
+
+    override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case Selector(("undo:")):
+            let manager = responderUndoManager
+            menuItem.title = manager?.undoMenuItemTitle ?? menuItem.title
+            return manager?.canUndo == true
+        case Selector(("redo:")):
+            let manager = responderUndoManager
+            menuItem.title = manager?.redoMenuItemTitle ?? menuItem.title
+            return manager?.canRedo == true
+        default:
+            return super.validateMenuItem(menuItem)
+        }
+    }
+}
+
 /// Window controller that handles keyboard shortcuts via the responder chain.
 /// Forwards actions to the EditorViewModel owned by VideoProject.
 final class EditorWindowController: NSWindowController, NSWindowDelegate {
     let editorViewModel: EditorViewModel
+    // A nil answer does not disable Edit › Undo; an empty manager that records nothing does.
+    private let blockedUndoManager = UndoManager()
     private nonisolated(unsafe) var keyMonitor: Any?
     private nonisolated(unsafe) var mouseMonitor: Any?
     var onBecameKey: ((NSWindow) -> Void)?
@@ -11,6 +48,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     init(editorViewModel: EditorViewModel, window: NSWindow) {
         self.editorViewModel = editorViewModel
         super.init(window: window)
+        blockedUndoManager.disableUndoRegistration()
     }
 
     @available(*, unavailable)
@@ -18,7 +56,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {
         guard !editorViewModel.isProjectEditingPaused,
-              !PipelineLedgerWriter.isRestoring(editor: editorViewModel) else { return nil }
+              !PipelineLedgerWriter.isRestoring(editor: editorViewModel) else { return blockedUndoManager }
         guard window === self.window else { return editorViewModel.undoManager }
         if editorViewModel.workspaceFocus == .production, editorViewModel.productionSelectedPhase == "storyboard",
            editorViewModel.focusedPanel == .project {

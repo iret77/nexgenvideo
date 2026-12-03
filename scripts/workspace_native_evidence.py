@@ -43,6 +43,37 @@ def validate_case(case, rows, output, scale):
         return False, []
 
 
+def card_coverage_complete(card):
+    """Recomputes the paged card coverage from its slices instead of trusting the reported fraction."""
+    slices = card.get("slices")
+    if not isinstance(slices, list) or not slices:
+        return False
+    heights, intervals = [], []
+    for item in slices:
+        frame = item.get("frame") if isinstance(item, dict) else None
+        interval = item.get("cardInterval") if isinstance(item, dict) else None
+        if not isinstance(frame, dict) or not isinstance(interval, dict):
+            return False
+        height, start, end = frame.get("height"), interval.get("start"), interval.get("end")
+        if any(type(value) not in (int, float) for value in (height, start, end)):
+            return False
+        if not 0 <= start < end:
+            return False
+        heights.append(height)
+        intervals.append((start, end))
+    # Swift pages within BorderWidth.thin of the first slice's card height and clamps intervals to it.
+    if heights[0] <= 0 or any(abs(height - heights[0]) > 1 for height in heights):
+        return False
+    if any(end > heights[0] + 1e-6 for _, end in intervals):
+        return False
+    covered = 0.0
+    for start, end in sorted(intervals):
+        if start > covered + 1e-6:
+            return False
+        covered = max(covered, end)
+    return abs(covered - heights[0]) < 1e-6 and (card.get("fitsBoard") is True or len(slices) >= 2)
+
+
 def valid_image(root, name):
     if not isinstance(name, str) or not name or Path(name).is_absolute() or ".." in Path(name).parts:
         return False
@@ -62,6 +93,9 @@ def legacy_case(case, rows, output, scale):
         return values[0]
     def flags(row, names):
         return all(row.get(key) is True for key in names)
+    def unchanged(row, *names):
+        return all(checks.sha256_string(row.get(name + "SHA256Before"))
+                   and row.get(name + "SHA256After") == row[name + "SHA256Before"] for name in names)
     images = []
     if case == "workspace":
         workspace = events("workspace"); hidden = one("panels-hidden"); narrow = one("narrow-production")
@@ -83,27 +117,44 @@ def legacy_case(case, rows, output, scale):
             and len(keyframes) == len(checks.EXPECTED_KEYFRAME_LANES)
             and all(checks.valid_keyframe_lane_evidence(row) for row in keyframes)
             and flags(invariant, ("liveStateUnchanged", "projectBytesUnchanged", "undoUnchanged", "workingCopyUnchanged"))
+            and unchanged(invariant, "project", "workingCopy")
             and len(images) == 8 + len(checks.EXPECTED_INSPECTOR_CASES) + len(checks.EXPECTED_KEYFRAME_LANES))
     elif case == "cards":
         row = one("project-cards"); images = [row.get("screenshot")]
         valid = (abs(row.get("width", 0) - 213) <= 1 and abs(row.get("height", 0) - 170.4) <= 1
+                 and row.get("opened") == ["Claude Mouse.ngv"] and len(row.get("unavailableFrames", [])) == 3
                  and flags(row, ("openVerified", "unavailableDisabled", "unavailableContentSeparated")))
     elif case == "analysis":
         row = one("analysis-interaction"); images = row.get("screenshots", [])
         extra_valid, extra_images = checks.analysis_remeasurement_evidence(rows, output, scale)
+        widths = [row.get(key) for key in ("initialWidth", "zoomedWidth", "fittedWidth")]
         valid = (row.get("selectedStart") == 6 and row.get("playedPosition", 0) > 6.1 and row.get("zoom") == 2
+                 and all(type(width) in (int, float) for width in widths) and widths[0] > 0
+                 and abs(widths[1] - 2 * widths[0]) <= 1 and abs(widths[2] - widths[0]) <= 1
                  and flags(row, ("fitRestored", "changedSourceDisabled", "savedProjectUnchanged"))
+                 and unchanged(row, "project")
                  and len(images) == 3 and extra_valid)
         images = images + extra_images
     elif case == "provenance":
         row = one("asset-provenance"); images = row.get("screenshots", [])
+        origins = row.get("expectedOrigins")
         valid = (row.get("families") == ["imported", "generated", "enhanced", "offline"]
+                 and isinstance(origins, dict) and set(origins) == set(row["families"])
+                 and all(isinstance(rows, dict) and rows for rows in origins.values())
+                 and row.get("renderedOrigins") == origins
+                 and unchanged(row, "project", "workingCopy")
                  and flags(row, ("syntheticReceipts", "exactOriginRendered", "originalSelected", "offlineActionsCorrect",
                      "projectUnchanged", "legacyNameReadable")) and row.get("viewportWidth") == 440
                  and row.get("viewportHeight") == 650 and len(images) == 7)
     elif case == "musicvideo":
         row = one("musicvideo-startup"); images = row.get("screenshots", [])
+        viewed = row.get("viewedPhases")
+        invariants = row.get("invariantChecks")
         valid = (row.get("phases") == checks.MUSICVIDEO_V2_PHASES and len(images) == 3
+                 and isinstance(viewed, list) and [item.get("phase") for item in viewed] == checks.MUSICVIDEO_V2_PHASES[2:]
+                 and all(item.get("selectedPhase") == item["phase"] and item.get("currentPhase") == "project_init"
+                         and item.get("decision") == "Track" and item.get("workflowControlsAbsent") is True for item in viewed)
+                 and isinstance(invariants, dict) and len(invariants) == 10 and all(value is True for value in invariants.values())
                  and flags(row, ("externalPackLoaded", "exactBinding", "libraryDidNotAssignTrack", "viewingDidNotAdvance",
                      "disabledApprovalDidNotMutate", "intakeCheckpointSettled", "artifactTabsExcludeWorkflowControls",
                      "pipelineRestored", "tasksReachable")))
@@ -141,24 +192,42 @@ def legacy_case(case, rows, output, scale):
     else:
         row = one("storyboard-review"); production = one("production-workbench"); utility = one("agent-activity")
         cards = production.get("storyboardCards", [])
-        expected_cards = [
-            ("verse1.01", "The singer stops at the platform edge."),
-            ("verse1.02", "A train passes the empty platform."),
-            ("chorus1.01", "The singer turns toward the morning light."),
-        ]
-        cards_valid = (isinstance(cards, list) and len(cards) == len(expected_cards)
-            and all(isinstance(card, dict) and card.get("shotID") == shot and card.get("subject") == subject
-                and flags(card, ("fullyVisible", "renderedDescription", "rawFieldsAbsent"))
+        planned = production.get("plannedShotIDs")
+        expected_cards = (list(zip(planned, checks.STORYBOARD_STEPS, checks.STORYBOARD_ACTIONS))
+                          if isinstance(planned, list) and len(planned) == len(checks.STORYBOARD_STEPS) else [])
+        cards_valid = (len(expected_cards) == 2 and isinstance(cards, list) and len(cards) == len(expected_cards)
+            and all(isinstance(card, dict) and card.get("shotID") == shot and card.get("stepID") == step
+                and card.get("subject") == subject
+                and flags(card, ("cardBound", "headerVisible", "renderedDescription", "rawFieldsAbsent",
+                                 "sketchThumbnailsShown", "framingRendered", "momentIntentRendered", "slicesHaveText"))
+                and type(card.get("coveredFraction")) in (int, float) and abs(card["coveredFraction"] - 1) < 1e-6
+                and card_coverage_complete(card)
                 and isinstance(card.get("screenshot"), str)
-                for card, (shot, subject) in zip(cards, expected_cards))
+                and isinstance(card.get("slices"), list) and len(card["slices"]) > 0
+                and all(isinstance(item, dict) and isinstance(item.get("screenshot"), str) and item["screenshot"]
+                        for item in card["slices"])
+                for card, (shot, step, subject) in zip(cards, expected_cards))
             and len({card["screenshot"] for card in cards}) == len(expected_cards))
+        slice_images = [item["screenshot"] for card in cards for item in card["slices"]] if cards_valid else []
+        cards_valid = cards_valid and len(set(slice_images)) == len(slice_images)
         activity_valid, activity_images = checks.activity_evidence(rows, output, scale)
+        approved = row.get("approvalSHA256")
+        requested = row.get("requestedFingerprint")
+        bytes_valid = (checks.sha256_string(approved) and row.get("requestedStoryboardSHA256") == approved
+            and checks.sha256_string(requested) and row.get("shownFingerprint") == requested
+            and row.get("pipelineShownFingerprint") == requested
+            and checks.sha256_string(row.get("revisedStoryboardSHA256")) and row["revisedStoryboardSHA256"] != approved
+            and checks.sha256_string(row.get("revisedFingerprint")) and row["revisedFingerprint"] != requested
+            and row.get("changedShownFingerprint") == row["revisedFingerprint"]
+            and unchanged(row, "gates", "project"))
         valid = (row.get("cardDestination") == "Storyboard" and row.get("pipelineDestination") == "Storyboard"
+            and row.get("productionContract") == "core.production.v2" and bytes_valid
             and flags(row, ("openedTabWithoutModal", "tabRoundTrip", "pipelineActionSameTarget", "approvalControlsUsable",
-                "shownBytesMatchApproval", "changeMarked", "declinedFromStoryboard", "gatesUnchanged", "savedProjectUnchanged"))
+                "approvalReadyForRequestedRevision", "shownBytesMatchApproval", "changeMarked", "declinedFromStoryboard",
+                "gatesUnchanged", "savedProjectUnchanged"))
             and len(row.get("screenshots", [])) == 2 and checks.valid_production_workbench(production)
-            and cards_valid and utility.get("complete") is True and len(utility.get("screenshots", [])) == 3
+            and cards_valid and len(utility.get("screenshots", [])) == 3
             and activity_valid)
         images = (row.get("screenshots", []) + production.get("screenshots", []) + utility.get("screenshots", [])
-                  + [card.get("screenshot") for card in cards] + activity_images)
+                  + [card.get("screenshot") for card in cards] + slice_images + activity_images)
     return valid, images

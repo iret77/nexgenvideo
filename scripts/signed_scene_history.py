@@ -368,9 +368,6 @@ def editing_result(directory, product, pid, installed):
         verify_canceled_sketch(row, state)
         assignments.append(validate_assignment(directory, f"storyboard-{round(row['scale'] * 100)}", state, scene, tools))
     for row in value['nativeBibleUI']:
-        require(all(row[key] is True for key in ('nativeSceneAndCameraSelection', 'requiredPurpose', 'realRenderedPreview',
-                'nativeImageInspection', 'exactPreviewAssigned', 'preparedCancelUnchanged', 'staleAssignmentUnchanged',
-                'reloadAndAssign', 'cancelDuringHash', 'closeDuringLoading')), 'Incomplete Bible assignment coverage')
         for view in (row['viewID'], row['recoveredViewID']):
             assignments.append(validate_assignment(directory, 'bible-' + view, row, scene, tools, view))
     verification = json.loads((directory / 'evaluated-deformation/scene-verification.json').read_bytes())

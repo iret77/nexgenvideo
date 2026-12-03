@@ -444,6 +444,7 @@ enum ExampleAudioAnalysisSelfTest {
             beatGrid: verifiedStatus("neural_beat_grid"),
             chordRecognition: verifiedStatus("chord_recognition")
         )
+        let systemStructure = diagnostics.first { $0["stage"] as? String == "music_understanding" }?["status"] as? String ?? "missing"
         if abs(duration - expectations.audio.durationS) > expectations.audio.durationToleranceS {
             acceptanceFailures.append(
                 "duration \(duration)s is outside the fixture expectation "
@@ -541,13 +542,16 @@ enum ExampleAudioAnalysisSelfTest {
                 let owner = try await ProductionV2OwnerAcceptance.run(kind: .musicvideo,
                     output: configuration.reportDirectory, continuing: flow, privateSongSHA256: originalSongSHA256)
                 try encoder.encode(flow.report()).write(to: configuration.reportDirectory.appendingPathComponent("hostflow.json"))
-                guard owner["executionFixture"] as? String == "private_song_imported",
-                      owner["allPhasesApproved"] as? Bool == true, owner["savedAndReopened"] as? Bool == true,
-                      let binding = owner["privateSongBinding"] as? [String: String], binding["songSHA256"] == originalSongSHA256,
-                      binding["analysisSHA256"] == approvedAnalysisSHA256 else {
+                let reopened = owner["reopened"] as? [String: Any]
+                let approvedPhases = reopened?["approvedPhases"] as? [String], phases = owner["phases"] as? [String]
+                let binding = owner["privateSongBinding"] as? [String: String]
+                let complete = owner["executionFixture"] as? String == "private_song_imported"
+                    && reopened?["complete"] as? Bool == true && phases?.isEmpty == false && approvedPhases == phases
+                    && binding?["songSHA256"] == originalSongSHA256 && binding?["analysisSHA256"] == approvedAnalysisSHA256
+                guard complete else {
                     throw Failure("The V2 film did not preserve the actual private song and approved analysis.")
                 }
-                let fullflow: [String: Any] = ["complete": true,
+                let fullflow: [String: Any] = ["complete": complete,
                     "source": "private exact-file analysis through the same native V2 document",
                     "analysisLineage": ["measured": ["path": "analysis.json", "sha256": summary.sha256],
                         "approved": ["path": "approved-analysis.json", "sha256": approvedAnalysisSHA256]],
@@ -566,6 +570,7 @@ enum ExampleAudioAnalysisSelfTest {
             packVersion: record.version,
             packTreeSHA256: packTreeSHA256,
             optionalAudioML: optionalAudioML,
+            systemStructure: systemStructure,
             artifactWriteGate: artifactGateFailure == nil ? "passed" : "failed",
             artifactData: artifactData,
             summary: summary,
@@ -825,6 +830,7 @@ enum ExampleAudioAnalysisSelfTest {
         packVersion: String,
         packTreeSHA256: String,
         optionalAudioML: OptionalAudioML,
+        systemStructure: String,
         artifactWriteGate: String,
         artifactData: Data,
         summary: AnalysisSummary,
@@ -856,7 +862,7 @@ enum ExampleAudioAnalysisSelfTest {
                 artifactWriteGate: artifactWriteGate,
                 immutableFixtureReference: "passed",
                 optionalAudioML: optionalAudioML,
-                systemStructure: "unavailable_on_macos_26"
+                systemStructure: systemStructure
             ),
             acceptance: Acceptance(
                 status: acceptanceFailures.isEmpty ? "passed" : "failed",

@@ -55,8 +55,8 @@ struct StoryboardSpatialSketchSheet: View {
                     Picker("Camera", selection: $cameraID) {
                         Text("Choose camera").tag(String?.none)
                         ForEach(revision?.snapshot.cameras ?? []) { Text($0.name).tag(Optional($0.id)) }
-                    }.disabled(!canChooseCamera)
-                        .reviewAcceptanceProbe("storyboard.spatial.cameras", text: revision?.snapshot.cameras.map(\.id).joined(separator: "\n"))
+                    }.reviewAcceptanceProbe("storyboard.spatial.cameras", text: revision?.snapshot.cameras.map(\.id).joined(separator: "\n"))
+                        .disabled(!canChooseCamera)
                         .reviewAcceptanceProbe("storyboard.spatial.camera", state: canChooseCamera, text: cameraID ?? "")
                     if listReady && scenes.isEmpty {
                         Text("Create a location and camera in Production Design first.").foregroundStyle(AppTheme.Text.secondaryColor)

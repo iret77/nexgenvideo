@@ -5,7 +5,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from pack_recovery_owner_acceptance import require_composer_typography, require_saved_draft, require_session_edit, require_resume_identity, gate_approvals, validate
+from unittest import mock
+
+from pack_recovery_owner_acceptance import sample_hang, require_composer_typography, require_saved_draft, require_session_edit, require_resume_identity, require_unsent_draft_at_upgrade, gate_approvals, validate
 from prepare_settings_pack_artifacts import PREVIEW_PROFILE, STABLE_PROFILE
 
 
@@ -19,6 +21,34 @@ class RecoveryTypographyEvidenceTests(unittest.TestCase):
                     (output / name).write_text(json.dumps(record))
                 with self.subTest(scenario=scenario), self.assertRaisesRegex(AssertionError, "requested Recovery scenario"):
                     validate(output, expected_scenario=PREVIEW_PROFILE)
+
+    def test_hang_sample_targets_each_owned_process_and_never_masks_the_timeout(self):
+        with TemporaryDirectory() as directory, mock.patch("pack_recovery_owner_acceptance.subprocess.run") as run:
+            output = Path(directory)
+            sample_hang(output, "resume", [42, 7, 42])
+            commands = [call.args[0] for call in run.call_args_list]
+            self.assertEqual(commands, [["/usr/bin/sample", "7", "3", "-file", str(output / "pack-recovery-hang-sample-resume.txt")],
+                                        ["/usr/bin/sample", "42", "3", "-file", str(output / "pack-recovery-hang-sample-resume-42.txt")]])
+            self.assertTrue(all(call.kwargs["timeout"] <= 20 and call.kwargs["check"] is False for call in run.call_args_list))
+            import subprocess
+            for failure in (FileNotFoundError("sample"), subprocess.TimeoutExpired("sample", 20)):
+                run.reset_mock(); run.side_effect = failure
+                sample_hang(output, "initial", [9])
+                self.assertEqual(run.call_count, 1)
+
+    def test_resume_requires_the_target_selection_observed_after_the_open_intent(self):
+        with TemporaryDirectory() as directory:
+            output = Path(directory)
+            (output / "pack-recovery-state.json").write_text(json.dumps({"scale": 1, "initialPID": 10, "projectURL": "file:///outside.ngv"}))
+            for role in ("initial", "resumed"):
+                (output / ("pack-recovery-process-" + role + ".json")).write_text(json.dumps({"scaleArgument": "1"}))
+            for observed, rejected in ((None, True), ("0.5.16", True), ("0.6.0", False)):
+                result = {"effectiveScale": 1, "viewport": [960, 640], "renderedFontPointSize": 13, "initialPID": 10, "resumedPID": 11,
+                          "target": "0.6.0", "requestedVersionAfterIntent": observed, "recoveryURL": "/outside"}
+                (output / "pack-recovery-result.json").write_text(json.dumps(result))
+                with self.subTest(observed=observed), self.assertRaises(AssertionError) as raised:
+                    validate(output)
+                self.assertEqual("target selection was cleared" in str(raised.exception), rejected)
 
     def test_approved_resume_requires_same_uuid_exact_saved_pin_and_native_cut(self):
         with TemporaryDirectory() as directory:
@@ -164,6 +194,25 @@ class RecoveryTypographyEvidenceTests(unittest.TestCase):
             with self.subTest(defect=defect), self.assertRaises(AssertionError):
                 require_composer_typography(record, "viewport", 1.25)
 
+    def test_upgrade_starts_with_the_actual_unsent_draft_still_staged(self):
+        record = self.fixture(1)
+        record["interactions"] += [
+            {"kind": "verified-state", "label": "native Recovery draft saved", "evidence": {"window": 21}},
+            {"kind": "verified-state", "label": "native Recovery draft unsent at upgrade", "evidence": {
+                "draft": "Synthetic draftR", "task": "Apply a project change", "window": 21}},
+            {"kind": "pointer", "id": "settings.pack.update.musicvideo", "window": 30},
+            {"kind": "pointer", "id": "settings.pack.apply.musicvideo", "window": 30}]
+        require_unsent_draft_at_upgrade(record)
+        held = next(i for i, row in enumerate(record["interactions"]) if row.get("label") == "native Recovery draft unsent at upgrade")
+        for defect in ("missing", "cleared", "no-task", "after-apply"):
+            changed = copy.deepcopy(record); rows = changed["interactions"]
+            if defect == "missing": rows.pop(held)
+            elif defect == "cleared": rows[held]["evidence"]["draft"] = ""
+            elif defect == "no-task": rows[held]["evidence"]["task"] = ""
+            else: rows.append(rows.pop(held))
+            with self.subTest(defect=defect), self.assertRaisesRegex(AssertionError, "unsent composer draft"):
+                require_unsent_draft_at_upgrade(changed)
+
     def test_saved_draft_and_later_native_session_edit_keep_migration_bytes_bound(self):
         identifier = "2564BA87-9222-4B5E-BA40-000000000001"
         relative = "chat/" + identifier + ".json"
@@ -183,6 +232,10 @@ class RecoveryTypographyEvidenceTests(unittest.TestCase):
             missing_save = copy.deepcopy(before); missing_save["interactions"].pop(-2)
             with self.assertRaisesRegex(AssertionError, "native Save"):
                 require_saved_draft(missing_save, saved)
+            for key, value in (("wasEdited", False), ("isEdited", True)):
+                unedited = copy.deepcopy(before); unedited["interactions"][-1]["evidence"][key] = value
+                with self.subTest(key=key), self.assertRaisesRegex(AssertionError, "actual composer draft"):
+                    require_saved_draft(unedited, saved)
             originals = [{"path": relative, "sha256": hashlib.sha256(raw).hexdigest()}]
             (output / "pack-recovery-session-before-input.json").write_bytes(raw)
             for defect in (None, "restored-bytes", "unrelated-message", "wrong-draft", "wrong-current-file"):

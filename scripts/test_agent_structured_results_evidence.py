@@ -84,6 +84,7 @@ def structured_fixture(root, uppercase_message_ids=False, scale=1.5):
               'sourceFile': 'Actual result source.png', 'sourceSHA256': hashlib.sha256(image).hexdigest(),
               'sourceAfterSHA256': hashlib.sha256(image).hexdigest(), 'sessionID': session,
               'sessionFile': 'Structured results.ngv/chat/' + session + '.json', 'reopenedWithoutRuntime': True,
+              'reopenedRuntimeRequests': 0, 'reopenedRuntimeCalls': 0,
               'assetID': 'source-image'}
     for index, message in enumerate(messages):
         message['id'] = str(uuid.UUID(int=index + 100))
@@ -177,6 +178,15 @@ class StructuredResultEvidenceTests(unittest.TestCase):
         self.edit(result['sessionFile'], lambda value: value.update(messages=[]))
         with self.assertRaises(ValueError):
             validate_owner(self.root, 1.5)
+
+    def test_reopen_must_not_reach_the_agent_runtime(self):
+        path = self.root / 'agent-structured-result.json'
+        original = path.read_text()
+        for change in ({'reopenedWithoutRuntime': False}, {'reopenedRuntimeRequests': 1}, {'reopenedRuntimeCalls': 1}):
+            path.write_text(original)
+            self.edit('agent-structured-result.json', lambda value: value.update(change))
+            with self.assertRaisesRegex(ValueError, 'actual saved project session'):
+                validate_owner(self.root, 1.5)
 
     def test_reopened_transcript_changed(self):
         self.edit('reopened-messages.json', lambda value: value[1]['blocks'][0].update(input='{}'))

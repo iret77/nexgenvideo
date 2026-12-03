@@ -31,6 +31,11 @@ def png(width, height, text=False):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(b"".join(rows))) + chunk(b"IEND", b"")
 
 
+def prompt_record(model, prompt, binding):
+    return data({"schema": "production-compiled-prompt/v1", "projectID": "fixture", "shotID": "none", "modelID": model,
+        "modality": "image", "text": prompt, "binding": binding, "sourceIR": ""})
+
+
 def cover_fixture(directory, native):
     root = Path(directory); folder = root / "cover-evidence"; folder.mkdir(exist_ok=True)
     rows, images = native["interactions"], native["screenshots"]
@@ -42,7 +47,7 @@ def cover_fixture(directory, native):
     def pointer(name): rows.append({"kind": "pointer", "id": name})
     def turn(value, label, typed=False):
         identifier = "message-" + str(len(rows))
-        message = {"id": identifier, "role": "user", "userPresentation": {"typedText": value} if typed else {"choiceRecord": {"confirmed": True, "selections": [{"label": label, "values": value}]}}}
+        message = {"id": identifier, "role": "user", "userPresentation": {"typedText": value} if typed else {"choiceRecord": {"confirmed": False, "selections": [{"label": label, "values": value}]}}}
         raw = data(message); name = "turn-" + identifier + ".json"
         return identifier, {"turnFile": name, "turnSHA256": write(name, raw)}
     def decision(section, selected, title, labels):
@@ -53,10 +58,11 @@ def cover_fixture(directory, native):
     pipeline = {name: write("before/" + name, raw) for name, raw in {"gates.yaml": b"render: approved\n", "lineage.json": b"{}",
         "project.yaml": b"name: fixture\n", "brief.yaml": b"story: fixture\n", "planning/storyboard.v1.json": b"{\"revision\":1}"}.items()}
     for name in pipeline: write("after/" + name, (folder / ("before/" + name)).read_bytes())
+    records = {}
     record("native cover formats begin", {"pipeline": pipeline, "liveProvider": False})
     record("native cover catalog", {"liveProvider": False, "endpointIDs": ["fal-ai/flux/dev", "fal-ai/flux/schnell", "fal-ai/gemini-25-flash-image/edit"],
         "requests": ["https://api.fal.ai/v1/models?category=" + category + "&status=active&limit=100" for category in ("text-to-image", "image-to-image")]})
-    pointer("export.cover.start"); decision("format", ["square", "landscape", "portrait"], "Which platforms need cover artwork?", ["Square — 1:1", "Landscape — 16:9", "Portrait — 9:16"])
+    pointer("export.cover.start"); decision("format", ["square", "landscape", "portrait"], "Which platforms need cover artwork?", ["Square", "Landscape", "Portrait"])
     kept = []
     def output(fmt, typography=False):
         name, aspect, width, height = fmt; key = name + ("-typography" if typography else "-clean")
@@ -66,12 +72,15 @@ def cover_fixture(directory, native):
         image = png(width, height, typography); sha = digest(image)
         clean = kept[1] if typography else None
         model = "fal-ai/gemini-25-flash-image/edit" if typography else "fal-ai/flux/schnell"
-        prompt = 'Integrate "NATIVE ARTIST" and "NIGHT SIGNAL" into the reference cover.' if typography else "Abstract clean cover, no lettering."
+        prompt = 'Integrate "NATIVE ARTIST" and "NIGHT SIGNAL" into the reference cover.' if typography else "Abstract clean " + name + " cover, no lettering."
         references = [{"assetID": clean["assetID"], "sourceSHA256": clean["sha256"], "submittedSHA256": clean["sha256"]}] if typography else []
         gen_input = {"prompt": prompt, "aspectRatio": aspect}
         payload = {"prompt": prompt, "binding": {"shotId": "none"}, "destination": {"kind": "media_library"}, "generationInput": gen_input,
             "references": references, "target": {"modelId": model, "endpoint": model}}
         package = {"schema": "generation-package/v1", "id": digest(data(payload)), "payload": payload}
+        record_raw = prompt_record(model, prompt, payload["binding"])
+        record_name = "execution/compiled-prompts/" + digest(record_raw) + ".v1.json"
+        records[record_name] = write("after/" + record_name, record_raw)
         package_raw = data(package)
         asset = {"id": identifier, "name": key, "type": "image", "source": {"project": {"relativePath": key + ".png"}},
             "generationInput": dict(gen_input, generationPackageID=package["id"])}
@@ -82,9 +91,8 @@ def cover_fixture(directory, native):
         if typography: wire.update(image_urls=["https://media.invalid/frame-input-0.png"], aspect_ratio=aspect)
         else: wire["image_size"] = {"square": "square_hd", "landscape": "landscape_16_9", "portrait": "portrait_16_9"}[name]
         http = [{"method": "POST", "url": "https://queue.fal.run/" + model, "bodyBase64": base64.b64encode(data(wire)).decode()}]
-        ocr = ["NATIVE ARTIST", "NIGHT SIGNAL"] if typography else []
         actual = {key + ".png": image, key + "-asset.json": data(asset), key + "-receipt.json": data(receipt), key + "-package.json": package_raw,
-            key + "-batch.json": data(batch), key + "-ocr.json": data(ocr)}
+            key + "-batch.json": data(batch)}
         if typography:
             reference = (folder / "landscape-clean.png").read_bytes()
             actual[key + "-reference.png"] = reference
@@ -92,11 +100,11 @@ def cover_fixture(directory, native):
         actual[key + "-http.json"] = data(http)
         files = {name: write(name, raw) for name, raw in actual.items()}; write(key + "-reopened.json", data(asset)); write(key + "-reopened.png", image)
         pointer("generation-batch.approve"); pointer("media.asset." + identifier)
-        decision("review", ["keep"], "Keep Cover — " + name.title() + (" — Artist + Title?" if typography else " — Clean?"), ["Keep"])
+        decision("review", ["keep"], "Cover — " + name.title() + (" — Artist + Title" if typography else " — Clean"), ["Keep"])
         item = {"key": key, "format": name, "aspect": aspect, "width": width, "height": height, "assetID": identifier, "name": key,
             "sha256": sha, "packageSHA256": package["id"], "files": files, "artist": "NATIVE ARTIST" if typography else None,
             "title": "NIGHT SIGNAL" if typography else None, "referenceAssetID": clean["assetID"] if typography else None,
-            "referenceSHA256": clean["sha256"] if typography else None, "recognizedText": ocr, "liveProvider": False}
+            "referenceSHA256": clean["sha256"] if typography else None, "liveProvider": False}
         kept.append(item); record("native cover output kept", item)
         for suffix in ("-unapproved", "-preview"):
             screenshot = "unit-cover-" + key + suffix + ".png"
@@ -105,14 +113,14 @@ def cover_fixture(directory, native):
         decision("subject", ["abstract"], "Choose the " + fmt[0] + " cover subject", ["Abstract style image"])
         output(fmt)
         decision("typography", ["yes" if fmt[0] == "landscape" else "no"], "Create a second " + fmt[0] + " variant with artist and title?",
-            ["Yes" if fmt[0] == "landscape" else "No — keep the clean cover"])
+            ["Yes" if fmt[0] == "landscape" else "No"])
         if fmt[0] == "landscape":
             for label, value in (("Artist", "NATIVE ARTIST"), ("Title", "NIGHT SIGNAL")):
                 rows.append({"kind": "text", "field": {"id": "agent.dialog.direction", "expected": value, "actual": value, "focusLeftTarget": True}})
                 pointer("agent.dialog.confirm"); identifier, files = turn(value, label, True)
                 record("native explicit cover wording", {"label": label, "value": value, "messageID": identifier, "turn": files})
             output(fmt, True)
-    record("native cover formats completed", {"pipeline": pipeline, "kept": kept, "liveProvider": False})
+    record("native cover formats completed", {"pipeline": dict(pipeline, **records), "promptRecords": records, "kept": kept, "liveProvider": False})
     record("native optional cover completed", {"assetID": kept[0]["assetID"], "packageSHA256": kept[0]["packageSHA256"],
         "imageSHA256": kept[0]["sha256"], "format": "square", "cleanCoverKept": True, "typographyExplicitlyDeclined": True})
     return {"kept": kept, "liveProvider": False, "nativeThreeFormats": True, "nativeExplicitTypography": True,
@@ -124,6 +132,18 @@ class CoverEvidenceTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name); self.native = {"interactions": [], "screenshots": []}
         self.cover = cover_fixture(self.root, self.native)
+        self.end = next(v["evidence"] for v in self.native["interactions"] if v.get("label") == "native cover formats completed")
+        self.records = {key: next(name for name in self.end["promptRecords"]
+            if json.loads((self.root / "cover-evidence/after" / name).read_bytes())["text"] == self.payload(key)["prompt"]) for key in KEYS}
+
+    def payload(self, key): return json.loads((self.root / "cover-evidence" / (key + "-package.json")).read_bytes())["payload"]
+
+    def write_prompt_record(self, key, payload, name=None):
+        raw = prompt_record(payload["target"]["modelId"], payload["prompt"], payload["binding"])
+        name = name or "execution/compiled-prompts/" + digest(raw) + ".v1.json"
+        old = self.records[key]; del self.end["promptRecords"][old]; del self.end["pipeline"][old]
+        path = self.root / "cover-evidence/after" / name; path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(raw)
+        self.end["promptRecords"][name] = self.end["pipeline"][name] = digest(raw); self.records[key] = name
 
     def check(self): return validate(self.native, self.root, self.cover)
 
@@ -170,8 +190,19 @@ class CoverEvidenceTests(unittest.TestCase):
         self.replace_image("landscape-typography", (self.root / "cover-evidence/landscape-clean.png").read_bytes())
         self.assertFalse(self.check())
 
-    def test_ocr_requires_exact_entered_title(self):
-        self.edit("landscape-typography", "-ocr.json", lambda value: value.__setitem__(1, "WRONG TITLE")); self.assertFalse(self.check())
+    def test_submitted_prompt_requires_exact_entered_title(self):
+        key = "landscape-typography"
+        def retitle(value): return value.replace("NIGHT SIGNAL", "WRONG TITLE")
+        def rewire(rows):
+            for row in rows:
+                if row["method"] == "POST":
+                    wire = json.loads(base64.b64decode(row["bodyBase64"])); wire["prompt"] = retitle(wire["prompt"])
+                    row["bodyBase64"] = base64.b64encode(data(wire)).decode()
+        self.edit(key, "-package.json", lambda value: (value["payload"].update(prompt=retitle(value["payload"]["prompt"])),
+            value["payload"]["generationInput"].update(prompt=retitle(value["payload"]["generationInput"]["prompt"]))))
+        self.rebind_package(key)
+        self.edit(key, "-http.json", rewire)
+        self.assertFalse(self.check())
 
     def test_reopened_variant_must_remain_project_media(self):
         path = self.root / "cover-evidence/portrait-clean-reopened.json"; value = json.loads(path.read_bytes()); value["source"] = {"external": {"absolutePath": "/elsewhere"}}; path.write_bytes(data(value)); self.assertFalse(self.check())
@@ -186,6 +217,22 @@ class CoverEvidenceTests(unittest.TestCase):
         end["pipeline"] = dict(end["pipeline"], **{"planning/storyboard.v1.json": digest(raw)})
         self.assertFalse(self.check())
 
+    def test_cover_cannot_add_a_non_prompt_pipeline_file(self):
+        self.write_prompt_record("square-clean", self.payload("square-clean"), "planning/cover-note.json"); self.assertFalse(self.check())
+
+    def test_prompt_record_must_match_its_cover_package(self):
+        self.write_prompt_record("square-clean", dict(self.payload("square-clean"), prompt="Another prompt")); self.assertFalse(self.check())
+
+    def test_one_prompt_record_cannot_serve_two_covers(self):
+        prompt = self.payload("square-clean")["prompt"]
+        def rewire(rows):
+            wire = json.loads(base64.b64decode(rows[0]["bodyBase64"])); wire["prompt"] = prompt
+            rows[0]["bodyBase64"] = base64.b64encode(data(wire)).decode()
+        self.edit("portrait-clean", "-package.json", lambda v: (v["payload"].update(prompt=prompt), v["payload"]["generationInput"].update(prompt=prompt)))
+        self.rebind_package("portrait-clean", "execution/compiled-prompts/" + "2" * 64 + ".v1.json")
+        self.edit("portrait-clean", "-http.json", rewire)
+        self.assertFalse(self.check())
+
     def test_typography_yes_cover_cannot_claim_explicit_decline(self):
         self.cover.update(assetID=self.cover["kept"][1]["assetID"], sha256=self.cover["kept"][1]["sha256"])
         self.assertFalse(self.check())
@@ -196,7 +243,7 @@ class CoverEvidenceTests(unittest.TestCase):
     def test_no_live_model_quality_claim_from_fixture(self):
         self.cover["liveProvider"] = True; self.assertFalse(self.check())
 
-    def rebind_package(self, key):
+    def rebind_package(self, key, record_name=None):
         folder = self.root / "cover-evidence"
         package = json.loads((folder / (key + "-package.json")).read_bytes())
         package["id"] = digest(data(package["payload"]))
@@ -207,6 +254,7 @@ class CoverEvidenceTests(unittest.TestCase):
         self.edit(key, "-batch.json", lambda v: v["batch"]["payload"]["items"][0].update(package=package))
         self.edit(key, "-asset.json", lambda v: v.update(generationInput=dict(package["payload"]["generationInput"], generationPackageID=package["id"])))
         (folder / (key + "-reopened.json")).write_bytes((folder / (key + "-asset.json")).read_bytes())
+        self.write_prompt_record(key, package["payload"], record_name)
 
     def replace_image(self, key, raw):
         folder = self.root / "cover-evidence"; item = next(v for v in self.cover["kept"] if v["key"] == key)
@@ -216,9 +264,16 @@ class CoverEvidenceTests(unittest.TestCase):
 
     def test_no_turn_cannot_be_called_explicit_yes(self):
         event = next(v["evidence"] for v in self.native["interactions"] if v.get("label") == "native cover decision" and v["evidence"]["selected"] == ["yes"])
-        event["labels"] = ["No — keep the clean cover"]
+        event["labels"] = ["No"]
         path = self.root / "cover-evidence" / event["turn"]["turnFile"]
         value = json.loads(path.read_bytes()); value["userPresentation"]["choiceRecord"]["selections"][0]["values"] = event["labels"]
+        raw = data(value); path.write_bytes(raw); event["turn"]["turnSHA256"] = digest(raw)
+        self.assertFalse(self.check())
+
+    def test_bare_confirmation_is_not_a_choice(self):
+        event = next(v["evidence"] for v in self.native["interactions"] if v.get("label") == "native cover decision")
+        path = self.root / "cover-evidence" / event["turn"]["turnFile"]
+        value = json.loads(path.read_bytes()); value["userPresentation"]["choiceRecord"]["confirmed"] = True
         raw = data(value); path.write_bytes(raw); event["turn"]["turnSHA256"] = digest(raw)
         self.assertFalse(self.check())
 

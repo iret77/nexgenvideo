@@ -3,6 +3,7 @@ import base64
 import binascii
 from collections import Counter
 import json
+import re
 import struct
 import zlib
 
@@ -10,21 +11,23 @@ from production_technical_owner_evidence import digest, read, states
 
 FORMATS = [("square", "1:1", 640, 640), ("landscape", "16:9", 640, 360), ("portrait", "9:16", 360, 640)]
 KEYS = ["square-clean", "landscape-clean", "landscape-typography", "portrait-clean"]
+PROMPT_RECORD = re.compile(r"execution/compiled-prompts/[0-9a-f]{64}\.v1\.json")
 MODEL_LABELS = {"fal-ai/flux/schnell": "FLUX.1 [schnell]", "fal-ai/gemini-25-flash-image/edit": "Nano Banana (Gemini 2.5 Flash)"}
 
 
 def decision_specs():
-    result = [("format", [v[0] for v in FORMATS], [v[0].title() + " — " + v[1] for v in FORMATS], "Which platforms need cover artwork?")]
+    """(section, selected ids, transcript values, transcript selection label); dialogs record short labels."""
+    result = [("format", [v[0] for v in FORMATS], [v[0].title() for v in FORMATS], "Which platforms need cover artwork?")]
     for name, _, _, _ in FORMATS:
         result.append(("subject", ["abstract"], ["Abstract style image"], "Choose the " + name + " cover subject"))
         result.append(("model", ["selected"], [MODEL_LABELS["fal-ai/flux/schnell"]], "Choose the " + name + " cover model"))
-        result.append(("review", ["keep"], ["Keep"], "Keep Cover — " + name.title() + " — Clean?"))
+        result.append(("review", ["keep"], ["Keep"], "Cover — " + name.title() + " — Clean"))
         yes = name == "landscape"
-        result.append(("typography", ["yes" if yes else "no"], ["Yes" if yes else "No — keep the clean cover"],
+        result.append(("typography", ["yes" if yes else "no"], ["Yes" if yes else "No"],
             "Create a second " + name + " variant with artist and title?"))
         if yes:
             result.append(("model", ["selected"], [MODEL_LABELS["fal-ai/gemini-25-flash-image/edit"]], "Choose the landscape typography model"))
-            result.append(("review", ["keep"], ["Keep"], "Keep Cover — Landscape — Artist + Title?"))
+            result.append(("review", ["keep"], ["Keep"], "Cover — Landscape — Artist + Title"))
     return result
 
 
@@ -120,13 +123,22 @@ def validate(native, directory, cover):
             or len(discovery) != 1 or discovery[0]["liveProvider"] is not False
             or discovery[0]["endpointIDs"] != ["fal-ai/flux/dev", "fal-ai/flux/schnell", "fal-ai/gemini-25-flash-image/edit"]
             or discovery[0]["requests"] != ["https://api.fal.ai/v1/models?category=" + category + "&status=active&limit=100" for category in ("text-to-image", "image-to-image")]
-            or begin[0]["pipeline"] != end[0]["pipeline"]
             or not {"project.yaml", "brief.yaml", "gates.yaml", "lineage.json"}.issubset(begin[0]["pipeline"])
             or len(begin[0]["pipeline"]) <= 4):
             return False
+        # PromptCompiler records every Production V2 visual compile as provenance; covers may add only those records.
+        before, after, records = begin[0]["pipeline"], end[0]["pipeline"], end[0]["promptRecords"]
+        if ({name: sha for name, sha in after.items() if name not in before} != records or len(records) != len(KEYS)
+            or any(after.get(name) != sha for name, sha in before.items()) or not all(PROMPT_RECORD.fullmatch(name) for name in records)):
+            return False
         for when in ("before", "after"):
-            for name, sha in begin[0]["pipeline"].items():
+            for name, sha in before.items():
                 if digest(read(directory, "cover-evidence/" + when + "/" + name)) != sha: return False
+        prompts = {}
+        for name, sha in records.items():
+            raw = read(directory, "cover-evidence/after/" + name); record = json.loads(raw)
+            if digest(raw) != sha or record["schema"] != "production-compiled-prompt/v1" or record["shotID"] != "none": return False
+            prompts[name] = (record["modelID"], record["text"], record["binding"])
         start = next(i for i, row in enumerate(rows) if row.get("label") == "native cover formats begin")
         finish = next(i for i, row in enumerate(rows) if row.get("label") == "native cover formats completed")
         scoped = rows[start:finish]
@@ -155,7 +167,7 @@ def validate(native, directory, cover):
             message_ids.add(message["id"])
             if "section" in decision:
                 presentation = message["userPresentation"]["choiceRecord"]
-                if presentation["confirmed"] is not True or presentation["selections"] != [
+                if presentation["confirmed"] is not False or presentation["selections"] != [
                     {"label": expected_titles[decision["messageID"]], "values": decision["labels"]}]: return False
             elif message["userPresentation"]["typedText"] != decision["value"]: return False
         expected_reopened = {key + suffix for key in KEYS for suffix in ("-reopened.json", "-reopened.png")}
@@ -192,14 +204,14 @@ def validate(native, directory, cover):
             fmt = next(v for v in FORMATS if v[0] == key.rsplit("-", 1)[0])
             if item["format"] != fmt[0]: return False
             if (item["aspect"], item["width"], item["height"]) != fmt[1:] or any(type(item[k]) is not int for k in ("width", "height")) or item["liveProvider"] is not False: return False
-            required = {key + suffix for suffix in (".png", "-asset.json", "-batch.json", "-http.json", "-ocr.json", "-receipt.json", "-package.json")}
+            required = {key + suffix for suffix in (".png", "-asset.json", "-batch.json", "-http.json", "-receipt.json", "-package.json")}
             if typography: required.add(key + "-reference.png")
             if set(item["files"]) != required: return False
             files = {name: read(directory, "cover-evidence/" + name) for name in required}
             if any(digest(data) != item["files"][name] for name, data in files.items()): return False
             width, height, dark, colors = raster(files[key + ".png"])
             if (width, height) != fmt[2:] or colors < 2 or digest(files[key + ".png"]) != item["sha256"]: return False
-            asset, package, receipt, stored, http, ocr = (json.loads(files[key + suffix]) for suffix in ("-asset.json", "-package.json", "-receipt.json", "-batch.json", "-http.json", "-ocr.json"))
+            asset, package, receipt, stored, http = (json.loads(files[key + suffix]) for suffix in ("-asset.json", "-package.json", "-receipt.json", "-batch.json", "-http.json"))
             reopened = json.loads(read(directory, "cover-evidence/" + key + "-reopened.json"))
             if read(directory, "cover-evidence/" + key + "-reopened.png") != files[key + ".png"]: return False
             if asset["id"] in assets: return False
@@ -214,6 +226,9 @@ def validate(native, directory, cover):
                 or package["payload"]["binding"]["shotId"] != "none" or package["payload"]["destination"]["kind"] != "media_library"
                 or asset["generationInput"]["generationPackageID"] != package["id"] or receipt["input"] != package["payload"]["generationInput"]): return False
             payload = package["payload"]; execution = stored["journal"]["executions"]
+            matched = [name for name, value in prompts.items() if value == (payload["target"]["modelId"], payload["prompt"], payload["binding"])]
+            if len(matched) != 1: return False
+            prompts.pop(matched[0])
             if (len(execution) != 1 or execution[0]["state"] != "complete" or execution[0]["outputAssetIDs"] != [asset["id"]]
                 or stored["batch"]["payload"].get("phase") is not None or len(stored["batch"]["payload"]["items"]) != 1
                 or stored["batch"]["payload"]["items"][0]["package"] != package
@@ -235,11 +250,11 @@ def validate(native, directory, cover):
                     or len(payload["references"]) != 1 or payload["references"][0]["assetID"] != clean["assetID"]
                     or any(payload["references"][0][field] != clean["sha256"] for field in ("sourceSHA256", "submittedSHA256"))
                     or [item["artist"], item["title"]] != [v["value"] for v in wordings]
-                    or not all(v["value"] in wire["prompt"] and v["value"] in ocr for v in wordings)
-                    or ocr != item["recognizedText"] or min(dark[0], dark[2]) < 100): return False
+                    or not all(v["value"] in wire["prompt"] for v in wordings) or "recognizedText" in item
+                    or min(dark[0], dark[2]) < 100): return False
             elif (payload["target"]["modelId"] != "fal-ai/flux/schnell" or payload["target"]["endpoint"] != "fal-ai/flux/schnell"
                 or uploads or payload["references"] or item["referenceAssetID"] is not None or item["referenceSHA256"] is not None
-                or item["artist"] is not None or item["title"] is not None or ocr or max(dark) != 0
+                or item["artist"] is not None or item["title"] is not None or "recognizedText" in item or max(dark) != 0
                 or wire["image_size"] != {"square": "square_hd", "landscape": "landscape_16_9", "portrait": "portrait_16_9"}[fmt[0]]): return False
             if pointers["media.asset." + asset["id"]] != 1: return False
             for suffix in ("-unapproved", "-preview"):

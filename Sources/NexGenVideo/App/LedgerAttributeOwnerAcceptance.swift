@@ -68,8 +68,7 @@ enum LedgerAttributeOwnerAcceptance {
                 try await driver.click("ledger.revise", in: popover)
                 try await driver.wait("Ledger detail closed after genuine task staging") { !popover.isVisible || WorkspaceUIAcceptance.probeFrame(identifier: "ledger.details", in: popover) == nil }
                 try await driver.wait("actual bounded Ledger task") { driver.text("agent.task.staged", in: window) == "Revise: " + ledgerKey }
-                try await driver.fill("agent.composer.input", value: direction, in: window, requireFocusExit: true,
-                    commitByClicking: "pipeline.overview.select.bible")
+                try await driver.fill("agent.composer.input", value: direction, in: window)
                 let count = runtime.results.count
                 try await driver.click("agent.task.run", in: window)
                 try await driver.wait("actual Ledger tool result " + name, seconds: 30) { runtime.results.count > count && (holdAfterResult ? runtime.isHolding && editor.agentService.isStreaming : !editor.agentService.isStreaming) }
@@ -133,8 +132,21 @@ enum LedgerAttributeOwnerAcceptance {
                     guard let editMenu = NSApp.mainMenu?.items.first(where: { $0.submenu?.title == "Edit" })?.submenu else { throw failed("The real Edit menu is missing.") }
                     editMenu.update()
                     guard let undo = editMenu.items.first(where: { $0.action == NSSelectorFromString("undo:") }),
-                          let redo = editMenu.items.first(where: { $0.action == NSSelectorFromString("redo:") }),
-                          !undo.isEnabled, !redo.isEnabled else { throw failed("Native Undo/Redo remains enabled during restore.") }
+                          let redo = editMenu.items.first(where: { $0.action == NSSelectorFromString("redo:") }) else {
+                        throw failed("The real Edit menu has no Undo/Redo items.")
+                    }
+                    guard !undo.isEnabled, !redo.isEnabled else {
+                        let target = NSApp.target(forAction: NSSelectorFromString("undo:"), to: nil, from: undo)
+                        let manager = window.undoManager
+                        throw failed("Native Undo/Redo remains enabled during restore (validator: "
+                            + "\(target.map { String(describing: type(of: $0)) } ?? "none"), titles: \(undo.title) / \(redo.title), "
+                            + "window manager is document's: \(manager === editor.undoManager), canUndo: \(manager?.canUndo ?? false), "
+                            + "records: \(manager?.isUndoRegistrationEnabled ?? false), restoring: \(PipelineLedgerWriter.isRestoring(editor: editor)), "
+                            + "active: \(NSApp.isActive), key: \(NSApp.keyWindow === window), responder: \(String(describing: window.firstResponder)), "
+                            + "window: \(type(of: window)), delegate: \(window.delegate.map { String(describing: type(of: $0)) } ?? "none"), "
+                            + "controller answer is window's: \((window.windowController as? EditorWindowController)?.windowWillReturnUndoManager(window) === manager), "
+                            + "target validates Undo now: \((target as? NSMenuItemValidation)?.validateMenuItem(undo).description ?? "no validator"))")
+                    }
                     try driver.capture("ledger-busy-waiting", target: window)
                     try driver.record("Ledger busy rapid begin", fields: ["ledgerSHA256": held.1, "undoEnabled": undo.isEnabled,
                         "redoEnabled": redo.isEnabled, "message": driver.text("ledger.restore.pending", in: window) ?? "", "streaming": editor.agentService.isStreaming])
@@ -164,7 +176,7 @@ enum LedgerAttributeOwnerAcceptance {
                     try await driver.click("agent.stop", in: agentWindow)
                     try await driver.wait("native Stop releases the actual held agent") { !runtime.isHolding && !editor.agentService.isStreaming }
                     busyUndo = ["beforeSHA256": held.1, "afterRapidSHA256": afterRapid.1,
-                        "deliveredModifiers": delivery.modifiers, "stopReleasedAgent": true]
+                        "deliveredModifiers": delivery.modifiers, "stopReleasedAgent": !runtime.isHolding && !editor.agentService.isStreaming]
                     try driver.record("Ledger busy native Stop completed", fields: busyUndo)
                 }
                 try await driver.wait("actual Ledger " + name) { editor.engineStateRevision > revision }
@@ -206,11 +218,12 @@ enum LedgerAttributeOwnerAcceptance {
             try PlanningWriterIO.json(actualBible.0).write(to: output.appendingPathComponent("bible-after.json"))
             try actualBible.2.write(to: output.appendingPathComponent("bible-after.yaml"))
             guard let reopenedWindow = reopened.windowControllers.first?.window else { throw failed("The saved Ledger document did not reopen visibly.") }
-            reopenedWindow.setContentSize(AppTheme.Window.projectMin); reopenedWindow.makeKeyAndOrderFront(nil)
+            reopenedWindow.setContentSize(AppTheme.Window.projectMin); reopenedWindow.center(); reopenedWindow.makeKeyAndOrderFront(nil)
             let reopenedContext = ProductionPlanningAcceptanceFixture.Context(document: reopened, packageURL: context.packageURL,
                 dataRoot: reopenedRoot, executor: ToolExecutor(editor: reopened.editorViewModel))
             try await reopened.editorViewModel.refreshEngineState()
-            try await ProductionV2PlanningAcceptance.selectPhase("bible", context: reopenedContext, driver: driver)
+            try await driver.click("pipeline.overview.select.bible", in: reopenedWindow, enabled: false)
+            try await driver.wait("selected phase bible") { reopenedContext.editor.productionSelectedPhase == "bible" }
             try await driver.choice("bible.section", title: "Locations", titles: ["Characters", "Ensembles", "Props", "Locations", "Look", "Shot references"], in: reopenedWindow)
             try await driver.click("bible.entity.select.location." + identity, in: reopenedWindow)
             guard let reopenedAttribute = reopenedValue.0.objects[address]?[ledgerKey] else { throw failed("The reopened Ledger attribute is missing.") }
@@ -221,7 +234,7 @@ enum LedgerAttributeOwnerAcceptance {
             try await driver.click("ledger.done", in: reopenedDetails)
             guard let field = driver.interactions.compactMap({ $0["field"] as? [String: Any] }).last(where: { $0["id"] as? String == "agent.composer.input" }),
                   let font = field["fontPointSize"] as? CGFloat, abs(font - AppTheme.Typography.ui * scale) < 0.5 else { throw failed("The actual native Ledger task typography did not use its requested scale.") }
-            let result: [String: Any] = ["objectKey": address, "attributeKey": ledgerKey, "steps": steps, "savedAndReopened": true, "nativeUndoRedo": true,
+            let result: [String: Any] = ["objectKey": address, "attributeKey": ledgerKey, "steps": steps,
                 "busyUndo": busyUndo,
                 "initialFixture": "Canonical Core planning writers, confirmed appearance fixture, one initially unlocked Location attribute and a distinct retained locked Look attribute; later lock/revision decisions use real native input.",
                 "bibleSHA256Before": bibleBefore.1, "bibleSHA256After": actualBible.1,
@@ -233,6 +246,13 @@ enum LedgerAttributeOwnerAcceptance {
     }
 
     private static func showDetails(expected: Attribute, address: String, key: String, window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
+        // A run task opens AI activity in the Inspector's place; the user returns to the Inspector before the next revision.
+        if WorkspaceUIAcceptance.probeFrame(identifier: "production.activity.close", in: window) != nil {
+            try await driver.click("production.activity.close", in: window)
+            try await driver.wait("Inspector restored after AI activity") {
+                WorkspaceUIAcceptance.probeFrame(identifier: "production.activity.close", in: window) == nil
+            }
+        }
         try await driver.wait("current Ledger tag") { driver.text("ledger.attribute." + address + "." + key, in: window) == expected.tag }
         try await driver.click("ledger.attribute." + address + "." + key, in: window)
         let popover = try await details(driver)

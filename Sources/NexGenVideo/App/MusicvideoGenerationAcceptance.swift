@@ -609,10 +609,17 @@ enum MusicvideoGenerationAcceptance {
             throw FullflowAcceptanceFixture.Failure("The native take picker must change: \(identifier).")
         }
         try await interact(identifier, in: window, documentWindow: documentWindow, before: before, run: run) {
+            let navigator = NativeMenuKeyboardPath(path: [.enabledIndex(index)], press: { code, characters in
+                try postKey(code, characters: characters, in: window)
+            })
+            defer { navigator.close() }
             try await MusicvideoNativeAcceptance.click(identifier, in: window)
-            try postKey(115, characters: "\u{f729}", in: window)
-            for _ in 0..<index { try postKey(125, characters: "\u{f701}", in: window) }
-            try postKey(36, characters: "\r", in: window)
+            do {
+                try await MusicvideoNativeAcceptance.waitUntil("\(identifier): menu choice", diagnostic: {
+                    "menus=\(navigator.menus), keys=\(navigator.keys.count), error=\(navigator.error ?? "none")"
+                }) { navigator.done }
+            } catch { navigator.root?.cancelTracking(); throw error }
+            _ = try navigator.requireChoice()
             try await MusicvideoNativeAcceptance.waitUntil {
                 WorkspaceUIAcceptance.probeText(identifier: identifier, in: window) == expected
             }

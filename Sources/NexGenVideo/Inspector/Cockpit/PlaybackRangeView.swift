@@ -108,8 +108,8 @@ struct PlaybackRangeView: View {
                         if audio.playing || audio.preparing { audio.stop() }
                         else { Task { await preview(current) } }
                     }.buttonStyle(.capsule(.secondary, size: .regular))
-                        .disabled(saving || loading || (!audio.playing && !audio.preparing && inputFailure(current) != nil))
                         .reviewAcceptanceProbe("playback-range.preview")
+                        .disabled(saving || loading || (!audio.playing && !audio.preparing && inputFailure(current) != nil))
                     if audio.preparing { ProgressView().controlSize(.small) }
                     if audio.playing {
                         Text("\(ProductionTimeEntry.seconds(audio.positionTicks, timebase: current.timebase)) s")

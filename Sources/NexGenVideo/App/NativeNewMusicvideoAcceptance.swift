@@ -69,7 +69,8 @@ enum NativeNewMusicvideoAcceptance {
             session.invalidateAndCancel(); NativeNewMusicvideoHTTP.clear()
         }
         NativeNewMusicvideoHTTP.install(catalogURL: catalogURL, catalog: catalogBytes, zipURL: zipURL, zip: zipBytes)
-        guard PluginPaths.installedBundle(id: binding.id, version: binding.version) == nil else {
+        let freshInstallation = PluginPaths.installedBundle(id: binding.id, version: binding.version) == nil
+        guard freshInstallation else {
             throw GateBlocked("Native New Music Video requires a fresh isolated pack installation.")
         }
         _ = try await PluginInstaller.install(entry, appVersion: AppVersion.marketing, fetch: { url in
@@ -77,9 +78,10 @@ enum NativeNewMusicvideoAcceptance {
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw GateBlocked("The controlled CI pack transfer failed.") }
             return bytes
         })
-        guard let installed = PluginLoader.installedInfo(id: binding.id, version: binding.version),
-              installed.info == info, PluginSignature.verify(bundleURL: installed.url, host: PluginSignature.hostSigningState()) == nil,
-              PluginLoader.liveBinding(id: binding.id) == binding else { throw GateBlocked("The real installer did not preserve the CI pack metadata/signature/live binding.") }
+        let installed = PluginLoader.installedInfo(id: binding.id, version: binding.version)
+        let realInstallerAndSignature = installed.map { $0.info == info && PluginSignature.verify(bundleURL: $0.url, host: PluginSignature.hostSigningState()) == nil } == true
+            && PluginLoader.liveBinding(id: binding.id) == binding
+        guard realInstallerAndSignature else { throw GateBlocked("The real installer did not preserve the CI pack metadata/signature/live binding.") }
         var created: VideoProject?
         AppState.shared.newProjectDocumentFactory = {
             let document = VideoProject(agentService: service)
@@ -127,11 +129,11 @@ enum NativeNewMusicvideoAcceptance {
                 return AppState.shared.activeProject === document && document.fileURL?.standardizedFileURL == project.standardizedFileURL
                     && document.windowControllers.contains { $0.window?.isVisible == true && $0.window?.isKeyWindow == true }
             }
+            let pipelineAbsentBeforeStart = created.map { $0.editorViewModel.declaredProductionContract == nil && !$0.editorViewModel.hasProductionPipeline } == true
             guard let document = created, let window = document.windowControllers.first?.window,
                   document.editorViewModel.declaredPluginBinding == binding,
                   document.editorViewModel.agentService === service,
-                  document.editorViewModel.declaredProductionContract == nil,
-                  !document.editorViewModel.hasProductionPipeline,
+                  pipelineAbsentBeforeStart,
                   let identity = ProjectIdentity.existingUUID(for: project) else {
                 throw GateBlocked("Native New did not create its own exact Music Video document before production.")
             }
@@ -151,15 +153,16 @@ enum NativeNewMusicvideoAcceptance {
                   ProjectIdentity.existingUUID(for: startedHome) == identity else { throw GateBlocked("Starting Music Video changed its actual project identity.") }
             let startedSettings = try Data(contentsOf: startedHome.appendingPathComponent("ngv.json"))
             try startedSettings.write(to: output.appendingPathComponent("native-new-project-started-ngv.json"), options: .atomic)
-            guard NativeNewMusicvideoHTTP.catalogRequests >= 1, NativeNewMusicvideoHTTP.zipRequests == 1,
-                  NativeNewMusicvideoHTTP.unexpectedRequests.isEmpty else { throw GateBlocked("Native creation did not fetch the current catalog or used an unexpected transport.") }
+            let freshCatalogGate = freshInstallation && NativeNewMusicvideoHTTP.catalogRequests >= 1 && NativeNewMusicvideoHTTP.zipRequests == 1
+                && NativeNewMusicvideoHTTP.unexpectedRequests.isEmpty
+            guard freshCatalogGate else { throw GateBlocked("Native creation did not fetch the current catalog or used an unexpected transport.") }
             try driver.record("native New Music Video completed", fields: ["projectID": identity, "binding": ["id": binding.id,
                 "version": binding.version, "projectSchema": binding.projectSchema], "catalogSHA256": FileDigest.sha256(of: catalogBytes),
                 "zipSHA256": FileDigest.sha256(of: zipBytes), "settingsSHA256": FileDigest.sha256(of: settings),
                 "startedSettingsSHA256": FileDigest.sha256(of: startedSettings), "activation": "already-loaded-same-CI-pack",
                 "unexpectedRequests": NativeNewMusicvideoHTTP.unexpectedRequests,
                 "catalogRequests": NativeNewMusicvideoHTTP.catalogRequests, "zipRequests": NativeNewMusicvideoHTTP.zipRequests,
-                "freshCatalogGate": true, "realInstallerAndSignature": true, "pipelineAbsentBeforeStart": true,
+                "freshCatalogGate": freshCatalogGate, "realInstallerAndSignature": realInstallerAndSignature, "pipelineAbsentBeforeStart": pipelineAbsentBeforeStart,
                 "nextIntake": "Track", "viewport": try ProductionV2OwnerAcceptance.actualViewport(window),
                 "liveCatalog": false, "runtimeFixture": true])
             try JSONSerialization.data(withJSONObject: driver.result(), options: [.prettyPrinted, .sortedKeys])

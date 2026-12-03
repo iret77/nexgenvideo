@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from app_nle_owner_evidence import APP_MENUS, CAPTURES, ROOT_FLAGS, EDIT_FLAGS, VIEW_FLAGS, HELP_FLAGS, app_nle_owner_evidence, validate
+from app_nle_owner_evidence import APP_MENUS, CAPTURES, DIALOGS, ROOT_FLAGS, EDIT_FLAGS, VIEW_FLAGS, HELP_FLAGS, app_nle_owner_evidence, validate
 
 
 class AppNLEEvidenceTests(unittest.TestCase):
@@ -28,7 +28,8 @@ class AppNLEEvidenceTests(unittest.TestCase):
             "source.overwrite.source-b", "source.clear.source-b"}
         controls |= {"editor.workspace." + key for key in ("media", "production", "postproduction", "export", "edit")}
         controls |= {"source." + kind + "." + asset for asset in source_ids for kind in ("in", "out", "insert")}
-        interactions = [{"kind": "pointer", "id": key} for key in sorted(controls)]
+        dialogs = self.write_dialog_report(DIALOGS)
+        interactions = dialogs[:1] + [{"kind": "pointer", "id": key} for key in sorted(controls)]
         interactions += [{"kind": "verified-state", "label": "application-menu", "evidence": {"path": path, "closed": True}}
             for path in sorted(APP_MENUS)]
         interactions += [{"kind": "menu", "id": key, "item": value, "closed": True} for key, value in (
@@ -72,24 +73,44 @@ class AppNLEEvidenceTests(unittest.TestCase):
             {"kind": "pointer", "id": "home.project.actual-id"},
             {"kind": "verified-state", "label": "layout after reopen", "evidence": reopened_layout},
         ]
+        interactions += dialogs[1:]
         # JSON-normalize the fixture so progress equality tests compare actual JSON types.
         interactions = json.loads(json.dumps(interactions))
         screenshots = [self.name + "-" + label + ".png" for label in sorted(CAPTURES)]
         for filename in screenshots:
             (self.output / filename).write_bytes(image)
         self.row = {**dict.fromkeys(ROOT_FLAGS, True), "event": "app-nle-owner", "scale": 1.5,
-            "viewport": [960, 640], "homeViewport": [960, 720], "originalID": original, "copyID": copied,
+            "viewport": [960, 640], "homeViewport": [960, 646], "homeRequestedViewport": [960, 646],
+            "homeRequestedFrame": [32, 60, 960, 678], "homeVisibleFrame": [0, 60, 1024, 678], "originalID": original, "copyID": copied,
             "timelineSHA256": "a" * 64, "mediaHashes": {"source-a": "b" * 64, "source-b": "c" * 64, "capture": image_sha},
             "editing": {**dict.fromkeys(EDIT_FLAGS, True), "sourceIDs": source_ids, "fps": 25, "insertFrames": 125,
                 "overwriteFrames": 100, "timelineSHA256": "d" * 64, "typography": typography,
                 "capture": {"sourceID": "source-a", "newAssetID": "capture", "frame": 50, "fps": 25,
                     "pixelsSHA256": "e" * 64, "file": "capture.png", "fileSHA256": image_sha}},
             "viewing": {**dict.fromkeys(VIEW_FLAGS, True), "nativeWorkspaces": ["media", "production", "postproduction", "export", "edit"], "nativeLayouts": ["default", "media", "vertical"], "unchangedTimelineSHA256": "a" * 64},
-            "help": dict.fromkeys(HELP_FLAGS, True), "reopenedLayout": reopened_layout,
+            "help": {**dict.fromkeys(HELP_FLAGS, True), "feedbackSubmissions": {"beforeOpen": 2, "afterClose": 2}},
+            "reopenedLayout": reopened_layout,
             "portraitExport": {"file": "film.mp4", "sha256": movie_sha, "width": 720, "height": 1280, "fps": 30, "frames": 150, "qc": True},
             "screenshots": screenshots, "interactions": interactions, "progress": self.name + ".json"}
         self.add_reload_observation()
         self.persist(self.row)
+
+    def write_dialog_report(self, sequence):
+        report = self.output / "dialogs-appnle"
+        report.mkdir(exist_ok=True)
+        for stale in report.iterdir():
+            stale.unlink()
+        (report / "dialog-test-steps").write_text(str(len(sequence)))
+        interactions = []
+        for number, (action, kind) in enumerate(sequence, 1):
+            prefix, window = "file-panel-" + str(number) + "-", 100 + number
+            (report / (prefix + "visible.json")).write_text(json.dumps({"step": number, "pid": 4242, "window": window, "action": action}))
+            if action != "save":
+                key = "sentEscape" if action == "cancel" else "sentReturn"
+                (report / (prefix + ("cancel-action.json" if action == "cancel" else "default-action.json"))).write_text(
+                    json.dumps({"window": window, "visibleTargetWindows": [window, 7], key: True}))
+            interactions.append({"kind": kind, "dialogTestStep": number, "externalInput": prefix + "input.json", "dismissedWindow": window})
+        return interactions
 
     def persist(self, row):
         (self.output / row["progress"]).write_text(json.dumps(row))
@@ -103,6 +124,28 @@ class AppNLEEvidenceTests(unittest.TestCase):
             self.assertFalse(validate(changed, self.output, 1.5), index)
         self.persist(self.row)
 
+    def test_home_keeps_the_widened_frame_it_fits_in(self):
+        fitted, visible = [32, 60, 960, 678], [0, 60, 1024, 678]
+        for home, requested, frame in (([760, 646], [960, 646], fitted), ([960, 600], [960, 646], fitted),
+                                       ([760, 646], [760, 646], [132, 60, 760, 678]), ([960, 752], [960, 752], [32, -14, 960, 784]),
+                                       ([960, 300], [960, 300], [32, 406, 960, 332]), ([960, 646], [960, 646], [32, 40, 960, 678]),
+                                       ([960, 646], [960], fitted), ([960, 646], [960, 646], [32, 60, 960])):
+            changed = copy.deepcopy(self.row)
+            changed["homeViewport"], changed["homeRequestedViewport"], changed["homeRequestedFrame"] = home, requested, frame
+            self.persist(changed)
+            self.assertFalse(validate(changed, self.output, 1.5), (home, requested, frame))
+        for key in ("homeRequestedViewport", "homeRequestedFrame", "homeVisibleFrame"):
+            changed = copy.deepcopy(self.row)
+            changed.pop(key)
+            self.persist(changed)
+            self.assertFalse(validate(changed, self.output, 1.5), key)
+        changed = copy.deepcopy(self.row)
+        changed["homeViewport"] = changed["homeRequestedViewport"] = [960, 716]
+        changed["homeRequestedFrame"], changed["homeVisibleFrame"] = [240, 127, 960, 748], [0, 0, 1440, 875]
+        self.persist(changed)
+        self.assertTrue(validate(changed, self.output, 1.5))
+        self.persist(self.row)
+
     def test_each_independent_owner_obligation_is_required(self):
         for path, flags in (((), ROOT_FLAGS), (("editing",), EDIT_FLAGS), (("viewing",), VIEW_FLAGS), (("help",), HELP_FLAGS)):
             for flag in flags:
@@ -113,6 +156,42 @@ class AppNLEEvidenceTests(unittest.TestCase):
                 target[flag] = False
                 self.persist(changed)
                 self.assertFalse(validate(changed, self.output, 1.5), (path, flag))
+
+    def test_closing_feedback_requires_no_new_submission(self):
+        for submissions in ({"beforeOpen": 2, "afterClose": 3}, {"beforeOpen": 2}, {"beforeOpen": 2, "afterClose": "2"},
+                            {"beforeOpen": True, "afterClose": True}, {"beforeOpen": -1, "afterClose": -1}):
+            changed = copy.deepcopy(self.row)
+            changed["help"]["feedbackSubmissions"] = submissions
+            self.persist(changed)
+            self.assertFalse(validate(changed, self.output, 1.5), submissions)
+        changed = copy.deepcopy(self.row)
+        del changed["help"]["feedbackSubmissions"]
+        self.persist(changed)
+        self.assertFalse(validate(changed, self.output, 1.5))
+        self.persist(self.row)
+
+    def test_each_observed_native_state_flag_is_required(self):
+        for label, key in (("native-viewer-wheel", "timelineUnchanged"), ("native-pan-overlay-isolation", "transformDragged"),
+                           ("native-pan-overlay-isolation", "cropDragged"), ("native-pan-overlay-isolation", "exactUndo"),
+                           ("native-track-controls", "visibility"), ("native-track-controls", "mute"),
+                           ("native-track-controls", "syncLock"), ("native-track-controls", "exactUndoRedo"),
+                           ("native-project-persistence", "originalPreserved"), ("native-project-persistence", "copyReadbackEqual"),
+                           ("native-project-persistence", "removedRecentFilePreserved"), ("native-project-persistence", "confirmedCopyInTrash"),
+                           ("text-versus-timeline-clipboard", "textUndoIsolated"), ("text-versus-timeline-clipboard", "cutUndoRedo"),
+                           ("text-versus-timeline-clipboard", "pastePreservedSourceAndLink"), ("finder-project-selection", "exactSelectedURL")):
+            changed = copy.deepcopy(self.row)
+            next(item for item in changed["interactions"] if item.get("label") == label)["evidence"][key] = False
+            self.persist(changed)
+            self.assertFalse(validate(changed, self.output, 1.5), (label, key))
+        for path in (("portraitExport", "qc"), ("editing", "typography", "ownsEditor")):
+            changed = copy.deepcopy(self.row)
+            target = changed
+            for key in path[:-1]:
+                target = target[key]
+            target[path[-1]] = False
+            self.persist(changed)
+            self.assertFalse(validate(changed, self.output, 1.5), path)
+        self.persist(self.row)
 
     def test_wrong_identity_clock_pan_or_capture_is_rejected(self):
         for path, value in (
@@ -207,6 +286,44 @@ class AppNLEEvidenceTests(unittest.TestCase):
             self.persist(changed)
             self.assertFalse(validate(changed, self.output, 1.5), defect)
 
+    def test_new_cancel_is_the_first_supervised_dialog_step(self):
+        dialogs = [item for item in self.row["interactions"] if "dialogTestStep" in item]
+        self.assertEqual([item["kind"] for item in dialogs], [kind for _, kind in DIALOGS])
+        changed = copy.deepcopy(self.row)
+        legacy = self.write_dialog_report(DIALOGS[1:])
+        changed["interactions"] = [item for item in changed["interactions"] if "dialogTestStep" not in item] + legacy
+        self.persist(changed)
+        self.assertFalse(validate(changed, self.output, 1.5))
+        self.write_dialog_report(DIALOGS)
+        self.persist(self.row)
+        self.assertTrue(validate(self.row, self.output, 1.5))
+        changed = copy.deepcopy(self.row)
+        cancel = next(item for item in changed["interactions"] if item.get("dialogTestStep") == 1)
+        changed["interactions"].remove(cancel)
+        home = next(index for index, item in enumerate(changed["interactions"]) if item.get("id") == "home.new")
+        changed["interactions"].insert(home + 1, cancel)
+        self.persist(changed)
+        self.assertFalse(validate(changed, self.output, 1.5))
+        self.persist(self.row)
+
+    def test_dialog_report_must_prove_each_external_action(self):
+        report = self.output / "dialogs-appnle"
+        for name, edit in (("dialog-test-steps", lambda _: "8"),
+                           ("file-panel-1-visible.json", lambda text: text.replace('"cancel"', '"save"')),
+                           ("file-panel-1-cancel-action.json", lambda text: text.replace('"sentEscape": true', '"sentEscape": false')),
+                           ("file-panel-1-cancel-action.json", lambda text: text.replace('[101, 7]', '[7, 101]')),
+                           ("file-panel-3-default-action.json", lambda text: text.replace('"sentReturn": true', '"sentReturn": false')),
+                           ("file-panel-5-visible.json", lambda text: text.replace('4242', '4243'))):
+            original = (report / name).read_text()
+            changed = edit(original)
+            self.assertNotEqual(changed, original, name)
+            (report / name).write_text(changed)
+            self.assertFalse(validate(self.row, self.output, 1.5), name)
+            (report / name).write_text(original)
+        self.assertTrue(validate(self.row, self.output, 1.5))
+        (report / "file-panel-1-cancel-action.json").unlink()
+        self.assertFalse(validate(self.row, self.output, 1.5))
+
     def test_independent_artifact_tampering_and_missing_completion(self):
         complete = {"event": "completed", "case": "appnle", "scale": 1.5}
         self.assertTrue(app_nle_owner_evidence([self.row, complete], self.output, 1.5)[0])
@@ -243,6 +360,7 @@ class AppNLEEvidenceTests(unittest.TestCase):
                 "Editing and saving are paused to protect your saved project. Retry reload, or close and reopen this project."],
             "blockedNativeKeys": ["s", "z", "Z", "i", "e"], "savedBytesPreserved": True, "realRetryRestoredSavedState": True,
             "faultInjection": "The first installed working-copy timeline is deliberately unreadable; the saved package stays intact."}
+        value["packageHashesAfterRetry"] = dict(value["packageHashes"])
         self.row["reload"] = value
         for code, text in ((1, "s"), (6, "z"), (6, "Z"), (34, "i"), (14, "e")):
             self.row["interactions"].append({"kind": "verified-state", "label": "paused native command delivered",
@@ -250,7 +368,8 @@ class AppNLEEvidenceTests(unittest.TestCase):
         self.row["interactions"].append({"kind": "verified-state", "label": "persistent failed reload and native Retry", "evidence": value})
 
     def test_persistent_reload_requires_retry_commands_and_saved_bytes(self):
-        for key, value in (("reloadAttempts", 1), ("realRetryRestoredSavedState", False),
+        for key, value in (("reloadAttempts", 1), ("realRetryRestoredSavedState", False), ("savedBytesPreserved", False),
+                           ("packageHashesAfterRetry", {"project.json": "0" * 64}),
                            ("blockedNativeKeys", ["s"]), ("pausedTexts", [])):
             changed = copy.deepcopy(self.row)
             changed["reload"][key] = value

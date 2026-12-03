@@ -89,10 +89,10 @@ struct ChatHistoryList: View {
             TextField("Search conversations", text: $query)
                 .textFieldStyle(.plain)
                 .interfaceFont(size: AppTheme.Typography.ui)
-                .reviewAcceptanceProbe("agent.history.search", text: query)
         }
         .padding(.horizontal, AppTheme.Spacing.md)
         .padding(.vertical, AppTheme.Spacing.sm)
+        .reviewAcceptanceProbe("agent.history.search", text: query)
     }
 
     private func row(session: ChatSession) -> some View {

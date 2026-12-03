@@ -335,7 +335,7 @@ jobs:
     needs: [source, bpy-source]
     if: inputs.runtime_artifact == '' && inputs.runtime_run_id == ''
     runs-on: macrunner
-    timeout-minutes: 25
+    timeout-minutes: 45
     outputs:
       app_ready: ${{ steps.upload_app.outcome == 'success' && steps.upload_app.outputs.artifact-id != '' }}
       app_artifact_id: ${{ steps.upload_app.outputs.artifact-id }}
@@ -362,6 +362,15 @@ jobs:
         uses: ./.github/actions/file-dialog-products
         with:
           mode: build
+
+      - name: Bind original ONNX package and binary transports
+        run: python3 scripts/prepare_release_onnx.py
+
+      - name: Resolve the locked dependencies
+        timeout-minutes: 10
+        run: |
+          swift package --cache-path "$NGV_SWIFTPM_CACHE_PATH" --force-resolved-versions resolve
+          git diff --exit-code -- Package.swift Package.resolved
 
       - name: Build acceptance app
         run: |
@@ -419,7 +428,7 @@ jobs:
     needs: [source, build]
     if: ${{ !cancelled() && needs.source.result == 'success' && ((needs.build.result == 'success' && needs.build.outputs.app_ready == 'true') || (needs.build.result == 'skipped' && (inputs.runtime_artifact != '' || inputs.runtime_run_id != ''))) }}
     runs-on: macrunner
-    timeout-minutes: 10
+    timeout-minutes: 30
     outputs:
       artifact_id: ${{ steps.resolve.outputs.artifact_id }}
       runtime_run_id: ${{ steps.resolve.outputs.runtime_run_id }}
@@ -460,8 +469,9 @@ jobs:
               --source-run "$NGV_PR_SOURCE_RUN" --source-artifact "$NGV_SOURCE_PROOF_ARTIFACT")
           fi
           python3 scripts/workspace_native_ci.py resolve --run-id "$NGV_RUNTIME_RUN" \
-            --artifact "$NGV_RUNTIME_ARTIFACT" --packaging-producer-source "$PACKAGING_PRODUCER_SOURCE" --packaging-provenance-artifact-id "$PACKAGING_PROVENANCE_ARTIFACT_ID" --packaging-provenance-artifact-sha256 "$PACKAGING_PROVENANCE_ARTIFACT_SHA256" "${args[@]}" --identity "$RUNNER_TEMP/native-identity/identity.json"
+            --artifact "$NGV_RUNTIME_ARTIFACT" --packaging-producer-source "$PACKAGING_PRODUCER_SOURCE" --packaging-provenance-artifact-id "$PACKAGING_PROVENANCE_ARTIFACT_ID" --packaging-provenance-artifact-sha256 "$PACKAGING_PROVENANCE_ARTIFACT_SHA256" ${args[@]+"${args[@]}"} --identity "$RUNNER_TEMP/native-identity/identity.json"
       - name: Download and require the exact GitHub artifact digest
+        timeout-minutes: 20
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/workspace_native_ci.py download-runtime "$RUNNER_TEMP/native-runtime" "$RUNNER_TEMP/native-identity/identity.json"
@@ -502,14 +512,15 @@ jobs:
       matrix: ${{ fromJSON(needs.source.outputs.matrix) }}
     name: Native ${{ matrix.id }}
     runs-on: macrunner
-    # Per-case process watchdog <=10min; remaining time preserves evidence. Not the full-suite budget.
-    timeout-minutes: 15
+    # Runtime restore ceiling (20) + setup (8) + the longest case's inner limit with teardown; not the full-suite budget.
+    timeout-minutes: 71
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - uses: ./.github/actions/setup-native-test-python
       - uses: ./.github/actions/prepare-native-runtime
+        timeout-minutes: 20
         id: runtime
         with:
           artifact-id: ${{ needs.runtime.outputs.artifact_id }}
@@ -575,11 +586,12 @@ jobs:
     needs: [source, runtime]
     if: ${{ !cancelled() && needs.source.result == 'success' && needs.runtime.result == 'success' && needs.source.outputs.batch == 'true' }}
     runs-on: macrunner
-    timeout-minutes: 10
+    timeout-minutes: 36
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-native-test-python
       - uses: ./.github/actions/prepare-native-runtime
+        timeout-minutes: 20
         id: runtime
         with:
           artifact-id: ${{ needs.runtime.outputs.artifact_id }}

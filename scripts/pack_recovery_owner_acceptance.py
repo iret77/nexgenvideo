@@ -18,6 +18,8 @@ from settings_owner_acceptance import pack_metadata
 from release_acceptance_identity import after_case, before_case, installed_target
 from prepare_settings_pack_artifacts import PREVIEW_PROFILE, PREVIEW_RELEASE, PREVIEW_COMMIT, STABLE_PROFILE, require_baseline
 
+NATIVE_LIMIT_SECONDS = {PREVIEW_PROFILE: 720, STABLE_PROFILE: 360}
+
 
 def file_url(value):
     parsed = urlparse(value)
@@ -70,6 +72,32 @@ def owned_process_ids(executable, owner):
                 and "--ngv-pack-recovery-owner=" + owner in fields[1]):
             observed.add(int(fields[0]))
     return observed
+
+
+def sample_hang(output, phase, pids):
+    """Keep a main-thread stack of each hung owned process; the sample itself may fail without masking the timeout."""
+    for index, pid in enumerate(sorted(set(pids))):
+        name = "pack-recovery-hang-sample-" + phase + ("" if index == 0 else "-" + str(pid)) + ".txt"
+        try:
+            subprocess.run(["/usr/bin/sample", str(pid), "3", "-file", str(output / name)],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20, check=False)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
+def resumed_hang_pids(output, process, executable, owner):
+    try:
+        pids = owned_process_ids(executable, owner)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pids = set()
+    record = output / "pack-recovery-process-resumed.json"
+    try:
+        value = json.loads(record.read_text()) if record.exists() else {}
+        if value.get("owner") == owner:
+            pids.add(int(value["pid"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return pids or {process.pid}
 
 
 def cleanup_owned(output, process, executable, owner):
@@ -165,6 +193,19 @@ def require_saved_draft(record, saved):
     return identifier
 
 
+def require_unsent_draft_at_upgrade(record):
+    rows = record["interactions"]
+    typed = next(r["evidence"] for r in rows if r.get("label") == "native Recovery composer input")
+    saves = [i for i, r in enumerate(rows) if r.get("label") == "native Recovery draft saved"]
+    held = [(i, r["evidence"]) for i, r in enumerate(rows)
+            if r.get("kind") == "verified-state" and r.get("label") == "native Recovery draft unsent at upgrade"]
+    applies = [i for i, r in enumerate(rows) if r.get("kind") == "pointer" and str(r.get("id", "")).startswith("settings.pack.apply.")]
+    if (len(saves) != 1 or len(held) != 1 or not applies or not saves[0] < held[0][0] < applies[0]
+            or held[0][1].get("draft") != typed["after"] or held[0][1].get("task") != typed["task"]
+            or held[0][1].get("window") != typed["window"]):
+        raise AssertionError("The pack upgrade did not start with the actual unsent composer draft")
+
+
 def require_session_edit(record, output, recovery, originals, identifier):
     matches = [r["evidence"] for r in record["interactions"] if r.get("label") == "native Recovery session edit"]
     if len(matches) != 1:
@@ -194,6 +235,47 @@ def require_session_edit(record, output, recovery, originals, identifier):
         raise AssertionError("Native composer edit changed unrelated session state")
     return path
 
+
+
+CHECKPOINT_JSON = {"project.json", "media.json", "generation-log.json"}
+INTAKE_LEDGER = "pipeline/intake.json"
+BRIEF_INTAKE_ALIASES = {"project_init.script", "project_init.characters", "project_init.locations", "project_init.style"}
+RESTORED_INTAKE = {"phase": "brief", "stepID": "brief.script", "title": "Existing story"}
+EMPTY_DIALOG_DRAFT = {"toggles": {}, "direction": "", "customValues": {}, "fileURLs": []}
+
+
+def require_checkpointed(item, recovery, saved, saved_originals, restored_intake):
+    """A reopened document may re-encode its own files; their content must still match the saved original."""
+    path = item["path"]
+    # The preview checkpoint re-encodes the working copy, so the saved package is bound by its own saved inventory.
+    if path not in saved_originals:
+        raise AssertionError("The saved project has no saved original of " + path)
+    if digest(saved / path) != saved_originals[path]:
+        raise AssertionError("The saved project changed its saved original of " + path)
+    prior, current = json.loads((saved / path).read_bytes()), json.loads((recovery / path).read_bytes())
+    if prior == current:
+        return
+    if path in CHECKPOINT_JSON or restored_intake is None or "decision" in prior:
+        raise AssertionError("The document checkpoint changed the content of " + path)
+    decision = current.pop("decision", None) or {}
+    key = decision.get("intakeKey") or {}
+    prior.pop("updatedAt", None)
+    current.pop("updatedAt", None)
+    if (decision.get("dialog", {}).get("title") != restored_intake["title"] or key.get("phase") != restored_intake["phase"]
+            or key.get("stepID") != restored_intake["stepID"] or key.get("isRepeat") is not False or "itemNumber" in key
+            or decision.get("draft") != EMPTY_DIALOG_DRAFT or decision.get("selections") != {} or prior != current):
+        raise AssertionError("The restored session changed beyond its restored intake decision: " + path)
+
+
+def require_reset_intake(original, reset, original_sha256, working_sha256, retained):
+    """Recovery keeps exactly the intake decisions of its retained startup phases."""
+    if original_sha256 is None or original_sha256 != working_sha256 or digest(original) != original_sha256:
+        raise AssertionError("The saved project changed its original intake decisions")
+    prior, current = json.loads(original.read_bytes()), json.loads(reset.read_bytes())
+    expected = sorted(step for step in prior.get("declined", [])
+                      if step.split(".", 1)[0] in retained and step not in BRIEF_INTAKE_ALIASES)
+    if current != {"schema": prior.get("schema"), "declined": expected}:
+        raise AssertionError("Recovery kept intake decisions of reset phases or lost retained ones")
 
 
 def gate_approvals(path):
@@ -386,7 +468,7 @@ def validate(output, expected_scale=1, expected_scenario=STABLE_PROFILE):
             raise AssertionError("Recovery process scale argument differs from requested scale")
     if result["initialPID"] != state["initialPID"] or result["resumedPID"] == state["initialPID"]:
         raise AssertionError("A real new process did not resume the upgrade")
-    if result.get("requestedSelectionRetained") is not True:
+    if not isinstance(result.get("target"), str) or not result["target"] or result.get("requestedVersionAfterIntent") != result["target"]:
         raise AssertionError("The loaded target selection was cleared while consuming the project-open intent")
     saved = file_url(state["projectURL"])
     recovery = Path(result["recoveryURL"])
@@ -413,6 +495,7 @@ def validate(output, expected_scale=1, expected_scenario=STABLE_PROFILE):
     else:
         require_composer_typography(after, "native Recovery viewport after restart", expected_scale)
     session_id = require_saved_draft(before, saved)
+    require_unsent_draft_at_upgrade(before)
     for item in state["savedFiles"]:
         if digest(saved / item["path"]) != item["sha256"]:
             raise AssertionError("The native restart changed saved bytes: " + item["path"])
@@ -421,10 +504,11 @@ def validate(output, expected_scale=1, expected_scenario=STABLE_PROFILE):
         raise AssertionError("The native upgrade changed the saved package inventory")
     archived = recovery / "pipeline/migration-history" / result["historyFingerprint"]
     history = json.loads((archived / "manifest.v1.json").read_text())
-    retained = ["project_init", "analysis"] if expected_scenario == PREVIEW_PROFILE else []
+    retained = ["project_init", "analysis"] if expected_scenario == PREVIEW_PROFILE else ["project_init"]
     if history.get("completed") is not True or history.get("retainedStartupPhases") != retained:
         raise AssertionError("The actual migration adopted unverified approvals")
     original = history["intent"]
+    saved_originals = {item["path"]: item["sha256"] for item in original["savedFiles"]}
     if original["fingerprint"] != result["historyFingerprint"]:
         raise AssertionError("The immutable history binding changed")
     archived_paths = set(original["archivePaths"])
@@ -446,23 +530,26 @@ def validate(output, expected_scale=1, expected_scenario=STABLE_PROFILE):
         if item["path"] in archived_paths:
             if digest(archived / relative) != item["sha256"]:
                 raise AssertionError("Archived exact bytes changed: " + item["path"])
+        elif item["path"] == INTAKE_LEDGER:
+            require_reset_intake(saved / relative, recovery / relative, saved_originals.get(item["path"]), item["sha256"], retained)
         elif item["path"] not in replaceable and item["path"] != edited_session and digest(recovery / relative) != item["sha256"]:
-            raise AssertionError("Retained original media or timeline bytes changed: " + item["path"])
+            if item["path"] not in CHECKPOINT_JSON and not re.fullmatch(r"chat/[^/]+\.json", item["path"]):
+                raise AssertionError("Retained original media or timeline bytes changed: " + item["path"])
+            require_checkpointed(item, recovery, saved, saved_originals,
+                                 RESTORED_INTAKE if expected_scenario == PREVIEW_PROFILE else None)
+    if expected_scenario == PREVIEW_PROFILE and INTAKE_LEDGER not in {item["path"] for item in original["files"]}:
+        raise AssertionError("The approved preview has no original intake decisions to reset")
     source, target = state["source"], state["target"]
     for path, binding in ((saved, source), (recovery, target)):
         settings = json.loads((path / "ngv.json").read_text())
         if (settings.get("activePlugin"), settings.get("activePluginVersion"), settings.get("activePluginProjectSchema")) != (
                 binding["id"], binding["version"], binding["projectSchema"]):
             raise AssertionError("The real saved/Recovery version binding is incorrect")
-    gates = (recovery / "pipeline/gates.yaml").read_text()
-    approvals = re.findall(r"^\s+approved:\s*(true|false)\s*$", gates, re.MULTILINE)
+    reset_gates = gate_approvals(recovery / "pipeline/gates.yaml")
+    if len(reset_gates) != 14 or {phase for phase, approved in reset_gates.items() if approved} != set(retained):
+        raise AssertionError("The actual V2 reset retained approvals beyond the verified startup phases")
     if expected_scenario == PREVIEW_PROFILE:
-        reset_gates = gate_approvals(recovery / "pipeline/gates.yaml")
-        if len(reset_gates) != 14 or {phase for phase, approved in reset_gates.items() if approved} != set(retained):
-            raise AssertionError("The actual V2 reset retained approvals beyond verified Init and Analysis")
         require_approved_resume(output, state, result, saved, history)
-    elif len(approvals) != 14 or any(value != "false" for value in approvals):
-        raise AssertionError("The actual V2 gates did not all reset")
     namespace = json.loads((recovery / "pipeline/production-output-namespace.v1.json").read_text())
     if (namespace["sourceFingerprint"] != original["fingerprint"] or namespace["id"] != original["namespaceID"]
             or "pipeline/frames/Retained original still.png" not in namespace["protectedPaths"]):
@@ -518,6 +605,8 @@ def main():
     output.mkdir(parents=True, exist_ok=False)
     home = output / "isolated-user"
     home.mkdir()
+    # A real macOS home has this folder; the isolated one must match it.
+    (home / "Library" / "Preferences").mkdir(parents=True, mode=0o700)
     manifest = output / "pack-fixtures.json"
     manifest.write_text(json.dumps({"id": baseline["id"], "displayName": baseline["displayName"],
                                    "baseline": baseline, "target": target}, indent=2))
@@ -529,7 +618,7 @@ def main():
                 "NGV_PACK_RECOVERY_SCENARIO": args.scenario})
     if args.pack_pair is not None:
         (output / "pack-pair.json").write_bytes(args.pack_pair.read_bytes())
-    timeout = 720 if args.scenario == PREVIEW_PROFILE else 360
+    timeout = NATIVE_LIMIT_SECONDS[args.scenario]
     deadline = time.monotonic() + timeout
     owner = str(uuid.uuid4())
     executable = args.executable.resolve(strict=True)
@@ -537,29 +626,42 @@ def main():
     if before is not None:
         before.update(targetArchiveSHA256=digest(args.target_pack_zip), baselineArchiveSHA256=digest(args.baseline_pack_zip))
         (output / "byte-binding-before.json").write_text(json.dumps(before, indent=2) + "\n")
-    dialogs = args.scenario == PREVIEW_PROFILE and bool(os.environ.get("NGV_FILE_DIALOG_PRODUCTS"))
+    dialogs = bool(os.environ.get("NGV_FILE_DIALOG_PRODUCTS"))
+    # The stable journey opens one file panel for its Track before the restart and none after it.
+    start_case, finish_case = (("packresume-start", "packresume-finish") if args.scenario == PREVIEW_PROFILE
+                               else ("packrecovery-start", "packrecovery-finish"))
     with ExitStack() as clients, (output / "pack-recovery.log").open("w") as log:
-        first = clients.enter_context(session(executable.parents[2], env, output, "packresume-start" if dialogs else None,
+        first = clients.enter_context(session(executable.parents[2], env, output, start_case if dialogs else None,
                                              scale=round(args.scale * 100)))
-        process = subprocess.Popen([str(executable), "--ngv-pack-recovery-owner=" + owner,
-                                    "-ApplePersistenceIgnoreState", "YES", "-interfaceTextScale", str(args.scale)],
+        process = subprocess.Popen([str(executable), "-NSTreatUnknownArgumentsAsOpen", "NO",
+                                    "-ApplePersistenceIgnoreState", "YES", "-interfaceTextScale", str(args.scale),
+                                    "--ngv-pack-recovery-owner=" + owner],
                                    stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=True)
         try:
-            returncode = wait_for_native(process, first, max(1, deadline - time.monotonic()))
+            try:
+                returncode = wait_for_native(process, first, max(1, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                sample_hang(output, "initial", [process.pid])
+                raise
             if returncode:
                 failure = output / "pack-recovery-failure.txt"
                 detail = failure.read_text() if failure.exists() else "No native failure detail was written"
                 raise RuntimeError("The actual initial native pack-upgrade process failed: " + detail)
             clients.close()
             if dialogs:
-                second = clients.enter_context(session(executable.parents[2], env, output, "packresume-finish",
+                second = clients.enter_context(session(executable.parents[2], env, output, finish_case,
                                                        scale=round(args.scale * 100)))
                 resumed_record = output / "pack-recovery-process-resumed.json"
                 while not resumed_record.exists() and time.monotonic() < deadline:
                     if (output / "pack-recovery-failure.txt").exists():
                         raise RuntimeError("The owned pack restart failed")
                     time.sleep(0.1)
+                if not resumed_record.exists():
+                    sample_hang(output, "restart", resumed_hang_pids(output, process, executable, owner))
                 record = json.loads(resumed_record.read_bytes())
+                failure = output / "pack-recovery-failure.txt"
+                if failure.exists() and not owned_process_alive(record["pid"], executable, owner):
+                    raise RuntimeError("The owned pack restart failed: " + failure.read_text())
                 if record["owner"] != owner or record["pid"] == process.pid or not owned_process_alive(record["pid"], executable, owner):
                     raise ValueError("Resumed file dialog test does not belong to the owned restart")
                 second.attach(record["pid"])
@@ -572,6 +674,7 @@ def main():
                     break
                 time.sleep(0.1)
             else:
+                sample_hang(output, "resume", resumed_hang_pids(output, process, executable, owner))
                 raise TimeoutError("No actual Recovery result followed the real process restart")
             resumed = json.loads((output / "pack-recovery-result.json").read_text())["resumedPID"]
             resumed_process = json.loads((output / "pack-recovery-process-resumed.json").read_text())
@@ -582,6 +685,7 @@ def main():
             while time.monotonic() < deadline and owned_process_alive(resumed, executable, owner):
                 time.sleep(0.1)
             if owned_process_alive(resumed, executable, owner):
+                sample_hang(output, "resume-exit", [resumed])
                 raise TimeoutError("The actual resumed Recovery process did not exit before validation")
             result = validate(output, expected_scale=args.scale, expected_scenario=args.scenario)
             if before is not None:

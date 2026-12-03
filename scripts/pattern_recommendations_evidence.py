@@ -6,6 +6,8 @@ import math
 import yaml
 from pathlib import Path
 
+from driver_settling_rows import owner_rows
+
 
 def _validate(directory):
     root = Path(directory).resolve()
@@ -20,10 +22,6 @@ def _validate(directory):
         return path.read_bytes()
 
     result = json.loads(data("pattern-result.json"))
-    for key in ("nativeRecommendations", "exactProviderResult", "nativeExcludeInclude", "persistedWarnings",
-                "nativeUndoRedo", "nativeNoPattern", "staleSnapshotRejected", "gatesUnchanged"):
-        if result.get(key) is not True:
-            raise ValueError("Missing native pattern observation: " + key)
     if result.get("liveProvider") is not False:
         raise ValueError("Pattern fixtures cannot claim live provider proof")
     provider_bytes = data("pattern-provider.json")
@@ -59,7 +57,7 @@ def _validate(directory):
             raise ValueError("Missing actual native pointer action: " + action)
     if clicks["production.pattern.exclude." + pattern_id] < 2:
         raise ValueError("Native exclude/include was not exercised")
-    observations = [row for row in interactions if row.get("kind") == "verified-state"]
+    observations = [row for row in owner_rows(interactions) if row.get("kind") == "verified-state"]
     labels = [row.get("label") for row in observations]
     if any(not isinstance(label, str) for label in labels) or len(set(labels)) != len(labels):
         raise ValueError("Duplicate or invalid visible pattern observation")
@@ -119,8 +117,11 @@ def _validate(directory):
     if deliberate:
         if not decision["reason"].strip() or clicks["production.pattern.acknowledge"] < 1 or clicks["production.pattern.confirm"] < 1:
             raise ValueError("Deliberate choice had no native warning acknowledgement")
+        # The reason binding is live, so the user types it and moves on to the warning checkbox.
         if not any(row.get("kind") == "text" and row.get("field", {}).get("id") == "production.pattern.reason"
-                   and row["field"].get("actual") == decision["reason"] for row in interactions):
+                   and row["field"].get("actual") == decision["reason"] == row["field"].get("expected")
+                   and row["field"].get("stage") == "commit-requested" and row["field"].get("commitInput") == "Typing"
+                   for row in interactions):
             raise ValueError("The reason was not entered through its actual field")
     keys = [row for row in interactions if row.get("kind") == "keyboard" and row.get("code") == 6]
     if len(keys) != 2 or [row.get("modifiers") for row in keys] != [1 << 20, (1 << 20) | (1 << 17)]:
@@ -129,7 +130,15 @@ def _validate(directory):
     if stale.get("apiNegativeOnly") is not True or stale.get("briefUnchanged") is not True \
             or "Reload recommendations" not in stale.get("message", ""):
         raise ValueError("Missing explicit stale snapshot negative case")
-    if data("pattern-gates-before.yaml") != data("pattern-gates-after.yaml"):
+    # Each canonical Brief write rewinds Brief onward and restamps its notes; approvals must stay.
+    def approvals(raw):
+        gates = yaml.safe_load(raw)
+        return gates["project"], gates["schema"], {phase: tuple(gate.get(key) for key in ("approved", "state", "approved_at", "approved_by"))
+                                                   for phase, gate in gates["gates"].items()}
+    initial_approvals = approvals(data("pattern-gates-before.yaml"))
+    if initial_approvals[2]["brief"][:2] != (False, "pending"):
+        raise ValueError("Pattern evidence did not start at an unapproved Brief")
+    if approvals(data("pattern-gates-after.yaml")) != initial_approvals:
         raise ValueError("Pattern selection changed phase approval")
     observed_states = {}
     state_files = {}
@@ -184,7 +193,8 @@ def _validate(directory):
         ("before", "selected", "after-stale", "undo", "redo", "none")]
     if any(state["sourceRoot"] != initial[0]["sourceRoot"] or state["projectID"] != initial[0]["projectID"]
            or files["project.yaml"] != initial[1]["project.yaml"]
-           or files["gates.yaml"] != data("pattern-gates-before.yaml") for state, files in state_files.values()):
+           or approvals(files["gates.yaml"]) != initial_approvals for state, files in state_files.values()) \
+            or initial[1]["gates.yaml"] != data("pattern-gates-before.yaml"):
         raise ValueError("Pattern observations changed project identity or approval")
     if selected[0]["selectedID"] != pattern_id or initial[0]["selectedID"] == pattern_id \
             or selected[1] != after_stale[1] or selected[0]["decisionID"] != after_stale[0]["decisionID"] \

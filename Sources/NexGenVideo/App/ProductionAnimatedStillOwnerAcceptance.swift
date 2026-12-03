@@ -76,11 +76,18 @@ enum ProductionAnimatedStillOwnerAcceptance {
             try await ProductionPlanningAcceptanceFixture.run("next_render_shot", args: ["phase": "final"], in: context)
             try await ProductionPlanningAcceptanceFixture.run("record_render", args: ["phase": "final", "shot_id": shot.id], in: context)
             let delivery = try await ProductionV2FilmAcceptance.run(context: context, driver: driver, output: output, requiresReviewedTake: false)
-            guard editor.generationLog.spendEvents == beforeRenderSpend,
+            let finalSpendEventsUnchanged = editor.generationLog.spendEvents == beforeRenderSpend
+            let finalProviderGenerations = editor.generationLog.spendEvents.filter { event in !beforeRenderSpend.contains(event) && event.kind == .submitted }.count
+            guard finalSpendEventsUnchanged, finalProviderGenerations == 0,
                   let movie = delivery["movie"] as? String, URL(fileURLWithPath: movie).lastPathComponent == movie else {
                 throw GateBlocked("Animated-still final delivery submitted another provider generation or lost the actual movie.")
             }
-            let proof = try await Task.detached { try PipelineProductionAssemblyWriter.requireCurrent(dataRoot: root) }.value
+            let shotID = shot.id
+            let (proof, finalVideoRoute) = try await Task.detached {
+                (try PipelineProductionAssemblyWriter.requireCurrent(dataRoot: root),
+                 try PlanningWriterIO.read(ShotPlanningPromotionV1.self, at: ShotPlanningPromotionV1.versionPath(projection.header.revision),
+                    dataRoot: root).routes.contains { $0.shotID == shotID })
+            }.value
             guard let placement = proof.placements.first(where: { $0.shotID == shot.id }), placement.sourceKind == .stillImage,
                   placement.takeID == nil, placement.output.sha256 == candidate.candidate.usage.outputSHA256,
                   let clip = editor.timeline.tracks.flatMap(\.clips).first(where: { $0.id == placement.clipID }),
@@ -90,6 +97,8 @@ enum ProductionAnimatedStillOwnerAcceptance {
                   abs(last.a / first.a - 1.08) < 0.000_001, abs(last.b / first.b - 1.08) < 0.000_001 else {
                 throw GateBlocked("The actual still placement lost its exact selected image, zoom track or no-Take delivery contract.")
             }
+            let actualTake = placement.takeID != nil
+            guard !finalVideoRoute, !actualTake else { throw GateBlocked("Animated-still delivery retained a final video route or provider Take.") }
             let motion = try await measureMotion(movie: output.appendingPathComponent(movie), clip: clip,
                 fps: editor.timeline.fps, output: output)
             let files = try await Task.detached {
@@ -98,8 +107,8 @@ enum ProductionAnimatedStillOwnerAcceptance {
             try driver.record("actual animated still exported", fields: motion)
             let result: [String: Any] = ["schema": "animated-still-owner-acceptance/v1", "shotID": shot.id,
                 "projectionRevision": projection.header.revision, "actualImageSHA256": candidate.candidate.usage.outputSHA256,
-                "candidateID": candidate.id, "frameRoles": ["start"], "finalVideoRoute": false,
-                "finalProviderGenerations": 0, "finalSpendEventsUnchanged": true, "actualTake": false,
+                "candidateID": candidate.id, "frameRoles": ["start"], "finalVideoRoute": finalVideoRoute,
+                "finalProviderGenerations": finalProviderGenerations, "finalSpendEventsUnchanged": finalSpendEventsUnchanged, "actualTake": actualTake,
                 "timelineClipID": clip.id, "timelineFrames": clip.durationFrames, "fps": editor.timeline.fps,
                 "keyframeStartScale": [first.a, first.b], "keyframeEndScale": [last.a, last.b],
                 "motion": motion, "delivery": delivery, "files": files, "nativeEvidence": driver.result(),

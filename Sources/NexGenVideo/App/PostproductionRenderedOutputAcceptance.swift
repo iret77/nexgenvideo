@@ -67,8 +67,8 @@ enum PostproductionRenderedOutputAcceptance {
             let baseline = editor.timeline
             guard (foreground.effects ?? []).isEmpty else { throw failed("The fixture foreground is already graded.") }
             let original = try await PostproductionRenderedEvidence.capture(editor: editor, baseline: nil)
-            try PostproductionRenderedEvidence.requireForeground(original, directory: directory)
             let originalFiles = try PostproductionRenderedEvidence.retain(original, timeline: baseline, label: "baseline", directory: directory)
+            try PostproductionRenderedEvidence.requireForeground(original, directory: directory)
             let sourceFiles = try Dictionary(uniqueKeysWithValues: sources.flatMap { url in
                 [url, url.deletingPathExtension().appendingPathExtension("rgba")]
             }.map { ($0.lastPathComponent, try FileDigest.sha256(of: $0)) })

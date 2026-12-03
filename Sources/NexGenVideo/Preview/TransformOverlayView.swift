@@ -30,6 +30,7 @@ struct TransformOverlayView: View {
                 ZStack {
                     Rectangle()
                         .stroke(borderColor, lineWidth: AppTheme.BorderWidth.thin)
+                        .allowsHitTesting(false)
                     ForEach(Corner.allCases, id: \.self) { corner in
                         let off = cornerOffset(corner, halfW: halfW, halfH: halfH)
                         Rectangle()

@@ -187,9 +187,13 @@ def generation_recovery_evidence(rows, output, scale):
         return False, []
 
 
+STAGES = ("prepare", "resume", "authoritylost")
+STAGE_LIMIT_SECONDS = 180
+
+
 def run_generation_recovery(executable, output, scale):
     chunks, results = [], []
-    for stage in ("prepare", "resume", "authoritylost"):
+    for stage in STAGES:
         environment = {**os.environ, "NGV_WORKSPACE_UI_ACCEPTANCE": "1", "NGV_WORKSPACE_UI_EVIDENCE": str(Path(output).resolve()),
             "NGV_WORKSPACE_UI_SCALE": str(scale), "NGV_WORKSPACE_UI_CASE": "generationrecovery",
             "NGV_GENERATION_RECOVERY_STAGE": stage, "NGV_INSPECTOR_UI_ACCEPTANCE": "1"}
@@ -199,7 +203,7 @@ def run_generation_recovery(executable, output, scale):
                 "-AppleLanguages", "(en)", "-AppleLocale", "en_US"], stdin=subprocess.DEVNULL,
                 stdout=log, stderr=subprocess.STDOUT, env=environment, text=True) as process:
                 try:
-                    code = process.wait(timeout=180)
+                    code = process.wait(timeout=STAGE_LIMIT_SECONDS)
                 except subprocess.TimeoutExpired:
                     process.terminate()
                     try: process.wait(timeout=10)

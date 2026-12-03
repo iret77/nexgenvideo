@@ -127,6 +127,21 @@ struct StoryboardBundlePublicationTests {
         #expect(try ProductionPlanningStoreV1.readStoryboardIdentityHistory(dataRoot: context.dataRoot, through: 2) == replacement.identity)
     }
 
+    @Test func agentPlanningWriterRefreshesTheVisibleProjectState() async throws {
+        let (context, _) = try await fixture()
+        defer { context.document.close() }
+        let script = try PlanningWriterIO.script(dataRoot: context.dataRoot)
+        let home = try #require(context.editor.workingRoot)
+        try NativeGateWriter.rewind(projectDir: home, targetPhase: "script", declaredPack: nil,
+            declaredProductionContract: .current, executionCoordinator: context.editor.pipelinePhaseRunCoordinator)
+        await context.editor.refreshEngineState()
+        let revision = context.editor.engineStateRevision
+        let result = await context.executor.execute(name: "write_script", args: ["origin": "agentRevision",
+            "summary": script.summary + " Reconsidered order.", "scenes": try ProductionPlanningAcceptanceFixture.object(script.scenes)])
+        try #require(!result.isError && result.turnDisposition == .continueTurn)
+        #expect(context.editor.engineStateRevision != revision)
+    }
+
     @Test func staleNativeImageAssignmentCannotOverwriteTheCurrentBundle() async throws {
         let (context, original) = try await fixture(sketches: true)
         defer { context.document.close() }

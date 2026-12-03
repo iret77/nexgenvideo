@@ -102,9 +102,10 @@ enum ExportRecoveryOwnerAcceptance {
         }
         try driver.visible(["production.export.title", "production.export.state", "production.export.progress"], in: flyout)
         try driver.capture("encoding-before-process-stop", target: flyout)
+        let publishedBefore = FileManager.default.fileExists(atPath: destination.path)
         guard let owner = context.editor.openWorkingCopyKey, let home = context.editor.workingRoot,
               interrupted.status == .exporting, interrupted.progress > 0, interrupted.progress < 1,
-              !FileManager.default.fileExists(atPath: destination.path) else { throw Support.failed("The actual export passed its interruption boundary before capture.") }
+              !publishedBefore else { throw Support.failed("The actual export passed its interruption boundary before capture.") }
         let root = try ExportDataRoot.resolve(in: home)
         let currentURL = try ProjectLocalFile.resolve("delivery/jobs/\(interrupted.id)/current.v1.json", dataRoot: root)
         let attempt = try JSONDecoder().decode(DeliveryAttemptV1.self, from: Data(contentsOf: currentURL))
@@ -113,7 +114,8 @@ enum ExportRecoveryOwnerAcceptance {
               attempt.spec.width == 3840, attempt.spec.height == 2160 else { throw Support.failed("The running delivery lacks its genuine persisted attempt.") }
         let partial = ExportQueue.DestinationBinding.makeTemporaryURL(url: destination, jobID: interrupted.id)
         let snapshot = ExportQueue.SourceBinding.snapshotRoot(jobID: interrupted.id)
-        guard FileManager.default.fileExists(atPath: partial.path), FileManager.default.fileExists(atPath: snapshot.path) else {
+        let partialBefore = FileManager.default.fileExists(atPath: partial.path), snapshotBefore = FileManager.default.fileExists(atPath: snapshot.path)
+        guard partialBefore, snapshotBefore else {
             throw Support.failed("The real export has no partial output and frozen sources to recover.")
         }
         let state = Saved(processID: ProcessInfo.processInfo.processIdentifier, ownerKey: owner, interruptedID: interrupted.id,
@@ -122,7 +124,7 @@ enum ExportRecoveryOwnerAcceptance {
         try JSONEncoder().encode(attempt).write(to: context.directory.appendingPathComponent("running-attempt.json"), options: .atomic)
         try JSONEncoder().encode(state).write(to: context.directory.appendingPathComponent("restart-state.json"), options: .atomic)
         try driver.record("real encoder interrupted before publication", fields: ["jobID": interrupted.id, "processID": state.processID,
-            "progress": state.progress, "partialExists": true, "snapshotExists": true, "published": false])
+            "progress": state.progress, "partialExists": partialBefore, "snapshotExists": snapshotBefore, "published": publishedBefore])
         try Data("ready\n".utf8).write(to: context.directory.appendingPathComponent("process-stop-ready"), options: .atomic)
         raise(SIGSTOP)
     }
@@ -150,9 +152,10 @@ enum ExportRecoveryOwnerAcceptance {
         try await driver.reveal("export.job.failure", in: window)
         guard driver.text("export.job.failure", in: window) == "Export interrupted before completion." else { throw Support.failed("The unfinished output is not honestly explained.") }
         let destination = context.directory.appendingPathComponent(state.output)
-        guard !FileManager.default.fileExists(atPath: destination.path),
-              !FileManager.default.fileExists(atPath: context.directory.appendingPathComponent(state.partial).path),
-              !FileManager.default.fileExists(atPath: state.snapshotRoot),
+        let publishedAfter = FileManager.default.fileExists(atPath: destination.path)
+        let partialAfter = FileManager.default.fileExists(atPath: context.directory.appendingPathComponent(state.partial).path)
+        let snapshotAfter = FileManager.default.fileExists(atPath: state.snapshotRoot)
+        guard !publishedAfter, !partialAfter, !snapshotAfter,
               try FileDigest.sha256(of: context.directory.appendingPathComponent("Completed before restart.mp4")) == state.completedSHA256 else {
             throw Support.failed("Restart retained a partial output or damaged the previously completed file.")
         }
@@ -160,7 +163,7 @@ enum ExportRecoveryOwnerAcceptance {
         try driver.capture("honest-interrupted-history", target: window)
         try driver.record("real process restart recovered interrupted export", fields: ["previousProcessID": state.processID,
             "processID": ProcessInfo.processInfo.processIdentifier, "jobID": interrupted.id, "completedID": completed.id,
-            "completedSHA256": state.completedSHA256, "partialExists": false, "snapshotExists": false, "published": false])
+            "completedSHA256": state.completedSHA256, "partialExists": partialAfter, "snapshotExists": snapshotAfter, "published": publishedAfter])
         try await Support.select("export.resolution", title: "720p", in: window, driver: driver)
         let newJob = try await Support.start(destination, context: context)
         guard newJob.id != interrupted.id else { throw Support.failed("The explicit new export reused the interrupted job identity.") }

@@ -6,6 +6,7 @@ import math
 import struct
 import zlib
 
+from driver_settling_rows import owner_rows
 from production_technical_owner_evidence import digest, read, states
 
 NUMERIC = [
@@ -137,6 +138,7 @@ def validate(value, output, scale):
         rows, images = value["interactions"], value["screenshots"]
         if (progress.get("failure") is not None or progress["interactions"] != rows or progress["screenshots"] != images
             or len(images) != len(CASES) + 5 or len(set(images)) != len(images)): return False, []
+        rows = owner_rows(rows)
         for label, name in zip(["file-panel", "file-selected", "file-panel", "file-selected", "baseline"] + CASES, images):
             if not name.endswith("-" + label + ".png") or "/" in name or not read(output, name).startswith(b"\x89PNG\r\n\x1a\n"): return False, []
         begin, end = states(rows, "rendered adjustments begin"), states(rows, "rendered adjustments completed")

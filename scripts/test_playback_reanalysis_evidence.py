@@ -49,7 +49,7 @@ def fixture(root, scale=1, analysis_gate=None):
     def click(identifier): return dict(kind='pointer', id=identifier)
     events = [dict(kind='text', field=dict(id='playback-range.' + name, actual=value, commitInput='Tab', fontPointSize=13 * scale))
               for name, value in [('start', '0'), ('end', '4')]]
-    events += [click('playback-range.apply'), dict(kind='menu', id='pipeline.overview.actions.analysis', item='Rewind to here…'),
+    events += [click('playback-range.apply'), click('pipeline.overview.select.analysis'), click('pipeline.overview.dock.revise'),
         dict(kind='verified-state', label='native-dialog-pointer', evidence=dict(title='Rewind to Audio Analysis')),
         click('pipeline.overview.dock.continue'), click('agent.gate.approve'),
         dict(kind='verified-state', label='actual stale playback selection refused', evidence=dict(oldSelectionSHA256=old['sha256'],
@@ -87,7 +87,8 @@ class PlaybackReanalysisEvidenceTests(unittest.TestCase):
                     self.assertTrue(all(gates[0][key] == value for key, value in template.items()))
 
     def test_explicit_apply_and_current_gate_join_required(self):
-        for fault in ('missing-apply', 'apply-before-reapproval', 'old-gate', 'wrong-scale', 'late-keyboard', 'early-observation', 'wrong-viewport'):
+        for fault in ('missing-apply', 'apply-before-reapproval', 'old-gate', 'wrong-scale', 'late-keyboard', 'early-observation', 'wrong-viewport',
+                      'revise-without-selection'):
             with self.subTest(fault=fault), TemporaryDirectory() as temp:
                 root = Path(temp); result, gates = fixture(root)
                 if fault == 'missing-apply': result['interactions'].pop(-2)
@@ -96,6 +97,7 @@ class PlaybackReanalysisEvidenceTests(unittest.TestCase):
                 elif fault == 'late-keyboard': result['interactions'].insert(-1, result['interactions'].pop(0))
                 elif fault == 'early-observation': result['interactions'].insert(0, result['interactions'].pop())
                 elif fault == 'wrong-viewport': result['interactions'][-1]['evidence']['viewport']['textScale'] = 1.5
+                elif fault == 'revise-without-selection': result['interactions'].pop(3)
                 write_result(root, result)
                 with self.assertRaises(ValueError): validate(root, gates, 1.5 if fault == 'wrong-scale' else 1)
 

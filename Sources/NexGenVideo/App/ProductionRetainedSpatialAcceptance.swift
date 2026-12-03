@@ -51,7 +51,8 @@ enum ProductionRetainedSpatialAcceptance {
                         guard let player = ProductionNativePlaybackAcceptance.player("shot.blockout.player", in: sheet), let end = player.currentItem?.forwardPlaybackEndTime else { return false }
                         return player.rate == 0 && CMTimeCompare(player.currentTime(), end) >= 0
                     }
-                    try await driver.click("shot.blockout.reviewed", in: sheet)
+                    try await driver.click("shot.blockout.reviewed", in: sheet, enabled: false)
+                    try await driver.wait("blockout interval confirmed as reviewed") { driver.state("shot.blockout.reviewed", in: sheet) == true }
                     try await driver.fill("shot.blockout.observation", value: "The selected clip is the actual saved camera and complete object-pose animation from this shot.", in: sheet)
                     try await driver.click("shot.blockout.confirm", in: sheet)
                 } else {
@@ -62,7 +63,7 @@ enum ProductionRetainedSpatialAcceptance {
                 try await driver.wait("native blockout published", seconds: 120) { window.attachedSheet == nil }
                 let after = try await draft(root)
                 guard let selected = after.shots.first(where: { $0.shotID == shotID }), let reference = selected.camera.blockingReference else { throw failed("The native action did not publish its assignment.") }
-                let result = try await Task.detached { () async throws -> (PipelineNativeBlockoutStore.Receipt, CMTime, String) in
+                let result = try await Task.detached { () async throws -> (PipelineNativeBlockoutStore.Receipt, CMTime, String, String) in
                     let references = try PipelineNativeBlockoutStore.references(reference, shot: selected, dataRoot: root)
                     guard references.allSatisfy({ ref in after.header.inputs.contains { $0.path == ref.path && $0.sha256 == ref.sha256 } }) else { throw failed("Shot Planning does not bind every native blockout byte.") }
                     let value = try PipelineNativeBlockoutStore.read(reference, dataRoot: root)
@@ -79,13 +80,11 @@ enum ProductionRetainedSpatialAcceptance {
                               CMTimeCompare(CMTime(value: sourceDuration, timescale: clock), planned) == 0 else { throw failed("The imported blockout lost its real original bytes or selected source clock.") }
                     }
                     _ = try await AVAssetImageGenerator(asset: AVURLAsset(url: url)).image(at: .zero)
-                    var purposeRejected = false
+                    var purposeError: String?
                     do { try PipelineProductionAssetEvidence.requireReferencePurpose(path: value.output.path, sha256: value.output.sha256,
                         semanticJobID: CoreReferenceSemanticJobIDV1.styleReference, dataRoot: root) }
-                    catch let error as GateBlocked {
-                        purposeRejected = error.message == "A blockout carries geometry only. Plan/elevation diagrams are planning evidence, not appearance or generation inputs."
-                    }
-                    guard purposeRejected else { throw failed("Blockout bytes can be used as appearance.") }
+                    catch let error as GateBlocked { purposeError = error.message }
+                    guard let purposeError, purposeError == "A blockout carries geometry only. Plan/elevation diagrams are planning evidence, not appearance or generation inputs." else { throw failed("Blockout bytes can be used as appearance.") }
                     let name = "native-blockout-\(imported ? "import" : "plan")-\(Int(scale * 100)).mov"
                     try FileManager.default.copyItem(at: url, to: output.appendingPathComponent(name))
                     let closure = output.appendingPathComponent(name + ".evidence")
@@ -98,7 +97,7 @@ enum ProductionRetainedSpatialAcceptance {
                     }
                     try Data(contentsOf: ProjectLocalFile.requireHash(reference.sha256, at: reference.path, dataRoot: root))
                         .write(to: output.appendingPathComponent(name + ".receipt.json"), options: .atomic)
-                    return (value, duration, name)
+                    return (value, duration, name, purposeError)
                 }.value
                 guard result.0.kind == (imported ? .importedGeometry : .planElevation),
                       selected.camera.spatialState == shot.camera.spatialState,
@@ -120,18 +119,24 @@ enum ProductionRetainedSpatialAcceptance {
                 let previousRevision = context.editor.engineStateRevision
                 try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
                 try await driver.wait("blockout Undo") { context.editor.engineStateRevision > previousRevision }
-                guard try await draft(root).shots == before.shots else { throw failed("Native blockout Undo did not restore the prior complete shot.") }
+                let undone = try await draft(root)
+                guard undone.shots == before.shots else { throw failed("Native blockout Undo did not restore the prior complete shot.") }
                 let undoRevision = context.editor.engineStateRevision
                 try driver.pressKey(6, characters: "Z", modifiers: [.command, .shift], in: window)
                 try await driver.wait("blockout Redo") { context.editor.engineStateRevision > undoRevision }
-                guard try await draft(root).shots == after.shots else { throw failed("Native blockout Redo lost its exact assignment.") }
+                let redone = try await draft(root)
+                guard redone.shots == after.shots else { throw failed("Native blockout Redo lost its exact assignment.") }
+                let shotDigests = ["before": FileDigest.sha256(of: try PlanningWriterIO.json(before.shots)),
+                    "assigned": FileDigest.sha256(of: try PlanningWriterIO.json(after.shots)),
+                    "afterUndo": FileDigest.sha256(of: try PlanningWriterIO.json(undone.shots)),
+                    "afterRedo": FileDigest.sha256(of: try PlanningWriterIO.json(redone.shots))]
                 if !imported {
                     try await ProductionBlockoutRecoveryAcceptance.run(context: context, shotID: shotID,
                         scale: scale, driver: driver, output: output)
                 }
                 try driver.record("native retained blockout", fields: ["shotID": shotID, "kind": result.0.kind.rawValue,
                     "outputSHA256": result.0.output.sha256, "receiptSHA256": reference.sha256, "durationValue": result.1.value,
-                    "durationTimescale": result.1.timescale, "media": result.2, "export": exportName, "nativeFileExport": true, "appearanceRejected": true, "nativeUndoRedo": true])
+                    "durationTimescale": result.1.timescale, "media": result.2, "export": exportName, "appearanceRefusal": result.3, "shotsSHA256": shotDigests])
                 results.append(driver.result().merging(try presentation(window, scale: scale)) { _, new in new })
                 if imported {
                     let revision = context.editor.engineStateRevision
@@ -198,19 +203,24 @@ enum ProductionRetainedSpatialAcceptance {
                     try await driver.click("bible.panorama.open." + locationID, in: window)
                     return try await driver.sheet("bible.panorama.sheet")
                 }
-                func undo(_ expected: Bible, label: String) async throws {
+                func undo(_ expected: Bible, label: String) async throws -> String {
                     let revision = context.editor.engineStateRevision
                     try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
                     try await driver.wait(label) { context.editor.engineStateRevision > revision }
-                    guard try await readBible(root) == expected else { throw failed(label + " did not restore the exact Bible.") }
+                    let restored = try await readBible(root)
+                    guard restored == expected else { throw failed(label + " did not restore the exact Bible.") }
+                    return try bibleDigest(restored)
                 }
                 let sheet = try await open()
                 try await driver.chooseFile(invalid, in: sheet, trigger: "bible.panorama.choose")
                 try await driver.click("bible.panorama.extract", in: sheet)
                 try await driver.wait("invalid panorama explicitly rejected") { driver.text("bible.panorama.error", in: sheet)?.contains("2:1") == true }
-                guard try await readBible(root) == before else { throw failed("An invalid panorama changed the Bible.") }
+                let aspectError = driver.text("bible.panorama.error", in: sheet) ?? ""
+                let afterInvalid = try await readBible(root)
+                guard afterInvalid == before else { throw failed("An invalid panorama changed the Bible.") }
                 try await driver.chooseFile(source, in: sheet, trigger: "bible.panorama.choose")
-                try await driver.click("bible.panorama.custom", in: sheet)
+                try await driver.click("bible.panorama.custom", in: sheet, enabled: false)
+                try await driver.wait("custom panorama view selected") { driver.state("bible.panorama.custom", in: sheet) == true }
                 try await driver.fillFields([("bible.panorama.name", "owner_reverse"), ("bible.panorama.yaw", "180"),
                                              ("bible.panorama.pitch", "0"), ("bible.panorama.fov", "60")], in: sheet)
                 try await driver.click("bible.panorama.extract", in: sheet)
@@ -225,12 +235,13 @@ enum ProductionRetainedSpatialAcceptance {
                     try driver.capture("view-" + name, target: sheet)
                     try await driver.inspect("bible.panorama.inspect." + name, in: sheet)
                 }
-                try await driver.click("bible.panorama.reviewed", in: sheet)
+                try await driver.click("bible.panorama.reviewed", in: sheet, enabled: false)
+                try await driver.wait("panorama views confirmed as reviewed") { driver.state("bible.panorama.reviewed", in: sheet) == true }
                 try await driver.click("bible.panorama.confirm", in: sheet)
                 try await driver.wait("native panorama assignment") { window.attachedSheet == nil }
                 let after = try await readBible(root)
                 try JSONEncoder().encode(after).write(to: output.appendingPathComponent("native-panorama-\(Int(scale * 100))-bible-after.json"), options: .atomic)
-                let evidence = try await Task.detached { () throws -> (String, String, Data, [[String: String]]) in
+                let evidence = try await Task.detached { () throws -> (String, String, Data, [[String: String]], String) in
                     guard let location = after.locations.first(where: { $0.id == locationID }),
                           let receipt = try PipelinePanoramaStore.current(location: location, dataRoot: root),
                           receipt.views.count == 5, receipt.panorama.sha256 == sourceHash,
@@ -239,13 +250,11 @@ enum ProductionRetainedSpatialAcceptance {
                     try PipelineProductionAssetEvidence.requireBible(after, dataRoot: root)
                     let references = try PipelinePanoramaStore.references(location: location, dataRoot: root)
                     guard let selected = references.first, let pov = receipt.views.first else { throw failed("The selected panorama closure is empty.") }
-                    var rejected = false
+                    var purposeError: String?
                     do { try PipelineProductionAssetEvidence.requireReferencePurpose(path: pov.image.path, sha256: pov.image.sha256,
                         semanticJobID: CoreReferenceSemanticJobIDV1.styleReference, dataRoot: root) }
-                    catch let error as GateBlocked {
-                        rejected = error.message == "A panorama geometry anchor cannot supply appearance, style or identity. Create a separate approved appearance sheet from this view."
-                    }
-                    guard rejected else { throw failed("The actual panorama POV did not reject its use as appearance.") }
+                    catch let error as GateBlocked { purposeError = error.message }
+                    guard let purposeError, purposeError == "A panorama geometry anchor cannot supply appearance, style or identity. Create a separate approved appearance sheet from this view." else { throw failed("The actual panorama POV did not reject its use as appearance.") }
                     for reference in references {
                         let name = "native-panorama-\(Int(scale * 100))-" + URL(fileURLWithPath: reference.path).lastPathComponent
                         try FileManager.default.copyItem(at: ProjectLocalFile.requireHash(reference.sha256, at: reference.path, dataRoot: root), to: output.appendingPathComponent(name))
@@ -255,20 +264,22 @@ enum ProductionRetainedSpatialAcceptance {
                         try FileManager.default.copyItem(at: ProjectLocalFile.requireHash(ref.sha256, at: ref.path, dataRoot: root), to: output.appendingPathComponent(copy))
                         return ["view": ref.id, "path": ref.path, "sha256": ref.sha256, "copy": copy]
                     }
-                    return (selected.path, selected.sha256, try Data(contentsOf: ProjectLocalFile.requireHash(selected.sha256, at: selected.path, dataRoot: root)), sheets)
+                    return (selected.path, selected.sha256, try Data(contentsOf: ProjectLocalFile.requireHash(selected.sha256, at: selected.path, dataRoot: root)), sheets, purposeError)
                 }.value
-                try await undo(before, label: "panorama native Undo")
+                let undoneSHA = try await undo(before, label: "panorama native Undo")
                 let undoRevision = context.editor.engineStateRevision
                 try driver.pressKey(6, characters: "Z", modifiers: [.command, .shift], in: window)
                 try await driver.wait("panorama native Redo") { context.editor.engineStateRevision > undoRevision }
-                guard try await readBible(root) == after else { throw failed("Panorama Redo lost the exact selection.") }
+                let redone = try await readBible(root)
+                guard redone == after else { throw failed("Panorama Redo lost the exact selection.") }
                 let removal = try await open()
                 try await driver.click("bible.panorama.remove", in: removal)
                 try await driver.wait("native panorama removal") { window.attachedSheet == nil }
                 let removed = try await readBible(root)
                 try JSONEncoder().encode(removed).write(to: output.appendingPathComponent("native-panorama-\(Int(scale * 100))-bible-removed.json"), options: .atomic)
                 try await requireRemoved(removed, locationID: locationID, appearance: appearance, root: root)
-                try await undo(after, label: "native panorama removal Undo")
+                let removalUndoSHA = try await undo(after, label: "native panorama removal Undo")
+                var recoveries: [[String: String]] = []
                 for damage in ["missing", "tampered"] {
                     let receiptURL = root.appendingPathComponent(evidence.0)
                     let quarantine = output.appendingPathComponent("native-panorama-\(Int(scale * 100))-\(damage).quarantine")
@@ -281,13 +292,19 @@ enum ProductionRetainedSpatialAcceptance {
                         driver.text("bible.panorama.error", in: recovery)?.contains("missing or changed") == true
                             && driver.state("bible.panorama.remove-invalid", in: recovery) == true
                     }
+                    let recoveryError = driver.text("bible.panorama.error", in: recovery) ?? ""
                     try await driver.reveal("bible.panorama.error", in: recovery)
                     try driver.capture("recovery-" + damage, target: recovery)
                     try await driver.click("bible.panorama.remove-invalid", in: recovery)
                     try await driver.wait("invalid panorama removed natively") { window.attachedSheet == nil }
-                    try await requireRemoved(try await readBible(root), locationID: locationID, appearance: appearance, root: root)
+                    let recovered = try await readBible(root)
+                    try await requireRemoved(recovered, locationID: locationID, appearance: appearance, root: root)
                     try evidence.2.write(to: receiptURL, options: .atomic); restoredBytes = true
-                    try await undo(after, label: damage + " panorama recovery Undo after restoring original receipt bytes")
+                    let restoredReceiptSHA = try FileDigest.sha256(of: receiptURL)
+                    guard restoredReceiptSHA == evidence.1 else { throw failed("The original panorama receipt bytes were not restored before Undo.") }
+                    let recoveryUndoSHA = try await undo(after, label: damage + " panorama recovery Undo after restoring original receipt bytes")
+                    recoveries.append(["state": damage, "error": recoveryError, "bibleSHA256AfterRemoval": try bibleDigest(recovered),
+                        "restoredReceiptSHA256": restoredReceiptSHA, "bibleSHA256AfterUndo": recoveryUndoSHA])
                 }
                 try await ProductionPanoramaRecoveryAcceptance.run(context: context, locationID: locationID, source: source,
                     scale: scale, driver: driver, output: output)
@@ -297,16 +314,22 @@ enum ProductionRetainedSpatialAcceptance {
                 try driver.record("native panorama selection", fields: ["locationID": locationID, "viewCount": 5,
                     "panoramaSHA256": sourceHash, "receiptSHA256": evidence.1, "receiptPath": evidence.0,
                     "appearanceSheets": evidence.3, "renderedFontPointSize": Double(pointSize),
-                    "customYaw": 180, "customPitch": 0, "customFOV": 60, "appearanceRejected": true,
-                    "invalidAspectRejected": true, "appearanceSheetsPreserved": true, "nativeUndoRedo": true,
-                    "nativeRemoval": true, "removalUndo": true, "missingReceiptRecovery": true,
-                    "tamperedReceiptRecovery": true, "recoveryUndoAfterRestoringOriginalBytes": true, "bibleChanged": before != after])
+                    "customYaw": 180, "customPitch": 0, "customFOV": 60, "appearanceRefusal": evidence.4,
+                    "invalidAspectError": aspectError, "recoveries": recoveries, "bibleChanged": before != after,
+                    "bibleSHA256": ["before": try bibleDigest(before), "afterInvalid": try bibleDigest(afterInvalid),
+                        "selected": try bibleDigest(after), "afterUndo": undoneSHA, "afterRedo": try bibleDigest(redone),
+                        "removed": try bibleDigest(removed), "afterRemovalUndo": removalUndoSHA]])
                 results.append(driver.result().merging(try presentation(window, scale: scale)) { _, new in new })
             } catch { driver.failure(error); throw error }
         }
         try JSONSerialization.data(withJSONObject: results, options: [.prettyPrinted, .sortedKeys])
             .write(to: output.appendingPathComponent("native-panorama-result.json"), options: .atomic)
         return results
+    }
+
+    private static func bibleDigest(_ bible: Bible) throws -> String {
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+        return FileDigest.sha256(of: try encoder.encode(bible))
     }
 
     private static func readBible(_ root: URL) async throws -> Bible {

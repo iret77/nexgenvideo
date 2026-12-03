@@ -77,7 +77,10 @@ enum ManualAudioGenerationAcceptance {
             discardChecks += 1
         } while ProcessInfo.processInfo.systemUptime - discardStart < 1
         let discardSeconds = ProcessInfo.processInfo.systemUptime - discardStart
-        guard driver.state(prefix + "approve", in: window) != true else {
+        let discardCalls = await transport.calls.count, discardUploads = await transport.uploads.count
+        let discardSpend = editor.generationLog.spendEvents.count - initialSpend
+        let discardDismissed = driver.state(prefix + "approve", in: window) != true
+        guard discardDismissed else {
             throw GateBlocked("Discard did not dismiss the prepared SFX approval.")
         }
         let approvedSFX = try await prepare(prefix: prefix, driver: driver, window: window)
@@ -112,8 +115,9 @@ enum ManualAudioGenerationAcceptance {
             "sourceTrimStartFrames": fps, "sourceFramesConsumed": fps * 2, "sourceFPS": fps,
             "decodedSourceDurationSeconds": sfxSourceDuration, "submitFormat": "canonical-mcp-arguments",
             "discardQuiescenceSeconds": discardSeconds, "discardQuiescenceChecks": discardChecks,
-            "discardCallsAfter": 0, "discardUploadsAfter": 0, "nativeDiscardAndApproval": true,
-            "originalClipRetained": true, "scope": "Actual discovery, compiler, MCP argument adapter and native controls with isolated MCP/upload simulation; no live provider claim."])
+            "discardCallsAfter": discardCalls, "discardUploadsAfter": discardUploads, "discardSpendEventsAfter": discardSpend,
+            "nativeDiscardAndApproval": discardCalls == 0 && discardUploads == 0 && discardSpend == 0 && discardDismissed && sfxCalls.count == 1,
+            "originalClipRetained": editor.clipFor(id: video.id) == video, "scope": "Actual discovery, compiler, MCP argument adapter and native controls with isolated MCP/upload simulation; no live provider claim."])
 
         try await GenericNLEAcceptance.pointerOnClip(video, editor: editor, window: window, driver: driver)
         try await driver.wait("original clip for native video-to-music") { editor.selectedClipIds == [video.id] }
@@ -149,6 +153,12 @@ enum ManualAudioGenerationAcceptance {
                   && $0.clips.contains { $0.mediaRef == lyricalAsset.id && $0.startFrame == 0 } }) else {
             throw GateBlocked("Native video-to-music did not submit the exact approved lyrics and compiled direction.")
         }
+        let lyricsPreserved = lyrical.payload.generationInput.lyrics == lyrics && lyricalCalls[1]["lyrics"] == .string(lyrics)
+        let lyricalDirectionMatched = lyricalCalls[1]["prompt"] == .string(lyrical.payload.prompt)
+            && !lyrical.payload.prompt.localizedCaseInsensitiveContains(lyricBody)
+        let additionalAudioTrack = editor.timeline.tracks.first(where: { $0.id == retainedSFXTrack.id }) == retainedSFXTrack
+            && editor.timeline.tracks.contains(where: { $0.type == .audio && $0.id != retainedSFXTrack.id
+                && $0.clips.contains { $0.mediaRef == lyricalAsset.id && $0.startFrame == 0 } })
         let lyricalUploads = await transport.uploads
         guard lyricalUploads.count == 2, lyricalUploads[1].type == "video",
               lyrical.payload.references.first?.submittedSHA256 == FileDigest.sha256(of: lyricalUploads[1].bytes) else {
@@ -159,10 +169,11 @@ enum ManualAudioGenerationAcceptance {
             submit: canonicalArguments(lyricalCalls[1]), input: lyricalUploads[1].bytes,
             output: Data(contentsOf: lyricalAsset.url), directory: driver.output)
         try driver.record("native video music preserves separate lyrics", fields: ["packageID": lyrical.id, "artifacts": lyricalArtifacts,
-            "lyricsPreserved": true, "compiledDirectionMatched": true, "originalRetained": true,
+            "lyricsPreserved": lyricsPreserved, "compiledDirectionMatched": lyricalDirectionMatched,
+            "originalRetained": editor.clipFor(id: video.id) == video,
             "sourceFPS": fps, "sourceTrimStartFrames": fps, "sourceFramesConsumed": fps * 2,
             "decodedSourceDurationSeconds": lyricalSourceDuration, "submitFormat": "canonical-mcp-arguments",
-            "additionalAudioTrack": true])
+            "additionalAudioTrack": additionalAudioTrack])
 
         try await driver.click("media.tab.Music", in: window, enabled: false)
         try await driver.picker("music.model", title: "Acceptance video music", expected: "native-acceptance-video-music", in: window)
@@ -193,9 +204,10 @@ enum ManualAudioGenerationAcceptance {
         }
         let panelDirection = "Solo piano for the visible movement."
         let direction = panelDirection + " A quiet rhythmic pulse for the actual two-second cut."
-        try await driver.fill("music.intent", value: panelDirection, in: window, requireFocusExit: true)
+        try await driver.fill("music.intent", value: panelDirection, in: window, commitByTyping: true)
         try await driver.menu("music.actions", path: ["Mood", "Ambient"], in: window)
-        try await driver.wait("actual retained panel direction and locked input") {
+        let claims = AcceptanceClaims()
+        try await claims.wait("dialogModelAndInputDisabled", "actual retained panel direction and locked input", driver: driver) {
             driver.text("agent.dialog.direction", in: window) == panelDirection
                 && driver.state("music.model", in: window) == false && driver.state("music.input", in: window) == false
         }
@@ -203,19 +215,21 @@ enum ManualAudioGenerationAcceptance {
         try await driver.wait("actual later music source binding change") { editor.timeline != retainedTimeline }
         let staleTimeline = editor.timeline
         try await driver.click("agent.dialog.confirm", in: window)
-        try await driver.wait("visible changed music input refusal") {
+        try await claims.wait("nativeStaleBindingUndo", "visible changed music input refusal", driver: driver) {
             driver.text("music.result", in: window)?.contains("input changed") == true
         }
-        guard editor.timeline == staleTimeline, await transport.calls.count == 2, window.attachedSheet == nil,
-              driver.text("music.intent", in: window) == panelDirection else {
+        let staleCalls = await transport.calls.count
+        claims.note("nativeStaleBindingUndo", editor.timeline == staleTimeline && staleCalls == 2 && window.attachedSheet == nil
+            && driver.text("music.intent", in: window) == panelDirection)
+        guard claims["nativeStaleBindingUndo"] else {
             throw GateBlocked("A later input change submitted music or discarded the original direction.")
         }
         let staleError = driver.text("music.result", in: window) ?? ""
         try await GenericNLEAcceptance.pointerOnClip(video, editor: editor, window: window, driver: driver)
         try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
-        try await driver.wait("native music source edit undo") { editor.timeline == retainedTimeline }
+        try await claims.wait("nativeStaleBindingUndo", "native music source edit undo", driver: driver) { editor.timeline == retainedTimeline }
         try await driver.menu("music.actions", path: ["Mood", "Ambient"], in: window)
-        try await driver.wait("actual preselected music direction") {
+        try await claims.wait("dialogModelAndInputDisabled", "actual preselected music direction", driver: driver) {
             driver.text("agent.dialog.choice.mood.ambient", in: window) == "selected"
                 && driver.text("agent.dialog.direction", in: window) == panelDirection
                 && driver.state("music.model", in: window) == false && driver.state("music.input", in: window) == false
@@ -256,18 +270,23 @@ enum ManualAudioGenerationAcceptance {
             throw GateBlocked("Timeline Music lost the approved preview or replaced an existing clip.")
         }
         let previewDuration = try await verifyDuration(musicUploads[2].bytes, expected: 2, suffix: "mov", requireSilent: true)
+        let previewAudioTracks = try await audioTrackCount(musicUploads[2].bytes, suffix: "mov")
+        let sourceAndPriorSFXRetained = editor.clipFor(id: video.id) == video
+            && editor.timeline.tracks.flatMap(\.clips).contains(where: { $0.mediaRef == sfxAsset.id })
+        let musicDirectionMatched = musicCalls[2]["prompt"] == .string(music.payload.prompt) && music.payload.prompt.hasPrefix(composed)
         try driver.capture("native-audio-results-on-timeline", target: window)
         let musicArtifacts = try ManualGenerationArtifacts.save(name: "audio-timeline", package: music,
             submit: canonicalArguments(musicCalls[2]), input: musicUploads[2].bytes,
             output: Data(contentsOf: musicAsset.url), directory: driver.output)
         try driver.record("native timeline video to music", fields: ["packageID": music.id, "artifacts": musicArtifacts,
             "previewSHA256": FileDigest.sha256(of: musicUploads[2].bytes), "previewDurationSeconds": previewDuration,
-            "previewHasNoAudio": true, "sourceAndPriorSFXRetained": true, "outputID": musicAsset.id,
+            "previewAudioTracks": previewAudioTracks, "previewHasNoAudio": previewAudioTracks == 0,
+            "sourceAndPriorSFXRetained": sourceAndPriorSFXRetained, "outputID": musicAsset.id,
             "submitFormat": "canonical-mcp-arguments",
             "direction": direction, "panelDirection": panelDirection, "composedIntent": composed,
             "mood": "Ambient", "character": ["Sparse", "Warm"], "menuAvailability": availability,
-            "dialogModelAndInputDisabled": true, "staleBindingError": staleError,
-            "nativeStaleBindingUndo": true, "compiledDirectionMatched": true])
+            "dialogModelAndInputDisabled": claims["dialogModelAndInputDisabled"], "staleBindingError": staleError,
+            "nativeStaleBindingUndo": claims["nativeStaleBindingUndo"], "compiledDirectionMatched": musicDirectionMatched])
         try await ManualAudioOptionsAcceptance.run(editor: editor, services: services, driver: driver, window: window, output: output)
     }
 
@@ -333,6 +352,15 @@ enum ManualAudioGenerationAcceptance {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         return try encoder.encode(Value.object(arguments))
+    }
+
+    private static func audioTrackCount(_ bytes: Data, suffix: String) async throws -> Int {
+        try await Task.detached {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + suffix)
+            defer { try? FileManager.default.removeItem(at: url) }
+            try bytes.write(to: url)
+            return try await AVURLAsset(url: url).loadTracks(withMediaType: .audio).count
+        }.value
     }
 
     @discardableResult

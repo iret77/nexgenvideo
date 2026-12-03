@@ -8,7 +8,144 @@ import struct
 import tempfile
 import unittest
 
-from export_owner_evidence import check_job, decode_proof, restart_processes, preparation_evidence
+from export_owner_evidence import check_job, decode_proof, film_delivery_evidence, restart_processes, preparation_evidence
+
+
+def finished_evidence_fixture(directory):
+    """Writes the production finish evidence binding the retained film review bytes and its timeline."""
+    review = directory / 'owner-v2-film-review.json'
+    (directory / 'owner-v2-finished-evidence.json').write_text(json.dumps({'schema': 'production-finished-evidence/v1',
+        'projectID': 'Unit', 'timelineSHA256': json.loads(review.read_text())['timeline']['sha256'],
+        'finishPlanSHA256': '1' * 64, 'finishedManifestSHA256': '2' * 64, 'productionFingerprint': '3' * 64,
+        'review': {'id': 'production-sequence-review', 'role': 'host.production-sequence-review',
+                   'path': 'reviews/sequence/current.v2.json', 'sha256': hashlib.sha256(review.read_bytes()).hexdigest()}},
+        sort_keys=True))
+
+
+def film_delivery_fixture(directory, movie_name):
+    """Writes the delivery attempt and finish evidence for an existing movie, poster and film review; returns the derived delivery fields."""
+    movie = directory / movie_name
+    poster = movie.with_suffix('.poster.png')
+    review = directory / 'owner-v2-film-review.json'
+    movie_sha = hashlib.sha256(movie.read_bytes()).hexdigest()
+    poster_sha = hashlib.sha256(poster.read_bytes()).hexdigest()
+    (directory / 'owner-v2-delivery.json').write_text(json.dumps({'schema': 'delivery-attempt/v1', 'status': 'succeeded',
+        'output_sha256': movie_sha, 'output_byte_count': movie.stat().st_size, 'probe_qc': {'passed': True, 'audio_channels': 2},
+        'finished_timeline_sha256': json.loads(review.read_text())['timeline']['sha256']}))
+    finished_evidence_fixture(directory)
+    def change(label, original, first):
+        return {'originalSHA256': original, 'changedSHA256': hashlib.sha256(label.encode()).hexdigest(), 'restoredSHA256': original,
+                'rejected': {'revision': first, 'result': 'failed', 'error': 'The delivered file no longer matches its export.'},
+                'restored': {'revision': first + 1, 'result': 'passed'}}
+    return {'movie': movie_name, 'outputSHA256': movie_sha, 'posterSHA256': poster_sha,
+            'posterSelection': {'frame': 24, 'selected': 'Film frame 24', 'removed': 'none', 'restored': 'Film frame 24'},
+            'outputChangeRejection': {'initial': {'revision': 1, 'result': 'passed'},
+                'movie': change('changed movie', movie_sha, 2), 'poster': change('changed poster', poster_sha, 4)}}
+
+
+class FilmDeliveryEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        (self.root / 'film.mp4').write_bytes(b'unit movie' * 100)
+        (self.root / 'film.poster.png').write_bytes(b'unit poster' * 100)
+        (self.root / 'owner-v2-film-review.json').write_text(json.dumps({'timeline': {'sha256': 'e' * 64}}))
+        self.delivery = film_delivery_fixture(self.root, 'film.mp4')
+
+    def test_derived_delivery_claims_are_accepted(self):
+        self.assertTrue(film_delivery_evidence(self.root, self.delivery))
+
+    def test_each_unproven_delivery_claim_is_rejected(self):
+        def attempt(update):
+            path = self.root / 'owner-v2-delivery.json'
+            path.write_text(json.dumps({**json.loads(path.read_text()), **update}))
+        def movie_change(key, value):
+            delivery = copy.deepcopy(self.delivery)
+            delivery['outputChangeRejection']['movie'][key] = value
+            return delivery
+        def nested(label, phase, key, value):
+            delivery = copy.deepcopy(self.delivery)
+            delivery['outputChangeRejection'][label][phase][key] = value
+            return delivery
+        def selection(key, value):
+            delivery = copy.deepcopy(self.delivery)
+            delivery['posterSelection'][key] = value
+            return delivery
+        cases = {
+            'changed bytes accepted': nested('movie', 'rejected', 'result', 'passed'),
+            'no shown refusal': nested('poster', 'rejected', 'error', ''),
+            'restoration not rechecked': nested('poster', 'restored', 'result', 'failed'),
+            'rechecks out of order': nested('poster', 'rejected', 'revision', 3),
+            'unchanged bytes': movie_change('changedSHA256', self.delivery['outputSHA256']),
+            'different restoration': movie_change('restoredSHA256', 'a' * 64),
+            'poster never removed': selection('removed', 'Film frame 24'),
+            'other poster restored': selection('restored', 'Film frame 25'),
+            'missing rejection': {key: value for key, value in self.delivery.items() if key != 'outputChangeRejection'},
+        }
+        for name, delivery in cases.items():
+            with self.subTest(name):
+                self.assertFalse(film_delivery_evidence(self.root, delivery))
+        for name, update in (('failed probe', {'probe_qc': {'passed': False, 'audio_channels': 2}}),
+                             ('silent output', {'probe_qc': {'passed': True, 'audio_channels': 0}}),
+                             ('other output', {'output_sha256': 'a' * 64}), ('failed attempt', {'status': 'failed'})):
+            with self.subTest(name):
+                original = (self.root / 'owner-v2-delivery.json').read_text()
+                attempt(update)
+                self.assertFalse(film_delivery_evidence(self.root, self.delivery))
+                (self.root / 'owner-v2-delivery.json').write_text(original)
+        (self.root / 'film.mp4').write_bytes(b'substituted movie')
+        self.assertFalse(film_delivery_evidence(self.root, self.delivery))
+
+    def test_production_review_is_bound_only_through_the_finish_evidence(self):
+        finished_path, attempt_path = self.root / 'owner-v2-finished-evidence.json', self.root / 'owner-v2-delivery.json'
+        review_path = self.root / 'owner-v2-film-review.json'
+        finished, attempt, review = finished_path.read_text(), attempt_path.read_text(), review_path.read_bytes()
+        def changed(update, drop=()):
+            value = {**json.loads(finished), **update}
+            return json.dumps({key: item for key, item in value.items() if key not in drop})
+        def review_reference(key, value):
+            return changed({'review': {**json.loads(finished)['review'], key: value}})
+        cases = {
+            'other schema': changed({'schema': 'production-finished-evidence/v2'}),
+            'other timeline': changed({'timelineSHA256': 'a' * 64}),
+            'missing timeline': changed({}, drop=('timelineSHA256',)),
+            'other review path': review_reference('path', 'reviews/sequence/current.v1.json'),
+            'other review hash': review_reference('sha256', 'a' * 64),
+            'missing review': changed({}, drop=('review',)),
+            'not an object': '[]',
+        }
+        for name, value in cases.items():
+            with self.subTest(name):
+                finished_path.write_text(value)
+                self.assertFalse(film_delivery_evidence(self.root, self.delivery))
+                finished_path.write_text(finished)
+        self.assertTrue(film_delivery_evidence(self.root, self.delivery))
+        with self.subTest('legacy review digest present'):
+            attempt_path.write_text(json.dumps({**json.loads(attempt), 'sequence_review_sha256': hashlib.sha256(review).hexdigest()}))
+            self.assertFalse(film_delivery_evidence(self.root, self.delivery))
+            attempt_path.write_text(attempt)
+        with self.subTest('attempt timeline differs from finish evidence'):
+            attempt_path.write_text(json.dumps({**json.loads(attempt), 'finished_timeline_sha256': 'a' * 64}))
+            self.assertFalse(film_delivery_evidence(self.root, self.delivery))
+            attempt_path.write_text(attempt)
+        with self.subTest('reviewed film bytes differ from finish evidence'):
+            review_path.write_bytes(json.dumps({**json.loads(review), 'findings': []}).encode())
+            self.assertFalse(film_delivery_evidence(self.root, self.delivery))
+            review_path.write_bytes(review)
+        with self.subTest('null timeline in every record'):
+            original = json.loads(review)
+            review_path.write_text(json.dumps({**original, 'timeline': {**original['timeline'], 'sha256': None}}))
+            attempt_path.write_text(json.dumps({**json.loads(attempt), 'finished_timeline_sha256': None}))
+            finished_evidence_fixture(self.root)
+            self.assertFalse(film_delivery_evidence(self.root, self.delivery))
+            review_path.write_bytes(review)
+            attempt_path.write_text(attempt)
+            finished_path.write_text(finished)
+        self.assertTrue(film_delivery_evidence(self.root, self.delivery))
+        with self.subTest('missing finish evidence'):
+            finished_path.unlink()
+            self.assertFalse(film_delivery_evidence(self.root, self.delivery))
 
 
 class ExportEvidenceTests(unittest.TestCase):
@@ -119,6 +256,17 @@ class ExportEvidenceTests(unittest.TestCase):
             else: (self.root / 'preparation-cancel.mp4').write_bytes(b'late publication')
             with self.assertRaisesRegex(ValueError, 'Wrong independent source dimension' if fault == 'dimension' else 'Retry finished-film receipt|Rejected preparation published'):
                 preparation_evidence(self.root, result, actions, images)
+
+    def test_observed_hold_or_rejection_failure_is_rejected(self):
+        for label, field, value in [('preparation held timeline', 'startEnabled', True), ('preparation held timeline', 'startEnabled', None),
+                                    ('preparation observation cancel', 'outputExists', True), ('preparation observation manifest', 'jobsAfter', ['old', 'late'])]:
+            with self.subTest(label=label, field=field, value=value):
+                result, actions, images = self.preparation_fixture()
+                evidence = next(action for action in actions if action.get('label') == label)['evidence']
+                evidence[field] = value
+                if label.startswith('preparation observation'):
+                    next(row for row in result['observations'] if row['variant'] == label.rsplit(' ', 1)[1])[field] = value
+                with self.assertRaises(ValueError): preparation_evidence(self.root, result, actions, images)
 
     def test_second_export_deferred_state_is_required(self):
         for field, value in [('showExportDialog', True), ('ownerHasAttachedSheet', True), ('runLoopCheckpoint', False), ('savePanelIDs', [7, 8]), ('startEnabled', True)]:

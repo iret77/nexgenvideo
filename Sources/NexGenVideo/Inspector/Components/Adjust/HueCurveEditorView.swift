@@ -29,7 +29,7 @@ struct HueCurveEditorView: View {
             .reviewAcceptanceProbe("inspector.hue-curve.channel", text: channel.rawValue)
 
             GeometryReader { geo in
-                let size = CGSize(width: geo.size.width, height: AppTheme.Curve.editorHeight)
+                let size = geo.size
                 ZStack {
                     LinearGradient(colors: Self.spectrum, startPoint: .leading, endPoint: .trailing)
                         .opacity(AppTheme.Opacity.medium)
@@ -79,7 +79,7 @@ struct HueCurveEditorView: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.sm))
             }
-            .frame(height: AppTheme.Curve.editorHeight)
+            .scrollViewportFittedHeight(AppTheme.Curve.editorHeight)
             .reviewAcceptanceProbe("inspector.hue-curve.canvas", text: channel.rawValue)
 
             Text("Drag to add or shape a point · double-click to remove")

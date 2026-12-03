@@ -319,7 +319,34 @@ class CIWorkflowTests(unittest.TestCase):
         driver = (ROOT / "scripts/workspace_native_case.py").read_text()
         self.assertIn("NGV_SELFTEST_GENERATION_BATCH_REVIEW", driver)
         self.assertIn("SELFTEST_GENERATION_BATCH_REVIEW_OK", driver)
-        self.assertIn("process.wait(timeout=300)", driver)
+        self.assertIn("process.wait(timeout=BATCH_LIMIT_SECONDS)", driver)
+
+    def test_workspace_jobs_outlast_the_runtime_restore_and_their_inner_native_limits(self):
+        import math
+        import export_recovery_acceptance as export
+        import generation_recovery_acceptance as generation
+        from workspace_native_case import BATCH_LIMIT_SECONDS, timeout_for
+        from workspace_ui_acceptance import ALL_CASES
+        workspace = (WORKFLOWS / "workspace-ui-acceptance.yml").read_text()
+        def job(name, following):
+            return workspace.split("\n  " + name + ":\n", 1)[1].split("\n  " + following + ":\n", 1)[0]
+        def minutes(block):
+            return int(re.search(r"^    timeout-minutes: (\d+)$", block, re.MULTILINE).group(1))
+        # Largest retained runtime download observed on macrunner: 873 s for 1.68 GB; teardown is terminate plus kill.
+        restore, setup, teardown = 20, 8, 20
+        self.assertGreater(restore * 60, 873)
+        limits = {case: timeout_for(case) + teardown for case in ALL_CASES}
+        limits["generationrecovery"] = len(generation.STAGES) * (generation.STAGE_LIMIT_SECONDS + teardown)
+        limits["exportrecovery"] = export.PREPARE_LIMIT_SECONDS + export.STAGE_LIMIT_SECONDS + len(export.STAGES) * teardown
+        for name, following, inner in (("acceptance", "batch-review", max(limits.values())),
+                                       ("batch-review", "qualification", BATCH_LIMIT_SECONDS + teardown)):
+            with self.subTest(job=name):
+                block = job(name, following)
+                self.assertIn("      - uses: ./.github/actions/prepare-native-runtime\n        timeout-minutes: %d\n" % restore, block)
+                self.assertGreaterEqual(minutes(block), restore + setup + math.ceil(inner / 60) + 2)
+        runtime = job("runtime", "acceptance")
+        self.assertIn("      - name: Download and require the exact GitHub artifact digest\n        timeout-minutes: %d\n" % restore, runtime)
+        self.assertGreater(minutes(runtime), restore + setup)
 
     def test_workspace_unit_regressions_are_optional_filtered_and_staged(self):
         workspace = (WORKFLOWS / "workspace-ui-acceptance.yml").read_text()
@@ -528,6 +555,12 @@ class CIWorkflowTests(unittest.TestCase):
     def test_settings_recovery_families_keep_stable_cases_and_add_exact_preview_resume_cases(self):
         text = (WORKFLOWS / "settings-owner-acceptance.yml").read_text()
         selection = text.split("      - name: Select independently resumable native cases\n", 1)[1].split("\n  acceptance:", 1)[0]
+        from pack_recovery_owner_acceptance import NATIVE_LIMIT_SECONDS as pack_limits
+        from settings_owner_acceptance import NATIVE_LIMIT_SECONDS as settings_limit
+        acceptance = text.split("\n  acceptance:", 1)[1]
+        self.assertIn("    timeout-minutes: ${{ matrix.timeout_minutes }}\n", acceptance)
+        self.assertEqual(acceptance.count("        timeout-minutes: ${{ matrix.native_minutes }}\n"), 2)
+        self.assertEqual(acceptance.count("        timeout-minutes: ${{ matrix.restore_minutes }}\n"), 2)
         code = selection.split("          python3 - <<'PY'\n", 1)[1].split("          PY", 1)[0]
         code = "\n".join(line[10:] for line in code.splitlines())
         groups = {
@@ -555,6 +588,10 @@ class CIWorkflowTests(unittest.TestCase):
                         self.assertEqual(case["baseline_version"], "0.5.16" if family == "packresume172" else "0.5.8")
                         self.assertEqual(case["baseline_profile"], "known-preview172-approved-resume"
                                          if family == "packresume172" else "stable-compatible")
+                        limit = (pack_limits[case["baseline_profile"]] if family != "settings" else settings_limit)
+                        self.assertGreaterEqual(case["native_minutes"] * 60, limit + 60)
+                        self.assertGreater(case["restore_minutes"] * 60, 873)
+                        self.assertGreater(case["timeout_minutes"], case["restore_minutes"] + case["native_minutes"])
             for scope in ("packresume", "packrecovery172100", "packresume172200", "unknown"):
                 output.write_text("")
                 result = subprocess.run([sys.executable, "-c", code], capture_output=True,

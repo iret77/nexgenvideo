@@ -196,7 +196,7 @@ final class EditorViewModel {
     var selectionInspectedObject: InspectedObject? {
         switch activePreviewTab {
         case .referenceImage(let image):
-            return .entity(image.entity)
+            return image.inspectedObject
         case .timeline:
             return InspectedObject.fromSelection(
                 clipIDs: selectedClipIds,
@@ -218,6 +218,15 @@ final class EditorViewModel {
         return AgentTask(title: "Revise: " + label, systemImage: "pencil",
             prompt: "Revise only this selected target: " + target + ". Apply the supplied correction through the existing project tools and respect phase gates.",
             requiresDirection: true, originContext: context.hint)
+    }
+
+    /// Outside the Storyboard and V2 Shot List inspectors, any non-clip object stays inspectable; task capture shares this rule.
+    func productionInspectorPresents(_ object: InspectedObject) -> Bool {
+        guard cockpitTab != .storyboard, !(cockpitTab == .shotlist && usesProductionPlanningV2) else { return false }
+        switch object {
+        case .entity, .look, .shot, .shotUse, .mediaAsset, .projectReference: return true
+        case .clip: return false
+        }
     }
 
     /// Agent grounding: one line describing what the user is currently inspecting/selecting, so scoped
@@ -266,6 +275,9 @@ final class EditorViewModel {
             return "shot \(id) from the shotlist"
         case .shotUse(let shot, let entity):
             return "shot \(shot)'s use of \(entity.kind.rawValue) \(entity.id)"
+        case .projectReference(let id):
+            guard let image = projectReferenceImage(id) else { return "a project reference input" }
+            return "the project reference input \u{201C}\(image.name)\u{201D} (\(image.path))"
         }
     }
 
@@ -971,18 +983,42 @@ final class EditorViewModel {
                 return
             }
             guard !agentService.isComposerBlocked, !agentService.isStreaming else { return }
-            let prompt = reconciliation.agentPrompt
-                ?? "Continue from the next unapproved production phase."
-            let phase = projectState?.nextPhaseName
-            if agentService.sendWorkOrder(
-                .init(title: phase.map { "Continue \(PhaseDisplay.label($0))" } ?? "Continue production",
-                      systemImage: "play", prompt: prompt, phase: phase),
-                direction: "", mentions: []) {
+            let order: AgentTask
+            if let starter = completedWorkflowStarter() {
+                order = .init(title: starter.title, systemImage: "puzzlepiece.extension", prompt: starter.prompt, phase: nil)
+            } else {
+                let prompt = reconciliation.agentPrompt
+                    ?? "Continue from the next unapproved production phase."
+                let phase = projectState?.nextPhaseName
+                order = .init(title: phase.map { "Continue \(PhaseDisplay.label($0))" } ?? "Continue production",
+                              systemImage: "play", prompt: prompt, phase: phase)
+            }
+            if agentService.sendWorkOrder(order, direction: "", mentions: []) {
                 workflowHandoffPending = false
             }
         } else {
             startProduction()
         }
+    }
+
+    /// The pinned pack's own starter once every phase is approved, e.g. the Music Video cover utility.
+    func completedWorkflowStarter() -> PackStarter? {
+        completedWorkflowPack().flatMap { $0.pack.starters(for: $0.progress).first }
+    }
+
+    /// Resolves the completed-workflow starter's id off the main actor; the starter prompt reads packaged documents.
+    func completedWorkflowStarterID() async -> String? {
+        guard let resolved = completedWorkflowPack() else { return nil }
+        return await Task.detached(priority: .utility) { resolved.pack.starters(for: resolved.progress).first?.id }.value
+    }
+
+    private func completedWorkflowPack() -> (pack: any Pack, progress: PackProgress)? {
+        guard let state = projectState, state.isComplete, state.nextPhaseName == nil,
+              let binding = declaredPluginBinding, binding.id == activePluginName,
+              let pack = PackCatalog.pack(named: binding.id), pack.version == binding.version else { return nil }
+        let progress = PackProgress(nextPhase: nil, approvedPhases: state.phases.filter(\.approved).count,
+                                    totalPhases: state.phases.count)
+        return progress.isComplete ? (pack, progress) : nil
     }
 
     private func reportWorkflowPreparationFailure(_ diagnostic: String) {
@@ -1017,6 +1053,7 @@ final class EditorViewModel {
     let generationBatchCoordinator = GenerationBatchCoordinator()
     let phaseSpendApproval = PhaseSpendApprovalController()
     let renderReviewRun = PipelineRenderReviewRun()
+    let phaseApprovalReadiness = PhaseApprovalReadinessModel()
 
     var agentPanelVisible: Bool {
         get { showsAgentActivity }
@@ -1268,6 +1305,8 @@ final class EditorViewModel {
             return findClip(id: id) == nil ? nil : object
         case .mediaAsset(let id):
             return mediaAssets.contains { $0.id == id } ? object : nil
+        case .projectReference(let id):
+            return projectReferenceImage(id) == nil ? nil : object
         default:
             return object
         }

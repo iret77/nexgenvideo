@@ -660,6 +660,7 @@ enum GenerationController {
                         ],
                         prompt: intent,
                         modelId: request.modelId,
+                        modality: request.composerModality,
                         editor: editor)
                 } catch let e as ToolError {
                     throw GenerationRequestError.gate(e.message)
@@ -675,6 +676,7 @@ enum GenerationController {
                         ],
                         prompt: precompiled.text,
                         modelId: request.modelId,
+                        modality: request.composerModality,
                         editor: editor)
                 } catch let e as ToolError {
                     throw GenerationRequestError.gate(e.message)

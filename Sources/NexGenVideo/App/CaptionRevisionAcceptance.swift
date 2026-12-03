@@ -111,7 +111,7 @@ enum CaptionRevisionAcceptance {
             try await driver.click("captions.revision.choice." + id, in: window)
             try await driver.wait("explicit single caption choice") { service.dialogChoiceSelections["caption-revision"] == [id] }
         }
-        func documentUndo(_ target: Timeline, redo: Bool = false) async throws {
+        @discardableResult func documentUndo(_ target: Timeline, redo: Bool = false) async throws -> Bool {
             try await GenericNLEAcceptance.workspace(.edit, editor: editor, window: window, driver: driver)
             try await GenericNLEAcceptance.settledTimeline(in: window, driver: driver)
             guard let clip = editor.timeline.tracks.flatMap(\.clips).first(where: { $0.mediaType == .video }) else {
@@ -120,6 +120,7 @@ enum CaptionRevisionAcceptance {
             try await GenericNLEAcceptance.pointerOnClip(clip, editor: editor, window: window, driver: driver)
             try driver.pressKey(6, characters: redo ? "Z" : "z", modifiers: redo ? [.command, .shift] : .command, in: window)
             try await driver.wait(redo ? "single native caption redo" : "single native caption undo") { editor.timeline == target }
+            return editor.timeline == target
         }
         do {
             try await driver.wait("actual caption viewport and scale") {
@@ -131,7 +132,8 @@ enum CaptionRevisionAcceptance {
             _ = try await propose(.captions)
             guard editor.timeline == baseline else { throw GateBlocked("Preparing caption changes mutated the timeline.") }
             try await dismiss()
-            guard editor.timeline == baseline else { throw GateBlocked("Cancel applied caption changes.") }
+            let cancelPreserved = editor.timeline == baseline && service.pendingDialog == nil
+            guard cancelPreserved else { throw GateBlocked("Cancel applied caption changes.") }
             try save("after-cancel", editor.timeline)
             _ = try await propose(.captions)
             try await choose(first.id)
@@ -140,10 +142,11 @@ enum CaptionRevisionAcceptance {
             let applied = editor.timeline
             var expected = baseline
             expected.tracks[0].clips[0].textContent = "Hello um world"
-            guard applied == expected else { throw GateBlocked("Caption revision changed an unselected row, timing, media or audio.") }
+            let selectiveApplied = applied == expected
+            guard selectiveApplied else { throw GateBlocked("Caption revision changed an unselected row, timing, media or audio.") }
             try save("caption-applied", applied)
-            try await documentUndo(baseline); try save("caption-undo", editor.timeline)
-            try await documentUndo(applied, redo: true); try save("caption-redo", editor.timeline)
+            let captionUndone = try await documentUndo(baseline); try save("caption-undo", editor.timeline)
+            let captionRedone = try await documentUndo(applied, redo: true); try save("caption-redo", editor.timeline)
             _ = try await propose(.captions, suffix: "!")
             try await driver.click("editing.add-text", in: window)
             try await driver.wait("actual independent Add Text") { editor.timeline != applied }
@@ -151,8 +154,10 @@ enum CaptionRevisionAcceptance {
             try save("stale-timeline-before-apply", changed)
             try await choose(first.id); try await driver.click("agent.dialog.confirm", in: window)
             try await driver.wait("visible stale caption timeline refusal") { driver.text("agent.dialog.error", in: window)?.contains("changed") == true }
+            let timelineRefusal = driver.text("agent.dialog.error", in: window) ?? ""
+            let timelineStaleRefused = timelineRefusal.contains("changed") && editor.timeline == changed
             guard editor.timeline == changed else { throw GateBlocked("A stale caption proposal partially applied.") }
-            try driver.record("stale caption timeline refused", fields: ["error": driver.text("agent.dialog.error", in: window) ?? ""])
+            try driver.record("stale caption timeline refused", fields: ["error": timelineRefusal])
             try driver.capture("stale-timeline-refused", target: window)
             try save("stale-timeline-refused", editor.timeline)
             try await dismiss(); try await documentUndo(applied)
@@ -160,12 +165,15 @@ enum CaptionRevisionAcceptance {
             guard let source = editor.mediaResolver.resolveURL(for: voice.id) else { throw GateBlocked("The actual voice source disappeared.") }
             let originalBytes = try await Task.detached { try Data(contentsOf: source) }.value
             let changedBytes = Data(originalBytes.reversed())
+            var sourceStaleRefused = false
             try await Task.detached { try changedBytes.write(to: source, options: .atomic) }.value
             do {
                 try await choose("speech-cuts"); try await driver.click("agent.dialog.confirm", in: window)
                 try await driver.wait("visible stale caption source refusal") { driver.text("agent.dialog.error", in: window)?.contains("changed") == true }
+                let sourceRefusal = driver.text("agent.dialog.error", in: window) ?? ""
+                sourceStaleRefused = sourceRefusal.contains("changed") && editor.timeline == applied
                 guard editor.timeline == applied else { throw GateBlocked("Caption changes applied against changed source bytes.") }
-                try driver.record("stale caption source refused", fields: ["error": driver.text("agent.dialog.error", in: window) ?? "",
+                try driver.record("stale caption source refused", fields: ["error": sourceRefusal,
                     "changedSHA256": FileDigest.sha256(of: changedBytes), "originalSHA256": FileDigest.sha256(of: originalBytes)])
                 try driver.capture("stale-source-refused", target: window)
                 try save("stale-source-refused", editor.timeline)
@@ -187,9 +195,10 @@ enum CaptionRevisionAcceptance {
             try await driver.wait("native speech cut applied") { service.pendingDialog == nil && !service.isStreaming && editor.timeline != speechBefore }
             let cut = editor.timeline
             try requireCut(before: speechBefore, after: cut, captionEdits: removal.edits.captionEdits)
+            let cutMatched = speechBefore.totalFrames == 180 && cut.totalFrames == 150 && cut.tracks.first?.clips.first?.textContent == "Hello world"
             try save("speech-after", cut)
-            try await documentUndo(speechBefore); try save("speech-undo", editor.timeline)
-            try await documentUndo(cut, redo: true); try save("speech-redo", editor.timeline)
+            let speechUndone = try await documentUndo(speechBefore); try save("speech-undo", editor.timeline)
+            let speechRedone = try await documentUndo(cut, redo: true); try save("speech-redo", editor.timeline)
             try driver.capture("linked-speech-cut-undo-redo", target: window)
             guard runtime.failure == nil, speech.calls >= 4 else { throw GateBlocked(runtime.failure ?? "The actual transcript boundary was not called.") }
             let movie = try await export(editor: editor, driver: driver, output: output)
@@ -198,6 +207,7 @@ enum CaptionRevisionAcceptance {
             try driver.pressKey(1, characters: "s", modifiers: .command, in: window)
             try await driver.wait("native revised project saved", seconds: 30) { !document.isDocumentEdited }
             let savedManifest = editor.mediaManifest
+            let savedTimeline = try JSONDecoder().decode(Timeline.self, from: Data(contentsOf: package.appendingPathComponent(Project.timelineFilename)))
             document.close(); closed = true
             let reopened = try await VideoProject.load(from: package, agentService: AgentService(refreshBackendStatusOnInit: false))
             NSDocumentController.shared.addDocument(reopened); reopened.makeWindowControllers()
@@ -205,13 +215,17 @@ enum CaptionRevisionAcceptance {
             guard reopened.editorViewModel.timeline == cut, reopened.editorViewModel.mediaManifest == savedManifest,
                   let reopenedSource = reopened.editorViewModel.mediaResolver.resolveURL(for: voice.id),
                   try FileDigest.sha256(of: reopenedSource) == speech.expectedSHA256 else { throw GateBlocked("Save/reopen changed the approved cut, source bytes or media identities.") }
+            let reopenedExact = savedTimeline == cut && reopened.editorViewModel.timeline == cut && reopened.editorViewModel.mediaManifest == savedManifest
             try JSONEncoder().encode(reopened.editorViewModel.timeline).write(to: output.appendingPathComponent("reopened.json"))
             try JSONEncoder().encode(savedManifest).write(to: output.appendingPathComponent("manifest.json"))
             try JSONSerialization.data(withJSONObject: runtime.calls, options: [.prettyPrinted, .sortedKeys]).write(to: output.appendingPathComponent("tools.json"))
             var result = driver.result()
-            result.merge(["schema": "caption-revision-owner/v1", "nativeCancel": true, "nativeSelectiveApply": true,
-                "nativeSingleUndoRedo": true, "nativeTimelineStaleRefusal": true, "nativeSourceStaleRefusal": true,
-                "nativeSpeechCuts": true, "nativeSaveAndReopen": true, "liveAgent": false, "liveTranscription": false,
+            let claims: [String: Bool] = ["nativeCancel": cancelPreserved, "nativeSelectiveApply": selectiveApplied,
+                "nativeSingleUndoRedo": captionUndone && captionRedone, "nativeTimelineStaleRefusal": timelineStaleRefused,
+                "nativeSourceStaleRefusal": sourceStaleRefused, "nativeSpeechCuts": cutMatched && speechUndone && speechRedone,
+                "nativeSaveAndReopen": reopenedExact]
+            for (key, value) in claims { result[key] = value }
+            result.merge(["schema": "caption-revision-owner/v1", "liveAgent": false, "liveTranscription": false,
                 "speechCalls": speech.calls, "sourceSHA256": speech.expectedSHA256,
                 "proposalCount": runtime.proposals, "movie": movie.lastPathComponent,
                 "decoded": try JSONSerialization.jsonObject(with: JSONEncoder().encode(decoded))]) { _, new in new }

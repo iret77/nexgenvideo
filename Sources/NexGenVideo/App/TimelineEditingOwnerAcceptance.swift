@@ -275,8 +275,12 @@ enum TimelineEditingOwnerAcceptance {
 
     private static func revealFrame(_ frame: Int, view: TimelineView, window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
         for _ in 0..<30 {
-            let x = view.geometry.xForFrame(frame)
-            if x > view.visibleRect.minX + 20, x < view.visibleRect.maxX - 20 { return }
+            let x = view.geometry.xForFrame(frame), visible = view.visibleRect
+            if x > visible.minX + 20, x < visible.maxX - 20 { return }
+            // At an edge (clip origins sit up to half a point off it) the margin cannot grow; a pan that cannot move never arrives.
+            let towardStart = x < visible.midX
+            if visible.insetBy(dx: 1, dy: 0).contains(NSPoint(x: x, y: visible.midY)),
+               towardStart ? visible.minX < 1 : visible.maxX > view.bounds.maxX - 1 { return }
             try await GenericNLEAcceptance.timelineWheel(x < view.visibleRect.midX ? 60 : -60, .horizontal, view: view, window: window, driver: driver)
         }
         throw GateBlocked("The timeline frame cannot be reached by native wheel input.")
@@ -284,8 +288,11 @@ enum TimelineEditingOwnerAcceptance {
 
     private static func revealRow(_ row: Int, view: TimelineView, window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
         for _ in 0..<30 {
-            let y = view.geometry.trackY(at: row) + view.geometry.trackHeight(at: row) / 2
-            if y > view.visibleRect.minY + view.geometry.rulerHeight + 4, y < view.visibleRect.maxY - 4 { return }
+            let y = view.geometry.trackY(at: row) + view.geometry.trackHeight(at: row) / 2, visible = view.visibleRect
+            if y > visible.minY + view.geometry.rulerHeight + 4, y < visible.maxY - 4 { return }
+            let towardTop = y < visible.midY
+            if y > visible.minY + view.geometry.rulerHeight, y < visible.maxY,
+               towardTop ? visible.minY < 1 : visible.maxY > view.bounds.maxY - 1 { return }
             try await GenericNLEAcceptance.timelineWheel(y < view.visibleRect.midY ? 60 : -60, .vertical, view: view, window: window, driver: driver)
         }
         throw GateBlocked("The timeline row cannot be reached by native wheel input.")

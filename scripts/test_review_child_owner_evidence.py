@@ -220,6 +220,17 @@ class ReviewChildOwnerEvidenceTests(unittest.TestCase):
         self.update_record("claudeCode", lambda record: record["native"].update(interactions=[row for row in record["native"]["interactions"] if row.get("label") != "actual Cancel waits for owned shutdown"]))
         with self.assertRaisesRegex(ValueError, "Cancel did not wait"): validate(self.root)
 
+    def test_released_registry_or_phase_lease_cannot_prove_owned_shutdown(self):
+        for key in ("registryActive", "phaseLeaseHeld"):
+            original = json.loads((self.root / "review-child-owner-result.json").read_text())
+            def change(record):
+                next(row for row in record["native"]["interactions"] if row.get("label") == "actual Cancel waits for owned shutdown")["evidence"][key] = False
+            self.update_record("anthropicAPI", change)
+            with self.assertRaisesRegex(ValueError, "Cancel did not wait"): validate(self.root)
+            put(self.root / "review-child-owner-result.json", original)
+            previous = next(row for row in original["backends"] if row["backend"] == "anthropicAPI")
+            put(self.root / "anthropicAPI/backend-result.json", previous); put(self.root / "anthropicAPI/native.json", {**previous["native"], "failure": None})
+
     def test_retained_failure_log_refuses_even_with_true_success_record(self):
         native = self.root / "anthropicAPI/native.json"
         value = json.loads(native.read_text()); value["failure"] = "Actual isolated fixture failure"; put(native, value)

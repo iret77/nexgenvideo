@@ -136,7 +136,7 @@ struct GenerationPackageInputs: Codable, Sendable, Equatable {
             throw GenerationRequestError.gate("The reference is not part of this generation request.")
         }
         let label = reference.displayName ?? "Unnamed reference"
-        if !reference.assetID.hasPrefix("pipeline-reference:"), !reference.assetID.hasPrefix("frame-reference:") {
+        if !isProjectReference(reference) {
             guard let asset = editor.mediaAssets.first(where: { $0.id == reference.assetID && $0.type.rawValue == reference.type }) else {
                 throw GenerationRequestError.gate("Reference ‘\(label)’ is no longer in the media library. Restore it or revise the request.")
             }
@@ -155,30 +155,7 @@ struct GenerationPackageInputs: Codable, Sendable, Equatable {
         guard let home = editor.workingRoot, let root = DataRootResolver.dataRoot(of: home) else {
             throw GenerationRequestError.gate("Reference ‘\(label)’ is no longer in the media library. Restore it or revise the request.")
         }
-        let path: String?
-        if reference.assetID.hasPrefix("pipeline-reference:") {
-            if let routing = package.payload.routing {
-                guard let binding = routing.orderedBindings.first(where: {
-                    $0.mediaAssetID == reference.assetID && $0.modalityID == reference.type
-                        && $0.sha256 == reference.sourceSHA256
-                        && reference.assetID == "pipeline-reference:\($0.path)"
-                }) else {
-                    throw GenerationRequestError.gate("Reference ‘\(label)’ no longer matches its approved project path. Prepare the request again.")
-                }
-                path = binding.path
-            } else {
-                path = reference.type == "image" ? String(reference.assetID.dropFirst("pipeline-reference:".count)) : nil
-            }
-        } else if let plan = package.payload.generationInput.frameReferencePlan,
-                  let binding = plan.bindings.enumerated().first(where: {
-                      "frame-reference:\($0.offset):\($0.element.sha256)" == reference.assetID
-                          && $0.element.sha256 == reference.sourceSHA256 && reference.type == "image"
-                  })?.element {
-            path = binding.path
-        } else {
-            path = nil
-        }
-        guard let path else {
+        guard let path = try projectReferencePath(reference, package: package) else {
             throw GenerationRequestError.gate("Reference ‘\(label)’ is no longer in the media library. Restore it or revise the request.")
         }
         let url: URL
@@ -225,4 +202,68 @@ struct GenerationPackageInputs: Codable, Sendable, Equatable {
     }
 
     private static func manifestPath(_ id: String) -> String { "generation-packages/\(id).inputs.json" }
+}
+
+extension GenerationPackageInputs {
+    struct ProjectReference: Sendable, Equatable {
+        let id: String
+        let path: String
+        let url: URL
+        let name: String
+        let type: ClipType
+        let sha256: String
+    }
+
+    enum ProjectReferenceStatus: Sendable, Equatable {
+        case verified(ProjectReference)
+        case missing
+        case changed
+        case unverifiable
+    }
+
+    static func isProjectReference(_ reference: GenerationReferenceReceipt) -> Bool {
+        reference.assetID.hasPrefix("pipeline-reference:") || reference.assetID.hasPrefix("frame-reference:")
+    }
+
+    static func projectReferencePath(_ reference: GenerationReferenceReceipt, package: GenerationPackageV1) throws -> String? {
+        if reference.assetID.hasPrefix("pipeline-reference:") {
+            guard let routing = package.payload.routing else {
+                return reference.type == "image" ? String(reference.assetID.dropFirst("pipeline-reference:".count)) : nil
+            }
+            guard let binding = routing.orderedBindings.first(where: {
+                $0.mediaAssetID == reference.assetID && $0.modalityID == reference.type
+                    && $0.sha256 == reference.sourceSHA256
+                    && reference.assetID == "pipeline-reference:\($0.path)"
+            }) else {
+                throw GenerationRequestError.gate("Reference ‘\(reference.displayName ?? "Unnamed reference")’ no longer matches its approved project path. Prepare the request again.")
+            }
+            return binding.path
+        }
+        guard reference.assetID.hasPrefix("frame-reference:"),
+              let plan = package.payload.generationInput.frameReferencePlan else { return nil }
+        return plan.bindings.enumerated().first(where: {
+            "frame-reference:\($0.offset):\($0.element.sha256)" == reference.assetID
+                && $0.element.sha256 == reference.sourceSHA256 && reference.type == "image"
+        })?.element.path
+    }
+
+    /// Nil for a library reference.
+    static func projectReferenceStatus(_ reference: GenerationReferenceReceipt, package: GenerationPackageV1,
+                                       home: URL) -> ProjectReferenceStatus? {
+        guard isProjectReference(reference) else { return nil }
+        guard package.payload.references.contains(reference),
+              let path = try? projectReferencePath(reference, package: package),
+              let type = ClipType(rawValue: reference.type),
+              ClipType(fileExtension: URL(fileURLWithPath: path).pathExtension.lowercased()) == type else { return .unverifiable }
+        guard let root = DataRootResolver.dataRoot(of: home) else { return .missing }
+        let url: URL
+        do { url = try ProjectLocalFile.resolve(path, dataRoot: root) }
+        catch ProjectLocalFileError.missingOrNonRegularFile { return .missing }
+        catch { return .unverifiable }
+        guard let digest = try? FileDigest.sha256(of: url) else { return .unverifiable }
+        guard digest == reference.sourceSHA256 else { return .changed }
+        return .verified(ProjectReference(id: reference.assetID, path: path, url: url,
+            name: MediaFilename.display(originalFilename: reference.displayName, name: url.lastPathComponent, storageURL: url),
+            type: type, sha256: digest))
+    }
 }

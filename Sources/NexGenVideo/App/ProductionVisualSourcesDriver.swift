@@ -10,6 +10,7 @@ final class ProductionVisualSourcesDriver {
         case button
         case buttonOrGestureSurface
         case hoveredButton
+        case hoveredGestureSurface
     }
 
     let window: NSWindow
@@ -21,6 +22,10 @@ final class ProductionVisualSourcesDriver {
     private var latestField: [String: Any] = [:]
     private var accessibilityFailure: String?
     var settleLimit = NativeInputSettling.limitSeconds
+    // A window may render from an injected defaults store instead of the standard one.
+    var interfaceScale: @MainActor () -> Double = {
+        AppTheme.Typography.validatedScale(UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey))
+    }
 
     init(window: NSWindow, output: URL, name: String) {
         self.window = window; self.output = output; self.name = name
@@ -278,7 +283,13 @@ final class ProductionVisualSourcesDriver {
     }
 
     static func ownsWheelHit(_ hit: NSView, scroll: NSScrollView) -> Bool {
-        (hit as? NSScrollView ?? hit.enclosingScrollView) === scroll
+        // An embedded player consumes wheel events instead of passing them to the page scroll.
+        var view: NSView? = hit
+        while let current = view, current !== scroll {
+            if current is AVPlayerView { return false }
+            view = current.superview
+        }
+        return (hit as? NSScrollView ?? hit.enclosingScrollView) === scroll
     }
 
     private func ownsWheel(at point: NSPoint, clip: NSClipView, scroll: NSScrollView, root: NSView, window: NSWindow) -> Bool {
@@ -287,16 +298,80 @@ final class ProductionVisualSourcesDriver {
         return Self.ownsWheelHit(hit, scroll: scroll)
     }
 
-    private func exposedWheelPoint(in clip: NSClipView, scroll: NSScrollView, root: NSView, window: NSWindow) -> NSPoint? {
-        let visible = clip.visibleRect
-        let fractions: [CGFloat] = [0.5, 0.25, 0.75, 0.1, 0.9]
-        for y in fractions {
-            for x in fractions {
-                let point = NSPoint(x: visible.minX + visible.width * x, y: visible.minY + visible.height * y)
-                if ownsWheel(at: point, clip: clip, scroll: scroll, root: root, window: window) { return point }
+    // An embedded player takes the wheel once scrolling carries it under the pointer, so a point whose path misses every player wins.
+    private func exposedWheelPoint(in clip: NSClipView, scroll: NSScrollView, root: NSView, window: NSWindow,
+                                   travel: CGFloat = 0, horizontal: Bool = false) -> NSPoint? {
+        let owned = wheelCandidates(in: clip).lazy.filter { self.ownsWheel(at: $0, clip: clip, scroll: scroll, root: root, window: window) }
+        guard travel != 0 else { return owned.first }
+        let players = playerFrames(in: scroll, clip: clip)
+        let sign: CGFloat = travel > 0 ? 1 : -1
+        let reach = travel + sign * (horizontal ? clip.bounds.width : clip.bounds.height)
+        func clear(_ point: NSPoint) -> Bool {
+            let start = horizontal ? point.x : point.y
+            let path = min(start, start + reach)...max(start, start + reach)
+            // Only a player in line with the pointer can pass under it.
+            return players.allSatisfy { frame in
+                let inLine = horizontal ? (frame.minY...frame.maxY).contains(point.y) : (frame.minX...frame.maxX).contains(point.x)
+                return !inLine || !path.overlaps(horizontal ? frame.minX...frame.maxX : frame.minY...frame.maxY)
             }
         }
-        return nil
+        let beside = playerGapCandidates(in: clip, players: players, horizontal: horizontal).lazy
+            .filter { self.ownsWheel(at: $0, clip: clip, scroll: scroll, root: root, window: window) }
+        return owned.first(where: clear) ?? beside.first(where: clear) ?? owned.first
+    }
+
+    // A player spanning every grid column still leaves the strips beside it as a path the player never crosses.
+    private func playerGapCandidates(in clip: NSClipView, players: [NSRect], horizontal: Bool) -> [NSPoint] {
+        let visible = clip.visibleRect
+        let lower = horizontal ? visible.minY : visible.minX, upper = horizontal ? visible.maxY : visible.maxX
+        var cursor = lower, gaps: [CGFloat] = []
+        for (start, end) in players.map({ horizontal ? ($0.minY, $0.maxY) : ($0.minX, $0.maxX) }).sorted(by: { $0.0 < $1.0 })
+        where cursor < upper {
+            let stop = min(start, upper)
+            if stop - cursor >= 2 { gaps.append((cursor + stop) / 2) }
+            cursor = max(cursor, end)
+        }
+        if upper - cursor >= 2 { gaps.append((cursor + upper) / 2) }
+        return Self.wheelRows.flatMap { fraction in gaps.map { gap in
+            horizontal ? NSPoint(x: visible.minX + visible.width * fraction, y: gap)
+                : NSPoint(x: gap, y: visible.minY + visible.height * fraction)
+        } }
+    }
+
+    private func playerFrames(in scroll: NSScrollView, clip: NSClipView) -> [NSRect] {
+        views(scroll).filter { $0 is AVPlayerView && !$0.isHiddenOrHasHiddenAncestor }.map { $0.convert($0.bounds, to: clip) }.filter {
+            [$0.minX, $0.minY, $0.width, $0.height].allSatisfy(\.isFinite) && $0.width > 0 && $0.height > 0
+        }
+    }
+
+    // Finer rows follow the coarse grid so a narrow strip beside a large embedded player is still found.
+    private static let wheelColumns: [CGFloat] = [0.5, 0.25, 0.75, 0.1, 0.9]
+    private static let wheelRows: [CGFloat] = wheelColumns + (1..<32).map { CGFloat($0) / 32 }.filter { !wheelColumns.contains($0) }
+
+    private func wheelCandidates(in clip: NSClipView) -> [NSPoint] {
+        let visible = clip.visibleRect
+        return Self.wheelRows.flatMap { y in
+            Self.wheelColumns.map { x in NSPoint(x: visible.minX + visible.width * x, y: visible.minY + visible.height * y) }
+        }
+    }
+
+    private func wheelCandidateEvidence(in clip: NSClipView, scroll: NSScrollView, root: NSView, window: NSWindow) -> [[String: Any]] {
+        wheelCandidates(in: clip).map { point in
+            var fields: [String: Any] = ["point": [Double(point.x), Double(point.y)], "inBounds": clip.bounds.contains(point)]
+            guard let hit = root.hitTest(clip.convert(point, to: root.superview)) else { fields["hit"] = NSNull(); return fields }
+            var player = false
+            var view: NSView? = hit
+            while let current = view, current !== scroll { player = player || current is AVPlayerView; view = current.superview }
+            let nearest = hit as? NSScrollView ?? hit.enclosingScrollView
+            fields["hit"] = String(reflecting: type(of: hit))
+            fields["hitFrame"] = rect(hit.convert(hit.bounds, to: root))
+            fields["insideScroll"] = hit === scroll || hit.isDescendant(of: scroll)
+            fields["scrollInsideHit"] = scroll.isDescendant(of: hit)
+            fields["nearestScroll"] = nearest.map { ($0 === scroll ? "target" : String(reflecting: type(of: $0))) as Any } ?? NSNull()
+            fields["playerAncestor"] = player
+            fields["owns"] = Self.ownsWheelHit(hit, scroll: scroll)
+            return fields
+        }
     }
 
     static func revealWheelDelta(distance: CGFloat, flipped: Bool, viewport: CGFloat, prior: WheelResponse?) -> Int32 {
@@ -320,26 +395,25 @@ final class ProductionVisualSourcesDriver {
         guard let root = target.contentView else { throw GateBlocked("The native content view disappeared.") }
         var previousClip: NSClipView?
         var previousDocument: NSView?
+        var previousHorizontal = false
         var response: WheelResponse?
         // A lazy stack drops a row a step scrolled past; its last document frame stays the target of the next step.
         var lost: (scroll: NSScrollView, document: NSView, frame: NSRect)?
         var windowSettle: [String: Any]?, unreportedSettle: [String: Any]?
+        var awaitedLayout = false
         for _ in 0..<45 {
             root.layoutSubtreeIfNeeded()
             let view = probe(id, in: target)
             if let view, fullyVisible(view, root: root) { return }
             let scroll: NSScrollView, frame: NSRect
             if let view {
-                var ancestor = view.superview
-                var clipping: NSScrollView?
-                while let current = ancestor {
-                    if let candidate = current as? NSScrollView,
-                       !candidate.contentView.bounds.contains(view.convert(view.bounds, to: candidate.contentView)) {
-                        clipping = candidate; break
+                guard let clipping = clippingScroll(of: view) else {
+                    if !awaitedLayout, try await revealableAfterLayout(id, in: target, root: root) {
+                        awaitedLayout = true
+                        continue
                     }
-                    ancestor = current.superview
+                    throw GateBlocked("Control is outside the native window without a scroll path: " + id)
                 }
-                guard let clipping else { throw GateBlocked("Control is outside the native window without a scroll path: " + id) }
                 scroll = clipping
                 frame = view.convert(view.bounds, to: clipping.contentView)
                 lost = nil
@@ -357,22 +431,31 @@ final class ProductionVisualSourcesDriver {
                 throw GateBlocked("Control exceeds its scroll viewport: " + id)
             }
             guard let document = scroll.documentView else { throw GateBlocked("The native scroll document disappeared: " + id) }
-            let distance = frame.midY - clip.bounds.midY
-            guard distance.isFinite, frame.maxY > clip.bounds.maxY || frame.minY < clip.bounds.minY else {
+            let vertical = frame.maxY > clip.bounds.maxY || frame.minY < clip.bounds.minY
+            let horizontal = !vertical && (frame.maxX > clip.bounds.maxX || frame.minX < clip.bounds.minX)
+            let distance = vertical ? frame.midY - clip.bounds.midY : frame.midX - clip.bounds.midX
+            guard distance.isFinite, vertical || horizontal else {
                 let targetInWindow: [Double] = view.map { rect($0.convert($0.bounds, to: nil)) } ?? []
                 try record("unreachable scroll target", fields: ["id": id, "window": target.windowNumber,
                     "targetInClip": rect(frame), "clipBounds": rect(clip.bounds), "documentFrame": rect(document.frame),
                     "targetInWindow": targetInWindow, "controlLost": view == nil,
+                    "controlHidden": view?.isHiddenOrHasHiddenAncestor == true,
                     "backingScale": target.backingScaleFactor])
-                throw GateBlocked("The control cannot be revealed by vertical scrolling: " + id)
+                throw GateBlocked("The control cannot be revealed by scrolling: " + id)
             }
             let targetInDocument = clip.convert(frame, to: document)
-            let prior = previousClip === clip && previousDocument === document ? response : nil
-            let delta = Self.revealWheelDelta(distance: distance, flipped: clip.isFlipped, viewport: clip.bounds.height, prior: prior)
+            let prior = previousClip === clip && previousDocument === document && previousHorizontal == horizontal ? response : nil
+            // Clip origins grow rightwards, so the horizontal axis behaves like a flipped vertical one.
+            let delta = Self.revealWheelDelta(distance: distance, flipped: horizontal || clip.isFlipped,
+                                              viewport: horizontal ? clip.bounds.width : clip.bounds.height, prior: prior)
             let visibleArea = clip.visibleRect
-            guard let wheelPoint = exposedWheelPoint(in: clip, scroll: scroll, root: root, window: target) else {
+            guard let wheelPoint = exposedWheelPoint(in: clip, scroll: scroll, root: root, window: target,
+                                                     travel: distance, horizontal: horizontal) else {
                 try record("scroll viewport has no exposed input point", fields: ["id": id, "viewport": rect(visibleArea),
-                    "window": target.windowNumber, "scroll": String(describing: ObjectIdentifier(scroll))])
+                    "window": target.windowNumber, "key": target.isKeyWindow, "scroll": String(describing: ObjectIdentifier(scroll)),
+                    "clipBounds": rect(clip.bounds), "clipInRoot": rect(clip.convert(clip.bounds, to: root)), "flipped": clip.isFlipped,
+                    "players": views(scroll).filter { $0 is AVPlayerView }.map { rect($0.convert($0.bounds, to: root)) },
+                    "candidates": wheelCandidateEvidence(in: clip, scroll: scroll, root: root, window: target)])
                 throw GateBlocked("The scroll viewport has no exposed wheel target: " + id)
             }
             let point = target.convertPoint(toScreen: clip.convert(wheelPoint, to: nil))
@@ -396,7 +479,7 @@ final class ProductionVisualSourcesDriver {
             let posted: Bool
             do {
                 posted = try await postWheel(delta: delta, at: CGPoint(x: point.x, y: screen.frame.height - point.y),
-                                             in: target, transaction: transaction) {
+                                             in: target, transaction: transaction, horizontal: horizontal) {
                     guard target.contentView === root, target.isKeyWindow else { throw GateBlocked("The scroll window changed: " + id) }
                     root.layoutSubtreeIfNeeded()
                     if let view {
@@ -418,7 +501,7 @@ final class ProductionVisualSourcesDriver {
                 throw error
             }
             if !posted {
-                try await waitForPresentation(of: target, control: view == nil ? nil : id)
+                try await waitForPresentation(of: target, control: settledProbe(id, in: target) == nil ? nil : id)
                 previousClip = nil
                 response = nil
                 continue
@@ -443,7 +526,8 @@ final class ProductionVisualSourcesDriver {
                 try await wait("native scroll ended with settled target geometry " + id, seconds: 2) {
                     root.layoutSubtreeIfNeeded()
                     let control = self.settledProbe(id, in: target)
-                    let absent = control == nil && self.probe(id, in: target) == nil
+                    // A lazy stack may hide or drop a row scrolled out of view; either way no shown control remains.
+                    let absent = control == nil && self.shownProbes(id, in: target).isEmpty
                     guard completion.ended, target.contentView === root, control != nil || absent,
                           control.map({ $0.window === target }) ?? true, scroll.window === target, scroll.contentView === clip,
                           scroll.documentView === document else {
@@ -487,14 +571,24 @@ final class ProductionVisualSourcesDriver {
                     "sameDocument": scroll.documentView === document, "before": NSStringFromRect(originalBounds),
                     "after": NSStringFromRect(clip.bounds), "documentFrame": NSStringFromRect(document.frame),
                     "targetFrame": targetFrame, "stableSamples": stableSamples,
-                    "stableSeconds": stableSince.map { ProcessInfo.processInfo.systemUptime - $0 } ?? 0])
+                    "stableSeconds": stableSince.map { ProcessInfo.processInfo.systemUptime - $0 } ?? 0,
+                    "wheelPoint": [Double(wheelPoint.x), Double(wheelPoint.y)], "delta": delta,
+                    "players": playerFrames(in: scroll, clip: clip).map(rect),
+                    "probes": views(root).filter { $0 is AppRelaunchClickProbeView && $0.identifier?.rawValue == id }.map { probe in
+                        ["hidden": probe.isHiddenOrHasHiddenAncestor, "bounds": rect(probe.bounds),
+                         "inRoot": rect(probe.convert(probe.bounds, to: root)), "sameWindow": probe.window === target,
+                         "sameScroll": probe.enclosingScrollView === scroll, "original": probe === view] as [String: Any]
+                    }])
                 throw error
             }
             previousClip = clip
             previousDocument = document
-            response = WheelResponse(delta: delta, displacement: clip.bounds.minY - before.y)
+            previousHorizontal = horizontal
+            response = WheelResponse(delta: delta, displacement: horizontal ? clip.bounds.minX - before.x : clip.bounds.minY - before.y)
             if settledControl == nil { lost = (scroll: scroll, document: document, frame: targetInDocument) }
-            interactions.append(["kind": "wheel", "id": id, "delta": delta, "windowSettle": unreportedSettle ?? [:],
+            interactions.append(["kind": "wheel", "id": id, "delta": delta, "axis": horizontal ? "horizontal" : "vertical",
+                "wheelPoint": [Double(wheelPoint.x), Double(wheelPoint.y)], "players": playerFrames(in: scroll, clip: clip).map(rect),
+                "windowSettle": unreportedSettle ?? [:],
                 "before": [before.x, before.y], "after": [clip.bounds.origin.x, clip.bounds.origin.y],
                 "nativeScrollEnded": completion.ended, "settledGeometry": previousGeometry.map(rect),
                 "controlReplaced": settledControl !== view, "controlLost": settledControl == nil,
@@ -503,7 +597,45 @@ final class ProductionVisualSourcesDriver {
                 "settledGeometrySeconds": ProcessInfo.processInfo.systemUptime - (stableSince ?? ProcessInfo.processInfo.systemUptime)])
             unreportedSettle = nil
         }
+        try record("wheel input exhausted", fields: ["id": id, "probes": views(root).filter {
+            $0 is AppRelaunchClickProbeView && $0.identifier?.rawValue == id
+        }.map { ["hidden": $0.isHiddenOrHasHiddenAncestor, "inRoot": rect($0.convert($0.bounds, to: root))] as [String: Any] }])
         throw GateBlocked("Wheel input did not reveal the complete control: " + id)
+    }
+
+    private func clippingScroll(of view: NSView) -> NSScrollView? {
+        var ancestor = view.superview
+        while let current = ancestor {
+            if let candidate = current as? NSScrollView,
+               !candidate.contentView.bounds.contains(view.convert(view.bounds, to: candidate.contentView)) { return candidate }
+            ancestor = current.superview
+        }
+        return nil
+    }
+
+    // A control in a just-presented workspace can report a provisional frame until its layout settles.
+    private func revealableAfterLayout(_ id: String, in target: NSWindow, root: NSView) async throws -> Bool {
+        let began = ProcessInfo.processInfo.systemUptime
+        var observed: [String: Any] = [:]
+        while ProcessInfo.processInfo.systemUptime - began < settleLimit {
+            try await Task.sleep(for: .milliseconds(50))
+            root.layoutSubtreeIfNeeded()
+            guard let view = probe(id, in: target) else { return true }
+            if fullyVisible(view, root: root) || clippingScroll(of: view) != nil { return true }
+            var clips: [[Double]] = []
+            var ancestor = view.superview
+            while let current = ancestor {
+                if let clip = current as? NSClipView { clips.append(rect(clip.convert(clip.bounds, to: root))) }
+                ancestor = current.superview
+            }
+            let probes = views(root).filter { $0 is AppRelaunchClickProbeView && $0.identifier?.rawValue == id }
+            observed = ["frame": rect(view.convert(view.bounds, to: root)), "rootBounds": rect(root.bounds),
+                "hidden": view.isHiddenOrHasHiddenAncestor, "clipViews": clips, "window": target.windowNumber,
+                "probes": probes.map { ["frame": rect($0.convert($0.bounds, to: root)), "hidden": $0.isHiddenOrHasHiddenAncestor] }]
+        }
+        try record("control outside the window without a scroll path", fields: ["id": id,
+            "waitedSeconds": ProcessInfo.processInfo.systemUptime - began, "last": observed])
+        return false
     }
 
     func postWheel(delta: Int32, at location: CGPoint, in target: NSWindow, transaction: UUID? = nil) async throws {
@@ -518,13 +650,13 @@ final class ProductionVisualSourcesDriver {
     }
 
     private func postWheel(delta: Int32, at location: CGPoint, in target: NSWindow, transaction: UUID?,
-                           ifNeeded: () throws -> Bool) async throws -> Bool {
+                           horizontal: Bool = false, ifNeeded: () throws -> Bool) async throws -> Bool {
         let token = try transaction ?? NativeAcceptancePointer.claim()
         defer { if transaction == nil { NativeAcceptancePointer.release(token) } }
         guard CGPreflightPostEventAccess() else { throw GateBlocked("Native wheel input needs event-posting permission.") }
         try await ProductionNativeReadingAcceptance.movePointer(to: location, window: target, driver: self, transaction: token)
         guard try ifNeeded() else { return false }
-        for event in try HangDiagnosticReplay.scrollGestureEvents(delta: delta, location: location) {
+        for event in try HangDiagnosticReplay.scrollGestureEvents(delta: delta, location: location, horizontal: horizontal) {
             guard let input = event.cgEvent else { throw GateBlocked("The native wheel event is unavailable.") }
             input.post(tap: .cghidEventTap)
             try await Task.sleep(for: .milliseconds(30))
@@ -534,23 +666,50 @@ final class ProductionVisualSourcesDriver {
 
     func measureFont(_ id: String, in target: NSWindow, scale: Double) async throws -> Double {
         try await reveal(id, in: target)
-        guard let frame = WorkspaceUIAcceptance.probeFrame(identifier: id, in: target), let root = target.contentView else {
-            throw GateBlocked("The typography control is unavailable: " + id)
+        // Text entry resolves the same owner, so the measured font is the one the user types in.
+        var owner: NSView?
+        var size: CGFloat?
+        do {
+            try await wait("typography owner " + id) {
+                owner = editableOwner(id, in: target).flatMap { $0.visibleRect.isEmpty ? nil : $0 }
+                size = (owner as? NSTextField)?.font?.pointSize ?? (owner as? NSTextView)?.font?.pointSize
+                return size != nil
+            }
+        } catch is GateBlocked {
+            throw typographyRefusal("The typography control is unavailable: " + id, id: id, owner: owner, scale: scale, in: target)
         }
-        let fields = views(root).compactMap { view -> (CGFloat?, String)? in
-            guard !view.isHiddenOrHasHiddenAncestor, !view.visibleRect.isEmpty,
-                  frame.insetBy(dx: -1, dy: -1).contains(view.convert(view.visibleRect, to: root)) else { return nil }
-            if let field = view as? NSTextField, field.isEditable { return (field.font?.pointSize, "text-field") }
-            if let text = view as? NSTextView, text.isEditable, !text.isFieldEditor { return (text.font?.pointSize, "text-view") }
-            return nil
+        guard let measured = owner, let points = size, abs(points - AppTheme.Typography.ui * scale) < 0.5 else {
+            throw typographyRefusal("The rendered typography does not match the requested scale: " + id,
+                                    id: id, owner: owner, scale: scale, in: target)
         }
-        guard fields.count == 1, let size = fields[0].0,
-              abs(size - AppTheme.Typography.ui * scale) < 0.5 else {
-            throw GateBlocked("The rendered typography does not match the requested scale: " + id)
+        try record("rendered typography", fields: ["id": id, "pointSize": points, "baseSize": AppTheme.Typography.ui, "scale": scale,
+            "controlKind": measured is NSTextField ? "text-field" : "text-view", "window": target.windowNumber])
+        return Double(points)
+    }
+
+    private func typographyRefusal(_ message: String, id: String, owner: NSView?, scale: Double, in target: NSWindow) -> GateBlocked {
+        func finite(_ value: NSRect) -> Any {
+            [value.minX, value.minY, value.width, value.height].allSatisfy(\.isFinite) ? rect(value) : NSNull()
         }
-        try record("rendered typography", fields: ["id": id, "pointSize": size, "baseSize": AppTheme.Typography.ui, "scale": scale,
-            "controlKind": fields[0].1, "window": target.windowNumber])
-        return Double(size)
+        if let root = target.contentView, let frame = WorkspaceUIAcceptance.probeFrame(identifier: id, in: target) {
+            let candidates = views(root).compactMap { view -> [String: Any]? in
+                let field = view as? NSTextField, text = view as? NSTextView
+                guard field != nil || text != nil else { return nil }
+                let container = NativeAcceptancePointer.editingContainer(of: view)
+                let bounds = container.convert(container.bounds, to: root)
+                guard bounds.intersects(frame) else { return nil }
+                return ["class": String(describing: type(of: view)), "editable": field?.isEditable ?? text?.isEditable ?? false,
+                    "fieldEditor": text?.isFieldEditor ?? false, "containerFrame": finite(bounds),
+                    "inside": frame.insetBy(dx: -1, dy: -1).contains(bounds),
+                    "coversCentre": bounds.contains(NSPoint(x: frame.midX, y: frame.midY)),
+                    "visible": finite(view.convert(view.visibleRect, to: root)), "hidden": view.isHiddenOrHasHiddenAncestor,
+                    "pointSize": (field?.font?.pointSize ?? text?.font?.pointSize).map { Double($0) } as Any? ?? NSNull()]
+            }
+            try? record("rendered typography refused", fields: ["id": id, "probe": finite(frame), "scale": scale,
+                "owner": owner.map { String(describing: type(of: $0)) } ?? "none", "candidates": candidates,
+                "firstResponder": target.firstResponder.map { String(describing: type(of: $0)) } ?? "none"])
+        }
+        return GateBlocked(message)
     }
 
     func click(_ id: String, in target: NSWindow, enabled: Bool = true, fraction: NSPoint = .init(x: 0.5, y: 0.5),
@@ -560,10 +719,47 @@ final class ProductionVisualSourcesDriver {
         try await click(id, in: target, enabled: enabled, fraction: fraction, transaction: transaction, preDown: preDown)
     }
 
+    func clickField(_ id: String, in target: NSWindow) async throws {
+        let transaction = try NativeAcceptancePointer.claim()
+        defer { NativeAcceptancePointer.release(transaction) }
+        try await click(id, in: target, transaction: transaction, editingText: true)
+    }
+
     private func click(_ id: String, in target: NSWindow, enabled: Bool = true,
                        fraction: NSPoint = .init(x: 0.5, y: 0.5), transaction: UUID,
                        localButton: (title: String, target: LocalButtonTarget)? = nil, editingText: Bool = false,
                        preDown: (() -> Bool)? = nil) async throws {
+        // Late asynchronous layout can move a settled control before Down; nothing was pressed, so approach it again.
+        var refused: [[String: Any]] = []
+        while true {
+            let start = interactions.count
+            do {
+                try await clickAttempt(id, in: target, enabled: enabled, fraction: fraction, transaction: transaction,
+                                       localButton: localButton, editingText: editingText, preDown: preDown)
+                if !refused.isEmpty, let index = interactions[start...].lastIndex(where: {
+                    $0["kind"] as? String == "pointer" && $0["id"] as? String == id
+                }) {
+                    interactions[index]["refusedApproaches"] = refused
+                    try persist()
+                }
+                return
+            } catch is NativeAcceptancePointer.MovedBeforeDown {
+                refused.append(["attempt": refused.count + 1, "interactions": Array(interactions[start...])])
+                interactions.removeSubrange(start...)
+                guard refused.count < 3 else {
+                    interactions.append(["kind": "pointer-refused", "id": id, "refusedApproaches": refused])
+                    try persist()
+                    throw GateBlocked("The actual system pointer or original control changed before Down.")
+                }
+                try persist()
+            }
+        }
+    }
+
+    private func clickAttempt(_ id: String, in target: NSWindow, enabled: Bool,
+                              fraction: NSPoint, transaction: UUID,
+                              localButton: (title: String, target: LocalButtonTarget)?, editingText: Bool,
+                              preDown: (() -> Bool)?) async throws {
         guard [fraction.x, fraction.y].allSatisfy({ $0.isFinite && (0...1).contains($0) }) else {
             throw GateBlocked("The native pointer fraction is invalid: " + id)
         }
@@ -605,13 +801,15 @@ final class ProductionVisualSourcesDriver {
         }
         stage = "click " + id
         let readiness: NativeAcceptancePointer.LocalButtonReadiness?
-        let observation = localButton?.target == .hoveredButton ? NativeAcceptancePointer.HoverObservation() : nil
+        let hovered = localButton.map { [.hoveredButton, .hoveredGestureSurface].contains($0.target) } == true
+        let observation = hovered ? NativeAcceptancePointer.HoverObservation() : nil
         defer { observation?.close() }
         let view: NSView, frame: NSRect, point: NSPoint, hit: NSView?, windowPoint: NSPoint
         do {
             if let localButton, let observation {
-                readiness = try await hoverAndSettleButton(id, title: localButton.title, in: target,
-                                                           fraction: fraction, transaction: transaction, observation: observation)
+                let surface = localButton.target == .hoveredGestureSurface
+                readiness = try await hoverAndSettleButton(id, title: localButton.title, in: target, fraction: fraction,
+                    allowsGestureSurface: surface, prehover: surface, transaction: transaction, observation: observation)
             } else if let localButton {
                 readiness = try await settleButton(id, title: localButton.title, in: target, fraction: fraction,
                                                    localTarget: localButton.target)
@@ -682,26 +880,48 @@ final class ProductionVisualSourcesDriver {
         }
     }
 
-    private func hoverAndSettleButton(_ id: String, title: String, in window: NSWindow,
-                                      fraction: NSPoint, transaction: UUID, observation: NativeAcceptancePointer.HoverObservation) async throws
+    private func hoverAndSettleButton(_ id: String, title: String, in window: NSWindow, fraction: NSPoint,
+                                      allowsGestureSurface: Bool, prehover: Bool, transaction: UUID,
+                                      observation: NativeAcceptancePointer.HoverObservation) async throws
         -> NativeAcceptancePointer.LocalButtonReadiness {
         try await wait("enabled " + title) { self.state(id, in: window) == true }
-        guard let view = probe(id, in: window), let screen = NSScreen.screens.first else {
+        guard var view = probe(id, in: window), let screen = NSScreen.screens.first else {
             throw GateBlocked("The button disappeared before hover: " + title)
         }
         let point = NSPoint(x: view.bounds.midX, y: view.bounds.midY)
-        let location = window.convertPoint(toScreen: view.convert(point, to: nil))
-        try observation.start(window: window, at: location)
-        let arrival = try await NativeAcceptancePointer.move(to: CGPoint(x: location.x, y: screen.frame.maxY - location.y),
-                                               window: window, token: transaction, tag: observation.tag) { evidence in
-            try self.record("button hover", fields: evidence)
-        }
-        var local = NativeAcceptancePointer.LocalButtonReadiness(id: id, title: title, allowsGestureSurface: false)
-        local.hover = (view, arrival, observation)
+        var location = window.convertPoint(toScreen: view.convert(point, to: nil))
+        var quartz = CGPoint(x: location.x, y: screen.frame.maxY - location.y)
+        var local = NativeAcceptancePointer.LocalButtonReadiness(id: id, title: title, allowsGestureSurface: allowsGestureSurface,
+                                                                 allowsLazyContainer: prehover)
         do {
+            if prehover {
+                // The surface scales on hover; observe the one hover only at its settled click point.
+                try await NativeAcceptancePointer.move(to: quartz, window: window, token: transaction) { evidence in
+                    try self.record("surface prehover", fields: evidence)
+                }
+                try await wait("prehover settled " + title) {
+                    let enabled = self.state(id, in: window) == true
+                    return local.observe(enabled ? self.probe(id, in: window) : nil, window: window, fraction: fraction)
+                }
+                guard let settled = local.settledQuartzPoint, let current = probe(id, in: window) else {
+                    throw GateBlocked("The hovered surface did not settle: " + title)
+                }
+                view = current
+                quartz = settled
+                location = NSPoint(x: settled.x, y: screen.frame.maxY - settled.y)
+            }
+            try observation.start(window: window, at: location)
+            let arrival = try await NativeAcceptancePointer.move(to: quartz, window: window, token: transaction,
+                                                                 tag: observation.tag) { evidence in
+                try self.record("button hover", fields: evidence)
+            }
+            local.hover = (view, arrival, observation)
             try await wait("settled " + title) {
                 let enabled = self.state(id, in: window) == true
                 return local.observe(enabled ? self.probe(id, in: window) : nil, window: window, fraction: fraction)
+            }
+            if prehover, local.settledQuartzPoint != arrival.point {
+                throw GateBlocked("The hovered surface moved after its observed hover: " + title)
             }
         } catch {
             try record("local button readiness failed", fields: local.evidence)
@@ -934,16 +1154,16 @@ final class ProductionVisualSourcesDriver {
     }
 
     func fill(_ id: String, value: String, in target: NSWindow, requireFocusExit: Bool = false,
-              commitByClicking: String? = nil) async throws {
+              commitByClicking: String? = nil, commitByTyping: Bool = false) async throws {
         _ = try await editField(id, value: value, in: target, requireFocusExit: requireFocusExit,
-                                commitByClicking: commitByClicking, observeTab: false, arrival: nil)
+                                commitByClicking: commitByClicking, commitByTyping: commitByTyping, observeTab: false, arrival: nil)
     }
 
     func fillFields(_ fields: [(id: String, value: String)], in target: NSWindow) async throws {
         var arrival: TabArrival?
         for field in fields {
             arrival = try await editField(field.id, value: field.value, in: target, requireFocusExit: true,
-                                          commitByClicking: nil, observeTab: true, arrival: arrival)
+                                          commitByClicking: nil, commitByTyping: false, observeTab: true, arrival: arrival)
         }
     }
 
@@ -959,7 +1179,8 @@ final class ProductionVisualSourcesDriver {
         let candidates = views(root).filter { view in
             let text = view as? NSTextView
             let editable = (view as? NSTextField)?.isEditable == true || (text?.isEditable == true && text?.isFieldEditor == false)
-            let bounds = view.convert(view.bounds, to: root)
+            let container = NativeAcceptancePointer.editingContainer(of: view)
+            let bounds = container.convert(container.bounds, to: root)
             return editable && !view.isHiddenOrHasHiddenAncestor && frame.insetBy(dx: -1, dy: -1).contains(bounds)
                 && bounds.contains(NSPoint(x: frame.midX, y: frame.midY))
         }
@@ -989,7 +1210,8 @@ final class ProductionVisualSourcesDriver {
     }
 
     private func editField(_ id: String, value: String, in target: NSWindow, requireFocusExit: Bool,
-                           commitByClicking: String?, observeTab: Bool, arrival: TabArrival?) async throws -> TabArrival? {
+                           commitByClicking: String?, commitByTyping: Bool, observeTab: Bool,
+                           arrival: TabArrival?) async throws -> TabArrival? {
         var focusTarget: [String: Any]?
         if let arrival { focusTarget = try await tabFocus(arrival, for: id, in: target) }
         if focusTarget == nil {
@@ -1025,7 +1247,7 @@ final class ProductionVisualSourcesDriver {
             }
             evidence("focus")
             let font = (owner as? NSTextField)?.font ?? (owner as? NSTextView)?.font
-            let scale = AppTheme.Typography.validatedScale(UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey))
+            let scale = self.interfaceScale()
             return ownership() && font.map { abs($0.pointSize - AppTheme.Typography.ui * scale) < 0.5 } == true
         }
         var observer: NSObjectProtocol?
@@ -1051,19 +1273,25 @@ final class ProductionVisualSourcesDriver {
         try await wait("clear " + id) { evidence("clear"); return ownership() && editor?.string == "" }
         for character in value { try key(0, String(character), in: target) }
         try await wait("type " + id) { evidence("type"); return ownership() && editor?.string == value }
+        // A text editor (Tab would type into it) or a caller-declared live field is committed by typing alone.
+        let textArea = (owner as? NSTextView).map { !$0.isFieldEditor } == true
+        let typed = textArea || (commitByTyping && !observeTab)
+        if typed, requireFocusExit, commitByClicking == nil {
+            throw GateBlocked("A typed commit keeps focus in the field; name the control whose click leaves it: " + id)
+        }
         var tabDelivery: [String: Double]?
         if let commitByClicking {
             try await click(commitByClicking, in: target, enabled: false)
         } else if observeTab {
             tabDelivery = try await postTab(from: id, in: target, ownsEditor: ownership)
-        } else {
+        } else if !typed {
             try key(48, "\t", in: target)
         }
         try await wait("field value after commit input " + id) {
             evidence("commit-requested")
             return self.text(id, in: target) == value && (!ownership() || (!requireFocusExit && editor?.string == value))
         }
-        latestField["commitInput"] = commitByClicking.map { "Pointer:" + $0 } ?? "Tab"
+        latestField["commitInput"] = commitByClicking.map { "Pointer:" + $0 } ?? (typed && !observeTab ? "Typing" : "Tab")
         latestField["requiresFocusExit"] = requireFocusExit
         latestField["focusLeftTarget"] = !ownership()
         if let tabDelivery {
@@ -1127,42 +1355,10 @@ final class ProductionVisualSourcesDriver {
     private func selectMenu(_ id: String, path: [String], context: Bool, in target: NSWindow,
                             preDown: (() -> Bool)? = nil, open: (() throws -> Void)? = nil) async throws {
         guard !path.isEmpty else { throw GateBlocked("A native menu choice needs an item.") }
-        @MainActor final class Tracking {
-            var titles: [[String]] = []
-            var closed = false
-            var error: String?
-            var root: NSMenu?
-            var expectedSubmenu: NSMenu?
-        }
-        let tracking = Tracking()
-        let begin = NativeOwnerMenuObserver(name: NSMenu.didBeginTrackingNotification) { menu in
-            guard tracking.root == nil || menu === tracking.expectedSubmenu else { return }
-            if tracking.root == nil { tracking.root = menu }
-            let depth = tracking.titles.count
-            guard depth < path.count else { return }
-            let title = path[depth]
-            tracking.titles.append(menu.items.map(\.title))
-            let selectable = menu.items.filter { !$0.isSeparatorItem && !$0.isHidden && $0.isEnabled }
-            guard let index = selectable.firstIndex(where: { $0.title == title }) else {
-                tracking.error = "The native menu does not contain an enabled item: " + title
-                try? self.key(53, "\u{1b}", in: target); return
-            }
-            do {
-                try self.key(115, "\u{f729}", in: target)
-                for _ in 0..<index { try self.key(125, "\u{f701}", in: target) }
-                if depth + 1 < path.count {
-                    guard let submenu = selectable[index].submenu else {
-                        throw GateBlocked("The native menu has no submenu: " + title)
-                    }
-                    tracking.expectedSubmenu = submenu
-                    try self.key(124, "\u{f703}", in: target)
-                } else { try self.key(36, "\r", in: target) }
-            } catch { tracking.error = error.localizedDescription }
-        }
-        let end = NativeOwnerMenuObserver(name: NSMenu.didEndTrackingNotification) { menu in
-            if menu === tracking.root { tracking.closed = true }
-        }
-        defer { NotificationCenter.default.removeObserver(begin); NotificationCenter.default.removeObserver(end) }
+        let navigator = NativeMenuKeyboardPath(path: path.map { .title($0) }, press: { code, characters in
+            _ = try self.key(code, characters, in: target)
+        })
+        defer { navigator.close() }
         var settled: [String: Any]?
         if let open { try open() }
         else if context {
@@ -1181,13 +1377,17 @@ final class ProductionVisualSourcesDriver {
                 NSApp.postEvent(event, atStart: false)
             }
         } else { try await click(id, in: target, preDown: preDown) }
-        try await wait("native menu " + path.joined(separator: " / ")) { tracking.closed || tracking.error != nil }
-        if let error = tracking.error { tracking.root?.cancelTracking(); throw GateBlocked(error) }
-        guard tracking.titles.count == path.count else { throw GateBlocked("The complete native menu path was not observed.") }
-        interactions.append(["kind": context ? "context-menu" : "menu", "id": id,
-            "item": path.last!, "path": path, "titles": tracking.titles.first ?? [], "menus": tracking.titles, "closed": tracking.closed,
-            "settle": settled ?? [:]])
+        var failure: (any Error)?
+        do {
+            try await wait("native menu " + path.joined(separator: " / ")) { navigator.done }
+            _ = try navigator.requireChoice()
+        } catch { navigator.root?.cancelTracking(); failure = error }
+        let kind = failure != nil ? "menu-attempt-failed" : context ? "context-menu" : "menu"
+        let row: [String: Any] = ["kind": kind, "id": id, "item": path.last!, "path": path,
+            "titles": navigator.menus.first ?? [], "menus": navigator.menus, "closed": navigator.closed, "settle": settled ?? [:]]
+        interactions.append(row.merging(navigator.evidence) { current, _ in current })
         try persist()
+        if let failure { throw failure }
     }
 
     struct BoardPosition {
@@ -1298,18 +1498,34 @@ final class ProductionVisualSourcesDriver {
                 }
                 var geometry: [NSRect] = []
                 var since = 0.0
-                try await wait("native Board scroll towards " + shotID, seconds: 3) {
-                    guard current(), self.probe(contentID, in: self.window) === marker, scroll.contentView === clip,
-                          scroll.documentView === document, delivery.ended else { return false }
-                    let movement = clip.bounds.minY - viewport.minY
-                    guard (forward == clip.isFlipped ? movement : -movement) > 0 else { return false }
-                    let observed = [clip.bounds, clip.frame, document.frame]
-                    let now = ProcessInfo.processInfo.systemUptime
-                    if geometry != observed { geometry = observed; since = now; return false }
-                    return now - since >= 0.25
+                do {
+                    try await wait("native Board scroll towards " + shotID, seconds: 3) {
+                        guard current(), self.probe(contentID, in: self.window) === marker, scroll.contentView === clip,
+                              scroll.documentView === document else { return false }
+                        // The lazy Board re-anchors its coordinates as rows load, so a realized target counts as arrival.
+                        let arrived = self.probe(control, in: self.window)?.enclosingScrollView === scroll
+                        let movement = clip.bounds.minY - viewport.minY
+                        guard arrived || (delivery.ended && (forward == clip.isFlipped ? movement : -movement) > 0) else { return false }
+                        let observed = [clip.bounds, clip.frame, document.frame]
+                        let now = ProcessInfo.processInfo.systemUptime
+                        if geometry != observed { geometry = observed; since = now; return false }
+                        return now - since >= 0.25
+                    }
+                } catch {
+                    let stalled: [String: Any] = ["delta": delta, "ended": delivery.ended, "flipped": clip.isFlipped, "after": rect(clip.bounds),
+                        "current": current(), "sameMarker": probe(contentID, in: window) === marker,
+                        "sameClip": scroll.contentView === clip, "sameDocument": scroll.documentView === document,
+                        "documentBefore": rect(documentFrame), "documentAfter": rect(document.frame),
+                        "targetInScroll": probe(control, in: window)?.enclosingScrollView === scroll,
+                        "visibleAfter": visibleShotsNow().map { orderedShots[$0] }]
+                    last["stalledScroll"] = stalled
+                    throw error
                 }
+                let arrived = probe(control, in: window)?.enclosingScrollView === scroll
                 try record("native Board scroll towards saved shot", fields: ["shotID": shotID, "control": control,
                     "fingerprint": fingerprint, "delta": delta, "before": rect(viewport), "after": rect(clip.bounds),
+                    "ended": delivery.ended, "arrived": arrived,
+                    "documentBefore": rect(documentFrame), "documentAfter": rect(document.frame),
                     "windowSettle": last.removeValue(forKey: "windowSettle") ?? [String: Any]()])
             }
             throw GateBlocked("The saved Storyboard moment did not appear after native scrolling.")
@@ -1513,7 +1729,7 @@ final class ProductionVisualSourcesDriver {
         let environment = ProcessInfo.processInfo.environment
         guard let directory = environment["NGV_FILE_DIALOG_EVIDENCE"] else { return false }
         let scenario = environment["NGV_FILE_DIALOG_TEST_CASE"]
-        guard ["musicvideo-intake", "private-audio", "bpy", "filmreview", "performance", "appnle", "genericnle", "settings", "packresume-start", "packresume-finish"].contains(scenario ?? "") else {
+        guard ["musicvideo-intake", "private-audio", "bpy", "bpy-storage-isolation", "filmreview", "performance", "appnle", "genericnle", "settings", "packresume-start", "packresume-finish", "packrecovery-start"].contains(scenario ?? "") else {
             throw GateBlocked("Unknown native dialog test case.")
         }
         var root = URL(fileURLWithPath: directory, isDirectory: true)
@@ -1540,12 +1756,15 @@ final class ProductionVisualSourcesDriver {
               receipt?["window"] as? Int == panel.windowNumber, receipt?["action"] as? String == action else {
             throw GateBlocked("The external file panel observation differs from the active dialog.")
         }
+        var pathEditorVerified = false, selectionVerified = false
         if let selection {
             let expected = selection.standardizedFileURL.resolvingSymlinksInPath()
             let typed = isOpen ? selection : selection.deletingLastPathComponent()
-            guard receipt?["pathField"] as? String == "PathTextField", let path = receipt?["typed"] as? String,
-                  URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path == typed.standardizedFileURL.resolvingSymlinksInPath().path,
-                  isOpen || receipt?["filename"] as? String == selection.lastPathComponent else {
+            let typedPath = (receipt?["typed"] as? String).map { URL(fileURLWithPath: $0).standardizedFileURL.resolvingSymlinksInPath().path }
+            pathEditorVerified = receipt?["pathField"] as? String == "PathTextField"
+                && typedPath == typed.standardizedFileURL.resolvingSymlinksInPath().path
+                && (isOpen || receipt?["filename"] as? String == selection.lastPathComponent)
+            guard pathEditorVerified else {
                 throw GateBlocked("The external test did not verify the expected path editor contents.")
             }
             try await wait("exact external file selection") {
@@ -1554,10 +1773,14 @@ final class ProductionVisualSourcesDriver {
             try capture(isOpen ? "file-selected" : "save-selected", target: panel)
         }
         var observed = identity
-        if selection != nil { observed["selected"] = panel.url?.standardizedFileURL.resolvingSymlinksInPath().path }
+        if let selection {
+            let selected = panel.url?.standardizedFileURL.resolvingSymlinksInPath().path
+            observed["selected"] = selected
+            selectionVerified = selected == selection.standardizedFileURL.resolvingSymlinksInPath().path
+        }
         try JSONSerialization.data(withJSONObject: observed).write(to: root.appendingPathComponent(prefix + "observed"), options: .atomic)
         try await waitForPanelDismissal(panel, number: number, parent: parent, returnsToParent: returnsToParent)
-        if isOpen {
+        if isOpen || selection == nil {
             let cancelled = selection == nil
             let name = prefix + (cancelled ? "cancel-action.json" : "default-action.json")
             let url = root.appendingPathComponent(name)
@@ -1571,11 +1794,11 @@ final class ProductionVisualSourcesDriver {
         }
         var interaction: [String: Any] = ["dialogTestStep": index, "externalInput": input.lastPathComponent, "dismissedWindow": number]
         if let selection, isOpen {
-            interaction.merge(["kind": "file-panel", "path": selection.lastPathComponent, "selectedURLVerified": true,
-                               "nativePathEditorVerified": true]) { _, value in value }
+            interaction.merge(["kind": "file-panel", "path": selection.lastPathComponent, "selectedURLVerified": selectionVerified,
+                               "nativePathEditorVerified": pathEditorVerified]) { _, value in value }
         } else if let selection {
-            interaction.merge(["kind": "save-panel", "filename": selection.lastPathComponent, "exactURLVerified": true,
-                               "nativeDirectoryAndFilenameTyped": true]) { _, value in value }
+            interaction.merge(["kind": "save-panel", "filename": selection.lastPathComponent, "exactURLVerified": selectionVerified,
+                               "nativeDirectoryAndFilenameTyped": pathEditorVerified]) { _, value in value }
         } else { interaction["kind"] = "file-panel-cancel" }
         interactions.append(interaction)
         try persist()
@@ -1592,9 +1815,10 @@ final class ProductionVisualSourcesDriver {
         try capture("file-panel", target: panel)
         if try await observeTestPanel(panel, selection: url, parent: sheet, returnsToParent: returnsToParent) { return }
         guard let url else {
-            try key(53, "\u{1b}", in: panel)
+            try await wait("file panel keyboard focus") { panel.isKeyWindow }
+            try cancelWithSystemEscape(panel)
             try await waitForPanelDismissal(panel, number: number, parent: sheet, returnsToParent: true)
-            interactions.append(["kind": "file-panel-cancel"]); try persist(); return
+            return
         }
         try key(5, "G", modifiers: [.command, .shift], in: panel)
         let app = AXUIElementCreateApplication(getpid())
@@ -1627,14 +1851,42 @@ final class ProductionVisualSourcesDriver {
             guard let focused else { return false }
             return self.axValue(focused, kAXValueAttribute) as? String == url.path
         }
+        let typedPath = localEditor?.string ?? focused.flatMap { self.axValue($0, kAXValueAttribute) as? String }
         try key(36, "\r", in: inputWindow)
         try await wait("native file selected") { recordPath("selected"); return panel.url?.standardizedFileURL.resolvingSymlinksInPath() == url.standardizedFileURL.resolvingSymlinksInPath() }
+        let selectedURL = panel.url?.standardizedFileURL.resolvingSymlinksInPath()
         try capture("file-selected", target: panel)
         try key(36, "\r", in: panel)
         try await waitForPanelDismissal(panel, number: number, parent: sheet, returnsToParent: returnsToParent)
-        interactions.append(["kind": "file-panel", "path": url.lastPathComponent, "selectedURLVerified": true,
-            "nativePathEditorVerified": true])
+        interactions.append(["kind": "file-panel", "path": url.lastPathComponent,
+            "selectedURLVerified": selectedURL == url.standardizedFileURL.resolvingSymlinksInPath(),
+            "nativePathEditorVerified": typedPath == url.path])
         try persist()
+    }
+
+    func cancelFilePanel(_ panel: NSSavePanel, parent: NSWindow, returnsToParent: Bool = true) async throws {
+        let number = panel.windowNumber
+        try await wait("file panel keyboard focus") { panel.isVisible && panel.isKeyWindow }
+        if try await observeTestPanel(panel, selection: nil, parent: parent, returnsToParent: returnsToParent) { return }
+        try cancelWithSystemEscape(panel)
+        try await waitForPanelDismissal(panel, number: number, parent: parent, returnsToParent: returnsToParent)
+    }
+
+    // File panel content runs in openAndSavePanelService, which ignores events posted inside this process.
+    func cancelWithSystemEscape(_ panel: NSSavePanel) throws {
+        guard panel.isVisible, panel.isKeyWindow, NSRunningApplication.current.isActive else {
+            throw GateBlocked("The file panel to cancel is not the active native window.")
+        }
+        guard CGPreflightPostEventAccess() else { throw GateBlocked("Cancelling the native file panel needs event-posting permission.") }
+        let events = try [true, false].map { (down: Bool) throws -> CGEvent in
+            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: down) else {
+                throw GateBlocked("The native Escape key is unavailable.")
+            }
+            return event
+        }
+        interactions.append(["kind": "file-panel-cancel", "input": "system-escape", "window": panel.windowNumber])
+        try persist()
+        for event in events { event.post(tap: .cghidEventTap) }
     }
 
     func inspect(_ id: String, in parent: NSWindow) async throws {
@@ -1740,11 +1992,15 @@ final class ProductionVisualSourcesDriver {
             return panel.nameFieldStringValue == destination.lastPathComponent
                 && panel.url?.standardizedFileURL.resolvingSymlinksInPath() == destination.standardizedFileURL.resolvingSymlinksInPath()
         }
+        let typedFilename = panel.nameFieldStringValue
+        let selectedURL = panel.url?.standardizedFileURL.resolvingSymlinksInPath()
         try capture("save-selected", target: panel)
         try key(36, "\r", in: panel)
         try await waitForPanelDismissal(panel, number: number, parent: parent, returnsToParent: returnsToParent)
         interactions.append(["kind": "save-panel", "filename": destination.lastPathComponent,
-            "nativeDirectoryAndFilenameTyped": true, "exactURLVerified": true])
+            "nativeDirectoryAndFilenameTyped": typedFilename == destination.lastPathComponent
+                && selectedURL?.deletingLastPathComponent() == destination.standardizedFileURL.resolvingSymlinksInPath().deletingLastPathComponent(),
+            "exactURLVerified": selectedURL == destination.standardizedFileURL.resolvingSymlinksInPath()])
         try persist()
     }
 
@@ -1818,18 +2074,31 @@ final class ProductionVisualSourcesDriver {
                   let document = scroll.documentView else { return nil }
             return boardProbe(id, root: document, window: target, scroll: scroll)
         }
-        return WorkspaceUIAcceptance.findProbe(in: root, identifier: id)
+        // The one shown probe wins over a hidden or unsized duplicate that precedes it in the view tree.
+        return shownProbe(id, root: root, window: target) ?? WorkspaceUIAcceptance.findProbe(in: root, identifier: id)
+    }
+
+    private func shownProbe(_ id: String, root: NSView, window: NSWindow) -> NSView? {
+        let shown = shownProbes(id, root: root, window: window)
+        return shown.count == 1 ? shown.first : nil
+    }
+
+    private func shownProbes(_ id: String, in target: NSWindow) -> [NSView] {
+        target.contentView.map { shownProbes(id, root: $0, window: target) } ?? []
+    }
+
+    private func shownProbes(_ id: String, root: NSView, window: NSWindow) -> [NSView] {
+        views(root).filter { view in
+            view is AppRelaunchClickProbeView && view.identifier?.rawValue == id && view.window === window
+                && !view.isHiddenOrHasHiddenAncestor && view.bounds.width > 0 && view.bounds.height > 0
+        }
     }
 
     // The Board lookup is already unique within its scroll view; elsewhere exactly one shown probe may carry the id.
     private func settledProbe(_ id: String, in target: NSWindow) -> NSView? {
         if id == "storyboard.board.content" || id.hasPrefix("storyboard.sketch.sources.") { return probe(id, in: target) }
         guard let root = target.contentView else { return nil }
-        let shown = views(root).filter { view in
-            view is AppRelaunchClickProbeView && view.identifier?.rawValue == id && view.window === target
-                && !view.isHiddenOrHasHiddenAncestor && view.bounds.width > 0 && view.bounds.height > 0
-        }
-        return shown.count == 1 ? shown.first : nil
+        return shownProbe(id, root: root, window: target)
     }
 
     private func boardProbe(_ id: String, root: NSView, window: NSWindow, scroll: NSScrollView? = nil) -> NSView? {
@@ -1843,6 +2112,11 @@ final class ProductionVisualSourcesDriver {
 
     private func views(_ root: NSView) -> [NSView] { [root] + root.subviews.flatMap(views) }
     private func rect(_ value: NSRect) -> [Double] { [value.minX, value.minY, value.width, value.height].map(Double.init) }
+    func shown(_ id: String, in target: NSWindow) -> Bool {
+        guard let root = target.contentView, let view = probe(id, in: target) else { return false }
+        return fullyVisible(view, root: root)
+    }
+
     private func fullyVisible(_ view: NSView, root: NSView) -> Bool {
         let frame = view.convert(view.bounds, to: root)
         guard !view.isHiddenOrHasHiddenAncestor, frame.width.isFinite, frame.height.isFinite,
@@ -2017,6 +2291,11 @@ final class NativePointerPoster: @unchecked Sendable {
 
 @MainActor
 enum NativeAcceptancePointer {
+    struct MovedBeforeDown: LocalizedError, CustomStringConvertible {
+        var description: String { "The original control moved before Down; no button input was posted." }
+        var errorDescription: String? { description }
+    }
+
     enum FieldTarget {
         case ordinary
         case unfocused
@@ -2316,6 +2595,12 @@ enum NativeAcceptancePointer {
         }
     }
 
+    static func editingContainer(of view: NSView) -> NSView {
+        guard let text = view as? NSTextView, !text.isFieldEditor, let scroll = text.enclosingScrollView,
+              scroll.documentView === text else { return view }
+        return scroll
+    }
+
     static func ownedHostingView(for hit: NSView, probe: NSView, root: NSView, window: NSWindow, point: NSPoint) -> NSView? {
         guard !(hit is NSControl || hit is NSTextView), root === window.contentView, hit.window === window,
               probe.window === window, hit === root || hit.isDescendant(of: root),
@@ -2336,19 +2621,28 @@ enum NativeAcceptancePointer {
         return nil
     }
 
-    private static func accessibilityControl(from leaf: AnyObject, window: NSWindow, point: NSPoint,
-                                             trace: inout [[String: Any]]) throws -> (AnyObject, NSAccessibility.Role, NSRect)? {
+    struct AccessibilityAncestry {
+        let control: (AnyObject, NSAccessibility.Role, NSRect)?
+        let surface: (AnyObject, NSAccessibility.Role)?
+    }
+
+    static let opaqueProviderGroupRole = "AXOpaqueProviderGroup"
+
+    static func accessibilityControl(from leaf: AnyObject, receiver: NSView, window: NSWindow, point: NSPoint,
+                                             trace: inout [[String: Any]]) throws -> AccessibilityAncestry {
         var element: AnyObject? = leaf
         var control: (AnyObject, NSAccessibility.Role, NSRect)?
+        var surface: (AnyObject, NSAccessibility.Role)?
         var visited = Set<ObjectIdentifier>()
         var originalWindow = false
+        var steppedOverReceiver = false
         let roles: Set<String> = [kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole, kAXTextFieldRole,
             kAXTextAreaRole, kAXPopUpButtonRole, kAXMenuButtonRole, kAXMenuItemRole, kAXComboBoxRole,
             kAXSliderRole, kAXDisclosureTriangleRole, kAXIncrementorRole, kAXColorWellRole]
         let surfaces: Set<String> = [kAXGroupRole, kAXStaticTextRole, kAXImageRole, kAXScrollAreaRole,
             kAXSplitGroupRole, kAXListRole, kAXRowRole, kAXCellRole, kAXTableRole, kAXColumnRole,
             kAXOutlineRole, kAXToolbarRole, kAXHeadingRole, kAXTabGroupRole, kAXRadioGroupRole,
-            kAXLayoutAreaRole, kAXLayoutItemRole, kAXValueIndicatorRole, kAXSplitterRole]
+            kAXLayoutAreaRole, kAXLayoutItemRole, kAXValueIndicatorRole, kAXSplitterRole, opaqueProviderGroupRole]
         for _ in 0..<32 {
             guard let current = element, visited.insert(ObjectIdentifier(current)).inserted else { break }
             trace.append(["type": String(reflecting: type(of: current))])
@@ -2361,20 +2655,39 @@ enum NativeAcceptancePointer {
             let actualRole = readRole?()
             trace[trace.count - 1]["roleGetter"] = readRole != nil
             trace[trace.count - 1]["role"] = actualRole?.rawValue ?? "nil"
+            let avPlayerAboveControl = actualRole?.rawValue == kAXUnknownRole && current is AVPlayerView && control != nil
+            // AppKit skips ignored views; only the one actually receiving the press may be passed over, never a control above it.
+            if !avPlayerAboveControl, control == nil, surface == nil, let view = current as? NSView, !(view is AVPlayerView),
+               actualRole == nil || actualRole?.rawValue == kAXUnknownRole, !view.isAccessibilityElement(),
+               view.window === window, view === receiver || receiver.isDescendant(of: view) {
+                trace[trace.count - 1]["steppedOverNonElementReceiver"] = true
+                steppedOverReceiver = true
+                guard let parent = view.accessibilityParent() else {
+                    trace[trace.count - 1]["parentProvided"] = false
+                    break
+                }
+                trace[trace.count - 1]["parentProvided"] = true
+                element = parent as AnyObject
+                continue
+            }
             // AVKit's player view reports AXUnknown while containing its native transport controls.
             guard let currentRole = actualRole,
-                  roles.contains(currentRole.rawValue) || surfaces.contains(currentRole.rawValue)
-                    || (currentRole.rawValue == kAXUnknownRole && current is AVPlayerView && control != nil) else {
+                  roles.contains(currentRole.rawValue) || surfaces.contains(currentRole.rawValue) || avPlayerAboveControl,
+                  !(steppedOverReceiver && control == nil && roles.contains(currentRole.rawValue)) else {
                 throw GateBlocked("The pointer accessibility ancestry has an unknown role.")
             }
+            if surface == nil, control == nil, surfaces.contains(currentRole.rawValue) { surface = (current, currentRole) }
             if roles.contains(currentRole.rawValue) {
                 let readFrame: (@MainActor () -> NSRect)? = current.accessibilityFrame
                 let readEnabled = current.isAccessibilityEnabled
                 trace[trace.count - 1]["frameGetter"] = readFrame != nil
                 trace[trace.count - 1]["enabledGetter"] = readEnabled != nil
-                guard let bounds = readFrame?(), let enabled = readEnabled?() else {
+                guard let bounds = readFrame?(), let reported = readEnabled?() else {
                     throw GateBlocked("The actual pointer control has incomplete accessibility getters.")
                 }
+                // AppKit text areas expose no AXEnabled attribute; editability is their enabled state.
+                let textArea = currentRole.rawValue == kAXTextAreaRole ? (current as? NSTextView).flatMap { $0.isFieldEditor ? nil : $0 } : nil
+                let enabled = textArea?.isEditable ?? reported
                 trace[trace.count - 1]["frame"] = [bounds.minX, bounds.minY, bounds.width, bounds.height].map { String(describing: $0) }
                 trace[trace.count - 1]["enabled"] = enabled
                 guard [bounds.minX, bounds.minY, bounds.width, bounds.height].allSatisfy(\.isFinite),
@@ -2392,7 +2705,7 @@ enum NativeAcceptancePointer {
             element = parent as AnyObject
         }
         guard originalWindow else { throw GateBlocked("The pointer accessibility ancestry does not prove the original window.") }
-        return control
+        return AccessibilityAncestry(control: control, surface: surface)
     }
 
     static func tabTarget(_ probe: NSView, field: NSTextField, editor: NSTextView, window: NSWindow) throws -> [String: Any] {
@@ -2472,6 +2785,12 @@ enum NativeAcceptancePointer {
             if case .unfocused = editing,
                actualHit is NSTextField || (actualHit as? NSTextView)?.isFieldEditor == true ||
                ((actualHit as? NSClipView)?.documentView as? NSTextView)?.isFieldEditor == true {
+                let hitFrame = actualHit.convert(actualHit.bounds, to: root)
+                accessibilityFailure(["actualHitClass": String(reflecting: type(of: actualHit)), "probeFrame": NSStringFromRect(frame),
+                    "hitFrame": NSStringFromRect(hitFrame),
+                    "hitAlignmentInsets": [actualHit.alignmentRectInsets.top, actualHit.alignmentRectInsets.left,
+                                           actualHit.alignmentRectInsets.bottom, actualHit.alignmentRectInsets.right],
+                    "hitWithinProbe": frame.insetBy(dx: -1, dy: -1).contains(hitFrame)])
                 throw GateBlocked("The pointer reached a field without a unique verified owner.")
             }
             hit = actualHit
@@ -2548,15 +2867,16 @@ enum NativeAcceptancePointer {
         do {
             if let surface = hosting as? any NativeAcceptanceHostingSurface {
                 let leaf = try accessibilityHit(surface.accessibilityHitTest(appKitPoint))
-                let control = try accessibilityControl(from: leaf, window: window, point: appKitPoint, trace: &accessibilityTrace)
-                if let control {
+                let ancestry = try accessibilityControl(from: leaf, receiver: hit, window: window, point: appKitPoint,
+                                                        trace: &accessibilityTrace)
+                if let control = ancestry.control {
                     (accessible, role, accessibleFrame) = control
                     kind = "accessibility-control"
                 } else {
-                    guard let readRole = leaf.accessibilityRole, let leafRole = readRole(),
-                          let leafFrame = leaf.accessibilityFrame?() else { throw GateBlocked("The gesture target has no known role or frame.") }
-                    accessible = leaf
-                    role = leafRole
+                    guard let gesture = ancestry.surface,
+                          let leafFrame = gesture.0.accessibilityFrame?() else { throw GateBlocked("The gesture target has no known role or frame.") }
+                    accessible = gesture.0
+                    role = gesture.1
                     accessibleFrame = leafFrame
                     guard [accessibleFrame.minX, accessibleFrame.minY, accessibleFrame.width, accessibleFrame.height].allSatisfy(\.isFinite),
                           accessibleFrame.width > 0, accessibleFrame.height > 0, accessibleFrame.contains(appKitPoint) else {
@@ -2565,27 +2885,43 @@ enum NativeAcceptancePointer {
                     kind = "gesture-surface"
                 }
             } else {
-                let bounds = hit.convert(hit.bounds, to: root)
+                let probeInHit = probe.convert(probe.bounds, to: hit)
+                if !(hit is NSControl || hit is NSTextView), probe === hit || probe.isDescendant(of: hit),
+                   !hit.visibleRect.contains(probeInHit) {
+                    hitEvidence["hitClass"] = String(reflecting: type(of: hit))
+                    hitEvidence["probeInHit"] = [probeInHit.minX, probeInHit.minY, probeInHit.width, probeInHit.height]
+                    hitEvidence["hitVisibleRect"] = [hit.visibleRect.minX, hit.visibleRect.minY, hit.visibleRect.width, hit.visibleRect.height]
+                    throw GateBlocked("The native pointer control extends beyond the view that receives it.")
+                }
+                let textArea = (hit as? NSTextView).flatMap { $0.isFieldEditor ? nil : $0 }
+                let container = editingContainer(of: hit)
+                let bounds = container.convert(container.bounds, to: root)
                 let checks = ["nativeControl": hit is NSControl || hit is NSTextView,
                     "shown": !hit.isHiddenOrHasHiddenAncestor, "visible": !hit.visibleRect.isEmpty,
                     "insideProbe": frame.insetBy(dx: -1, dy: -1).contains(bounds),
                     "pointVisible": hit.visibleRect.contains(hit.convert(point, from: nil)),
-                    "accessibilityEnabled": hit.isAccessibilityEnabled()]
+                    "accessibilityEnabled": textArea.map(\.isEditable) ?? hit.isAccessibilityEnabled()]
                 guard checks.values.allSatisfy({ $0 }) else {
                     hitEvidence["nativeChecks"] = checks
                     hitEvidence["hitClass"] = String(reflecting: type(of: hit))
                     throw GateBlocked("A disabled or different native view covers the pointer control.")
                 }
                 let leaf = try accessibilityHit(hit.accessibilityHitTest(appKitPoint))
-                guard let control = try accessibilityControl(from: leaf, window: window, point: appKitPoint, trace: &accessibilityTrace) else {
+                guard let control = try accessibilityControl(from: leaf, receiver: hit, window: window, point: appKitPoint,
+                                                             trace: &accessibilityTrace).control else {
                     throw GateBlocked("The native pointer target has no enabled canonical accessibility control.")
                 }
-                let (nativeControl, nativeRole, nativeFrame) = control
+                let (nativeControl, nativeRole, reportedFrame) = control
                 if fieldOwner != nil, nativeRole != .textField {
                     throw GateBlocked("The focused editor does not resolve to an accessible text field.")
                 }
+                if textArea != nil, nativeRole != .textArea {
+                    throw GateBlocked("The text editor does not resolve to an accessible text area.")
+                }
                 let probeScreen = window.convertToScreen(probe.convert(probe.bounds, to: nil))
-                let hitScreen = window.convertToScreen(hit.convert(hit.bounds, to: nil))
+                let hitScreen = window.convertToScreen(container.convert(container.bounds, to: nil))
+                // A text area's frame spans its whole document; only the part its scroll view shows is the target.
+                let nativeFrame = textArea == nil ? reportedFrame : reportedFrame.intersection(hitScreen)
                 guard [nativeFrame.minX, nativeFrame.minY, nativeFrame.width, nativeFrame.height,
                        probeScreen.minX, probeScreen.minY, probeScreen.width, probeScreen.height,
                        hitScreen.minX, hitScreen.minY, hitScreen.width, hitScreen.height].allSatisfy(\.isFinite),
@@ -2685,21 +3021,25 @@ enum NativeAcceptancePointer {
         let title: String
         fileprivate var hover: (probe: NSView, arrival: Arrival, observation: HoverObservation)?
         private let allowsGestureSurface: Bool
+        private let allowsLazyContainer: Bool
         private var baseline: (target: Target, windowNumber: Int, uptime: TimeInterval)?
         private var stableSeconds = 0.0
         private var samples = 0
         private var lastObservation: [String: Any] = [:]
         private var covers: [[String: Any]] = []
 
-        init(id: String, title: String, allowsGestureSurface: Bool) {
+        init(id: String, title: String, allowsGestureSurface: Bool, allowsLazyContainer: Bool = false) {
             self.id = id
             self.title = title
             self.allowsGestureSurface = allowsGestureSurface
+            self.allowsLazyContainer = allowsLazyContainer
         }
 
         var evidence: [String: Any] {
             ["id": id, "title": title, "stableSeconds": stableSeconds, "samples": samples, "observation": lastObservation, "coveringWindows": covers]
         }
+
+        var settledQuartzPoint: CGPoint? { baseline?.target.quartzPoint }
 
         mutating func observe(_ probe: NSView?, window: NSWindow, fraction: NSPoint) -> Bool {
             var rejection: [String: Any] = [:]
@@ -2745,7 +3085,10 @@ enum NativeAcceptancePointer {
 
         private func accepts(_ sample: Target, names: [String]) -> Bool {
             if sample.accessibilityRole == .button { return names.contains(title) }
-            return allowsGestureSurface && sample.accessibilityRole == .group && sample.kind == "gesture-surface"
+            guard allowsGestureSurface, sample.kind == "gesture-surface" else { return false }
+            // A hovered lazy-grid item answers hit tests through its row's opaque provider.
+            return sample.accessibilityRole == .group
+                || (allowsLazyContainer && sample.accessibilityRole.rawValue == NativeAcceptancePointer.opaqueProviderGroupRole)
         }
 
         private func names(of sample: Target) -> [String] {
@@ -2963,8 +3306,15 @@ enum NativeAcceptancePointer {
             preDownActualPoint = actual
             guard preDownClause("pointerX", abs(actual.x - original.screenPoint.x) < 0.5),
                   preDownClause("pointerY", abs(actual.y - original.screenPoint.y) < 0.5),
-                  preDownClause("buttonReleased", !CGEventSource.buttonState(.combinedSessionState, button: .left)),
-                  preDownClause("originalTarget", try originalTargetUnchanged()) else {
+                  preDownClause("buttonReleased", !CGEventSource.buttonState(.combinedSessionState, button: .left)) else {
+                throw GateBlocked("The actual system pointer or original control changed before Down.")
+            }
+            guard preDownClause("originalTarget", try originalTargetUnchanged()) else {
+                let changed = Set(preDownTargetComparisons.filter { !$0.value }.keys)
+                // Only the same control's geometry moved; any identity change stays a refusal.
+                if hover == nil, !changed.isEmpty, changed.isSubset(of: ["probeFrame", "point", "cgFrame", "accessibilityFrame"]) {
+                    throw MovedBeforeDown()
+                }
                 throw GateBlocked("The actual system pointer or original control changed before Down.")
             }
             if let preDown, !preDownClause("actionReady", preDown()) {

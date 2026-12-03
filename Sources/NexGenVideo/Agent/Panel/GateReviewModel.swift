@@ -54,6 +54,35 @@ enum StoryboardReviewBinding: String, Sendable {
     }
 }
 
+/// A decision card's approval is available only when its own request check and the shared phase check both report ready.
+struct GateApprovalControlState: Equatable {
+    static let checkingText = "Checking the current phase…"
+    static let unavailableText = "Approval is not available. Request a new approval."
+
+    let isChecking: Bool
+    let blocker: String?
+
+    var isReady: Bool { !isChecking && blocker == nil }
+    var probeText: String? { isChecking ? Self.checkingText : blocker }
+
+    func isEnabled(isWorking: Bool, isBlocked: Bool) -> Bool { isReady && !isWorking && !isBlocked }
+
+    static func resolve(reviewChecking: Bool, reviewReady: Bool, reviewBlocker: String?,
+                        shared: PhaseApprovalVerdict) -> Self {
+        if reviewChecking { return Self(isChecking: true, blocker: nil) }
+        if !reviewReady { return Self(isChecking: false, blocker: reviewBlocker ?? unavailableText) }
+        if shared == .checking { return Self(isChecking: true, blocker: nil) }
+        if case .blocked(let reason) = shared { return Self(isChecking: false, blocker: reason) }
+        return Self(isChecking: false, blocker: nil)
+    }
+
+    /// The last checked phase stands in only until the pipeline state has loaded.
+    static func sharedCheckPhase(state: ProjectStateData?, lastChecked: String?) -> String? {
+        guard let state else { return lastChecked }
+        return state.nextPhaseName
+    }
+}
+
 @MainActor @Observable
 final class GateReviewModel {
     private(set) var isReady = false
@@ -62,9 +91,16 @@ final class GateReviewModel {
     private var generation = 0
     private(set) var isChecking = true
 
-    func refresh(approval: GateApproval, editor: EditorViewModel) async {
+    /// Returns false when a newer refresh superseded this one; only the newest refresh publishes its verdict.
+    @discardableResult
+    func refresh(approval: GateApproval, editor: EditorViewModel) async -> Bool {
         generation += 1
         let token = generation
+        await evaluate(approval: approval, editor: editor, token: token)
+        return token == generation
+    }
+
+    private func evaluate(approval: GateApproval, editor: EditorViewModel, token: Int) async {
         isChecking = true
         defer { if token == generation { isChecking = false } }
         isReady = false

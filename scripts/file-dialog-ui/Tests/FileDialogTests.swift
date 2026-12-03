@@ -117,7 +117,7 @@ final class FileDialogTests: XCTestCase {
         case "appnle":
             let directory = base.appendingPathComponent("app-nle-owner-\(scale)")
             let original = directory.appendingPathComponent("Original portrait.ngv"), copy = directory.appendingPathComponent("Independent copy.ngv")
-            return [.save(original), .open(directory.appendingPathComponent("Moving shapes with tone.mov")),
+            return [.cancel, .save(original), .open(directory.appendingPathComponent("Moving shapes with tone.mov")),
                     .open(directory.appendingPathComponent("Second moving source.mov")), .save(directory.appendingPathComponent("Portrait 30fps.mp4")),
                     .save(copy), .directory(original), .directory(copy), .directory(copy)]
         case "genericnle":
@@ -137,11 +137,18 @@ final class FileDialogTests: XCTestCase {
             let project = base.appendingPathComponent("fixture/Pinned original format.ngv")
             let movie = Step.open(project.appendingPathComponent("media/Retained original moving shot.mov"))
             return [movie, movie, movie, .directory(project)]
-        case "bpy":
+        case "packrecovery-start":
+            return [.open(base.appendingPathComponent("Retained original song.wav"))]
+        case "packrecovery-finish":
+            // Activation only: the resumed stable journey opens no file panel.
+            return []
+        case "bpy", "bpy-storage-isolation":
             var steps: [Step] = []
             let movie = Step.open(base.appendingPathComponent("complete-shot/clay.mov"))
             let light = Step.recovery("production_design/refs/lighting.png")
-            for _ in [100, 125, 150] { steps += [.cancel, movie, movie, movie, light, light, light] }
+            if fixture.scenario == "bpy" {
+                for _ in [100, 125, 150] { steps += [.cancel, movie, movie, movie, light, light, light] }
+            }
             for size in [100, 125, 150] { steps.append(.save(base.appendingPathComponent("native-blockout-plan-\(size)-export.mov"))) }
             for size in [100, 125, 150] { steps += [.clay, .save(base.appendingPathComponent("native-blockout-import-\(size)-export.mov"))] }
             let panorama = Step.open(base.appendingPathComponent("native-owner-panorama.png"))

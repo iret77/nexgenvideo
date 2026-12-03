@@ -170,6 +170,7 @@ enum PromptComposer {
         setting: String = "",
         lighting: String = "",
         style: String = "",
+        medium: String = "",
         shot: ShotProjection? = nil,
         preserveComposition: Bool = false,
         videoContext: VideoContext? = nil,
@@ -240,6 +241,7 @@ enum PromptComposer {
                 payload.temporalStructure = shot.temporalStructure
             }
             try apply(productionStyle, to: &payload, plannedCamera: shot != nil, still: false)
+            if acceptsFreeContext { applyMedium(medium, to: &payload) }
             try rejectDirectiveContradictions(payload, additional: videoContext.blocking + videoContext.continuityLocks)
             let ir = VideoPromptIRV1(
                 payload: payload,
@@ -287,6 +289,7 @@ enum PromptComposer {
                 if let role = shot.frameRole { payload.isStartFrame = role == "start" }
             }
             try apply(productionStyle, to: &payload, plannedCamera: shot != nil, still: true)
+            if acceptsFreeContext { applyMedium(medium, to: &payload) }
             try rejectDirectiveContradictions(payload)
             if capturesImageIR {
                 sourceIRData = try ProductionCompiledPromptStore.imageIR(payload: payload)
@@ -344,6 +347,14 @@ enum PromptComposer {
                 : "; \(reference.purpose)"
             return "defines \(reference.role) \(identity)\(view)\(purpose)"
         }
+    }
+
+    // A host-owned rendering medium, such as a rough Storyboard sketch, renders the approved look instead of replacing it.
+    private static func applyMedium(_ medium: String, to payload: inout PromptPayload) {
+        let medium = normalize(medium)
+        guard !medium.isEmpty else { return }
+        guard !payload.style.isEmpty else { payload.style = medium; return }
+        payload.style = (medium.last.map { ".!?".contains($0) } == true ? medium : medium + ".") + " " + payload.style
     }
 
     private static func apply(_ style: ResolvedProductionStyleV1?, to payload: inout PromptPayload,

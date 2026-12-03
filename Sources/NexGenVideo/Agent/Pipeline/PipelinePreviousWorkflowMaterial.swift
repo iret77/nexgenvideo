@@ -112,6 +112,7 @@ enum PipelinePreviousWorkflowMaterial {
             }
             var subjects: [String: Subject] = [:]
             var invalidSubjects: Set<String> = []
+            var contested: Set<String> = []
             var intake: ConfirmedIdentityAssetManifestV1?
             var adoptions: ConfirmedIdentityAdoptionManifestV1?
             let manifestPath = DataRootResolver.pipelineDirname + "/" + PipelineLayout.confirmedIdentityAssetsFile
@@ -127,6 +128,7 @@ enum PipelinePreviousWorkflowMaterial {
                     let key = "confirmation:" + role.rawValue + ":" + entry.identitySlug
                     guard intent.files.contains(where: { $0.path == "pipeline/" + entry.originalPath && $0.sha256 == entry.originalSHA256 }) else {
                         invalidSubjects.insert(key)
+                        contested.insert(entry.originalPath)
                         continue
                     }
                     if subjects[key] == nil { subjects[key] = Subject(role: role, slug: entry.identitySlug, name: entry.identityName, paths: []) }
@@ -163,6 +165,32 @@ enum PipelinePreviousWorkflowMaterial {
                     }
                 } catch is CancellationError { throw CancellationError() }
                 catch { unavailable += 1 }
+            }
+            // Identity files attached before confirmations were recorded are offered by their folder.
+            let category = scope.role == .character ? "import/characters/" : "import/locations/"
+            let covered = Set(subjects.values.flatMap(\.paths)).union(contested)
+            var folders: [String: [String]] = [:]
+            for archived in intent.archivePaths where archived.hasPrefix(DataRootResolver.pipelineDirname + "/" + category) {
+                let path = String(archived.dropFirst(DataRootResolver.pipelineDirname.count + 1))
+                let parts = path.dropFirst(category.count).split(separator: "/")
+                guard parts.count >= 2, !covered.contains(path) else { continue }
+                folders[String(parts[0]), default: []].append(path)
+            }
+            for (slug, paths) in folders {
+                let folder = category + slug + "/"
+                guard !contested.contains(where: { $0.hasPrefix(folder) }) else { continue }
+                let images = paths.filter { ProjectMediaExtensions.images.contains(($0 as NSString).pathExtension.lowercased()) }
+                guard !images.isEmpty else {
+                    unavailable += 1
+                    continue
+                }
+                if let owner = subjects.keys.sorted().first(where: { key in subjects[key]?.paths.contains { $0.hasPrefix(folder) } == true }) {
+                    subjects[owner]?.paths.append(contentsOf: images)
+                } else {
+                    let key = "import:" + scope.role.rawValue + ":" + slug
+                    let name = slug.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ").capitalized
+                    subjects[key] = Subject(role: scope.role, slug: slug, name: name, paths: images, sourceIDs: [key])
+                }
             }
             for key in subjects.keys.sorted() {
                 try Task.checkCancellation()

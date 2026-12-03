@@ -237,11 +237,13 @@ enum HangDiagnosticReplay {
         try await sendScrollGesture(to: current.scroll, delta: -20)
     }
 
-    static func scrollGestureEvents(delta: Int32, location: CGPoint) throws -> [NSEvent] {
+    static func scrollGestureEvents(delta: Int32, location: CGPoint, horizontal: Bool = false) throws -> [NSEvent] {
         let beganDelta = delta.signum()
         return try [(CGScrollPhase.began, beganDelta), (.changed, delta - beganDelta), (.ended, 0)].map { phase, amount in
-            guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
-                                      wheel1: amount, wheel2: 0, wheel3: 0) else { throw CocoaError(.coderInvalidValue) }
+            guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: horizontal ? 2 : 1,
+                                      wheel1: horizontal ? 0 : amount, wheel2: horizontal ? amount : 0, wheel3: 0) else {
+                throw CocoaError(.coderInvalidValue)
+            }
             event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
             event.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
             event.location = location

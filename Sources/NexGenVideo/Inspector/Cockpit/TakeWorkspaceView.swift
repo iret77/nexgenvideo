@@ -64,7 +64,7 @@ struct TakeWorkspaceView: View {
                         .buttonStyle(InlineActionButtonStyle())
                 }
                 if let snapshot {
-                    VideoPlayer(player: player)
+                    NativeVideoPlayer(player: player)
                         .scrollViewportFittedHeight(AppTheme.Layout.reviewPlayerMaxHeight)
                         .reviewAcceptanceProbe("take.workspace.player", text: snapshot.take.id)
                     Text("\(takes.first(where: { $0.id == snapshot.take.id })?.shotLabel ?? snapshot.take.shotID) · \(snapshot.take.generationInput.model) · \(snapshot.durationSeconds, specifier: "%.2f") s")
@@ -118,9 +118,9 @@ struct TakeWorkspaceView: View {
                                 lineWidth: AppTheme.BorderWidth.thin))
                     }
                     .buttonStyle(.plain)
+                    .reviewAcceptanceProbe("take.workspace.select.\(item.id)", text: item.status)
                     .disabled(loading)
                     .accessibilityLabel("\(item.shotLabel), \(item.status), \(item.take.generationInput.model), \(item.take.recordedAt)")
-                    .reviewAcceptanceProbe("take.workspace.select.\(item.id)", text: item.status)
                 }
                 }
             }

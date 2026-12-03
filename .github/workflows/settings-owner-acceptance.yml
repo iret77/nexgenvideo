@@ -123,10 +123,16 @@ jobs:
                    dict(id="packresume172100", scale=1, family="packresume172"),
                    dict(id="packresume172125", scale=1.25, family="packresume172"),
                    dict(id="packresume172150", scale=1.5, family="packresume172")]
+          # Minutes: the inner native limit plus teardown, a retained 1.68 GB runtime restore (max 873 s observed on macrunner) and setup.
+          native_minutes = dict(settings=8, packrecovery=8, packresume172=14)
+          restore_minutes, setup_minutes = 20, 8
           for case in cases:
               resume = case["family"] == "packresume172"
               case["baseline_profile"] = "known-preview172-approved-resume" if resume else "stable-compatible"
               case["baseline_version"] = "0.5.16" if resume else "0.5.8"
+              case["native_minutes"] = native_minutes[case["family"]]
+              case["restore_minutes"] = restore_minutes
+              case["timeout_minutes"] = restore_minutes + setup_minutes + native_minutes[case["family"]]
           scope = os.environ["NGV_ACCEPTANCE_SCOPE"]
           if scope not in {"all", "settings", "packrecovery", "packresume172", *(case["id"] for case in cases)}:
               raise SystemExit("Unknown native Settings/Recovery acceptance scope")
@@ -151,7 +157,7 @@ jobs:
       matrix: ${{ fromJSON(needs.cases.outputs.matrix) }}
     name: Native ${{ matrix.id }}
     runs-on: macrunner
-    timeout-minutes: 15
+    timeout-minutes: ${{ matrix.timeout_minutes }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -159,6 +165,7 @@ jobs:
       - uses: ./.github/actions/setup-native-test-python
       - uses: actions/download-artifact@v4
         if: inputs.release_binding == ''
+        timeout-minutes: ${{ matrix.restore_minutes }}
         with:
           name: ${{ inputs.runtime_artifact }}
           run-id: ${{ inputs.runtime_run_id || github.run_id }}
@@ -177,7 +184,7 @@ jobs:
           if [ -f "$RUNNER_TEMP/settings-runtime/qualified-source/bpy-source-consumer-reused.json" ]; then
             python3 scripts/consume_bpy_distributable_source.py --verify-reuse \
               --output-directory "$RUNNER_TEMP/settings-runtime/qualified-source" --source-sha "$GITHUB_SHA" \
-              --reuse-evidence "$RUNNER_TEMP/settings-evidence/bpy-source-consumer-reused.json"
+              --reuse-evidence "$RUNNER_TEMP/settings-source-evidence/bpy-source-consumer-reused.json"
           else
           python3 scripts/verify_bpy_distributable_source.py \
             "$RUNNER_TEMP/settings-runtime/qualified-source/NexGenVideo-bpy-5.2.2-corresponding-source.tar" \
@@ -193,6 +200,7 @@ jobs:
           path: ${{ runner.temp }}/settings-release-input
       - name: Restore the exact final DMG runtime and target pack
         if: inputs.release_binding != ''
+        timeout-minutes: ${{ matrix.restore_minutes }}
         env:
           GH_TOKEN: ${{ github.token }}
           NGV_IDENTITY_SHA: ${{ inputs.identity_sha256 }}
@@ -200,7 +208,7 @@ jobs:
           python3 scripts/release_acceptance_identity.py restore --identity "$RUNNER_TEMP/settings-release-input" \
             --identity-sha256 "$NGV_IDENTITY_SHA" --output "$RUNNER_TEMP/settings-runtime"
       - name: Restore the app producer’s file dialog XCTest
-        if: matrix.family == 'settings' || matrix.family == 'packresume172'
+        if: matrix.family == 'settings' || matrix.family == 'packresume172' || matrix.family == 'packrecovery'
         uses: ./.github/actions/file-dialog-products
         env:
           PACKAGING_PRODUCER_SOURCE: ${{ inputs.release_binding != '' && fromJSON(inputs.release_binding).packaging.producerSourceSHA || '' }}
@@ -224,6 +232,7 @@ jobs:
             --output "$RUNNER_TEMP/settings-packs" --github-output "$GITHUB_OUTPUT"
       - name: Exercise Settings controls and exact pack update/removal
         if: matrix.family == 'settings'
+        timeout-minutes: ${{ matrix.native_minutes }}
         env:
           NGV_BASELINE_PACK: ${{ steps.packs.outputs.baseline }}
           NGV_TARGET_PACK: ${{ steps.packs.outputs.target }}
@@ -242,6 +251,7 @@ jobs:
             --target-pack-root "$RUNNER_TEMP/settings-runtime/plugins/musicvideo.ngvpack" "${identity[@]}"
       - name: Exercise genuine native upgrade and Recovery restart
         if: matrix.family == 'packrecovery' || matrix.family == 'packresume172'
+        timeout-minutes: ${{ matrix.native_minutes }}
         env:
           NGV_SCALE: ${{ matrix.scale }}
           NGV_BASELINE_PACK: ${{ steps.packs.outputs.baseline }}
@@ -266,6 +276,7 @@ jobs:
           name: settings-owner-${{ matrix.id }}-evidence
           path: |
             ${{ runner.temp }}/settings-evidence/**
+            ${{ runner.temp }}/settings-source-evidence/**
             ${{ runner.temp }}/settings-packs/pack-pair.json
             ${{ runner.temp }}/settings-runtime/acceptance-input.json
           if-no-files-found: warn

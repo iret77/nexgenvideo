@@ -16,6 +16,7 @@ enum ProductionSpatialClayAcceptance {
                 try await waitForPresentation(window: window, scale: scale, driver: driver)
                 try await ProductionV2PlanningAcceptance.selectPhase("shot_planning", context: context, driver: driver)
                 let prior = try await derivation(shotID: shotID, root: root)
+                var closedDuringLoading = false
                 let sceneURL = try await Task.detached {
                     let draft = try ProductionPlanningStoreV1.readShotPlanning(dataRoot: root, storyboard: PlanningWriterIO.storyboard(dataRoot: root))
                     guard let reference = draft.shots.first(where: { $0.shotID == shotID })?.camera.sceneReference else {
@@ -46,6 +47,7 @@ enum ProductionSpatialClayAcceptance {
                     try await driver.wait("Clay closed loading token cancelled") { sample.context.isCancelled() }
                     guard !loadingGate.timedOut else { throw failed("The Clay loading hash gate expired.") }
                     loadingGate.release()
+                    closedDuringLoading = sample.context.isCancelled()
                     try driver.record("Clay close during loading", fields: ["operation": sample.context.id.uuidString,
                         "bytes": sample.progress.bytes, "hashedBytes": sample.progress.hashedBytes, "callerCancelled": sample.context.isCancelled()])
                 }
@@ -74,6 +76,7 @@ enum ProductionSpatialClayAcceptance {
                       driver.text("shot-planning.clay.cancelled", in: sheet) == "Render cancelled. Clay video unchanged.",
                       cancelled?.proof == prior?.proof, cancelled?.video == prior?.video else { throw failed("Cancel did not restore the Clay render control without changing its output.") }
                 try driver.capture("cancelled-during-hash", target: sheet)
+                let cancelledDuringHash = sample.context.isCancelled()
                 try driver.record("Clay cancel during actual caller hash", fields: ["operation": sample.context.id.uuidString,
                     "bytes": sample.progress.bytes, "hashedBytes": sample.progress.hashedBytes, "callerCancelled": sample.context.isCancelled(),
                     "reloadClose": cancelledReloadState.0, "renderingDuringReload": cancelledReloadState.1,
@@ -127,7 +130,7 @@ enum ProductionSpatialClayAcceptance {
                 try FileManager.default.copyItem(at: receipt.deletingLastPathComponent(),
                     to: output.appendingPathComponent("clay-render-\(Int(scale * 100))", isDirectory: true))
                 var result = driver.result()
-                result["cancelDuringHash"] = true; result["closeDuringLoading"] = true
+                result["cancelDuringHash"] = cancelledDuringHash; result["closeDuringLoading"] = closedDuringLoading
                 results.append(result.merging(try presentation(window: window, scale: scale)) { _, new in new })
             } catch { driver.failure(error); throw error }
         }
@@ -161,6 +164,7 @@ enum ProductionSpatialClayAcceptance {
                 window.isKeyWindow && window.attachedSheet == nil && driver.state(control, in: window) == true
                     && driver.text("storyboard.v2.workspace", in: window) == original.fingerprint
             }
+            var fingerprintAfterCancel: String?
             for cancel in [true, false] {
                 try await driver.revealStoryboardMoment(control, shotID: shotID, orderedShots: original.timing.shots.map(\.id),
                                                         fingerprint: original.fingerprint)
@@ -182,6 +186,7 @@ enum ProductionSpatialClayAcceptance {
                 if let error = driver.text("storyboard.spatial.failure", in: sheet) { throw failed(error) }
                 let written = try await Task.detached { try PlanningWriterIO.storyboard(dataRoot: root) }.value
                 if cancel {
+                    fingerprintAfterCancel = written.fingerprint
                     guard written.fingerprint == original.fingerprint else { throw failed("Canceling a native location sketch changed the Storyboard.") }
                     guard let position else { throw failed("The previous Board position is missing.") }
                     try await driver.waitForPresentation(of: window, control: control) {
@@ -208,7 +213,9 @@ enum ProductionSpatialClayAcceptance {
                     try await driver.inspect("storyboard.sketch.inspect." + momentID, in: window)
                     try driver.capture("spatial-sketch-assigned", target: window)
                     try driver.record("native location sketch assigned", fields: ["shotID": shotID, "momentID": momentID,
-                        "imageSHA256": asset.image.sha256, "proofSHA256": asset.proof.sha256, "cancelPreservedStoryboard": true])
+                        "imageSHA256": asset.image.sha256, "proofSHA256": asset.proof.sha256,
+                        "fingerprintBeforeCancel": original.fingerprint, "fingerprintAfterCancel": fingerprintAfterCancel as Any? ?? NSNull(),
+                        "fingerprintAfterAssign": written.fingerprint])
                 }
             }
             return driver.result().merging(try presentation(window: window, scale: scale)) { _, new in new }

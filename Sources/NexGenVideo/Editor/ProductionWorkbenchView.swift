@@ -43,15 +43,6 @@ struct ProductionWorkspaceSidebar: View {
 struct ProductionInspectorView: View {
     @Environment(EditorViewModel.self) private var editor
 
-    private var hasProductionObject: Bool {
-        switch editor.inspectedObject {
-        case .entity, .look: editor.cockpitTab == .bible
-        case .shot, .shotUse: editor.cockpitTab == .shotlist || editor.cockpitTab == .review
-        case .mediaAsset: true
-        case .clip, nil: false
-        }
-    }
-
     var body: some View {
         if editor.showsAgentActivity {
             AgentPanelView(presentation: .activity, onClose: { editor.showsAgentActivity = false })
@@ -76,7 +67,7 @@ struct ProductionInspectorView: View {
                 ProductionPlanInspector(selection: selection)
             } else if editor.cockpitTab == .storyboard, !editor.usesProductionPlanningV2, let selection = editor.storyboardSelection {
                 StoryboardShotInspector(selection: selection)
-            } else if editor.cockpitTab != .storyboard, !(editor.cockpitTab == .shotlist && editor.usesProductionPlanningV2), hasProductionObject {
+            } else if let object = editor.inspectedObject, editor.productionInspectorPresents(object) {
                 InspectorView()
             } else {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
@@ -100,6 +91,7 @@ struct ProductionInspectorView: View {
 struct WorkbenchStatusBar: View {
     @Environment(EditorViewModel.self) private var editor
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var isEnabled
     @State private var showsBudget = false
     @State private var showsExports = false
 
@@ -137,7 +129,7 @@ struct WorkbenchStatusBar: View {
             }
             .background {
                 if WorkspaceUIAcceptance.isRequested || ChatHangReplay.isRequested {
-                    AppRelaunchClickProbe(identifier: "production.ai")
+                    AppRelaunchClickProbe(identifier: "production.ai", acceptanceState: isEnabled)
                         .allowsHitTesting(false)
                 }
             }

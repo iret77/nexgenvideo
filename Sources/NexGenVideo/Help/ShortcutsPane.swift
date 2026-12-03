@@ -103,6 +103,7 @@ struct ShortcutsPane: View {
                                     .foregroundStyle(AppTheme.Text.secondaryColor)
                                     .fixedSize(horizontal: true, vertical: false)
                             }
+                            .reviewAcceptanceProbe("help.shortcut." + description, text: shortcut + " " + description)
                         }
                     }
                 }

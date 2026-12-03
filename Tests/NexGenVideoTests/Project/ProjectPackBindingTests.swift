@@ -202,6 +202,32 @@ struct ProjectPackBindingTests {
         ) == savedSettings)
     }
 
+    @Test func closingKeepsOnlyARequestHandedToTheRestart() throws {
+        let source = try #require(ProjectPackBinding(id: "musicvideo", version: "0.0.5", projectSchema: "musicvideo/legacy"))
+        let target = try #require(ProjectPackBinding(id: "musicvideo", version: "0.0.6", projectSchema: "musicvideo/1.0.0"))
+        let abandoned = try directory(), restarted = try directory()
+        defer {
+            ProjectPackMigration.cancel(projectURL: abandoned)
+            ProjectPackMigration.cancel(projectURL: restarted)
+            try? FileManager.default.removeItem(at: abandoned)
+            try? FileManager.default.removeItem(at: restarted)
+        }
+        for project in [abandoned, restarted] {
+            try ProjectPluginSettings.setActivePlugin(source, projectURL: project)
+            _ = try ProjectIdentity.regenerate(at: project)
+        }
+
+        ProjectPackMigration.commit(try ProjectPackMigration.prepareSchedule(projectURL: abandoned, source: source, target: target))
+        ProjectPackMigration.withdrawOnClose(projectURL: abandoned)
+        #expect(ProjectPackMigration.request(for: abandoned) == nil)
+        #expect(PluginLoader.requestedVersionForNextLaunch(id: source.id) == source.version)
+
+        ProjectPackMigration.commitForRelaunch(try ProjectPackMigration.prepareSchedule(projectURL: restarted, source: source, target: target))
+        ProjectPackMigration.withdrawOnClose(projectURL: restarted)
+        #expect(ProjectPackMigration.request(for: restarted)?.target == target)
+        #expect(PluginLoader.requestedVersionForNextLaunch(id: source.id) == target.version)
+    }
+
     @Test func sameSchemaUpgradeChangesOnlyThePinnedVersion() throws {
         let source = try #require(ProjectPackBinding(
             id: "musicvideo",

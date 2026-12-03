@@ -245,11 +245,11 @@ struct AgentDialogCard: View {
                 if let plan = dialog.mediaOrganization, section.id == "organization" {
                     HStack(spacing: AppTheme.Spacing.sm) {
                         Button("Select All") { choiceSelections[section.id] = Set(plan.rows.map(\.id)) }
-                            .disabled(choiceSelections[section.id]?.count == plan.rows.count)
                             .reviewAcceptanceProbe("media.organization.select-all")
+                            .disabled(choiceSelections[section.id]?.count == plan.rows.count)
                         Button("Select None") { choiceSelections[section.id] = [] }
-                            .disabled(choiceSelections[section.id, default: []].isEmpty)
                             .reviewAcceptanceProbe("media.organization.select-none")
+                            .disabled(choiceSelections[section.id, default: []].isEmpty)
                     }
                     .buttonStyle(.capsule(.secondary, size: .small))
                     ForEach(plan.rows) { row in
@@ -276,11 +276,11 @@ struct AgentDialogCard: View {
                 } else if let plan = dialog.captionRevision, section.id == "caption-revision" {
                     HStack(spacing: AppTheme.Spacing.sm) {
                         Button("Select All") { choiceSelections[section.id] = Set(plan.rows.map(\.id)) }
-                            .disabled(choiceSelections[section.id]?.count == plan.rows.count)
                             .reviewAcceptanceProbe("captions.revision.select-all")
+                            .disabled(choiceSelections[section.id]?.count == plan.rows.count)
                         Button("Select None") { choiceSelections[section.id] = [] }
-                            .disabled(choiceSelections[section.id, default: []].isEmpty)
                             .reviewAcceptanceProbe("captions.revision.select-none")
+                            .disabled(choiceSelections[section.id, default: []].isEmpty)
                     }
                     .buttonStyle(.capsule(.secondary, size: .small))
                     ForEach(plan.rows) { row in
@@ -625,9 +625,9 @@ struct AgentDialogCard: View {
             if let completionLabel = dialog.fileIntake?.completionLabel {
                 if hasRepeatableDraft {
                     Button("Clear item", action: clearRepeatableDraft)
-                        .disabled(isSubmitting)
                         .buttonStyle(.capsule(.secondary, size: .regular))
                         .reviewAcceptanceProbe("agent.dialog.clear-item")
+                        .disabled(isSubmitting)
                 }
                 Button(completionLabel, action: onComplete)
                     .buttonStyle(.capsule(.secondary, size: .regular))
@@ -877,12 +877,12 @@ private struct MediaChoiceGrid: View {
                     .contentShape(RoundedRectangle(cornerRadius: AppTheme.Radius.md))
                 }
                 .buttonStyle(.plain)
+                .reviewAcceptanceProbe("agent.dialog.choice.\(focusNamespace).\(option.id)", text: isOn ? "selected" : "unselected")
                 .disabled(asset == nil)
                 .focused(focus, equals: .choice("\(focusNamespace):\(option.id)"))
                 .help("\(option.label) — \(filename)")
                 .accessibilityLabel("\(option.shortLabel), \(filename)")
                 .accessibilityValue(isOn ? "Selected" : "Not selected")
-                .reviewAcceptanceProbe("agent.dialog.choice.\(focusNamespace).\(option.id)", text: isOn ? "selected" : "unselected")
             }
         }
     }

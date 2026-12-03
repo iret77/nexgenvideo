@@ -133,7 +133,7 @@ def successful_files():
         and name not in ('spatial-history-failure.json', 'runtime-failure-observation.json')}
     scene, identifiers, _ = canonical_files(files, completed=True)
     refresh_project(files, 'completed')
-    callbacks, trace = [], [{'status': 'rejectedHistory'}, {'status': 'rejectedBusy'}]
+    callbacks, trace = [], [{'id': 'empty', 'status': 'rejectedHistory'}, {'id': 'busy-reload', 'status': 'rejectedBusy'}]
     for action, source, prior in [('undo', identifiers[2], identifiers[1]), ('redo', identifiers[3], identifiers[2])]:
         admitted = {'id': action + '-click', 'action': action, 'status': 'admitted', 'origin': 'userInterface',
             'busyAtRequest': False, 'sourceRevision': source, 'priorRevision': prior, 'observedUptime': 2}
@@ -144,14 +144,25 @@ def successful_files():
             'concurrentRejection': {'status': 'rejectedBusy', 'busyAtRequest': True}}
         callbacks.append({'kind': 'verified-state', 'label': 'actual history callback reload order', 'evidence': callback})
         trace.extend([admitted, {'status': 'rejectedBusy'}, committed])
-    trace.extend([{'status': 'admitted'}, {'status': 'failed'}])
-    for _ in range(3):
-        trace.extend([{'status': 'admitted'}, {'status': 'committed'}])
-    trace.append({'status': 'rejectedBusy'})
+    trace.extend([{'id': 'cancelled', 'status': 'admitted'}, {'id': 'cancelled', 'status': 'failed'}])
+    for identifier in ('awaited-undo', 'awaited-redo', 'awaited-undo-again'):
+        trace.extend([{'id': identifier, 'status': 'admitted'}, {'id': identifier, 'status': 'committed'}])
+    trace.append({'id': 'invalidated-redo', 'status': 'rejectedBusy'})
+    def intent(identifier, action, status, origin='userInterface', busy=False):
+        return {'id': identifier, 'action': action, 'status': status, 'origin': origin, 'busyAtRequest': busy}
     complete = {'sceneID': scene, 'priorRevision': identifiers[1], 'editedRevision': identifiers[2],
-        'undoRevision': identifiers[3], 'redoRevision': identifiers[4], 'emptyRejected': True,
-        'busyReloadRejectedWithRetryNotice': True, 'invalidatedRedoRejectedWithoutRetryInstruction': True,
-        'cancelledBeforeWork': True, 'awaitedCompletionVerified': True, 'historyTrace': {'overflow': False, 'events': trace}}
+        'undoRevision': identifiers[3], 'redoRevision': identifiers[4],
+        'emptyRejection': intent('empty', 'undo', 'rejectedHistory'), 'emptyCanUndo': False, 'emptyRequestID': None,
+        'emptyRevisionBefore': identifiers[0], 'emptyRevisionAfter': identifiers[0],
+        'busyReloadRejection': intent('busy-reload', 'undo', 'rejectedBusy', busy=True), 'busyReloadNotice': 'Undo was not applied. Try again.',
+        'busyReloadRevisions': [identifiers[2], identifiers[2]], 'busyReloadRevisionCounts': [3, 3],
+        'invalidatedRedoRejection': intent('invalidated-redo', 'redo', 'rejectedBusy', busy=True),
+        'invalidatedRedoNotice': 'Redo is no longer available.', 'invalidatedRedoControlEnabled': False, 'invalidatedRedoCanRedo': False,
+        'cancelledIntent': intent('cancelled', 'undo', 'failed'),
+        'cancelRevisions': [identifiers[4], identifiers[4]], 'cancelRevisionCounts': [5, 5],
+        'awaitedUndoIntent': intent('awaited-undo', 'undo', 'committed', origin='awaitedCall'),
+        'awaitedRedoIntent': intent('awaited-redo', 'redo', 'committed', origin='awaitedCall'),
+        'historyTrace': {'overflow': False, 'events': trace}}
     events = []
     for name, callback in zip(['spatial.undo', 'spatial.redo'], callbacks):
         events += [pointer(name), callback]
@@ -342,6 +353,27 @@ class SceneHistoryHierarchyTests(unittest.TestCase):
         refresh_project(changed, 'completed')
         with self.assertRaises(ValueError):
             diagnostic.scoped_success(changed, 'a' * 40, 900)
+
+    def test_history_negatives_and_awaited_completion_require_their_observed_intents(self):
+        def nested(key, field, value):
+            return lambda record: record[key].__setitem__(field, value)
+        def put(key, value):
+            return lambda record: record.__setitem__(key, value)
+        changes = [nested('emptyRejection', 'status', 'committed'), put('emptyCanUndo', True), put('emptyRequestID', 'request'),
+            put('emptyRevisionAfter', 'other'), nested('busyReloadRejection', 'busyAtRequest', False), put('busyReloadNotice', None),
+            put('busyReloadRevisions', ['one', 'two']), put('busyReloadRevisionCounts', [3, 4]),
+            nested('invalidatedRedoRejection', 'action', 'undo'), put('invalidatedRedoNotice', 'Undo was not applied. Try again.'),
+            put('invalidatedRedoControlEnabled', True), put('invalidatedRedoCanRedo', True),
+            nested('cancelledIntent', 'status', 'committed'), put('cancelRevisions', ['one', 'two']), put('cancelRevisionCounts', [5, 6]),
+            nested('awaitedUndoIntent', 'origin', 'userInterface'), nested('awaitedRedoIntent', 'status', 'admitted'),
+            nested('cancelledIntent', 'id', 'not-in-trace'), put('awaitedRedoIntent', None)]
+        for index, change in enumerate(changes):
+            with self.subTest(index=index):
+                files = successful_files(); result = json.loads(files['result.json'])
+                change(result['historyAdmission']['interactions'][-1]['evidence'])
+                files['result.json'] = json.dumps(result).encode()
+                with self.assertRaises(ValueError):
+                    diagnostic.scoped_success(files, 'a' * 40, 900)
 
     def test_history_up_hidden_by_control_tracking_is_proven_only_by_a_later_admission(self):
         def outcome(change):

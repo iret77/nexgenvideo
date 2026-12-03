@@ -111,12 +111,13 @@ enum ProductionSourceModesOwnerAcceptance {
         let promotion = try await Task.detached {
             try PipelineShotPlanningPromotionStore.requireCurrent(projection: selected, dataRoot: root)
         }.value
-        guard !promotion.routes.contains(where: { $0.shotID == shot.id }) else {
+        let finalVideoRoute = promotion.routes.contains(where: { $0.shotID == shot.id })
+        guard !finalVideoRoute else {
             throw GateBlocked("Animated-still delivery retained a paid final-video route.")
         }
         try driver.record("native animated-still delivery", fields: ["shotID": shot.id,
             "revision": selected.header.revision, "durationTicks": timing.durationTicks,
-            "timebase": selected.timebase.ticksPerSecond, "finalVideoRoute": false,
+            "timebase": selected.timebase.ticksPerSecond, "finalVideoRoute": finalVideoRoute,
             "finalProviderGenerationClaim": false])
         return selected
     }

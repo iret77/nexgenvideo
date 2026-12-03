@@ -121,6 +121,8 @@ enum ProductionChronologyOwnerAcceptance {
                 && driver.state("pipeline.overview.actions.treatment", in: driver.window) == true
         }
         let before = try await gates(root)
+        let approvedBefore = try await Task.detached { try YAMLArtifactStore(dataRoot: root).load(Gates.self, at: PipelineLayout.gatesFile) }.value.get("treatment").approved
+        guard approvedBefore else { throw GateBlocked("Treatment was not canonically approved before Needs revision.") }
         try before.write(to: driver.output.appendingPathComponent("needs-revision-before-gates.yaml"))
         try await driver.menu("pipeline.overview.actions.treatment", title: "Needs revision", in: driver.window)
         try await driver.wait("native Needs revision is reflected in the selected phase") {
@@ -137,7 +139,7 @@ enum ProductionChronologyOwnerAcceptance {
         try driver.capture("needs-revision-visible", target: driver.window)
         try driver.record("native phase needs revision", fields: ["phase": "treatment", "state": "needs_revision",
             "visibleStatus": driver.text("pipeline.overview.dock.status", in: driver.window) ?? "",
-            "nextPhase": editor.projectState?.nextPhaseName ?? "", "approvedBefore": true,
+            "nextPhase": editor.projectState?.nextPhaseName ?? "", "approvedBefore": approvedBefore,
             "approvedAfter": stored.get("treatment").approved, "downstreamScriptApproved": stored.get("script").approved,
             "beforeSHA256": FileDigest.sha256(of: before), "afterSHA256": FileDigest.sha256(of: after)])
     }

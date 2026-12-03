@@ -104,7 +104,8 @@ final class ExportService {
         preserveOutputIdentity: Bool = false,
         acquireSlot: Bool = true,
         event: (@MainActor @Sendable (Event) -> Void)? = nil,
-        nativeReviewAuthorization: PipelineProductionSequenceReviewStore.ReelAuthorization? = nil
+        nativeReviewAuthorization: PipelineProductionSequenceReviewStore.ReelAuthorization? = nil,
+        filmReviewResolver: MediaResolver? = nil
     ) async {
         error = nil
         lastReport = nil
@@ -116,6 +117,8 @@ final class ExportService {
         event?(.preparing)
         defer { isExporting = false }
         let resolver = liveResolver.snapshot()
+        // The film review binds source locations; a queue's frozen render copies share only their bytes.
+        let reviewResolver = filmReviewResolver?.snapshot() ?? resolver
         let effectResources: [ProjectEffectResources.Binding]
         do {
             effectResources = try await Task.detached(priority: .userInitiated) {
@@ -140,7 +143,7 @@ final class ExportService {
                 if nativeReviewAuthorization == nil {
                     styleReview = try await TimelineStyleReview.capture(timeline: timeline, resolver: resolver)
                     if let review = styleReview { try TimelineStyleReview.requireCurrent(review) }
-                    try await requireFilmReview(production: production, timeline: timeline, resolver: resolver)
+                    try await requireFilmReview(production: production, timeline: timeline, resolver: reviewResolver)
                 }
             } catch { self.error = error.localizedDescription; return }
         }
@@ -237,6 +240,7 @@ final class ExportService {
             await exportHDR(
                 timeline: timeline,
                 resolver: resolver,
+                reviewResolver: reviewResolver,
                 resolution: resolution,
                 outputURL: outputURL,
                 styleReview: styleReview,
@@ -250,7 +254,7 @@ final class ExportService {
         do {
             if cancelRequested { throw CancellationError() }
             try await revalidateReview(styleReview, authorization: nativeReviewAuthorization, production: production,
-                timeline: timeline, resolver: resolver, outputURL: outputURL)
+                timeline: timeline, resolver: resolver, reviewResolver: reviewResolver, outputURL: outputURL)
             try await ProductionExportBinding.revalidate(production, timeline: timeline, resolver: resolver)
             if cancelRequested { throw CancellationError() }
             try await Task.detached(priority: .userInitiated) { try ProjectEffectResources.requireCurrent(effectResources) }.value
@@ -290,7 +294,7 @@ final class ExportService {
                 try await session.export(to: outputURL, as: fileType)
                 try await Task.detached(priority: .userInitiated) { try ProjectEffectResources.requireCurrent(effectResources) }.value
                 try await revalidateReview(styleReview, authorization: nativeReviewAuthorization, production: production,
-                    timeline: timeline, resolver: resolver, outputURL: outputURL)
+                    timeline: timeline, resolver: resolver, reviewResolver: reviewResolver, outputURL: outputURL)
                 try await ProductionExportBinding.revalidate(production, timeline: timeline, resolver: resolver)
                 let outputSize = await Self.encodedVideoSize(of: outputURL) ?? prepared.renderSize
                 lastReport = ExportRunReport(
@@ -348,12 +352,12 @@ final class ExportService {
 
     private func revalidateReview(_ style: TimelineStyleReview.Snapshot?,
         authorization: PipelineProductionSequenceReviewStore.ReelAuthorization?, production: ProductionExportBinding.Snapshot?, timeline: Timeline,
-        resolver: MediaResolver, outputURL: URL) async throws {
+        resolver: MediaResolver, reviewResolver: MediaResolver, outputURL: URL) async throws {
         if let authorization {
             try await authorization.requireCurrent(timeline: timeline, resolver: resolver, outputURL: outputURL)
         } else {
             try await TimelineStyleReview.revalidate(style, timeline: timeline, resolver: resolver)
-            try await requireFilmReview(production: production, timeline: timeline, resolver: resolver)
+            try await requireFilmReview(production: production, timeline: timeline, resolver: reviewResolver)
         }
     }
 
@@ -372,6 +376,7 @@ final class ExportService {
     private func exportHDR(
         timeline: Timeline,
         resolver: MediaResolver,
+        reviewResolver: MediaResolver,
         resolution: ExportResolution,
         outputURL: URL,
         styleReview: TimelineStyleReview.Snapshot?,
@@ -395,7 +400,7 @@ final class ExportService {
                 resolver: resolver
             )
             try await ProductionExportBinding.revalidate(production, timeline: timeline, resolver: resolver)
-            try await requireFilmReview(production: production, timeline: timeline, resolver: resolver)
+            try await requireFilmReview(production: production, timeline: timeline, resolver: reviewResolver)
             let renderTimeline = try await Task.detached(priority: .userInitiated) {
                 try ProjectEffectResources.renderTimeline(timeline, bindings: effectResources)
             }.value
@@ -437,7 +442,7 @@ final class ExportService {
                 resolver: resolver
             )
             try await ProductionExportBinding.revalidate(production, timeline: timeline, resolver: resolver)
-            try await requireFilmReview(production: production, timeline: timeline, resolver: resolver)
+            try await requireFilmReview(production: production, timeline: timeline, resolver: reviewResolver)
             try await Task.detached(priority: .userInitiated) { try ProjectEffectResources.requireCurrent(effectResources) }.value
             lastReport = .init(
                 outputSize: await Self.encodedVideoSize(of: outputURL) ?? renderSize,

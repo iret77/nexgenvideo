@@ -26,6 +26,7 @@ struct ProductionRenderReviewView: View {
     @State private var reviewIsCurrent = false
     @State private var loadedHome: URL?
     @State private var loading = false
+    @State private var handledRevision: Int?
     @State private var saving = false
     @State private var failure: String?
     @State private var generation = UUID()
@@ -100,14 +101,20 @@ struct ProductionRenderReviewView: View {
             }.padding(AppTheme.Spacing.lg).frame(maxWidth: .infinity, alignment: .leading)
         }
         .interfaceFont(size: AppTheme.Typography.ui)
-        .task(id: "\(editor.workingRoot?.path ?? ""):\(editor.engineStateRevision)") { if !saving { await load() } }
+        .task(id: "\(editor.workingRoot?.path ?? ""):\(editor.engineStateRevision):\(saving)") {
+            guard !saving, handledRevision != editor.engineStateRevision || loadedHome != editor.workingRoot else { return }
+            let revision = editor.engineStateRevision
+            await load()
+            if !Task.isCancelled { handledRevision = revision }
+        }
         .onDisappear { generation = UUID(); loadTask?.cancel() }
         .sheet(isPresented: Binding(get: { accepting != nil }, set: { if !$0 { accepting = nil } })) {
             if let finding = accepting {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
                     Text("Keep this creative decision").fontWeight(AppTheme.FontWeight.semibold)
                     Text(finding.message).textSelection(.enabled)
-                    TextField("Why is this acceptable?", text: $acceptanceReason, axis: .vertical).textFieldStyle(.roundedBorder)
+                    LabeledTextField(title: "Reason", prompt: "Why is this acceptable?", text: $acceptanceReason)
+                        .textFieldStyle(.roundedBorder)
                     if let failure { Text(failure).foregroundStyle(AppTheme.Status.errorColor) }
                     HStack {
                         Button("Cancel") { accepting = nil }.keyboardShortcut(.cancelAction)
@@ -120,6 +127,8 @@ struct ProductionRenderReviewView: View {
             }
         }
         .reviewAcceptanceProbe("render-review.workspace", text: current?.fingerprint)
+        // Its preparation holds a mutation lease, so a gate waits until this revision's load is done.
+        .reviewAcceptanceProbe("render-review.loaded", state: !loading, text: handledRevision.map(String.init))
     }
 
     private func shotCard(_ shot: PipelineRenderReviewWriter.CapturedShot, number: Int, root: URL,
@@ -212,7 +221,8 @@ struct ProductionRenderReviewView: View {
             Picker("Finding", selection: $draft.kind) {
                 ForEach([RenderReviewV1.Finding.Kind.unresolved, .semanticConcern, .creativeAdvice, .information], id: \.self) { kind in Text(label(kind)).tag(kind) }
             }
-            TextField("Describe what needs attention", text: $draft.note, axis: .vertical).textFieldStyle(.roundedBorder)
+            LabeledTextField(title: "Note", prompt: "Describe what needs attention", text: $draft.note)
+                .textFieldStyle(.roundedBorder)
             Button("Add finding") {
                 guard let shot = snapshot.shots.first(where: { $0.shotID == draft.shotID }) else { return }
                 draft.findings.append(.init(id: "finding-" + UUID().uuidString.lowercased(), kind: draft.kind,

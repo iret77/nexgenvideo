@@ -22,7 +22,7 @@ final class ProjectRegistry {
     }
 
     private var fileURL: URL
-    private let disk = ProjectRegistryDisk()
+    private let disk: ProjectRegistryDisk
     private var isLoading = false
     private var pendingMutations: [(inout [ProjectEntry]) -> Void] = []
 
@@ -32,6 +32,7 @@ final class ProjectRegistry {
         let appStateURL = AppPaths.applicationSupport.appendingPathComponent(Project.registryFilename)
         Self.migrateLegacyRegistry(to: appStateURL)
         fileURL = appStateURL
+        disk = ProjectRegistryDisk(trash: ProjectRegistryDisk.moveToTrash)
         load()
     }
 
@@ -45,8 +46,9 @@ final class ProjectRegistry {
         try? fm.moveItem(at: legacy, to: newURL)
     }
 
-    init(fileURL: URL) {
+    init(fileURL: URL, trash: @escaping @Sendable (URL) throws -> Void = ProjectRegistryDisk.moveToTrash) {
         self.fileURL = fileURL
+        disk = ProjectRegistryDisk(trash: trash)
         entries = Self.deduped(Self.loadEntries(from: fileURL))
     }
 
@@ -102,16 +104,14 @@ final class ProjectRegistry {
         }
     }
 
-    func delete(_ url: URL) {
+    func delete(_ url: URL) async throws {
         // Read identity while the package still exists — once trashed, its UUID is unreadable.
         let key = ProjectIdentity.existingKey(for: url)
-        Task { [weak self] in
-            guard let self, await self.disk.trashIfPresent(url) else { return }
-            self.remove(url)
-            // Retire the project's working copy now instead of waiting for the age sweep.
-            if let key {
-                ProjectWorkingCopy.discard(key: key)
-            }
+        try await disk.trashIfPresent(url)
+        remove(url)
+        // Retire the project's working copy now instead of waiting for the age sweep.
+        if let key {
+            ProjectWorkingCopy.discard(key: key)
         }
     }
 
@@ -183,19 +183,24 @@ final class ProjectRegistry {
     }
 }
 
-private actor ProjectRegistryDisk {
+actor ProjectRegistryDisk {
+    nonisolated static func moveToTrash(_ url: URL) throws {
+        try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+    }
+
+    private let trash: @Sendable (URL) throws -> Void
+
+    init(trash: @escaping @Sendable (URL) throws -> Void) {
+        self.trash = trash
+    }
+
     func load(from fileURL: URL) -> [ProjectEntry] {
         AppPaths.ensure(fileURL.deletingLastPathComponent())
         return ProjectRegistry.loadEntries(from: fileURL)
     }
 
-    func trashIfPresent(_ url: URL) -> Bool {
-        guard FileManager.default.fileExists(atPath: url.path) else { return true }
-        do {
-            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
-            return true
-        } catch {
-            return false
-        }
+    func trashIfPresent(_ url: URL) throws {
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        try trash(url)
     }
 }

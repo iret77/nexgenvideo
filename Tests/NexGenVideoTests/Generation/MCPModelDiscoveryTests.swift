@@ -1084,12 +1084,12 @@ struct MCPModelDiscoveryTests {
 
         // Discovery does not invent a prompt dialect for an historical or unknown model identity.
         await #expect(throws: (any Error).self) {
-            try await PromptCompiler.enforceGate(args: [:], prompt: "a neon skyline", modelId: "cinematic_studio_3_0")
+            try await PromptCompiler.enforceGate(args: [:], prompt: "a neon skyline", modelId: "cinematic_studio_3_0", modality: .video)
         }
         let token = PromptCompiler.token(for: "a neon skyline", modelId: "cinematic_studio_3_0")
         await #expect(throws: PromptDialectRegistryError.self) {
             try await PromptCompiler.enforceGate(
-                args: ["compileToken": token], prompt: "a neon skyline", modelId: "cinematic_studio_3_0")
+                args: ["compileToken": token], prompt: "a neon skyline", modelId: "cinematic_studio_3_0", modality: .video)
         }
     }
 }

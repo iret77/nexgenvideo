@@ -66,8 +66,15 @@ enum ProductionV2PlanningAcceptance {
 
     static func selectPhase(_ phase: String, context: ProductionPlanningAcceptanceFixture.Context,
                             driver: ProductionVisualSourcesDriver) async throws {
-        try await driver.click("pipeline.overview.select." + phase, in: driver.window, enabled: false)
+        try await clickOverviewRow(phase, in: driver.window, driver: driver)
         try await driver.wait("selected phase " + phase) { context.editor.productionSelectedPhase == phase }
+    }
+
+    // The Workflow overview loads when it first appears; its rows exist only once that load ends.
+    static func clickOverviewRow(_ phase: String, in window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
+        let id = "pipeline.overview.select." + phase
+        try await driver.wait("Workflow overview lists " + phase, seconds: 30) { driver.text(id, in: window) != nil }
+        try await driver.click(id, in: window, enabled: false)
     }
 
     static func approve(_ phase: String, artifact: String, next: String?, context: ProductionPlanningAcceptanceFixture.Context,
@@ -104,15 +111,15 @@ enum ProductionV2PlanningAcceptance {
                 }
             }
         }
-        guard context.editor.agentService.messages.last(where: { $0.role == .user && !priorMessages.contains($0.id) }).map({ $0.hidden && $0.userPresentation == nil }) == true else {
-            throw failed("The Core phase handoff was shown as an authored user turn.")
-        }
+        let handoffHidden = context.editor.agentService.messages.last(where: { $0.role == .user && !priorMessages.contains($0.id) })
+            .map({ $0.hidden && $0.userPresentation == nil }) == true
+        guard handoffHidden else { throw failed("The Core phase handoff was shown as an authored user turn.") }
         let gate = try await Task.detached { try YAMLArtifactStore(dataRoot: root).load(Gates.self, at: PipelineLayout.gatesFile).get(phase) }.value
         guard gate.approved else { throw failed("The native approval did not persist its phase.") }
         let after = try await Task.detached { try FileDigest.sha256(of: root.appendingPathComponent(PipelineLayout.gatesFile)) }.value
         guard before != after else { throw failed("Native approval left the persisted gates unchanged.") }
         try driver.record("native approval " + phase, fields: ["phase": phase, "nextPhase": next ?? "complete",
-            "approvedPersisted": gate.approved, "handoffHidden": true, "gatesBeforeSHA256": before, "gatesAfterSHA256": after])
+            "approvedPersisted": gate.approved, "handoffHidden": handoffHidden, "gatesBeforeSHA256": before, "gatesAfterSHA256": after])
     }
 
     static func runStoryboard(context: ProductionPlanningAcceptanceFixture.Context, sourceVideo: URL,
@@ -190,7 +197,9 @@ enum ProductionV2PlanningAcceptance {
         }
         try driver.record("multiple moments with native Undo and Redo", fields: ["shotID": first.id,
             "momentIDs": restored.timing.shots.first!.moments.map(\.id), "offsetTicks": offset,
-            "shotCount": restored.timing.shots.count, "durationTicks": first.durationTicks])
+            "shotCount": restored.timing.shots.count, "durationTicks": first.durationTicks,
+            "addedRevision": added.storyboard.header.revision, "undoneRevision": undone.storyboard.header.revision,
+            "redoneRevision": restored.storyboard.header.revision])
         try await requestApproval("storyboard", artifact: StoryboardV2.currentPath, context: context)
         try await driver.wait("missing sketches block approval") {
             driver.state("agent.gate.approve", in: window) == false
@@ -304,6 +313,10 @@ enum ProductionV2PlanningAcceptance {
               let first = shot.moments.first, let second = shot.moments.dropFirst().first,
               let firstImage = first.asset?.image, let secondImage = second.asset?.image,
               firstImage.sha256 != secondImage.sha256 else { throw failed("The two actual source moments need distinct decoded images.") }
+        let timelineBefore = try FileDigest.sha256(of: PlanningWriterIO.json(editor.timeline))
+        // The lazy Board may have unloaded this row while the sketch assignments scrolled to the last shot.
+        try await driver.revealStoryboardMoment("storyboard.animatic." + shot.id, shotID: shot.id,
+                                                orderedShots: board.timing.shots.map(\.id), fingerprint: board.fingerprint)
         try await driver.click("storyboard.animatic." + shot.id, in: driver.window)
         try await driver.wait("first Animatic moment") { driver.text("animatic.image", in: driver.window) == first.id + ":" + firstImage.sha256 }
         try driver.capture("animatic-first-moment", target: driver.window)
@@ -320,9 +333,17 @@ enum ProductionV2PlanningAcceptance {
             driver.text("storyboard.view", in: driver.window) == "board" && !playback.isPlaying && editor.storyboardAnimaticPlayback == nil
         }
         guard playback.failure == nil, playback.tick < playback.endTick else { throw failed("The Animatic failed or reached its natural end before the tab-change observation.") }
+        try await driver.wait("Storyboard shown after the Animatic") {
+            driver.state("storyboard.v2.workspace", in: driver.window) == true && driver.text("storyboard.v2.workspace", in: driver.window) != nil
+        }
+        let boardAfter = driver.text("storyboard.v2.workspace", in: driver.window) ?? ""
+        let timelineAfter = try FileDigest.sha256(of: PlanningWriterIO.json(editor.timeline))
+        guard boardAfter == board.fingerprint, timelineAfter == timelineBefore else { throw failed("Playing the Animatic changed the Storyboard or the cut.") }
         try driver.capture("animatic-left-stopped", target: driver.window)
         try driver.record("two moments within one shot", fields: ["shotID": shot.id,
-            "firstImageSHA256": firstImage.sha256, "secondImageSHA256": secondImage.sha256, "cutUnchanged": true,
+            "firstImageSHA256": firstImage.sha256, "secondImageSHA256": secondImage.sha256,
+            "boardFingerprintBefore": board.fingerprint, "boardFingerprintAfter": boardAfter,
+            "timelineSHA256Before": timelineBefore, "timelineSHA256After": timelineAfter,
             "playingWhenLeaving": playingWhenLeaving, "stoppedAfterLeaving": !playback.isPlaying,
             "playbackDetached": editor.storyboardAnimaticPlayback == nil,
             "stoppedTick": playback.tick, "endTick": playback.endTick])

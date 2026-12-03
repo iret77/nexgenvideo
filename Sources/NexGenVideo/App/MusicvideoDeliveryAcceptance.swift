@@ -84,16 +84,32 @@ enum MusicvideoDeliveryAcceptance {
             at: destination, songURL: songURL, songDuration: songDuration.seconds,
             fps: editor.timeline.fps, assembly: assembly.plan, dataRoot: root
         )
+        let exportedDuration = try await AVURLAsset(url: destination).load(.duration).seconds
+        let fullSongDuration = exportedDuration.isFinite && abs(exportedDuration - songDuration.seconds) <= 1 / Double(editor.timeline.fps)
+            && abs(editor.timeline.totalFrames - expectedFrames) <= 1
+        let sequenceReviewSHA256 = try FileDigest.sha256(of: root.appendingPathComponent(SequenceReviewV1.relativePath))
+        let sequenceReviewBound = attempt.sequenceReviewSHA256 == sequenceReviewSHA256
+            && attempt.spec.requirements.contains(where: { $0.id == "core.sequence-review" && $0.required })
+        let styleAfter = try await TimelineStyleReview.capture(timeline: editor.timeline, resolver: editor.mediaResolver.snapshot())
+        if let styleAfter { try TimelineStyleReview.requireCurrent(styleAfter) }
+        let styleReviewBound = styleAfter?.fingerprint == style.fingerprint && styleAfter?.home == style.home
+        let destinationSHA256 = try FileDigest.sha256(of: destination)
+        let exportCompleted = job.status == .completed && attempt.status == .succeeded && attempt.probeQC?.passed == true
+            && (attempt.probeQC?.audioChannels ?? 0) > 0 && attempt.outputSHA256 == destinationSHA256
         let receiptName = "scale-\(scale)-musicvideo-delivery.json"
         try PipelineAssemblyStore.canonical(attempt).write(
             to: outputDirectory.appendingPathComponent(receiptName), options: .atomic
         )
         return [
-            "nativeExportSubmitted": true,
-            "exportCompleted": true,
-            "sequenceReviewBound": true,
-            "styleReviewBound": true,
-            "fullSongDuration": true,
+            "nativeExportSubmitted": !oldJobs.contains(job.id)
+                && job.destinationURL?.standardizedFileURL == destination.standardizedFileURL,
+            "exportCompleted": exportCompleted,
+            "sequenceReviewBound": sequenceReviewBound,
+            "sequenceReviewSHA256": sequenceReviewSHA256,
+            "styleReviewBound": styleReviewBound,
+            "styleFingerprint": style.fingerprint,
+            "fullSongDuration": fullSongDuration,
+            "exportedDurationSeconds": exportedDuration,
             "outputSHA256": attempt.outputSHA256 ?? "",
             "movie": filename,
             "deliveryReceipt": receiptName,

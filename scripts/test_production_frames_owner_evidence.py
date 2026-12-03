@@ -43,7 +43,9 @@ def auto_sketch_fixture(directory, interactions, forged_package=False):
         hashes = {name: write(name, data) for name, data in artifacts.items()}
         click("generation-batch.approve"); click("storyboard.sketch.inspect." + moment)
         state("automatic Storyboard sketch through actual tools", {"shotID": "shot", "momentID": moment, "assetID": moment,
-            "evidencePrefix": prefix, "files": hashes, "nativeSpendApproval": True, "staleAssignmentRejected": True,
+            "evidencePrefix": prefix, "files": hashes, "itemID": "sketch-item-" + str(index), "requestsBeforeApproval": 0,
+            "approvedUnpricedItemIDs": ["sketch-item-" + str(index)], "staleAssignmentError": "The Storyboard changed.",
+            "fingerprintBeforeStaleAssignment": "fingerprint-" + str(index), "fingerprintAfterStaleAssignment": "fingerprint-" + str(index),
             "liveProvider": False, "livePricing": False, "imageSHA256": digest(image), "proofSHA256": digest(proof_bytes),
             "packageSHA256": package["id"], "promptSHA256": digest(prompt)})
 
@@ -92,7 +94,8 @@ def fixture(directory, forged_frame_package=False, forged_sketch_package=False):
             frame_file(identifier + suffix, data)
         observed = {"role": role, "shotID": "shot", "providerRequestID": "request", "modelEndpoint": "unit-image-model", "candidateID": identifier, "assetID": output["assetID"], "packageSHA256": package["id"],
             "imageSHA256": digest(image), "planSHA256": plan_hash, "promptSHA256": digest(prompt.encode()),
-            "referenceSHA256": [reference_sha], "uploadedSHA256": [reference_sha], "nativeSpendApproval": True, "liveProvider": False}
+            "referenceSHA256": [reference_sha], "uploadedSHA256": [reference_sha], "itemID": "item-" + str(index),
+            "requestsBeforeApproval": 0, "approvedUnpricedItemIDs": ["item-" + str(index)], "liveProvider": False}
         generated[identifier] = observed
         candidates[identifier] = value
         click("generation-batch.approve")
@@ -171,9 +174,13 @@ def fixture(directory, forged_frame_package=False, forged_sketch_package=False):
     report = {"workflow": "core", "viewport": {"width": 960, "height": 640, "textScale": 1, "backingScale": 2}, "framesApproved": True,
         "frames": {"shotID": "shot", "roles": ["start", "end"], "candidateIDs": ids, "selectedID": ids[-1], "endCandidateID": end,
             "selectionHistory": ids, "liveProvider": False, "staleSelectionRejected": True, "oldAuditRejected": True,
-            "redoPreservedSelection": True, "remixPreservedSelection": True,
-            "changedEvidence": {"changedPipelineCopyRejected": True, "changedHomeSourceRejected": True, "restoredExactEvidence": True}},
-        "persistence": {"nativeSave": True, "candidateHistoryPreserved": True, "selectedFrameAndAuditsCurrent": True,
+            "activeAfterRedo": ids[0], "activeAfterRemix": ids[1], "frameManifestSHA256": "c" * 64,
+            "changedEvidence": {name: {"originalSHA256": generated[ids[0]]["imageSHA256"], "replacedSHA256": "d" * 64,
+                "restoredSHA256": generated[ids[0]]["imageSHA256"], "rejection": "The frame evidence changed."}
+                for name in ("pipelineCopy", "homeSource")}},
+        "persistence": {"editedBeforeSave": True, "editedAfterSave": False, "selectedFrameAndAuditsCurrent": True,
+            "reopenedFrameManifestSHA256": "c" * 64, "startIndexSHA256Before": "e" * 64, "startIndexSHA256After": "e" * 64,
+            "endIndexSHA256Before": "f" * 64, "endIndexSHA256After": "f" * 64,
             "reopenMethod": "VideoProject.load", "files": artifacts}, "nativeEvidence": native}
     (directory / native["progress"]).write_bytes(encoded({"interactions": interactions, "screenshots": native["screenshots"], "failure": None}))
     return report
@@ -195,8 +202,12 @@ class FrameOwnerEvidenceTests(unittest.TestCase):
         self.assertFalse(validate(self.report, self.directory, 1))
 
     def test_new_candidates_cannot_replace_selection_without_native_use(self):
-        for key in ("staleSelectionRejected", "oldAuditRejected", "redoPreservedSelection", "remixPreservedSelection"):
+        for key in ("staleSelectionRejected", "oldAuditRejected"):
             changed = copy.deepcopy(self.report); changed["frames"][key] = False
+            self.assertFalse(validate(changed, self.directory, 1))
+        ids = self.report["frames"]["candidateIDs"]
+        for key, value in (("activeAfterRedo", ids[1]), ("activeAfterRemix", ids[2]), ("activeAfterRedo", None)):
+            changed = copy.deepcopy(self.report); changed["frames"][key] = value
             self.assertFalse(validate(changed, self.directory, 1))
         changed = copy.deepcopy(self.report); changed["frames"]["selectedID"] = changed["frames"]["candidateIDs"][0]
         self.assertFalse(validate(changed, self.directory, 1))
@@ -220,6 +231,14 @@ class FrameOwnerEvidenceTests(unittest.TestCase):
         (self.directory / name).write_bytes(raw)
         row["files"][name] = row["proofSHA256"] = digest(raw)
         self.assertFalse(validate_auto_sketches(self.report["nativeEvidence"], self.directory))
+
+    def test_sketch_requires_observed_spend_approval_and_stale_refusal(self):
+        for key, value in (("requestsBeforeApproval", 1), ("approvedUnpricedItemIDs", []), ("staleAssignmentError", ""),
+                           ("fingerprintAfterStaleAssignment", "changed"), ("fingerprintBeforeStaleAssignment", None)):
+            changed = copy.deepcopy(self.report)
+            next(row["evidence"] for row in changed["nativeEvidence"]["interactions"]
+                 if row.get("label") == "automatic Storyboard sketch through actual tools")[key] = value
+            self.assertFalse(validate_auto_sketches(changed["nativeEvidence"], self.directory))
 
     def test_six_approvals_must_precede_their_own_six_generations(self):
         changed = copy.deepcopy(self.report)
@@ -277,8 +296,30 @@ class FrameOwnerEvidenceTests(unittest.TestCase):
         self.assertTrue(validate(changed, self.directory, 1.5))
 
     def test_reopen_and_audit_requirements_remain_mandatory(self):
-        for key in ("nativeSave", "candidateHistoryPreserved", "selectedFrameAndAuditsCurrent"):
-            changed = copy.deepcopy(self.report); changed["persistence"][key] = False
+        for key, value in (("editedBeforeSave", False), ("editedAfterSave", True), ("selectedFrameAndAuditsCurrent", False),
+                           ("startIndexSHA256After", "0" * 64), ("endIndexSHA256After", "0" * 64),
+                           ("reopenedFrameManifestSHA256", "0" * 64)):
+            changed = copy.deepcopy(self.report); changed["persistence"][key] = value
+            self.assertFalse(validate(changed, self.directory, 1))
+
+    def test_changed_producer_evidence_must_be_refused_and_restored(self):
+        for name in ("pipelineCopy", "homeSource"):
+            for key, value in (("restoredSHA256", "0" * 64), ("replacedSHA256", None), ("rejection", ""),
+                               ("originalSHA256", "0" * 64)):
+                changed = copy.deepcopy(self.report); changed["frames"]["changedEvidence"][name][key] = value
+                self.assertFalse(validate(changed, self.directory, 1))
+            changed = copy.deepcopy(self.report)
+            value = changed["frames"]["changedEvidence"][name]
+            value["replacedSHA256"] = value["originalSHA256"]
+            self.assertFalse(validate(changed, self.directory, 1))
+            changed = copy.deepcopy(self.report); del changed["frames"]["changedEvidence"][name]
+            self.assertFalse(validate(changed, self.directory, 1))
+
+    def test_generated_frame_requires_its_observed_spend_approval(self):
+        for key, value in (("requestsBeforeApproval", 1), ("approvedUnpricedItemIDs", []), ("approvedUnpricedItemIDs", ["other"])):
+            changed = copy.deepcopy(self.report)
+            next(row["evidence"] for row in changed["nativeEvidence"]["interactions"] if row.get("label") == "actual generated frame")[key] = value
+            self.write_progress(changed)
             self.assertFalse(validate(changed, self.directory, 1))
 
     def test_scope_requires_its_actual_completed_case(self):

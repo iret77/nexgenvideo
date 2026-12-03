@@ -44,9 +44,13 @@ enum ProductionV2PreRenderAcceptance {
             try driver.visible(["production.references.preview." + prefix], in: window)
             try driver.capture("reference-candidate-inspected", target: window)
             try await driver.click("production.references.confirm." + prefix, in: window)
+            // The control disables as soon as saving starts; the choice is committed only once the assignment is persisted.
             try await driver.wait("native reference choice committed", seconds: 30) {
-                driver.state("production.references.confirm." + prefix, in: window) == false
-                    && driver.text("production.references.asset." + prefix, in: window) == candidate.id
+                guard driver.state("production.references.confirm." + prefix, in: window) == false,
+                      driver.text("production.references.asset." + prefix, in: window) == candidate.id,
+                      context.editor.pipelinePhaseRunCoordinator.activeMutation(projectRoot: root) == nil,
+                      let saved = try? PipelineShotPlanningPromotionStore.readSnapshot(dataRoot: root) else { return false }
+                return saved.resolutions.contains { $0.shotID == shot.shotID && $0.obligationID == "look" }
             }
             let saved = try await Task.detached { try PipelineShotPlanningPromotionStore.readSnapshot(dataRoot: root) }.value
             guard let choice = saved.resolutions.first(where: { $0.shotID == shot.shotID && $0.obligationID == "look" }),
@@ -66,8 +70,9 @@ enum ProductionV2PreRenderAcceptance {
             next: "shotlist", context: context, driver: driver)
     }
 
+    @discardableResult
     static func review(context: ProductionPlanningAcceptanceFixture.Context,
-                       driver: ProductionVisualSourcesDriver) async throws {
+                       driver: ProductionVisualSourcesDriver) async throws -> Bool {
         let root = context.dataRoot, window = driver.window
         let projection = try await Task.detached { try ProductionPlanningLineageV2.projection(dataRoot: root) }.value
         try await ProductionV2PlanningAcceptance.selectPhase("shotlist", context: context, driver: driver)
@@ -76,6 +81,11 @@ enum ProductionV2PreRenderAcceptance {
         try await ProductionV2PlanningAcceptance.approve("shotlist", artifact: ProductionPlanProjectionV1.versionPath(projection.header.revision),
             next: "sanity", context: context, driver: driver)
         try await ProductionPlanningAcceptanceFixture.prepareImportedSanity(in: context)
+        let sanity = try await Task.detached { try SanityArtifactStore.load(dataRoot: root) }.value
+        guard sanity.errors.isEmpty else {
+            throw GateBlocked("The actual Sanity audit reported blocking errors: "
+                + sanity.errors.map { "\($0.code)@\($0.shotId ?? "plan")" }.joined(separator: ", "))
+        }
         try await ProductionV2PlanningAcceptance.selectPhase("sanity", context: context, driver: driver)
         try await ProductionV2PlanningAcceptance.approve("sanity", artifact: PipelineLayout.sanityReportFile,
             next: "frames", context: context, driver: driver)
@@ -88,13 +98,16 @@ enum ProductionV2PreRenderAcceptance {
         try await ProductionV2PlanningAcceptance.selectPhase("frames", context: context, driver: driver)
         try await ProductionV2PlanningAcceptance.approve("frames", artifact: PipelineLayout.framesManifestFile,
             next: "render_review", context: context, driver: driver)
+        let nativePhaseApproval = context.editor.projectState?.phases.first(where: { $0.phase == "frames" })?.approved == true
+            && context.editor.projectState?.nextPhaseName == "render_review"
         try driver.record("reference-only Frames contract", fields: ["requiredFrameRoles": [], "manifestShots": frames.shots.count,
-            "nativePhaseApproval": true, "generatedFrameClaim": false])
-        try await reviewCurrentInputs(context: context, driver: driver)
+            "nativePhaseApproval": nativePhaseApproval, "generatedFrameClaim": false])
+        return try await reviewCurrentInputs(context: context, driver: driver)
     }
 
+    @discardableResult
     static func reviewCurrentInputs(context: ProductionPlanningAcceptanceFixture.Context,
-                                    driver: ProductionVisualSourcesDriver) async throws {
+                                    driver: ProductionVisualSourcesDriver) async throws -> Bool {
         let root = context.dataRoot, window = driver.window
         let projection = try await Task.detached { try ProductionPlanningLineageV2.projection(dataRoot: root) }.value
         try await ProductionV2PlanningAcceptance.selectPhase("render_review", context: context, driver: driver)
@@ -155,5 +168,7 @@ enum ProductionV2PreRenderAcceptance {
             "shotIDs": snapshot.shots.map(\.shotID), "reviewEvidenceSHA256": review.reviewEvidence.sha256])
         try await ProductionV2PlanningAcceptance.approve("render_review", artifact: RenderReviewV1.currentPath,
             next: "render", context: context, driver: driver)
+        return review.reviewer.kind == .nativeUser
+            && context.editor.projectState?.phases.first(where: { $0.phase == "render_review" })?.approved == true
     }
 }

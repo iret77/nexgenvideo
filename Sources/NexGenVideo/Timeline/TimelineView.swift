@@ -138,12 +138,27 @@ final class TimelineView: NSView {
         if frame.size != newSize {
             setFrameSize(newSize)
         }
+        revealTracksAfterLayoutChange(geo, scrollView: scrollView)
 
         if let previousZoom = lastAppliedZoomScale, previousZoom != editor.zoomScale {
             applyPlayheadAnchoredScroll(previousZoom: previousZoom, scrollView: scrollView)
         }
         lastAppliedZoomScale = editor.zoomScale
         layoutCanvas()
+    }
+
+    // Only a changed track stack or viewport moves the view, so a user's own vertical scroll stays put.
+    private var revealedTrackLayout: [CGFloat]?
+
+    private func revealTracksAfterLayoutChange(_ geo: TimelineGeometry, scrollView: NSScrollView) {
+        let clip = scrollView.contentView
+        let layout = geo.trackHeights + [geo.dropZoneHeight, clip.bounds.height]
+        guard layout != revealedTrackLayout else { return }
+        revealedTrackLayout = layout
+        let y = geo.trackRevealOriginY(from: clip.bounds.origin.y, viewportHeight: clip.bounds.height)
+        guard y != clip.bounds.origin.y else { return }
+        clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
+        scrollView.reflectScrolledClipView(clip)
     }
 
     func markZoomApplied() {

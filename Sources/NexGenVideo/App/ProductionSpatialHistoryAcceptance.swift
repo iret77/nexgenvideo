@@ -87,9 +87,11 @@ enum ProductionSpatialHistoryAcceptance {
         observer.session = session
         await session.readPersistedLocations()
         await session.create(name: "History admission control")
-        guard session.error == nil, let empty = session.current, !session.canUndo,
-              session.requestUndo() == nil, session.historyIntent?.status == .rejectedHistory,
-              session.current?.manifest.revision == empty.manifest.revision else { throw SpatialSceneError.changed }
+        guard session.error == nil, let empty = session.current else { throw SpatialSceneError.changed }
+        let emptyCanUndo = session.canUndo, emptyRequest = session.requestUndo()
+        let emptyRejection = session.historyIntent, emptyRevisionAfter = session.current?.manifest.revision
+        guard !emptyCanUndo, emptyRequest == nil, emptyRejection?.status == .rejectedHistory,
+              emptyRevisionAfter == empty.manifest.revision else { throw SpatialSceneError.changed }
         await session.addPrimitive("cube")
         guard session.error == nil, let prior = session.current, let cube = prior.snapshot.objects.first,
               prior.snapshot.objects.count == 1 else { throw SpatialSceneError.changed }
@@ -120,6 +122,7 @@ enum ProductionSpatialHistoryAcceptance {
                     && driver.text("spatial.history.notice", in: window) == "Undo was not applied. Try again."
             }
             let afterReload = try await read(session: session, root: context.dataRoot)
+            let busyReloadNotice = driver.text("spatial.history.notice", in: window)
             guard afterReload.0.manifestData == beforeReload.0.manifestData, afterReload.1 == beforeReload.1,
                   session.historyIntent?.id == busyRejection?.id, session.error == nil else {
                 throw failed("The rejected history request or same-head reload changed canonical history.")
@@ -141,6 +144,7 @@ enum ProductionSpatialHistoryAcceptance {
                   session.canUndo, !session.canRedo else {
                 throw failed("Cancellation before restoration changed canonical history.")
             }
+            let cancelledIntent = session.historyIntent
             let afterCancel = try await read(session: session, root: context.dataRoot)
             guard afterCancel.0.manifestData == beforeCancel.0.manifestData, afterCancel.1 == beforeCancel.1 else {
                 throw failed("Cancellation before restoration changed canonical history.")
@@ -148,13 +152,15 @@ enum ProductionSpatialHistoryAcceptance {
             await session.undo()
             let awaitedUndo = try await restored(session: session, expected: undone, previous: redone,
                 beforeCount: beforeCancel.1, root: context.dataRoot)
-            guard session.historyIntent?.origin == .awaitedCall, session.historyIntent?.status == .committed else {
+            let awaitedUndoIntent = session.historyIntent
+            guard awaitedUndoIntent?.origin == .awaitedCall, awaitedUndoIntent?.status == .committed else {
                 throw failed("The awaited Undo returned before its actual restoration completed.")
             }
             await session.redo()
             let awaitedRedo = try await restored(session: session, expected: redone, previous: awaitedUndo,
                 beforeCount: beforeCancel.1 + 1, root: context.dataRoot)
-            guard session.historyIntent?.origin == .awaitedCall, session.historyIntent?.status == .committed,
+            let awaitedRedoIntent = session.historyIntent
+            guard awaitedRedoIntent?.origin == .awaitedCall, awaitedRedoIntent?.status == .committed,
                   session.canUndo, !session.canRedo, !session.historyTrace.overflow else { throw SpatialSceneError.changed }
             await session.undo()
             let beforeEdit = try await restored(session: session, expected: awaitedUndo, previous: awaitedRedo,
@@ -177,6 +183,8 @@ enum ProductionSpatialHistoryAcceptance {
                 driver.state("spatial.redo", in: window) == false
                     && driver.text("spatial.history.notice", in: window) == "Redo is no longer available."
             }
+            let invalidatedRedoNotice = driver.text("spatial.history.notice", in: window)
+            let invalidatedRedoControl = driver.state("spatial.redo", in: window)
             try driver.record("busy Redo rejected before actual edit invalidates Redo", fields: [
                 "rejected": try receipt(rejected), "canonicalRevision": afterEdit.0.manifest.revision.uuidString,
                 "notice": driver.text("spatial.history.notice", in: window) as Any? ?? NSNull(), "canRedo": session.canRedo])
@@ -185,9 +193,19 @@ enum ProductionSpatialHistoryAcceptance {
                 "schema": "nexgenvideo/spatial-history-admission/1", "sceneID": edited.manifest.sceneID.uuidString,
                 "priorRevision": prior.manifest.revision.uuidString, "editedRevision": edited.manifest.revision.uuidString,
                 "undoRevision": undone.manifest.revision.uuidString, "redoRevision": redone.manifest.revision.uuidString,
-                "emptyRejected": true, "busyReloadRejectedWithRetryNotice": true,
-                "invalidatedRedoRejectedWithoutRetryInstruction": true,
-                "cancelledBeforeWork": true, "awaitedCompletionVerified": true,
+                "emptyRejection": try receipt(emptyRejection), "emptyCanUndo": emptyCanUndo,
+                "emptyRequestID": emptyRequest?.uuidString as Any? ?? NSNull(),
+                "emptyRevisionBefore": empty.manifest.revision.uuidString,
+                "emptyRevisionAfter": emptyRevisionAfter?.uuidString as Any? ?? NSNull(),
+                "busyReloadRejection": try receipt(busyRejection), "busyReloadNotice": busyReloadNotice as Any? ?? NSNull(),
+                "busyReloadRevisions": [beforeReload.0.manifest.revision.uuidString, afterReload.0.manifest.revision.uuidString],
+                "busyReloadRevisionCounts": [beforeReload.1, afterReload.1],
+                "invalidatedRedoRejection": try receipt(rejected), "invalidatedRedoNotice": invalidatedRedoNotice as Any? ?? NSNull(),
+                "invalidatedRedoControlEnabled": invalidatedRedoControl as Any? ?? NSNull(), "invalidatedRedoCanRedo": session.canRedo,
+                "cancelledIntent": try receipt(cancelledIntent),
+                "cancelRevisions": [beforeCancel.0.manifest.revision.uuidString, afterCancel.0.manifest.revision.uuidString],
+                "cancelRevisionCounts": [beforeCancel.1, afterCancel.1],
+                "awaitedUndoIntent": try receipt(awaitedUndoIntent), "awaitedRedoIntent": try receipt(awaitedRedoIntent),
                 "historyTrace": try JSONSerialization.jsonObject(with: JSONEncoder().encode(session.historyTrace))])
             return driver.result()
         } catch {

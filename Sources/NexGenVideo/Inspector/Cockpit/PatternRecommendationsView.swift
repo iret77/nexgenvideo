@@ -10,6 +10,7 @@ struct PatternRecommendationsView: View {
     @State private var choosing: String?
     @State private var reason = ""
     @State private var acknowledged = false
+    @FocusState private var reasonFocused: Bool
     @State private var loading = false
     @State private var writing = false
     @State private var failure: String?
@@ -35,8 +36,8 @@ struct PatternRecommendationsView: View {
                         Text("Balanced").tag("balanced")
                         Text("Experimental").tag("experimental")
                     }
-                    .disabled(loading || writing)
                     .reviewAcceptanceProbe("production.pattern.mode", text: mode)
+                    .disabled(loading || writing)
                     Button("Refresh") { reload() }.buttonStyle(InlineActionButtonStyle()).disabled(loading || writing)
                         .reviewAcceptanceProbe("production.pattern.refresh", state: !loading && !writing)
                 }
@@ -165,7 +166,7 @@ struct PatternRecommendationsView: View {
                         .interfaceFont(size: AppTheme.Typography.ui)
                 }
             }
-            DisclosureSection("Evidence and signature") {
+            DisclosureSection("Evidence and signature", probe: "production.pattern.details." + result.id) {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
                     if let detail = snapshot.details[result.id] {
                         Text(detail.description).interfaceFont(size: AppTheme.Typography.ui)
@@ -188,7 +189,6 @@ struct PatternRecommendationsView: View {
                     }
                 }
             }
-            .reviewAcceptanceProbe("production.pattern.details." + result.id)
             HStack(spacing: AppTheme.Spacing.sm) {
                 Button("Choose pattern") {
                     if result.requiresDeliberateChoice { choosing = result.id; reason = ""; acknowledged = false }
@@ -202,15 +202,14 @@ struct PatternRecommendationsView: View {
                     if excluded.contains(result.id) { excluded.remove(result.id) } else { excluded.insert(result.id) }
                     reload()
                 }
-                .buttonStyle(InlineActionButtonStyle()).disabled(loading || writing)
-                .reviewAcceptanceProbe("production.pattern.exclude." + result.id, text: excluded.contains(result.id) ? "excluded" : "included")
+                .buttonStyle(InlineActionButtonStyle()).reviewAcceptanceProbe("production.pattern.exclude." + result.id, text: excluded.contains(result.id) ? "excluded" : "included")
+                .disabled(loading || writing)
             }
             if choosing == result.id {
                 Text("This is a deliberate preference, not a qualified recommendation. The warnings remain with the choice.")
                     .interfaceFont(size: AppTheme.Typography.ui)
-                TextField("Reason for choosing this pattern", text: $reason, axis: .vertical)
-                    .textFieldStyle(.plain).interfaceFont(size: AppTheme.Typography.ui)
-                    .reviewAcceptanceProbe("production.pattern.reason", text: reason)
+                LabeledTextField(title: "Reason for this choice", prompt: "Why this pattern fits despite its warnings",
+                    text: $reason, probe: "production.pattern.reason", focus: $reasonFocused)
                 Toggle("Keep these warnings with my choice", isOn: $acknowledged)
                     .toggleStyle(.checkbox).interfaceFont(size: AppTheme.Typography.ui)
                     .reviewAcceptanceProbe("production.pattern.acknowledge", text: acknowledged ? "on" : "off")
@@ -267,7 +266,7 @@ struct PatternRecommendationsView: View {
                 try await PatternRecommendationsStore.select(id, expected: snapshot, reason: reason,
                     acknowledged: acknowledged, editor: editor)
                 guard writeToken == expected, isCurrent(snapshot) else { return }
-                choosing = nil; reload()
+                reasonFocused = false; choosing = nil; reload()
             } catch {
                 guard writeToken == expected, isCurrent(snapshot) else { return }
                 failure = error.localizedDescription

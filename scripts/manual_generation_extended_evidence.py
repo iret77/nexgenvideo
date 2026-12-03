@@ -7,6 +7,8 @@ import re
 from pathlib import Path
 import struct
 
+from driver_settling_rows import owner_rows
+
 
 LABELS = (
     "native upscale package and source replacement",
@@ -16,12 +18,6 @@ LABELS = (
     "native speech voice reaches actual Fal client",
     "native range duration and instrumental reach actual Fal client",
 )
-# The driver records these while it settles a window, sheet, timeline, field or pointer; they carry no owner observation.
-DRIVER_SETTLING_LABELS = frozenset({
-    "native window presentation stable", "native scene viewport stable", "visible native timeline settled",
-    "text field presentation", "button hover", "local button readiness", "native wheel pointer",
-    "native timeline pointer", "native timeline pointer target revealed", "timeline-wheel",
-})
 IMAGES = (
     "upscale-review-before-discard", "upscale-replaced-and-redone", "upscale-rerun-before-discard", "upscale-rerun-discarded", "audio-sfx-native-review",
     "native-video-music-lyrics-review", "timeline-music-native-review", "native-audio-results-on-timeline",
@@ -102,7 +98,7 @@ def _artifact(evidence, output, *, source):
 
 
 def domain_states(inputs):
-    return [item for item in inputs if item.get("kind") == "verified-state" and item.get("label") not in DRIVER_SETTLING_LABELS]
+    return [item for item in owner_rows(inputs) if item.get("kind") == "verified-state"]
 
 
 def manual_generation_extended_evidence(row, output):
@@ -147,11 +143,12 @@ def manual_generation_extended_evidence(row, output):
             or any(item.get("closed") is not True for item in moods)):
             return False
         fields = [item["field"] for item in inputs if item.get("kind") == "text" and isinstance(item.get("field"), dict)]
-        for identifier, count in {"generation.edit.intent": 4, "generation.edit.lyrics": 1,
-                                  "agent.dialog.direction": 1, "music.intent": 1, "generation.edit.duration": 1}.items():
+        # Text editors and the live music direction commit as typed; the other text fields commit with Tab.
+        for identifier, count, commit in (("generation.edit.intent", 4, "Typing"), ("generation.edit.lyrics", 1, "Typing"),
+                                          ("agent.dialog.direction", 1, "Tab"), ("music.intent", 1, "Typing"), ("generation.edit.duration", 1, "Tab")):
             selected = [field for field in fields if field.get("id") == identifier]
             if len(selected) != count or any(not field.get("expected") or field.get("expected") != field.get("actual")
-                or field.get("stage") != "commit-requested" or field.get("commitInput") != "Tab" for field in selected):
+                or field.get("stage") != "commit-requested" or field.get("commitInput") != commit for field in selected):
                 return False
         if len(images) != 14 or len(set(images)) != 14 or any(not any(name.endswith("-" + label + ".png") for name in images) for label in IMAGES):
             return False
@@ -165,7 +162,8 @@ def manual_generation_extended_evidence(row, output):
         if (p["operation"] != "upscale" or p["destination"]["kind"] != "replace_clip" or not p["destination"].get("linkedSourcesSHA256")
             or submit.get("image_url") != "https://media.invalid/stage.png" or result[:8] != b"\x89PNG\r\n\x1a\n"
             or _sha(result) != upscale["outputSHA256"] or p["references"][0]["submittedSHA256"] != upscale["uploadedSHA256"]
-            or not all(upscale.get(key) is True for key in ("discardDidNotDispatch", "nativeUndoRedo", "originalRetained"))):
+            or not all(upscale.get(key) is True for key in ("discardDidNotDispatch", "nativeUndoRedo", "originalRetained"))
+            or type(upscale.get("discardRequests")) is not int or upscale["discardRequests"] != 0):
             return False
         rerun_bytes = _file(output, upscale["rerunDiscardPackage"]).read_bytes()
         rerun = json.loads(rerun_bytes)
@@ -216,7 +214,8 @@ def manual_generation_extended_evidence(row, output):
                 seconds, checks = item.get("discardQuiescenceSeconds"), item.get("discardQuiescenceChecks")
                 if (type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds < 1
                     or type(checks) is not int or checks < 2 or item.get("discardCallsAfter") != 0
-                    or item.get("discardUploadsAfter") != 0
+                    or item.get("discardUploadsAfter") != 0 or item.get("discardSpendEventsAfter") != 0
+                    or type(item.get("discardSpendEventsAfter")) is not int
                     or type(item.get("discardCallsAfter")) is not int or type(item.get("discardUploadsAfter")) is not int
                     or type(submit.get("instrumental")) is not bool
                     or submit["instrumental"] != p["generationInput"].get("instrumental", False)
@@ -231,6 +230,7 @@ def manual_generation_extended_evidence(row, output):
                 return False
             if index == 2 and (type(item.get("previewDurationSeconds")) not in (int, float)
                 or not math.isfinite(item["previewDurationSeconds"]) or abs(item["previewDurationSeconds"] - 2) >= 0.02 or item.get("previewHasNoAudio") is not True
+                or type(item.get("previewAudioTracks")) is not int or item["previewAudioTracks"] != 0
                 or item.get("sourceAndPriorSFXRetained") is not True or item.get("previewSHA256") != p["references"][0]["submittedSHA256"]):
                 return False
             if index == 2:

@@ -11,45 +11,89 @@ enum AppHelpOwnerAcceptance {
             try await driver.wait("actual Help " + title) { HelpWindowController.shared.window?.isKeyWindow == true }
             guard let help = HelpWindowController.shared.window else { throw GateBlocked("The Help window did not open.") }
             let expected = title == "Keyboard Shortcuts" ? "Play / Pause" : "Server URL"
+            let probe = title == "Keyboard Shortcuts" ? "help.shortcut.Play / Pause" : "help.mcp.server-url"
             var content: String?
             try await driver.wait("visible Help content for " + title) {
-                content = visibleStaticTexts(in: help).first { $0.contains(expected) }
-                return content != nil
+                content = driver.text(probe, in: help)
+                return content?.contains(expected) == true && driver.shown(probe, in: help)
             }
             guard let content else { throw GateBlocked("The requested Help content is not visible: " + title) }
-            helpContents.append(["menu": title, "visibleContent": content])
+            helpContents.append(["menu": title, "visibleContent": content,
+                "expectedVisible": content.contains(expected) && driver.shown(probe, in: help)])
             try driver.capture(title == "Keyboard Shortcuts" ? "shortcuts" : "mcp-help", target: help)
             try await AppNativeMenuAcceptance.close(help, driver: driver)
             try await driver.wait("return from Help") { window.isKeyWindow }
         }
         let tutorial = try await runTutorial(editor: editor, window: window, driver: driver)
+        let submissionsBeforeFeedback = FeedbackWindowController.recordedSubmissions
         try await AppNativeMenuAcceptance.choose(["Help", "Send Feedback…"], in: window, driver: driver)
         try await driver.wait("actual feedback form") { FeedbackWindowController.shared.window?.isKeyWindow == true }
-        guard let feedback = FeedbackWindowController.shared.window,
-              AppNativeMenuAcceptance.buttons(in: feedback).contains(where: { $0.title == "Send" && !$0.enabled }) else {
-            throw GateBlocked("The actual empty Feedback form does not expose a disabled Send action.")
+        guard let feedback = FeedbackWindowController.shared.window else { throw GateBlocked("The Feedback window did not open.") }
+        try await driver.wait("empty Feedback form keeps Send disabled") {
+            driver.shown("feedback.send", in: feedback) && driver.state("feedback.send", in: feedback) == false
         }
+        let feedbackSendDisabled = driver.shown("feedback.send", in: feedback) && driver.state("feedback.send", in: feedback) == false
         try driver.capture("feedback-empty-not-sent", target: feedback)
+        let feedbackFormRemained = driver.shown("feedback.send", in: feedback)
         try await AppNativeMenuAcceptance.close(feedback, driver: driver)
         try await driver.wait("return from Feedback without sending") { window.isKeyWindow }
+        let submissionsAfterClose = FeedbackWindowController.recordedSubmissions
         let existingWindows = Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber))
-        try await AppNativeMenuAcceptance.choose(["NexGenVideo", "Check for Updates…"], in: window, driver: driver)
-        try await driver.wait("actual updater surface", seconds: 30) {
-            guard let update = NSApp.keyWindow else { return false }
-            return update.isVisible && !existingWindows.contains(update.windowNumber)
+        let executable = Bundle.main.executableURL
+        let executableBefore = try executable.map { try FileDigest.sha256(of: $0) }
+        // Sparkle runs its result alert modally from a main-queue block, which starves main-actor tasks until it closes.
+        @MainActor final class UpdaterSurfaces { var handled: [(window: NSWindow, dismiss: String)] = []; var error: (any Error)? }
+        let surfaces = UpdaterSurfaces()
+        let timer = Timer(timeInterval: 0.05, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                guard surfaces.error == nil, let update = NSApp.keyWindow, update.isVisible, !existingWindows.contains(update.windowNumber),
+                      !surfaces.handled.contains(where: { $0.window === update }) else { return }
+                do {
+                    try driver.capture(surfaces.handled.isEmpty ? "update-check-no-install" : "update-result-no-install", target: update)
+                    let buttons = AppNativeMenuAcceptance.buttons(in: update)
+                    guard !buttons.contains(where: { $0.title == "Cancel Update" }) else {
+                        throw GateBlocked("The update check reported an error instead of its result.")
+                    }
+                    if let dismiss = ["Cancel", "Remind Me Later", "OK"].first(where: { title in
+                        buttons.contains { $0.title == title && $0.enabled }
+                    }) {
+                        surfaces.handled.append((update, dismiss))
+                        try AppNativeMenuAcceptance.accessibilityClick(dismiss, in: update, driver: driver)
+                    } else {
+                        guard let close = update.standardWindowButton(.closeButton), close.isEnabled, !close.isHiddenOrHasHiddenAncestor else {
+                            throw GateBlocked("The updater window offers no dismissal without installing.")
+                        }
+                        surfaces.handled.append((update, "window.close"))
+                        try AppNativeMenuAcceptance.pointer(NSPoint(x: close.bounds.midX, y: close.bounds.midY), in: close,
+                                                            window: update, driver: driver, label: "window.close")
+                    }
+                } catch {
+                    surfaces.error = error
+                    try? driver.record("updater-surface-failed", fields: ["reason": error.localizedDescription, "window": update.windowNumber])
+                    if NSApp.modalWindow === update { NSApp.abortModal() }
+                }
+            }
         }
-        guard let update = NSApp.keyWindow, !existingWindows.contains(update.windowNumber) else { throw GateBlocked("The updater did not present its real window.") }
-        try driver.capture("update-check-no-install", target: update)
-        let updateButtons = AppNativeMenuAcceptance.buttons(in: update)
-        if let dismiss = ["Cancel", "Remind Me Later", "OK"].first(where: { title in
-            updateButtons.contains { $0.title == title && $0.enabled }
-        }) {
-            try AppNativeMenuAcceptance.accessibilityClick(dismiss, in: update, driver: driver)
-            try await driver.wait("updater dismissed without installing") { !update.isVisible }
-        } else { try await AppNativeMenuAcceptance.close(update, driver: driver) }
+        RunLoop.main.add(timer, forMode: .common)
+        RunLoop.main.add(timer, forMode: .modalPanel)
+        defer { timer.invalidate() }
+        try await AppNativeMenuAcceptance.choose(["NexGenVideo", "Check for Updates…"], in: window, driver: driver)
+        try await driver.wait("actual updater surface", seconds: 30) { !surfaces.handled.isEmpty || surfaces.error != nil }
+        try await driver.wait("updater dismissed without installing", seconds: 30) {
+            surfaces.error != nil || (surfaces.handled.allSatisfy { !$0.window.isVisible } && window.isKeyWindow
+                && !Updater.shared.sessionInProgress)
+        }
+        timer.invalidate()
+        if let error = surfaces.error { throw error }
+        guard !surfaces.handled.isEmpty else { throw GateBlocked("The updater did not present its real window.") }
+        let dismiss = surfaces.handled.first?.dismiss
         try await driver.wait("return from updater") { window.isKeyWindow }
+        let executableAfter = try executable.map { try FileDigest.sha256(of: $0) }
+        let updateDismissed = surfaces.handled.allSatisfy { !$0.window.isVisible && !existingWindows.contains($0.window.windowNumber) }
+        let updateUnchanged = executableBefore != nil && executableBefore == executableAfter
         try await AppNativeMenuAcceptance.choose(["Help", "Reveal Diagnostics"], in: window, driver: driver)
-        try await AppNativeMenuAcceptance.requireFinderDirectory(MainThreadHangWatchdog.diagnosticsDirectory, driver: driver)
+        let finderDirectory = try await AppNativeMenuAcceptance.requireFinderSelection(MainThreadHangWatchdog.diagnosticsDirectory,
+            label: "Finder selected actual diagnostics folder", record: "finder-diagnostic-selection", driver: driver)
         try await driver.wait("return from Diagnostics Finder") { window.isKeyWindow }
         let defaults = UserDefaults.standard, previousMode = defaults.object(forKey: "hangDiagnosticMode")
         let recordingBefore = HangDiagnosticRecorder.shared.isEnabled
@@ -64,10 +108,11 @@ enum AppHelpOwnerAcceptance {
             let title = choices.contains(where: { $0.title == "Cancel" && $0.enabled }) ? "Cancel" : "Disable recording"
             try AppNativeMenuAcceptance.accessibilityClick(title, in: configure, driver: driver)
         }
-        guard HangDiagnosticRecorder.shared.isEnabled == recordingBefore else { throw GateBlocked("Inspecting diagnostic settings changed recording activity.") }
+        let configureKeptRecording = HangDiagnosticRecorder.shared.isEnabled == recordingBefore
+        guard configureKeptRecording else { throw GateBlocked("Inspecting diagnostic settings changed recording activity.") }
         try await AppNativeMenuAcceptance.modalMenu(["Help", "Export Hang Recording…"], in: window, driver: driver) { export in
             try driver.capture("diagnostic-export-cancel", target: export)
-            if export is NSSavePanel { try driver.pressKey(53, characters: "\u{1b}", in: export) }
+            if let panel = export as? NSSavePanel { try driver.cancelWithSystemEscape(panel) }
             else {
                 let choices = AppNativeMenuAcceptance.buttons(in: export)
                 let title = choices.contains(where: { $0.title == "Cancel" && $0.enabled }) ? "Cancel" : "OK"
@@ -79,13 +124,29 @@ enum AppHelpOwnerAcceptance {
             try AppNativeMenuAcceptance.accessibilityClick("Cancel", in: deletion, driver: driver)
         }
         let entriesAfter = Set((try? FileManager.default.contentsOfDirectory(atPath: HangDiagnosticRecorder.root.path)) ?? [])
-        guard entriesBefore.isSubset(of: entriesAfter), HangDiagnosticRecorder.shared.isEnabled == recordingBefore,
-              editor.timeline == before else { throw GateBlocked("Help or cancelled diagnostics changed the project or removed recordings.") }
-        let result: [String: Any] = ["shortcutsAndMCP": true, "helpContents": helpContents, "tutorialOpenSkip": true,
+        let recordingsPreserved = entriesBefore.isSubset(of: entriesAfter)
+        let recordingUnchanged = HangDiagnosticRecorder.shared.isEnabled == recordingBefore
+        let timelinePreserved = editor.timeline == before
+        guard recordingsPreserved, recordingUnchanged, timelinePreserved else {
+            throw GateBlocked("Help or cancelled diagnostics changed the project or removed recordings.")
+        }
+        let helpMenus = helpContents.compactMap { $0["menu"] as? String }
+        let helpVisible = helpMenus == ["Keyboard Shortcuts", "MCP Instructions"]
+            && helpContents.allSatisfy { $0["expectedVisible"] as? Bool == true }
+        let tutorialSkipped = ["fromNativeTheater", "backAndNext", "finishAndReopenSkip", "projectAndSelectionPreserved"]
+            .allSatisfy { tutorial[$0] as? Bool == true }
+        let result: [String: Any] = ["shortcutsAndMCP": helpVisible, "helpContents": helpContents, "tutorialOpenSkip": tutorialSkipped,
             "tutorialNavigation": tutorial,
-            "feedbackOpenedSendDisabled": true, "feedbackNotSent": true, "updateOpenedWithoutInstall": true,
-            "diagnosticFinderExactDirectory": true, "diagnosticEntryDecisionsPreserveRecordings": true,
-            "recordingsPreserved": true, "timelinePreserved": true]
+            "feedbackOpenedSendDisabled": feedbackSendDisabled, "feedbackNotSent": feedbackFormRemained && submissionsAfterClose == submissionsBeforeFeedback,
+            "feedbackSubmissions": ["beforeOpen": submissionsBeforeFeedback, "afterClose": submissionsAfterClose],
+            "updateOpenedWithoutInstall": updateDismissed && updateUnchanged,
+            "update": ["dismissedWith": dismiss ?? "window.close", "surfaces": surfaces.handled.map { $0.dismiss },
+                "executableSHA256Before": executableBefore as Any? ?? NSNull(),
+                "executableSHA256After": executableAfter as Any? ?? NSNull()] as [String: Any],
+            "diagnosticFinderExactDirectory": finderDirectory,
+            "diagnosticEntryDecisionsPreserveRecordings": configureKeptRecording && recordingsPreserved && recordingUnchanged,
+            "recordingsBefore": entriesBefore.count, "recordingsAfter": entriesAfter.count,
+            "recordingsPreserved": recordingsPreserved, "timelinePreserved": timelinePreserved]
         try driver.record("native-help-entrypoints", fields: result)
         return result
     }
@@ -101,17 +162,19 @@ enum AppHelpOwnerAcceptance {
         }
         try await AppNativeMenuAcceptance.choose(["View", "Theater"], in: window, driver: driver)
         try await driver.wait("native Theater before Tutorial") { editor.theaterActive }
+        let enteredTheater = editor.theaterActive
         try driver.capture("tutorial-theater-entry", target: window)
         try await AppNativeMenuAcceptance.choose(["Help", "Tutorial"], in: window, driver: driver)
         try await tourBookend("Tutorial", kind: .intro, buttons: ["Next", "Skip"], editor: editor, window: window, driver: driver)
-        guard !editor.theaterActive, editor.tour.targetFrame == nil else { throw GateBlocked("Tutorial did not leave Theater for its visible introduction.") }
+        let leftTheater = !editor.theaterActive && editor.tour.targetFrame == nil
+        guard leftTheater else { throw GateBlocked("Tutorial did not leave Theater for its visible introduction.") }
         try driver.capture("tutorial-intro", target: window)
-        try AppNativeMenuAcceptance.accessibilityClick("Next", in: window, driver: driver)
+        try await driver.click("tour.next", in: window)
         try await driver.wait("native Tutorial reaches the media workspace") {
             editor.tour.currentStep?.title == "Media panel"
                 && tourGeometry(.panel(.media), editor: editor, window: window) != nil
         }
-        let smartSearchVisible = AppNativeMenuAcceptance.buttons(in: window).contains { $0.title == "Smart Search" && $0.enabled }
+        let smartSearchVisible = driver.shown("media.index.download", in: window) && driver.state("media.index.download", in: window) == true
         var required: [(String, TourTarget)] = [
             ("Media panel", .panel(.media)), ("Import footage", .element(.importButton)),
             ("Generate", .element(.generateButton)), ("Generation panel", .element(.generation)),
@@ -121,51 +184,57 @@ enum AppHelpOwnerAcceptance {
             ("Inspector", .panel(.inspector)), ("Timeline", .panel(.timeline)),
             ("Select a range", .element(.timelineRuler)), ("AI agent", .panel(.agent))]
         var observations: [[String: Any]] = []
+        var backAndNext = false
         for (index, step) in required.enumerated() {
-            if index > 0 { try AppNativeMenuAcceptance.accessibilityClick("Next", in: window, driver: driver) }
+            if index > 0 { try await driver.click("tour.next", in: window) }
             observations.append(try await tourStep(step.0, target: step.1, index: index + 1, count: required.count,
                 label: "tutorial-step-\(index + 1)", editor: editor, window: window, driver: driver))
             if index == 1 {
-                try AppNativeMenuAcceptance.accessibilityClick("Back", in: window, driver: driver)
-                _ = try await tourStep("Media panel", target: .panel(.media), index: 1, count: required.count,
+                try await driver.click("tour.back", in: window)
+                let back = try await tourStep("Media panel", target: .panel(.media), index: 1, count: required.count,
                     label: "tutorial-back-media", editor: editor, window: window, driver: driver)
-                try AppNativeMenuAcceptance.accessibilityClick("Next", in: window, driver: driver)
-                _ = try await tourStep("Import footage", target: .element(.importButton), index: 2, count: required.count,
+                try await driver.click("tour.next", in: window)
+                let next = try await tourStep("Import footage", target: .element(.importButton), index: 2, count: required.count,
                     label: "tutorial-next-after-back", editor: editor, window: window, driver: driver)
+                backAndNext = back["index"] as? Int == 1 && next["index"] as? Int == 2
             }
         }
-        try AppNativeMenuAcceptance.accessibilityClick("Next", in: window, driver: driver)
+        try await driver.click("tour.next", in: window)
         try await tourBookend("You're all set", kind: .outro,
             buttons: ["MCP Setup", "Keyboard Shortcuts", "Documentation", "Settings", "Start creating"],
             editor: editor, window: window, driver: driver)
         try driver.capture("tutorial-outro", target: window)
-        try AppNativeMenuAcceptance.accessibilityClick("Start creating", in: window, driver: driver)
+        try await driver.click("tour.finish", in: window)
         try await driver.wait("native Tutorial Finish removes the overlay") { editor.tour.stepIndex == nil && editor.tour.targetFrame == nil }
+        let finished = editor.tour.stepIndex == nil && editor.tour.targetFrame == nil
         try driver.capture("tutorial-finished", target: window)
         try await AppNativeMenuAcceptance.choose(["Help", "Tutorial"], in: window, driver: driver)
         try await tourBookend("Tutorial", kind: .intro, buttons: ["Next", "Skip"], editor: editor, window: window, driver: driver)
         try driver.capture("tutorial", target: window)
-        try AppNativeMenuAcceptance.accessibilityClick("Skip", in: window, driver: driver)
+        try await driver.click("tour.skip", in: window)
         try await driver.wait("native Tutorial Skip removes the overlay") { editor.tour.stepIndex == nil && editor.tour.targetFrame == nil }
+        let skipped = editor.tour.stepIndex == nil && editor.tour.targetFrame == nil
         try driver.capture("tutorial-skipped", target: window)
         try await driver.click("editor.workspace." + workspace.rawValue, in: window, enabled: false)
         try await driver.wait("native return to the original workspace after Tutorial") { editor.workspaceFocus == workspace }
-        guard editor.timeline == timeline, Set(editor.mediaAssets.map(\.id)) == media,
-              editor.selectedClipIds == selection, editor.inspectedObject == inspected, editor.currentFrame == frame else {
+        let preserved = editor.timeline == timeline && Set(editor.mediaAssets.map(\.id)) == media
+            && editor.selectedClipIds == selection && editor.inspectedObject == inspected && editor.currentFrame == frame
+        guard preserved else {
             throw GateBlocked("Tutorial or returning to the original workspace changed the film, media or remembered selection.")
         }
-        return ["fromNativeTheater": true, "backAndNext": true, "finishAndReopenSkip": true,
+        return ["fromNativeTheater": enteredTheater && leftTheater, "backAndNext": backAndNext,
+            "finishAndReopenSkip": finished && skipped && observations.count == required.count,
             "smartSearchInitiallyVisible": smartSearchVisible, "steps": observations,
-            "originalWorkspaceRestoredByNativeAction": workspace.rawValue, "projectAndSelectionPreserved": true]
+            "originalWorkspaceRestoredByNativeAction": workspace.rawValue, "projectAndSelectionPreserved": preserved]
     }
 
     private static func tourBookend(_ title: String, kind: TourStep.Kind, buttons: [String], editor: EditorViewModel,
                                     window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
+        let controls = buttons.map { ["Next": "tour.next", "Skip": "tour.skip", "Start creating": "tour.finish"][$0] ?? "tour.link." + $0 }
         try await driver.wait("visible Tutorial " + title) {
-            let visible = visibleStaticTexts(in: window), controls = AppNativeMenuAcceptance.buttons(in: window)
-            return window.isKeyWindow && editor.tour.currentStep?.kind == kind
-                && visible.contains(where: { $0.contains(title) })
-                && buttons.allSatisfy { title in controls.filter { $0.title == title && $0.enabled }.count == 1 }
+            window.isKeyWindow && editor.tour.currentStep?.kind == kind
+                && driver.text("tour.title", in: window)?.contains(title) == true
+                && controls.allSatisfy { shownControl($0, in: window, driver: driver) }
         }
     }
 
@@ -173,11 +242,11 @@ enum AppHelpOwnerAcceptance {
                                  editor: EditorViewModel, window: NSWindow, driver: ProductionVisualSourcesDriver) async throws -> [String: Any] {
         var observation: [String: Any]?
         try await driver.wait("visible Tutorial target " + title) {
-            let visible = visibleStaticTexts(in: window), controls = AppNativeMenuAcceptance.buttons(in: window)
+            let visible = [driver.text("tour.title", in: window), driver.text("tour.progress", in: window)].compactMap { $0 }
             guard window.isKeyWindow, !editor.theaterActive, editor.tour.stepIndex == index,
                   editor.tour.currentStep?.kind == .spotlight(target), editor.tour.currentStep?.title == title,
-                  visible.contains(where: { $0.contains(title) }), visible.contains(where: { $0.contains("Step \(index) of \(count)") }),
-                  ["Next", "Back", "Skip"].allSatisfy({ title in controls.filter { $0.title == title && $0.enabled }.count == 1 }),
+                  visible == [title, "Step \(index) of \(count)"],
+                  ["tour.next", "tour.back", "tour.skip"].allSatisfy({ shownControl($0, in: window, driver: driver) }),
                   let geometry = tourGeometry(target, editor: editor, window: window) else { return false }
             observation = ["title": title, "index": index, "total": count, "visibleText": visible,
                 "workspace": editor.workspaceFocus.rawValue, "geometry": geometry]
@@ -187,6 +256,11 @@ enum AppHelpOwnerAcceptance {
         try driver.capture(label, target: window)
         try driver.record(label, fields: observation)
         return observation
+    }
+
+    // SwiftUI builds no in-process accessibility tree without an assistive client, so the tour is read from its probes.
+    private static func shownControl(_ id: String, in window: NSWindow, driver: ProductionVisualSourcesDriver) -> Bool {
+        driver.state(id, in: window) == true && driver.shown(id, in: window)
     }
 
     private static func tourGeometry(_ target: TourTarget, editor: EditorViewModel, window: NSWindow) -> [String: Any]? {
@@ -239,23 +313,6 @@ enum AppHelpOwnerAcceptance {
 
     private static func rect(_ value: NSRect) -> [Double] {
         [value.minX, value.minY, value.width, value.height].map(Double.init)
-    }
-
-    private static func visibleStaticTexts(in window: NSWindow) -> [String] {
-        guard window.isVisible, let root = window.contentView else { return [] }
-        var pending: [any NSAccessibilityProtocol] = [root], visited = Set<ObjectIdentifier>()
-        var result: [String] = []
-        while let element = pending.popLast(), visited.count < 2048 {
-            guard visited.insert(ObjectIdentifier(element)).inserted else { continue }
-            let frame = element.accessibilityFrame()
-            if element.accessibilityRole() == .staticText, frame.width > 0, frame.height > 0,
-               window.frame.contains(frame) {
-                result += [element.accessibilityValue() as? String, element.accessibilityLabel(),
-                           element.accessibilityTitle()].compactMap { $0 }
-            }
-            pending += (element.accessibilityChildren() ?? []).compactMap { $0 as? any NSAccessibilityProtocol }
-        }
-        return result
     }
 
 }

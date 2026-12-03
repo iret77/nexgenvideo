@@ -59,7 +59,7 @@ def validate(directory, expected_scale=None):
     progress = load(result["progress"])
     require(progress.get("failure") is None and progress["interactions"] == actions and progress["screenshots"] == result["screenshots"], "native analysis driver log differs")
     clicks = [row.get("id") for row in actions if row.get("kind") == "pointer"]
-    require(clicks.count("dock.continue") == 2 and clicks.count("production.ai") == clicks.count("production.activity.close") == 1,
+    require(clicks.count("pipeline.overview.dock.continue") == 2 and clicks.count("production.ai") == clicks.count("production.activity.close") == 1,
             "actual native remeasurement/Retry/failure reading inputs missing")
     reduced = states(actions, "actual reduced measurement evidence")
     require(len(reduced) == 1 and "No system music-structure analyzer is registered." in reduced[0]["visible"]

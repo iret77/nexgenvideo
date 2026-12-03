@@ -175,6 +175,34 @@ struct ProjectRegistryTests {
         #expect(entry.name == "MyProject")
     }
 
+    private struct TrashRefused: Error {}
+
+    @Test func deleteReportsAFailedTrashMoveAndKeepsTheProject() async throws {
+        let file = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("registry-\(UUID().uuidString).json")
+        let project = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("delete-\(UUID().uuidString).ngv")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: project) }
+        let reg = ProjectRegistry(fileURL: file, trash: { _ in throw TrashRefused() })
+        reg.register(project)
+        do {
+            try await reg.delete(project)
+            Issue.record("A refused Trash move was reported as deleted.")
+        } catch is TrashRefused {}
+        #expect(reg.entries.count == 1)
+        #expect(FileManager.default.fileExists(atPath: project.path))
+    }
+
+    @Test func deleteRemovesTheEntryAfterTheTrashMove() async throws {
+        let file = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("registry-\(UUID().uuidString).json")
+        let project = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("delete-\(UUID().uuidString).ngv")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: project) }
+        let reg = ProjectRegistry(fileURL: file, trash: { try FileManager.default.removeItem(at: $0) })
+        reg.register(project)
+        try await reg.delete(project)
+        #expect(reg.entries.isEmpty)
+    }
+
     @Test func projectEntryIsAccessibleReflectsFileExistence() throws {
         let real = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("entry-\(UUID().uuidString).ngv")

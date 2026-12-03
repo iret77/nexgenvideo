@@ -32,7 +32,8 @@ struct PreviewContainerView: View {
                 ZStack {
                     PreviewView()
                     if let referenceImage {
-                        ProjectReferenceImageView(projectHome: referenceImage.projectHome, path: referenceImage.path)
+                        ProjectReferenceImageView(projectHome: referenceImage.projectHome, path: referenceImage.path,
+                            expectedSHA256: referenceImage.expectedSHA256)
                     } else if isImage {
                         imagePreview
                     }
@@ -74,6 +75,7 @@ struct PreviewContainerView: View {
                             ),
                             lineWidth: AppTheme.BorderWidth.thin
                         )
+                        .allowsHitTesting(false)
                 )
                 .position(x: geo.size.width / 2, y: geo.size.height / 2)
                 .offset(x: editor.canvasOffset.width, y: editor.canvasOffset.height)
@@ -304,18 +306,13 @@ struct PreviewContainerView: View {
         } label: {
             badgeLabel(label)
         }
-        .menuStyle(.borderlessButton)
+        // SwiftUI draws the badge so it keeps its themed padding and height; the AppKit pop-up ignores both.
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .tint(AppTheme.Text.secondaryColor)
         .menuIndicator(.hidden)
         .fixedSize()
-        .background {
-            if WorkspaceUIAcceptance.isRequested {
-                AppRelaunchClickProbe(identifier: "preview.zoom")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .allowsHitTesting(false)
-            }
-        }
-        .hoverHighlight()
+        .reviewAcceptanceProbe("preview.zoom")
         .help(help)
     }
 
@@ -325,6 +322,7 @@ struct PreviewContainerView: View {
             .foregroundStyle(AppTheme.Text.secondaryColor)
             .padding(.horizontal, AppTheme.Spacing.sm)
             .frame(height: AppTheme.IconSize.mdLg)
+            .hoverHighlight()
     }
 
     // MARK: - Image preview
@@ -599,7 +597,7 @@ struct PreviewContainerView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: AppTheme.Spacing.sm)
-            Text(referenceImage != nil ? "Bible Sheet" : isTimeline ? "Timeline Clip" : "Original Media")
+            Text(referenceImage?.kindLabel ?? (isTimeline ? "Timeline Clip" : "Original Media"))
                 .interfaceFont(size: AppTheme.Typography.metadata)
                 .foregroundStyle(AppTheme.Text.mutedColor)
                 .fixedSize(horizontal: true, vertical: false)

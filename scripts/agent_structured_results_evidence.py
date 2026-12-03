@@ -100,7 +100,8 @@ def validate_owner(directory, expected_scale):
             or result.get('sessionFile') != 'Structured results.ngv/chat/' + result['sessionID'] + '.json'
             or local(root, result['sessionFile']).read_bytes() != session_bytes
             or result.get('sessionSHA256') != sha(session_bytes)
-            or result.get('reopenedWithoutRuntime') is not True):
+            or result.get('reopenedWithoutRuntime') is not True
+            or result.get('reopenedRuntimeRequests') != 0 or result.get('reopenedRuntimeCalls') != 0):
         raise ValueError('The transcript was not retained from the actual saved project session')
     messages = session['messages']
     for copy in [read('actual-messages.json'), read('reopened-messages.json')]:

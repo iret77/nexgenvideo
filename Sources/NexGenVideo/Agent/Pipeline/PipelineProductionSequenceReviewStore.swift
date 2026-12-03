@@ -171,8 +171,10 @@ enum PipelineProductionSequenceReviewStore {
             let duration = try await film.load(.duration)
             let video = try await film.loadTracks(withMediaType: .video)
             let expectedDuration = CMTime(value: input.edl.outputDurationTicks, timescale: Int32(input.edl.timebase.ticksPerSecond))
-            guard !video.isEmpty, duration.isNumeric, CMTimeCompare(duration, expectedDuration) == 0 else {
-                throw GateBlocked("The actual film duration does not match its exact selected output range.")
+            guard !video.isEmpty, duration.isNumeric,
+                  PipelineDeliveryStore.exactDurationMatches(actual: duration, expected: expectedDuration) else {
+                throw GateBlocked("The review film lasts " + seconds(duration) + " instead of its selected output range of "
+                    + seconds(expectedDuration) + ".")
             }
             let generator = AVAssetImageGenerator(asset: film)
             generator.requestedTimeToleranceBefore = .zero; generator.requestedTimeToleranceAfter = .zero
@@ -191,8 +193,10 @@ enum PipelineProductionSequenceReviewStore {
                 let expectedEnd = CMTime(value: audioEnd, timescale: Int32(input.edl.timebase.ticksPerSecond))
                 var ends: [CMTime] = []
                 for track in audio { ends.append(try await track.load(.timeRange).end) }
-                guard let actualEnd = ends.max(by: { CMTimeCompare($0, $1) < 0 }), CMTimeCompare(actualEnd, expectedEnd) == 0 else {
-                    throw GateBlocked("The actual review soundtrack does not end at its exact planned audio tick.")
+                let actualEnd = ends.max(by: { CMTimeCompare($0, $1) < 0 })
+                guard let actualEnd, PipelineDeliveryStore.exactDurationMatches(actual: actualEnd, expected: expectedEnd) else {
+                    throw GateBlocked("The review soundtrack ends at " + (actualEnd.map(seconds) ?? "no time")
+                        + " instead of its planned end at " + seconds(expectedEnd) + ".")
                 }
             }
             let hash = try FileDigest.sha256(of: output)
@@ -665,6 +669,7 @@ enum PipelineProductionSequenceReviewStore {
     }
 
     nonisolated private static func timelineHash(_ timeline: Timeline) throws -> String { FileDigest.sha256(of: try PlanningWriterIO.json(timeline)) }
+    nonisolated private static func seconds(_ time: CMTime) -> String { String(format: "%.4f s", time.seconds) }
     nonisolated private static func changed() -> GateBlocked { GateBlocked("The film, its production sources or its output range changed. Build and review the current film again.") }
     nonisolated private static func background<Value: Sendable>(_ operation: @escaping @Sendable () throws -> Value) async throws -> Value {
         let task = Task.detached(priority: .userInitiated) { try Task.checkCancellation(); return try operation() }

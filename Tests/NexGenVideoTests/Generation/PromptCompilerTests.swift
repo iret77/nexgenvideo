@@ -86,6 +86,29 @@ struct PromptCompilerTests {
         ))
     }
 
+    @Test func recompiledAndRememberedPromptsKeepTheHostMedium() async throws {
+        let medium = "Storyboard sketch. Wide. Eye level"
+        let original = try await PromptCompiler.compile(
+            intent: "a lone traveler waiting on a quiet station platform",
+            modelId: "fal-ai/flux-pro",
+            modality: .image,
+            editor: nil,
+            medium: medium
+        )
+        #expect(original.text.contains("Storyboard sketch"))
+        let remembered = try #require(PromptCompiler.rememberedRecipe(
+            token: original.token, text: original.text, modelId: "fal-ai/flux-pro"))
+        #expect(remembered.medium == medium)
+        #expect(remembered.style.isEmpty)
+        let adapted = try await PromptCompiler.recompile(
+            token: original.token,
+            text: original.text,
+            for: "google/gemini-3-pro-image",
+            editor: nil
+        )
+        #expect(adapted.text.contains("Storyboard sketch"))
+    }
+
     @Test func rememberedPromptTracksTheExactOfferingCompositionMode() async throws {
         let original = try await PromptCompiler.compile(
             intent: "apply a flat cel-shaded western treatment",
@@ -257,18 +280,27 @@ struct PromptCompilerTests {
     @Test func gateRejectsUncompiledAndFabricatedTokens() async throws {
         // No token at all.
         await #expect(throws: ToolError.self) {
-            try await PromptCompiler.enforceGate(args: ["prompt": "raw"], prompt: "raw", modelId: "fal-ai/veo3")
+            try await PromptCompiler.enforceGate(args: ["prompt": "raw"], prompt: "raw", modelId: "fal-ai/veo3", modality: .video)
         }
         // Fabricated token.
         await #expect(throws: ToolError.self) {
             try await PromptCompiler.enforceGate(
-                args: ["compileToken": "deadbeefdeadbeef"], prompt: "raw", modelId: "fal-ai/veo3")
+                args: ["compileToken": "deadbeefdeadbeef"], prompt: "raw", modelId: "fal-ai/veo3", modality: .video)
         }
         // A genuine compile passes the gate for its own text.
         let compiled = try await PromptCompiler.compile(
             intent: "a red car on a wet street at night", modelId: "fal-ai/veo3", modality: .video, editor: nil)
         try await PromptCompiler.enforceGate(
-            args: ["compileToken": compiled.token], prompt: compiled.text, modelId: "fal-ai/veo3")
+            args: ["compileToken": compiled.token], prompt: compiled.text, modelId: "fal-ai/veo3", modality: .video)
+    }
+
+    @Test func gateKeepsTheRequestModalityForAnImageModelOutsideTheSharedCatalog() async throws {
+        let model = "fal-ai/flux/schnell"
+        try #require(!ModelCatalog.shared.image.contains { $0.id == model })
+        let compiled = try await PromptCompiler.compile(
+            intent: "a lantern on a quiet harbour wall at dusk", modelId: model, modality: .image, editor: nil)
+        try await PromptCompiler.enforceGate(
+            args: ["compileToken": compiled.token, "shotId": "none"], prompt: compiled.text, modelId: model, modality: .image)
     }
 
     @Test func rawPromptRequiresProSetting() async {
@@ -281,18 +313,18 @@ struct PromptCompilerTests {
 
         UserDefaults.standard.set(false, forKey: key)
         await #expect(throws: ToolError.self) {
-            try await PromptCompiler.enforceGate(args: ["rawPrompt": true], prompt: "raw", modelId: "fal-ai/veo3")
+            try await PromptCompiler.enforceGate(args: ["rawPrompt": true], prompt: "raw", modelId: "fal-ai/veo3", modality: .video)
         }
 
         UserDefaults.standard.set(true, forKey: key)
         await #expect(throws: Never.self) {
-            try await PromptCompiler.enforceGate(args: ["rawPrompt": true], prompt: "raw", modelId: "fal-ai/veo3")
+            try await PromptCompiler.enforceGate(args: ["rawPrompt": true], prompt: "raw", modelId: "fal-ai/veo3", modality: .video)
         }
         await #expect(throws: ToolError.self) {
             try await PromptCompiler.enforceGate(
                 args: ["rawPrompt": true, "shotId": "s001"],
                 prompt: "raw",
-                modelId: "fal-ai/veo3"
+                modelId: "fal-ai/veo3", modality: .video
             )
         }
     }
