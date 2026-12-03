@@ -239,6 +239,7 @@ enum ProductionObjectContextAcceptance {
                 try await driver.click("production.object.clip." + link.clipID, in: window)
                 if !editor.mediaPanelVisible { try await AppNativeMenuAcceptance.choose(["View", "Sidebar"], in: window, driver: driver) }
                 try await driver.menu("media.menu.View", title: MediaBrowserViewMode.flat.title, in: window)
+                try await ProductionV2AudioAcceptance.revealTile(link.mediaID, editor: editor, driver: driver)
                 try await driver.click("media.asset." + link.mediaID, in: window)
                 try await driver.wait("actual source range controls") { driver.state("source.in." + link.mediaID, in: window) == true }
                 let total = editor.activePreviewDurationFrames
