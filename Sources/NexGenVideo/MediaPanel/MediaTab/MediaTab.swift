@@ -715,14 +715,16 @@ struct MediaTab: View {
             }
             .interfaceFont(size: AppTheme.Typography.ui)
             .foregroundStyle(foregroundStyle)
+            .hoverHighlight(isActive: isActive)
         }
         .accessibilityLabel(title)
         .help(title)
-        .menuStyle(.borderlessButton)
+        // SwiftUI draws the icon so it keeps its themed frame; the AppKit pop-up ignores it.
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
         .tint(foregroundStyle)
-        .hoverHighlight(isActive: isActive)
         .accessibilityValue(isActive ? "Active" : "")
         .reviewAcceptanceProbe("media.menu." + title)
     }
