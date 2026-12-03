@@ -187,6 +187,27 @@ class ExternalTestBundleTests(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(ValueError, 'Dirty or foreign'):
                         journey.test_source_identity(revision, input_root=self.root)
+        tooling = ['scripts/release_checkpoint.py', 'scripts/external-gui/acceptance.py']
+        for variant, changed, error in (('descendant', tooling, None), ('dirty', tooling, 'Dirty or foreign'),
+                                        ('product', tooling + ['Sources/NexGenVideo/App/AppDelegate.swift'], 'Product inputs changed'),
+                                        ('lockfile', ['Package.resolved'], 'Product inputs changed')):
+            revision, _, output = self.source_identity_fixture(changed)
+            def descendant_output(arguments, **kwargs):
+                if 'status' in arguments:
+                    return b' M Package.swift' if variant == 'dirty' else b''
+                return output(arguments, **kwargs)
+            with self.subTest(harness=variant), patch.object(journey, 'output', side_effect=descendant_output), \
+                    patch.dict(os.environ, GITHUB_SHA=revision), \
+                    patch.object(cohort, 'has_manifest', return_value=True), \
+                    patch.object(cohort, 'objects', return_value={'Sources': self.sha}), \
+                    patch.object(cohort, 'manifest', return_value={'nativeSourceObjects': {'Sources': 'b' * 40}}), \
+                    patch.object(cohort, 'consumer_paths', side_effect=ValueError('retained source changed')) as retained:
+                if error is None:
+                    self.assertEqual(journey.test_source_identity(self.sha, input_root=self.root)[0], revision)
+                else:
+                    with self.assertRaisesRegex(ValueError, error):
+                        journey.test_source_identity(self.sha, input_root=self.root)
+                retained.assert_not_called()
 
     def test_retained_product_rejects_product_changes_and_unrelated_history(self):
         for path in ('Sources/NexGenVideo/App/NexGenVideoApp.swift', 'Package.resolved', 'scripts/bundle.sh',
@@ -1922,19 +1943,67 @@ class ExternalTestBundleTests(unittest.TestCase):
                 result = subprocess.run([sys.executable, '-c', code], stdin=subprocess.DEVNULL, capture_output=True,
                                         env=os.environ | values | changes, timeout=20)
                 self.assertEqual(result.returncode == 0, accepted, result.stderr.decode())
+        lineage = self.root / 'lineage'
+        lineage.mkdir()
+        def git(*arguments):
+            return subprocess.run(['git', *arguments], cwd=lineage, stdin=subprocess.DEVNULL, capture_output=True,
+                                  text=True, check=True, timeout=30).stdout.strip()
+        def commit(name):
+            (lineage / name).parent.mkdir(parents=True, exist_ok=True)
+            (lineage / name).write_text(name)
+            git('add', '.')
+            git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '--quiet', '-m', name)
+            return git('rev-parse', 'HEAD')
+        git('init', '--quiet')
+        product = commit('Package.swift')
+        harness = commit('scripts/external-gui/NexGenVideoExternalUITests/UserJourneyTests.swift')
+        workflow = commit('.github/workflows/external-gui-acceptance.yml')
+        changed_product = commit('Sources/NexGenVideo/App/AppDelegate.swift')
+        local = {'SCENARIO': 'normal-fresh-local-musicvideo',
+                 'PYTHONPATH': os.pathsep.join(str(journey.REPOSITORY / name) for name in ('scripts', 'scripts/external-gui'))}
+        for source, head, accepted in ((product, harness, True), (product, workflow, True), (harness, workflow, True),
+                                       (product, changed_product, False), (harness, product, False),
+                                       ('f' * 40, harness, False)):
+            with self.subTest(source=source, head=head):
+                result = subprocess.run([sys.executable, '-c', code], cwd=lineage, stdin=subprocess.DEVNULL,
+                                        capture_output=True, timeout=20,
+                                        env=os.environ | values | local | {'RETAINED_SOURCE': source, 'GITHUB_SHA': head})
+                self.assertEqual(result.returncode == 0, accepted, result.stderr.decode())
+                if not accepted:
+                    self.assertIn('qualified original Musicvideo pack lineage', result.stderr.decode())
 
     def test_internal_local_pack_requires_both_the_mounted_receipt_and_the_selected_archive(self):
         source, dmg, pack = 'a' * 40, '1' * 64, '2' * 64
         mounted = dict(sourceSHA=source, dmgSHA256=dmg, packArchive='musicvideo.ngvpack.zip', packOrigin='mounted-dmg',
                        packArchiveSHA256=pack, mountedPackTreeSHA256='3' * 64, packTreeSHA256='3' * 64,
                        mountedAppTreeSHA256='4' * 64)
-        before = dict(candidateKind='signed-journey', buildSourceSHA=source, harnessSourceSHA=source)
+        before = dict(candidateKind='signed-journey', buildSourceSHA=source, harnessSourceSHA=source, changedPaths=[])
         with patch.dict(os.environ, RUNNER_TEMP=str(self.root), GITHUB_SHA=source):
             for item, selected, valid in ((mounted, pack, True), (mounted, '9' * 64, False),
                                          (dict(mounted, packTreeSHA256='9' * 64), pack, False),
                                          (None, pack, False), (None, journey.LOCAL_PACK_ZIP_SHA, True)):
                 with self.subTest(item=item, selected=selected), patch.object(journey, 'read_json',
                         return_value=dict(before, mountedInternalImage=item)):
+                    if valid:
+                        self.assertEqual(journey.qualified_local_pack(source, dmg, selected), item)
+                    else:
+                        with self.assertRaises(ValueError):
+                            journey.qualified_local_pack(source, dmg, selected)
+        harness = 'c' * 40
+        tooling = ['scripts/external-gui/NexGenVideoExternalUITests/UserJourneyTests.swift', 'scripts/release_checkpoint.py']
+        with patch.dict(os.environ, RUNNER_TEMP=str(self.root), GITHUB_SHA=harness):
+            for receipt, item, selected, valid in (
+                    (dict(before, harnessSourceSHA=harness, changedPaths=tooling), mounted, pack, True),
+                    (dict(before, harnessSourceSHA=harness, changedPaths=tooling + ['Sources/NexGenVideo/App/AppDelegate.swift']),
+                     mounted, pack, False),
+                    (dict(before, harnessSourceSHA=harness, changedPaths=['Package.resolved']), mounted, pack, False),
+                    (dict(before, harnessSourceSHA=harness, changedPaths=None), mounted, pack, False),
+                    (dict(before, harnessSourceSHA=harness, changedPaths=tooling), dict(mounted, sourceSHA=harness), pack, False),
+                    (dict(before, harnessSourceSHA=source, changedPaths=tooling), mounted, pack, False),
+                    (dict(before, harnessSourceSHA=harness, changedPaths=['scripts/cohort_consumer.py']), None,
+                     journey.LOCAL_PACK_ZIP_SHA, True)):
+                with self.subTest(receipt=receipt, item=item), patch.object(journey, 'read_json',
+                        return_value=dict(receipt, mountedInternalImage=item)):
                     if valid:
                         self.assertEqual(journey.qualified_local_pack(source, dmg, selected), item)
                     else:

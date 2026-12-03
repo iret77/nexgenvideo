@@ -136,7 +136,7 @@ def test_source_identity(source_sha, input_root=ROOT, *, allowed_paths=None, pac
         allowed = allowed | retained_packaging.component_consumer_repair_paths(record)
     import app_cohort_v2
     if app_cohort_v2.has_manifest(source_sha):
-        if (record is None and revision == source_sha
+        if (record is None
                 and app_cohort_v2.objects(source_sha, app_cohort_v2.NATIVE_OBJECTS)
                 != app_cohort_v2.manifest(source_sha)['nativeSourceObjects']):
             require(revision == os.environ.get('GITHUB_SHA') and not output(
@@ -501,7 +501,10 @@ def qualified_local_pack(source, dmg_sha, pack_sha):
     if mounted is None:
         require(pack_sha == LOCAL_PACK_ZIP_SHA, 'Missing original local pack lineage')
         return None
-    require(mounted.get('sourceSHA') == source == os.environ['GITHUB_SHA']
+    changed = binding.get('changedPaths')
+    require(type(changed) is list and all(type(path) is str for path in changed)
+            and not set(changed) - SIGNED_JOURNEY_HARNESS_PATHS, 'Local pack harness changed product inputs')
+    require(mounted.get('sourceSHA') == source
             and mounted.get('dmgSHA256') == dmg_sha and mounted.get('packArchive') == 'musicvideo.ngvpack.zip'
             and mounted.get('packOrigin') == 'mounted-dmg' and mounted.get('packArchiveSHA256') == pack_sha
             and mounted.get('mountedPackTreeSHA256') == mounted.get('packTreeSHA256')

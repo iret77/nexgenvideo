@@ -319,7 +319,7 @@ final class UserJourneyTests: XCTestCase {
             let containers = dialogs.count > 0 ? dialogs : windows
             guard containers.count == 1 else { return [] }
             return containers.element(boundBy: 0).descendants(matching: .button)
-                .matching(NSPredicate(format: "label == %@", "New Project")).allElementsBoundByIndex.filter { $0.isHittable }
+                .matching(identifier: "New Project").allElementsBoundByIndex.filter { $0.isHittable }
         }
         try wait("unique next step in successful local installation") { confirmationChoices().count == 1 }
         try stage("installed-and-activated", fields: ["packID": "musicvideo", "version": "0.6.0", "schema": "musicvideo/3.0.0"])
@@ -336,7 +336,7 @@ final class UserJourneyTests: XCTestCase {
                     && binding["activePluginProjectSchema"] as? String == "musicvideo/3.0.0", "Fresh creation did not retain the exact locally installed version")
         try write(binding, to: output.appendingPathComponent("fresh-binding.json"))
         try stage("new-musicvideo-project", fields: ["packID": "musicvideo", "version": "0.6.0", "schema": "musicvideo/3.0.0"])
-        try click(windowButtons["Project settings"], "Project settings")
+        try wait("unique Start production") { self.windowButtons.matching(identifier: "Start production").count == 1 }
         try click(windowButtons["Start production"], "Start production")
         let document = try documentWindow(project)
         let choose = document.buttons["Choose…"]
