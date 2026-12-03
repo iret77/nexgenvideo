@@ -56,11 +56,19 @@ struct ProjectCockpitView: View {
         titles.insert(contentsOf: packSurfaces.map(\.displayName), at: min(1, titles.count))
         let selectedSurface = packSurfaces.first { $0.id == editor.cockpitPackSurfaceID }
         let selectedTitle = selectedSurface?.displayName ?? editor.cockpitTab.displayName
+        let dialogOwnsDock = production && AgentSurfaceState.resolve(.init(
+            hasSpendApproval: editor.agentService.pendingSpendApproval != nil || editor.generationBatchCoordinator.pending != nil,
+            hasGateApproval: editor.agentService.pendingGateApproval != nil,
+            hasDialog: editor.agentService.pendingDialog != nil)).dockOwner == .dialog
 
         return GeometryReader { geometry in
         let contentHeight = max(AppTheme.Spacing.none, geometry.size.height
             - AppTheme.Layout.workspaceHeaderHeight * interfaceScale - AppTheme.BorderWidth.thin)
-        let dockMaximumHeight = contentHeight * AppTheme.Layout.productionDockMaximumFraction
+        let sharedDockHeight = contentHeight * AppTheme.Layout.productionDockMaximumFraction
+        // A pending question is the next step, so its card may take space from the artifact.
+        let dockMaximumHeight = dialogOwnsDock
+            ? max(sharedDockHeight, contentHeight - AppTheme.Layout.productionSurfaceMinimumHeight * interfaceScale)
+            : sharedDockHeight
         VStack(spacing: AppTheme.Spacing.none) {
             if production {
                 HStack {

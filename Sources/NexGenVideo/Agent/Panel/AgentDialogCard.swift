@@ -42,6 +42,7 @@ struct AgentDialogCard: View {
     let onCancel: () -> Void
 
     @Environment(\.generationDecisionMaximumHeight) private var availableHeight
+    @Environment(\.interfaceScale) private var interfaceScale
     @State private var localChoiceSelections: [String: Set<String>] = [:]
     @State private var localDraft = AgentDialogDraft()
     @State private var isDropTargeted = false
@@ -120,8 +121,8 @@ struct AgentDialogCard: View {
                 .padding(.horizontal, AppTheme.Spacing.md)
         }
         .padding(.vertical, AppTheme.Spacing.md)
-        .frame(maxHeight: min(availableHeight ?? AppTheme.ComponentSize.agentDecisionMaxHeight,
-                              AppTheme.ComponentSize.agentDecisionMaxHeight))
+        .frame(maxHeight: min(availableHeight ?? AppTheme.ComponentSize.agentDecisionMaxHeight * interfaceScale,
+                              AppTheme.ComponentSize.agentDecisionMaxHeight * interfaceScale))
         .background(
             RoundedRectangle(cornerRadius: AppTheme.Radius.md, style: .continuous)
                 .fill(AppTheme.Background.raisedColor)
