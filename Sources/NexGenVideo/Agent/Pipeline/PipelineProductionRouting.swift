@@ -10,6 +10,7 @@ enum PipelineProductionRoutingError: Error, Equatable {
     case selectedCatalogModelMissing
     case publicationInvalid(String)
     case publicationFailed(String)
+    case providerInputsUnsatisfiable([String])
 }
 
 private struct PipelineProductionRoutingPublicationSnapshot: Decodable {
@@ -170,6 +171,7 @@ enum PipelineProductionRouting {
         var firstFailure: ReferencePlanFailureV2?
         var conditioningFailure: ConditioningStrategyValidationErrorV1?
         var adapterFailures: [CapabilityOfferingIdentityV1] = []
+        var adapterDeficits: [String: String] = [:]
         for match in matches {
             guard let record = records.first(where: {
                 $0.candidate == match.candidate && $0.target != nil
@@ -211,6 +213,13 @@ enum PipelineProductionRouting {
                 requirement: dependencies.requirement
             ) else {
                 adapterFailures.append(match.route.offering)
+                adapterDeficits[match.route.offering.offeringID] = providerAdapterDeficit(
+                    referencePlan: referencePlan,
+                    route: match.route,
+                    target: target,
+                    modelID: record.modelID,
+                    requirement: dependencies.requirement
+                )
                 continue
             }
             selections.append(try makeSelection(
@@ -227,9 +236,14 @@ enum PipelineProductionRouting {
                 throw PipelineProductionRoutingError.requiredInputsUnsupported(firstFailure)
             }
             if !adapterFailures.isEmpty {
-                throw PipelineProductionRoutingError.providerAdapterUnsupported(
-                    adapterFailures.sorted { $0.offeringID < $1.offeringID }
-                )
+                let offerings = adapterFailures.sorted { $0.offeringID < $1.offeringID }
+                guard !adapterDeficits.isEmpty else {
+                    throw PipelineProductionRoutingError.providerAdapterUnsupported(offerings)
+                }
+                throw PipelineProductionRoutingError.providerInputsUnsatisfiable(offerings.map {
+                    adapterDeficits[$0.offeringID]
+                        ?? "\($0.offeringID): its installed request adapter cannot preserve the exact requirement and ordered inputs."
+                })
             }
             throw PipelineProductionRoutingError.selectedCatalogModelMissing
         }
@@ -739,6 +753,27 @@ enum PipelineProductionRouting {
         model: FalModel
     ) throws {
         guard let proof = genInput.productionRouting else { return }
+        if let dialect = model.schemaDialect {
+            guard params.prompt == genInput.prompt,
+                  videoMatchesGenerationInput(params, genInput: genInput),
+                  videoMatchesRequirement(params, requirement: proof.requirement),
+                  proof.providerID == GenerationProvider.fal.rawValue,
+                  dialect.endpointID == proof.endpointID else {
+                throw PipelineProductionRoutingError.publicationInvalid(
+                    "The final fal request does not match the routed generation."
+                )
+            }
+            if let violation = PipelineFalSchemaRouting.envelopeViolation(
+                dialect,
+                params: params,
+                input: input,
+                requirement: proof.requirement,
+                sourceOperation: proof.offeringCapabilities.inputPolicy.sourceOperation
+            ) {
+                throw PipelineProductionRoutingError.publicationInvalid(violation)
+            }
+            return
+        }
         guard input["prompt"] as? String == params.prompt,
               params.prompt == genInput.prompt,
               videoMatchesGenerationInput(params, genInput: genInput),
@@ -1579,45 +1614,69 @@ enum PipelineProductionRouting {
             route: route, target: target, modelID: modelID, requirement: requirement)
     }
 
+    nonisolated static func providerAdapterDeficit(referencePlan: ReferencePlanV2, route: ProductionRouteV1,
+        target: ResolvedGenerationTarget, modelID: String, requirement: ProductionRequirementV1) -> String? {
+        falSchemaDeficit(inputs: referencePlan.bindings.map(AdapterInput.init), route: route, target: target,
+            modelID: modelID, requirement: requirement)
+    }
+
+    nonisolated static func plannedProviderAdapterDeficit(demands: [ReferenceDemandV1], route: ProductionRouteV1,
+        target: ResolvedGenerationTarget, modelID: String, requirement: ProductionRequirementV1) -> String? {
+        falSchemaDeficit(inputs: demands.map(AdapterInput.init), route: route, target: target,
+            modelID: modelID, requirement: requirement)
+    }
+
+    nonisolated private static func falSchemaDeficit(inputs: [AdapterInput], route: ProductionRouteV1,
+        target: ResolvedGenerationTarget, modelID: String, requirement: ProductionRequirementV1) -> String? {
+        guard route.offering.modality == .video, target.provider == .fal, target.transport != .mcp,
+              let inputPolicy = target.binding?.resolvedVideoCapabilities?.inputPolicy,
+              let dialect = (FalModelRegistry.model(for: modelID)
+                  ?? FalModelRegistry.model(for: target.endpoint))?.schemaDialect else {
+            return nil
+        }
+        guard dialect.endpointID == target.endpoint else {
+            return "\(dialect.endpointID) is not the routed endpoint \(target.endpoint)."
+        }
+        return PipelineFalSchemaRouting.routeDeficit(dialect, inputs: inputCounts(inputs),
+            inputPolicy: inputPolicy, requirement: requirement)
+    }
+
+    nonisolated private static func inputCounts(_ inputs: [AdapterInput]) -> ProviderAdapterInputCounts {
+        var counts = ProviderAdapterInputCounts()
+        for input in inputs {
+            switch ProductionIdentifierNormalizerV1.canonical(input.semanticJobID) {
+            case CoreReferenceSemanticJobIDV1.sourceVideo:
+                counts.source += 1
+            case CoreReferenceSemanticJobIDV1.firstFrame, CoreReferenceSemanticJobIDV1.predecessorLastFrame:
+                counts.start += 1
+            case CoreReferenceSemanticJobIDV1.lastFrame:
+                counts.end += 1
+            default:
+                switch input.modality {
+                case .image: counts.image += 1
+                case .video: counts.video += 1
+                case .audio: counts.audio += 1
+                case .geometry: counts.geometry += 1
+                }
+            }
+        }
+        return counts
+    }
+
     nonisolated private static func providerAdapterSupports(inputs: [AdapterInput], combinedVideoSeconds: Double?,
         combinedAudioSeconds: Double?, route: ProductionRouteV1, target: ResolvedGenerationTarget,
         modelID: String, requirement: ProductionRequirementV1) -> Bool {
         guard let capabilities = target.binding?.resolvedVideoCapabilities else { return false }
         let inputPolicy = capabilities.inputPolicy
         guard route.offering.modality == .video else { return true }
-        let sourceCount = inputs.filter {
-            ProductionIdentifierNormalizerV1.matches(
-                $0.semanticJobID,
-                CoreReferenceSemanticJobIDV1.sourceVideo
-            )
-        }.count
-        let startCount = inputs.filter {
-            ProductionIdentifierNormalizerV1.matches(
-                $0.semanticJobID,
-                CoreReferenceSemanticJobIDV1.firstFrame
-            ) || ProductionIdentifierNormalizerV1.matches(
-                $0.semanticJobID,
-                CoreReferenceSemanticJobIDV1.predecessorLastFrame
-            )
-        }.count
-        let endCount = inputs.filter {
-            ProductionIdentifierNormalizerV1.matches(
-                $0.semanticJobID,
-                CoreReferenceSemanticJobIDV1.lastFrame
-            )
-        }.count
-        let ordinary = inputs.filter {
-            ![
-                CoreReferenceSemanticJobIDV1.sourceVideo,
-                CoreReferenceSemanticJobIDV1.firstFrame,
-                CoreReferenceSemanticJobIDV1.predecessorLastFrame,
-                CoreReferenceSemanticJobIDV1.lastFrame,
-            ].contains(ProductionIdentifierNormalizerV1.canonical($0.semanticJobID))
-        }
-        let imageCount = ordinary.filter { $0.modality == .image }.count
-        let videoCount = ordinary.filter { $0.modality == .video }.count
-        let audioCount = ordinary.filter { $0.modality == .audio }.count
-        let geometryCount = ordinary.filter { $0.modality == .geometry }.count
+        let counts = inputCounts(inputs)
+        let sourceCount = counts.source
+        let startCount = counts.start
+        let endCount = counts.end
+        let imageCount = counts.image
+        let videoCount = counts.video
+        let audioCount = counts.audio
+        let geometryCount = counts.geometry
         guard exactOfferingSupports(
             combinedVideoSeconds: combinedVideoSeconds, combinedAudioSeconds: combinedAudioSeconds,
             requirement: requirement,
@@ -1678,8 +1737,19 @@ enum PipelineProductionRouting {
                 && startCount + imageCount == 1
         case .fal:
             guard let model = FalModelRegistry.model(for: modelID)
-                    ?? FalModelRegistry.model(for: target.endpoint),
-                  !inputPolicy.requiresSourceVideo,
+                    ?? FalModelRegistry.model(for: target.endpoint) else {
+                return false
+            }
+            if let dialect = model.schemaDialect {
+                return dialect.endpointID == target.endpoint
+                    && PipelineFalSchemaRouting.routeDeficit(
+                        dialect,
+                        inputs: counts,
+                        inputPolicy: inputPolicy,
+                        requirement: requirement
+                    ) == nil
+            }
+            guard !inputPolicy.requiresSourceVideo,
                   sourceCount == 0,
                   startCount <= 1,
                   endCount <= 1,

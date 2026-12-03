@@ -13,6 +13,7 @@ actor FalClient {
     private let retryBaseDelayNanoseconds: UInt64
     private let maxWaitSeconds: TimeInterval
     private let maxInvalidStatusResponses: Int
+    private let discoveryRequestSeconds: TimeInterval
     private var lifecycleByRequestID: [String: LifecycleURLs] = [:]
 
     init(
@@ -21,7 +22,8 @@ actor FalClient {
         pollIntervalNanoseconds: UInt64 = 1_500_000_000,
         retryBaseDelayNanoseconds: UInt64 = 1_000_000_000,
         maxWaitSeconds: TimeInterval = 30 * 60,
-        maxInvalidStatusResponses: Int = 5
+        maxInvalidStatusResponses: Int = 5,
+        discoveryRequestSeconds: TimeInterval = 30
     ) {
         self.apiKey = apiKey
         self.session = session
@@ -31,6 +33,7 @@ actor FalClient {
             ? min(max(0, maxWaitSeconds), 24 * 60 * 60)
             : 24 * 60 * 60
         self.maxInvalidStatusResponses = max(1, maxInvalidStatusResponses)
+        self.discoveryRequestSeconds = discoveryRequestSeconds.isFinite ? min(max(0, discoveryRequestSeconds), 30) : 30
     }
 
     private static let queueBase = "https://queue.fal.run"
@@ -44,6 +47,11 @@ actor FalClient {
     )
     private static let catalogPageLimit = 100
     private static let maxCatalogPagesPerCategory = 10
+    private static let discoveryRetryPolicy = RetryPolicy(
+        maxRetries: 3,
+        statusCodes: [429, 500, 502, 503, 504],
+        returnsOnRetryAfterPastDeadline: true
+    )
 
     func availableImageModelIds() async throws -> Set<String> {
         var ids = Set<String>()
@@ -596,6 +604,8 @@ actor FalClient {
     private struct RetryPolicy {
         let maxRetries: Int
         let statusCodes: Set<Int>
+        /// Hands back the response instead of sleeping out a Retry-After the deadline cannot cover.
+        var returnsOnRetryAfterPastDeadline = false
     }
 
     private struct DeadlineExceeded: Error {}
@@ -627,6 +637,11 @@ actor FalClient {
                 if let retryPolicy,
                    attempt < retryPolicy.maxRetries,
                    retryPolicy.statusCodes.contains(result.status) {
+                    if retryPolicy.returnsOnRetryAfterPastDeadline, let deadline,
+                       let retryAfter = result.retryAfterNanoseconds,
+                       Double(retryAfter) / 1_000_000_000 >= deadline.timeIntervalSinceNow {
+                        return result
+                    }
                     try await waitBeforeRetry(
                         attempt: attempt,
                         minimumDelayNanoseconds: result.retryAfterNanoseconds,
@@ -763,5 +778,329 @@ actor FalClient {
         if let details = json["detail"] as? [[String: Any]],
            let first = details.first, let m = first["msg"] as? String { return m }
         return nil
+    }
+}
+
+// MARK: - Runtime catalog discovery
+
+extension FalClient {
+    static let discoveryCategories = [
+        "text-to-image", "image-to-image", "text-to-video", "image-to-video", "video-to-video",
+        "audio-to-video", "text-to-speech", "text-to-audio", "audio-to-audio", "speech-to-speech",
+        "video-to-audio",
+    ]
+    static let findBatchLimit = 50
+    static let maxDiscoveryPagesPerCategory = 20
+    private static let maxFindPages = 5
+
+    /// Lists categories, looks up unlisted known ids, then reads changed schemas; throttling ends it partial.
+    func discoverCatalog(
+        knownEndpointIDs: [String],
+        cachedContracts: [String: FalEndpointContract] = [:],
+        cachedUnusableSchemas: [String: FalUnusableSchema] = [:],
+        categories: [String] = FalClient.discoveryCategories,
+        now: Date = Date()
+    ) async throws -> FalCatalogDiscovery {
+        var discovery = FalCatalogDiscovery()
+        for category in categories {
+            guard try await listCategory(category, now: now, into: &discovery) else { return discovery }
+        }
+        var requested = Set(discovery.liveEndpoints.keys)
+        var unlisted: [String] = []
+        for id in knownEndpointIDs where (try? Self.route(endpoint: id)) != nil && requested.insert(id).inserted {
+            unlisted.append(id)
+        }
+        for batch in Self.batches(unlisted) {
+            guard try await lookUp(batch, expandSchema: false, now: now, into: &discovery) else { return discovery }
+        }
+        var needsSchema: [String] = []
+        for id in discovery.liveEndpoints.keys.sorted() {
+            if let updatedAt = discovery.liveEndpoints[id]?.updatedAt {
+                if let cached = cachedContracts[id], cached.metadata.updatedAt == updatedAt {
+                    discovery.contracts[id] = cached
+                    continue
+                }
+                if let unusable = cachedUnusableSchemas[id], unusable.updatedAt == updatedAt {
+                    discovery.unusableSchemas[id] = unusable
+                    continue
+                }
+            }
+            needsSchema.append(id)
+        }
+        for batch in Self.batches(needsSchema) {
+            guard try await lookUp(batch, expandSchema: true, now: now, into: &discovery) else { return discovery }
+        }
+        return discovery
+    }
+
+    static func batches(_ ids: [String], size: Int = FalClient.findBatchLimit) -> [[String]] {
+        let width = max(1, size)
+        return stride(from: 0, to: ids.count, by: width).map { Array(ids[$0..<min($0 + width, ids.count)]) }
+    }
+
+    private enum DiscoveryFetch {
+        case ok(Data)
+        case notFound
+        case rateLimited
+        case timedOut
+        case failed(String)
+    }
+
+    private func discoveryGET(_ query: [URLQueryItem]) async throws -> DiscoveryFetch {
+        var components = URLComponents(string: "https://api.fal.ai/v1/models")!
+        components.queryItems = query
+        guard let url = components.url else { return .failed("the model-catalog URL is invalid") }
+        let request = makeRequest(url: url, method: "GET", body: nil)
+        let response: Response
+        do {
+            response = try await send(
+                request,
+                retryPolicy: Self.discoveryRetryPolicy,
+                deadline: Date().addingTimeInterval(discoveryRequestSeconds)
+            )
+        } catch {
+            if Task.isCancelled || error is CancellationError { throw CancellationError() }
+            if error is DeadlineExceeded { return .timedOut }
+            return .failed(error.localizedDescription)
+        }
+        switch response.status {
+        case 200..<300:
+            return .ok(response.data)
+        case 404:
+            return .notFound
+        case 429:
+            return .rateLimited
+        case 401, 403:
+            try Self.throwIfError(
+                response, request: request, operation: "model catalog", json: Self.parse(response.data)
+            )
+            return .failed("HTTP \(response.status)")
+        default:
+            return .failed("HTTP \(response.status)")
+        }
+    }
+
+    /// False when fal.ai throttled or stalled the pass, so no further request should be sent.
+    private func listCategory(
+        _ category: String,
+        now: Date,
+        into discovery: inout FalCatalogDiscovery
+    ) async throws -> Bool {
+        var cursor: String?
+        var seenCursors = Set<String>()
+        for pageNumber in 1...Self.maxDiscoveryPagesPerCategory {
+            var query = [
+                URLQueryItem(name: "category", value: category),
+                URLQueryItem(name: "status", value: "active"),
+                URLQueryItem(name: "limit", value: String(Self.catalogPageLimit)),
+            ]
+            if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
+            let page: FalJSONValue
+            switch try await discoveryGET(query) {
+            case .ok(let data):
+                guard let document = try? JSONDecoder().decode(FalJSONValue.self, from: data),
+                      document["models"]?.arrayValue != nil else {
+                    discovery.markPartial("fal.ai returned an unreadable \(category) listing page.")
+                    return true
+                }
+                page = document
+            case .notFound:
+                discovery.markPartial("fal.ai has no \(category) listing.")
+                return true
+            case .rateLimited:
+                discovery.markPartial("fal.ai rate-limited the \(category) listing.")
+                return false
+            case .timedOut:
+                discovery.markPartial("fal.ai did not answer the \(category) listing in time.")
+                return false
+            case .failed(let message):
+                discovery.markPartial("The fal.ai \(category) listing failed: \(message)")
+                return true
+            }
+            let items = page["models"]?.arrayValue ?? []
+            var readable = 0
+            for item in items {
+                guard let endpoint = FalListedEndpoint(modelObject: item, fallbackCategory: category) else { continue }
+                readable += 1
+                guard !endpoint.isRetired(at: now), !endpoint.isTraining else { continue }
+                discovery.liveEndpoints[endpoint.endpointID] = endpoint
+            }
+            if !items.isEmpty, readable == 0 {
+                discovery.markPartial("fal.ai returned no readable endpoint on a \(category) listing page.")
+                return true
+            }
+            var hasMore: Bool?
+            if case .bool(let value)? = page["has_more"] { hasMore = value }
+            if hasMore == false { return true }
+            let nextCursor = page["next_cursor"]?.stringValue.flatMap {
+                $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
+            }
+            guard let next = nextCursor else {
+                if hasMore == true || items.count >= Self.catalogPageLimit {
+                    discovery.markPartial("fal.ai did not say how to continue the \(category) listing.")
+                }
+                return true
+            }
+            guard !items.isEmpty else {
+                discovery.markPartial("fal.ai returned an empty \(category) listing page with a continuation.")
+                return true
+            }
+            guard seenCursors.insert(next).inserted else {
+                discovery.markPartial("fal.ai repeated a \(category) listing cursor.")
+                return true
+            }
+            guard pageNumber < Self.maxDiscoveryPagesPerCategory else {
+                discovery.markPartial(
+                    "The \(category) listing exceeded \(Self.maxDiscoveryPagesPerCategory) pages."
+                )
+                return true
+            }
+            cursor = next
+        }
+        return true
+    }
+
+    /// An all-404 batch proves endpoints gone only once find mode still returns a live control endpoint.
+    private func lookUp(
+        _ batch: [String],
+        expandSchema: Bool,
+        now: Date,
+        into discovery: inout FalCatalogDiscovery
+    ) async throws -> Bool {
+        var notFound: [String] = []
+        let proceed = try await find(batch, expandSchema: expandSchema, now: now, notFound: &notFound, into: &discovery)
+        guard proceed, !notFound.isEmpty else { return proceed }
+        if notFound.count == batch.count {
+            let requested = Set(batch)
+            var answered = false
+            if let control = discovery.liveEndpoints.keys.sorted().first(where: { !requested.contains($0) }) {
+                var query = [URLQueryItem(name: "endpoint_id", value: control)]
+                if expandSchema { query.append(URLQueryItem(name: "expand", value: "openapi-3.0")) }
+                switch try await discoveryGET(query) {
+                case .ok(let data):
+                    let document = try? JSONDecoder().decode(FalJSONValue.self, from: data)
+                    answered = document?["models"]?.arrayValue?.contains {
+                        FalListedEndpoint(modelObject: $0)?.endpointID == control
+                    } == true
+                case .rateLimited:
+                    discovery.markPartial("fal.ai rate-limited an endpoint lookup.")
+                    return false
+                case .timedOut:
+                    discovery.markPartial("fal.ai did not answer an endpoint lookup in time.")
+                    return false
+                case .notFound, .failed:
+                    break
+                }
+            }
+            guard answered else {
+                discovery.markPartial("fal.ai answered 404 for every endpoint of a lookup.")
+                return true
+            }
+        }
+        for id in notFound {
+            discovery.missingEndpointIDs.insert(id)
+            discovery.liveEndpoints.removeValue(forKey: id)
+        }
+        return true
+    }
+
+    /// Find mode answers 404 for the whole batch when one id is unknown; halving isolates it.
+    private func find(
+        _ ids: [String],
+        expandSchema: Bool,
+        now: Date,
+        notFound: inout [String],
+        into discovery: inout FalCatalogDiscovery
+    ) async throws -> Bool {
+        guard !ids.isEmpty else { return true }
+        var query = ids.map { URLQueryItem(name: "endpoint_id", value: $0) }
+        if expandSchema { query.append(URLQueryItem(name: "expand", value: "openapi-3.0")) }
+        var pending = Set(ids)
+        var cursor: String?
+        pages: for _ in 1...Self.maxFindPages {
+            var pageQuery = query
+            if let cursor { pageQuery.append(URLQueryItem(name: "cursor", value: cursor)) }
+            switch try await discoveryGET(pageQuery) {
+            case .ok(let data):
+                guard let document = try? JSONDecoder().decode(FalJSONValue.self, from: data),
+                      let models = document["models"]?.arrayValue else {
+                    discovery.markPartial("fal.ai returned an unreadable endpoint lookup.")
+                    return true
+                }
+                for item in models {
+                    guard let endpoint = FalListedEndpoint(modelObject: item),
+                          pending.remove(endpoint.endpointID) != nil else { continue }
+                    record(endpoint, item: item, expandSchema: expandSchema, now: now, into: &discovery)
+                }
+                var hasMore = false
+                if case .bool(let value)? = document["has_more"] { hasMore = value }
+                guard hasMore, !pending.isEmpty,
+                      let next = document["next_cursor"]?.stringValue, !next.isEmpty, next != cursor else {
+                    break pages
+                }
+                cursor = next
+            case .notFound:
+                guard cursor == nil else {
+                    discovery.markPartial("fal.ai lost an endpoint lookup while paging it.")
+                    return true
+                }
+                guard ids.count > 1 else {
+                    notFound.append(ids[0])
+                    return true
+                }
+                let middle = ids.count / 2
+                guard try await find(
+                    Array(ids[..<middle]), expandSchema: expandSchema, now: now, notFound: &notFound, into: &discovery
+                ) else {
+                    return false
+                }
+                return try await find(
+                    Array(ids[middle...]), expandSchema: expandSchema, now: now, notFound: &notFound, into: &discovery
+                )
+            case .rateLimited:
+                discovery.markPartial("fal.ai rate-limited an endpoint lookup.")
+                return false
+            case .timedOut:
+                discovery.markPartial("fal.ai did not answer an endpoint lookup in time.")
+                return false
+            case .failed(let message):
+                discovery.markPartial("A fal.ai endpoint lookup failed: \(message)")
+                return true
+            }
+        }
+        if !pending.isEmpty {
+            discovery.markPartial("fal.ai did not return \(pending.count) requested endpoint(s).")
+        }
+        return true
+    }
+
+    private func record(
+        _ endpoint: FalListedEndpoint,
+        item: FalJSONValue,
+        expandSchema: Bool,
+        now: Date,
+        into discovery: inout FalCatalogDiscovery
+    ) {
+        let id = endpoint.endpointID
+        guard !endpoint.isRetired(at: now), !endpoint.isTraining else {
+            discovery.liveEndpoints.removeValue(forKey: id)
+            return
+        }
+        guard expandSchema else {
+            if endpoint.status == .active || endpoint.status == .deprecated {
+                discovery.liveEndpoints[id] = endpoint
+            }
+            return
+        }
+        guard discovery.liveEndpoints[id] != nil else { return }
+        do {
+            discovery.contracts[id] = try FalEndpointContract(modelObject: item)
+            discovery.unusableSchemas.removeValue(forKey: id)
+        } catch {
+            discovery.unusableSchemas[id] = FalUnusableSchema(
+                updatedAt: endpoint.updatedAt,
+                reason: "its OpenAPI schema is unusable (\(error))"
+            )
+        }
     }
 }

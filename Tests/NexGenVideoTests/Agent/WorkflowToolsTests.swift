@@ -27,7 +27,7 @@ struct WorkflowToolsTests {
             await CatalogDiscovery.ensureCurrent()
         },
         isModelEnabled: @escaping @MainActor (String) -> Bool = {
-            ModelPreferences.shared.isEnabled($0)
+            !ModelPreferences.shared.disabledIds.contains($0)
         }
     ) throws -> (ToolHarness, URL, URL) {
         let tmp = FileManager.default.temporaryDirectory

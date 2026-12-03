@@ -80,8 +80,8 @@ extension MusicvideoChecks {
     /// gibberish text, wasted credits). Escapes: `keyframe_end_skip_ok: <reason>` in Shot.notes.
     public static let expandingCameraCheck: SanityCheck = { ctx in
         var out: [Finding] = []
-        let costs = CostsConfig.bundledDefault
-        for shot in ctx.shotlist.shots {
+        let capabilities = ShotCapabilityResolver.resolve(ctx)
+        for (shot, resolution) in zip(ctx.shotlist.shots, capabilities) {
             let notes = (shot.notes ?? "").lowercased()
             switch shot.keyframeStrategy {
             case .startEnd:
@@ -106,7 +106,7 @@ extension MusicvideoChecks {
                     plan.cameraMovement,
                     detail: plan.cameraMovementDetail
                   ) else { continue }
-            let supportsEnd = ModelCapabilities.capability(costs.runwayModel(for: shot, phase: .final))?.supportsKeyframeEnd ?? false
+            guard let supportsEnd = resolution.capabilities?.supportsKeyframeEnd else { continue }
             if supportsEnd {
                 out.append(Finding(level: .warn, code: "EXPANDING_CAMERA_NEEDS_END_FRAME", shotId: shot.id,
                     message: "Camera move brings new world area into frame (pan/pull/tilt/track/orbit/crane/zoom-out) "

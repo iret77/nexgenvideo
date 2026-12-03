@@ -219,7 +219,7 @@ struct PipelineAgentContractTests {
         #expect(!document.contains("Ask the user explicitly per character"))
     }
 
-    @Test("Image workflow defaults to Flare and reserves Sunburst for precision")
+    @Test("Image workflow takes the use-case setup default instead of a named model")
     func gptImage25WorkflowRouting() throws {
         let schemaRoutes = Set(FrameImageModel.allCases.map(\.rawValue).filter {
             $0.contains("gpt-image-2.5")
@@ -232,8 +232,8 @@ struct PipelineAgentContractTests {
         ]))
         for phase in ["brief", "bible", "frames"] {
             let document = try phaseInstructions(phase)
-            #expect(document.contains("Flare"), "\(phase) must name the default route")
-            #expect(document.contains("Sunburst"), "\(phase) must name the precision route")
+            #expect(document.contains("task=\"image_concept\"") && document.contains("first runnable model of that setup"), "\(phase) must take the setup default")
+            #expect(!document.contains("Flare") && !document.contains("Sunburst"), "\(phase) must not hardcode a model")
             #expect(document.contains("list_models"), "\(phase) must use the live catalog")
         }
         let bible = try phaseInstructions("bible")

@@ -64,7 +64,7 @@ enum ProviderManifest {
     /// membership; the ElevenLabs family is direct-to-ElevenLabs + fal-hosted. The hosted catalog's
     /// declared `offers` override this (that's the path to provider-neutral, multi-provider models).
     static func defaultOffers(forModelId id: String) -> [ProviderOffer] {
-        if id.hasPrefix("fal-ai/elevenlabs") {
+        if ElevenLabsClient.directFalEndpointIDs.contains(id) {
             return [ProviderOffer(provider: .elevenlabs, providerRef: id),
                     ProviderOffer(provider: .fal, providerRef: id)]
         }

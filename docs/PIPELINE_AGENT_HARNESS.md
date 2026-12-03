@@ -146,9 +146,16 @@ compilation, generation or import alone does not approve a visual Storyboard.
   delivery binds its video hash and source video, start/end frames, or deterministic reference-image
   plan. An animated-still delivery binds the exact accepted Frames image, adds no Render generation
   cost, and binds its deterministic timeline motion and placement.
-- Model-dependent Sanity checks resolve the selected provider/model ID through the active pack's
-  versioned capability catalog. Missing, unreadable, schema-mismatched, or unknown capability data
-  fails closed; provider aliases for the same concrete model share one capability definition.
+- Model-dependent Sanity checks validate each shot against the capabilities of its actually selected
+  production route, as captured from the host's live catalog in that route's capability snapshot. The
+  active pack's versioned capability file holds only pack rules per model family: for a selected route
+  of a known family it adds those rules, never provider facts such as duration, keyframe, or aspect
+  support; while a shot has no route selected for its current requirement, the family rules of the
+  pack's default render model stand in. Provider aliases of one family share one rule set. An unknown
+  family adds no pack rules and, without a selected route, gets only the generic checks; it never
+  fails Sanity by itself. A selected route that is unreadable, schema-mismatched, or inconsistent with
+  its fingerprints, or whose execution plan is missing or unreadable, fails closed, as does a missing
+  or invalid pack rule file.
 - Imported and AI-enhanced shots never enter Frames. Every AI-enhanced shot declares one project-local
   `source_path` in the Shot List; `next_render_shot` resolves that source for the agent, and Render
   approval rejects any missing, changed, or substituted source.

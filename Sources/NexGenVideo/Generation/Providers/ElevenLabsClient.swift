@@ -18,6 +18,21 @@ actor ElevenLabsClient {
         let cost: GenerationProviderCost?
     }
 
+    /// The fal-hosted ElevenLabs endpoints this client can also run directly.
+    static let directFalEndpointIDs: Set<String> = [
+        "fal-ai/elevenlabs/tts/multilingual-v2",
+        "fal-ai/elevenlabs/sound-effects",
+        "fal-ai/elevenlabs/music",
+    ]
+    static let curatedTTSModelID = "eleven_multilingual_v2"
+
+    struct Model: Sendable, Equatable {
+        let id: String
+        let name: String
+        let canDoTextToSpeech: Bool
+        let requiresAlphaAccess: Bool
+    }
+
     private static let base = "https://api.elevenlabs.io/v1"
     private static let outputFormat = "mp3_44100_128"
 
@@ -27,14 +42,18 @@ actor ElevenLabsClient {
     // MARK: - Generation
 
     /// POST /v1/text-to-speech/{voice_id} — body { text, model_id }, returns audio bytes.
-    func textToSpeech(text: String, voiceName: String) async throws -> Audio {
+    func textToSpeech(
+        text: String,
+        voiceName: String,
+        modelID: String = ElevenLabsClient.curatedTTSModelID
+    ) async throws -> Audio {
         let voiceId: String
         // No generation request has been sent yet, so nothing can still run at ElevenLabs.
         do { voiceId = try await resolveVoiceId(named: voiceName) }
         catch { throw ProviderRunEndedError(message: error.localizedDescription) }
         return try await post(
             path: "text-to-speech/\(voiceId)",
-            body: ["text": text, "model_id": "eleven_multilingual_v2"]
+            body: ["text": text, "model_id": modelID]
         )
     }
 
@@ -54,6 +73,47 @@ actor ElevenLabsClient {
             "music_length_ms": min(600_000, max(3000, lengthMs)),
             "force_instrumental": forceInstrumental,
         ])
+    }
+
+    // MARK: - Models
+
+    /// GET /v1/models; an HTTP rejection throws `.api` so a rejected key differs from a transient failure.
+    func models() async throws -> [Model] {
+        guard let url = URL(string: "\(Self.base)/models") else {
+            throw GenerationBackendError.transport("Invalid ElevenLabs endpoint: models")
+        }
+        var request = URLRequest(url: url)
+        request.setValue(apiKey, forHTTPHeaderField: "xi-api-key")
+        let (data, response) = try await session.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else {
+            let detail = String(data: data.prefix(500), encoding: .utf8) ?? ""
+            throw GenerationBackendError.api(
+                status: status,
+                code: "\(status)",
+                message: "ElevenLabs model list returned HTTP \(status): \(detail)"
+            )
+        }
+        guard let models = Self.parseModels(data) else {
+            throw GenerationBackendError.transport("ElevenLabs: could not parse the model list")
+        }
+        return models
+    }
+
+    /// Accepts a bare array or a `{"models": [...]}` object; skips items without a `model_id`.
+    static func parseModels(_ data: Data) -> [Model]? {
+        let json = try? JSONSerialization.jsonObject(with: data)
+        guard let items = (json as? [[String: Any]])
+                ?? ((json as? [String: Any])?["models"] as? [[String: Any]]) else { return nil }
+        return items.compactMap { item in
+            guard let id = item["model_id"] as? String, !id.isEmpty else { return nil }
+            return Model(
+                id: id,
+                name: (item["name"] as? String) ?? id,
+                canDoTextToSpeech: (item["can_do_text_to_speech"] as? Bool) ?? false,
+                requiresAlphaAccess: (item["requires_alpha_access"] as? Bool) ?? false
+            )
+        }
     }
 
     // MARK: - Voices

@@ -1,0 +1,183 @@
+import Foundation
+import Testing
+
+@testable import NexGenVideo
+
+@MainActor
+@Suite("list_models: setups, tag search and compact summary")
+struct ListModelsTaskTests {
+    private static let modelIDs = [
+        "bytedance/seedance-2.5/text-to-video",
+        "bytedance/seedance-2.0/text-to-video",
+        "fal-ai/bytedance/seedance/v1/pro/text-to-video",
+        "fal-ai/kling-video/v2.5-turbo/pro/text-to-video",
+        "fal-ai/minimax/hailuo-02/standard/text-to-video",
+        "fal-ai/veo3",
+    ]
+    /// Newest generation of each known family: Seedance 2.5 (production, verified) leads, Kling 2.5 Turbo Pro
+    /// covers premium, then the remaining families.
+    private static let automatic = [
+        "bytedance/seedance-2.5/text-to-video",
+        "fal-ai/kling-video/v2.5-turbo/pro/text-to-video",
+        "fal-ai/minimax/hailuo-02/standard/text-to-video",
+        "fal-ai/veo3",
+    ]
+
+    private func harness(
+        choices: ModelSetupChoices = ModelSetupChoices(),
+        enabled: Set<String> = Set(ListModelsTaskTests.automatic)
+    ) throws -> ToolHarness {
+        let catalog = ModelCatalog()
+        catalog.load(entries: try Self.modelIDs.map { id in try #require(FalModelRegistry.model(for: id)?.entry) })
+        let editor = EditorViewModel()
+        let executor = ToolExecutor(
+            editor: editor,
+            enforceHardGates: false,
+            providerActivation: { ProviderActivation(active: [.init(provider: .fal, transport: .api)]) },
+            modelCatalog: catalog,
+            catalogReadiness: { true },
+            isModelEnabled: { enabled.contains($0) },
+            modelSetupChoices: { choices }
+        )
+        return ToolHarness(editor: editor, executor: executor)
+    }
+
+    private func body(_ harness: ToolHarness, _ args: [String: Any]) async throws -> [String: Any] {
+        try #require(try await harness.runOK("list_models", args: args) as? [String: Any])
+    }
+
+    private func models(_ response: [String: Any]) -> [[String: Any]] {
+        response["models"] as? [[String: Any]] ?? []
+    }
+
+    private func ids(_ response: [String: Any]) -> [String] {
+        models(response).compactMap { $0["id"] as? String }
+    }
+
+    private static func logical(_ ids: [String]) -> [String] {
+        ids.map(ModelCatalog.deriveLogicalId)
+    }
+
+    @Test("a task lists its automatic setup in order, the first model as default, with mode and reason")
+    func automaticSetup() async throws {
+        let response = try await body(try harness(), ["task": "video_from_text"])
+        #expect(response["task"] as? String == "video_from_text")
+        #expect(ids(response) == Self.logical(Self.automatic))
+        #expect(models(response).map { $0["default"] as? Bool == true } == [true, false, false, false])
+        let setup = try #require(response["setup"] as? [String: Any])
+        #expect(setup["mode"] as? String == "automatic")
+        #expect((setup["reason"] as? String)?.isEmpty == false)
+        #expect(response["skipped"] == nil)
+        let seedance = try #require(models(response).first)
+        #expect(seedance["generation"] as? String == "2.5")
+        #expect(seedance["status"] as? String == "newest")
+        #expect(seedance["kind"] as? String == "model")
+        #expect(seedance["capabilityTags"] as? [String] == ["native_audio"])
+        #expect(seedance["offerings"] is [Any], "a task answer carries each model's capabilities")
+        #expect((response["pick"] as? String)?.contains("models[0]") == true)
+    }
+
+    @Test("a manual setup keeps the user's order and reports the models the agent skips")
+    func manualSetup() async throws {
+        let choices = ModelSetupChoices(manual: [.videoFromText: [
+            "fal-ai/veo3", "fal-ai/runway-gone", "bytedance/seedance-2.0/text-to-video",
+        ]])
+        let response = try await body(
+            try harness(choices: choices, enabled: ["fal-ai/veo3", "bytedance/seedance-2.0/text-to-video"]),
+            ["task": "video_from_text"]
+        )
+        let setup = try #require(response["setup"] as? [String: Any])
+        #expect(setup["mode"] as? String == "manual")
+        #expect(response["skipped"] as? [String] == ["runway-gone"])
+        #expect(ids(response) == ["veo3", "bytedance/seedance-2.0/text-to-video"])
+        #expect(models(response).first?["default"] as? Bool == true)
+    }
+
+    @Test("a manual setup without a runnable model answers with the automatic choice and says so")
+    func manualFallback() async throws {
+        let choices = ModelSetupChoices(manual: [.videoFromText: ["fal-ai/runway-gone"]])
+        let response = try await body(try harness(choices: choices), ["task": "video_from_text"])
+        let setup = try #require(response["setup"] as? [String: Any])
+        #expect(setup["mode"] as? String == "manual")
+        #expect((setup["reason"] as? String)?.contains("automatic choice") == true)
+        #expect(ids(response) == Self.logical(Self.automatic))
+    }
+
+    @Test("tag filters search every runnable model of the task, setup members first, marked by setup and use")
+    func tagSearch() async throws {
+        let tools = try harness()
+        let audio = try await body(tools, ["task": "video_from_text", "capabilities": ["native_audio"]])
+        #expect(ids(audio) == ["bytedance/seedance-2.5/text-to-video", "veo3", "bytedance/seedance-2.0/text-to-video"])
+        #expect(models(audio).map { $0["inSetup"] as? Bool } == [true, true, false])
+        #expect(models(audio).map { $0["usable"] as? Bool } == [true, true, false])
+        #expect(models(audio).allSatisfy { ($0["capabilityTags"] as? [String])?.contains("native_audio") == true })
+        #expect((audio["note"] as? String)?.contains("Settings → Models") == true)
+
+        let premium = try await body(tools, ["task": "video_from_text", "tier": "premium"])
+        #expect(ids(premium) == ["kling-video/v2.5-turbo/pro/text-to-video", "bytedance/seedance/v1/pro/text-to-video"])
+        #expect(models(premium).map { $0["status"] as? String } == ["newest", "older"])
+
+        let long = try await body(tools, ["task": "video_from_text", "min_duration_seconds": 20])
+        #expect(ids(long) == ["bytedance/seedance-2.5/text-to-video"])
+
+        let sharp = try await body(tools, ["task": "video_from_text", "min_resolution": "1080p"])
+        #expect(ids(sharp) == ["veo3", "bytedance/seedance/v1/pro/text-to-video"])
+        let both = try await body(tools, [
+            "task": "video_from_text", "min_resolution": "1080p", "capabilities": ["native_audio"],
+        ])
+        #expect(ids(both) == ["veo3"])
+
+        let utilities = try await body(tools, ["task": "video_from_text", "kind": "tool"])
+        #expect(ids(utilities).isEmpty)
+        #expect((utilities["note"] as? String)?.contains("No usable model matches") == true)
+    }
+
+    @Test("a tag filter without a task is refused with the call to make")
+    func tagFilterNeedsTask() async throws {
+        let tools = try harness()
+        let result = await tools.runRaw("list_models", args: ["capabilities": ["native_audio"]])
+        #expect(result.isError)
+        #expect(ToolHarness.textOf(result).contains("Call list_models with task and the filters."))
+    }
+
+    @Test("the tool schema rejects unknown tasks, tag values and fields")
+    func schemaRejection() async throws {
+        let tools = try harness()
+        let cases: [([String: Any], String)] = [
+            (["task": "bogus"], "task: expected one of image_concept, image_edit"),
+            (["task": "video_from_text", "capabilities": ["sound"]], "capabilities[0]: expected one of native_audio"),
+            (["task": "video_from_text", "capabilities": [String]()], "capabilities: expected at least 1 item(s)"),
+            (["task": "video_from_text", "tier": "ultra"], "tier: expected one of draft, production, premium"),
+            (["task": "video_from_text", "min_duration_seconds": 0], "min_duration_seconds: expected at least 1"),
+            (["task": "video_from_text", "min_resolution": "8k"], "min_resolution: expected one of 720p, 1080p, 4k"),
+            (["task": "video_from_text", "family": "kling"], "unknown field 'family'"),
+        ]
+        for (args, message) in cases {
+            let result = await tools.runRaw("list_models", args: args)
+            #expect(result.isError, "\(args)")
+            #expect(ToolHarness.textOf(result).contains(message), "\(ToolHarness.textOf(result))")
+        }
+    }
+
+    @Test("without a task the answer is a compact list of every setup")
+    func compactSummary() async throws {
+        let response = try await body(try harness(), [:])
+        #expect(response["hint"] is String)
+        let setups = try #require(response["setups"] as? [[String: Any]])
+        #expect(setups.count == 1)
+        let video = try #require(setups.first)
+        #expect(video["task"] as? String == "video_from_text")
+        #expect(video["mode"] as? String == "automatic")
+        #expect(video["models"] as? [String] == Self.logical(Self.automatic))
+        #expect(ids(response) == Self.logical(Self.automatic))
+        #expect(models(response).allSatisfy { $0["offerings"] == nil && $0["tasks"] is [String] })
+    }
+
+    @Test("a use case without a setup says nothing matches")
+    func emptyTask() async throws {
+        let response = try await body(try harness(), ["task": "music"])
+        #expect(ids(response).isEmpty)
+        #expect(response["setup"] == nil)
+        #expect((response["note"] as? String)?.contains("No usable model matches") == true)
+    }
+}

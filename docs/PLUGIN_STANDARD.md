@@ -273,9 +273,11 @@ Production profiles and their planned cross-pack composition are specified in
 [`PRODUCTION_PROFILES.md`](PRODUCTION_PROFILES.md). Provider/model capability claims never belong in
 a profile because they expire independently of the pack and engine contracts. Executable provider
 parameters remain authoritative in the host model catalog. A pack may ship a separately versioned,
-fail-closed capability resource for its own deterministic sanity semantics; musicvideo uses
-`MusicvideoPack/model-capabilities.json`. Such a resource aliases provider-specific IDs to the same
-pipeline capability and never makes a model runnable by itself.
+fail-closed resource of its own sanity rules per model family; musicvideo uses
+`MusicvideoPack/model-capabilities.json`. Model-dependent sanity checks take provider facts from the
+selected route's live-catalog capability snapshot; such a resource only adds pack rules per family,
+stands in while no route is selected, and gives an unknown family the generic checks. It aliases
+provider-specific IDs to the same family and never makes a model runnable by itself.
 
 ## Knowledge resources
 

@@ -51,6 +51,14 @@
           ]
         },
         {
+          "heading": "Models",
+          "items": [
+            "fal.ai models come from fal.ai’s live model list, and direct ElevenLabs models from the connected account. New models appear without an app update; the last complete list stays available while it refreshes.",
+            "Settings → Models sets up each use case automatically with up to four current models. Editing a setup makes it manual; Automatic restores the automatic choice. Add Model searches all models by use case, provider, tier and capability.",
+            "The first model of a setup is the default for that use case. The agent starts there and names its reason when a shot needs a model outside the setup."
+          ]
+        },
+        {
           "heading": "Music Video",
           "items": [
             "Songs without supplied lyrics use local speech recognition. Recognized text and timing remain explicitly unreviewed; supplied lyrics retain priority.",

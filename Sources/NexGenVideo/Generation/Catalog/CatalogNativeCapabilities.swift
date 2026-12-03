@@ -95,17 +95,41 @@ enum CatalogNativeCapabilities {
         )
     }
 
+    private struct CuratedOffer: Hashable {
+        let modelID: String
+        let provider: GenerationProvider
+        let reference: String
+    }
+
+    /// Built once so a catalog rebuild looks curated entries up instead of scanning them per offer.
+    private static let curatedEntries: [CuratedOffer: CatalogEntry] = {
+        let aliased = FalModelRegistry.curatedEndpointCoverage.sorted().flatMap {
+            FalModelRegistry.discoveredEntries(availableModelIds: [$0])
+        }
+        var entries: [CuratedOffer: CatalogEntry] = [:]
+        for entry in FalModelRegistry.entries + aliased {
+            for offer in entry.offers ?? [] where offer.provider == .fal || offer.provider == .elevenlabs {
+                guard let reference = offer.providerRef else { continue }
+                let key = CuratedOffer(modelID: entry.id, provider: offer.provider, reference: reference)
+                if entries[key] == nil { entries[key] = entry }
+            }
+        }
+        return entries
+    }()
+
     private static func nativeEntry(modelID: String, offer: ProviderOffer) -> CatalogEntry? {
         let reference = offer.providerRef ?? modelID
         switch offer.provider {
         case .fal, .elevenlabs:
-            let discovered = offer.provider == .fal
-                ? FalModelRegistry.discoveredEntries(availableModelIds: [reference]) : []
-            return (FalModelRegistry.entries + discovered).first { entry in
-                entry.id == modelID && entry.offers?.contains(where: {
-                    $0.provider == offer.provider && $0.providerRef == reference
-                }) == true
+            let key = CuratedOffer(modelID: modelID, provider: offer.provider, reference: reference)
+            if let curated = curatedEntries[key] { return curated }
+            if offer.provider == .elevenlabs {
+                return ElevenLabsDirectCatalog.entry(forCatalogID: modelID, providerRef: reference)
             }
+            guard let runtime = FalModelRegistry.model(for: modelID)?.entry,
+                  runtime.offers?.contains(where: { $0.provider == .fal && $0.providerRef == reference }) == true
+            else { return nil }
+            return runtime
         case .runway:
             return RunwayModelRegistry.entries.first { entry in
                 entry.id == modelID && entry.offers?.contains(where: {

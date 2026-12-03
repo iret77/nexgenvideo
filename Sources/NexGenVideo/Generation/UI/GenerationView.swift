@@ -739,7 +739,7 @@ struct GenerationView: View {
             consumePendingPanelSeed()
             if !hadSeed { normalizeModelSelection() }
         }
-        .onChange(of: services.preferences.disabledIds) { _, _ in
+        .onChange(of: services.preferences.revision) { _, _ in
             guard !isPopulatingPanel else { return }
             normalizeModelSelection()
         }

@@ -567,6 +567,10 @@ extension PipelineProductionPlanWriter {
         demands: [ReferenceDemandV1], route: ProductionRouteV1, modelID: String) throws {
         guard PipelineProductionRouting.plannedProviderAdapterSupports(demands: demands, route: route, target: target,
             modelID: modelID, requirement: requirement) else {
+            if let deficit = PipelineProductionRouting.plannedProviderAdapterDeficit(demands: demands, route: route,
+                target: target, modelID: modelID, requirement: requirement) {
+                throw GateBlocked(deficit)
+            }
             throw GateBlocked("The provider's executable adapter cannot deliver this combination of mode, duration, output settings and conditioning inputs.")
         }
     }

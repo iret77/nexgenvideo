@@ -1,0 +1,40 @@
+import AppKit
+import Foundation
+import NexGenEngine
+
+/// Models open projects already route to or pin in the brief; setups restrict new choices, never these.
+enum ModelRouteProtection {
+    @MainActor
+    static func openProjectModelIDs() -> Set<String> {
+        let roots = NSDocumentController.shared.documents
+            .compactMap { ($0 as? VideoProject)?.editorViewModel.workingRoot }
+            .compactMap { DataRootResolver.dataRoot(of: $0) }
+        return roots.reduce(into: Set<String>()) { $0.formUnion(projectModelIDs(dataRoot: $1)) }
+    }
+
+    /// Current shot-planning routes, legacy per-shot route files and the brief's image model choices.
+    static func projectModelIDs(dataRoot: URL) -> Set<String> {
+        var ids = Set<String>()
+        if let brief = try? YAMLArtifactStore(dataRoot: dataRoot).load(Brief.self, at: PipelineLayout.briefFile) {
+            let pinned = [brief.frameImageModel] + [brief.bibleImageModel, brief.compositeImageModel].compactMap { $0 }
+            ids.formUnion(pinned.compactMap(BriefImageModelBinding.catalogModelID(for:)))
+        }
+        var paths: [String] = []
+        if let promotion = try? PlanningWriterIO.read(
+            ShotPlanningPromotionV1.self, at: ShotPlanningPromotionV1.currentPath, dataRoot: dataRoot
+        ) {
+            paths += promotion.routes.map(\.route.path)
+        }
+        let legacy = dataRoot.appendingPathComponent(PipelineLayout.referencePlansDir, isDirectory: true)
+        if let shotIDs = try? FileManager.default.contentsOfDirectory(atPath: legacy.path) {
+            paths += shotIDs.sorted().map { PipelineLayout.productionRouteFile(shotID: $0) }
+        }
+        return ids.union(paths.compactMap { path in
+            try? PlanningWriterIO.read(RoutedOffering.self, at: path, dataRoot: dataRoot).offering.catalogModelID
+        })
+    }
+
+    private struct RoutedOffering: Decodable {
+        let offering: CapabilityOfferingIdentityV1
+    }
+}

@@ -107,6 +107,8 @@ enum CatalogDiscovery {
         let mcpDetailEnrichmentIsComplete: Bool
         let mcpSchemaChecks: [ProviderToolSchemaCheck]
         let directObservedAt: String?
+        let liveEndpointIDs: Set<String>?
+        let runtimeState: RuntimeCatalogDiscoveryState?
 
         init(
             provider: GenerationProvider,
@@ -117,7 +119,9 @@ enum CatalogDiscovery {
             mcpModelListingIsComplete: Bool = true,
             mcpDetailEnrichmentIsComplete: Bool = true,
             mcpSchemaChecks: [ProviderToolSchemaCheck] = [],
-            directObservedAt: String? = nil
+            directObservedAt: String? = nil,
+            liveEndpointIDs: Set<String>? = nil,
+            runtimeState: RuntimeCatalogDiscoveryState? = nil
         ) {
             self.provider = provider
             self.mcpConfigured = mcpConfigured
@@ -128,6 +132,8 @@ enum CatalogDiscovery {
             self.mcpDetailEnrichmentIsComplete = mcpDetailEnrichmentIsComplete
             self.mcpSchemaChecks = mcpSchemaChecks
             self.directObservedAt = directObservedAt
+            self.liveEndpointIDs = liveEndpointIDs
+            self.runtimeState = runtimeState
         }
     }
 
@@ -146,11 +152,23 @@ enum CatalogDiscovery {
     private static var observer: NSObjectProtocol?
     private static var detailCache: [DetailCacheKey: DetailCacheValue] = [:]
     private static var detailCacheGeneration: UInt64 = 0
-    private static var directCredentialGeneration: UInt64 = 0
+    private(set) static var directCredentialGeneration: UInt64 = 0
     /// Bound the enumeration so a misbehaving or huge provider catalog can't loop or balloon memory.
     private static let maxPagesPerModality = 12
     private static let maxModelsPerProvider = 400
     private static let maxConcurrentDetailRequests = 4
+    /// Endpoint ids the user enabled or selected; fal discovery looks them up even when unlisted.
+    static var pinnedFalEndpointIDs: @MainActor () -> [String] = { [] }
+    private static var publishedFalRevision: UInt64 = 0
+    /// A fal or ElevenLabs listing this recent satisfies `ensureCurrent` without another provider pass.
+    static let runtimeListingFreshness: TimeInterval = 60 * 60
+    private static var forcesRuntimeListings = false
+    private static var runtimeListingPasses: [GenerationProvider: RuntimeListingPass] = [:]
+
+    struct RuntimeListingPass: Sendable, Equatable {
+        let credentialGeneration: UInt64
+        let completedAt: Date
+    }
 
     /// Observe activation changes and run an initial pass. Idempotent — safe to call once at launch.
     static func start() {
@@ -161,16 +179,47 @@ enum CatalogDiscovery {
                 Task { @MainActor in
                     invalidateDetailCache()
                     invalidateCredentialBoundDiscovery()
+                    ElevenLabsDirectCatalog.reset()
                     refresh()
                 }
             }
         }
+        publishPersistedFalCatalog()
         refresh()
+    }
+
+    /// Shows the last-known-good fal catalog while the first refresh runs.
+    private static func publishPersistedFalCatalog(catalog: ModelCatalog = .shared) {
+        guard ProviderKeychain.load(.fal) != nil else { return }
+        let generation = directCredentialGeneration
+        Task.detached(priority: .utility) {
+            let publication = FalRuntimeCatalog.shared.publication()
+            await MainActor.run {
+                guard generation == directCredentialGeneration,
+                      publication.revision > publishedFalRevision,
+                      !publication.entries.isEmpty,
+                      catalog.discoveredModelCount(for: .fal) == 0 else { return }
+                publishedFalRevision = publication.revision
+                catalog.applyDiscovered(publication.entries, for: .fal, liveEndpointIDs: publication.liveEndpointIDs)
+                let refreshing = catalog.runtimeCatalogDiscovery[.fal]?.phase == .refreshing
+                catalog.setRuntimeCatalogDiscoveryState(
+                    refreshing
+                        ? RuntimeCatalogDiscoveryState(phase: .refreshing, lastUpdated: publication.state.lastUpdated)
+                        : publication.state,
+                    for: .fal
+                )
+            }
+        }
     }
 
     /// Re-discover all activated MCP providers. Coalesces: a trigger during a run schedules exactly one
     /// more run after it finishes, so a burst of notifications collapses to a single follow-up.
     static func refresh() {
+        requestRefresh(forcingRuntimeListings: true)
+    }
+
+    private static func requestRefresh(forcingRuntimeListings: Bool) {
+        if forcingRuntimeListings { forcesRuntimeListings = true }
         guard !running else { queued = true; return }
         running = true
         Task { @MainActor in
@@ -197,6 +246,24 @@ enum CatalogDiscovery {
             catalog.applyDiscovered([], for: provider)
             catalog.setProviderDiscoveryState(.inactive, for: provider)
         }
+        catalog.applyDiscovered([], for: .elevenlabs)
+        catalog.setRuntimeCatalogDiscoveryState(.idle, for: .elevenlabs)
+    }
+
+    /// A key-bound provider's result from a pass that began before a key change is dropped.
+    static func acceptsResult(for provider: GenerationProvider, passGeneration: UInt64) -> Bool {
+        let credentialBound = DirectImageDiscovery.providers.contains(provider) || provider == .elevenlabs
+        return !credentialBound || passGeneration == directCredentialGeneration
+    }
+
+    static func runtimeListingIsFresh(
+        _ pass: RuntimeListingPass?,
+        credentialGeneration: UInt64,
+        now: Date
+    ) -> Bool {
+        guard let pass, pass.credentialGeneration == credentialGeneration else { return false }
+        let age = now.timeIntervalSince(pass.completedAt)
+        return age >= 0 && age < runtimeListingFreshness
     }
 
     /// False when the wait ended before a discovery pass completed, so the catalog may still change.
@@ -227,7 +294,7 @@ enum CatalogDiscovery {
             await withCheckedContinuation { continuation in
                 guard !Task.isCancelled else { continuation.resume(returning: false); return }
                 waiters[waiterID] = continuation
-                if !running { refresh() }
+                if !running { requestRefresh(forcingRuntimeListings: false) }
             }
         } onCancel: {
             Task { @MainActor in waiters.removeValue(forKey: waiterID)?.resume(returning: false) }
@@ -236,7 +303,16 @@ enum CatalogDiscovery {
 
     private static func runOnce() async {
         let credentialGeneration = directCredentialGeneration
-        let providers = GenerationProvider.allCases
+        let reusesFreshListings = !forcesRuntimeListings
+        forcesRuntimeListings = false
+        let now = Date()
+        let providers = GenerationProvider.allCases.filter { provider in
+            guard reusesFreshListings, provider == .fal || provider == .elevenlabs,
+                  !ProviderMCP.hasConfig(provider) else { return true }
+            return !runtimeListingIsFresh(
+                runtimeListingPasses[provider], credentialGeneration: credentialGeneration, now: now
+            )
+        }
         let configuredOAuthProviders = Set(providers.filter { provider in
             guard provider.mcpCapability?.auth == .oauth else { return false }
             if ProviderMCP.hasConfig(provider) || ProviderOAuthStore.load(provider) != nil {
@@ -267,6 +343,16 @@ enum CatalogDiscovery {
                 for: provider
             )
         }
+        let listingProviders = [GenerationProvider.fal, .elevenlabs].filter { providers.contains($0) }
+        for provider in listingProviders where ProviderKeychain.load(provider) != nil {
+            ModelCatalog.shared.setRuntimeCatalogDiscoveryState(
+                RuntimeCatalogDiscoveryState(
+                    phase: .refreshing,
+                    lastUpdated: ModelCatalog.shared.runtimeCatalogDiscovery[provider]?.lastUpdated
+                ),
+                for: provider
+            )
+        }
         var modelCount = 0
         var providerCount = 0
         await forEachProviderResult(
@@ -282,10 +368,30 @@ enum CatalogDiscovery {
                 if mcpConfigured {
                     mcpResult = await discoverResult(provider)
                 }
-                let directResult = await DirectImageDiscovery.discover(provider)
+                let directResult: DirectImageDiscovery.Result
+                var liveEndpointIDs: Set<String>?
+                var runtimeState: RuntimeCatalogDiscoveryState?
+                var observedAt: Date?
+                if provider == .fal, let apiKey = ProviderKeychain.load(.fal) {
+                    let outcome = await FalRuntimeCatalog.shared.refresh(
+                        using: FalClient(apiKey: apiKey),
+                        extraKnownEndpointIDs: FalRuntimeCatalog.bundledUnlistedEndpointIDs + pinnedFalEndpointIDs()
+                    )
+                    directResult = falDirectResult(outcome)
+                    liveEndpointIDs = outcome.publication.liveEndpointIDs
+                    runtimeState = outcome.publication.state
+                    observedAt = outcome.publication.state.lastUpdated
+                } else if provider == .elevenlabs, let apiKey = ProviderKeychain.load(.elevenlabs) {
+                    let outcome = await ElevenLabsDirectCatalog.refresh(using: ElevenLabsClient(apiKey: apiKey))
+                    directResult = runtimeDirectResult(entries: outcome.entries, failure: outcome.failure)
+                    runtimeState = outcome.state
+                } else {
+                    directResult = await DirectImageDiscovery.discover(provider)
+                }
                 let directObservedAt: String?
-                if case .success = directResult { directObservedAt = ISO8601DateFormatter().string(from: Date()) }
-                else { directObservedAt = nil }
+                if case .success = directResult {
+                    directObservedAt = ISO8601DateFormatter().string(from: observedAt ?? Date())
+                } else { directObservedAt = nil }
                 return ProviderResult(
                     provider: provider,
                     mcpConfigured: mcpConfigured,
@@ -295,13 +401,32 @@ enum CatalogDiscovery {
                     mcpModelListingIsComplete: mcpResult.modelListingIsComplete,
                     mcpDetailEnrichmentIsComplete: mcpResult.detailEnrichmentIsComplete,
                     mcpSchemaChecks: mcpResult.schemaChecks,
-                    directObservedAt: directObservedAt
+                    directObservedAt: directObservedAt,
+                    liveEndpointIDs: liveEndpointIDs,
+                    runtimeState: runtimeState
                 )
             },
             consume: { result in
                 let provider = result.provider
-                guard !DirectImageDiscovery.providers.contains(provider)
-                        || credentialGeneration == directCredentialGeneration else { return }
+                guard acceptsResult(for: provider, passGeneration: credentialGeneration) else { return }
+                if provider == .fal || provider == .elevenlabs {
+                    runtimeListingPasses[provider] = nil
+                    if case .success(let entries) = result.directResult, let state = result.runtimeState,
+                       state.phase == .completed || state.phase == .partial {
+                        runtimeListingPasses[provider] = RuntimeListingPass(
+                            credentialGeneration: credentialGeneration, completedAt: Date()
+                        )
+                        if provider == .elevenlabs { ElevenLabsDirectCatalog.publish(entries, discovery: state) }
+                    }
+                    // A rejected key drops the direct models from the catalog, so their ids must not stay resolvable.
+                    // Removing the key resets through the key-change observer.
+                    if provider == .elevenlabs {
+                        switch result.directResult {
+                        case .authenticationFailure, .unavailableFailure: ElevenLabsDirectCatalog.reset()
+                        case .inactive, .success, .transientFailure: break
+                        }
+                    }
+                }
                 var publishedEntries = result.entries
                 var directState: ProviderDiscoveryState?
                 let retainedCount = ModelCatalog.shared.discoveredModelCount(for: provider)
@@ -310,7 +435,16 @@ enum CatalogDiscovery {
                     break
                 case .success(let entries):
                     publishedEntries += entries
-                    directState = .ready(modelCount: entries.count)
+                    switch result.runtimeState?.phase {
+                    case .partial?, .failed?:
+                        directState = .stale(
+                            modelCount: entries.count,
+                            message: result.runtimeState?.message
+                                ?? "Model refresh is incomplete. The last verified catalog remains available."
+                        )
+                    default:
+                        directState = .ready(modelCount: entries.count)
+                    }
                 case .authenticationFailure(let message):
                     directState = .actionRequired(message)
                 case .unavailableFailure(let message):
@@ -340,7 +474,12 @@ enum CatalogDiscovery {
                 if preserveDirectCatalog || mcpPublicationDecision != .publish {
                     publishedEntries = []
                 } else {
-                    ModelCatalog.shared.applyDiscovered(publishedEntries, for: provider)
+                    ModelCatalog.shared.applyDiscovered(
+                        publishedEntries,
+                        for: provider,
+                        liveEndpointIDs: result.liveEndpointIDs
+                    )
+                    if provider == .fal { publishedFalRevision = .max }
                     ModelCatalog.shared.recordRouteChecks(GenerationRouteReceipt.checks(entries: publishedEntries,
                         provider: provider, schemas: result.mcpSchemaChecks, directObservedAt: result.directObservedAt), for: provider)
                 }
@@ -387,6 +526,11 @@ enum CatalogDiscovery {
                         )
                     ModelCatalog.shared.setProviderDiscoveryState(state, for: provider)
                 }
+                if let runtimeState = result.runtimeState {
+                    ModelCatalog.shared.setRuntimeCatalogDiscoveryState(runtimeState, for: provider)
+                } else if provider == .fal || provider == .elevenlabs {
+                    ModelCatalog.shared.setRuntimeCatalogDiscoveryState(.idle, for: provider)
+                }
                 if result.mcpConfigured || ProviderKeychain.load(provider) != nil {
                     Log.generation.notice(
                         "catalog provider=\(provider.rawValue) mcp=\(result.mcpConfigured) models=\(visibleCount)"
@@ -397,6 +541,29 @@ enum CatalogDiscovery {
         Log.generation.notice(
             "catalog discovery: \(providerCount) provider(s), \(modelCount) model(s)"
         )
+    }
+
+    /// A failed refresh that still holds a last-known-good catalog publishes it, marked stale.
+    static func falDirectResult(_ outcome: FalRuntimeRefreshOutcome) -> DirectImageDiscovery.Result {
+        switch outcome.failure {
+        case .transient?, .unavailable?:
+            if !outcome.publication.entries.isEmpty { return .success(outcome.publication.entries) }
+        case .authentication?, nil:
+            break
+        }
+        return runtimeDirectResult(entries: outcome.publication.entries, failure: outcome.failure)
+    }
+
+    static func runtimeDirectResult(
+        entries: [CatalogEntry]?,
+        failure: RuntimeCatalogRefreshFailure?
+    ) -> DirectImageDiscovery.Result {
+        switch failure {
+        case .authentication(let message)?: return .authenticationFailure(message)
+        case .unavailable(let message)?: return .unavailableFailure(message)
+        case .transient(let message)?: return .transientFailure(message)
+        case nil: return .success(entries ?? [])
+        }
     }
 
     static func oauthDisconnectedState(
