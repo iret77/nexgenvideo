@@ -318,7 +318,8 @@ struct ModelsPane: View {
                     SettingsNotice(text: fallback, systemImage: "exclamationmark.triangle", tone: .warning)
                         .reviewAcceptanceProbe(probe + ".fallback", text: fallback)
                 }
-                LazyVStack(alignment: .leading, spacing: AppTheme.Spacing.none) {
+                // At most four rows; a lazy stack would leave rows below the fold out of the view and accessibility tree.
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.none) {
                     ForEach(Array(rows.enumerated()), id: \.element.id) { position, row in
                         if position > 0 { SettingsDivider() }
                         setupRow(row, task: setup.task, position: position, count: rows.count,
