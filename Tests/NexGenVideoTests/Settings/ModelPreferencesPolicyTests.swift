@@ -447,7 +447,7 @@ struct ModelPreferencesPolicyTests {
             catalog.load(entries: try [newer, older].map { try #require(FalModelRegistry.model(for: $0)?.entry) })
             prefs.useSetups(from: catalog, activation: { activation }, facts: ModelCatalogFacts())
             try #require(prefs.setup(for: task)?.modelIDs == [newer])
-            func live(_ id: String) -> [Bool] {
+            @MainActor func live(_ id: String) -> [Bool] {
                 catalog.productionRouteCandidates(activation: activation).filter { $0.modelID == id }
                     .map(\.candidate.liveAvailable)
             }
