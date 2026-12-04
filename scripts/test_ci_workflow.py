@@ -332,6 +332,9 @@ class CIWorkflowTests(unittest.TestCase):
             return workspace.split("\n  " + name + ":\n", 1)[1].split("\n  " + following + ":\n", 1)[0]
         def minutes(block):
             return int(re.search(r"^    timeout-minutes: (\d+)$", block, re.MULTILINE).group(1))
+        def install(block):
+            step = re.search(r"\n      - name: Install the pinned on-device analysis models\n((?:        .*\n)+)", block)
+            return int(re.search(r"^        timeout-minutes: (\d+)$", step.group(1), re.MULTILINE).group(1)) if step else 0
         # Largest retained runtime download observed on macrunner: 873 s for 1.68 GB; teardown is terminate plus kill.
         restore, setup, teardown = 20, 8, 20
         self.assertGreater(restore * 60, 873)
@@ -343,7 +346,7 @@ class CIWorkflowTests(unittest.TestCase):
             with self.subTest(job=name):
                 block = job(name, following)
                 self.assertIn("      - uses: ./.github/actions/prepare-native-runtime\n        timeout-minutes: %d\n" % restore, block)
-                self.assertGreaterEqual(minutes(block), restore + setup + math.ceil(inner / 60) + 2)
+                self.assertGreaterEqual(minutes(block), restore + setup + install(block) + math.ceil(inner / 60) + 2)
         runtime = job("runtime", "acceptance")
         self.assertIn("      - name: Download and require the exact GitHub artifact digest\n        timeout-minutes: %d\n" % restore, runtime)
         self.assertGreater(minutes(runtime), restore + setup)
