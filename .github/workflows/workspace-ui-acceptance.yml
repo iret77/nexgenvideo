@@ -512,8 +512,8 @@ jobs:
       matrix: ${{ fromJSON(needs.source.outputs.matrix) }}
     name: Native ${{ matrix.id }}
     runs-on: macrunner
-    # Runtime restore ceiling (20) + setup (8) + the longest case's inner limit with teardown; not the full-suite budget.
-    timeout-minutes: 71
+    # Runtime restore (20) + setup (8) + model install (20) ceilings + the longest case's inner limit with teardown.
+    timeout-minutes: 91
     steps:
       - uses: actions/checkout@v4
         with:
@@ -537,6 +537,10 @@ jobs:
 
       - name: Prepare the job-local temporary test home
         run: mkdir -p "$RUNNER_TEMP/nexgenvideo-test-home"
+      - name: Install the pinned on-device analysis models
+        if: contains(fromJSON('["filmreview","performance"]'), matrix.case)
+        timeout-minutes: 20
+        run: python3 scripts/analysis_models.py provide "$RUNNER_TEMP/nexgenvideo-test-home"
       - name: Exercise one native case and interface scale
         env:
           HOME: ${{ runner.temp }}/nexgenvideo-test-home
