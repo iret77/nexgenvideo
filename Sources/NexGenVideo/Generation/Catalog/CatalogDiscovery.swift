@@ -377,18 +377,29 @@ enum CatalogDiscovery {
                 return false
             }
         })
+        // A pass that is not forced by a sign-in or key change revalidates in the background.
+        let revalidating = reusesFreshListings
         for provider in providers where provider.mcpCapability?.auth == .oauth {
             ModelCatalog.shared.setProviderDiscoveryState(
-                ProviderMCP.hasConfig(provider) ? .checking : .inactive,
+                stateWhileChecking(
+                    current: ModelCatalog.shared.providerDiscovery[provider],
+                    isConfigured: ProviderMCP.hasConfig(provider),
+                    revalidating: revalidating
+                ),
                 for: provider
             )
         }
         for provider in providers where DirectImageDiscovery.providers.contains(provider) {
-            if ProviderKeychain.load(provider) != nil {
+            let hasKey = ProviderKeychain.load(provider) != nil
+            if hasKey {
                 ModelCatalog.shared.beginDirectDiscovery(for: provider)
             }
             ModelCatalog.shared.setProviderDiscoveryState(
-                ProviderKeychain.load(provider) == nil ? .inactive : .checking,
+                stateWhileChecking(
+                    current: ModelCatalog.shared.providerDiscovery[provider],
+                    isConfigured: hasKey,
+                    revalidating: revalidating
+                ),
                 for: provider
             )
         }
@@ -608,6 +619,25 @@ enum CatalogDiscovery {
         wasConfigured
             ? .actionRequired("Sign in again to refresh this provider's models.")
             : .inactive
+    }
+
+    /// The state a provider shows while a pass checks it. A background revalidation keeps a verified
+    /// result usable until the pass replaces it; a first or forced pass fails closed until it ends.
+    nonisolated static func stateWhileChecking(
+        current: ProviderDiscoveryState?,
+        isConfigured: Bool,
+        revalidating: Bool
+    ) -> ProviderDiscoveryState {
+        guard isConfigured else { return .inactive }
+        if revalidating, let current {
+            switch current {
+            case .ready, .stale:
+                return current
+            case .inactive, .checking, .actionRequired, .unavailable:
+                break
+            }
+        }
+        return .checking
     }
 
     static func oauthDiscoveryState(

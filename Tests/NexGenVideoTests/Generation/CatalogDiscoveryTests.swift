@@ -257,6 +257,22 @@ struct CatalogDiscoveryTests {
         ))
     }
 
+    @Test("A background revalidation keeps verified providers usable; first and forced passes fail closed")
+    func revalidationKeepsVerifiedProviderState() {
+        let ready = ProviderDiscoveryState.ready(modelCount: 3)
+        let stale = ProviderDiscoveryState.stale(modelCount: 3, message: "Some model details could not be refreshed.")
+        #expect(CatalogDiscovery.stateWhileChecking(current: ready, isConfigured: true, revalidating: true) == ready)
+        #expect(CatalogDiscovery.stateWhileChecking(current: stale, isConfigured: true, revalidating: true) == stale)
+        #expect(CatalogDiscovery.stateWhileChecking(current: ready, isConfigured: true, revalidating: false) == .checking)
+        #expect(CatalogDiscovery.stateWhileChecking(current: ready, isConfigured: false, revalidating: true) == .inactive)
+        let unverified: [ProviderDiscoveryState?] = [
+            nil, .inactive, .checking, .actionRequired("Sign in again."), .unavailable("Provider unavailable."),
+        ]
+        for current in unverified {
+            #expect(CatalogDiscovery.stateWhileChecking(current: current, isConfigured: true, revalidating: true) == .checking)
+        }
+    }
+
     @MainActor
     @Test("Catalog discovery combines models and cursor data from every MCP content block")
     func catalogDiscoveryCombinesContentBlocks() async {
