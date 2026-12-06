@@ -163,10 +163,12 @@ enum MCPModelDiscovery {
     }
 
     /// The generate TOOL that serves each modality — the dispatch target (`providerRef`) a discovered
-    /// model binds to. A tool's name outranks its description; editors are ignored.
+    /// model binds to. A tool's name outranks its description; editors are ignored, and so are job
+    /// lifecycle tools such as Higgsfield's jobs_wait, whose description names the generators.
     static func generateToolsByModality(_ tools: [MCPProviderClient.DiscoveredTool]) -> [Modality: String] {
         var chosen: [Modality: (tool: String, tier: Int, words: Int)] = [:]
-        for tool in tools where isGenerative(name: tool.name, description: tool.description) {
+        for tool in tools where isGenerative(name: tool.name, description: tool.description)
+            && !MCPGenerationLifecycle.isLifecycleTool(named: tool.name) {
             let named = modality(name: tool.name, description: nil)
             guard let served = named ?? modality(name: tool.name, description: tool.description) else { continue }
             let words = tool.name.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
