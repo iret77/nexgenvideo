@@ -60,4 +60,31 @@ struct SettingsIsolationTests {
         catalog.applyDiscovered([], for: .fal)
         #expect(catalog.settingsBindings(forModelID: entry.id, activation: .init(active: [.init(provider: .fal, transport: .api)])).isEmpty)
     }
+
+    @Test("Models settings offer research only for the models in scope, not for the whole provider catalog")
+    func researchTargetsFollowTheModelScope() throws {
+        let catalog = ModelCatalog()
+        let qwen = try #require(FalModelRegistry.model(for: "fal-ai/qwen-image")?.entry)
+        let flux = try #require(FalModelRegistry.model(for: "fal-ai/flux/dev")?.entry)
+        catalog.load(entries: [qwen, flux])
+        catalog.applyDiscovered(FalModelRegistry.discoveredEntries(availableModelIds: [qwen.id, flux.id]), for: .fal)
+        let corpus = try #require(CatalogCapabilityRuntime.corpus)
+        let activation = ProviderActivation(active: [.init(provider: .fal, transport: .api)])
+        // Past every corpus deadline, so exact profiles are eligible too.
+        let later = Date().addingTimeInterval(10 * 365 * 86_400)
+        func targetIDs(_ scope: Set<String>?, model: String? = nil) -> [String] {
+            ModelCapabilityResearchTargetBuilder.targets(catalog: catalog, records: [], corpus: corpus, now: later,
+                activation: activation, modelIDs: scope)
+                .filter { target in model.map { target.request.binding.catalogModelID == $0 } ?? true }
+                .map(\.id)
+        }
+
+        let unscoped = ModelCapabilityResearchTargetBuilder.targets(catalog: catalog, records: [], corpus: corpus,
+            now: later, activation: activation)
+        #expect(Set(unscoped.map(\.request.binding.catalogModelID)) == [qwen.id, flux.id])
+        #expect(!targetIDs([qwen.id]).isEmpty)
+        #expect(targetIDs([qwen.id]) == targetIDs(nil, model: qwen.id))
+        #expect(targetIDs([qwen.id, "fal-ai/not-in-this-catalog"]) == targetIDs([qwen.id]))
+        #expect(targetIDs([]).isEmpty)
+    }
 }

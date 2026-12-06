@@ -5,32 +5,38 @@ struct ModelCapabilityResearchPane: View {
     private let catalog: ModelCatalog
     @Bindable private var research: ModelCapabilityResearchController
     private let activation: @MainActor () -> ProviderActivation
+    /// Models the user works with; nil offers research for every runnable model.
+    private let modelIDs: Set<String>?
 
     init(catalog: ModelCatalog = .shared, research: ModelCapabilityResearchController = .shared,
-         activation: @escaping @MainActor () -> ProviderActivation = { .current() }) {
+         activation: @escaping @MainActor () -> ProviderActivation = { .current() },
+         modelIDs: Set<String>? = nil) {
         self.catalog = catalog
         self.research = research
         self.activation = activation
+        self.modelIDs = modelIDs
     }
 
     @State private var expandedRecordIDs = Set<String>()
     @State private var pendingDeleteRecordID: String?
 
-    private var researchTargets: [ModelCapabilityResearchTargetV1] {
+    private func researchTargets() -> [ModelCapabilityResearchTargetV1] {
         guard research.recordsLoaded else { return [] }
         return ModelCapabilityResearchTargetBuilder.targets(
             catalog: catalog,
             records: research.records,
             corpus: CatalogCapabilityRuntime.corpus,
-            activation: activation()
+            activation: activation(),
+            modelIDs: modelIDs
         )
     }
 
     var body: some View {
-        Group {
-            if !researchTargets.isEmpty || !research.records.isEmpty
+        let targets = researchTargets()
+        return Group {
+            if !targets.isEmpty || !research.records.isEmpty
                 || research.phase != .idle {
-                capabilityResearchSection
+                capabilityResearchSection(targets)
             }
         }
         .confirmationDialog(
@@ -53,7 +59,7 @@ struct ModelCapabilityResearchPane: View {
         }
     }
 
-    private var capabilityResearchSection: some View {
+    private func capabilityResearchSection(_ targets: [ModelCapabilityResearchTargetV1]) -> some View {
         SettingsSection(
             "Capability Research",
             subtitle: "Verify uncertain model specifications with official sources in an isolated Claude session."
@@ -72,7 +78,7 @@ struct ModelCapabilityResearchPane: View {
                 if let review = research.review {
                     reviewCard(review)
                 }
-                ForEach(researchTargets) { target in
+                ForEach(targets) { target in
                     researchTargetCard(target)
                 }
                 if !research.records.isEmpty {
