@@ -250,6 +250,8 @@ enum SettingsOwnerAcceptance {
                 } && driver.state(setupProbe + ".automatic", in: window) == false
             }
             try await researchLifecycle(local: local, catalog: catalog, research: research, modelID: entry.id, driver: driver, window: window)
+            let catalogPublication = try await catalogPublicationResponsiveness(catalog: catalog, discovered: discovered,
+                listedModelID: entry.id, driver: driver, window: window)
             try await agentLifecycle(local: local, services: services, driver: driver, window: window)
             try await tab(.storage, driver: driver, window: window)
             try await driver.chooseFile(nil, in: window, trigger: "settings.storage.folder.choose")
@@ -306,7 +308,8 @@ enum SettingsOwnerAcceptance {
                 "realCredentials": !local.storedKeyValues.isSubset(of: [fakeKey, "native-acceptance-not-a-real-agent-key"]),
                 "localFakes": ["credential vault", "CLI availability", "research backend/evidence", "notification authorization",
                     "MCP service lifecycle", "derived cache/index/model files", "catalog HTTP transport", "application relaunch"],
-                "driver": driver.result(), "recoveryUpgrade": "separate actual project enrollment acceptance required"]
+                "driver": driver.result(), "recoveryUpgrade": "separate actual project enrollment acceptance required",
+                "catalogPublication": catalogPublication]
         } catch { driver.failure(error); throw error }
     }
 
@@ -460,6 +463,108 @@ enum SettingsOwnerAcceptance {
         try await driver.click("settings.research.delete." + record.id, in: window)
         try await dialog("Delete specifications", driver: driver)
         try await driver.wait("accepted evidence deleted") { research.records.isEmpty && catalog.offeringCapabilitiesByModelID == original }
+    }
+
+    private static let syntheticFalCatalogSize = 1_600
+    private static let minimumPublishedFalCatalogSize = 1_500
+    private static let catalogPublicationCount = 4
+    private static let maximumMainThreadStallSeconds = 1.0
+
+    /// Publishes a fal catalog of realistic size several times while Models is shown; any main-thread stall of 1 s fails.
+    private static func catalogPublicationResponsiveness(catalog: ModelCatalog, discovered: [CatalogEntry], listedModelID: String,
+                                                         driver: ProductionVisualSourcesDriver,
+                                                         window: NSWindow) async throws -> [String: Any] {
+        let templates = FalModelRegistry.entries.filter { entry in
+            guard entry.kind == .video, entry.offers?.count == 1, let offer = entry.offers?.first else { return false }
+            return offer.provider == .fal && offer.productionInputPolicy != nil && offer.resolvedVideoCapabilities != nil
+        }
+        guard !templates.isEmpty else { throw GateBlocked("No actual fal video adapter can seed the synthetic catalog.") }
+        // Two disjoint id sets, so every publication replaces the whole runtime catalog.
+        let catalogs = (0..<2).map { generation in
+            (0..<syntheticFalCatalogSize).map { index in
+                syntheticFalEntry(from: templates[index % templates.count],
+                                  id: "fal-ai/native-acceptance/catalog-\(generation)/model-\(index)", index: index)
+            }
+        }
+        let status = "settings.models.discovery.fal"
+        let refreshing = ModelsPaneProjection.discoveryLine(.refreshing(lastUpdated: nil)).label
+        let updated = ModelsPaneProjection.discoveryLine(.updated(nil)).label
+        let original = catalog.runtimeCatalogDiscovery[.fal] ?? .idle
+        let heartbeat = MainThreadHeartbeat()
+        defer { heartbeat.stop() }
+        try await Task.sleep(for: .milliseconds(250))
+        var publishedVideoModels: [Int] = []
+        for publication in 0..<catalogPublicationCount {
+            let label = "synthetic fal catalog publication \(publication + 1)"
+            catalog.setRuntimeCatalogDiscoveryState(RuntimeCatalogDiscoveryState(phase: .refreshing), for: .fal)
+            try await driver.wait(label + " refreshing", seconds: 30) { driver.text(status, in: window) == refreshing }
+            catalog.applyDiscovered(discovered + catalogs[publication % catalogs.count], for: .fal)
+            catalog.setRuntimeCatalogDiscoveryState(RuntimeCatalogDiscoveryState(phase: .completed), for: .fal)
+            try await driver.wait(label + " shown", seconds: 30) {
+                driver.text(status, in: window) == updated && probe("settings.models.enabled." + listedModelID, in: window) != nil
+            }
+            guard catalog.video.count >= minimumPublishedFalCatalogSize else {
+                throw GateBlocked("Only \(catalog.video.count) synthetic fal video models reached the catalog: \(catalog.lastError ?? "no error").")
+            }
+            publishedVideoModels.append(catalog.video.count)
+            // Lets the heartbeat record this publication's stall before the next one starts.
+            try await Task.sleep(for: .milliseconds(250))
+            guard heartbeat.maximumGap < maximumMainThreadStallSeconds else {
+                throw GateBlocked("\(label) stalled the main thread for \(heartbeat.maximumGap) s.")
+            }
+        }
+        heartbeat.stop()
+        try driver.capture("models-large-fal-catalog", target: window)
+        catalog.applyDiscovered(discovered, for: .fal)
+        catalog.setRuntimeCatalogDiscoveryState(original, for: .fal)
+        try await driver.wait("synthetic fal catalog removed", seconds: 30) {
+            catalog.video.isEmpty && catalog.discoveredModelCount(for: .fal) == discovered.count
+                && probe("settings.models.enabled." + listedModelID, in: window) != nil
+        }
+        let evidence: [String: Any] = ["syntheticEntries": syntheticFalCatalogSize, "publications": catalogPublicationCount,
+            "publishedVideoModels": publishedVideoModels, "heartbeatIntervalSeconds": MainThreadHeartbeat.interval,
+            "heartbeatSamples": heartbeat.samples, "maximumMainThreadGapSeconds": heartbeat.maximumGap,
+            "maximumAllowedGapSeconds": maximumMainThreadStallSeconds]
+        try driver.record("catalog publication responsiveness", fields: evidence)
+        return evidence
+    }
+
+    /// A schema-built fal model's shape: its own endpoint id, the template's capabilities, no curated card.
+    private static func syntheticFalEntry(from template: CatalogEntry, id: String, index: Int) -> CatalogEntry {
+        CatalogEntry(
+            id: id, kind: template.kind, displayName: "Synthetic \(template.displayName) \(index)",
+            allowedEndpoints: [id], responseShape: template.responseShape, uiCapabilities: template.uiCapabilities,
+            creditsPerSecond: template.creditsPerSecond, audioDiscountRate: template.audioDiscountRate,
+            offers: template.offers?.map { offer in
+                var offer = offer
+                offer.providerRef = id
+                return offer
+            }
+        )
+    }
+
+    /// Wakes every 50 ms on the main actor; the longest gap between wakes is the longest main-thread stall.
+    @MainActor private final class MainThreadHeartbeat {
+        static let interval = 0.05
+        private var task: Task<Void, Never>?
+        private(set) var maximumGap = 0.0
+        private(set) var samples = 0
+
+        init() {
+            task = Task { @MainActor [weak self] in
+                var previous = ProcessInfo.processInfo.systemUptime
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+                    guard let self else { return }
+                    let now = ProcessInfo.processInfo.systemUptime
+                    maximumGap = max(maximumGap, now - previous)
+                    samples += 1
+                    previous = now
+                }
+            }
+        }
+
+        func stop() { task?.cancel(); task = nil }
     }
 
     private static func agentLifecycle(local: LocalState, services: SettingsServices, driver: ProductionVisualSourcesDriver,

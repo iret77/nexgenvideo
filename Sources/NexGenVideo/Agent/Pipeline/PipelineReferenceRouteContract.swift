@@ -44,6 +44,16 @@ enum PipelineReferenceRouteContract {
         }
     }
 
+    /// True when `routes` already bind every routed shot, so no discovery result can change the check.
+    static func routesBind(
+        _ executionInputs: [PipelineExecutionShotInput],
+        routes: [ProductionRouteCandidateV1]
+    ) -> Bool {
+        executionInputs.filter(requiresRoute).allSatisfy { input in
+            (try? validateRoute(input, routes: routes, discoveryComplete: false)) != nil
+        }
+    }
+
     static func catalogPending(shotID: String) -> ToolError {
         ToolError(
             "Provider catalog discovery has not finished, so it is not yet known which activated "

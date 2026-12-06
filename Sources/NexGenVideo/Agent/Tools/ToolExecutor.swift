@@ -98,12 +98,15 @@ final class ToolExecutor {
     ) async throws -> Void
 
     typealias CatalogReadiness = @MainActor () async -> Bool
+    typealias CatalogDiscoveryProgressProvider = @MainActor () -> CatalogDiscoveryProgress
     typealias AudioAnalysisConfiguration = @MainActor (EngineRegistry) -> Void
 
     private let editorProvider: () -> EditorViewModel?
     let providerActivation: () -> ProviderActivation
     let productionRouteCandidates: ProductionRouteCandidateProvider
     let catalogReadiness: CatalogReadiness
+    let catalogDiscoveryProgress: CatalogDiscoveryProgressProvider
+    let modelAvailability: ModelAvailabilityGate
     let isModelEnabled: @MainActor (String) -> Bool
     let modelSetupChoices: @MainActor () -> ModelSetupChoices
     let modelCatalog: ModelCatalog
@@ -123,6 +126,8 @@ final class ToolExecutor {
         modelCatalog: ModelCatalog = .shared,
         productionRouteCandidates: ProductionRouteCandidateProvider? = nil,
         catalogReadiness: @escaping CatalogReadiness = { await CatalogDiscovery.ensureCurrent() },
+        catalogDiscoveryProgress: CatalogDiscoveryProgressProvider? = nil,
+        modelAvailability: ModelAvailabilityGate = .shared,
         isModelEnabled: @escaping @MainActor (String) -> Bool = { ModelPreferences.shared.isEnabled($0) },
         modelSetupChoices: @escaping @MainActor () -> ModelSetupChoices = { ModelPreferences.shared.choices },
         phaseMutationRecorder: @escaping PhaseMutationRecorder = ToolExecutor.defaultPhaseMutationRecorder,
@@ -135,6 +140,8 @@ final class ToolExecutor {
         self.providerActivation = providerActivation
         self.modelCatalog = modelCatalog
         self.catalogReadiness = catalogReadiness
+        self.catalogDiscoveryProgress = catalogDiscoveryProgress ?? { CatalogDiscovery.progress(catalog: modelCatalog) }
+        self.modelAvailability = modelAvailability
         self.isModelEnabled = isModelEnabled
         self.modelSetupChoices = modelSetupChoices
         self.phaseMutationRecorder = phaseMutationRecorder
@@ -153,6 +160,8 @@ final class ToolExecutor {
         modelCatalog: ModelCatalog = .shared,
         productionRouteCandidates: ProductionRouteCandidateProvider? = nil,
         catalogReadiness: @escaping CatalogReadiness = { await CatalogDiscovery.ensureCurrent() },
+        catalogDiscoveryProgress: CatalogDiscoveryProgressProvider? = nil,
+        modelAvailability: ModelAvailabilityGate = .shared,
         isModelEnabled: @escaping @MainActor (String) -> Bool = { ModelPreferences.shared.isEnabled($0) },
         modelSetupChoices: @escaping @MainActor () -> ModelSetupChoices = { ModelPreferences.shared.choices },
         phaseMutationRecorder: @escaping PhaseMutationRecorder = ToolExecutor.defaultPhaseMutationRecorder,
@@ -165,6 +174,8 @@ final class ToolExecutor {
         self.providerActivation = providerActivation
         self.modelCatalog = modelCatalog
         self.catalogReadiness = catalogReadiness
+        self.catalogDiscoveryProgress = catalogDiscoveryProgress ?? { CatalogDiscovery.progress(catalog: modelCatalog) }
+        self.modelAvailability = modelAvailability
         self.isModelEnabled = isModelEnabled
         self.modelSetupChoices = modelSetupChoices
         self.phaseMutationRecorder = phaseMutationRecorder
@@ -1031,24 +1042,23 @@ final class ToolExecutor {
         case .compileStoryboardSketch: return try await compileStoryboardSketchTool(editor, args)
         case .assignStoryboardSketch: return try assignStoryboardSketchTool(editor, args)
         case .generateVideo:
-            _ = await catalogReadiness()
+            try await awaitOfferedModels([(.generateVideo, args.string("model"))])
             return try await generate(editor, args, type: .video, origin: origin)
         case .generateImage:
-            _ = await catalogReadiness()
+            try await awaitOfferedModels([(.generateImage, args.string("model"))])
             return try await generate(editor, args, type: .image, origin: origin)
         case .prepareGenerationBatch:
             return try await prepareGenerationBatch(editor, args, origin: origin)
         case .getGenerationBatches:
             return try await getGenerationBatches(editor, args)
         case .generateAudio:
-            _ = await catalogReadiness()
+            try await awaitOfferedModels([(.generateAudio, args.string("model"))])
             return try await generateAudio(editor, args, origin: origin)
         case .upscaleMedia:
-            _ = await catalogReadiness()
+            try await awaitOfferedModels([(.upscaleMedia, args.string("model"))])
             return try await upscaleMedia(editor, args, origin: origin)
         case .importMedia:   return try await importMedia(editor, args)
         case .listModels:
-            _ = await catalogReadiness()
             return listModels(args)
         case .proposeMediaOrganization: return try proposeMediaOrganization(editor, args, origin: origin)
         case .proposeCaptionRevision: return try await proposeCaptionRevision(editor, args, origin: origin)

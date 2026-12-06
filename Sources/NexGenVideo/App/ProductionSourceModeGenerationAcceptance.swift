@@ -69,7 +69,8 @@ final class ProductionSourceModeGenerationAcceptance {
 
     func executor(editor: EditorViewModel) -> ToolExecutor {
         ToolExecutor(editor: editor, providerActivation: { self.activation }, modelCatalog: catalog,
-            productionRouteCandidates: { _ in self.candidates }, catalogReadiness: { true }, isModelEnabled: { _ in true },
+            productionRouteCandidates: { _ in self.candidates }, catalogReadiness: { true },
+            modelAvailability: ModelAvailabilityGate(), isModelEnabled: { _ in true },
             generationQuoteLoader: { _, _ in throw GenerationBackendError.transport("The isolated provider has no live monetary quote.") })
     }
 

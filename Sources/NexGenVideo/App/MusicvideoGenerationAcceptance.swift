@@ -122,7 +122,8 @@ enum MusicvideoGenerationAcceptance {
         let run = Run(evidenceURL: evidenceURL)
         let makeExecutor: @MainActor (EditorViewModel) -> ToolExecutor = { editor in
             ToolExecutor(editor: editor, providerActivation: { activation }, modelCatalog: catalog,
-                productionRouteCandidates: { _ in candidates }, catalogReadiness: { true }, isModelEnabled: { _ in true })
+                productionRouteCandidates: { _ in candidates }, catalogReadiness: { true },
+                modelAvailability: ModelAvailabilityGate(), isModelEnabled: { _ in true })
         }
         let scenario = FullflowAcceptanceFixture.GeneratedShotScenario(modeID: mode, makeExecutor: makeExecutor) { editor, outputURL in
             guard let home = editor.workingRoot, let root = DataRootResolver.dataRoot(of: home) else {

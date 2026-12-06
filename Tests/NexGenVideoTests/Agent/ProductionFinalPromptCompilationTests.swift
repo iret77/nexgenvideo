@@ -23,7 +23,8 @@ struct ProductionFinalPromptCompilationTests {
         editor.generationBatchCoordinator.modelCatalog = catalog
         editor.generationBatchCoordinator.providerActivation = { activation }
         let executor = ToolExecutor(editor: editor, providerActivation: { activation }, modelCatalog: catalog,
-            productionRouteCandidates: { _ in candidates }, catalogReadiness: { true }, isModelEnabled: { _ in true })
+            productionRouteCandidates: { _ in candidates }, catalogReadiness: { true },
+            modelAvailability: ModelAvailabilityGate(), isModelEnabled: { _ in true })
         let context = ProductionPlanningAcceptanceFixture.Context(document: original.document,
             packageURL: original.packageURL, dataRoot: root, executor: executor, presentation: .editorSession)
         let inputs = try await Task.detached { try PipelineProductionPlanWriter.nativeInputs(dataRoot: root) }.value

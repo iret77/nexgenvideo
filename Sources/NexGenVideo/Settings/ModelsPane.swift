@@ -241,7 +241,8 @@ struct ModelsPane: View {
             ForEach(Array(visible.enumerated()), id: \.element.id) { offset, setup in
                 setupSection(setup, index: state.index, probedIDs: probes[offset])
             }
-            ModelCapabilityResearchPane(catalog: catalog, research: research, activation: activation)
+            ModelCapabilityResearchPane(catalog: catalog, research: research, activation: activation,
+                                        modelIDs: prefs.hasSetups ? state.enabledIDs.union(state.protectedIDs) : nil)
         }
         // The research pane stays empty until its records load, so it cannot start the load itself.
         .task { research.start() }

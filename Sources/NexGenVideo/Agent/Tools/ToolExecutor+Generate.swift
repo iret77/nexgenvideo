@@ -1790,7 +1790,6 @@ extension ToolExecutor {
         origin: ToolCallOrigin
     ) async throws -> ToolResult {
         guard !prompt.isEmpty else { throw ToolError("Empty prompt") }
-        _ = await catalogReadiness()
         let productionDesign = try productionDesignImageBinding(tool: .generateImage, editor: editor)
         let productionDesignSnapshot = try productionDesign.map {
             try Self.productionDesignReferenceSnapshot(dataRoot: $0.dataRoot)

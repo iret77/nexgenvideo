@@ -13,6 +13,20 @@ struct ModelDiscoveryActions {
     }
 }
 
+struct CatalogDiscoveryProgress: Sendable, Equatable {
+    let isRunning: Bool
+    /// Providers whose result the running pass has not published yet.
+    let pendingProviders: [GenerationProvider]
+
+    static let idle = CatalogDiscoveryProgress(isRunning: false, pendingProviders: [])
+
+    /// A pending provider has no discovered models in `catalog` yet, so what it offers is still unknown.
+    @MainActor
+    func awaitsFirstCatalog(in catalog: ModelCatalog) -> Bool {
+        pendingProviders.contains { catalog.discoveredModelCount(for: $0) == 0 }
+    }
+}
+
 protocol MCPCatalogClient: MCPToolCalling {
     func discoverTools() async throws -> [MCPProviderClient.DiscoveredTool]
     func disconnect() async
@@ -238,7 +252,15 @@ enum CatalogDiscovery {
             let completedWaiters = waiters.values
             waiters.removeAll()
             for waiter in completedWaiters { waiter.resume(returning: true) }
+            ModelAvailabilityGate.shared.passEnded()
         }
+    }
+
+    /// Starts a background pass when the last one is older than `maxAge`; never waits.
+    static func revalidate(maxAge: TimeInterval = 60) {
+        guard !running else { return }
+        if let lastCompletedAt, Date().timeIntervalSince(lastCompletedAt) <= maxAge { return }
+        requestRefresh(forcingRuntimeListings: false)
     }
 
     static func invalidateDetailCache() {
@@ -277,6 +299,20 @@ enum CatalogDiscovery {
         guard let pass, pass.credentialGeneration == credentialGeneration else { return false }
         let age = now.timeIntervalSince(pass.completedAt)
         return age >= 0 && age < runtimeListingFreshness
+    }
+
+    /// A pass is running and these providers have not published their result yet; never waits.
+    static func progress(catalog: ModelCatalog = .shared) -> CatalogDiscoveryProgress {
+        progress(isRunning: running, catalog: catalog)
+    }
+
+    static func progress(isRunning: Bool, catalog: ModelCatalog) -> CatalogDiscoveryProgress {
+        guard isRunning else { return .idle }
+        let pending = GenerationProvider.allCases.filter { provider in
+            catalog.runtimeCatalogDiscovery[provider]?.phase == .refreshing
+                || catalog.providerDiscovery[provider] == .checking
+        }
+        return CatalogDiscoveryProgress(isRunning: true, pendingProviders: pending)
     }
 
     /// False when the wait ended before a discovery pass completed, so the catalog may still change.
