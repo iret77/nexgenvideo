@@ -41,6 +41,7 @@ enum ProviderManifest {
                 providerRef: ref, billing: offer.transport == .mcp ? .subscription : .perCall,
                 costPerCall: offer.costPerCall, modelParam: offer.modelParam,
                 mcpMediaRoles: offer.mcpMediaRoles,
+                mcpModelParameters: offer.mcpModelParameters,
                 productionInputPolicy: offer.productionInputPolicy,
                 resolvedVideoCapabilities: offer.resolvedVideoCapabilities)
         }

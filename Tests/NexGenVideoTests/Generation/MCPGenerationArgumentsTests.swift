@@ -563,6 +563,187 @@ struct MCPGenerationArgumentsTests {
         ])
     }
 
+    private func declaredParameters(_ catalogItem: String) throws -> [MCPModelParameter] {
+        let model = try JSONDecoder().decode(
+            MCPModelDiscovery.ModelItem.self,
+            from: Data(catalogItem.utf8)
+        )
+        return try #require(MCPModelDiscovery.declaredParameters(model))
+    }
+
+    private func gptImageRequest(
+        resolution: String? = nil,
+        quality: String? = nil,
+        numImages: Int = 1,
+        background: String? = nil,
+        outputFormat: String? = nil
+    ) -> BackendGenerationParams {
+        .image(ImageGenerationParams(
+            prompt: "compiled lighting anchor",
+            aspectRatio: "16:9",
+            resolution: resolution,
+            quality: quality,
+            imageURLs: [],
+            numImages: numImages,
+            background: background,
+            outputFormat: outputFormat
+        ))
+    }
+
+    @Test func liveHiggsfieldImageSettingsGoBesideTheModelUnderItsDeclaredNames() throws {
+        let arguments = try MCPGenerationArguments.make(
+            for: gptImageRequest(
+                resolution: "2k",
+                quality: "high",
+                numImages: 3,
+                background: "transparent",
+                outputFormat: "png"
+            ),
+            model: "gpt_image_2_6",
+            schema: HiggsfieldMCPSurface.generateImageSchema,
+            mediaRoles: ["image_references"],
+            modelParameters: try declaredParameters(HiggsfieldMCPSurface.gptImage26Detail)
+        )
+
+        // The image count goes to the model's own batch_size, never also to the tool's count.
+        #expect(arguments == [
+            "params": .object([
+                "model": .string("gpt_image_2_6"),
+                "prompt": .string("compiled lighting anchor"),
+                "aspect_ratio": .string("16:9"),
+                "resolution": .string("2k"),
+                "quality": .string("high"),
+                "batch_size": .int(3),
+                "background": .string("transparent"),
+                "output_format": .string("png"),
+            ]),
+        ])
+    }
+
+    @Test func liveHiggsfieldVideoSendsTheDeclaredResolutionAndAudioSwitch() throws {
+        let arguments = try MCPGenerationArguments.make(
+            for: .video(VideoGenerationParams(
+                prompt: "compiled motion",
+                duration: .seconds(6),
+                aspectRatio: "16:9",
+                resolution: "1080p",
+                generateAudio: false
+            )),
+            model: "seedance_2_5",
+            schema: HiggsfieldMCPSurface.generateVideoSchema,
+            mediaRoles: [],
+            modelParameters: try declaredParameters(HiggsfieldMCPSurface.seedance25Item)
+        )
+
+        #expect(arguments == [
+            "params": .object([
+                "model": .string("seedance_2_5"),
+                "prompt": .string("compiled motion"),
+                "aspect_ratio": .string("16:9"),
+                "duration": .int(6),
+                "resolution": .string("1080p"),
+                "generate_audio": .bool(false),
+            ]),
+        ])
+    }
+
+    @Test func liveHiggsfieldSettingOutsideTheModelsValuesFailsBeforeSubmission() throws {
+        let parameters = try declaredParameters(HiggsfieldMCPSurface.gptImage26Detail)
+        func make(_ params: BackendGenerationParams) throws -> [String: Value] {
+            try MCPGenerationArguments.make(
+                for: params,
+                model: "gpt_image_2_6",
+                schema: HiggsfieldMCPSurface.generateImageSchema,
+                mediaRoles: ["image_references"],
+                modelParameters: parameters
+            )
+        }
+
+        #expect(throws: MCPGenerationArguments.MappingError.unsupportedModelParameterValue(
+            model: "gpt_image_2_6",
+            parameter: "resolution",
+            value: "1080p",
+            allowed: "1k, 2k, 4k"
+        )) {
+            try make(gptImageRequest(resolution: "1080p"))
+        }
+        #expect(throws: MCPGenerationArguments.MappingError.unsupportedModelParameterValue(
+            model: "gpt_image_2_6",
+            parameter: "batch_size",
+            value: "6",
+            allowed: "from 1 to 4"
+        )) {
+            try make(gptImageRequest(numImages: 6))
+        }
+    }
+
+    @Test func requestedSettingTheModelDoesNotDeclareFailsBeforeSubmission() throws {
+        // A model whose catalog entry declares no parameters at all.
+        #expect(throws: MCPGenerationArguments.MappingError.undeclaredModelParameter(
+            model: "plain_image",
+            setting: "quality",
+            value: "high"
+        )) {
+            try MCPGenerationArguments.make(
+                for: gptImageRequest(quality: "high"),
+                model: "plain_image",
+                schema: HiggsfieldMCPSurface.generateImageSchema,
+                modelParameters: []
+            )
+        }
+        // A one-image request with no settings asks for nothing the model must declare.
+        let plain = try MCPGenerationArguments.make(
+            for: gptImageRequest(),
+            model: "plain_image",
+            schema: HiggsfieldMCPSurface.generateImageSchema,
+            modelParameters: []
+        )
+        #expect(plain["params"] == .object([
+            "model": .string("plain_image"),
+            "prompt": .string("compiled lighting anchor"),
+            "aspect_ratio": .string("16:9"),
+            "count": .int(1),
+        ]))
+    }
+
+    @Test func modelSettingsFallBackToToolFieldsWhenTheObjectIsClosed() throws {
+        // No additionalProperties: only declared fields may be sent, so the count goes to num_images.
+        let schema: Value = .object([
+            "properties": .object([
+                "model": .object(["type": .string("string")]),
+                "prompt": .object(["type": .string("string")]),
+                "num_images": .object(["type": .string("integer")]),
+            ]),
+            "required": .array([.string("model"), .string("prompt")]),
+        ])
+        let parameters = [MCPModelParameter(name: "batch_size", minimum: 1, maximum: 4)]
+
+        let arguments = try MCPGenerationArguments.make(
+            for: gptImageRequest(numImages: 2),
+            model: "closed_model",
+            schema: schema,
+            modelParameters: parameters
+        )
+
+        #expect(arguments == [
+            "model": .string("closed_model"),
+            "prompt": .string("compiled lighting anchor"),
+            "num_images": .int(2),
+        ])
+        #expect(throws: MCPGenerationArguments.MappingError.modelParameterNotAccepted(
+            model: "closed_model",
+            parameter: "resolution",
+            value: "2k"
+        )) {
+            try MCPGenerationArguments.make(
+                for: gptImageRequest(resolution: "2k"),
+                model: "closed_model",
+                schema: schema,
+                modelParameters: [MCPModelParameter(name: "resolution", options: ["1k", "2k"])]
+            )
+        }
+    }
+
     @Test func requiredParamsAlternativesReportTheFieldThatCannotBeFilled() {
         let schema = HiggsfieldMCPSurface.value(#"""
         {"type":"object","required":["params"],"properties":{"params":{"anyOf":[

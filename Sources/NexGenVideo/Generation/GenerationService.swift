@@ -1024,6 +1024,7 @@ final class GenerationService {
             await runMCPJob(
                 provider: provider, toolName: endpoint, modelParam: binding?.modelParam,
                 mediaRoles: binding?.mcpMediaRoles,
+                modelParameters: binding?.mcpModelParameters,
                 params: params, genInput: genInput,
                 placeholders: placeholders, editor: editor,
                 authorization: authorization,
@@ -1545,6 +1546,7 @@ final class GenerationService {
         toolName: String?,
         modelParam: String?,
         mediaRoles: [String]?,
+        modelParameters: [MCPModelParameter]?,
         params: BackendGenerationParams,
         genInput: GenerationInput,
         placeholders: [MediaAsset],
@@ -1585,6 +1587,7 @@ final class GenerationService {
                 model: modelParam,
                 schema: tool.inputSchema,
                 mediaRoles: mediaRoles,
+                modelParameters: modelParameters,
                 requestID: requestId,
                 requiredCandidateNames: requiredCandidateNames
             )
@@ -1607,6 +1610,7 @@ final class GenerationService {
                 model: modelParam,
                 schema: tool.inputSchema,
                 mediaRoles: mediaRoles,
+                modelParameters: modelParameters,
                 requestID: requestId,
                 requiredCandidateNames: requiredCandidateNames
             )

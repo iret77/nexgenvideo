@@ -1168,24 +1168,34 @@ struct CatalogDiscoveryTests {
             #expect(offer.providerRef == "generate_image")
             #expect(offer.modelParam == entry.id)
             #expect(offer.mcpMediaRoles == ["image_references"])
+            #expect(offer.mcpModelParameters?.map(\.name) == [
+                "quality", "resolution", "background", "batch_size", "output_format", "size",
+                "frame_count", "frame_duration_ms",
+            ])
+            // Quality now reaches the model, so production routes may target it.
+            #expect(offer.productionQualityTargetIDs == ["low", "medium", "high", "xhigh", "max"])
             let arguments = try MCPGenerationArguments.make(
                 for: .image(ImageGenerationParams(
                     prompt: "compiled anchor",
                     aspectRatio: "16:9",
-                    resolution: nil,
-                    quality: nil,
+                    resolution: "4k",
+                    quality: "high",
                     imageURLs: ["media-1"],
                     numImages: 1
                 )),
                 model: offer.modelParam,
                 schema: HiggsfieldMCPSurface.generateImageSchema,
-                mediaRoles: offer.mcpMediaRoles
+                mediaRoles: offer.mcpMediaRoles,
+                modelParameters: offer.mcpModelParameters
             )
             guard case .object(let params)? = arguments["params"] else {
                 Issue.record("Expected the request inside params")
                 continue
             }
             #expect(params["model"] == .string(entry.id))
+            #expect(params["resolution"] == .string("4k"))
+            #expect(params["quality"] == .string("high"))
+            #expect(params["batch_size"] == .int(1))
             #expect(params["medias"] == .array([
                 .object(["value": .string("media-1"), "role": .string("image_references")]),
             ]))

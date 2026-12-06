@@ -1193,6 +1193,7 @@ enum MCPModelDiscovery {
                                       providerRef: tool, modelParam: model.id,
                                       mcpMediaRoles: allowsLocalMedia
                                         ? Array(mediaRoles(model)).sorted() : [],
+                                      mcpModelParameters: declaredParameters(model),
                                       productionQualityTargetIDs: productionQualityTargetIDs,
                                       productionInputPolicy: productionInputPolicy(
                                         model,
@@ -1694,6 +1695,20 @@ enum MCPModelDiscovery {
         return texts.isEmpty ? nil : texts
     }
 
+    /// The parameters a catalog model declares, as its offer carries them to the request mapper.
+    static func declaredParameters(_ model: ModelItem) -> [MCPModelParameter]? {
+        model.parameters?.compactMap { parameter in
+            guard let name = parameter.name, !name.isEmpty else { return nil }
+            let options = (parameter.options ?? []).map(\.text).filter { !$0.isEmpty }
+            return MCPModelParameter(
+                name: name,
+                options: options.isEmpty ? nil : options,
+                minimum: parameter.min,
+                maximum: parameter.max
+            )
+        }
+    }
+
     private static func mediaRoles(_ model: ModelItem) -> Set<String> {
         Set((model.medias ?? []).flatMap { $0.roles ?? [] }.map { $0.lowercased() })
     }
@@ -2033,13 +2048,20 @@ enum MCPModelDiscovery {
         requiredCandidateNames: Set<String> = []
     ) -> String? {
         let roles = includeMedia ? Array(mediaRoles(model)).sorted() : []
+        // The listing probe keeps the generic mapping, so an optional setting a tool cannot carry
+        // never hides a model; a request that asks for it fails before submission instead. A route's
+        // required settings are probed against the parameters the model declares.
+        let probesRoute = !requiredCandidateNames.isEmpty
+        let resolution = !probesRoute || requiredCandidateNames.contains("resolution")
+            ? options(model, param: "resolution")?.first : nil
         let params: BackendGenerationParams
         switch modality {
         case .image:
             params = .image(ImageGenerationParams(
                 prompt: "schema preflight", aspectRatio: aspectRatios(model).first ?? "1:1",
-                resolution: options(model, param: "resolution")?.first,
-                quality: options(model, param: "quality")?.first,
+                resolution: resolution,
+                quality: !probesRoute || requiredCandidateNames.contains("quality")
+                    ? options(model, param: "quality")?.first : nil,
                 imageURLs: includeMedia && hasImageMedia(model)
                     ? ["https://example.invalid/reference.jpg"] : [],
                 numImages: 1
@@ -2050,7 +2072,7 @@ enum MCPModelDiscovery {
                 prompt: "schema preflight",
                 duration: .seconds(model.durations?.first ?? model.durationRange?.min ?? 5),
                 aspectRatio: aspectRatios(model).first ?? "16:9",
-                resolution: options(model, param: "resolution")?.first,
+                resolution: resolution,
                 startFrameURL: declared.contains("start_image")
                     ? "https://example.invalid/start.jpg" : nil,
                 endFrameURL: declared.contains("end_image")
@@ -2081,6 +2103,7 @@ enum MCPModelDiscovery {
                 model: modelParam,
                 schema: schema,
                 mediaRoles: roles,
+                modelParameters: probesRoute && modelParam != nil ? declaredParameters(model) : nil,
                 requiredCandidateNames: requiredCandidateNames
             )
             return nil

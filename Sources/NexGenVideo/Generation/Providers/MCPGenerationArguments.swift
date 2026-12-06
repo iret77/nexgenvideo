@@ -17,6 +17,9 @@ enum MCPGenerationArguments {
         case missingJobID
         case missingMediaID
         case missingFilename
+        case undeclaredModelParameter(model: String, setting: String, value: String)
+        case modelParameterNotAccepted(model: String, parameter: String, value: String)
+        case unsupportedModelParameterValue(model: String, parameter: String, value: String, allowed: String)
 
         var errorDescription: String? {
             switch self {
@@ -38,6 +41,12 @@ enum MCPGenerationArguments {
                 return "The media tool has no usable media identifier field."
             case .missingFilename:
                 return "The media upload tool has no usable filename field."
+            case .undeclaredModelParameter(let model, let setting, let value):
+                return "Model '\(model)' declares no \(setting) parameter, so the requested \(setting) '\(value)' cannot be sent."
+            case .modelParameterNotAccepted(let model, let parameter, let value):
+                return "Model '\(model)' declares \(parameter), but the generation tool has no field for it, so '\(value)' cannot be sent."
+            case .unsupportedModelParameterValue(let model, let parameter, let value, let allowed):
+                return "Model '\(model)' accepts \(parameter) \(allowed), not '\(value)'."
             }
         }
     }
@@ -56,11 +65,31 @@ enum MCPGenerationArguments {
         let mediaType: String
     }
 
+    /// A requested setting sent under the name the model declares for it, beside `model`.
+    private struct DeclaredValue {
+        let candidate: String
+        let name: String
+        let value: Value
+    }
+
+    /// Settings the UI or a production route requests that a model may declare as its own parameters.
+    private static let modelSettingCandidates = [
+        "resolution", "quality", "generateaudio", "numimages",
+        "background", "outputformat", "outputcompression",
+    ]
+
+    /// `modelParameters` are the parameters the selected model declares in its provider catalog; nil
+    /// when the provider publishes none. With them, a requested resolution, quality, audio switch,
+    /// image count, background or output format goes out under the model's own parameter name beside
+    /// `model`, and a value outside the model's declared options or range fails here. A requested
+    /// setting other than the audio switch that nothing can carry fails here too, before any job is
+    /// submitted.
     static func make(
         for params: BackendGenerationParams,
         model: String?,
         schema: Value,
         mediaRoles: [String]? = nil,
+        modelParameters: [MCPModelParameter]? = nil,
         requestID: String? = nil,
         requiredCandidateNames: Set<String> = []
     ) throws -> [String: Value] {
@@ -70,17 +99,63 @@ enum MCPGenerationArguments {
             mediaRoles: Set((mediaRoles ?? []).map { $0.lowercased() }),
             requestID: requestID
         )
-        let result = try map(
-            candidates: input.candidates,
-            media: input.media,
-            schema: schema,
-            mode: .generation
+        var declared = try declaredValues(
+            input.candidates,
+            parameters: modelParameters ?? [],
+            model: model
         )
+        func mapRequest() throws -> (
+            arguments: [String: Value], mappedNames: Set<String>, mappedMedia: Set<String>
+        ) {
+            try map(
+                candidates: input.candidates.filter { entry in
+                    !declared.contains { $0.candidate == entry.key }
+                },
+                media: input.media,
+                schema: schema,
+                mode: .generation,
+                declared: declared
+            )
+        }
+        var result: (arguments: [String: Value], mappedNames: Set<String>, mappedMedia: Set<String>)
+        do {
+            result = try mapRequest()
+        } catch {
+            guard !declared.isEmpty else { throw error }
+            // The model's names do not fit this tool's object; its own fields may still carry the values.
+            declared = []
+            result = try mapRequest()
+        }
+        let unplaced = declared.filter { !result.mappedNames.contains($0.candidate) }
+        if !unplaced.isEmpty {
+            // No room beside `model` for these names; the tool's own fields may still carry the values.
+            declared.removeAll { item in unplaced.contains { $0.candidate == item.candidate } }
+            result = try mapRequest()
+        }
         if input.candidates["prompt"] != nil, !result.mappedNames.contains("prompt") {
             throw MappingError.missingPrompt
         }
         if model?.isEmpty == false, !result.mappedNames.contains("model") {
             throw MappingError.missingModel
+        }
+        if let modelParameters {
+            for candidate in modelSettingCandidates {
+                guard let value = input.candidates[candidate],
+                      isRequestedSetting(candidate, value),
+                      !result.mappedNames.contains(candidate) else { continue }
+                if let parameter = declaredParameter(for: candidate, in: modelParameters) {
+                    throw MappingError.modelParameterNotAccepted(
+                        model: model ?? "",
+                        parameter: parameter.name,
+                        value: settingText(value)
+                    )
+                }
+                throw MappingError.undeclaredModelParameter(
+                    model: model ?? "",
+                    setting: settingName(candidate),
+                    value: settingText(value)
+                )
+            }
         }
         let missingCandidates = requiredCandidateNames.subtracting(
             result.mappedNames
@@ -163,7 +238,8 @@ enum MCPGenerationArguments {
         candidates: [String: Value],
         media: [MediaInput],
         schema: Value,
-        mode: Mode
+        mode: Mode,
+        declared: [DeclaredValue] = []
     ) throws -> (arguments: [String: Value], mappedNames: Set<String>, mappedMedia: Set<String>) {
         if let object = schemaObject(schema), let alternatives = schemaAlternatives(object) {
             var firstResult: (
@@ -176,7 +252,8 @@ enum MCPGenerationArguments {
                         candidates: candidates,
                         media: media,
                         schema: alternative,
-                        mode: mode
+                        mode: mode,
+                        declared: declared
                     )
                     if mappingIsComplete(result, candidates: candidates, media: media, mode: mode) {
                         return result
@@ -208,6 +285,7 @@ enum MCPGenerationArguments {
             media: media,
             path: "",
             mode: mode,
+            declared: declared,
             mappedNames: &mappedNames,
             mappedMedia: &mappedMedia
         )
@@ -240,11 +318,13 @@ enum MCPGenerationArguments {
         media: [MediaInput],
         path: String,
         mode: Mode,
+        declared: [DeclaredValue] = [],
         mappedNames: inout Set<String>,
         mappedMedia: inout Set<String>
     ) throws -> [String: Value] {
         guard let properties = schemaProperties(schema) else { return [:] }
         var result: [String: Value] = [:]
+        var carriesModel = false
         let required = Set(requiredFields(schema))
         let fields = properties.keys.sorted {
             let left = (required.contains($0) ? 0 : 1, fieldPriority(normalize($0)))
@@ -285,6 +365,7 @@ enum MCPGenerationArguments {
                           ) else { continue }
                     result[field] = converted
                     mappedNames.insert(candidateName)
+                    if candidateName == "model" { carriesModel = true }
                     mappedCandidate = true
                     break
                 }
@@ -317,6 +398,7 @@ enum MCPGenerationArguments {
                     media: media.filter { !mappedMedia.contains($0.key) },
                     path: path + field + ".",
                     mode: mode,
+                    declared: declared,
                     mappedNames: &mappedNames,
                     mappedMedia: &mappedMedia
                 )
@@ -327,6 +409,7 @@ enum MCPGenerationArguments {
                 media: media.filter { !mappedMedia.contains($0.key) },
                 path: path + field + ".",
                 mode: mode,
+                declared: declared,
                 isRequired: required.contains(field),
                 mappedNames: &mappedNames,
                 mappedMedia: &mappedMedia
@@ -335,6 +418,16 @@ enum MCPGenerationArguments {
             }
         }
 
+        if carriesModel {
+            try placeDeclared(
+                declared,
+                into: &result,
+                object: schema,
+                properties: properties,
+                path: path,
+                mappedNames: &mappedNames
+            )
+        }
         let missing = requiredFields(schema).filter { result[$0] == nil }.map { path + $0 }
         if !missing.isEmpty { throw MappingError.unsupportedRequiredFields(missing.sorted()) }
         return result
@@ -383,6 +476,7 @@ enum MCPGenerationArguments {
         media: [MediaInput],
         path: String,
         mode: Mode,
+        declared: [DeclaredValue],
         isRequired: Bool,
         mappedNames: inout Set<String>,
         mappedMedia: inout Set<String>
@@ -400,6 +494,7 @@ enum MCPGenerationArguments {
                     media: media,
                     path: path,
                     mode: mode,
+                    declared: declared,
                     mappedNames: &names,
                     mappedMedia: &mediaKeys
                 )
@@ -421,6 +516,124 @@ enum MCPGenerationArguments {
         mappedNames = chosen.names
         mappedMedia = chosen.media
         return .object(chosen.value)
+    }
+
+    /// The model's own parameters beside `model`: under a field the object declares, or as an extra
+    /// field where the object explicitly admits them (Higgsfield's `params` has `additionalProperties: {}`
+    /// and its tools ask for "top-level model params").
+    private static func placeDeclared(
+        _ declared: [DeclaredValue],
+        into result: inout [String: Value],
+        object: [String: Value],
+        properties: [String: Value],
+        path: String,
+        mappedNames: inout Set<String>
+    ) throws {
+        for item in declared where result[item.name] == nil && !mappedNames.contains(item.candidate) {
+            if let fieldSchema = properties[item.name] {
+                result[item.name] = try coerce(item.value, for: fieldSchema, path: path + item.name)
+            } else if acceptsUndeclaredFields(object) {
+                result[item.name] = item.value
+            } else {
+                continue
+            }
+            mappedNames.insert(item.candidate)
+        }
+    }
+
+    private static func acceptsUndeclaredFields(_ object: [String: Value]) -> Bool {
+        switch object["additionalProperties"] {
+        case .bool(true)?, .object?: return true
+        default: return false
+        }
+    }
+
+    /// The requested settings the model declares, each checked against the values the model lists.
+    private static func declaredValues(
+        _ candidates: [String: Value],
+        parameters: [MCPModelParameter],
+        model: String?
+    ) throws -> [DeclaredValue] {
+        var declared: [DeclaredValue] = []
+        for candidate in modelSettingCandidates {
+            guard let value = candidates[candidate],
+                  let parameter = declaredParameter(for: candidate, in: parameters) else { continue }
+            try validate(value, for: parameter, model: model ?? "")
+            declared.append(DeclaredValue(candidate: candidate, name: parameter.name, value: value))
+        }
+        return declared
+    }
+
+    /// The model's parameter for a setting: its exact name first, then a known alias (`batch_size`).
+    private static func declaredParameter(
+        for candidate: String,
+        in parameters: [MCPModelParameter]
+    ) -> MCPModelParameter? {
+        parameters.first { normalize($0.name) == candidate }
+            ?? parameters.first {
+                candidateNames(for: normalize($0.name), mode: .generation).contains(candidate)
+            }
+    }
+
+    private static func validate(_ value: Value, for parameter: MCPModelParameter, model: String) throws {
+        let text = settingText(value)
+        if let options = parameter.options, !options.isEmpty, !options.contains(text) {
+            throw MappingError.unsupportedModelParameterValue(
+                model: model,
+                parameter: parameter.name,
+                value: text,
+                allowed: options.joined(separator: ", ")
+            )
+        }
+        guard case .int(let number) = value else { return }
+        let belowMinimum = parameter.minimum.map { number < $0 } ?? false
+        let aboveMaximum = parameter.maximum.map { number > $0 } ?? false
+        guard belowMinimum || aboveMaximum else { return }
+        let range: String
+        switch (parameter.minimum, parameter.maximum) {
+        case (let minimum?, let maximum?): range = "from \(minimum) to \(maximum)"
+        case (let minimum?, nil): range = "of at least \(minimum)"
+        case (nil, let maximum?): range = "of at most \(maximum)"
+        case (nil, nil): return
+        }
+        throw MappingError.unsupportedModelParameterValue(
+            model: model,
+            parameter: parameter.name,
+            value: text,
+            allowed: range
+        )
+    }
+
+    /// True when the request asks for a setting that must reach the model or fail before submission.
+    /// The audio switch is sent wherever the model declares `generate_audio`, but never refused:
+    /// requests ask for audio whenever the offering's capabilities report native audio, and models
+    /// name that switch differently or not at all (Higgsfield's `cinematic_studio_video` declares
+    /// `sound`), so that gate stays with the capabilities.
+    private static func isRequestedSetting(_ candidate: String, _ value: Value) -> Bool {
+        switch (candidate, value) {
+        case ("generateaudio", _): return false
+        case ("numimages", .int(let count)): return count > 1
+        default: return true
+        }
+    }
+
+    private static func settingName(_ candidate: String) -> String {
+        switch candidate {
+        case "numimages": "image count"
+        case "outputformat": "output format"
+        case "outputcompression": "output compression"
+        default: candidate
+        }
+    }
+
+    private static func settingText(_ value: Value) -> String {
+        switch value {
+        case .string(let text): text
+        case .int(let number): String(number)
+        case .double(let number): String(number)
+        case .bool(let flag): flag ? "true" : "false"
+        default: "\(value)"
+        }
     }
 
     private static func objectAlternatives(_ schema: Value) -> [[String: Value]] {
@@ -468,6 +681,11 @@ enum MCPGenerationArguments {
             if let resolution = value.resolution { values["resolution"] = .string(resolution) }
             if let quality = value.quality { values["quality"] = .string(quality) }
             values["numimages"] = .int(value.numImages)
+            if let background = value.background { values["background"] = .string(background) }
+            if let format = value.outputFormat { values["outputformat"] = .string(format) }
+            if let compression = value.outputCompression {
+                values["outputcompression"] = .int(compression)
+            }
             append(
                 value.imageURLs,
                 role: role(["image", "image_references"], fallback: "image"),
@@ -557,6 +775,9 @@ enum MCPGenerationArguments {
             case "numimages", "numberofimages", "imagecount", "imagescount", "count", "batchsize": ["numimages"]
             case "duration": ["duration", "durationseconds"]
             case "generateaudio": ["generateaudio"]
+            case "background": ["background"]
+            case "outputformat": ["outputformat"]
+            case "outputcompression": ["outputcompression"]
             case "voice", "voicename": ["voice"]
             case "lyrics": ["lyrics"]
             case "styleinstructions": ["styleinstructions"]
