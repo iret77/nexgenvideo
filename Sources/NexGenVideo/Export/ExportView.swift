@@ -144,12 +144,7 @@ struct ExportView: View {
             // One label column and one control column; notes span both from the labels' leading edge.
             VStack(alignment: .leading, spacing: AppTheme.Spacing.none) {
                 settingRow("Format", probe: "export.mode") {
-                    Picker("", selection: $mode) {
-                        ForEach(ExportMode.allCases) { m in
-                            Text(m.rawValue).tag(m)
-                        }
-                    }
-                    .labelsHidden()
+                    columnPicker("Format", selection: $mode, choices: ExportMode.allCases.map { ($0, $0.rawValue) })
                     .reviewAcceptanceProbe("export.mode", text: mode.rawValue)
                 }
 
@@ -158,35 +153,23 @@ struct ExportView: View {
                 switch mode {
                 case .video:
                     settingRow("Target", probe: "export.target") {
-                        Picker("", selection: $deliveryTarget) {
-                            Text("Master").tag(DeliveryTargetKindV1.master)
-                            Text("Derivative").tag(DeliveryTargetKindV1.derivative)
-                        }
-                        .labelsHidden()
+                        columnPicker("Target", selection: $deliveryTarget,
+                                     choices: [(DeliveryTargetKindV1.master, "Master"), (DeliveryTargetKindV1.derivative, "Derivative")])
                         .reviewAcceptanceProbe("export.target", text: deliveryTarget.rawValue)
                     }
 
                     settingDivider
 
                     settingRow("Codec", probe: "export.codec") {
-                        Picker("", selection: $codec) {
-                            ForEach(VideoCodec.allCases) { c in
-                                Text(c.rawValue).tag(c)
-                            }
-                        }
-                        .labelsHidden()
+                        columnPicker("Codec", selection: $codec, choices: VideoCodec.allCases.map { ($0, $0.rawValue) })
                         .reviewAcceptanceProbe("export.codec", text: codec.rawValue)
                     }
 
                     settingDivider
 
                     settingRow("Resolution", probe: "export.resolution") {
-                        Picker("", selection: $resolution) {
-                            ForEach(ExportResolution.allCases) { p in
-                                Text(p.rawValue).tag(p)
-                            }
-                        }
-                        .labelsHidden()
+                        columnPicker("Resolution", selection: $resolution,
+                                     choices: ExportResolution.allCases.map { ($0, $0.rawValue) })
                         .reviewAcceptanceProbe("export.resolution", text: resolution.rawValue)
                     }
 
@@ -259,24 +242,16 @@ struct ExportView: View {
 
                 case .fcpxml:
                     settingRow("Version", probe: "export.fcpxml.version") {
-                        Picker("", selection: $fcpxmlVersion) {
-                            ForEach(FCPXMLVersion.allCases) { version in
-                                Text(version.rawValue).tag(version)
-                            }
-                        }
-                        .labelsHidden()
+                        columnPicker("Version", selection: $fcpxmlVersion,
+                                     choices: FCPXMLVersion.allCases.map { ($0, $0.rawValue) })
                         .reviewAcceptanceProbe("export.fcpxml.version", text: fcpxmlVersion.rawValue)
                     }
 
                     settingDivider
 
                     settingRow("Target", probe: "export.fcpxml.target") {
-                        Picker("", selection: $fcpxmlTarget) {
-                            ForEach(FCPXMLTarget.allCases) { target in
-                                Text(target.displayName).tag(target)
-                            }
-                        }
-                        .labelsHidden()
+                        columnPicker("Target", selection: $fcpxmlTarget,
+                                     choices: FCPXMLTarget.allCases.map { ($0, $0.displayName) })
                         .reviewAcceptanceProbe("export.fcpxml.target", text: fcpxmlTarget.rawValue)
                     }
 
@@ -682,6 +657,22 @@ struct ExportView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.vertical, AppTheme.Spacing.sm)
+    }
+
+    /// A native popup that takes the whole control column; SwiftUI's menu `Picker` keeps its content width.
+    private func columnPicker<Value: RawRepresentable>(
+        _ label: String, selection: Binding<Value>, choices: [(Value, String)]
+    ) -> some View where Value.RawValue == String {
+        NativeChoicePicker(
+            label: label,
+            options: choices.map { .init(id: $0.0.rawValue, title: $0.1) },
+            selection: Binding(
+                get: { selection.wrappedValue.rawValue },
+                set: { id in
+                    if let value = Value(rawValue: id) { selection.wrappedValue = value }
+                }
+            )
+        )
     }
 
     /// Full-width settings content (checkbox, explanations, poster) on the labels' leading edge and row rhythm.
