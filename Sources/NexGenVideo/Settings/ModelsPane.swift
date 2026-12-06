@@ -161,8 +161,10 @@ enum ModelsPaneProjection {
             date.map { String(localized: "Last updated \(timeText($0, now: now))") }
         }
         switch status {
-        case .refreshing(let date):
-            return DiscoveryLine(label: String(localized: "Refreshing…"), detail: lastUpdated(date), tone: .neutral)
+        case .refreshing(let date, let message):
+            let detail = [message, lastUpdated(date)].compactMap { $0 }.joined(separator: " ")
+            return DiscoveryLine(label: String(localized: "Refreshing…"), detail: detail.isEmpty ? nil : detail,
+                tone: .neutral)
         case .updated(let date):
             let label = date.map { String(localized: "Updated \(timeText($0, now: now))") } ?? String(localized: "Up to date")
             return DiscoveryLine(label: label, detail: nil, tone: .success)

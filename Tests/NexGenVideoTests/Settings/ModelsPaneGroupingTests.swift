@@ -106,6 +106,10 @@ struct ModelsPaneGroupingTests {
         #expect(refreshing.label == "Refreshing…")
         #expect(refreshing.tone == .neutral)
         #expect(refreshing.detail == nil)
+        let waiting = ModelsPaneProjection.discoveryLine(.refreshing(lastUpdated: nil, message: "Rate limited."), now: now)
+        #expect(waiting.label == "Refreshing…")
+        #expect(waiting.tone == .neutral)
+        #expect(waiting.detail == "Rate limited.")
         let upToDate = ModelsPaneProjection.discoveryLine(.updated(nil), now: now)
         #expect(upToDate.label == "Up to date")
         #expect(upToDate.tone == .success)
@@ -126,6 +130,8 @@ struct ModelsPaneGroupingTests {
         #expect(ModelDiscoveryStatus(runtime: .idle) == nil)
         #expect(ModelDiscoveryStatus(runtime: RuntimeCatalogDiscoveryState(phase: .refreshing, lastUpdated: date))
             == .refreshing(lastUpdated: date))
+        #expect(ModelDiscoveryStatus(runtime: RuntimeCatalogDiscoveryState(phase: .refreshing, message: "w"))
+            == .refreshing(lastUpdated: nil, message: "w"))
         #expect(ModelDiscoveryStatus(runtime: RuntimeCatalogDiscoveryState(phase: .completed, lastUpdated: date))
             == .updated(date))
         #expect(ModelDiscoveryStatus(runtime: RuntimeCatalogDiscoveryState(phase: .partial, message: "m"))
@@ -150,5 +156,22 @@ struct ModelsPaneGroupingTests {
         #expect(facts.discoveryStatus(.fal) == .partial(lastUpdated: date, message: "2 skipped"))
         #expect(facts.discoveryStatus(.higgsfield) == .refreshing(lastUpdated: nil))
         #expect(facts.discoveryStatus(.elevenlabs) == nil)
+    }
+
+    @MainActor
+    @Test("a fal rate-limit wait explains a running refresh but never overwrites a finished one")
+    func falRateLimitWaitNotice() {
+        let catalog = ModelCatalog()
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        catalog.setRuntimeCatalogDiscoveryState(RuntimeCatalogDiscoveryState(phase: .refreshing, lastUpdated: date), for: .fal)
+        CatalogDiscovery.showFalRateLimitWait(FalRuntimeCatalog.rateLimitWaitMessage, catalog: catalog)
+        #expect(catalog.runtimeCatalogDiscovery[.fal] == RuntimeCatalogDiscoveryState(
+            phase: .refreshing, lastUpdated: date, message: FalRuntimeCatalog.rateLimitWaitMessage
+        ))
+
+        let finished = RuntimeCatalogDiscoveryState(phase: .completed, lastUpdated: date)
+        catalog.setRuntimeCatalogDiscoveryState(finished, for: .fal)
+        CatalogDiscovery.showFalRateLimitWait(FalRuntimeCatalog.rateLimitWaitMessage, catalog: catalog)
+        #expect(catalog.runtimeCatalogDiscovery[.fal] == finished)
     }
 }
