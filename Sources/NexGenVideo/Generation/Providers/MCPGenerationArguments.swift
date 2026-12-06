@@ -659,6 +659,10 @@ enum MCPGenerationArguments {
         if let model, !model.isEmpty { values["model"] = .string(model) }
         if let requestID, !requestID.isEmpty { values["requestid"] = .string(requestID) }
         values["sync"] = .bool(true)
+        // Pay with credits, stated explicitly: Higgsfield answers a request without use_unlim with an
+        // `unlim_choice` question and no job when the caller holds an allowance, and rejects true for
+        // a caller without one ("a rejected opt-in is reported").
+        values["useunlim"] = .bool(false)
 
         func role(_ preferred: [String], fallback: String) -> String {
             if let match = preferred.first(where: mediaRoles.contains) { return match }
@@ -786,6 +790,7 @@ enum MCPGenerationArguments {
             case "sourceurl": ["sourceurl"]
             case "scalefactor", "upscalefactor", "desiredincrease": ["scalefactor"]
             case "requestid", "clientrequestid", "idempotencykey": ["requestid"]
+            case "useunlim": ["useunlim"]
             case "block", "blocking", "sync", "syncmode", "synchronous",
                  "wait", "waitforcompletion": ["sync"]
             default: []

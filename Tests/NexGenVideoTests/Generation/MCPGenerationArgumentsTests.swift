@@ -524,6 +524,7 @@ struct MCPGenerationArgumentsTests {
                 "prompt": .string("compiled lighting anchor"),
                 "aspect_ratio": .string("16:9"),
                 "count": .int(1),
+                "use_unlim": .bool(false),
                 "medias": .array([
                     .object(["value": .string("media-1"), "role": .string("image_references")]),
                     .object(["value": .string("media-2"), "role": .string("image_references")]),
@@ -555,12 +556,43 @@ struct MCPGenerationArgumentsTests {
                 "prompt": .string("compiled motion"),
                 "aspect_ratio": .string("16:9"),
                 "duration": .int(6),
+                "use_unlim": .bool(false),
                 "medias": .array([
                     .object(["value": .string("start-media"), "role": .string("start_image")]),
                     .object(["value": .string("reference-media"), "role": .string("image_references")]),
                 ]),
             ]),
         ])
+    }
+
+    @Test func liveHiggsfieldGeneratorsAreToldToPayWithCredits() throws {
+        // Omitting use_unlim lets Higgsfield answer with an unlim_choice question and no job.
+        let requests: [(Value, BackendGenerationParams, String)] = [
+            (HiggsfieldMCPSurface.generateImageSchema, gptImageRequest(), "gpt_image_2_6"),
+            (HiggsfieldMCPSurface.generateVideoSchema, .video(VideoGenerationParams(
+                prompt: "compiled motion",
+                duration: .seconds(5),
+                aspectRatio: "16:9",
+                resolution: nil
+            )), "seedance_2_5"),
+            (HiggsfieldMCPSurface.generateAudioSchema, .audio(AudioGenerationParams(
+                prompt: "compiled cue",
+                voice: nil,
+                lyrics: nil,
+                styleInstructions: nil,
+                instrumental: false,
+                durationSeconds: 8,
+                videoURL: nil
+            )), "seed_audio"),
+        ]
+        for (schema, params, model) in requests {
+            let arguments = try MCPGenerationArguments.make(for: params, model: model, schema: schema)
+            guard case .object(let wrapped)? = arguments["params"] else {
+                Issue.record("Expected \(model)'s request inside params")
+                continue
+            }
+            #expect(wrapped["use_unlim"] == .bool(false))
+        }
     }
 
     private func declaredParameters(_ catalogItem: String) throws -> [MCPModelParameter] {
@@ -616,6 +648,7 @@ struct MCPGenerationArgumentsTests {
                 "batch_size": .int(3),
                 "background": .string("transparent"),
                 "output_format": .string("png"),
+                "use_unlim": .bool(false),
             ]),
         ])
     }
@@ -643,6 +676,7 @@ struct MCPGenerationArgumentsTests {
                 "duration": .int(6),
                 "resolution": .string("1080p"),
                 "generate_audio": .bool(false),
+                "use_unlim": .bool(false),
             ]),
         ])
     }
@@ -703,6 +737,7 @@ struct MCPGenerationArgumentsTests {
             "prompt": .string("compiled lighting anchor"),
             "aspect_ratio": .string("16:9"),
             "count": .int(1),
+            "use_unlim": .bool(false),
         ]))
     }
 
