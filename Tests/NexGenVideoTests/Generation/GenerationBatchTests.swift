@@ -909,14 +909,20 @@ struct GenerationBatchTests {
         let (root, editor, _) = try await fixture()
         defer { cleanup(root) }
         let (generation, package) = try await GenerationPackageFixture.prepare(editor: editor)
+        let suite = "ngv-batch-auto-approve-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(200, forKey: CostGuard.autoApproveKey)
+        #expect(!CostGuard.needsApproval(estimate: package.payload.estimate,
+            limitCents: CostGuard.autoApproveLimitCents(defaults: defaults)))
         let collector = GenerationBatchPreparation()
-        let executor = ToolExecutor(editor: editor, enforceHardGates: false)
+        let executor = ToolExecutor(editor: editor, enforceHardGates: false, spendApprovalDefaults: defaults)
         let option = SpendOption(modelId: package.payload.target.modelId, modelName: "Fixture", target: package.payload.target,
-            credits: 0, requiresCatalogAvailability: false)
+            requiresCatalogAvailability: false)
         var dispatches = 0
         _ = try await GenerationBatchPreparation.$current.withValue(collector) {
             try await executor.withSpendApproval(editor, currentModelId: option.modelId, currentModelName: option.modelName,
-                credits: 0, actionLabel: "Generate", selectionScope: .image, pipelineTool: .generateImage,
+                actionLabel: "Generate", selectionScope: .image, pipelineTool: .generateImage,
                 origin: .direct, alternatives: { [] }, exactOptions: { [option] }, recommendedTarget: option.target,
                 prepare: { _, _ in
                     AgentPreparedGeneration(package: package, generation: generation) {
@@ -1613,7 +1619,6 @@ struct GenerationBatchTests {
             modelId: replacementPackage.payload.target.modelId,
             modelName: "Alternate image",
             target: replacementPackage.payload.target,
-            credits: 8,
             requiresCatalogAvailability: false
         )
         var preparations = 0

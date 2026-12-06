@@ -1,7 +1,7 @@
 import Foundation
 
 enum ModelDiscoveryStatus: Sendable, Equatable {
-    case refreshing(lastUpdated: Date?)
+    case refreshing(lastUpdated: Date?, message: String? = nil)
     case updated(Date?)
     case partial(lastUpdated: Date?, message: String?)
     case failed(message: String?, lastUpdated: Date?)
@@ -10,7 +10,7 @@ enum ModelDiscoveryStatus: Sendable, Equatable {
         guard let state else { return nil }
         switch state.phase {
         case .idle: return nil
-        case .refreshing: self = .refreshing(lastUpdated: state.lastUpdated)
+        case .refreshing: self = .refreshing(lastUpdated: state.lastUpdated, message: state.message)
         case .completed: self = .updated(state.lastUpdated)
         case .partial: self = .partial(lastUpdated: state.lastUpdated, message: state.message)
         case .failed: self = .failed(message: state.message, lastUpdated: state.lastUpdated)

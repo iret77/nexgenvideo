@@ -36,14 +36,20 @@ enum PipelineSurfaceRouting {
         }
     }
 
-    /// The one destination name the approval card, the agent and the Pipeline row show for a phase.
-    static func reviewDestinationLabel(
-        for phase: String,
-        contract: ContractData?,
-        availablePackSurfaces: [CockpitSurfaceData]
-    ) -> String {
-        route(for: phase, contract: contract, availablePackSurfaces: availablePackSurfaces)?.destinationLabel
-            ?? CockpitTab.pipeline.displayName
+    static let belowCurrentPhase = "below the current phase"
+    static let decisionLocationSentence = String(localized: "Respond in Production, below the current phase.")
+
+    /// Where the agent tells the user to answer an approval: the Production workspace's decision dock.
+    static var agentApprovalSurface: String {
+        "\(EditorViewModel.WorkspaceFocus.production.label) · decision \(belowCurrentPhase)"
+    }
+
+    /// The title of the Production pane that `revealReviewSurface` opens for a phase.
+    static func reviewPaneTitle(for phase: String) -> String { PhaseDisplay.label(phase) }
+
+    /// Where the agent and the approval card tell the user to review a phase.
+    static func agentReviewSurface(for phase: String) -> String {
+        "\(EditorViewModel.WorkspaceFocus.production.label) · \(reviewPaneTitle(for: phase))"
     }
 
     static func route(

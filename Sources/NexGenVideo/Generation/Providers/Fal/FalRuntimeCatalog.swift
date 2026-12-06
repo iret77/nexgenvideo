@@ -12,6 +12,8 @@ struct FalRuntimeCatalogSnapshot: Codable, Sendable, Equatable {
     var liveEndpoints: [String: FalListedEndpoint]
     var contracts: [String: FalEndpointContract]
     var unusableSchemas: [String: FalUnusableSchema]
+    /// Ids fal answered 404 for, with when; skipped until `FalRuntimeCatalog.goneEndpointLifetime` passed.
+    var goneEndpointIDs: [String: Date]? = nil
 }
 
 struct FalRuntimePublication: Sendable {
@@ -36,6 +38,10 @@ final class FalRuntimeCatalog: Sendable {
 
     static let bundledUnlistedEndpointIDs: [String] =
         (try? ModelKnowledge.bundled())?.seed.unlistedEndpointIDs ?? []
+    static let goneEndpointLifetime: TimeInterval = 24 * 60 * 60
+    /// An unfinished pass this young is continued instead of started over.
+    static let resumeLifetime: TimeInterval = 60 * 60
+    static let rateLimitWaitMessage = "fal.ai is limiting requests; the refresh continues automatically."
 
     private struct Built: Sendable {
         var models: [String: FalModel] = [:]
@@ -49,6 +55,12 @@ final class FalRuntimeCatalog: Sendable {
         var built = Built()
         var discovery = RuntimeCatalogDiscoveryState.idle
         var revision: UInt64 = 0
+        var resume: Resume?
+    }
+
+    private struct Resume: Sendable {
+        let startedAt: Date
+        let discovery: FalCatalogDiscovery
     }
 
     private let storeURL: URL?
@@ -98,31 +110,48 @@ final class FalRuntimeCatalog: Sendable {
         )
     }
 
-    /// Curated ids and aliases, the last live set, then `extra`, without duplicates.
-    func knownEndpointIDs(extra: [String]) -> [String] {
-        let previous = snapshot().map { $0.liveEndpoints.keys.sorted() } ?? []
+    /// Curated ids and aliases, the last live set, then `extra`, without duplicates or recently gone ids.
+    func knownEndpointIDs(extra: [String], now: Date = Date()) -> [String] {
+        let current = snapshot()
+        let previous = current.map { $0.liveEndpoints.keys.sorted() } ?? []
+        let gone = Self.unexpired(current?.goneEndpointIDs ?? [:], now: now)
         var seen = Set<String>()
         return (FalModelRegistry.curatedEndpointCoverage.sorted() + previous + extra).filter {
-            !$0.isEmpty && seen.insert($0).inserted
+            !$0.isEmpty && gone[$0] == nil && seen.insert($0).inserted
         }
+    }
+
+    private static func unexpired(_ gone: [String: Date], now: Date) -> [String: Date] {
+        gone.filter { now.timeIntervalSince($0.value) < goneEndpointLifetime }
     }
 
     // MARK: - Refresh
 
+    /// Continues this session's unfinished pass; `onRateLimitWait` gets the waiting notice once.
     func refresh(
         using client: FalClient,
         extraKnownEndpointIDs: [String] = FalRuntimeCatalog.bundledUnlistedEndpointIDs,
-        now: Date = Date()
+        now: Date = Date(),
+        onRateLimitWait: @escaping @Sendable (String) -> Void = { _ in }
     ) async -> FalRuntimeRefreshOutcome {
         beginRefresh()
         let cached = snapshot()
+        let resume = state.withLock { current in
+            current.resume.flatMap { now.timeIntervalSince($0.startedAt) < Self.resumeLifetime ? $0 : nil }
+        }
         do {
             let discovery = try await client.discoverCatalog(
-                knownEndpointIDs: knownEndpointIDs(extra: extraKnownEndpointIDs),
+                knownEndpointIDs: knownEndpointIDs(extra: extraKnownEndpointIDs, now: now),
                 cachedContracts: cached?.contracts ?? [:],
                 cachedUnusableSchemas: cached?.unusableSchemas ?? [:],
-                now: now
+                resuming: resume?.discovery,
+                now: now,
+                onRateLimitWait: { [self] _ in
+                    if let notice = noteRateLimitWait() { onRateLimitWait(notice) }
+                }
             )
+            let next = discovery.isPartial ? Resume(startedAt: resume?.startedAt ?? now, discovery: discovery) : nil
+            state.withLock { $0.resume = next }
             guard !discovery.liveEndpoints.isEmpty else {
                 let failure = RuntimeCatalogRefreshFailure.transient(
                     discovery.issues.first ?? "fal.ai returned no live endpoint."
@@ -141,6 +170,16 @@ final class FalRuntimeCatalog: Sendable {
         state.withLock {
             $0.discovery = RuntimeCatalogDiscoveryState(phase: .refreshing, lastUpdated: $0.discovery.lastUpdated)
         }
+    }
+
+    /// The waiting notice, once per refresh.
+    private func noteRateLimitWait() -> String? {
+        let notice: String? = state.withLock { current in
+            guard current.discovery.phase == .refreshing, current.discovery.message == nil else { return nil }
+            current.discovery.message = Self.rateLimitWaitMessage
+            return Self.rateLimitWaitMessage
+        }
+        return notice
     }
 
     /// A complete pass replaces the snapshot; a partial pass only adds and drops 404-proven endpoints.
@@ -178,6 +217,9 @@ final class FalRuntimeCatalog: Sendable {
         let live = snapshot.liveEndpoints
         snapshot.contracts = snapshot.contracts.filter { live[$0.key] != nil }
         snapshot.unusableSchemas = snapshot.unusableSchemas.filter { live[$0.key] != nil }
+        var gone = Self.unexpired(previous?.goneEndpointIDs ?? [:], now: now)
+        for id in discovery.missingEndpointIDs where gone[id] == nil { gone[id] = now }
+        snapshot.goneEndpointIDs = gone.filter { live[$0.key] == nil }
         let published = snapshot
         let built = Self.build(published)
         persist(published)

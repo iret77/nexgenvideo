@@ -15,7 +15,7 @@ struct GenerationBatchRouteAvailabilityTests {
             return SpendOption(modelId: model, modelName: model,
                 target: .init(modelId: model, provider: binding.provider,
                     endpoint: selected?.providerRef ?? binding.providerRef, binding: selected),
-                credits: nil, requiresCatalogAvailability: true)
+                requiresCatalogAvailability: true)
         }
         #expect(option(binding).isAvailable(activation: active, catalog: catalog))
         #expect(!option(binding).isAvailable(activation: .init(), catalog: catalog))
