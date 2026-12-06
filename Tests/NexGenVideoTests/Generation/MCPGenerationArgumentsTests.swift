@@ -824,6 +824,35 @@ struct MCPGenerationArgumentsTests {
         ) == ["id": .string(jobID)])
     }
 
+    @Test func statusToolsReceiveWaitAndIndexFieldsOnlyWhenTheyDeclareThem() throws {
+        let jobStatus: Value = .object([
+            "type": .string("object"),
+            "properties": .object(["job_id": .object(["type": .string("string")])]),
+            "required": .array([.string("job_id")]),
+        ])
+        let unindexedJobs: Value = .object([
+            "type": .string("object"),
+            "properties": .object([
+                "jobs": .object([
+                    "type": .string("array"),
+                    "items": .object([
+                        "type": .string("object"),
+                        "properties": .object(["job_id": .object(["type": .string("string")])]),
+                        "required": .array([.string("job_id")]),
+                    ]),
+                ]),
+            ]),
+            "required": .array([.string("jobs")]),
+        ])
+
+        #expect(try MCPGenerationArguments.makeJob(jobID: "job-1", schema: jobStatus, sync: false)
+            == ["job_id": .string("job-1")])
+        #expect(try MCPGenerationArguments.makeJob(jobID: "job-1", schema: jobStatus)
+            == ["job_id": .string("job-1")])
+        #expect(try MCPGenerationArguments.makeJob(jobID: "job-1", schema: unindexedJobs, sync: false)
+            == ["jobs": .array([.object(["job_id": .string("job-1")])])])
+    }
+
     @Test func liveHiggsfieldMediaUploadAndConfirmReceiveTheirIdentifiers() throws {
         let upload = try MCPGenerationArguments.makeMediaUpload(
             filename: "anchor.jpg",
