@@ -914,7 +914,7 @@ struct GenerationBatchTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(200, forKey: CostGuard.autoApproveKey)
         #expect(!CostGuard.needsApproval(estimate: package.payload.estimate,
-            limitEUR: CostGuard.autoApproveLimitEUR(defaults: defaults)))
+            limitCents: CostGuard.autoApproveLimitCents(defaults: defaults)))
         let collector = GenerationBatchPreparation()
         let executor = ToolExecutor(editor: editor, enforceHardGates: false, spendApprovalDefaults: defaults)
         let option = SpendOption(modelId: package.payload.target.modelId, modelName: "Fixture", target: package.payload.target,

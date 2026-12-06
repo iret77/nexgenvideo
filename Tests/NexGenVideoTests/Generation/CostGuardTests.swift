@@ -207,14 +207,17 @@ struct CostGuardTests {
     }
 
     @MainActor
-    @Test func euroLimitComparesTheEuroQuoteOfTheExactRoute() async throws {
-        let quotes: [(usd: Double, eur: Double, runs: Bool)] = [
-            (usd: 1.74, eur: 1.50, runs: true),
-            (usd: 2.33, eur: 2.00, runs: true),
-            (usd: 2.30, eur: 1.98, runs: true),
-            (usd: 2.90, eur: 2.50, runs: false),
+    @Test func euroLimitComparesTheEuroQuoteOfTheExactRouteAsTheCardShowsIt() async throws {
+        let quotes: [(usd: Double, eur: Double, shown: String, runs: Bool)] = [
+            (usd: 1.74, eur: 1.50, shown: "€1.50", runs: true),
+            (usd: 2.33, eur: 2.00, shown: "€2.00", runs: true),
+            (usd: 2.33, eur: 2.004, shown: "€2.00", runs: true),
+            (usd: 2.30, eur: 1.98, shown: "€1.98", runs: true),
+            (usd: 2.33, eur: 2.006, shown: "€2.01", runs: false),
+            (usd: 2.90, eur: 2.50, shown: "€2.50", runs: false),
         ]
         for quoted in quotes {
+            #expect(GenerationPackageReviewView.euro(quoted.eur) == quoted.shown)
             let render = try await agentRender(provider: .fal, limitCents: 200,
                 quoteLoader: quote(usd: quoted.usd, eur: quoted.eur))
             #expect(render.estimate?.eurAmount == quoted.eur)

@@ -978,14 +978,14 @@ extension ToolExecutor {
             return .ok("Prepared generation package: \(value.package.id). No generation was submitted.")
         }
         // Only the reviewed live quote of the exact route can skip the card; unpriced routes always ask.
-        let autoApproveLimit = CostGuard.autoApproveLimitEUR(defaults: spendApprovalDefaults)
+        let autoApproveLimit = CostGuard.autoApproveLimitCents(defaults: spendApprovalDefaults)
         if let recommended, prepare != nil, autoApproveLimit > 0 {
             do {
                 var selected = recommended
                 selected.generationPackage = try await prepareSelected(editor, selected)
                 if !CostGuard.needsApproval(
                     estimate: selected.generationPackage?.payload.estimate,
-                    limitEUR: autoApproveLimit
+                    limitCents: autoApproveLimit
                 ) {
                     return try await executeSelected(editor, selected)
                 }

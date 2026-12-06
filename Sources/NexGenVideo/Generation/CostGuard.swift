@@ -8,14 +8,23 @@ enum CostGuard {
     static let autoApproveCentsRange = 0...2_000
     static let autoApproveCentsStep = 50
 
-    static func autoApproveLimitEUR(defaults: UserDefaults = .standard) -> Double {
-        Double(max(0, defaults.integer(forKey: autoApproveKey))) / 100
+    static func autoApproveLimitCents(defaults: UserDefaults = .standard) -> Int {
+        max(0, defaults.integer(forKey: autoApproveKey))
     }
 
-    /// Compares the reviewed live quote of the exact route, in euros as the approval card shows it.
-    static func needsApproval(estimate: GenerationMoney?, limitEUR: Double) -> Bool {
-        guard limitEUR > 0, let estimate, estimate.eurAmount.isFinite, estimate.eurAmount >= 0 else { return true }
-        return estimate.eurAmount > limitEUR
+    /// Compares the reviewed live quote of the exact route in the whole cents the approval card shows.
+    static func needsApproval(estimate: GenerationMoney?, limitCents: Int) -> Bool {
+        guard limitCents > 0, let estimate, estimate.eurAmount >= 0,
+              let quoted = EuroCents.displayed(estimate.eurAmount) else { return true }
+        return quoted > limitCents
+    }
+}
+
+/// Whole euro cents exactly as the approval card displays an amount.
+enum EuroCents {
+    static func displayed(_ amount: Double) -> Int? {
+        guard amount.isFinite else { return nil }
+        return Int(exactly: (amount * 100).rounded(.toNearestOrEven))
     }
 }
 

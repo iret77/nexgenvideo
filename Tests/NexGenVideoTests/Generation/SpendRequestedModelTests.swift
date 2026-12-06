@@ -35,7 +35,7 @@ struct SpendRequestedModelTests {
         let (generation, package) = try await GenerationPackageFixture.prepare(editor: editor, model: alternative.modelId)
         #expect(package.payload.target == alternative.target)
         #expect(!CostGuard.needsApproval(estimate: package.payload.estimate,
-            limitEUR: CostGuard.autoApproveLimitEUR(defaults: defaults)))
+            limitCents: CostGuard.autoApproveLimitCents(defaults: defaults)))
         var dispatches = 0
         let result = try await executor.withSpendApproval(editor,
             currentModelId: "requested-model", currentModelName: "Requested model",
