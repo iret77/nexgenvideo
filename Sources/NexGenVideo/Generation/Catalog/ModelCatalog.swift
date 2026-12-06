@@ -268,6 +268,9 @@ final class ModelCatalog {
         var merged = current
         if refreshed.costPerCall != nil { merged.costPerCall = refreshed.costPerCall }
         if refreshed.mcpMediaRoles != nil { merged.mcpMediaRoles = refreshed.mcpMediaRoles }
+        if refreshed.mcpModelParameters != nil {
+            merged.mcpModelParameters = refreshed.mcpModelParameters
+        }
         if refreshed.productionQualityTargetIDs != nil {
             merged.productionQualityTargetIDs = refreshed.productionQualityTargetIDs
         }

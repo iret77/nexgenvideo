@@ -278,10 +278,22 @@ struct ProviderBinding: Sendable, Hashable, Codable {
     /// Media roles declared by this exact MCP model (`image`, `start_image`, …). The request mapper
     /// uses these instead of guessing one provider-wide role vocabulary.
     var mcpMediaRoles: [String]? = nil
+    /// Parameters this exact MCP model declares in its provider catalog. The request mapper sends
+    /// requested settings under these names and refuses a setting the model does not declare.
+    var mcpModelParameters: [MCPModelParameter]? = nil
     /// Versioned input semantics for this exact provider endpoint.
     var productionInputPolicy: ProviderProductionInputPolicyV1? = nil
     /// Versioned runtime capabilities for this exact video endpoint.
     var resolvedVideoCapabilities: ResolvedVideoOfferingCapabilitiesV1? = nil
+}
+
+/// One parameter an MCP model declares in its provider catalog (Higgsfield's `models_explore`
+/// `parameters`), with the values it accepts when the catalog lists them.
+struct MCPModelParameter: Codable, Sendable, Hashable {
+    let name: String
+    var options: [String]? = nil
+    var minimum: Int? = nil
+    var maximum: Int? = nil
 }
 
 /// One provider's declared way to serve a model — the DATA that replaces id-prefix inference.
@@ -300,6 +312,9 @@ struct ProviderOffer: Codable, Sendable, Hashable {
     /// Per-model roles returned by MCP catalog discovery. Nil for direct API offers and tool-only
     /// MCP providers whose generate schema carries no separate model catalog.
     var mcpMediaRoles: [String]? = nil
+    /// Per-model parameters returned by MCP catalog discovery. Nil where the provider publishes no
+    /// parameter list, so the request mapper cannot tell a declared setting from an undeclared one.
+    var mcpModelParameters: [MCPModelParameter]? = nil
     /// Values proven by this exact endpoint and adapter.
     var productionQualityTargetIDs: [String]? = nil
     /// Input accounting proven by this exact endpoint and adapter.
@@ -309,6 +324,7 @@ struct ProviderOffer: Codable, Sendable, Hashable {
 
     private enum CodingKeys: String, CodingKey {
         case provider, transport, providerRef, costPerCall, modelParam, mcpMediaRoles
+        case mcpModelParameters
         case productionQualityTargetIDs
         case productionInputPolicy = "productionInputPolicyV1"
         case resolvedVideoCapabilities = "resolvedVideoOfferingCapabilitiesV1"
@@ -317,6 +333,7 @@ struct ProviderOffer: Codable, Sendable, Hashable {
     init(provider: GenerationProvider, transport: ProviderTransport = .api,
          providerRef: String? = nil, costPerCall: Double? = nil, modelParam: String? = nil,
          mcpMediaRoles: [String]? = nil,
+         mcpModelParameters: [MCPModelParameter]? = nil,
          productionQualityTargetIDs: [String]? = nil,
          productionInputPolicy: ProviderProductionInputPolicyV1? = nil,
          resolvedVideoCapabilities: ResolvedVideoOfferingCapabilitiesV1? = nil) {
@@ -326,6 +343,7 @@ struct ProviderOffer: Codable, Sendable, Hashable {
         self.costPerCall = costPerCall
         self.modelParam = modelParam
         self.mcpMediaRoles = mcpMediaRoles
+        self.mcpModelParameters = mcpModelParameters
         self.productionQualityTargetIDs = productionQualityTargetIDs
         self.productionInputPolicy = productionInputPolicy
         self.resolvedVideoCapabilities = resolvedVideoCapabilities
@@ -339,6 +357,10 @@ struct ProviderOffer: Codable, Sendable, Hashable {
         costPerCall = try c.decodeIfPresent(Double.self, forKey: .costPerCall)
         modelParam = try c.decodeIfPresent(String.self, forKey: .modelParam)
         mcpMediaRoles = try c.decodeIfPresent([String].self, forKey: .mcpMediaRoles)
+        mcpModelParameters = try c.decodeIfPresent(
+            [MCPModelParameter].self,
+            forKey: .mcpModelParameters
+        )
         productionQualityTargetIDs = try c.decodeIfPresent(
             [String].self,
             forKey: .productionQualityTargetIDs

@@ -35,7 +35,7 @@ struct MCPGenerationLifecycleTests {
         #expect(submission.jobID == "job-456")
     }
 
-    @Test func higgsfieldJobSetEnvelopeAndResultAreParsed() {
+    @Test func jobSetEnvelopeAndResultAreParsed() {
         let submission = MCPGenerationLifecycle.submission(from: [
             #"{"job_set_id":"set-123","status":"queued"}"#,
         ])
@@ -61,6 +61,33 @@ struct MCPGenerationLifecycleTests {
         ])
 
         #expect(submission.jobID == "job-456")
+    }
+
+    @Test func everyDocumentedJobIdentifierFormIsKept() {
+        // ai_influencer_generate documents job_id plus job_ids; jobs_wait answers with jobs[].job_id.
+        #expect(MCPGenerationLifecycle.submission(from: [
+            #"{"job_id":"job-1","job_ids":["job-1","job-2"]}"#,
+        ]).jobIDs == ["job-1", "job-2"])
+        #expect(MCPGenerationLifecycle.submission(from: [
+            #"{"job_ids":["job-1","job-2"]}"#,
+        ]).jobIDs == ["job-1", "job-2"])
+        #expect(MCPGenerationLifecycle.submission(from: [
+            #"{"jobs":[{"index":0,"job_id":"job-1","status":"queued"},{"index":1,"job_id":"job-2","status":"queued"}]}"#,
+        ]).jobIDs == ["job-1", "job-2"])
+        #expect(MCPGenerationLifecycle.submission(from: [
+            #"{"request_id":"request-1","jobs":[{"id":"job-1"},{"id":"job-2"}]}"#,
+        ]).jobIDs == ["job-1", "job-2"])
+        #expect(MCPGenerationLifecycle.submission(from: [
+            #"{"job_id":"job-1","job_ids":["job-1"]}"#,
+        ]).jobIDs == ["job-1"])
+    }
+
+    @Test func aJobSetStaysOneTrackedJob() {
+        let submission = MCPGenerationLifecycle.submission(from: [
+            #"{"job_set":{"id":"set-1","jobs":[{"id":"job-1"},{"id":"job-2"}]}}"#,
+        ])
+
+        #expect(submission.jobIDs == ["set-1"])
     }
 
     @Test func completedStatusReturnsOnlyOutputMedia() {
@@ -770,5 +797,31 @@ struct MCPGenerationLifecycleTests {
         #expect(MCPGenerationLifecycle.statusTool(in: tools)?.name == "job_status")
         #expect(MCPGenerationLifecycle.resultTool(in: tools)?.name == "job_display")
         #expect(MCPGenerationLifecycle.cancelTool(in: tools)?.name == "job_cancel")
+    }
+
+    @Test func liveHiggsfieldLifecyclePollsJobsWaitAndReadsJobDisplay() {
+        let tools = HiggsfieldMCPSurface.classificationTools + HiggsfieldMCPSurface.mediaUploadTools
+            + [HiggsfieldMCPSurface.modelsExplore]
+
+        #expect(MCPGenerationLifecycle.statusTool(in: tools)?.name == "jobs_wait")
+        #expect(MCPGenerationLifecycle.resultTool(in: tools)?.name == "job_display")
+    }
+
+    @Test func recordedJobsWaitResponsesMapToLifecycleStates() {
+        #expect(MCPGenerationLifecycle.status(from: [HiggsfieldMCPSurface.jobsWaitCompleted])
+            == .succeeded(output([HiggsfieldMCPSurface.completedResultURL])))
+        #expect(MCPGenerationLifecycle.status(from: [HiggsfieldMCPSurface.jobsWaitRunning]) == .pending)
+        #expect(MCPGenerationLifecycle.status(from: [HiggsfieldMCPSurface.jobsWaitModerated])
+            == .failed("The request was blocked by content moderation."))
+        #expect(MCPGenerationLifecycle.status(from: [
+            #"{"jobs":[{"index":0,"job_id":"job-1","status":"ip_detected","error":"Protected content."}],"all_terminal":true}"#,
+        ]) == .failed("Protected content."))
+    }
+
+    @Test func recordedJobDisplayYieldsTheResultButNeverTheInputVideo() {
+        let result = MCPGenerationLifecycle.resultOutput(from: [HiggsfieldMCPSurface.jobDisplayCompleted])
+
+        #expect(result.urls == [HiggsfieldMCPSurface.completedResultURL])
+        #expect(!result.urls.contains(HiggsfieldMCPSurface.inputVideoURL))
     }
 }

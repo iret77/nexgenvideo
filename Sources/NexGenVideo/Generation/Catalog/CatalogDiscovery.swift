@@ -47,12 +47,15 @@ enum CatalogDiscovery {
         let detailEnrichmentIsComplete: Bool
         let modelDiagnostics: [MCPModelDiscovery.ModelDiagnostic]
         let schemaChecks: [ProviderToolSchemaCheck]
+        /// Why a complete discovery produced no runnable model.
+        let emptyReason: String?
 
         init(entries: [CatalogEntry], modelListingIsComplete: Bool, detailEnrichmentIsComplete: Bool,
-             modelDiagnostics: [MCPModelDiscovery.ModelDiagnostic], schemaChecks: [ProviderToolSchemaCheck] = []) {
+             modelDiagnostics: [MCPModelDiscovery.ModelDiagnostic], schemaChecks: [ProviderToolSchemaCheck] = [],
+             emptyReason: String? = nil) {
             self.entries = entries; self.modelListingIsComplete = modelListingIsComplete
             self.detailEnrichmentIsComplete = detailEnrichmentIsComplete; self.modelDiagnostics = modelDiagnostics
-            self.schemaChecks = schemaChecks
+            self.schemaChecks = schemaChecks; self.emptyReason = emptyReason
         }
     }
 
@@ -109,6 +112,7 @@ enum CatalogDiscovery {
         let directObservedAt: String?
         let liveEndpointIDs: Set<String>?
         let runtimeState: RuntimeCatalogDiscoveryState?
+        let mcpEmptyReason: String?
 
         init(
             provider: GenerationProvider,
@@ -121,7 +125,8 @@ enum CatalogDiscovery {
             mcpSchemaChecks: [ProviderToolSchemaCheck] = [],
             directObservedAt: String? = nil,
             liveEndpointIDs: Set<String>? = nil,
-            runtimeState: RuntimeCatalogDiscoveryState? = nil
+            runtimeState: RuntimeCatalogDiscoveryState? = nil,
+            mcpEmptyReason: String? = nil
         ) {
             self.provider = provider
             self.mcpConfigured = mcpConfigured
@@ -134,6 +139,7 @@ enum CatalogDiscovery {
             self.directObservedAt = directObservedAt
             self.liveEndpointIDs = liveEndpointIDs
             self.runtimeState = runtimeState
+            self.mcpEmptyReason = mcpEmptyReason
         }
     }
 
@@ -413,7 +419,8 @@ enum CatalogDiscovery {
                     mcpSchemaChecks: mcpResult.schemaChecks,
                     directObservedAt: directObservedAt,
                     liveEndpointIDs: liveEndpointIDs,
-                    runtimeState: runtimeState
+                    runtimeState: runtimeState,
+                    mcpEmptyReason: mcpResult.emptyReason
                 )
             },
             consume: { result in
@@ -501,32 +508,15 @@ enum CatalogDiscovery {
                     modelCount += visibleCount
                 }
                 if provider.mcpCapability?.auth == .oauth {
-                    let state: ProviderDiscoveryState
-                    if !result.oauthConnected {
-                        state = oauthDisconnectedState(
-                            wasConfigured: configuredOAuthProviders.contains(provider)
-                        )
-                    } else if mcpPublicationDecision == .preserveLastKnownGood {
-                        state = .stale(
-                            modelCount: retainedCount,
-                            message: "Model refresh is incomplete. The last verified catalog remains available."
-                        )
-                    } else if mcpPublicationDecision == .withholdIncompleteFirstRefresh {
-                        state = .unavailable(
-                            "Model refresh is incomplete. Check the connection and try again."
-                        )
-                    } else if publishedEntries.isEmpty {
-                        state = .unavailable(
-                            "Model discovery failed. Check the connection or sign in again."
-                        )
-                    } else if !result.mcpDetailEnrichmentIsComplete {
-                        state = .stale(
-                            modelCount: publishedEntries.count,
-                            message: "Some model details could not be refreshed. Try again later."
-                        )
-                    } else {
-                        state = .ready(modelCount: publishedEntries.count)
-                    }
+                    let state = oauthDiscoveryState(
+                        oauthConnected: result.oauthConnected,
+                        wasConfigured: configuredOAuthProviders.contains(provider),
+                        publication: mcpPublicationDecision,
+                        retainedModelCount: retainedCount,
+                        publishedModelCount: publishedEntries.count,
+                        detailEnrichmentIsComplete: result.mcpDetailEnrichmentIsComplete,
+                        emptyReason: result.mcpEmptyReason
+                    )
                     ModelCatalog.shared.setProviderDiscoveryState(state, for: provider)
                 } else if DirectImageDiscovery.providers.contains(provider) {
                     let state = ProviderKeychain.load(provider) == nil
@@ -582,6 +572,39 @@ enum CatalogDiscovery {
         wasConfigured
             ? .actionRequired("Sign in again to refresh this provider's models.")
             : .inactive
+    }
+
+    static func oauthDiscoveryState(
+        oauthConnected: Bool,
+        wasConfigured: Bool,
+        publication: MCPListingPublicationDecision,
+        retainedModelCount: Int,
+        publishedModelCount: Int,
+        detailEnrichmentIsComplete: Bool,
+        emptyReason: String?
+    ) -> ProviderDiscoveryState {
+        guard oauthConnected else { return oauthDisconnectedState(wasConfigured: wasConfigured) }
+        switch publication {
+        case .preserveLastKnownGood:
+            return .stale(
+                modelCount: retainedModelCount,
+                message: "Model refresh is incomplete. The last verified catalog remains available."
+            )
+        case .withholdIncompleteFirstRefresh:
+            return .unavailable("Model refresh is incomplete. Check the connection and try again.")
+        case .publish:
+            break
+        }
+        guard publishedModelCount > 0 else {
+            return .unavailable(emptyReason ?? "Model discovery failed. Check the connection or sign in again.")
+        }
+        guard detailEnrichmentIsComplete else {
+            return .stale(
+                modelCount: publishedModelCount,
+                message: "Some model details could not be refreshed. Try again later."
+            )
+        }
+        return .ready(modelCount: publishedModelCount)
     }
 
     static func mcpListingPublicationDecision(
@@ -652,11 +675,17 @@ enum CatalogDiscovery {
             }
             guard !toolsByModality.isEmpty else {
                 await client.disconnect()
+                let gap = MCPGenerationExecutor.lifecycleGap(tools: tools) ?? "no media result"
+                let reason = discoveredToolsByModality.isEmpty
+                    ? "\(provider.displayName)'s MCP exposes no generation tool NexGenVideo recognizes."
+                    : "\(provider.displayName)'s generation tools offer no result path NexGenVideo can follow: \(gap)."
+                Log.generation.notice("catalog empty provider=\(provider.rawValue): \(reason)")
                 return MCPDiscoveryResult(
                     entries: [],
                     modelListingIsComplete: true,
                     detailEnrichmentIsComplete: true,
-                    modelDiagnostics: []
+                    modelDiagnostics: [],
+                    emptyReason: reason
                 )
             }
             var entries: [CatalogEntry] = []
@@ -664,6 +693,8 @@ enum CatalogDiscovery {
             var detailEnrichmentIsComplete = true
             var modelDiagnostics: [MCPModelDiscovery.ModelDiagnostic] = []
             var usedModelCatalog = false
+            var emptyReason: String?
+            let allowsLocalMedia = MCPMediaUpload.supportsUploadContract(tools)
             // Some providers advertise the selected model as a free-form field and expose the full
             // catalog through a separate tool; enumerate it before mapping the generation schema.
             if let hint = provider.mcpModelCatalog, tools.contains(where: { $0.name == hint.tool }) {
@@ -712,11 +743,21 @@ enum CatalogDiscovery {
                     },
                     toolsByModality: toolsByModality,
                     toolSchemasByModality: schemas,
-                    allowsLocalMedia: MCPMediaUpload.supportsUploadContract(tools),
+                    allowsLocalMedia: allowsLocalMedia,
                     resolvedCapabilities: capabilityResult.capabilities,
                     provider: provider)
                 entries = mapping.entries
                 modelDiagnostics.append(contentsOf: mapping.diagnostics)
+                if entries.isEmpty {
+                    emptyReason = catalogEmptyReason(
+                        provider: provider,
+                        models: enrichment.models,
+                        diagnostics: modelDiagnostics,
+                        toolsByModality: toolsByModality,
+                        schemas: schemas,
+                        allowsLocalMedia: allowsLocalMedia
+                    )
+                }
             }
             if entries.isEmpty, !usedModelCatalog {
                 let usableGenerationTools = tools.filter { tool in
@@ -726,6 +767,14 @@ enum CatalogDiscovery {
                     usableGenerationTools,
                     provider: provider
                 )
+                if entries.isEmpty, let gap = MCPModelDiscovery.toolOnlySchemaFailure(
+                    usableGenerationTools,
+                    provider: provider
+                ) {
+                    emptyReason = argumentShapeReason(provider: provider, tool: gap.tool, failure: gap.failure)
+                } else if entries.isEmpty {
+                    emptyReason = "\(provider.displayName)'s generation tools offer no model NexGenVideo can run."
+                }
             }
             let schemaChecks = await client.discoveryChecks()
             await client.disconnect()
@@ -735,12 +784,16 @@ enum CatalogDiscovery {
                     "catalog model skipped provider=\(provider.rawValue) model=\(modelID) reason=\(diagnostic.kind.rawValue)"
                 )
             }
+            if let emptyReason {
+                Log.generation.notice("catalog empty provider=\(provider.rawValue): \(emptyReason)")
+            }
             return MCPDiscoveryResult(
                 entries: entries,
                 modelListingIsComplete: modelListingIsComplete,
                 detailEnrichmentIsComplete: detailEnrichmentIsComplete,
                 modelDiagnostics: modelDiagnostics,
-                schemaChecks: schemaChecks
+                schemaChecks: schemaChecks,
+                emptyReason: emptyReason
             )
         } catch {
             await client.disconnect()
@@ -752,6 +805,45 @@ enum CatalogDiscovery {
                 modelDiagnostics: []
             )
         }
+    }
+
+    private static func catalogEmptyReason(
+        provider: GenerationProvider,
+        models: [MCPModelDiscovery.ModelItem],
+        diagnostics: [MCPModelDiscovery.ModelDiagnostic],
+        toolsByModality: [MCPModelDiscovery.Modality: String],
+        schemas: [MCPModelDiscovery.Modality: Value],
+        allowsLocalMedia: Bool
+    ) -> String {
+        for diagnostic in diagnostics where diagnostic.kind == .generationSchemaIncompatible {
+            guard let model = models.first(where: { $0.id == diagnostic.modelID }),
+                  let modality = MCPModelDiscovery.modalityOf(model),
+                  let tool = toolsByModality[modality],
+                  let schema = schemas[modality],
+                  let failure = MCPModelDiscovery.generationSchemaFailure(
+                    model: model,
+                    modality: modality,
+                    schema: schema,
+                    modelParam: model.id,
+                    includeMedia: allowsLocalMedia
+                  ) else { continue }
+            return argumentShapeReason(provider: provider, tool: tool, failure: failure)
+        }
+        let name = provider.displayName
+        if models.isEmpty {
+            return diagnostics.isEmpty
+                ? "\(name)'s model catalog listed no models."
+                : "\(name) listed models in a format NexGenVideo cannot read."
+        }
+        return "None of the \(models.count) models \(name) listed can run in NexGenVideo."
+    }
+
+    private static func argumentShapeReason(
+        provider: GenerationProvider,
+        tool: String,
+        failure: String
+    ) -> String {
+        "\(provider.displayName)'s \(tool) takes arguments NexGenVideo cannot fill. \(failure)"
     }
 
     /// Page the provider's model-catalog tool, once per modality that has a generate tool (upscale is
