@@ -66,4 +66,18 @@ struct CatalogPublicationTests {
         #expect(running == CatalogDiscoveryProgress(isRunning: true, pendingProviders: [.fal, .runway]))
         #expect(CatalogDiscovery.progress(isRunning: false, catalog: catalog) == .idle)
     }
+
+    @Test("only a pending provider without any discovered models leaves the catalog unknown")
+    func firstCatalogIsAwaitedOnlyWhileNothingIsKnown() throws {
+        let catalog = ModelCatalog()
+        let entry = try #require(FalModelRegistry.model(for: "fal-ai/veo3")?.entry)
+        catalog.setRuntimeCatalogDiscoveryState(RuntimeCatalogDiscoveryState(phase: .refreshing), for: .fal)
+        #expect(CatalogDiscovery.progress(isRunning: true, catalog: catalog).awaitsFirstCatalog(in: catalog))
+        catalog.applyDiscovered([entry], for: .fal)
+        #expect(!CatalogDiscovery.progress(isRunning: true, catalog: catalog).awaitsFirstCatalog(in: catalog),
+            "a persisted listing is used while it refreshes")
+        catalog.setProviderDiscoveryState(.checking, for: .runway)
+        #expect(CatalogDiscovery.progress(isRunning: true, catalog: catalog).awaitsFirstCatalog(in: catalog))
+        #expect(!CatalogDiscovery.progress(isRunning: false, catalog: catalog).awaitsFirstCatalog(in: catalog))
+    }
 }

@@ -23,6 +23,7 @@ final class ToolHarness {
         catalogReadiness: @escaping ToolExecutor.CatalogReadiness = {
             await CatalogDiscovery.ensureCurrent()
         },
+        modelAvailability: ModelAvailabilityGate = .shared,
         isModelEnabled: @escaping @MainActor (String) -> Bool = {
             !ModelPreferences.shared.disabledIds.contains($0)
         },
@@ -38,6 +39,7 @@ final class ToolHarness {
             modelCatalog: modelCatalog,
             productionRouteCandidates: productionRouteCandidates,
             catalogReadiness: catalogReadiness,
+            modelAvailability: modelAvailability,
             isModelEnabled: isModelEnabled,
             phaseMutationRecorder: phaseMutationRecorder
         )

@@ -19,6 +19,12 @@ struct CatalogDiscoveryProgress: Sendable, Equatable {
     let pendingProviders: [GenerationProvider]
 
     static let idle = CatalogDiscoveryProgress(isRunning: false, pendingProviders: [])
+
+    /// A pending provider has no discovered models in `catalog` yet, so what it offers is still unknown.
+    @MainActor
+    func awaitsFirstCatalog(in catalog: ModelCatalog) -> Bool {
+        pendingProviders.contains { catalog.discoveredModelCount(for: $0) == 0 }
+    }
 }
 
 protocol MCPCatalogClient: MCPToolCalling {
@@ -240,7 +246,15 @@ enum CatalogDiscovery {
             let completedWaiters = waiters.values
             waiters.removeAll()
             for waiter in completedWaiters { waiter.resume(returning: true) }
+            ModelAvailabilityGate.shared.passEnded()
         }
+    }
+
+    /// Starts a background pass when the last one is older than `maxAge`; never waits.
+    static func revalidate(maxAge: TimeInterval = 60) {
+        guard !running else { return }
+        if let lastCompletedAt, Date().timeIntervalSince(lastCompletedAt) <= maxAge { return }
+        requestRefresh(forcingRuntimeListings: false)
     }
 
     static func invalidateDetailCache() {

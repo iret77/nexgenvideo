@@ -71,7 +71,10 @@ extension ToolExecutor {
             throw ToolError("Finish the current native decision or generation before preparing a batch.")
         }
         let scope = try GenerationProjectMutationScope(projectHome: home, editor: editor)
-        _ = await catalogReadiness()
+        try await awaitOfferedModels(entries.compactMap { entry -> (ToolName, String?)? in
+            guard let tool = (entry["tool"] as? String).flatMap({ ToolName(rawValue: $0) }) else { return nil }
+            return (tool, (entry["request"] as? [String: Any])?.string("model"))
+        })
         let collector = GenerationBatchPreparation()
         var items: [GenerationBatch.Item] = []
         var recoveries: [String: GenerationBatchRecovery] = [:]
