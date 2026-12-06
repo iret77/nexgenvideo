@@ -70,7 +70,9 @@ final class GenerationBatchCoordinator {
     private(set) var preflighting = false
     @ObservationIgnored private var preflightID = UUID()
     private var preflightApprovedBatchID: String?
-    @ObservationIgnored var catalogReadiness: @MainActor () async -> Void = { _ = await CatalogDiscovery.ensureCurrent() }
+    @ObservationIgnored var catalogReadiness: @MainActor () async -> Void = {
+        _ = await ModelAvailabilityGate.shared.waitUntilUsable { !CatalogDiscovery.progress().awaitsFirstCatalog(in: .shared) }
+    }
     @ObservationIgnored var quoteLoader: GenerationBudgetGuard.QuoteLoader = LiveGenerationPricing.quote
     @ObservationIgnored var providerActivation: @MainActor () -> ProviderActivation = { .current() }
     @ObservationIgnored var modelCatalog: ModelCatalog = .shared

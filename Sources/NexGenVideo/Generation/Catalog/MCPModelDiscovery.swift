@@ -163,14 +163,21 @@ enum MCPModelDiscovery {
     }
 
     /// The generate TOOL that serves each modality — the dispatch target (`providerRef`) a discovered
-    /// model binds to. First generative match per modality wins; editors are ignored.
+    /// model binds to. A tool's name outranks its description; editors are ignored.
     static func generateToolsByModality(_ tools: [MCPProviderClient.DiscoveredTool]) -> [Modality: String] {
-        var out: [Modality: String] = [:]
+        var chosen: [Modality: (tool: String, tier: Int, words: Int)] = [:]
         for tool in tools where isGenerative(name: tool.name, description: tool.description) {
-            guard let m = modality(name: tool.name, description: tool.description), out[m] == nil else { continue }
-            out[m] = tool.name
+            let named = modality(name: tool.name, description: nil)
+            guard let served = named ?? modality(name: tool.name, description: tool.description) else { continue }
+            let words = tool.name.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+            let namesGenerator = named != nil && isGenerative(name: tool.name, description: nil)
+            let tier = !namesGenerator ? 2 : words.contains(served.rawValue) ? 0 : 1
+            // Among description-only matches the listing order decides.
+            let length = namesGenerator ? words.count : 0
+            if let current = chosen[served], (current.tier, current.words) <= (tier, length) { continue }
+            chosen[served] = (tool.name, tier, length)
         }
-        return out
+        return chosen.mapValues { $0.tool }
     }
 
     // MARK: - Model-catalog listing (models_explore-style)
@@ -1186,6 +1193,7 @@ enum MCPModelDiscovery {
                                       providerRef: tool, modelParam: model.id,
                                       mcpMediaRoles: allowsLocalMedia
                                         ? Array(mediaRoles(model)).sorted() : [],
+                                      mcpModelParameters: declaredParameters(model),
                                       productionQualityTargetIDs: productionQualityTargetIDs,
                                       productionInputPolicy: productionInputPolicy(
                                         model,
@@ -1218,10 +1226,7 @@ enum MCPModelDiscovery {
         for (modality, tool) in generateToolsByModality(tools).sorted(by: { $0.value < $1.value })
         where modality != .upscale {
             guard let discoveredTool = tools.first(where: { $0.name == tool }) else { continue }
-            let item = ModelItem(id: tool, name: "\(provider.displayName) \(modality.rawValue.capitalized)",
-                                 description: discoveredTool.description,
-                                 outputType: modality.rawValue, aspectRatios: nil, durations: nil,
-                                 durationRange: nil, parameters: nil, medias: nil, tags: nil)
+            let item = toolOnlyItem(discoveredTool, modality: modality, provider: provider)
             guard generationSchemaSupports(
                 model: item,
                 modality: modality,
@@ -1252,6 +1257,37 @@ enum MCPModelDiscovery {
             }
         }
         return out
+    }
+
+    /// The first tool-only generator whose schema cannot carry a request, with the mapping failure.
+    static func toolOnlySchemaFailure(
+        _ tools: [MCPProviderClient.DiscoveredTool],
+        provider: GenerationProvider
+    ) -> (tool: String, failure: String)? {
+        for (modality, tool) in generateToolsByModality(tools).sorted(by: { $0.value < $1.value })
+        where modality != .upscale {
+            guard let discoveredTool = tools.first(where: { $0.name == tool }),
+                  let failure = generationSchemaFailure(
+                    model: toolOnlyItem(discoveredTool, modality: modality, provider: provider),
+                    modality: modality,
+                    schema: discoveredTool.inputSchema,
+                    modelParam: nil,
+                    includeMedia: false
+                  ) else { continue }
+            return (tool, failure)
+        }
+        return nil
+    }
+
+    private static func toolOnlyItem(
+        _ tool: MCPProviderClient.DiscoveredTool,
+        modality: Modality,
+        provider: GenerationProvider
+    ) -> ModelItem {
+        ModelItem(id: tool.name, name: "\(provider.displayName) \(modality.rawValue.capitalized)",
+                  description: tool.description,
+                  outputType: modality.rawValue, aspectRatios: nil, durations: nil,
+                  durationRange: nil, parameters: nil, medias: nil, tags: nil)
     }
 
     // MARK: - Entry construction
@@ -1659,6 +1695,20 @@ enum MCPModelDiscovery {
         return texts.isEmpty ? nil : texts
     }
 
+    /// The parameters a catalog model declares, as its offer carries them to the request mapper.
+    static func declaredParameters(_ model: ModelItem) -> [MCPModelParameter]? {
+        model.parameters?.compactMap { parameter in
+            guard let name = parameter.name, !name.isEmpty else { return nil }
+            let options = (parameter.options ?? []).map(\.text).filter { !$0.isEmpty }
+            return MCPModelParameter(
+                name: name,
+                options: options.isEmpty ? nil : options,
+                minimum: parameter.min,
+                maximum: parameter.max
+            )
+        }
+    }
+
     private static func mediaRoles(_ model: ModelItem) -> Set<String> {
         Set((model.medias ?? []).flatMap { $0.roles ?? [] }.map { $0.lowercased() })
     }
@@ -1978,14 +2028,40 @@ enum MCPModelDiscovery {
         includeMedia: Bool,
         requiredCandidateNames: Set<String> = []
     ) -> Bool {
+        generationSchemaFailure(
+            model: model,
+            modality: modality,
+            schema: schema,
+            modelParam: modelParam,
+            includeMedia: includeMedia,
+            requiredCandidateNames: requiredCandidateNames
+        ) == nil
+    }
+
+    /// Why the generation schema cannot carry a request for this model, or nil when it can.
+    static func generationSchemaFailure(
+        model: ModelItem,
+        modality: Modality,
+        schema: Value,
+        modelParam: String?,
+        includeMedia: Bool,
+        requiredCandidateNames: Set<String> = []
+    ) -> String? {
         let roles = includeMedia ? Array(mediaRoles(model)).sorted() : []
+        // The listing probe keeps the generic mapping, so an optional setting a tool cannot carry
+        // never hides a model; a request that asks for it fails before submission instead. A route's
+        // required settings are probed against the parameters the model declares.
+        let probesRoute = !requiredCandidateNames.isEmpty
+        let resolution = !probesRoute || requiredCandidateNames.contains("resolution")
+            ? options(model, param: "resolution")?.first : nil
         let params: BackendGenerationParams
         switch modality {
         case .image:
             params = .image(ImageGenerationParams(
                 prompt: "schema preflight", aspectRatio: aspectRatios(model).first ?? "1:1",
-                resolution: options(model, param: "resolution")?.first,
-                quality: options(model, param: "quality")?.first,
+                resolution: resolution,
+                quality: !probesRoute || requiredCandidateNames.contains("quality")
+                    ? options(model, param: "quality")?.first : nil,
                 imageURLs: includeMedia && hasImageMedia(model)
                     ? ["https://example.invalid/reference.jpg"] : [],
                 numImages: 1
@@ -1996,7 +2072,7 @@ enum MCPModelDiscovery {
                 prompt: "schema preflight",
                 duration: .seconds(model.durations?.first ?? model.durationRange?.min ?? 5),
                 aspectRatio: aspectRatios(model).first ?? "16:9",
-                resolution: options(model, param: "resolution")?.first,
+                resolution: resolution,
                 startFrameURL: declared.contains("start_image")
                     ? "https://example.invalid/start.jpg" : nil,
                 endFrameURL: declared.contains("end_image")
@@ -2021,13 +2097,19 @@ enum MCPModelDiscovery {
                 sourceURL: "https://example.invalid/source.png", durationSeconds: 1
             ))
         }
-        return (try? MCPGenerationArguments.make(
-            for: params,
-            model: modelParam,
-            schema: schema,
-            mediaRoles: roles,
-            requiredCandidateNames: requiredCandidateNames
-        )) != nil
+        do {
+            _ = try MCPGenerationArguments.make(
+                for: params,
+                model: modelParam,
+                schema: schema,
+                mediaRoles: roles,
+                modelParameters: probesRoute && modelParam != nil ? declaredParameters(model) : nil,
+                requiredCandidateNames: requiredCandidateNames
+            )
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
     }
 
     private static func productionQualityTargets(

@@ -101,6 +101,8 @@ struct ScriptPanelView: View {
                         .background(AppTheme.Background.raisedColor)
                         .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.md))
                     }
+                } else if let work = editor.phaseWork(for: "script") {
+                    PhaseWorkingView(work: work)
                 } else if !loading {
                     CockpitStateView.empty(icon: "doc.text", title: "No Script yet",
                         message: "The Script turns the approved Treatment into scenes and actions for the Storyboard.")

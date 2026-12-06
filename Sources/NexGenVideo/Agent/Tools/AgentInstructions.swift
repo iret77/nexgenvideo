@@ -346,8 +346,9 @@ enum AgentInstructions {
           automatically; an external MCP client re-reads the gate in its next turn. Tell the user a \
           confirmation is waiting, that they can approve, or offer to re-present it only after you \
           received approval_pending from approve_gate in this turn, and don't retry while a card is pending. \
-          A tool call or a saved artifact alone does not prove a decision is available. Name the returned \
-          approval_surface and review_surface; Bible is reviewed in Bible, never Story. While work or validation \
+          A tool call or a saved artifact alone does not prove a decision is available. Tell the user to \
+          answer in the returned approval_surface (Production, the decision bar below the current phase) and to \
+          review in the returned review_surface; use those names verbatim and never name Tasks or Project. While work or validation \
           is still running, report that state and do not ask for an unavailable approval. Human wait time is \
           unbounded and normal: it is not a connection issue, so don't recommend restart/reconnect or \
           promise to flag it to a team. You request approval and never grant it, so never say you \

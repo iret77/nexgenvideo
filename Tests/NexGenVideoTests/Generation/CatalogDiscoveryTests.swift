@@ -7,87 +7,6 @@ import Testing
 
 @Suite("Catalog discovery coordinator", .serialized)
 struct CatalogDiscoveryTests {
-    private var mappableHiggsfieldResultLifecycle: [MCPProviderClient.DiscoveredTool] {
-        [
-            MCPProviderClient.DiscoveredTool(
-                name: "job_status",
-                description: "Check a generation job.",
-                inputSchema: .object([
-                    "properties": .object([
-                        "job_set_id": .object(["type": .string("string")]),
-                    ]),
-                    "required": .array([.string("job_set_id")]),
-                ])
-            ),
-            MCPProviderClient.DiscoveredTool(
-                name: "job_display",
-                description: "Display completed generation output.",
-                inputSchema: .object([
-                    "properties": .object([
-                        "ids": .object([
-                            "type": .string("array"),
-                            "items": .object(["type": .string("string")]),
-                        ]),
-                    ]),
-                    "required": .array([.string("ids")]),
-                ])
-            ),
-        ]
-    }
-
-    private var mappableHiggsfieldGenerationSchema: Value {
-        .object([
-            "properties": .object([
-                "job_set_type": .object(["type": .string("string")]),
-                "prompt": .object(["type": .string("string")]),
-                "medias": .object([
-                    "type": .string("array"),
-                    "items": .object([
-                        "type": .string("object"),
-                        "properties": .object([
-                            "value": .object(["type": .string("string")]),
-                            "role": .object(["type": .string("string")]),
-                        ]),
-                        "required": .array([.string("value"), .string("role")]),
-                    ]),
-                ]),
-            ]),
-            "required": .array([.string("job_set_type"), .string("prompt")]),
-        ])
-    }
-
-    private var mappableHiggsfieldMediaUpload: [MCPProviderClient.DiscoveredTool] {
-        [
-            MCPProviderClient.DiscoveredTool(
-                name: "media_upload",
-                description: "Create a media upload.",
-                inputSchema: .object([
-                    "properties": .object([
-                        "filename": .object(["type": .string("string")]),
-                        "type": .object(["type": .string("string")]),
-                        "length": .object(["type": .string("integer")]),
-                        "content_type": .object(["type": .string("string")]),
-                    ]),
-                    "required": .array([
-                        .string("filename"), .string("type"), .string("length"),
-                        .string("content_type"),
-                    ]),
-                ])
-            ),
-            MCPProviderClient.DiscoveredTool(
-                name: "media_confirm",
-                description: "Confirm uploaded media.",
-                inputSchema: .object([
-                    "properties": .object([
-                        "media_id": .object(["type": .string("string")]),
-                        "type": .object(["type": .string("string")]),
-                    ]),
-                    "required": .array([.string("media_id"), .string("type")]),
-                ])
-            ),
-        ]
-    }
-
     private func listingPage(
         _ range: Range<Int>,
         hasMore: Bool,
@@ -98,14 +17,10 @@ struct CatalogDiscoveryTests {
         return "{\"items\":[\(items)]\(cursorField),\"has_more\":\(hasMore)}"
     }
 
-    @Test("Higgsfield job-set lifecycle proves an asynchronous media result path")
-    func higgsfieldJobSetLifecycleProvesResultPath() {
-        let generate = MCPProviderClient.DiscoveredTool(
-            name: "generate_image",
-            description: "Generate an image.",
-            inputSchema: mappableHiggsfieldGenerationSchema
-        )
-        let tools = [generate] + mappableHiggsfieldResultLifecycle
+    @Test("Higgsfield's jobs_wait lifecycle proves an asynchronous media result path")
+    func higgsfieldJobsWaitLifecycleProvesResultPath() {
+        let generate = HiggsfieldMCPSurface.generateImage
+        let tools = [generate] + HiggsfieldMCPSurface.lifecycleTools
 
         #expect(MCPGenerationExecutor.hasProvenResultPath(
             generationTool: generate,
@@ -294,30 +209,7 @@ struct CatalogDiscoveryTests {
                     description: "Find generation models.",
                     inputSchema: .object([:])
                 ),
-                MCPProviderClient.DiscoveredTool(
-                    name: "job_status",
-                    description: "Check a generation job.",
-                    inputSchema: .object([
-                        "properties": .object([
-                            "job_set_id": .object(["type": .string("string")]),
-                        ]),
-                        "required": .array([.string("job_set_id")]),
-                    ])
-                ),
-                MCPProviderClient.DiscoveredTool(
-                    name: "job_display",
-                    description: "Display completed generation output.",
-                    inputSchema: .object([
-                        "properties": .object([
-                            "ids": .object([
-                                "type": .string("array"),
-                                "items": .object(["type": .string("string")]),
-                            ]),
-                        ]),
-                        "required": .array([.string("ids")]),
-                    ])
-                ),
-            ]
+            ] + HiggsfieldMCPSurface.lifecycleTools
             self.modelCount = modelCount
             self.failingModelIDs = failingModelIDs
         }
@@ -365,6 +257,22 @@ struct CatalogDiscoveryTests {
         ))
     }
 
+    @Test("A background revalidation keeps verified providers usable; first and forced passes fail closed")
+    func revalidationKeepsVerifiedProviderState() {
+        let ready = ProviderDiscoveryState.ready(modelCount: 3)
+        let stale = ProviderDiscoveryState.stale(modelCount: 3, message: "Some model details could not be refreshed.")
+        #expect(CatalogDiscovery.stateWhileChecking(current: ready, isConfigured: true, revalidating: true) == ready)
+        #expect(CatalogDiscovery.stateWhileChecking(current: stale, isConfigured: true, revalidating: true) == stale)
+        #expect(CatalogDiscovery.stateWhileChecking(current: ready, isConfigured: true, revalidating: false) == .checking)
+        #expect(CatalogDiscovery.stateWhileChecking(current: ready, isConfigured: false, revalidating: true) == .inactive)
+        let unverified: [ProviderDiscoveryState?] = [
+            nil, .inactive, .checking, .actionRequired("Sign in again."), .unavailable("Provider unavailable."),
+        ]
+        for current in unverified {
+            #expect(CatalogDiscovery.stateWhileChecking(current: current, isConfigured: true, revalidating: true) == .checking)
+        }
+    }
+
     @MainActor
     @Test("Catalog discovery combines models and cursor data from every MCP content block")
     func catalogDiscoveryCombinesContentBlocks() async {
@@ -379,7 +287,7 @@ struct CatalogDiscoveryTests {
                 description: "Find generation models.",
                 inputSchema: .object([:])
             ),
-        ] + mappableHiggsfieldResultLifecycle
+        ] + HiggsfieldMCPSurface.lifecycleTools
         let client = StubClient(
             tools: tools,
             pages: [
@@ -422,7 +330,7 @@ struct CatalogDiscoveryTests {
                 description: "Find generation models.",
                 inputSchema: .object([:])
             ),
-        ] + mappableHiggsfieldResultLifecycle
+        ] + HiggsfieldMCPSurface.lifecycleTools
         let client = StubClient(
             tools: tools,
             listing: #"""
@@ -451,7 +359,7 @@ struct CatalogDiscoveryTests {
                 description: "Find generation models.",
                 inputSchema: .object([:])
             ),
-        ] + mappableHiggsfieldResultLifecycle
+        ] + HiggsfieldMCPSurface.lifecycleTools
         let client = StubClient(
             tools: tools,
             pages: [
@@ -492,7 +400,7 @@ struct CatalogDiscoveryTests {
                 description: "Find generation models.",
                 inputSchema: .object([:])
             ),
-        ] + mappableHiggsfieldResultLifecycle
+        ] + HiggsfieldMCPSurface.lifecycleTools
         let client = StubClient(
             tools: tools,
             pages: [
@@ -528,7 +436,7 @@ struct CatalogDiscoveryTests {
                 description: "Find generation models.",
                 inputSchema: .object([:])
             ),
-        ] + mappableHiggsfieldResultLifecycle
+        ] + HiggsfieldMCPSurface.lifecycleTools
         let client = StubClient(
             tools: tools,
             pages: [[
@@ -567,7 +475,7 @@ struct CatalogDiscoveryTests {
                 description: "Find generation models.",
                 inputSchema: .object([:])
             ),
-        ] + mappableHiggsfieldResultLifecycle
+        ] + HiggsfieldMCPSurface.lifecycleTools
         let client = StubClient(
             tools: tools,
             pages: [[
@@ -606,7 +514,7 @@ struct CatalogDiscoveryTests {
                 description: "Find generation models.",
                 inputSchema: .object([:])
             ),
-        ] + mappableHiggsfieldResultLifecycle
+        ] + HiggsfieldMCPSurface.lifecycleTools
         let client = StubClient(
             tools: tools,
             pages: [[
@@ -642,7 +550,7 @@ struct CatalogDiscoveryTests {
                 description: "Find generation models.",
                 inputSchema: .object([:])
             ),
-        ] + mappableHiggsfieldResultLifecycle
+        ] + HiggsfieldMCPSurface.lifecycleTools
         let client = StubClient(
             tools: tools,
             pages: [[
@@ -682,7 +590,7 @@ struct CatalogDiscoveryTests {
                 description: "Find generation models.",
                 inputSchema: .object([:])
             ),
-        ] + mappableHiggsfieldResultLifecycle
+        ] + HiggsfieldMCPSurface.lifecycleTools
         let client = StubClient(
             tools: tools,
             listing: #"{"items":[{"id":"outer-cursor","output_type":"image"}],"next_page_token":"unexpected","data":{"has_more":false}}"#
@@ -714,7 +622,7 @@ struct CatalogDiscoveryTests {
                 description: "Find generation models.",
                 inputSchema: .object([:])
             ),
-        ] + mappableHiggsfieldResultLifecycle
+        ] + HiggsfieldMCPSurface.lifecycleTools
         let client = StubClient(
             tools: tools,
             listing: #"{"items":[{"id":"outer-terminal","output_type":"image"}],"has_more":false,"result":{"next_page_token":"unexpected"}}"#
@@ -750,7 +658,7 @@ struct CatalogDiscoveryTests {
                 description: "Find generation models.",
                 inputSchema: .object([:])
             ),
-        ] + mappableHiggsfieldResultLifecycle
+        ] + HiggsfieldMCPSurface.lifecycleTools
         let client = StubClient(
             tools: tools,
             pages: [
@@ -784,7 +692,7 @@ struct CatalogDiscoveryTests {
                 description: "Find generation models.",
                 inputSchema: .object([:])
             ),
-        ] + mappableHiggsfieldResultLifecycle
+        ] + HiggsfieldMCPSurface.lifecycleTools
         let client = StubClient(
             tools: tools,
             pages: [
@@ -819,7 +727,7 @@ struct CatalogDiscoveryTests {
                 description: "Find generation models.",
                 inputSchema: .object([:])
             ),
-        ] + mappableHiggsfieldResultLifecycle
+        ] + HiggsfieldMCPSurface.lifecycleTools
         let client = StubClient(
             tools: tools,
             listing: #"{"items":[],"has_more":false}"#
@@ -847,7 +755,7 @@ struct CatalogDiscoveryTests {
                 description: "Find generation models.",
                 inputSchema: .object([:])
             ),
-        ] + mappableHiggsfieldResultLifecycle
+        ] + HiggsfieldMCPSurface.lifecycleTools
         let client = StubClient(
             tools: tools,
             pages: [
@@ -880,7 +788,7 @@ struct CatalogDiscoveryTests {
                 description: "Find generation models.",
                 inputSchema: .object([:])
             ),
-        ] + mappableHiggsfieldResultLifecycle
+        ] + HiggsfieldMCPSurface.lifecycleTools
         let client = StubClient(
             tools: tools,
             listing: #"{"items":[{"id":"contradictory","output_type":"image"}],"has_more":false,"next_page_token":"unexpected"}"#
@@ -916,7 +824,7 @@ struct CatalogDiscoveryTests {
                 description: "Find generation models.",
                 inputSchema: .object([:])
             ),
-        ] + mappableHiggsfieldResultLifecycle
+        ] + HiggsfieldMCPSurface.lifecycleTools
         let client = StubClient(
             tools: tools,
             listing: listingPage(0..<401, hasMore: false)
@@ -957,7 +865,7 @@ struct CatalogDiscoveryTests {
                 description: "Find generation models.",
                 inputSchema: .object([:])
             ),
-        ] + mappableHiggsfieldResultLifecycle
+        ] + HiggsfieldMCPSurface.lifecycleTools
         let client = StubClient(
             tools: tools,
             pages: [
@@ -997,7 +905,7 @@ struct CatalogDiscoveryTests {
                 description: "Find generation models.",
                 inputSchema: .object([:])
             ),
-        ] + mappableHiggsfieldResultLifecycle
+        ] + HiggsfieldMCPSurface.lifecycleTools
         let client = StubClient(
             tools: tools,
             listing: listingPage(0..<400, hasMore: false)
@@ -1111,7 +1019,7 @@ struct CatalogDiscoveryTests {
                 description: "Find generation models.",
                 inputSchema: .object([:])
             ),
-        ] + mappableHiggsfieldResultLifecycle + mappableHiggsfieldMediaUpload
+        ] + HiggsfieldMCPSurface.lifecycleTools + HiggsfieldMCPSurface.mediaUploadTools
         let initialClient = StubClient(
             tools: tools,
             listing: #"{"items":[{"id":"detail-jobset","name":"Initial","output_type":"image"}]}"#,
@@ -1171,7 +1079,7 @@ struct CatalogDiscoveryTests {
                 description: "Find generation models.",
                 inputSchema: .object([:])
             ),
-        ] + mappableHiggsfieldResultLifecycle + mappableHiggsfieldMediaUpload
+        ] + HiggsfieldMCPSurface.lifecycleTools + HiggsfieldMCPSurface.mediaUploadTools
         let initialClient = StubClient(
             tools: tools,
             listing: #"{"items":[{"id":"detail-constraints","name":"Initial","output_type":"image"}]}"#,
@@ -1249,145 +1157,151 @@ struct CatalogDiscoveryTests {
     }
 
     @MainActor
-    @Test("Higgsfield's current catalog supports reference image requests")
+    @Test("Higgsfield's live surface publishes its catalog with a params request path")
     func higgsfieldCurrentMCPModelsRemainAvailable() async throws {
-        let generationSchema: Value = .object([
-            "properties": .object([
-                "job_set_type": .object(["type": .string("string")]),
-                "prompt": .object(["type": .string("string")]),
-                "medias": .object([
-                    "type": .string("array"),
-                    "items": .object([
-                        "type": .string("object"),
-                        "properties": .object([
-                            "value": .object(["type": .string("string")]),
-                            "role": .object(["type": .string("string")]),
-                        ]),
-                        "required": .array([.string("value"), .string("role")]),
-                    ]),
-                ]),
-            ]),
-            "required": .array([.string("job_set_type"), .string("prompt")]),
-        ])
-        let uploadSchema: Value = .object([
-            "properties": .object([
-                "filename": .object(["type": .string("string")]),
-                "type": .object(["type": .string("string")]),
-                "length": .object(["type": .string("integer")]),
-                "content_type": .object(["type": .string("string")]),
-            ]),
-            "required": .array([
-                .string("filename"), .string("type"), .string("length"),
-                .string("content_type"),
-            ]),
-        ])
-        let confirmSchema: Value = .object([
-            "properties": .object([
-                "media_id": .object(["type": .string("string")]),
-                "type": .object(["type": .string("string")]),
-            ]),
-            "required": .array([.string("media_id"), .string("type")]),
-        ])
-        let tools = [
-            MCPProviderClient.DiscoveredTool(
-                name: "generate_image",
-                description: "Generate an image.",
-                inputSchema: generationSchema
-            ),
-            MCPProviderClient.DiscoveredTool(
-                name: "models_explore",
-                description: "Find generation models.",
-                inputSchema: .object([:])
-            ),
-            MCPProviderClient.DiscoveredTool(
-                name: "job_status",
-                description: "Check a generation job.",
-                inputSchema: .object([
-                    "properties": .object([
-                        "job_set_id": .object(["type": .string("string")]),
-                    ]),
-                    "required": .array([.string("job_set_id")]),
-                ])
-            ),
-            MCPProviderClient.DiscoveredTool(
-                name: "job_display",
-                description: "Display completed generation output.",
-                inputSchema: .object([
-                    "properties": .object([
-                        "ids": .object([
-                            "type": .string("array"),
-                            "items": .object(["type": .string("string")]),
-                        ]),
-                    ]),
-                    "required": .array([.string("ids")]),
-                ])
-            ),
-            MCPProviderClient.DiscoveredTool(
-                name: "media_upload",
-                description: "Create a media upload.",
-                inputSchema: uploadSchema
-            ),
-            MCPProviderClient.DiscoveredTool(
-                name: "media_confirm",
-                description: "Confirm uploaded media.",
-                inputSchema: confirmSchema
-            ),
-        ]
-        let listing = #"""
-        {"data":{"models":[
-          {"job_set_type":"nano_banana_2","name":"Nano Banana Pro","type":"image","aspect_ratios":["1:1","16:9"],
-           "medias":[{"name":"medias","type":"image","roles":["image"],"min":0}]},
-          {"job_set_type":"gpt_image_2","name":"GPT Image 2","type":"image","aspect_ratios":["1:1","16:9"]}
-        ],"has_more":false}}
-        """#
+        let tools = [HiggsfieldMCPSurface.generateImage, HiggsfieldMCPSurface.modelsExplore]
+            + HiggsfieldMCPSurface.lifecycleTools + HiggsfieldMCPSurface.mediaUploadTools
         let client = StubClient(
             tools: tools,
-            listing: listing,
+            listing: HiggsfieldMCPSurface.imageModelListing,
             details: [
-                "nano_banana_2": #"{"job_set_type":"nano_banana_2","type":"image","constraints":["At most 14 image references are allowed."],"medias":[{"name":"medias","type":"image","roles":["image"],"min":0}]}"#,
-                "gpt_image_2": #"{"job_set_type":"gpt_image_2","type":"image","medias":[{"name":"medias","type":"image","roles":["image"],"min":0}]}"#,
+                "gpt_image_2_6": HiggsfieldMCPSurface.gptImage26Detail,
+                "gpt_image_2_6_flare": HiggsfieldMCPSurface.gptImage26FlareDetail,
             ]
         )
 
-        let entries = await CatalogDiscovery.discover(.higgsfield, client: client)
+        let result = await CatalogDiscovery.discoverResult(.higgsfield, client: client)
         let snapshot = await client.snapshot()
 
-        #expect(Set(entries.map(\.displayName)) == ["Nano Banana Pro", "GPT Image 2"])
-        #expect(entries.allSatisfy { $0.kind == .image })
-        #expect(entries.allSatisfy { entry in
-            entry.offers == [ProviderOffer(
-                provider: .higgsfield,
-                transport: .mcp,
-                providerRef: "generate_image",
-                modelParam: entry.id,
-                mcpMediaRoles: ["image"]
-            )]
-        })
-        for entry in entries {
-            guard case .image(let caps) = entry.uiCapabilities else {
-                Issue.record("Expected image capabilities")
+        #expect(Set(result.entries.map(\.id)) == ["gpt_image_2_6", "gpt_image_2_6_flare"])
+        #expect(Set(result.entries.map(\.displayName)) == ["GPT Image 2.6", "GPT Image 2.6 Flare"])
+        #expect(result.entries.allSatisfy { $0.kind == .image })
+        #expect(result.emptyReason == nil)
+        for entry in result.entries {
+            let offer = try #require(entry.offers?.first)
+            #expect(offer.provider == .higgsfield)
+            #expect(offer.transport == .mcp)
+            #expect(offer.providerRef == "generate_image")
+            #expect(offer.modelParam == entry.id)
+            #expect(offer.mcpMediaRoles == ["image_references"])
+            #expect(offer.mcpModelParameters?.map(\.name) == [
+                "quality", "resolution", "background", "batch_size", "output_format", "size",
+                "frame_count", "frame_duration_ms",
+            ])
+            // Quality now reaches the model, so production routes may target it.
+            #expect(offer.productionQualityTargetIDs == ["low", "medium", "high", "xhigh", "max"])
+            let arguments = try MCPGenerationArguments.make(
+                for: .image(ImageGenerationParams(
+                    prompt: "compiled anchor",
+                    aspectRatio: "16:9",
+                    resolution: "4k",
+                    quality: "high",
+                    imageURLs: ["media-1"],
+                    numImages: 1
+                )),
+                model: offer.modelParam,
+                schema: HiggsfieldMCPSurface.generateImageSchema,
+                mediaRoles: offer.mcpMediaRoles,
+                modelParameters: offer.mcpModelParameters
+            )
+            guard case .object(let params)? = arguments["params"] else {
+                Issue.record("Expected the request inside params")
                 continue
             }
-            let model = ImageModelConfig(entry: entry, caps: caps)
-            if entry.id == "nano_banana_2" {
-                #expect(model.referenceImageLimit == .bounded(14))
-            } else {
-                guard case .capabilityProfile(let maximum) = model.referenceImageLimit else {
-                    Issue.record("Expected the intrinsic capability profile to bound references")
-                    continue
-                }
-                #expect(maximum >= 4)
-            }
-            #expect(model.validate(
-                aspectRatio: "16:9",
-                resolution: nil,
-                quality: nil,
-                imageRefCount: 4,
-                numImages: 1
-            ) == nil)
+            #expect(params["model"] == .string(entry.id))
+            #expect(params["resolution"] == .string("4k"))
+            #expect(params["quality"] == .string("high"))
+            #expect(params["batch_size"] == .int(1))
+            #expect(params["medias"] == .array([
+                .object(["value": .string("media-1"), "role": .string("image_references")]),
+            ]))
         }
         #expect(snapshot.calls == ["models_explore", "models_explore", "models_explore"])
         #expect(snapshot.disconnected)
+    }
+
+    @MainActor
+    @Test("A surface without a job-status tool names that gap instead of the sign-in hint")
+    func missingStatusToolNamesTheGap() async {
+        // How Build 168 saw Higgsfield's surface: generators and job_display, no status tool it knew.
+        let tools = [
+            HiggsfieldMCPSurface.generateImage,
+            HiggsfieldMCPSurface.modelsExplore,
+            HiggsfieldMCPSurface.jobDisplay,
+        ]
+        let client = StubClient(tools: tools, listing: HiggsfieldMCPSurface.imageModelListing)
+        let reason = "Higgsfield's generation tools offer no result path NexGenVideo can follow: no job-status tool."
+
+        let result = await CatalogDiscovery.discoverResult(.higgsfield, client: client)
+        let state = CatalogDiscovery.oauthDiscoveryState(
+            oauthConnected: true,
+            wasConfigured: true,
+            publication: .publish,
+            retainedModelCount: 0,
+            publishedModelCount: result.entries.count,
+            detailEnrichmentIsComplete: result.detailEnrichmentIsComplete,
+            emptyReason: result.emptyReason
+        )
+
+        #expect(result.entries.isEmpty)
+        #expect(result.emptyReason == reason)
+        #expect(state == .unavailable(reason))
+        #expect(await client.snapshot().calls.isEmpty)
+    }
+
+    @MainActor
+    @Test("A generation schema NexGenVideo cannot fill is named with its tool and field")
+    func unfillableGenerationArgumentsNameTheField() async {
+        let generate = MCPProviderClient.DiscoveredTool(
+            name: "generate_image",
+            description: "Generate an image.",
+            inputSchema: HiggsfieldMCPSurface.value(#"""
+            {"type":"object","required":["params"],"properties":{"params":{"anyOf":[
+              {"type":"object","required":["model","prompt","workspace_id"],"properties":{
+                "model":{"type":"string"},"prompt":{"type":"string"},"workspace_id":{"type":"string"}}},
+              {"type":"object","required":["ref"],"properties":{"ref":{"type":"string"}}}]}}}
+            """#)
+        )
+        let tools = [generate, HiggsfieldMCPSurface.modelsExplore]
+            + HiggsfieldMCPSurface.lifecycleTools + HiggsfieldMCPSurface.mediaUploadTools
+        let client = StubClient(
+            tools: tools,
+            listing: HiggsfieldMCPSurface.imageModelListing,
+            details: [
+                "gpt_image_2_6": HiggsfieldMCPSurface.gptImage26Detail,
+                "gpt_image_2_6_flare": HiggsfieldMCPSurface.gptImage26FlareDetail,
+            ]
+        )
+
+        let result = await CatalogDiscovery.discoverResult(.higgsfield, client: client)
+
+        #expect(result.entries.isEmpty)
+        #expect(result.emptyReason
+            == "Higgsfield's generate_image takes arguments NexGenVideo cannot fill. Required fields cannot be mapped: params.workspace_id.")
+    }
+
+    @MainActor
+    @Test("A connected provider without models shows the discovery's reason")
+    func emptyDiscoveryStateCarriesItsReason() {
+        func state(connected: Bool = true, published: Int, reason: String?) -> ProviderDiscoveryState {
+            CatalogDiscovery.oauthDiscoveryState(
+                oauthConnected: connected,
+                wasConfigured: true,
+                publication: .publish,
+                retainedModelCount: 0,
+                publishedModelCount: published,
+                detailEnrichmentIsComplete: true,
+                emptyReason: reason
+            )
+        }
+        let reason = "Higgsfield's MCP exposes no generation tool NexGenVideo recognizes."
+
+        #expect(state(published: 0, reason: reason) == .unavailable(reason))
+        #expect(state(published: 0, reason: nil)
+            == .unavailable("Model discovery failed. Check the connection or sign in again."))
+        #expect(state(published: 2, reason: nil) == .ready(modelCount: 2))
+        #expect(state(connected: false, published: 0, reason: reason)
+            == .actionRequired("Sign in again to refresh this provider's models."))
     }
 
     @MainActor
@@ -1397,14 +1311,14 @@ struct CatalogDiscoveryTests {
             MCPProviderClient.DiscoveredTool(
                 name: "generate_video",
                 description: "Generate a video.",
-                inputSchema: mappableHiggsfieldGenerationSchema
+                inputSchema: HiggsfieldMCPSurface.generateVideoSchema
             ),
             MCPProviderClient.DiscoveredTool(
                 name: "models_explore",
                 description: "Find generation models.",
                 inputSchema: .object([:])
             ),
-        ] + mappableHiggsfieldResultLifecycle + mappableHiggsfieldMediaUpload
+        ] + HiggsfieldMCPSurface.lifecycleTools + HiggsfieldMCPSurface.mediaUploadTools
         let client = StubClient(
             tools: tools,
             listing: #"{"items":[{"id":"seedance_2_0","name":"Seedance 2.0","output_type":"video"},{"id":"cinematic_studio_video_3_5","name":"Cinematic Studio 3.5","output_type":"video"},{"id":"gemini_omni","name":"Gemini Omni","output_type":"video"}]}"#,
@@ -1529,14 +1443,14 @@ struct CatalogDiscoveryTests {
             MCPProviderClient.DiscoveredTool(
                 name: "generate_image",
                 description: "Generate an image.",
-                inputSchema: mappableHiggsfieldGenerationSchema
+                inputSchema: HiggsfieldMCPSurface.generateImageSchema
             ),
             MCPProviderClient.DiscoveredTool(
                 name: "models_explore",
                 description: "Find generation models.",
                 inputSchema: .object([:])
             ),
-        ] + mappableHiggsfieldResultLifecycle + mappableHiggsfieldMediaUpload
+        ] + HiggsfieldMCPSurface.lifecycleTools + HiggsfieldMCPSurface.mediaUploadTools
         let client = StubClient(
             tools: tools,
             listing: #"{"items":[{"id":"partial-image","output_type":"image","medias":[{"name":"medias","type":"image","roles":["image"]}]}]}"#,
@@ -1744,7 +1658,7 @@ struct CatalogDiscoveryTests {
                 description: "Find generation models.",
                 inputSchema: .object([:])
             ),
-        ] + mappableHiggsfieldResultLifecycle
+        ] + HiggsfieldMCPSurface.lifecycleTools
         let client = StubClient(
             tools: tools,
             listing: #"{"items":[{"id":"higgsfield-image","output_type":"image"}]}"#

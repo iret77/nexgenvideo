@@ -386,6 +386,10 @@ enum AppTheme {
         static let projectActivityCostWidth: CGFloat = 108
         static let tourStageHeight: CGFloat = 300
         static let exportSidebarWidth: CGFloat = 360
+        /// Export settings label column. Rows put the label above the control when the control column
+        /// would be narrower than `exportSettingControlMinWidth`, which fits the longest format name.
+        static let exportSettingLabelWidth: CGFloat = 84
+        static let exportSettingControlMinWidth: CGFloat = 190
         static let exportWindow = CGSize(width: 860, height: 560)
         static let generationMentionMinWidth: CGFloat = 160
         static let generationMentionPopoverMinWidth: CGFloat = 180
@@ -661,6 +665,18 @@ enum AppTheme {
         static let shimmerDuration: Double = 1.35
         static let shimmerWidthFraction: CGFloat = 0.45
         static let shimmerRotationDegrees: Double = 18
+    }
+
+    /// The Production working state: a phase result taking shape while the AI works on it.
+    enum WorkingState {
+        static let skeletonMaxWidth: CGFloat = 620
+        static let skeletonHeadingHeight: CGFloat = 14
+        static let skeletonLineHeight: CGFloat = 10
+        static let skeletonTileHeight: CGFloat = 54
+        static let skeletonTileCount = 3
+        static let skeletonHeadingFraction: CGFloat = 0.3
+        static let skeletonLineFractions: [CGFloat] = [0.92, 0.84]
+        static let skeletonClosingFraction: CGFloat = 0.7
     }
 
     // MARK: - Shadows

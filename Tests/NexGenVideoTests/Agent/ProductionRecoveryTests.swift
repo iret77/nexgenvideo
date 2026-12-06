@@ -316,6 +316,8 @@ struct ProductionRecoveryTests {
         ])
         try PipelineReferenceRouteContract.validate([input], routes: [route], discoveryComplete: false)
         try PipelineReferenceRouteContract.validate([input], check: .storedDemands)
+        #expect(!PipelineReferenceRouteContract.routesBind([input], routes: []), "only a missing route waits for discovery")
+        #expect(PipelineReferenceRouteContract.routesBind([input], routes: [route]))
     }
 
     @Test("Render resolves the retired anchor slot to the offered reference-image slot")

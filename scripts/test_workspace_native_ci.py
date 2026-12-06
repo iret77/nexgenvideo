@@ -718,7 +718,14 @@ class LegacyCaseObservationTests(unittest.TestCase):
 
     def analysis_rows(self):
         return [{"event": "analysis-interaction", "selectedStart": 6.0, "playedPosition": 6.4, "zoom": 2.0,
-                 "initialWidth": 400.0, "zoomedWidth": 800.0, "fittedWidth": 400.0,
+                 "initialWidth": 400.0, "zoomedWidth": 800.0, "fittedWidth": 400.0, "zoom4Width": 1600.0,
+                 "laneSeeks": [
+                     {"lane": "analysis.energy", "zoom": 4, "target": 1.5, "position": 1.502, "selectedStart": 0.0},
+                     {"lane": "analysis.grid", "zoom": 4, "target": 4.5, "position": 4.497, "selectedStart": 0.0},
+                     {"lane": "analysis.waveform", "zoom": 4, "target": 9, "position": 9.001, "selectedStart": 6.0},
+                     {"lane": "analysis.grid", "zoom": 1, "target": 3, "position": 3.01, "selectedStart": 0.0},
+                 ],
+                 "scrubPlayedPosition": 9.3,
                  "fitRestored": True, "changedSourceDisabled": True, "savedProjectUnchanged": True,
                  "projectSHA256Before": "1" * 64, "projectSHA256After": "1" * 64,
                  "screenshots": [self.image(f"analysis-{index}.png") for index in range(3)]}, self.completed("analysis")]
@@ -734,6 +741,13 @@ class LegacyCaseObservationTests(unittest.TestCase):
                 "other start": change("selectedStart", 5.5),
                 "project bytes changed": change("projectSHA256After", "2" * 64),
                 "changed source still enabled": change("changedSourceDisabled", False),
+                "zoom 4 did not widen the lanes": change("zoom4Width", 1200.0),
+                "lane click missed its time": lambda changed: changed[0]["laneSeeks"][2].__setitem__("position", 6.0),
+                "lane click kept the old section": lambda changed: changed[0]["laneSeeks"][2].__setitem__("selectedStart", 0.0),
+                "zoomed lane click skipped": lambda changed: changed[0]["laneSeeks"].pop(1),
+                "lane click at another zoom": lambda changed: changed[0]["laneSeeks"][0].__setitem__("zoom", 1),
+                "playback restarted elsewhere": change("scrubPlayedPosition", 6.2),
+                "playback never left the lane position": change("scrubPlayedPosition", 9.0),
             })
 
     def provenance_rows(self):

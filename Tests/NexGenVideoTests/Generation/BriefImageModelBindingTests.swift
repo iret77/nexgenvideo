@@ -352,7 +352,6 @@ struct BriefImageModelBindingTests {
                 endpoint: modelID,
                 binding: binding
             ),
-            credits: nil,
             requiresCatalogAvailability: false
         )
     }

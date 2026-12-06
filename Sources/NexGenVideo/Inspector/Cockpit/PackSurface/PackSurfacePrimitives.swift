@@ -126,14 +126,14 @@ struct PackSurfaceKeyValueList: View {
 }
 
 /// The beat grid: section bands across the top, beat ticks below, downbeats emphasized. Drawn on a
-/// Canvas so hundreds of beats render as marks, not hundreds of views.
+/// Canvas so hundreds of beats render as marks, not hundreds of views. Time labels and seeking belong to
+/// the enclosing analysis lanes (`AnalysisTimeRuler`), so every lane shares one scale.
 struct BeatTimeline: View {
     let duration: Double
     let beats: [Double]
     let downbeats: [Double]
     let sections: [AnalysisSurfaceData.Section]
     var selectedSectionIndex: Int? = nil
-    var onSelectSection: ((AnalysisSurfaceData.Section) -> Void)? = nil
 
     static func section(atFraction fraction: Double, duration: Double,
                         sections: [AnalysisSurfaceData.Section]) -> AnalysisSurfaceData.Section? {
@@ -147,69 +147,42 @@ struct BeatTimeline: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-            Canvas { ctx, size in
-                guard duration.isFinite, duration > 0 else { return }
-                let w = size.width, h = size.height
-                let bandHeight = AppTheme.ComponentSize.beatTimelineBandHeight
-                func x(_ t: Double) -> CGFloat { CGFloat(min(max(t, 0), duration) / duration) * w }
+        Canvas { ctx, size in
+            guard duration.isFinite, duration > 0 else { return }
+            let w = size.width, h = size.height
+            let bandHeight = AppTheme.ComponentSize.beatTimelineBandHeight
+            func x(_ t: Double) -> CGFloat { CGFloat(min(max(t, 0), duration) / duration) * w }
 
-                for section in sections {
-                    let x0 = x(section.start), x1 = x(section.end)
-                    let rect = CGRect(x: x0, y: 0, width: max(1, x1 - x0), height: bandHeight)
-                    ctx.fill(Path(rect), with: .color(PackSurfacePalette.section(section.index).opacity(AppTheme.Opacity.prominent)))
-                    if section.index == selectedSectionIndex {
-                        ctx.stroke(Path(rect.insetBy(dx: AppTheme.BorderWidth.thin, dy: AppTheme.BorderWidth.thin)),
-                            with: .color(AppTheme.Text.primaryColor), lineWidth: AppTheme.BorderWidth.medium)
-                    }
-                }
-                let top = bandHeight + AppTheme.Spacing.xs
-                for beat in beats {
-                    var path = Path()
-                    path.move(to: CGPoint(x: x(beat), y: top + (h - top) * 0.55))
-                    path.addLine(to: CGPoint(x: x(beat), y: h))
-                    ctx.stroke(path, with: .color(AppTheme.Text.mutedColor), lineWidth: AppTheme.BorderWidth.thin)
-                }
-                for downbeat in downbeats {
-                    var path = Path()
-                    path.move(to: CGPoint(x: x(downbeat), y: top))
-                    path.addLine(to: CGPoint(x: x(downbeat), y: h))
-                    ctx.stroke(path, with: .color(AppTheme.Accent.timecodeColor), lineWidth: AppTheme.BorderWidth.medium)
+            for section in sections {
+                let x0 = x(section.start), x1 = x(section.end)
+                let rect = CGRect(x: x0, y: 0, width: max(1, x1 - x0), height: bandHeight)
+                ctx.fill(Path(rect), with: .color(PackSurfacePalette.section(section.index).opacity(AppTheme.Opacity.prominent)))
+                if section.index == selectedSectionIndex {
+                    ctx.stroke(Path(rect.insetBy(dx: AppTheme.BorderWidth.thin, dy: AppTheme.BorderWidth.thin)),
+                        with: .color(AppTheme.Text.primaryColor), lineWidth: AppTheme.BorderWidth.medium)
                 }
             }
-            .frame(height: AppTheme.ComponentSize.packSurfaceRowHeight)
-            .background(AppTheme.Background.surfaceColor)
-            .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.sm))
-            .overlay(
-                RoundedRectangle(cornerRadius: AppTheme.Radius.sm)
-                    .strokeBorder(AppTheme.Border.subtleColor, lineWidth: AppTheme.BorderWidth.hairline)
-            )
-            .overlay {
-                GeometryReader { geometry in
-                    AppTheme.Background.clearColor
-                        .contentShape(Rectangle())
-                        .gesture(SpatialTapGesture().onEnded { event in
-                            guard geometry.size.width > 0,
-                                  let section = Self.section(atFraction: Double(event.location.x / geometry.size.width),
-                                    duration: duration, sections: sections) else { return }
-                            onSelectSection?(section)
-                        })
-                }
+            let top = bandHeight + AppTheme.Spacing.xs
+            for beat in beats {
+                var path = Path()
+                path.move(to: CGPoint(x: x(beat), y: top + (h - top) * 0.55))
+                path.addLine(to: CGPoint(x: x(beat), y: h))
+                ctx.stroke(path, with: .color(AppTheme.Text.mutedColor), lineWidth: AppTheme.BorderWidth.thin)
             }
-            ruler
-        }
-    }
-
-    private var ruler: some View {
-        HStack(spacing: AppTheme.Spacing.none) {
-            ForEach(0..<5) { i in
-                Text(PackSurfaceFormat.mmss(duration * Double(i) / 4))
-                    .interfaceFont(size: AppTheme.Typography.metadata)
-                    .foregroundStyle(AppTheme.Text.mutedColor)
-                    .monospacedDigit()
-                    .frame(maxWidth: .infinity, alignment: i == 0 ? .leading : (i == 4 ? .trailing : .center))
+            for downbeat in downbeats {
+                var path = Path()
+                path.move(to: CGPoint(x: x(downbeat), y: top))
+                path.addLine(to: CGPoint(x: x(downbeat), y: h))
+                ctx.stroke(path, with: .color(AppTheme.Accent.timecodeColor), lineWidth: AppTheme.BorderWidth.medium)
             }
         }
+        .frame(height: AppTheme.ComponentSize.packSurfaceRowHeight)
+        .background(AppTheme.Background.surfaceColor)
+        .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.sm))
+        .overlay(
+            RoundedRectangle(cornerRadius: AppTheme.Radius.sm)
+                .strokeBorder(AppTheme.Border.subtleColor, lineWidth: AppTheme.BorderWidth.hairline)
+        )
     }
 }
 

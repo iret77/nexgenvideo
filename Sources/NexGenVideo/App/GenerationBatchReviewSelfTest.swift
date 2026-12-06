@@ -624,7 +624,7 @@ enum GenerationBatchReviewSelfTest {
         let target = ResolvedGenerationTarget(modelId: package.payload.target.modelId,
             provider: package.payload.target.provider, endpoint: package.payload.target.endpoint, binding: nil)
         let option = SpendOption(modelId: target.modelId, modelName: "Reference image model", target: target,
-            credits: nil, requiresCatalogAvailability: false, generationPackage: package)
+            requiresCatalogAvailability: false, generationPackage: package)
         let approval = SpendApproval(id: UUID().uuidString, recommendedOptionId: option.id,
             options: [option], actionLabel: "Generate image", requiresGenerationPackage: true)
         let host = NSHostingView(rootView: VStack(spacing: AppTheme.Spacing.none) {

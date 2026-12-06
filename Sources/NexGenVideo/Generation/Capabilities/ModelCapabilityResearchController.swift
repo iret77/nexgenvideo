@@ -108,15 +108,18 @@ enum ModelCapabilityResearchTargetBuilder {
         records: [ModelCapabilityResearchOverlayRecordV1],
         corpus: ModelCapabilityCorpusDocument?,
         now: Date = Date(),
-        activation: ProviderActivation = .current()
+        activation: ProviderActivation = .current(),
+        modelIDs: Set<String>? = nil
     ) -> [ModelCapabilityResearchTargetV1] {
         guard let corpus else { return [] }
         var result: [ModelCapabilityResearchTargetV1] = []
         var seen = Set<String>()
-        for modelID in catalog.curatedOfferingCapabilitiesByModelID.keys.sorted() {
+        let curated = catalog.curatedOfferingCapabilitiesByModelID
+        let candidateIDs = modelIDs.map { ids in ids.filter { curated[$0] != nil }.sorted() } ?? curated.keys.sorted()
+        for modelID in candidateIDs {
             let runnable = catalog.settingsBindings(forModelID: modelID, activation: activation)
             guard !runnable.isEmpty,
-                  let capabilities = catalog.curatedOfferingCapabilitiesByModelID[modelID],
+                  let capabilities = curated[modelID],
                   let capability = capabilities.first(where: { capability in
                       runnable.contains { binding in
                           binding.provider.rawValue == capability.offering.providerID

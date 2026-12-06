@@ -62,7 +62,8 @@ struct GeneratingOverlay: View {
     }
 }
 
-private struct ShimmerModifier: ViewModifier {
+/// A light sweep across placeholder content; callers pass `active: false` for Reduce Motion.
+struct ShimmerModifier: ViewModifier {
     let active: Bool
 
     @State private var phase: CGFloat = -1
@@ -105,7 +106,7 @@ private struct ShimmerModifier: ViewModifier {
     }
 }
 
-private extension View {
+extension View {
     func shimmering(active: Bool) -> some View {
         modifier(ShimmerModifier(active: active))
     }

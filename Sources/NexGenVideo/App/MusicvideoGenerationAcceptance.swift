@@ -122,7 +122,8 @@ enum MusicvideoGenerationAcceptance {
         let run = Run(evidenceURL: evidenceURL)
         let makeExecutor: @MainActor (EditorViewModel) -> ToolExecutor = { editor in
             ToolExecutor(editor: editor, providerActivation: { activation }, modelCatalog: catalog,
-                productionRouteCandidates: { _ in candidates }, catalogReadiness: { true }, isModelEnabled: { _ in true })
+                productionRouteCandidates: { _ in candidates }, catalogReadiness: { true },
+                modelAvailability: ModelAvailabilityGate(), isModelEnabled: { _ in true })
         }
         let scenario = FullflowAcceptanceFixture.GeneratedShotScenario(modeID: mode, makeExecutor: makeExecutor) { editor, outputURL in
             guard let home = editor.workingRoot, let root = DataRootResolver.dataRoot(of: home) else {
@@ -185,7 +186,7 @@ enum MusicvideoGenerationAcceptance {
                 throw FullflowAcceptanceFixture.Failure("The real document has no recording-runtime chat session.")
             }
             let option = SpendOption(modelId: modelID, modelName: model.displayName, target: selection.target,
-                credits: nil, requiresCatalogAvailability: true, generationPackage: package)
+                requiresCatalogAvailability: true, generationPackage: package)
             _ = try editor.agentService.presentGenerationBatch(batch,
                 recoveries: [item.id: GenerationBatchRecovery(options: [option]) { currentEditor, _ in
                     try await GenerationController.prepareReviewPackage(prepared, editor: currentEditor, quoteLoader: noPrice)

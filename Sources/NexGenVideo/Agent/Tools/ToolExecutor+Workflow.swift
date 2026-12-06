@@ -1249,9 +1249,8 @@ extension ToolExecutor {
             "request_id": pending.id,
             "phase": pending.phase,
             "requested_phase": requestedPhase,
-            "approval_surface": "Tasks",
-            "review_surface": PipelineSurfaceRouting.reviewDestinationLabel(for: pending.phase,
-                contract: editor?.uiContract, availablePackSurfaces: editor?.availableCockpitPackSurfaces ?? []),
+            "approval_surface": PipelineSurfaceRouting.agentApprovalSurface,
+            "review_surface": PipelineSurfaceRouting.agentReviewSurface(for: pending.phase),
             "new_request": request.isNew,
             "message": message,
         ])
@@ -1619,7 +1618,7 @@ extension ToolExecutor {
                     "delivery_mode": "timeline_animated_still", "video_generation_required": false,
                     "instruction": "Record this shot with record_render; the host reuses its exact approved Frames image without another generation."])
             }
-            _ = await catalogReadiness()
+            try await awaitProviderCatalogs()
             _ = try await PipelineProductionInputMaterializer.prepare(shotID: shot.id, editor: editor,
                 catalog: editor.generationBatchCoordinator.modelCatalog)
             guard let review = try PipelineRenderReviewWriter.loadIfPresent(dataRoot: root),
@@ -1738,7 +1737,7 @@ extension ToolExecutor {
         if phase != "frames",
            shot.sourceMode != .imported,
            deliveryMode != .timelineAnimatedStill {
-            _ = await catalogReadiness()
+            try await awaitProviderCatalogs()
             do {
                 try await PipelineProductionInputsWriter.refresh(
                     shotID: shotId,

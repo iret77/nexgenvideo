@@ -57,6 +57,20 @@ struct MCPModelDiscoveryTests {
         #expect(byModality.count == 3)
     }
 
+    /// On the live surface a description names other modalities ("animated GIF" in generate_image,
+    /// "native audio" in generate_video) and widgets such as create_voice sort before the generators.
+    @Test func liveHiggsfieldGeneratorsWinByNameInAnyListingOrder() {
+        let expected: [MCPModelDiscovery.Modality: String] = [
+            .image: "generate_image",
+            .video: "generate_video",
+            .audio: "generate_audio",
+        ]
+        let tools = HiggsfieldMCPSurface.classificationTools
+
+        #expect(MCPModelDiscovery.generateToolsByModality(tools) == expected)
+        #expect(MCPModelDiscovery.generateToolsByModality(tools.reversed()) == expected)
+    }
+
     @Test func audioBeatsBroaderVideoImageKeywords() {
         // A "sound" tool must bucket as audio, not get grabbed by a stray token.
         #expect(MCPModelDiscovery.modality(name: "generate_sound_effect", description: nil) == .audio)

@@ -161,8 +161,10 @@ enum ModelsPaneProjection {
             date.map { String(localized: "Last updated \(timeText($0, now: now))") }
         }
         switch status {
-        case .refreshing(let date):
-            return DiscoveryLine(label: String(localized: "Refreshing…"), detail: lastUpdated(date), tone: .neutral)
+        case .refreshing(let date, let message):
+            let detail = [message, lastUpdated(date)].compactMap { $0 }.joined(separator: " ")
+            return DiscoveryLine(label: String(localized: "Refreshing…"), detail: detail.isEmpty ? nil : detail,
+                tone: .neutral)
         case .updated(let date):
             let label = date.map { String(localized: "Updated \(timeText($0, now: now))") } ?? String(localized: "Up to date")
             return DiscoveryLine(label: label, detail: nil, tone: .success)
@@ -239,7 +241,8 @@ struct ModelsPane: View {
             ForEach(Array(visible.enumerated()), id: \.element.id) { offset, setup in
                 setupSection(setup, index: state.index, probedIDs: probes[offset])
             }
-            ModelCapabilityResearchPane(catalog: catalog, research: research, activation: activation)
+            ModelCapabilityResearchPane(catalog: catalog, research: research, activation: activation,
+                                        modelIDs: prefs.hasSetups ? state.enabledIDs.union(state.protectedIDs) : nil)
         }
         // The research pane stays empty until its records load, so it cannot start the load itself.
         .task { research.start() }

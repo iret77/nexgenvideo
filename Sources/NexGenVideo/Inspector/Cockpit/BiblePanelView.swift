@@ -87,11 +87,15 @@ struct BiblePanelView: View {
                                    startProduction: { editor.startProduction() },
                                    isStarting: editor.productionStarting, hasProduction: editor.hasProductionPipeline) { Task { await load() } }
         case .loaded(nil):
-            emptyState(
-                icon: "book.closed",
-                title: "No references yet",
-                message: "This project has no production references yet."
-            )
+            if let work = editor.phaseWork(for: "bible") {
+                PhaseWorkingView(work: work)
+            } else {
+                emptyState(
+                    icon: "book.closed",
+                    title: "No references yet",
+                    message: "This project has no production references yet."
+                )
+            }
         case .loaded(.some(let bible)):
             loadedBody(bible)
         }

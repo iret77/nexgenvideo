@@ -58,6 +58,48 @@ struct FalRuntimeCatalogTests {
         #expect(restarted.discoveryState().lastUpdated != nil)
     }
 
+    @Test("A snapshot saved before gone ids were remembered still loads as last-known-good")
+    func snapshotWithoutGoneIDsLoads() throws {
+        let url = Self.temporaryStoreURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let legacy = FalRuntimeCatalogSnapshot(
+            savedAt: Date(timeIntervalSinceReferenceDate: 820_000_000),
+            hasCompletedPass: true,
+            liveEndpoints: ["fal-ai/kept": FalListedEndpoint(endpointID: "fal-ai/kept")],
+            contracts: [:],
+            unusableSchemas: [:]
+        )
+        let data = try JSONEncoder().encode(legacy)
+        #expect(!String(decoding: data, as: UTF8.self).contains("goneEndpointIDs"))
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: url)
+
+        #expect(FalRuntimeCatalog(storeURL: url).snapshot() == legacy)
+    }
+
+    @Test("A 404-proven id is remembered until it expires or fal lists it again")
+    func goneIDsExpireOrClearWhenListed() {
+        let store = FalRuntimeCatalog(storeURL: nil)
+        let start = Date(timeIntervalSinceReferenceDate: 820_000_000)
+        var proven = FalCatalogDiscovery()
+        proven.liveEndpoints["fal-ai/kept"] = FalListedEndpoint(endpointID: "fal-ai/kept")
+        proven.missingEndpointIDs = ["fal-ai/gone", "fal-ai/returns"]
+        store.apply(proven, now: start)
+        #expect(store.snapshot()?.goneEndpointIDs == ["fal-ai/gone": start, "fal-ai/returns": start])
+        #expect(!store.knownEndpointIDs(extra: ["fal-ai/gone"], now: start).contains("fal-ai/gone"))
+
+        var relisted = FalCatalogDiscovery()
+        relisted.liveEndpoints["fal-ai/kept"] = FalListedEndpoint(endpointID: "fal-ai/kept")
+        relisted.liveEndpoints["fal-ai/returns"] = FalListedEndpoint(endpointID: "fal-ai/returns")
+        store.apply(relisted, now: start.addingTimeInterval(60))
+        #expect(store.snapshot()?.goneEndpointIDs == ["fal-ai/gone": start])
+
+        let expired = start.addingTimeInterval(FalRuntimeCatalog.goneEndpointLifetime)
+        #expect(store.knownEndpointIDs(extra: ["fal-ai/gone"], now: expired).contains("fal-ai/gone"))
+        store.apply(relisted, now: expired)
+        #expect(store.snapshot()?.goneEndpointIDs == [:])
+    }
+
     @Test("A partial pass adds endpoints, removes only 404-proven ones, and never gates on its own")
     func partialPassNeverShrinks() throws {
         let store = FalRuntimeCatalog(storeURL: nil)

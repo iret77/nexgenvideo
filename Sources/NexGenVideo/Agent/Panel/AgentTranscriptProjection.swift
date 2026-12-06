@@ -58,7 +58,8 @@ struct AgentTaskActivityPresentation: Equatable {
     }
 
     private static func title(_ task: String, phase: String?) -> String {
-        guard let phase, task != phase, task != "Continue \(phase)" else { return task }
+        // A task that already names its phase ("Draft brief") needs no "· Brief" suffix.
+        guard let phase, !task.localizedCaseInsensitiveContains(phase) else { return task }
         return "\(task) · \(phase)"
     }
 }

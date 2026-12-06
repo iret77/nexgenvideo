@@ -36,14 +36,20 @@ enum PipelineSurfaceRouting {
         }
     }
 
-    /// The one destination name the approval card, the agent and the Pipeline row show for a phase.
-    static func reviewDestinationLabel(
-        for phase: String,
-        contract: ContractData?,
-        availablePackSurfaces: [CockpitSurfaceData]
-    ) -> String {
-        route(for: phase, contract: contract, availablePackSurfaces: availablePackSurfaces)?.destinationLabel
-            ?? CockpitTab.pipeline.displayName
+    static let belowCurrentPhase = "below the current phase"
+    static let decisionLocationSentence = String(localized: "Respond in Production, below the current phase.")
+
+    /// Where the agent tells the user to answer an approval: the Production workspace's decision dock.
+    static var agentApprovalSurface: String {
+        "\(EditorViewModel.WorkspaceFocus.production.label) · decision \(belowCurrentPhase)"
+    }
+
+    /// The title of the Production pane that `revealReviewSurface` opens for a phase.
+    static func reviewPaneTitle(for phase: String) -> String { PhaseDisplay.label(phase) }
+
+    /// Where the agent and the approval card tell the user to review a phase.
+    static func agentReviewSurface(for phase: String) -> String {
+        "\(EditorViewModel.WorkspaceFocus.production.label) · \(reviewPaneTitle(for: phase))"
     }
 
     static func route(
@@ -107,6 +113,8 @@ enum PipelineSurfaceRouting {
 enum PipelinePanelPresentation { case overview, sidebar, dock }
 
 struct PipelinePanelView: View {
+    /// The acceptance id of the one Start production action (ProductionStartView in the workspace center).
+    /// The id keeps its historical name because recorded evidence and drivers match it.
     static let startProductionProbeID = "pipeline.overview.dock.start"
 
     var presentation: PipelinePanelPresentation = .overview
@@ -251,7 +259,7 @@ struct PipelinePanelView: View {
                 } else if presentation == .sidebar {
                     CockpitStateView.empty(icon: "list.bullet.rectangle", title: "Workflow",
                         message: error == .notInitialized && (editor.productionStarting || !editor.hasProductionPipeline)
-                            ? (editor.productionStarting ? "Setting up production… The workflow will appear when setup is complete." : "Start production to prepare this project's workflow.") : error.message)
+                            ? sidebarSetupMessage : error.message)
                 } else {
                     CockpitStateView.error(error, title: "Couldn't load the pipeline",
                         subject: "the pipeline", activePack: InstalledPack.named(editor.activePluginName),
@@ -260,7 +268,9 @@ struct PipelinePanelView: View {
                 }
             case .loaded(nil):
                 if presentation == .dock { bootstrapDock }
-                else {
+                else if presentation == .sidebar {
+                    CockpitStateView.empty(icon: "list.bullet.rectangle", title: "Workflow", message: sidebarSetupMessage)
+                } else {
                     CockpitStateView.empty(icon: "list.bullet.rectangle", title: editor.productionStarting ? "Setting up production…" : "No pipeline yet",
                         message: editor.productionStarting ? "The workflow will appear when setup is complete." : "Start production to prepare this project's workflow.")
                 }
@@ -274,6 +284,13 @@ struct PipelinePanelView: View {
                 }
             }
         }
+    }
+
+    // The sidebar only reports the workflow's absence; starting production is the workspace's one action.
+    private var sidebarSetupMessage: String {
+        editor.productionStarting
+            ? String(localized: "The workflow appears here when setup is complete.")
+            : String(localized: "The workflow appears here after production starts.")
     }
 
     private var bootstrapDock: some View {
@@ -296,12 +313,9 @@ struct PipelinePanelView: View {
                 Button("Retry") { Task { await load() } }
                     .buttonStyle(.inlineAction(.neutral))
             } else {
-                Text("Prepare this project's production workflow.")
+                // Start production lives in the workspace center; the dock never offers a competing action.
+                Text("Start production above to prepare this project's workflow.")
                     .foregroundStyle(AppTheme.Text.secondaryColor)
-                Button("Start production") { editor.startProduction() }
-                    .buttonStyle(.inlineAction(.pack))
-                    .disabled(workIsRunning || editor.packWiringBroken != nil)
-                    .background { acceptanceProbe(id: Self.startProductionProbeID, enabled: !workIsRunning && editor.packWiringBroken == nil) }
             }
         }
         .interfaceFont(size: AppTheme.Typography.ui)
@@ -325,8 +339,14 @@ struct PipelinePanelView: View {
                         waiting: current && dockLayout(for: phase.phase).waiting, ready: current && approvalReadiness.isReady)
                     Button { selectPhase(phase.phase) } label: {
                         HStack(spacing: AppTheme.Spacing.sm) {
-                            Image(systemName: status.symbol)
-                                .frame(width: AppTheme.IconSize.md)
+                            Group {
+                                if status == .running {
+                                    PhaseWorkingIndicator(controlSize: .mini)
+                                } else {
+                                    Image(systemName: status.symbol)
+                                }
+                            }
+                            .frame(width: AppTheme.IconSize.md)
                             VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
                                 Text(PhaseDisplay.label(phase.phase))
                                     .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.medium)

@@ -104,6 +104,35 @@ struct ProviderManifestTests {
         )
     }
 
+    @Test func mcpOfferCarriesItsModelParametersToTheBinding() throws {
+        let parameters = [
+            MCPModelParameter(name: "resolution", options: ["1k", "2k", "4k"]),
+            MCPModelParameter(name: "batch_size", minimum: 1, maximum: 4),
+        ]
+        let offer = ProviderOffer(
+            provider: .higgsfield,
+            transport: .mcp,
+            providerRef: "generate_image",
+            modelParam: "gpt_image_2_6",
+            mcpModelParameters: parameters
+        )
+
+        let decoded = try JSONDecoder().decode(
+            ProviderOffer.self,
+            from: try JSONEncoder().encode(offer)
+        )
+        let stored = try JSONDecoder().decode(
+            ProviderOffer.self,
+            from: Data(#"{"provider":"higgsfield","transport":"mcp","providerRef":"generate_image"}"#.utf8)
+        )
+
+        #expect(decoded.mcpModelParameters == parameters)
+        #expect(ProviderManifest.bindings(from: [decoded], modelId: "gpt_image_2_6").first?
+            .mcpModelParameters == parameters)
+        // An offer stored before parameters were carried keeps the mapper's lenient path.
+        #expect(stored.mcpModelParameters == nil)
+    }
+
     @Test func everyBootstrapVideoOfferCarriesAnExactContract() {
         for entry in ModelCatalog.bootstrapEntries where entry.kind == .video {
             guard case .video(let videoCapabilities) = entry.uiCapabilities else {

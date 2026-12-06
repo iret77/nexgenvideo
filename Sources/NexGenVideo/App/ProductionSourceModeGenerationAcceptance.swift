@@ -69,7 +69,8 @@ final class ProductionSourceModeGenerationAcceptance {
 
     func executor(editor: EditorViewModel) -> ToolExecutor {
         ToolExecutor(editor: editor, providerActivation: { self.activation }, modelCatalog: catalog,
-            productionRouteCandidates: { _ in self.candidates }, catalogReadiness: { true }, isModelEnabled: { _ in true },
+            productionRouteCandidates: { _ in self.candidates }, catalogReadiness: { true },
+            modelAvailability: ModelAvailabilityGate(), isModelEnabled: { _ in true },
             generationQuoteLoader: { _, _ in throw GenerationBackendError.transport("The isolated provider has no live monetary quote.") })
     }
 
@@ -206,7 +207,7 @@ final class ProductionSourceModeGenerationAcceptance {
         let item = GenerationBatch.Item(id: UUID().uuidString, purpose: "Generate the approved native source recipe", package: package)
         let batch = try GenerationBatch(payload: .init(nonce: UUID(), projectKey: package.payload.binding.projectKey, phase: "render", items: [item]))
         let option = SpendOption(modelId: modelID, modelName: model.displayName, target: selection.target,
-            credits: nil, requiresCatalogAvailability: true, generationPackage: package)
+            requiresCatalogAvailability: true, generationPackage: package)
         _ = try editor.agentService.presentGenerationBatch(batch, recoveries: [item.id: GenerationBatchRecovery(options: [option]) { current, _ in
             try await GenerationController.prepareReviewPackage(prepared, editor: current, quoteLoader: noPrice)
         }], origin: .inAppChat(sessionID: sessionID), editor: editor)

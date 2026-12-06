@@ -314,7 +314,7 @@ struct AgentPanelView: View {
 
     private var decisionLocation: String {
         presentation == .activity
-            ? String(localized: "Respond in Production, below the current phase.")
+            ? PipelineSurfaceRouting.decisionLocationSentence
             : String(localized: "Respond in the decision area.")
     }
 
@@ -505,13 +505,7 @@ struct AgentPanelView: View {
         PhaseSpendApprovalIndicator(editor: editor)
         AgentLiveStatusView(
             status: status,
-            onCancel: {
-                if service.currentSpendRun != nil {
-                    service.cancelRunningSpend()
-                } else if let batchID = editor.generationBatchCoordinator.activeBatchID {
-                    editor.generationBatchCoordinator.cancelRemaining(batchID: batchID, editor: editor)
-                } else { service.cancel() }
-            },
+            onCancel: { editor.stopRunningAgentWork() },
             onOpenPipeline: editor.hasProductionPipeline || presentation == .activity
                 ? { openProduction() } : nil
         )

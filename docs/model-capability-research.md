@@ -4,7 +4,8 @@
 
 This subsystem resolves issue #436 without widening the normal agent runtime. It is host-owned and
 project-independent. The Models settings surface starts research explicitly, presents the verified
-field diff, and applies only the fields the user accepts.
+field diff, and applies only the fields the user accepts. It offers research only for models in the
+user's setups and in open projects' approved routes, never for every runtime model a provider lists.
 
 ## Boundaries
 

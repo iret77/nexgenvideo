@@ -119,12 +119,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
 
         switch event.keyCode {
         case 49: // Space
-            if editorViewModel.workspaceFocus == .production,
-               editorViewModel.focusedPanel == .project,
-               let animatic = editorViewModel.storyboardAnimaticPlayback {
-                if animatic.isPlaying { animatic.pause() } else { Task { await animatic.play() } }
-                return true
-            }
+            if editorViewModel.toggleProductionArtifactPlayback() { return true }
             editorViewModel.togglePlayback()
             return true
 

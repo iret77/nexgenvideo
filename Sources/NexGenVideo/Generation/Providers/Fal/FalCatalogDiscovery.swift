@@ -70,9 +70,49 @@ struct FalCatalogDiscovery: Sendable {
     var missingEndpointIDs: Set<String> = []
     var isPartial = false
     var issues: [String] = []
+    /// Categories listed to the end; a resumed pass does not list them again.
+    var listedCategories: Set<String> = []
+    /// The next page of a category whose listing stopped part way.
+    var listingCursors: [String: String] = [:]
+    /// Unlisted ids fal answered a lookup for.
+    var lookedUpEndpointIDs: Set<String> = []
 
     mutating func markPartial(_ issue: String) {
         isPartial = true
         issues.append(issue)
+    }
+
+    /// Leads the issues, so the summary says why the pass stopped.
+    mutating func markStopped(_ issue: String) {
+        isPartial = true
+        issues.insert(issue, at: 0)
+    }
+
+    mutating func finishListing(_ category: String) {
+        listedCategories.insert(category)
+        listingCursors[category] = nil
+    }
+
+    /// Finished work carries over; unfinished work and its issues are redone.
+    func resumed() -> FalCatalogDiscovery {
+        var next = self
+        next.isPartial = false
+        next.issues = []
+        return next
+    }
+}
+
+/// Waits out fal.ai rate limits: Retry-After, else doubling backoff, within one budget per pass.
+struct FalDiscoveryPacing: Sendable {
+    var budget: TimeInterval = 15 * 60
+    var initialBackoff: TimeInterval = 2
+    var maxBackoff: TimeInterval = 60
+    var sleep: @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
+
+    /// Nil when the wait would overrun the budget left after `waited`.
+    func delay(retryAfter: TimeInterval?, consecutive: Int, waited: TimeInterval) -> TimeInterval? {
+        let backoff = min(maxBackoff, initialBackoff * Double(1 << min(max(0, consecutive), 16)))
+        let delay = max(initialBackoff, retryAfter ?? backoff)
+        return waited + delay <= budget ? delay : nil
     }
 }

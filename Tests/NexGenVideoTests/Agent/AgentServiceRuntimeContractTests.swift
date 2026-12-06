@@ -127,7 +127,7 @@ struct AgentServiceRuntimeContractTests {
         let origin = ToolCallOrigin.inAppChat(sessionID: try #require(service.currentSessionId))
         let option = SpendOption(modelId: "fixture", modelName: "Fixture",
             target: .init(modelId: "fixture", provider: .fal, endpoint: "fixture", binding: nil),
-            credits: nil, requiresCatalogAvailability: false)
+            requiresCatalogAvailability: false)
         _ = try service.requestSpendApproval(.init(id: "task-spend", recommendedOptionId: option.id,
             options: [option], actionLabel: "Generate image"), origin: origin, editor: editor,
             execute: { _, _ in .ok("Character sheet generated") })
@@ -161,6 +161,33 @@ struct AgentServiceRuntimeContractTests {
         #expect(service.send(text: "Explain the timeline", mentions: []))
         #expect(service.currentTaskPhase == nil)
         #expect(service.currentTaskActivity == nil)
+    }
+
+    @Test("A brief prose turn shows the Brief as working, and a completed tool never reads finished while it runs")
+    func proseTurnWorksOnItsPhase() async throws {
+        let runtime = FakeRuntimeAdapter(backend: .claudeCode)
+        let service = makeService(backend: .claudeCode, adapter: runtime)
+        let editor = EditorViewModel(agentService: service)
+        defer { service.cancel() }
+        let turn = StoryPanelView.proseTurn(command: "Draft the project brief from this direction: A night drive",
+            action: "Draft brief", typedText: "A night drive")
+        #expect(service.send(controlTurn: turn, taskActivity: .init(title: "Draft brief", phase: "brief")))
+        await waitUntil { runtime.sendRequests.count == 1 }
+        #expect(service.currentTaskPhase == "brief")
+        let work = try #require(editor.phaseWork(for: "brief"))
+        #expect(work.canStop)
+        #expect(!PhaseWorkspaceContent.resolve(hasResult: false, work: work).acceptsDirection)
+        #expect(editor.phaseWork(for: "treatment") == nil)
+
+        let origin = ToolCallOrigin.inAppChat(sessionID: try #require(service.currentSessionId))
+        let result = await ToolExecutor(editor: editor).execute(name: "get_timeline", args: [:], origin: origin)
+        #expect(!result.isError)
+        #expect(editor.phaseWork(for: "brief")?.step == "Planning the next step")
+        #expect(!service.activityEvents.contains { $0.label.localizedCaseInsensitiveContains("finished") })
+
+        editor.stopRunningAgentWork()
+        #expect(!service.isStreaming)
+        #expect(editor.phaseWork(for: "brief") == nil)
     }
 
     @Test("Continue without an available backend reveals recovery and starts no task")
@@ -658,7 +685,6 @@ struct AgentServiceRuntimeContractTests {
                 binding: ProviderBinding(provider: .fal, transport: .api, kind: .generation,
                     providerRef: "m1", billing: .perCall)
             ),
-            credits: nil,
             requiresCatalogAvailability: false
         )
         let suspended = "The spend approval card is open. End this turn and wait for the host result; do not retry this tool call."

@@ -26,6 +26,7 @@ struct WorkflowToolsTests {
         catalogReadiness: @escaping ToolExecutor.CatalogReadiness = {
             await CatalogDiscovery.ensureCurrent()
         },
+        modelAvailability: ModelAvailabilityGate = .shared,
         isModelEnabled: @escaping @MainActor (String) -> Bool = {
             !ModelPreferences.shared.disabledIds.contains($0)
         }
@@ -40,6 +41,7 @@ struct WorkflowToolsTests {
                 providerActivation: providerActivation,
                 productionRouteCandidates: productionRouteCandidates,
                 catalogReadiness: catalogReadiness,
+                modelAvailability: modelAvailability,
                 isModelEnabled: isModelEnabled
             ),
             dataRoot,
@@ -3309,7 +3311,8 @@ struct WorkflowToolsTests {
     private func prepareReferenceShotlistProject() async throws -> CurrentReferenceShotlistProject {
         let routing = falRoutingDependencies()
         let (probe, probeRoot, cleanup) = try scaffold(providerActivation: { routing.activation },
-            productionRouteCandidates: routing.candidates, catalogReadiness: { true }, isModelEnabled: { _ in true })
+            productionRouteCandidates: routing.candidates, catalogReadiness: { true },
+            modelAvailability: ModelAvailabilityGate(), isModelEnabled: { _ in true })
         defer { try? FileManager.default.removeItem(at: cleanup) }
         let route = try await publishedReferenceRoute(probe, dataRoot: probeRoot, durationSeconds: 6)
         let candidate = try #require(routing.candidates(routing.activation).first {
@@ -3319,7 +3322,8 @@ struct WorkflowToolsTests {
             _ = try writeMeasuredAnalysis(dataRoot: root, readableTrack: true)
         }, finalResolution: route.resolution, makeExecutor: { editor in
             ToolExecutor(editor: editor, providerActivation: { routing.activation },
-                productionRouteCandidates: routing.candidates, catalogReadiness: { true }, isModelEnabled: { _ in true })
+                productionRouteCandidates: routing.candidates, catalogReadiness: { true },
+                modelAvailability: ModelAvailabilityGate(), isModelEnabled: { _ in true })
         })
         var ready = false
         defer { if !ready { context.document.close() } }
@@ -3373,6 +3377,7 @@ struct WorkflowToolsTests {
             providerActivation: { routing.activation },
             productionRouteCandidates: routing.candidates,
             catalogReadiness: { true },
+            modelAvailability: ModelAvailabilityGate(),
             isModelEnabled: { _ in true }
         )
         let binding: ProjectPackBinding? = nil
@@ -3381,6 +3386,7 @@ struct WorkflowToolsTests {
             providerActivation: { routing.activation },
             productionRouteCandidates: routing.candidates,
             catalogReadiness: { true },
+            modelAvailability: ModelAvailabilityGate(),
             isModelEnabled: { _ in true }
         )
         var ready = false
@@ -3663,6 +3669,7 @@ struct WorkflowToolsTests {
             providerActivation: { routing.activation },
             productionRouteCandidates: routing.candidates,
             catalogReadiness: { true },
+            modelAvailability: ModelAvailabilityGate(),
             isModelEnabled: { _ in true }
         )
         defer { try? FileManager.default.removeItem(at: cleanup) }
@@ -3790,6 +3797,7 @@ struct WorkflowToolsTests {
             providerActivation: { project.activation },
             productionRouteCandidates: project.candidates,
             catalogReadiness: { true },
+            modelAvailability: ModelAvailabilityGate(),
             isModelEnabled: { _ in true }
         )
         for (entity, sheet) in Self.referenceSheets {

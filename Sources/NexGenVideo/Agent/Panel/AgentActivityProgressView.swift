@@ -8,6 +8,14 @@ struct AgentActivityEvent: Equatable {
         guard events.last?.label != event.label else { return events }
         return Array((events + [event]).suffix(limit))
     }
+
+    /// The step after a tool call. A completed call is not the end of the task: a continuing turn plans its
+    /// next step, so a success never reads "finished" while the task still runs. A failure stays visible;
+    /// a suspended turn adds no step (`nil` records liveness only).
+    static func toolCompletionLabel(tool: String, failed: Bool, continuesTurn: Bool) -> String? {
+        if failed { return ToolRunPresentation.label(for: tool) + " · failed" }
+        return continuesTurn ? String(localized: "Planning the next step") : nil
+    }
 }
 
 struct AgentActivityTiming: Equatable {
