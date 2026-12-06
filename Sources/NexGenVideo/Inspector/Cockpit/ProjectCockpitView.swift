@@ -60,6 +60,12 @@ struct ProjectCockpitView: View {
             hasSpendApproval: editor.agentService.pendingSpendApproval != nil || editor.generationBatchCoordinator.pending != nil,
             hasGateApproval: editor.agentService.pendingGateApproval != nil,
             hasDialog: editor.agentService.pendingDialog != nil)).dockOwner == .dialog
+        let center = production
+            ? ProductionCenterContent.resolve(hasPipeline: editor.hasProductionPipeline, tab: editor.cockpitTab,
+                showsPackSurface: selectedSurface != nil)
+            : .phaseSurface
+        let showsDock = production && ProductionCenterContent.showsDock(hasPipeline: editor.hasProductionPipeline,
+            hostDecisionPending: editor.agentService.isComposerBlocked || editor.generationBatchCoordinator.pending != nil)
 
         return GeometryReader { geometry in
         let contentHeight = max(AppTheme.Spacing.none, geometry.size.height
@@ -72,7 +78,8 @@ struct ProjectCockpitView: View {
         VStack(spacing: AppTheme.Spacing.none) {
             if production {
                 HStack {
-                    Text(editor.productionSelectedPhase.map(PhaseDisplay.label) ?? selectedTitle)
+                    Text(center == .startProduction ? String(localized: "Production")
+                        : editor.productionSelectedPhase.map(PhaseDisplay.label) ?? selectedTitle)
                         .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
                     Spacer()
                     settingsButton
@@ -100,7 +107,9 @@ struct ProjectCockpitView: View {
                 .panelHeaderBar()
             }
             Group {
-                if let surface = selectedSurface {
+                if center == .startProduction {
+                    ProductionStartView()
+                } else if let surface = selectedSurface {
                     packSurfaceView(surface)
                 } else {
                     switch editor.cockpitTab {
@@ -137,7 +146,7 @@ struct ProjectCockpitView: View {
                 }
             }
             .clipped()
-            if production {
+            if showsDock {
                 AppDivider()
                 ScrollView {
                     PipelinePanelView(presentation: .dock)
