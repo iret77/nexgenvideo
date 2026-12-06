@@ -144,6 +144,8 @@ struct StoryboardPlanningView: View {
                     if animatic { animaticView(snapshot) } else { board(snapshot) }
                 }
                 .disabled(loading)
+            } else if let work = editor.phaseWork(for: "storyboard") {
+                PhaseWorkingView(work: work)
             } else if !loading {
                 CockpitStateView.empty(icon: "rectangle.split.3x1", title: "No Storyboard yet",
                     message: "The Storyboard combines the Script, planned cuts and sketches for visual review.")

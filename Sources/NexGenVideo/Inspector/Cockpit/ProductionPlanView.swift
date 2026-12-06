@@ -89,6 +89,8 @@ struct ProductionPlanView: View {
                         }
                     }.padding(.horizontal, AppTheme.Spacing.lg).padding(.bottom, AppTheme.Spacing.lg)
                 }
+            } else if failure == nil, let work = editor.phaseWork(for: "shotlist") {
+                PhaseWorkingView(work: work)
             } else if !loading, failure == nil {
                 CockpitStateView.empty(icon: "list.bullet.rectangle", title: "No Shot List yet",
                     message: "Complete Shot Planning and References to resolve each shot's sources, references and production model.")

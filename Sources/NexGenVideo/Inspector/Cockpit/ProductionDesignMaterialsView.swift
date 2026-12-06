@@ -57,6 +57,8 @@ struct ProductionDesignMaterialsView: View {
                     }
                     if let notes = snapshot.design.notes, !notes.isEmpty { Text(notes).textSelection(.enabled) }
                     ProductionStyleReviewView()
+                } else if let work = editor.phaseWork(for: "production_design") {
+                    PhaseWorkingView(work: work)
                 } else if !loading {
                     CockpitStateView.empty(icon: "paintpalette", title: "No Production Design yet",
                         message: "Review the visual references, lighting and color script here when Production Design is prepared.")

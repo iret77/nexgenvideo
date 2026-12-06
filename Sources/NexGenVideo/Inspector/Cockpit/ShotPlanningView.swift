@@ -66,6 +66,8 @@ struct ShotPlanningView: View {
                         ShotPlanningRow(shot: shot, draft: draft, storyboard: storyboard, number: index + 1, editable: editable)
                             .id("\(loadedHome?.path ?? "")/\(shot.shotID)")
                     }
+                } else if blockoutRecovery == nil, let work = editor.phaseWork(for: "shot_planning") {
+                    PhaseWorkingView(work: work)
                 } else if !loading && blockoutRecovery == nil {
                     CockpitStateView.empty(icon: "list.bullet.rectangle", title: "No Shot Planning yet",
                         message: "Approve the visual Storyboard to plan sources, camera movement and required references.")

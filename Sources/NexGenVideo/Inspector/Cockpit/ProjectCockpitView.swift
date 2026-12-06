@@ -60,6 +60,12 @@ struct ProjectCockpitView: View {
             hasSpendApproval: editor.agentService.pendingSpendApproval != nil || editor.generationBatchCoordinator.pending != nil,
             hasGateApproval: editor.agentService.pendingGateApproval != nil,
             hasDialog: editor.agentService.pendingDialog != nil)).dockOwner == .dialog
+        let center = production
+            ? ProductionCenterContent.resolve(hasPipeline: editor.hasProductionPipeline, tab: editor.cockpitTab,
+                showsPackSurface: selectedSurface != nil)
+            : .phaseSurface
+        let showsDock = production && ProductionCenterContent.showsDock(hasPipeline: editor.hasProductionPipeline,
+            hostDecisionPending: editor.agentService.isComposerBlocked || editor.generationBatchCoordinator.pending != nil)
 
         return GeometryReader { geometry in
         let contentHeight = max(AppTheme.Spacing.none, geometry.size.height
@@ -72,7 +78,8 @@ struct ProjectCockpitView: View {
         VStack(spacing: AppTheme.Spacing.none) {
             if production {
                 HStack {
-                    Text(editor.productionSelectedPhase.map(PhaseDisplay.label) ?? selectedTitle)
+                    Text(center == .startProduction ? String(localized: "Production")
+                        : editor.productionSelectedPhase.map(PhaseDisplay.label) ?? selectedTitle)
                         .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
                     Spacer()
                     settingsButton
@@ -100,7 +107,9 @@ struct ProjectCockpitView: View {
                 .panelHeaderBar()
             }
             Group {
-                if let surface = selectedSurface {
+                if center == .startProduction {
+                    ProductionStartView()
+                } else if let surface = selectedSurface {
                     packSurfaceView(surface)
                 } else {
                     switch editor.cockpitTab {
@@ -116,10 +125,15 @@ struct ProjectCockpitView: View {
                     case .bible: BiblePanelView()
                     case .pipeline:
                         if production {
-                            CockpitStateView.empty(icon: "doc", title: "No result yet",
-                                message: editor.productionSelectedPhase.map {
-                                    "\(PhaseDisplay.label($0)) has no artifact to display yet."
-                                } ?? "Select a workflow phase to review its result.")
+                            // A phase without its own surface: its working state while it runs, else its empty state.
+                            if let work = editor.phaseWork(for: editor.productionSelectedPhase ?? editor.runningWorkPhase) {
+                                PhaseWorkingView(work: work)
+                            } else {
+                                CockpitStateView.empty(icon: "doc", title: "No result yet",
+                                    message: editor.productionSelectedPhase.map {
+                                        "\(PhaseDisplay.label($0)) has no artifact to display yet."
+                                    } ?? "Select a workflow phase to review its result.")
+                            }
                         } else {
                             PipelinePanelView()
                         }
@@ -137,7 +151,7 @@ struct ProjectCockpitView: View {
                 }
             }
             .clipped()
-            if production {
+            if showsDock {
                 AppDivider()
                 ScrollView {
                     PipelinePanelView(presentation: .dock)

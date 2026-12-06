@@ -73,9 +73,7 @@ struct ProductionInspectorView: View {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
                     Text(editor.productionSelectedPhase.map(PhaseDisplay.label) ?? String(localized: "Production"))
                         .interfaceFont(size: AppTheme.Typography.section, weight: AppTheme.FontWeight.semibold)
-                    Text(editor.cockpitTab == .storyboard
-                        ? String(localized: "Select a shot to inspect its timing, camera and image source.")
-                        : String(localized: "Review the selected phase in the workspace. Its current state and next action appear below."))
+                    Text(inspectorHint)
                         .interfaceFont(size: AppTheme.Typography.ui)
                         .foregroundStyle(AppTheme.Text.secondaryColor)
                         .fixedSize(horizontal: false, vertical: true)
@@ -85,6 +83,18 @@ struct ProductionInspectorView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    // Before a workflow exists there is no phase to select; the start action is in the workspace center.
+    private var inspectorHint: String {
+        if !editor.hasProductionPipeline {
+            return editor.productionStarting
+                ? String(localized: "Phase details appear here when setup is complete.")
+                : String(localized: "Phase details appear here after production starts.")
+        }
+        return editor.cockpitTab == .storyboard
+            ? String(localized: "Select a shot to inspect its timing, camera and image source.")
+            : String(localized: "Review the selected phase in the workspace. Its current state and next action appear below.")
     }
 }
 

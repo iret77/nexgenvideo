@@ -87,7 +87,11 @@ struct StoryPanelView: View {
 
     @ViewBuilder
     private var briefSection: some View {
+        // While the AI drafts or revises the brief, the workspace shows that work instead of offering input.
+        let content = PhaseWorkspaceContent.resolve(hasResult: editor.brief != nil || editor.briefUnreadable,
+            work: editor.phaseWork(for: "brief"))
         sectionHeader("Brief")
+        if let work = content.workOnResult { PhaseWorkingBanner(work: work) }
         if editor.declaredProductionContract == .current { StorySourceChoiceView() }
         if editor.usesProductionPlanningV2 && editor.declaredPluginBinding?.id == "musicvideo" {
             PlaybackRangeView(draft: drafts.playbackRange)
@@ -99,12 +103,15 @@ struct StoryPanelView: View {
                   systemImage: "exclamationmark.triangle")
                 .interfaceFont(size: AppTheme.Typography.ui)
                 .foregroundStyle(AppTheme.Text.tertiaryColor)
-            promptRow(
-                placeholder: "e.g. migrate the brief to the current schema…",
-                draft: $drafts.briefDraft,
-                action: "Repair brief",
-                command: { "The project's brief.yaml fails to load. \($0)" }
-            )
+            if content.acceptsDirection {
+                promptRow(
+                    placeholder: "e.g. migrate the brief to the current schema…",
+                    draft: $drafts.briefDraft,
+                    phase: "brief",
+                    action: "Repair brief",
+                    command: { "The project's brief.yaml fails to load. \($0)" }
+                )
+            }
         } else if let brief = editor.brief {
             if editor.declaredPluginBinding != nil { PatternRecommendationsView() }
             VStack(alignment: .leading, spacing: AppTheme.Spacing.mdLg) {
@@ -114,7 +121,7 @@ struct StoryPanelView: View {
                         ForEach(group.rows) { row in briefRowView(row) }
                     }
                 }
-                if let apply = briefEditsCommand(against: brief) {
+                if content.acceptsDirection, let apply = briefEditsCommand(against: brief) {
                     applyBriefEditsRow(apply)
                 }
             }
@@ -125,12 +132,17 @@ struct StoryPanelView: View {
                 RoundedRectangle(cornerRadius: AppTheme.Radius.md)
                     .strokeBorder(AppTheme.Border.subtleColor, lineWidth: AppTheme.BorderWidth.hairline)
             )
-            promptRow(
-                placeholder: "Open-ended direction for the brief…",
-                draft: $drafts.briefDraft,
-                action: "Update brief",
-                command: { "Update the project brief: \($0). Apply it via the brief phase and show the diff." }
-            )
+            if content.acceptsDirection {
+                promptRow(
+                    placeholder: "Direction for the brief…",
+                    draft: $drafts.briefDraft,
+                    phase: "brief",
+                    action: "Update brief",
+                    command: { "Update the project brief: \($0). Apply it via the brief phase and show the diff." }
+                )
+            }
+        } else if let work = content.workWithoutResult {
+            PhaseWorkingView(work: work)
         } else {
             Text("No brief yet — this is where the project starts.")
                 .interfaceFont(size: AppTheme.Typography.ui)
@@ -138,6 +150,7 @@ struct StoryPanelView: View {
             promptRow(
                 placeholder: "Describe the video you want…",
                 draft: $drafts.briefDraft,
+                phase: "brief",
                 action: "Draft brief",
                 command: { "Draft the project brief from this direction, then walk me through the open choices: \($0)" }
             )
@@ -326,7 +339,8 @@ struct StoryPanelView: View {
         HStack {
             Spacer(minLength: 0)
             Button("Apply changes") {
-                editor.agentService.send(controlTurn: Self.applyBriefTurn(command))
+                editor.agentService.send(controlTurn: Self.applyBriefTurn(command),
+                    taskActivity: AgentTurnActivity(title: String(localized: "Apply brief changes"), phase: "brief"))
                 editor.agentPanelVisible = true
             }
             .buttonStyle(.capsule(.prominent, size: .regular))
@@ -386,41 +400,59 @@ struct StoryPanelView: View {
             CockpitStateView.error(error, title: "Couldn't load the treatment",
                                    subject: "the treatment") { Task { await loadTreatment() } }
         case .loaded(nil):
-            Text("No treatment yet.")
-                .interfaceFont(size: AppTheme.Typography.ui)
-                .foregroundStyle(AppTheme.Text.tertiaryColor)
-            promptRow(
-                placeholder: "Direction for the treatment (optional)…",
-                draft: $drafts.treatmentDraft,
-                allowEmpty: true,
-                action: "Draft treatment",
-                command: { note in
-                    note.isEmpty
-                        ? "Draft the treatment from the brief and analysis, then present it for review."
-                        : "Draft the treatment from the brief and analysis. Direction: \(note). Then present it for review."
-                }
-            )
-        case .loaded(.some(let data)):
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-                Text("v\(data.version)")
-                    .interfaceFont(size: AppTheme.Typography.metadata, weight: AppTheme.FontWeight.medium, design: .monospaced)
-                    .foregroundStyle(AppTheme.Text.mutedColor)
-                MarkdownText(text: data.bodyMarkdown)
+            if let work = editor.phaseWork(for: "treatment") {
+                PhaseWorkingView(work: work)
+            } else {
+                Text("No treatment yet.")
+                    .interfaceFont(size: AppTheme.Typography.ui)
+                    .foregroundStyle(AppTheme.Text.tertiaryColor)
+                treatmentDraftRow
             }
-            .padding(AppTheme.Spacing.mdLg)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: AppTheme.Radius.md).fill(AppTheme.Background.raisedColor))
-            .overlay(
-                RoundedRectangle(cornerRadius: AppTheme.Radius.md)
-                    .strokeBorder(AppTheme.Border.subtleColor, lineWidth: AppTheme.BorderWidth.hairline)
-            )
-            promptRow(
-                placeholder: "Revise the treatment…",
-                draft: $drafts.treatmentDraft,
-                action: "Revise treatment",
-                command: { "Revise the treatment (a new version, never overwrite): \($0). Then present it for review." }
-            )
+        case .loaded(.some(let data)):
+            let work = editor.phaseWork(for: "treatment")
+            if let work { PhaseWorkingBanner(work: work) }
+            treatmentBody(data)
+            if work == nil {
+                promptRow(
+                    placeholder: "Revise the treatment…",
+                    draft: $drafts.treatmentDraft,
+                    phase: "treatment",
+                    action: "Revise treatment",
+                    command: { "Revise the treatment (a new version, never overwrite): \($0). Then present it for review." }
+                )
+            }
         }
+    }
+
+    private var treatmentDraftRow: some View {
+        promptRow(
+            placeholder: "Direction for the treatment (optional)…",
+            draft: $drafts.treatmentDraft,
+            allowEmpty: true,
+            phase: "treatment",
+            action: "Draft treatment",
+            command: { note in
+                note.isEmpty
+                    ? "Draft the treatment from the brief and analysis, then present it for review."
+                    : "Draft the treatment from the brief and analysis. Direction: \(note). Then present it for review."
+            }
+        )
+    }
+
+    private func treatmentBody(_ data: TreatmentData) -> some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+            Text("v\(data.version)")
+                .interfaceFont(size: AppTheme.Typography.metadata, weight: AppTheme.FontWeight.medium, design: .monospaced)
+                .foregroundStyle(AppTheme.Text.mutedColor)
+            MarkdownText(text: data.bodyMarkdown)
+        }
+        .padding(AppTheme.Spacing.mdLg)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: AppTheme.Radius.md).fill(AppTheme.Background.raisedColor))
+        .overlay(
+            RoundedRectangle(cornerRadius: AppTheme.Radius.md)
+                .strokeBorder(AppTheme.Border.subtleColor, lineWidth: AppTheme.BorderWidth.hairline)
+        )
     }
 
     // MARK: - Shared bits
@@ -438,6 +470,7 @@ struct StoryPanelView: View {
         placeholder: String,
         draft: Binding<String>,
         allowEmpty: Bool = false,
+        phase: String,
         action: String,
         command: @escaping (String) -> String
     ) -> some View {
@@ -450,6 +483,7 @@ struct StoryPanelView: View {
                     submit(
                         draft: draft,
                         allowEmpty: allowEmpty,
+                        phase: phase,
                         action: action,
                         command: command
                     )
@@ -458,6 +492,7 @@ struct StoryPanelView: View {
                 submit(
                     draft: draft,
                     allowEmpty: allowEmpty,
+                    phase: phase,
                     action: action,
                     command: command
                 )
@@ -475,6 +510,7 @@ struct StoryPanelView: View {
     private func submit(
         draft: Binding<String>,
         allowEmpty: Bool,
+        phase: String,
         action: String,
         command: (String) -> String
     ) {
@@ -485,7 +521,9 @@ struct StoryPanelView: View {
                 command: command(text),
                 action: action,
                 typedText: text
-            )
+            ),
+            // The phase this prose works on shows its working state while the AI writes it.
+            taskActivity: AgentTurnActivity(title: action, phase: phase)
         )
         if accepted { draft.wrappedValue = "" }
         editor.agentPanelVisible = true
