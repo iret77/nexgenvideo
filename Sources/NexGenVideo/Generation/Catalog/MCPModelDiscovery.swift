@@ -1225,10 +1225,7 @@ enum MCPModelDiscovery {
         for (modality, tool) in generateToolsByModality(tools).sorted(by: { $0.value < $1.value })
         where modality != .upscale {
             guard let discoveredTool = tools.first(where: { $0.name == tool }) else { continue }
-            let item = ModelItem(id: tool, name: "\(provider.displayName) \(modality.rawValue.capitalized)",
-                                 description: discoveredTool.description,
-                                 outputType: modality.rawValue, aspectRatios: nil, durations: nil,
-                                 durationRange: nil, parameters: nil, medias: nil, tags: nil)
+            let item = toolOnlyItem(discoveredTool, modality: modality, provider: provider)
             guard generationSchemaSupports(
                 model: item,
                 modality: modality,
@@ -1259,6 +1256,37 @@ enum MCPModelDiscovery {
             }
         }
         return out
+    }
+
+    /// The first tool-only generator whose schema cannot carry a request, with the mapping failure.
+    static func toolOnlySchemaFailure(
+        _ tools: [MCPProviderClient.DiscoveredTool],
+        provider: GenerationProvider
+    ) -> (tool: String, failure: String)? {
+        for (modality, tool) in generateToolsByModality(tools).sorted(by: { $0.value < $1.value })
+        where modality != .upscale {
+            guard let discoveredTool = tools.first(where: { $0.name == tool }),
+                  let failure = generationSchemaFailure(
+                    model: toolOnlyItem(discoveredTool, modality: modality, provider: provider),
+                    modality: modality,
+                    schema: discoveredTool.inputSchema,
+                    modelParam: nil,
+                    includeMedia: false
+                  ) else { continue }
+            return (tool, failure)
+        }
+        return nil
+    }
+
+    private static func toolOnlyItem(
+        _ tool: MCPProviderClient.DiscoveredTool,
+        modality: Modality,
+        provider: GenerationProvider
+    ) -> ModelItem {
+        ModelItem(id: tool.name, name: "\(provider.displayName) \(modality.rawValue.capitalized)",
+                  description: tool.description,
+                  outputType: modality.rawValue, aspectRatios: nil, durations: nil,
+                  durationRange: nil, parameters: nil, medias: nil, tags: nil)
     }
 
     // MARK: - Entry construction
@@ -1985,6 +2013,25 @@ enum MCPModelDiscovery {
         includeMedia: Bool,
         requiredCandidateNames: Set<String> = []
     ) -> Bool {
+        generationSchemaFailure(
+            model: model,
+            modality: modality,
+            schema: schema,
+            modelParam: modelParam,
+            includeMedia: includeMedia,
+            requiredCandidateNames: requiredCandidateNames
+        ) == nil
+    }
+
+    /// Why the generation schema cannot carry a request for this model, or nil when it can.
+    static func generationSchemaFailure(
+        model: ModelItem,
+        modality: Modality,
+        schema: Value,
+        modelParam: String?,
+        includeMedia: Bool,
+        requiredCandidateNames: Set<String> = []
+    ) -> String? {
         let roles = includeMedia ? Array(mediaRoles(model)).sorted() : []
         let params: BackendGenerationParams
         switch modality {
@@ -2028,13 +2075,18 @@ enum MCPModelDiscovery {
                 sourceURL: "https://example.invalid/source.png", durationSeconds: 1
             ))
         }
-        return (try? MCPGenerationArguments.make(
-            for: params,
-            model: modelParam,
-            schema: schema,
-            mediaRoles: roles,
-            requiredCandidateNames: requiredCandidateNames
-        )) != nil
+        do {
+            _ = try MCPGenerationArguments.make(
+                for: params,
+                model: modelParam,
+                schema: schema,
+                mediaRoles: roles,
+                requiredCandidateNames: requiredCandidateNames
+            )
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
     }
 
     private static func productionQualityTargets(

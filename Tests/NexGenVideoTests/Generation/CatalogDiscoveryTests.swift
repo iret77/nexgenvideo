@@ -1160,6 +1160,7 @@ struct CatalogDiscoveryTests {
         #expect(Set(result.entries.map(\.id)) == ["gpt_image_2_6", "gpt_image_2_6_flare"])
         #expect(Set(result.entries.map(\.displayName)) == ["GPT Image 2.6", "GPT Image 2.6 Flare"])
         #expect(result.entries.allSatisfy { $0.kind == .image })
+        #expect(result.emptyReason == nil)
         for entry in result.entries {
             let offer = try #require(entry.offers?.first)
             #expect(offer.provider == .higgsfield)
@@ -1191,6 +1192,90 @@ struct CatalogDiscoveryTests {
         }
         #expect(snapshot.calls == ["models_explore", "models_explore", "models_explore"])
         #expect(snapshot.disconnected)
+    }
+
+    @MainActor
+    @Test("A surface without a job-status tool names that gap instead of the sign-in hint")
+    func missingStatusToolNamesTheGap() async {
+        // How Build 168 saw Higgsfield's surface: generators and job_display, no status tool it knew.
+        let tools = [
+            HiggsfieldMCPSurface.generateImage,
+            HiggsfieldMCPSurface.modelsExplore,
+            HiggsfieldMCPSurface.jobDisplay,
+        ]
+        let client = StubClient(tools: tools, listing: HiggsfieldMCPSurface.imageModelListing)
+        let reason = "Higgsfield's generation tools offer no result path NexGenVideo can follow: no job-status tool."
+
+        let result = await CatalogDiscovery.discoverResult(.higgsfield, client: client)
+        let state = CatalogDiscovery.oauthDiscoveryState(
+            oauthConnected: true,
+            wasConfigured: true,
+            publication: .publish,
+            retainedModelCount: 0,
+            publishedModelCount: result.entries.count,
+            detailEnrichmentIsComplete: result.detailEnrichmentIsComplete,
+            emptyReason: result.emptyReason
+        )
+
+        #expect(result.entries.isEmpty)
+        #expect(result.emptyReason == reason)
+        #expect(state == .unavailable(reason))
+        #expect(await client.snapshot().calls.isEmpty)
+    }
+
+    @MainActor
+    @Test("A generation schema NexGenVideo cannot fill is named with its tool and field")
+    func unfillableGenerationArgumentsNameTheField() async {
+        let generate = MCPProviderClient.DiscoveredTool(
+            name: "generate_image",
+            description: "Generate an image.",
+            inputSchema: HiggsfieldMCPSurface.value(#"""
+            {"type":"object","required":["params"],"properties":{"params":{"anyOf":[
+              {"type":"object","required":["model","prompt","workspace_id"],"properties":{
+                "model":{"type":"string"},"prompt":{"type":"string"},"workspace_id":{"type":"string"}}},
+              {"type":"object","required":["ref"],"properties":{"ref":{"type":"string"}}}]}}}
+            """#)
+        )
+        let tools = [generate, HiggsfieldMCPSurface.modelsExplore]
+            + HiggsfieldMCPSurface.lifecycleTools + HiggsfieldMCPSurface.mediaUploadTools
+        let client = StubClient(
+            tools: tools,
+            listing: HiggsfieldMCPSurface.imageModelListing,
+            details: [
+                "gpt_image_2_6": HiggsfieldMCPSurface.gptImage26Detail,
+                "gpt_image_2_6_flare": HiggsfieldMCPSurface.gptImage26FlareDetail,
+            ]
+        )
+
+        let result = await CatalogDiscovery.discoverResult(.higgsfield, client: client)
+
+        #expect(result.entries.isEmpty)
+        #expect(result.emptyReason
+            == "Higgsfield's generate_image takes arguments NexGenVideo cannot fill. Required fields cannot be mapped: params.workspace_id.")
+    }
+
+    @MainActor
+    @Test("A connected provider without models shows the discovery's reason")
+    func emptyDiscoveryStateCarriesItsReason() {
+        func state(connected: Bool = true, published: Int, reason: String?) -> ProviderDiscoveryState {
+            CatalogDiscovery.oauthDiscoveryState(
+                oauthConnected: connected,
+                wasConfigured: true,
+                publication: .publish,
+                retainedModelCount: 0,
+                publishedModelCount: published,
+                detailEnrichmentIsComplete: true,
+                emptyReason: reason
+            )
+        }
+        let reason = "Higgsfield's MCP exposes no generation tool NexGenVideo recognizes."
+
+        #expect(state(published: 0, reason: reason) == .unavailable(reason))
+        #expect(state(published: 0, reason: nil)
+            == .unavailable("Model discovery failed. Check the connection or sign in again."))
+        #expect(state(published: 2, reason: nil) == .ready(modelCount: 2))
+        #expect(state(connected: false, published: 0, reason: reason)
+            == .actionRequired("Sign in again to refresh this provider's models."))
     }
 
     @MainActor

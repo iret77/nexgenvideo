@@ -1124,4 +1124,21 @@ struct MCPGenerationExecutorTests {
         #expect(await client.calledTools() == ["jobs_wait", "jobs_wait"])
     }
 
+    @Test func lifecycleGapNamesWhatBlocksTheResultPath() {
+        let jobsWait = HiggsfieldMCPSurface.jobsWait
+        let jobDisplay = HiggsfieldMCPSurface.jobDisplay
+        let unfillableStatus = MCPProviderClient.DiscoveredTool(
+            name: "jobs_wait",
+            description: nil,
+            inputSchema: HiggsfieldMCPSurface.value(
+                #"{"type":"object","required":["batch_ref"],"properties":{"batch_ref":{"type":"string"}}}"#
+            )
+        )
+
+        #expect(MCPGenerationExecutor.lifecycleGap(tools: [jobDisplay]) == "no job-status tool")
+        #expect(MCPGenerationExecutor.lifecycleGap(tools: [unfillableStatus, jobDisplay])
+            == "its job-status tool jobs_wait takes arguments NexGenVideo cannot fill")
+        #expect(MCPGenerationExecutor.lifecycleGap(tools: [jobsWait]) == "no tool returns the finished media")
+        #expect(MCPGenerationExecutor.lifecycleGap(tools: [jobsWait, jobDisplay]) == nil)
+    }
 }

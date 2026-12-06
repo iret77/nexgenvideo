@@ -197,19 +197,28 @@ enum MCPGenerationExecutor {
     static func hasUsableLifecycle(
         tools: [MCPProviderClient.DiscoveredTool]
     ) -> Bool {
-        guard let statusTool = MCPGenerationLifecycle.statusTool(in: tools) else { return false }
-        do {
-            _ = try MCPGenerationArguments.makeJob(
-                jobID: "preflight-job",
-                schema: statusTool.inputSchema,
-                sync: false
-            )
-            return MCPGenerationLifecycle.outputSchemaSupportsMedia(
-                statusTool.outputSchema
-            ) || usableResultTool(in: tools) != nil
-        } catch {
-            return false
+        lifecycleGap(tools: tools) == nil
+    }
+
+    /// What keeps an accepted job from yielding its media, or nil when the lifecycle is usable.
+    static func lifecycleGap(
+        tools: [MCPProviderClient.DiscoveredTool]
+    ) -> String? {
+        guard let statusTool = MCPGenerationLifecycle.statusTool(in: tools) else {
+            return "no job-status tool"
         }
+        guard (try? MCPGenerationArguments.makeJob(
+            jobID: "preflight-job",
+            schema: statusTool.inputSchema,
+            sync: false
+        )) != nil else {
+            return "its job-status tool \(statusTool.name) takes arguments NexGenVideo cannot fill"
+        }
+        guard MCPGenerationLifecycle.outputSchemaSupportsMedia(statusTool.outputSchema)
+                || usableResultTool(in: tools) != nil else {
+            return "no tool returns the finished media"
+        }
+        return nil
     }
 
     static func hasDirectOutputContract(
