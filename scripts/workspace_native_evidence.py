@@ -43,6 +43,28 @@ def validate_case(case, rows, output, scale):
         return False, []
 
 
+# Lane clicks the native analysis acceptance performs: (lane, zoom, target seconds) on a 12 s fixture with
+# sections starting at 0 s and 6 s.
+EXPECTED_ANALYSIS_LANE_SEEKS = [
+    ("analysis.energy", 4, 1.5), ("analysis.grid", 4, 4.5), ("analysis.waveform", 4, 9), ("analysis.grid", 1, 3),
+]
+
+
+def analysis_lane_seeks_valid(seeks):
+    """Every lane click moved the playhead to the clicked time and selected the section under it."""
+    if not isinstance(seeks, list) or len(seeks) != len(EXPECTED_ANALYSIS_LANE_SEEKS):
+        return False
+    for seek, (lane, zoom, target) in zip(seeks, EXPECTED_ANALYSIS_LANE_SEEKS):
+        if not isinstance(seek, dict) or (seek.get("lane"), seek.get("zoom"), seek.get("target")) != (lane, zoom, target):
+            return False
+        position, selected = seek.get("position"), seek.get("selectedStart")
+        if type(position) not in (int, float) or abs(position - target) > 0.05:
+            return False
+        if selected != (0 if target < 6 else 6):
+            return False
+    return True
+
+
 def card_coverage_complete(card):
     """Recomputes the paged card coverage from its slices instead of trusting the reported fraction."""
     slices = card.get("slices")
@@ -127,10 +149,13 @@ def legacy_case(case, rows, output, scale):
     elif case == "analysis":
         row = one("analysis-interaction"); images = row.get("screenshots", [])
         extra_valid, extra_images = checks.analysis_remeasurement_evidence(rows, output, scale)
-        widths = [row.get(key) for key in ("initialWidth", "zoomedWidth", "fittedWidth")]
+        widths = [row.get(key) for key in ("initialWidth", "zoomedWidth", "fittedWidth", "zoom4Width")]
+        scrub = row.get("scrubPlayedPosition")
         valid = (row.get("selectedStart") == 6 and row.get("playedPosition", 0) > 6.1 and row.get("zoom") == 2
                  and all(type(width) in (int, float) for width in widths) and widths[0] > 0
                  and abs(widths[1] - 2 * widths[0]) <= 1 and abs(widths[2] - widths[0]) <= 1
+                 and abs(widths[3] - 4 * widths[0]) <= 1 and analysis_lane_seeks_valid(row.get("laneSeeks"))
+                 and type(scrub) in (int, float) and 9.05 < scrub < 11.5
                  and flags(row, ("fitRestored", "changedSourceDisabled", "savedProjectUnchanged"))
                  and unchanged(row, "project")
                  and len(images) == 3 and extra_valid)
