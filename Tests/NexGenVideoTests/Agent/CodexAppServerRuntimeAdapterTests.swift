@@ -641,7 +641,6 @@ struct CodexAppServerRuntimeAdapterTests {
                 endpoint: "acceptance-model",
                 binding: nil
             ),
-            credits: 1,
             requiresCatalogAvailability: false
         )
         let adapter = makeAdapter(driver)

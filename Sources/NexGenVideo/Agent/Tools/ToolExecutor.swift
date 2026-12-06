@@ -127,7 +127,8 @@ final class ToolExecutor {
         modelSetupChoices: @escaping @MainActor () -> ModelSetupChoices = { ModelPreferences.shared.choices },
         phaseMutationRecorder: @escaping PhaseMutationRecorder = ToolExecutor.defaultPhaseMutationRecorder,
         configureAudioAnalysis: @escaping AudioAnalysisConfiguration = { AudioAnalysisRuntime.configure($0) },
-        generationQuoteLoader: @escaping GenerationBudgetGuard.QuoteLoader = LiveGenerationPricing.quote
+        generationQuoteLoader: @escaping GenerationBudgetGuard.QuoteLoader = LiveGenerationPricing.quote,
+        spendApprovalDefaults: UserDefaults = .standard
     ) {
         self.editorProvider = { [weak editor] in editor }
         self.enforceHardGates = enforceHardGates
@@ -139,6 +140,7 @@ final class ToolExecutor {
         self.phaseMutationRecorder = phaseMutationRecorder
         self.configureAudioAnalysis = configureAudioAnalysis
         self.generationQuoteLoader = generationQuoteLoader
+        self.spendApprovalDefaults = spendApprovalDefaults
         self.productionRouteCandidates = productionRouteCandidates ?? {
             modelCatalog.productionRouteCandidates(activation: $0)
         }
@@ -155,7 +157,8 @@ final class ToolExecutor {
         modelSetupChoices: @escaping @MainActor () -> ModelSetupChoices = { ModelPreferences.shared.choices },
         phaseMutationRecorder: @escaping PhaseMutationRecorder = ToolExecutor.defaultPhaseMutationRecorder,
         configureAudioAnalysis: @escaping AudioAnalysisConfiguration = { AudioAnalysisRuntime.configure($0) },
-        generationQuoteLoader: @escaping GenerationBudgetGuard.QuoteLoader = LiveGenerationPricing.quote
+        generationQuoteLoader: @escaping GenerationBudgetGuard.QuoteLoader = LiveGenerationPricing.quote,
+        spendApprovalDefaults: UserDefaults = .standard
     ) {
         self.editorProvider = editorProvider
         self.enforceHardGates = enforceHardGates
@@ -167,6 +170,7 @@ final class ToolExecutor {
         self.phaseMutationRecorder = phaseMutationRecorder
         self.configureAudioAnalysis = configureAudioAnalysis
         self.generationQuoteLoader = generationQuoteLoader
+        self.spendApprovalDefaults = spendApprovalDefaults
         self.productionRouteCandidates = productionRouteCandidates ?? {
             modelCatalog.productionRouteCandidates(activation: $0)
         }
@@ -1185,6 +1189,7 @@ final class ToolExecutor {
     }
 
     let generationQuoteLoader: GenerationBudgetGuard.QuoteLoader
+    let spendApprovalDefaults: UserDefaults
     var promptCompilationCheckpoint: (@MainActor @Sendable () async throws -> Void)?
 }
 

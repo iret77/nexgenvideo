@@ -314,7 +314,7 @@ struct AgentPanelView: View {
 
     private var decisionLocation: String {
         presentation == .activity
-            ? String(localized: "Respond in Production, below the current phase.")
+            ? PipelineSurfaceRouting.decisionLocationSentence
             : String(localized: "Respond in the decision area.")
     }
 

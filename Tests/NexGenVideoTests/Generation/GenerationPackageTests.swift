@@ -343,7 +343,7 @@ struct GenerationPackageTests {
         let editor = EditorViewModel()
         let (_, package) = try await GenerationPackageFixture.prepare(editor: editor)
         let option = SpendOption(modelId: package.payload.target.modelId, modelName: "Fixture", target: package.payload.target,
-            credits: 10, requiresCatalogAvailability: false)
+            requiresCatalogAvailability: false)
         let approval = SpendApproval(id: UUID().uuidString, recommendedOptionId: option.id, options: [option],
             actionLabel: "Generate image", requiresGenerationPackage: true)
         var runs = 0

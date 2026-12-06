@@ -164,7 +164,6 @@ struct SpendSelectionPreferencesTests {
                 endpoint: modelID,
                 binding: binding
             ),
-            credits: 1,
             requiresCatalogAvailability: false
         )
     }

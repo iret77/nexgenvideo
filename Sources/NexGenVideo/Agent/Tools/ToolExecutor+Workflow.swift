@@ -1249,9 +1249,8 @@ extension ToolExecutor {
             "request_id": pending.id,
             "phase": pending.phase,
             "requested_phase": requestedPhase,
-            "approval_surface": "Tasks",
-            "review_surface": PipelineSurfaceRouting.reviewDestinationLabel(for: pending.phase,
-                contract: editor?.uiContract, availablePackSurfaces: editor?.availableCockpitPackSurfaces ?? []),
+            "approval_surface": PipelineSurfaceRouting.agentApprovalSurface,
+            "review_surface": PipelineSurfaceRouting.agentReviewSurface(for: pending.phase),
             "new_request": request.isNew,
             "message": message,
         ])
