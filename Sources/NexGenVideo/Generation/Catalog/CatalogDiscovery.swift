@@ -256,6 +256,13 @@ enum CatalogDiscovery {
         return !credentialBound || passGeneration == directCredentialGeneration
     }
 
+    /// A rate-limit wait keeps fal refreshing and says why; a finished pass's state stays.
+    static func showFalRateLimitWait(_ notice: String, catalog: ModelCatalog = .shared) {
+        guard var state = catalog.runtimeCatalogDiscovery[.fal], state.phase == .refreshing else { return }
+        state.message = notice
+        catalog.setRuntimeCatalogDiscoveryState(state, for: .fal)
+    }
+
     static func runtimeListingIsFresh(
         _ pass: RuntimeListingPass?,
         credentialGeneration: UInt64,
@@ -375,7 +382,10 @@ enum CatalogDiscovery {
                 if provider == .fal, let apiKey = ProviderKeychain.load(.fal) {
                     let outcome = await FalRuntimeCatalog.shared.refresh(
                         using: FalClient(apiKey: apiKey),
-                        extraKnownEndpointIDs: FalRuntimeCatalog.bundledUnlistedEndpointIDs + pinnedFalEndpointIDs()
+                        extraKnownEndpointIDs: FalRuntimeCatalog.bundledUnlistedEndpointIDs + pinnedFalEndpointIDs(),
+                        onRateLimitWait: { notice in
+                            Task { @MainActor in showFalRateLimitWait(notice) }
+                        }
                     )
                     directResult = falDirectResult(outcome)
                     liveEndpointIDs = outcome.publication.liveEndpointIDs
