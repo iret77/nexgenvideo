@@ -71,6 +71,17 @@ struct MCPModelDiscoveryTests {
         #expect(MCPModelDiscovery.generateToolsByModality(tools.reversed()) == expected)
     }
 
+    /// jobs_wait's description names generate_audio_batch; on a surface without generate_audio it
+    /// must not become the audio generator, nor may any other job tool claim a modality.
+    @Test func jobLifecycleToolsNeverBecomeGenerators() {
+        let tools = [HiggsfieldMCPSurface.generateImage] + HiggsfieldMCPSurface.lifecycleTools
+            + [tool("job_cancel", "Cancel a job started by generate_video.")]
+        let expected: [MCPModelDiscovery.Modality: String] = [.image: "generate_image"]
+
+        #expect(MCPModelDiscovery.generateToolsByModality(tools) == expected)
+        #expect(MCPModelDiscovery.generateToolsByModality(tools.reversed()) == expected)
+    }
+
     @Test func audioBeatsBroaderVideoImageKeywords() {
         // A "sound" tool must bucket as audio, not get grabbed by a stray token.
         #expect(MCPModelDiscovery.modality(name: "generate_sound_effect", description: nil) == .audio)

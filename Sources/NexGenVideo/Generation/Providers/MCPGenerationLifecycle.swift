@@ -193,15 +193,35 @@ enum MCPGenerationLifecycle {
         resultOutput(from: payloads).urls
     }
 
+    private static let statusToolNames: Set<String> = [
+        "jobstatus", "generationstatus", "getjobstatus", "taskstatus", "checkjob", "getstatus",
+        "jobswait",
+    ]
+    private static let resultToolNames: Set<String> = [
+        "jobdisplay", "jobresult", "generationresult", "getjobresult", "displayjob",
+    ]
+    private static let cancelToolNames: Set<String> = [
+        "jobcancel", "canceljob", "generationcancel", "cancelgeneration",
+        "taskcancel", "canceltask",
+    ]
+
+    /// Whether the name marks a job lifecycle tool: one that polls, waits for, shows or cancels a job
+    /// a generator started. Such a tool is never a generation target, even when its description
+    /// names the generators whose jobs it follows. The selectors below match any other name only when
+    /// the tool does not generate, so no tool is both a generator and a lifecycle tool.
+    static func isLifecycleTool(named name: String) -> Bool {
+        let normalized = normalize(name)
+        return statusToolNames.contains(normalized)
+            || resultToolNames.contains(normalized)
+            || cancelToolNames.contains(normalized)
+    }
+
     static func statusTool(
         in tools: [MCPProviderClient.DiscoveredTool]
     ) -> MCPProviderClient.DiscoveredTool? {
         selectTool(
             in: tools,
-            exact: [
-                "jobstatus", "generationstatus", "getjobstatus", "taskstatus", "checkjob", "getstatus",
-                "jobswait",
-            ],
+            exact: statusToolNames,
             required: ["status"],
             context: ["job", "generation", "task"]
         )
@@ -212,7 +232,7 @@ enum MCPGenerationLifecycle {
     ) -> MCPProviderClient.DiscoveredTool? {
         selectTool(
             in: tools,
-            exact: ["jobdisplay", "jobresult", "generationresult", "getjobresult", "displayjob"],
+            exact: resultToolNames,
             required: ["display", "result", "output"],
             context: ["job", "generation", "task"]
         )
@@ -223,10 +243,7 @@ enum MCPGenerationLifecycle {
     ) -> MCPProviderClient.DiscoveredTool? {
         selectTool(
             in: tools,
-            exact: [
-                "jobcancel", "canceljob", "generationcancel", "cancelgeneration",
-                "taskcancel", "canceltask",
-            ],
+            exact: cancelToolNames,
             required: ["cancel"],
             context: ["job", "generation", "task"]
         )
