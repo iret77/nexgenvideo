@@ -44,6 +44,37 @@ struct ReviewDestinationParityTests {
         }
     }
 
+    @Test("Agent surfaces name a current workspace and a Production pane, never a removed tab")
+    func agentSurfacesNameCurrentLabels() throws {
+        _ = try CurrentMusicvideoFixture.load()
+        let workspaces = Set(EditorViewModel.WorkspaceFocus.allCases.map(\.label))
+        let separator = " · "
+        for activePack in [nil, "musicvideo"] as [String?] {
+            let contract = try JSONDecoder().decode(
+                ContractData.self, from: NativeCockpitReader.contractJSON(activePack: activePack))
+            let panes = Set(contract.phases.keys.map(PhaseDisplay.label))
+            #expect(!panes.isEmpty)
+            for phase in contract.phases.keys.sorted() {
+                let parts = PipelineSurfaceRouting.agentReviewSurface(for: phase)
+                    .components(separatedBy: separator)
+                #expect(parts.count == 2, "\(phase)")
+                #expect(workspaces.contains(parts[0]), "\(phase): \(parts[0])")
+                #expect(panes.contains(parts[1]), "\(phase): \(parts[1])")
+            }
+        }
+        let approval = PipelineSurfaceRouting.agentApprovalSurface.components(separatedBy: separator)
+        #expect(approval.count == 2)
+        #expect(workspaces.contains(approval[0]))
+    }
+
+    @Test("The approval hint names Production and the decision below the current phase")
+    func approvalHintNamesProductionDecision() {
+        let hint = PipelineSurfaceRouting.agentApprovalSurface
+        #expect(hint.hasPrefix("Production"))
+        #expect(hint.contains("decision below the current phase"))
+        #expect(!hint.contains("Tasks"))
+    }
+
     @Test("A pending Storyboard approval is named and opened as Storyboard by card, agent and Pipeline")
     func pendingStoryboardApprovalUsesOneDestination() async throws {
         let package = FileManager.default.temporaryDirectory
@@ -75,7 +106,7 @@ struct ReviewDestinationParityTests {
         let payload = try #require(json as? [String: Any])
         #expect(result.turnDisposition == .suspendTurn)
         #expect(payload["phase"] as? String == "storyboard")
-        #expect(payload["review_surface"] as? String == label)
+        #expect(payload["review_surface"] as? String == "Production · Storyboard")
 
         editor.cockpitTab = .pipeline
         editor.revealReviewSurface(for: "storyboard")

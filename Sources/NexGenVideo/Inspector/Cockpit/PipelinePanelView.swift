@@ -36,6 +36,18 @@ enum PipelineSurfaceRouting {
         }
     }
 
+    static var decisionPlacement: String { "decision below the current phase" }
+
+    /// Where the agent tells the user to answer an approval: the Production workspace's decision dock.
+    static var agentApprovalSurface: String {
+        "\(EditorViewModel.WorkspaceFocus.production.label) · \(decisionPlacement)"
+    }
+
+    /// Where the agent tells the user to review a phase: the Production pane that `revealReviewSurface` opens, titled by the phase.
+    static func agentReviewSurface(for phase: String) -> String {
+        "\(EditorViewModel.WorkspaceFocus.production.label) · \(PhaseDisplay.label(phase))"
+    }
+
     /// The one destination name the approval card, the agent and the Pipeline row show for a phase.
     static func reviewDestinationLabel(
         for phase: String,
