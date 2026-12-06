@@ -93,22 +93,13 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     }
 }
 
-/// Whether the Settings window is open; a closed window drops its page so model and catalog changes stop rebuilding it.
-@MainActor
-@Observable
-final class SettingsWindowPresence {
-    var isOpen = true
-}
-
 struct SettingsView: View {
     @State private var selectedTab: SettingsTab
     @State private var pluginManager: PluginManager
     private let services: SettingsServices
-    private let presence: SettingsWindowPresence?
 
-    init(initialTab: SettingsTab = .general, services: SettingsServices = .live, presence: SettingsWindowPresence? = nil) {
+    init(initialTab: SettingsTab = .general, services: SettingsServices = .live) {
         self.services = services
-        self.presence = presence
         _selectedTab = State(initialValue: initialTab)
         _pluginManager = State(initialValue: services.plugins)
     }
@@ -125,12 +116,8 @@ struct SettingsView: View {
                 pluginManager: pluginManager
             )
         } detail: {
-            if presence?.isOpen ?? true {
-                SettingsDetail(tab: selectedTab, services: services, openProviders: { selectedTab = .providers })
-                    .id(selectedTab)
-            } else {
-                AppTheme.Background.clearColor
-            }
+            SettingsDetail(tab: selectedTab, services: services, openProviders: { selectedTab = .providers })
+                .id(selectedTab)
         }
         .defaultAppStorage(services.defaults)
         .onAppear {
@@ -542,17 +529,15 @@ struct SettingsToggleRow: View {
 }
 
 @MainActor
-final class SettingsWindowController: NSWindowController, NSWindowDelegate {
+final class SettingsWindowController: NSWindowController {
     static let shared = SettingsWindowController()
 
     private var hosting: NSHostingController<AnyView>?
     private let services: SettingsServices
-    private let presence: SettingsWindowPresence
 
     init(services: SettingsServices = .live, savesFrame: Bool = true) {
         self.services = services
-        let presence = SettingsWindowPresence()
-        let initialView = SettingsView(services: services, presence: presence).interfaceStyle()
+        let initialView = SettingsView(services: services).interfaceStyle()
         let hosting = NSHostingController(rootView: AnyView(initialView.defaultAppStorage(services.defaults)))
         let window = NSWindow(contentViewController: hosting)
         window.setContentSize(AppTheme.Window.settingsDefault)
@@ -568,27 +553,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         window.styleMask.insert(.fullSizeContentView)
         window.center()
         self.hosting = hosting
-        self.presence = presence
         super.init(window: window)
-        window.delegate = self
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    override func showWindow(_ sender: Any?) {
-        presence.isOpen = true
-        super.showWindow(sender)
-    }
-
-    func windowWillClose(_ notification: Notification) {
-        presence.isOpen = false
-    }
-
     func show(tab: SettingsTab? = nil) {
         if let tab {
             hosting?.rootView = AnyView(
-                SettingsView(initialTab: tab, services: services, presence: presence)
+                SettingsView(initialTab: tab, services: services)
                     .id(UUID())
                     .interfaceStyle()
                     .defaultAppStorage(services.defaults)
