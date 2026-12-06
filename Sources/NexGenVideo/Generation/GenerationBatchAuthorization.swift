@@ -129,7 +129,7 @@ struct GenerationBatchAuthorization: Sendable, Equatable {
         let snapshot = try approvedSnapshot(package: package, editor: editor)
         guard let home = editor.workingRoot else { throw GenerationRequestError.storage("The batch project is closed.") }
         let option = SpendOption(modelId: package.payload.target.modelId, modelName: package.payload.target.modelId,
-            target: package.payload.target, credits: nil, requiresCatalogAvailability: true)
+            target: package.payload.target, requiresCatalogAvailability: true)
         guard option.isAvailable(activation: editor.generationBatchCoordinator.providerActivation(),
                                  catalog: editor.generationBatchCoordinator.modelCatalog) else {
             throw GenerationRequestError.gate("The approved provider and model are unavailable. This item cannot switch routes automatically.")

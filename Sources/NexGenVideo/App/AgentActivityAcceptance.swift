@@ -144,7 +144,7 @@ enum AgentActivityAcceptance {
 
         let option = SpendOption(modelId: "fixture-image", modelName: "Fixture image",
             target: .init(modelId: "fixture-image", provider: .fal, endpoint: "fixture-only", binding: nil),
-            credits: nil, requiresCatalogAvailability: false)
+            requiresCatalogAvailability: false)
         guard let spendScope = try ToolExecutor(editor: editor).spendPipelineScope(tool: .generateImage, editor: editor),
               spendScope.dataRoot == root, spendScope.phase == phase else {
             throw Failure("The generation tool did not bind the fixture project's execution scope and current phase")

@@ -137,13 +137,13 @@ struct AgentPane: View {
     @FocusState private var isFocused: Bool
     @FocusState private var externalMcpField: ExternalMcpField?
 
-    @AppStorage(CostGuard.autoApproveKey) private var autoApproveCredits = 0
+    @AppStorage(CostGuard.autoApproveKey) private var autoApproveCents = 0
 
     init(services: AgentSettingsServices = .live, mcpDependencies: ExternalMcpServers.Dependencies = .live,
          defaults: UserDefaults = .standard) {
         self.services = services; self.mcpDependencies = mcpDependencies
         _backend = State(initialValue: services.backend())
-        _autoApproveCredits = AppStorage(wrappedValue: 0, CostGuard.autoApproveKey, store: defaults)
+        _autoApproveCents = AppStorage(wrappedValue: 0, CostGuard.autoApproveKey, store: defaults)
     }
 
     private let consoleURL = URL(string: "https://platform.claude.com/settings/keys")!
@@ -379,26 +379,35 @@ struct AgentPane: View {
     private var renderApprovalSection: some View {
         SettingsSection(
             "Agent Render Approvals",
-            subtitle: "Unknown costs always require approval."
+            subtitle: "Compared with the live price quote for each render's exact provider and model. "
+                + "Renders without a verified quote always ask."
         ) {
             SettingsCard {
                 SettingsRow(
                     title: "Auto-approve paid renders",
-                    subtitle: autoApproveCredits <= 0
+                    subtitle: autoApproveCents <= 0
                         ? "Ask before every paid render."
-                        : "Run priced renders up to \(CostEstimator.format(autoApproveCredits)) without asking."
+                        : "Run renders up to \(autoApproveLimitLabel) without asking."
                 ) {
-                    Stepper(value: $autoApproveCredits, in: 0...1000, step: 10) {
-                        Text(CostEstimator.format(autoApproveCredits))
+                    Stepper(
+                        value: $autoApproveCents,
+                        in: CostGuard.autoApproveCentsRange,
+                        step: CostGuard.autoApproveCentsStep
+                    ) {
+                        Text(autoApproveLimitLabel)
                             .interfaceFont(size: AppTheme.Typography.ui, design: .monospaced)
                             .foregroundStyle(AppTheme.Text.secondaryColor)
                     }
                     .controlSize(.small)
-                    .reviewAcceptanceProbe("settings.agent.approvals", text: String(autoApproveCredits))
+                    .reviewAcceptanceProbe("settings.agent.approvals", text: autoApproveLimitLabel)
                     .fixedSize()
                 }
             }
         }
+    }
+
+    private var autoApproveLimitLabel: String {
+        GenerationPackageReviewView.euro(Double(max(0, autoApproveCents)) / 100)
     }
 
     private var mcpSection: some View {

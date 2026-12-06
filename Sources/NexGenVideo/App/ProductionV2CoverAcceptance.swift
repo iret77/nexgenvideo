@@ -158,7 +158,7 @@ enum ProductionV2CoverAcceptance {
         let item = GenerationBatch.Item(id: UUID().uuidString, purpose: name, package: package)
         let batch = try GenerationBatch(payload: .init(nonce: UUID(), projectKey: package.payload.binding.projectKey, phase: nil, items: [item]))
         let option = SpendOption(modelId: modelID, modelName: offering.model.displayName, target: offering.target,
-            credits: nil, requiresCatalogAvailability: true, generationPackage: package)
+            requiresCatalogAvailability: true, generationPackage: package)
         editor.generationBatchCoordinator.quoteLoader = noPrice
         _ = try editor.agentService.presentGenerationBatch(batch, recoveries: [item.id: GenerationBatchRecovery(options: [option]) { current, _ in
             try await GenerationController.prepareReviewPackage(prepared, editor: current, quoteLoader: noPrice)

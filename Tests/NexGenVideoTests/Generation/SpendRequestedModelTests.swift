@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import NexGenVideo
 
@@ -7,7 +8,7 @@ struct SpendRequestedModelTests {
     private func option(_ id: String, provider: GenerationProvider) -> SpendOption {
         .init(modelId: id, modelName: id,
             target: .init(modelId: id, provider: provider, endpoint: id, binding: nil),
-            credits: 0, requiresCatalogAvailability: false)
+            requiresCatalogAvailability: false)
     }
 
     @Test func recommendationKeepsTheRequestedModelAcrossProviderAndOptionOrder() {
@@ -22,21 +23,31 @@ struct SpendRequestedModelTests {
             defaultTarget: unavailableDefault) == nil)
     }
 
-    @Test func unavailableRequestedModelRequiresAnExplicitChoiceEvenIfAnAlternativeIsFree() async throws {
+    @Test func unavailableRequestedModelRequiresAnExplicitChoiceEvenWithinTheAutoApproveLimit() async throws {
+        let suite = "ngv-requested-model-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(CostGuard.autoApproveCentsRange.upperBound, forKey: CostGuard.autoApproveKey)
         let service = AgentService(backend: .claudeCode, refreshBackendStatusOnInit: false)
         let editor = EditorViewModel(agentService: service)
-        let executor = ToolExecutor(editor: editor, enforceHardGates: false)
+        let executor = ToolExecutor(editor: editor, enforceHardGates: false, spendApprovalDefaults: defaults)
         let alternative = option("other-model", provider: .fal)
+        let (generation, package) = try await GenerationPackageFixture.prepare(editor: editor, model: alternative.modelId)
+        #expect(package.payload.target == alternative.target)
+        #expect(!CostGuard.needsApproval(estimate: package.payload.estimate,
+            limitEUR: CostGuard.autoApproveLimitEUR(defaults: defaults)))
         var dispatches = 0
         let result = try await executor.withSpendApproval(editor,
-            currentModelId: "requested-model", currentModelName: "Requested model", credits: 0,
+            currentModelId: "requested-model", currentModelName: "Requested model",
             actionLabel: "Generate image", selectionScope: .image, pipelineTool: .generateImage,
             origin: .direct, currentIsCompatible: false,
             noCompatibleModelReason: "The requested model does not support these reference inputs.",
             alternatives: { [] }, exactOptions: { [alternative] },
-            execute: { _, _ in
-                dispatches += 1
-                return .ok("unexpected generation")
+            prepare: { _, _ in
+                AgentPreparedGeneration(package: package, generation: generation) {
+                    dispatches += 1
+                    return .ok("unexpected generation")
+                }
             })
         #expect(result.turnDisposition == .suspendTurn)
         #expect(dispatches == 0)

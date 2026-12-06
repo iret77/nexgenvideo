@@ -139,7 +139,6 @@ struct GateApprovalTests {
                 endpoint: "model",
                 binding: nil
             ),
-            credits: 1,
             requiresCatalogAvailability: false
         )
         let spend = SpendApproval(

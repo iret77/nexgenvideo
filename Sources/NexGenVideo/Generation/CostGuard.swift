@@ -1,33 +1,27 @@
 import Foundation
 import NexGenEngine
 
-/// The user's final word on paid AGENT renders (locked provider architecture, M7). NGV/the agent
-/// recommends a model and NGV derives a default provider — but before the agent spends money on the
-/// user's behalf, the user can change either and confirms. This is user-clicks-to-confirm, never
-/// agent-self-asserted: the host stores the exact operation and executes it only from the card.
-///
-/// Only `.agentTool` renders pass through here. Panel / dialog / rerun renders are the user's own
-/// click — already confirmed. The threshold is the user's budget dial: renders at or under it run
-/// without a prompt (the user pre-approved that ceiling); anything above it, or of unknown cost,
-/// waits for an explicit tap.
+/// The user's final word on paid agent renders: only a verified euro quote within their limit skips the card.
 enum CostGuard {
-    /// Auto-approve ceiling in credits. Default 0 → confirm every paid agent render (the strict
-    /// Pflicht). Raising it is the user pre-approving spend up to that amount — still their final word.
-    static let autoApproveKey = "agentAutoApproveCredits"
+    /// Euro cents. A new key on purpose: the former credits limit is not carried over, so it starts at €0.
+    static let autoApproveKey = "agentAutoApproveEuroCents"
+    static let autoApproveCentsRange = 0...2_000
+    static let autoApproveCentsStep = 50
 
-    static var autoApproveCredits: Int { UserDefaults.standard.integer(forKey: autoApproveKey) }
+    static func autoApproveLimitEUR(defaults: UserDefaults = .standard) -> Double {
+        Double(max(0, defaults.integer(forKey: autoApproveKey))) / 100
+    }
 
-    /// A free render (0 credits) never needs approval. Unknown cost (nil) is treated as over-budget —
-    /// we don't spend the user's money on an unpriced call without asking.
-    static func needsApproval(credits: Int?) -> Bool {
-        (credits ?? Int.max) > autoApproveCredits
+    /// Compares the reviewed live quote of the exact route, in euros as the approval card shows it.
+    static func needsApproval(estimate: GenerationMoney?, limitEUR: Double) -> Bool {
+        guard limitEUR > 0, let estimate, estimate.eurAmount.isFinite, estimate.eurAmount >= 0 else { return true }
+        return estimate.eurAmount > limitEUR
     }
 }
 
 struct SpendModelCandidate: Sendable {
     let modelId: String
     let modelName: String
-    let credits: Int?
 }
 
 enum SpendOptionBuilder {
@@ -50,7 +44,6 @@ enum SpendOptionBuilder {
                             endpoint: binding.providerRef,
                             binding: binding
                         ),
-                        credits: candidate.credits,
                         requiresCatalogAvailability: true
                     )
                 }
@@ -106,7 +99,6 @@ struct SpendOption: Identifiable, Equatable, Sendable, Codable {
     let modelId: String
     let modelName: String
     let target: ResolvedGenerationTarget
-    let credits: Int?
     /// Provider workflow tools use the same card but are not catalog models.
     let requiresCatalogAvailability: Bool
     var generationPackage: GenerationPackageV1? = nil

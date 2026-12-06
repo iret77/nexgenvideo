@@ -453,8 +453,7 @@ extension ToolExecutor {
     private func productionSpendOptions(
         shotID: String,
         dataRoot: URL,
-        durationSeconds: Int,
-        resolution: String?
+        durationSeconds: Int
     ) -> [SpendOption] {
         guard let selections = try? PipelineProductionRouting.resolveOptions(
             shotID: shotID,
@@ -482,12 +481,6 @@ extension ToolExecutor {
                 modelId: model.id,
                 modelName: model.displayName,
                 target: selection.target,
-                credits: CostEstimator.videoCost(
-                    model: model,
-                    durationSeconds: durationSeconds,
-                    resolution: resolution,
-                    generateAudio: selection.requirement.requiresOutputAudio
-                ),
                 requiresCatalogAvailability: true
             )
         }
@@ -829,7 +822,7 @@ extension ToolExecutor {
     @MainActor
     func withSpendApproval(
         _ editor: EditorViewModel, currentModelId: String, currentModelName: String,
-        credits: Int?, actionLabel: String,
+        actionLabel: String,
         selectionScope: SpendSelectionScope,
         pipelineTool: ToolName,
         origin: ToolCallOrigin,
@@ -869,7 +862,7 @@ extension ToolExecutor {
                 return exactOptions().filter { targetIsCompatible($0.target) }
             }
             let current = currentIsCompatible ? [SpendModelCandidate(
-                modelId: currentModelId, modelName: currentModelName, credits: credits
+                modelId: currentModelId, modelName: currentModelName
             )] : []
             return SpendOptionBuilder.options(
                 candidates: current + alternatives(),
@@ -984,11 +977,18 @@ extension ToolExecutor {
             batch.entries.append((value.package, recovery))
             return .ok("Prepared generation package: \(value.package.id). No generation was submitted.")
         }
-        if let recommended, !CostGuard.needsApproval(credits: recommended.credits) {
+        // Only the reviewed live quote of the exact route can skip the card; unpriced routes always ask.
+        let autoApproveLimit = CostGuard.autoApproveLimitEUR(defaults: spendApprovalDefaults)
+        if let recommended, prepare != nil, autoApproveLimit > 0 {
             do {
                 var selected = recommended
-                if prepare != nil { selected.generationPackage = try await prepareSelected(editor, selected) }
-                return try await executeSelected(editor, selected)
+                selected.generationPackage = try await prepareSelected(editor, selected)
+                if !CostGuard.needsApproval(
+                    estimate: selected.generationPackage?.payload.estimate,
+                    limitEUR: autoApproveLimit
+                ) {
+                    return try await executeSelected(editor, selected)
+                }
             } catch {
                 cancel(editor)
                 throw error
@@ -1066,20 +1066,19 @@ extension ToolExecutor {
                     ).isEmpty == false
                     && isCompatible($0)
             }
-            .compactMap { m -> SpendModelCandidate? in
+            .compactMap { m -> (candidate: SpendModelCandidate, credits: Int)? in
                 guard let c = CostEstimator.videoCost(
                     model: m, durationSeconds: duration,
                     resolution: resolution ?? m.resolutions?.first,
                     generateAudio: generateAudio),
                     c < current else { return nil }
-                return SpendModelCandidate(
-                    modelId: m.id,
-                    modelName: m.displayName,
+                return (
+                    candidate: SpendModelCandidate(modelId: m.id, modelName: m.displayName),
                     credits: c
                 )
             }
-            .sorted { ($0.credits ?? 0) < ($1.credits ?? 0) }
-            .prefix(3).map { $0 }
+            .sorted { $0.credits < $1.credits }
+            .prefix(3).map { $0.candidate }
     }
 
     @MainActor
@@ -1148,12 +1147,6 @@ extension ToolExecutor {
                 modelId: candidate.model.id,
                 modelName: candidate.model.displayName,
                 target: candidate.target,
-                credits: CostEstimator.imageCost(
-                    model: candidate.model,
-                    resolution: candidate.resolution,
-                    quality: candidate.quality,
-                    numImages: numImages
-                ),
                 requiresCatalogAvailability: true
             )
         }
@@ -1316,8 +1309,7 @@ extension ToolExecutor {
                 self.productionSpendOptions(
                     shotID: productionRouting.selection.route.shotID,
                     dataRoot: productionRouting.dataRoot,
-                    durationSeconds: editSeconds,
-                    resolution: editResolution
+                    durationSeconds: editSeconds
                 )
             }
         } else {
@@ -1325,7 +1317,7 @@ extension ToolExecutor {
         }
         return try await withSpendApproval(
             editor, currentModelId: model.id, currentModelName: model.displayName,
-            credits: editCredits, actionLabel: "Generate edit",
+            actionLabel: "Generate edit",
             selectionScope: .video,
             pipelineTool: .generateVideo,
             origin: origin,
@@ -1593,8 +1585,7 @@ extension ToolExecutor {
                 self.productionSpendOptions(
                     shotID: productionRouting.selection.route.shotID,
                     dataRoot: productionRouting.dataRoot,
-                    durationSeconds: billedDuration,
-                    resolution: resolution
+                    durationSeconds: billedDuration
                 )
             }
         } else {
@@ -1602,7 +1593,7 @@ extension ToolExecutor {
         }
         return try await withSpendApproval(
             editor, currentModelId: model.id, currentModelName: model.displayName,
-            credits: credits, actionLabel: "Generate video",
+            actionLabel: "Generate video",
             selectionScope: .video,
             pipelineTool: .generateVideo,
             origin: origin,
@@ -1905,8 +1896,6 @@ extension ToolExecutor {
                 "\(model.displayName) requires a reference image via 'referenceMediaRefs'."
             )
         }
-        let credits = CostEstimator.imageCost(
-            model: model, resolution: resolution, quality: quality, numImages: numImages)
         let originalModelId = model.id
         let modelRequirement: SpendModelRequirementInput? = briefImageBinding.map { binding in
             let evaluation: @MainActor () -> CatalogImageOfferingEvaluation = {
@@ -1967,7 +1956,7 @@ extension ToolExecutor {
         }
         return try await withSpendApproval(
             editor, currentModelId: model.id, currentModelName: model.displayName,
-            credits: credits, actionLabel: "Generate image",
+            actionLabel: "Generate image",
             selectionScope: .image,
             pipelineTool: .generateImage,
             origin: origin,
@@ -2888,11 +2877,6 @@ extension ToolExecutor {
             model.validate(params: makeSubmission(prompt).params)
         }
         if let error = preflight() { throw ToolError(error) }
-        let audioCredits = CostEstimator.audioCost(
-            model: model,
-            prompt: prompt,
-            durationSeconds: durationSeconds
-        )
         let placement: GenerationRequest.Placement
         let successCopy: (String) -> String
         if let startFrame = placementStartFrame, let span = spanSeconds {
@@ -2906,7 +2890,7 @@ extension ToolExecutor {
         let cleanupURLs = temporaryReferenceURLs
         return try await withSpendApproval(
             editor, currentModelId: model.id, currentModelName: model.displayName,
-            credits: audioCredits, actionLabel: "Generate \(model.category.label)",
+            actionLabel: "Generate \(model.category.label)",
             selectionScope: .audio,
             pipelineTool: .generateAudio,
             origin: origin,
@@ -2986,7 +2970,6 @@ extension ToolExecutor {
         // Cost-Guard (M7): approval before this paid upscale. Upscalers are type-specific, so no swap.
         return try await withSpendApproval(
             editor, currentModelId: model.id, currentModelName: model.displayName,
-            credits: CostEstimator.upscaleCost(model: model, durationSeconds: upDuration),
             actionLabel: "Upscale",
             selectionScope: .upscale,
             pipelineTool: .upscaleMedia,
