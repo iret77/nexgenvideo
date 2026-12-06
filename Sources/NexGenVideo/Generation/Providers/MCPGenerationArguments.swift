@@ -321,6 +321,17 @@ enum MCPGenerationArguments {
                     mappedMedia: &mappedMedia
                 )
                 if !nested.isEmpty { result[field] = .object(nested) }
+            } else if let nested = try alternativeObject(
+                fieldSchema,
+                candidates: candidates,
+                media: media.filter { !mappedMedia.contains($0.key) },
+                path: path + field + ".",
+                mode: mode,
+                isRequired: required.contains(field),
+                mappedNames: &mappedNames,
+                mappedMedia: &mappedMedia
+            ) {
+                result[field] = nested
             }
         }
 
@@ -362,6 +373,66 @@ enum MCPGenerationArguments {
         }
         mappedNames = entryNames
         return value
+    }
+
+    /// The most complete mapping into one object alternative of a `oneOf`/`anyOf` field. When a
+    /// required field fits no alternative, the first alternative's mapping error says why.
+    private static func alternativeObject(
+        _ schema: Value,
+        candidates: [String: Value],
+        media: [MediaInput],
+        path: String,
+        mode: Mode,
+        isRequired: Bool,
+        mappedNames: inout Set<String>,
+        mappedMedia: inout Set<String>
+    ) throws -> Value? {
+        var best: (value: [String: Value], names: Set<String>, media: Set<String>)?
+        var firstError: Error?
+        for alternative in objectAlternatives(schema) {
+            var names = mappedNames
+            var mediaKeys = mappedMedia
+            let nested: [String: Value]
+            do {
+                nested = try mapObject(
+                    alternative,
+                    candidates: candidates,
+                    media: media,
+                    path: path,
+                    mode: mode,
+                    mappedNames: &names,
+                    mappedMedia: &mediaKeys
+                )
+            } catch {
+                if firstError == nil { firstError = error }
+                continue
+            }
+            guard !nested.isEmpty else { continue }
+            if let current = best,
+               current.names.count + current.media.count >= names.count + mediaKeys.count {
+                continue
+            }
+            best = (nested, names, mediaKeys)
+        }
+        guard let chosen = best else {
+            if isRequired, let firstError { throw firstError }
+            return nil
+        }
+        mappedNames = chosen.names
+        mappedMedia = chosen.media
+        return .object(chosen.value)
+    }
+
+    private static func objectAlternatives(_ schema: Value) -> [[String: Value]] {
+        guard let object = schemaObject(schema),
+              let alternatives = schemaAlternatives(object) else {
+            return []
+        }
+        return alternatives.flatMap { alternative -> [[String: Value]] in
+            guard let child = schemaObject(alternative) else { return [] }
+            if schemaProperties(child) != nil { return [child] }
+            return objectAlternatives(alternative)
+        }
     }
 
     private static func values(

@@ -501,6 +501,91 @@ struct MCPGenerationArgumentsTests {
         }
     }
 
+    @Test func liveHiggsfieldImageRequestFillsTheParamsWrapper() throws {
+        let params = BackendGenerationParams.image(ImageGenerationParams(
+            prompt: "compiled lighting anchor",
+            aspectRatio: "16:9",
+            resolution: nil,
+            quality: nil,
+            imageURLs: ["media-1", "media-2"],
+            numImages: 1
+        ))
+
+        let arguments = try MCPGenerationArguments.make(
+            for: params,
+            model: "gpt_image_2_6",
+            schema: HiggsfieldMCPSurface.generateImageSchema,
+            mediaRoles: ["image_references"]
+        )
+
+        #expect(arguments == [
+            "params": .object([
+                "model": .string("gpt_image_2_6"),
+                "prompt": .string("compiled lighting anchor"),
+                "aspect_ratio": .string("16:9"),
+                "count": .int(1),
+                "medias": .array([
+                    .object(["value": .string("media-1"), "role": .string("image_references")]),
+                    .object(["value": .string("media-2"), "role": .string("image_references")]),
+                ]),
+            ]),
+        ])
+    }
+
+    @Test func liveHiggsfieldVideoRequestCarriesDurationAndFramesInsideParams() throws {
+        let params = BackendGenerationParams.video(VideoGenerationParams(
+            prompt: "compiled motion",
+            duration: .seconds(6),
+            aspectRatio: "16:9",
+            resolution: nil,
+            startFrameURL: "start-media",
+            referenceImageURLs: ["reference-media"]
+        ))
+
+        let arguments = try MCPGenerationArguments.make(
+            for: params,
+            model: "seedance_2_5",
+            schema: HiggsfieldMCPSurface.generateVideoSchema,
+            mediaRoles: ["start_image", "end_image", "image_references", "video_references", "audio_references"]
+        )
+
+        #expect(arguments == [
+            "params": .object([
+                "model": .string("seedance_2_5"),
+                "prompt": .string("compiled motion"),
+                "aspect_ratio": .string("16:9"),
+                "duration": .int(6),
+                "medias": .array([
+                    .object(["value": .string("start-media"), "role": .string("start_image")]),
+                    .object(["value": .string("reference-media"), "role": .string("image_references")]),
+                ]),
+            ]),
+        ])
+    }
+
+    @Test func requiredParamsAlternativesReportTheFieldThatCannotBeFilled() {
+        let schema = HiggsfieldMCPSurface.value(#"""
+        {"type":"object","required":["params"],"properties":{"params":{"anyOf":[
+          {"type":"object","required":["prompt","workspace_id"],"properties":{
+            "prompt":{"type":"string"},"workspace_id":{"type":"string"}}},
+          {"type":"object","required":["ref"],"properties":{"ref":{"type":"string"}}}]}}}
+        """#)
+        let params = BackendGenerationParams.image(ImageGenerationParams(
+            prompt: "compiled prompt",
+            aspectRatio: "1:1",
+            resolution: nil,
+            quality: nil,
+            imageURLs: [],
+            numImages: 1
+        ))
+
+        #expect(throws: MCPGenerationArguments.MappingError.unsupportedRequiredFields([
+            "params.workspace_id",
+        ])) {
+            try MCPGenerationArguments.make(for: params, model: nil, schema: schema)
+        }
+    }
+
     @Test func liveJobsWaitPollsOneIndexedJobAsAnImmediateSnapshot() throws {
         let jobID = HiggsfieldMCPSurface.completedJobID
 
