@@ -179,7 +179,7 @@ struct ProjectCockpitView: View {
     }
 
     private func packSurfaceView(_ surface: CockpitSurfaceData) -> some View {
-        DeclarativePackSurfaceView(surface: surface) {
+        DeclarativePackSurfaceView(surface: surface, ownsSpaceShortcut: production) {
             applyPackSurfaces(
                 editor.availableCockpitPackSurfaces.filter { $0.id != surface.id }
             )
