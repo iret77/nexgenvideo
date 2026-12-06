@@ -15,6 +15,19 @@ struct AgentActivityStatusTests {
         #expect(specific.title == "Continue Bible images · References")
         let otherPhase = AgentTaskActivityPresentation(task: .init(title: "Continue Bible", phase: "shotlist"))
         #expect(otherPhase.title == "Continue Bible · Shot List")
+        let namedAction = AgentTaskActivityPresentation(task: .init(title: "Revise references", phase: "bible"))
+        #expect(namedAction.title == "Revise references")
+    }
+
+    @Test("A completed tool call never reads finished while its turn continues; a failure stays visible")
+    func toolCompletionStep() throws {
+        let success = try #require(AgentActivityEvent.toolCompletionLabel(tool: "mcp__nexgen__list_models",
+            failed: false, continuesTurn: true))
+        #expect(success == "Planning the next step")
+        #expect(!success.localizedCaseInsensitiveContains("finished"))
+        #expect(AgentActivityEvent.toolCompletionLabel(tool: "list_models", failed: false, continuesTurn: false) == nil)
+        #expect(AgentActivityEvent.toolCompletionLabel(tool: "mcp__nexgen__list_models", failed: true,
+            continuesTurn: true) == "Listing generation models · failed")
     }
 
     @Test("Task identity and phase come from the host work order, not the latest tool")
