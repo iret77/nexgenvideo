@@ -163,14 +163,21 @@ enum MCPModelDiscovery {
     }
 
     /// The generate TOOL that serves each modality — the dispatch target (`providerRef`) a discovered
-    /// model binds to. First generative match per modality wins; editors are ignored.
+    /// model binds to. A tool's name outranks its description; editors are ignored.
     static func generateToolsByModality(_ tools: [MCPProviderClient.DiscoveredTool]) -> [Modality: String] {
-        var out: [Modality: String] = [:]
+        var chosen: [Modality: (tool: String, tier: Int, words: Int)] = [:]
         for tool in tools where isGenerative(name: tool.name, description: tool.description) {
-            guard let m = modality(name: tool.name, description: tool.description), out[m] == nil else { continue }
-            out[m] = tool.name
+            let named = modality(name: tool.name, description: nil)
+            guard let served = named ?? modality(name: tool.name, description: tool.description) else { continue }
+            let words = tool.name.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+            let namesGenerator = named != nil && isGenerative(name: tool.name, description: nil)
+            let tier = !namesGenerator ? 2 : words.contains(served.rawValue) ? 0 : 1
+            // Among description-only matches the listing order decides.
+            let length = namesGenerator ? words.count : 0
+            if let current = chosen[served], (current.tier, current.words) <= (tier, length) { continue }
+            chosen[served] = (tool.name, tier, length)
         }
-        return out
+        return chosen.mapValues { $0.tool }
     }
 
     // MARK: - Model-catalog listing (models_explore-style)
