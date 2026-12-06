@@ -386,6 +386,10 @@ enum AppTheme {
         static let projectActivityCostWidth: CGFloat = 108
         static let tourStageHeight: CGFloat = 300
         static let exportSidebarWidth: CGFloat = 360
+        /// Export settings label column. Rows put the label above the control when the control column
+        /// would be narrower than `exportSettingControlMinWidth`, which fits the longest format name.
+        static let exportSettingLabelWidth: CGFloat = 84
+        static let exportSettingControlMinWidth: CGFloat = 190
         static let exportWindow = CGSize(width: 860, height: 560)
         static let generationMentionMinWidth: CGFloat = 160
         static let generationMentionPopoverMinWidth: CGFloat = 180

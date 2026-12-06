@@ -42,7 +42,10 @@ struct AnalysisRemeasurementPresentation: Equatable {
 
 struct DeclarativePackSurfaceView: View {
     @Environment(EditorViewModel.self) private var editor
+    @Environment(\.interfaceScale) private var interfaceScale
     let surface: CockpitSurfaceData
+    /// Only the Production center copy answers Space; the sidebar can show the same surface at once.
+    var ownsSpaceShortcut = false
     let onUnavailable: () -> Void
 
     private struct LoadedSurface: Sendable, Equatable {
@@ -63,42 +66,44 @@ struct DeclarativePackSurfaceView: View {
     @State private var loadToken = 0
     @State private var selectedAnalysisSection: AnalysisSurfaceData.Section?
     @State private var analysisZoom = 1
-    @State private var analysisPlayer: AVPlayer?
-    @State private var listeningPosition = 0.0
-    @State private var isListening = false
-    @State private var isPreparingPlayback = false
-    @State private var playbackError: String?
-    @State private var playbackRequest = UUID()
+    @State private var transport = AnalysisListeningTransport()
 
     var body: some View {
         VStack(spacing: AppTheme.Spacing.none) { content }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .task(id: editor.projectURL) {
-                resetListening()
+                transport.reset()
                 selectedAnalysisSection = nil
                 analysisZoom = 1
                 await load()
             }
-            .onDisappear { resetListening() }
+            .onAppear {
+                if ownsSpaceShortcut, hasListeningTransport { editor.analysisListening = transport }
+            }
+            .onDisappear {
+                transport.reset()
+                if editor.analysisListening === transport { editor.analysisListening = nil }
+            }
             .onChange(of: editor.isPlaying) { _, playing in
-                if playing {
-                    playbackRequest = UUID()
-                    isPreparingPlayback = false
-                    analysisPlayer?.pause()
-                    isListening = false
-                }
+                if playing { transport.pause() }
+            }
+            .onChange(of: selectedAnalysisSection) { _, section in
+                transport.restartPosition = section?.start ?? 0
             }
             .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification)) { notification in
-                guard let item = notification.object as? AVPlayerItem,
-                      item === analysisPlayer?.currentItem else { return }
-                isListening = false
-                let time = item.currentTime().seconds
-                if time.isFinite { listeningPosition = time }
+                guard let item = notification.object as? AVPlayerItem else { return }
+                transport.didPlayToEnd(item)
             }
-            .task(id: analysisPlayer.map(ObjectIdentifier.init)) { await observeListeningPosition() }
             .onChange(of: editor.engineStateRevision) { _, _ in
                 Task { await load(showProgress: false) }
             }
+    }
+
+    private var hasListeningTransport: Bool {
+        surface.layout.contains { primitive in
+            if case .beatTimeline = primitive { return true }
+            return false
+        }
     }
 
     @ViewBuilder
@@ -180,57 +185,15 @@ struct DeclarativePackSurfaceView: View {
             if beats.isEmpty { degradedBanner }
             if duration.isFinite, duration > 0 {
                 labelledBlock(title, detail: provenance(loaded.analysis, beats: beats, downbeats: downbeats)) {
-                    HStack {
-                        Stepper("Zoom: \(analysisZoom)×", value: $analysisZoom, in: 1...8)
-                            .background { acceptanceProbe("analysis.zoom", value: Double(analysisZoom)) }
-                        Button("Fit") { analysisZoom = 1 }
-                            .buttonStyle(.inlineAction())
-                            .background { acceptanceProbe("analysis.fit") }
-                    }
-                    .interfaceFont(size: AppTheme.Typography.ui)
-                    listeningControls(loaded)
+                    listeningControls(loaded, duration: duration)
                     GeometryReader { geometry in
+                        let scale = AnalysisTimelineScale(duration: duration, viewportWidth: geometry.size.width,
+                            zoom: analysisZoom)
                         ScrollView(.horizontal) {
-                            VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-                                BeatTimeline(duration: duration, beats: beats, downbeats: downbeats,
-                                    sections: sections, selectedSectionIndex: selectedAnalysisSection?.index,
-                                    onSelectSection: selectAnalysisSection)
-                                    .reviewAcceptanceProbe("analysis.grid", text: "beats=\(beats.count);downbeats=\(downbeats.count);sections=\(sections.count)")
-                                if loaded.analysis?.durationS == duration, let waveform = loaded.waveform,
-                                   !waveform.isEmpty, waveform.allSatisfy({ $0.isFinite && (0...1).contains($0) }) {
-                                    AnalysisWaveformTimeline(samples: waveform)
-                                        .background { acceptanceProbe("analysis.waveform") }
-                                } else {
-                                    Text("Source waveform unavailable.")
-                                        .interfaceFont(size: AppTheme.Typography.metadata)
-                                        .foregroundStyle(AppTheme.Text.mutedColor)
-                                }
-                                if let analysis = loaded.analysis, analysis.durationS == duration,
-                                   let energy = analysis.measuredEnergy {
-                                    AnalysisEnergyTimeline(duration: duration, samples: energy,
-                                        selectedSection: selectedAnalysisSection)
-                                        .background { acceptanceProbe("analysis.energy") }
-                                } else {
-                                    Text("Measured energy unavailable.")
-                                        .interfaceFont(size: AppTheme.Typography.metadata)
-                                        .foregroundStyle(AppTheme.Text.mutedColor)
-                                }
-                            }
-                            .frame(width: geometry.size.width * CGFloat(analysisZoom))
-                            .overlay {
-                                GeometryReader { lane in
-                                    Path { path in
-                                        let x = CGFloat(min(max(listeningPosition / duration, 0), 1)) * lane.size.width
-                                        path.move(to: CGPoint(x: x, y: 0))
-                                        path.addLine(to: CGPoint(x: x, y: lane.size.height))
-                                    }
-                                    .stroke(AppTheme.Text.primaryColor, lineWidth: AppTheme.BorderWidth.thin)
-                                }
-                                .allowsHitTesting(false)
-                            }
+                            analysisLanes(loaded, scale: scale, beats: beats, downbeats: downbeats, sections: sections)
                         }
                     }
-                    .frame(height: AppTheme.ComponentSize.analysisTimelineViewportHeight)
+                    .frame(height: AppTheme.ComponentSize.analysisTimelineViewportHeight * interfaceScale)
                     if let selected = selectedAnalysisSection, sections.contains(selected) {
                         Text("\(selected.label ?? "Section \(selected.index + 1)") · \(PackSurfaceFormat.measuredTimecode(selected.start)) – \(PackSurfaceFormat.measuredTimecode(selected.end))")
                             .interfaceFont(size: AppTheme.Typography.ui)
@@ -265,40 +228,108 @@ struct DeclarativePackSurfaceView: View {
         }
     }
 
-    private func listeningControls(_ loaded: LoadedSurface) -> some View {
-        HStack(spacing: AppTheme.Spacing.sm) {
-            Button(isListening ? "Pause" : "Play") {
-                if isListening {
-                    analysisPlayer?.pause()
-                    isListening = false
-                } else {
-                    Task { await startListening(loaded) }
+    /// Transport row: play/pause, position readout, zoom. Seeking happens in the lanes below.
+    private func listeningControls(_ loaded: LoadedSurface, duration: Double) -> some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+            HStack(spacing: AppTheme.Spacing.smMd) {
+                Button { transport.toggle(editor: editor) } label: {
+                    Image(systemName: transport.isPlaying ? "pause.fill" : "play.fill")
                 }
+                .buttonStyle(.transport)
+                .disabled(loaded.sourceURL == nil || transport.isPreparing)
+                .accessibilityLabel(transport.isPlaying ? "Pause" : "Play")
+                .help(transport.isPlaying ? "Pause" : "Play")
+                .background {
+                    acceptanceProbe("analysis.play", state: transport.isPlaying, value: transport.position)
+                }
+                Text("\(PackSurfaceFormat.mmss(transport.position)) / \(PackSurfaceFormat.mmss(duration))")
+                    .monospacedDigit()
+                    .foregroundStyle(AppTheme.Text.primaryColor)
+                    .fixedSize()
+                    .accessibilityLabel("\(PackSurfaceFormat.mmss(transport.position)) of \(PackSurfaceFormat.mmss(duration))")
+                if transport.isPreparing { ProgressView().controlSize(.small) }
+                Spacer(minLength: AppTheme.Spacing.sm)
+                Stepper("Zoom: \(analysisZoom)×", value: $analysisZoom, in: 1...8)
+                    .fixedSize()
+                    .background { acceptanceProbe("analysis.zoom", value: Double(analysisZoom)) }
+                Button("Fit") { analysisZoom = 1 }
+                    .buttonStyle(.inlineAction())
+                    .background { acceptanceProbe("analysis.fit") }
             }
-            .buttonStyle(.inlineAction())
-            .disabled(loaded.sourceURL == nil || isPreparingPlayback)
-            .background {
-                acceptanceProbe("analysis.play", state: isListening, value: listeningPosition)
-            }
-            if let duration = loaded.analysis?.durationS, duration.isFinite, duration > 0 {
-                Slider(value: Binding(get: { min(max(listeningPosition, 0), duration) },
-                    set: { seekListening(to: $0) }), in: 0...duration)
-                    .accessibilityLabel("Listening position")
-                    .disabled(loaded.sourceURL == nil || isPreparingPlayback)
-            }
-            Text(PackSurfaceFormat.measuredTimecode(listeningPosition))
-                .monospacedDigit()
-            if isPreparingPlayback { ProgressView().controlSize(.small) }
             if loaded.sourceURL == nil {
                 Text("Verified source unavailable.")
                     .foregroundStyle(AppTheme.Text.mutedColor)
             }
-            if let playbackError {
-                Text(playbackError).foregroundStyle(AppTheme.Status.errorColor)
+            if let failure = transport.failure {
+                Text(failure).foregroundStyle(AppTheme.Status.errorColor)
             }
         }
         .interfaceFont(size: AppTheme.Typography.ui)
         .background { acceptanceProbe("analysis.source", state: loaded.sourceURL != nil) }
+    }
+
+    /// Ruler, beat grid, waveform and energy on one time scale. A click or drag anywhere in them moves the
+    /// playhead; the gesture reports x in the zoomed content, so the scroll offset never shifts the time.
+    private func analysisLanes(
+        _ loaded: LoadedSurface,
+        scale: AnalysisTimelineScale,
+        beats: [Double],
+        downbeats: [Double],
+        sections: [AnalysisSurfaceData.Section]
+    ) -> some View {
+        let duration = scale.duration
+        let rulerHeight: CGFloat = AppTheme.Layout.rulerHeight * interfaceScale
+        return VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+            AnalysisTimeRuler(scale: scale, height: rulerHeight, position: transport.position) { time in
+                transport.seek(to: time)
+            }
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
+                BeatTimeline(duration: duration, beats: beats, downbeats: downbeats,
+                    sections: sections, selectedSectionIndex: selectedAnalysisSection?.index)
+                    .reviewAcceptanceProbe("analysis.grid", text: "beats=\(beats.count);downbeats=\(downbeats.count);sections=\(sections.count)")
+                if loaded.analysis?.durationS == duration, let waveform = loaded.waveform,
+                   !waveform.isEmpty, waveform.allSatisfy({ $0.isFinite && (0...1).contains($0) }) {
+                    AnalysisWaveformTimeline(samples: waveform)
+                        .background { acceptanceProbe("analysis.waveform") }
+                } else {
+                    Text("Source waveform unavailable.")
+                        .interfaceFont(size: AppTheme.Typography.metadata)
+                        .foregroundStyle(AppTheme.Text.mutedColor)
+                }
+                if let analysis = loaded.analysis, analysis.durationS == duration,
+                   let energy = analysis.measuredEnergy {
+                    AnalysisEnergyTimeline(duration: duration, samples: energy,
+                        selectedSection: selectedAnalysisSection)
+                        .background { acceptanceProbe("analysis.energy") }
+                } else {
+                    Text("Measured energy unavailable.")
+                        .interfaceFont(size: AppTheme.Typography.metadata)
+                        .foregroundStyle(AppTheme.Text.mutedColor)
+                }
+            }
+        }
+        .frame(width: scale.contentWidth, alignment: .leading)
+        .overlay {
+            AnalysisPlayheadOverlay(x: scale.contentX(atTime: transport.position), rulerHeight: rulerHeight)
+        }
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { movePlayhead(toContentX: $0.location.x, scale: scale, sections: nil) }
+                .onEnded { movePlayhead(toContentX: $0.location.x, scale: scale, sections: sections) }
+        )
+        .help("Click or drag to move the playhead")
+    }
+
+    /// A lane click sets the playhead to the clicked time and, when the drag ends, selects the section there.
+    private func movePlayhead(toContentX x: CGFloat, scale: AnalysisTimelineScale,
+                              sections: [AnalysisSurfaceData.Section]?) {
+        guard let time = scale.time(atContentX: x) else { return }
+        transport.seek(to: time)
+        if let sections {
+            selectedAnalysisSection = BeatTimeline.section(atFraction: time / scale.duration,
+                duration: scale.duration, sections: sections)
+        }
     }
 
     @ViewBuilder
@@ -310,77 +341,11 @@ struct DeclarativePackSurfaceView: View {
         }
     }
 
+    /// Selecting a section in the structure list jumps the playhead to its start.
     private func selectAnalysisSection(_ section: AnalysisSurfaceData.Section) {
         guard section.start.isFinite, section.start >= 0 else { return }
         selectedAnalysisSection = section
-        seekListening(to: section.start)
-    }
-
-    private func seekListening(to seconds: Double) {
-        guard seconds.isFinite, seconds >= 0 else { return }
-        listeningPosition = seconds
-        analysisPlayer?.seek(to: CMTime(seconds: seconds, preferredTimescale: 600),
-            toleranceBefore: .zero, toleranceAfter: .zero)
-    }
-
-    private func startListening(_ loaded: LoadedSurface) async {
-        guard !isPreparingPlayback, let analysis = loaded.analysis,
-              analysis.durationS.isFinite, analysis.durationS > 0,
-              let expectedURL = loaded.sourceURL, let home = editor.workingRoot,
-              let root = NativeCockpitReader.dataRoot(of: home) else { return }
-        isPreparingPlayback = true
-        playbackError = nil
-        let request = UUID()
-        playbackRequest = request
-        defer { if playbackRequest == request { isPreparingPlayback = false } }
-        let verifiedURL = await Task.detached { analysis.verifiedSourceURL(dataRoot: root) }.value
-        guard playbackRequest == request, editor.workingRoot == home else { return }
-        guard verifiedURL == expectedURL else {
-            analysisPlayer?.pause()
-            analysisPlayer = nil
-            isListening = false
-            playbackError = "The analyzed track has changed. Reload the analysis."
-            return
-        }
-        if editor.isPlaying { editor.togglePlayback() }
-        if analysisPlayer == nil { analysisPlayer = AVPlayer(url: expectedURL) }
-        if listeningPosition >= analysis.durationS { listeningPosition = selectedAnalysisSection?.start ?? 0 }
-        guard let player = analysisPlayer else { return }
-        let positioned = await player.seek(to: CMTime(seconds: listeningPosition, preferredTimescale: 600),
-            toleranceBefore: .zero, toleranceAfter: .zero)
-        guard positioned, !Task.isCancelled, playbackRequest == request,
-              analysisPlayer === player, editor.workingRoot == home, !editor.isPlaying else { return }
-        player.play()
-        isListening = true
-    }
-
-    private func observeListeningPosition() async {
-        guard let player = analysisPlayer else { return }
-        while !Task.isCancelled, analysisPlayer === player {
-            if isListening {
-                let time = player.currentTime().seconds
-                if time.isFinite, time >= 0 { listeningPosition = time }
-                if player.currentItem?.status == .failed {
-                    playbackError = "The analyzed track could not be played."
-                    player.pause()
-                    isListening = false
-                } else if let duration = player.currentItem?.duration.seconds,
-                          duration.isFinite, duration > 0, time >= duration {
-                    isListening = false
-                }
-            }
-            do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
-        }
-    }
-
-    private func resetListening() {
-        playbackRequest = UUID()
-        analysisPlayer?.pause()
-        analysisPlayer = nil
-        isListening = false
-        isPreparingPlayback = false
-        listeningPosition = 0
-        playbackError = nil
+        transport.seek(to: section.start)
     }
 
     private func statTile(
@@ -649,7 +614,7 @@ struct DeclarativePackSurfaceView: View {
         loadToken += 1
         let token = loadToken
         if showProgress {
-            resetListening()
+            transport.reset()
             state = .loading
         }
         let surface = surface
@@ -674,15 +639,14 @@ struct DeclarativePackSurfaceView: View {
         }.value
         guard token == loadToken else { return }
         guard let loaded else {
-            resetListening()
+            transport.configure(analysis: nil, sourceURL: nil)
+            transport.reset()
             state = .idle
             onUnavailable()
             return
         }
-        if case .loaded(let previous) = state,
-           previous.sourceURL != loaded.sourceURL || previous.analysis?.songSHA256 != loaded.analysis?.songSHA256 {
-            resetListening()
-        }
+        // A different track or source stops listening and rewinds.
+        transport.configure(analysis: loaded.analysis, sourceURL: loaded.sourceURL)
         if let selectedAnalysisSection, loaded.analysis?.sections.contains(selectedAnalysisSection) != true {
             self.selectedAnalysisSection = nil
         }

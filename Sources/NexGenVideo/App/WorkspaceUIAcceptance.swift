@@ -1455,8 +1455,8 @@ enum WorkspaceUIAcceptance {
         func reject(_ reason: String) -> Never {
             let name = "scale-\(scaleLabel(scale))-analysis-failed.png"
             _ = snapshot(host, at: evidenceURL.appendingPathComponent(name))
-            let identifiers = ["analysis.source", "analysis.play", "analysis.zoom", "analysis.selection",
-                               "analysis.section.1", "analysis.waveform", "analysis.energy"]
+            let identifiers = ["analysis.source", "analysis.play", "analysis.zoom", "analysis.fit", "analysis.selection",
+                               "analysis.section.1", "analysis.grid", "analysis.waveform", "analysis.energy"]
             emit("analysis-diagnostic", scale: scale, fields: [
                 "reason": reason, "screenshot": name,
                 "probes": identifiers.map { id -> [String: Any] in
@@ -1525,8 +1525,89 @@ enum WorkspaceUIAcceptance {
               }) else { reject("native analysis zoom did not double the time-aligned lanes") }
         let zoomed = value("analysis.zoom")
         let zoomedWidth = width("analysis.waveform")
+        for step in [3.0, 4.0] {
+            guard await revealProbe("analysis.zoom", in: window),
+                  let stepper = findProbe(in: host, identifier: "analysis.zoom"), stepper.bounds.width > 16,
+                  click(identifier: "analysis.zoom", in: window,
+                        fraction: NSPoint(x: 1 - 8 / stepper.bounds.width, y: 0.75)) == nil,
+                  await waitUntil(timeout: .seconds(5), {
+                      host.layoutSubtreeIfNeeded()
+                      return value("analysis.zoom") == step
+                  }) else { reject("native analysis zoom did not reach \(Int(step))×") }
+        }
+        guard await waitUntil(timeout: .seconds(5), {
+            host.layoutSubtreeIfNeeded()
+            return abs(width("analysis.waveform") - initialWidth * 4) <= 1
+                && abs(width("analysis.energy") - initialWidth * 4) <= 1
+                && abs(width("analysis.grid") - initialWidth * 4) <= 1
+        }) else { reject("native analysis zoom 4× did not widen every time-aligned lane") }
+        let zoom4Width = width("analysis.waveform")
+        // The click helper only checks the window, so scroll every enclosing scroll view to the lane time first.
+        func revealLaneTime(_ identifier: String, _ time: Double) async -> Bool {
+            var previous: NSRect?
+            return await waitUntil(timeout: .seconds(5), {
+                host.layoutSubtreeIfNeeded()
+                guard let probe = findProbe(in: host, identifier: identifier),
+                      probe.bounds.width > 0, probe.bounds.height > 0 else { return false }
+                let x = probe.bounds.minX + probe.bounds.width * CGFloat(time / analysisFixtureDuration)
+                let target = NSRect(x: x - AppTheme.Spacing.xs, y: probe.bounds.midY - AppTheme.Spacing.xs,
+                    width: AppTheme.Spacing.xs * 2, height: AppTheme.Spacing.xs * 2)
+                var visible = true
+                var ancestor = probe.superview
+                while let view = ancestor {
+                    if let scroll = view as? NSScrollView,
+                       !scroll.contentView.bounds.contains(probe.convert(target, to: scroll.contentView)) {
+                        visible = false
+                        if let document = scroll.documentView {
+                            document.scrollToVisible(probe.convert(target, to: document))
+                            scroll.reflectScrolledClipView(scroll.contentView)
+                        }
+                    }
+                    ancestor = view.superview
+                }
+                let onWindow = probe.convert(target, to: host)
+                defer { previous = visible ? onWindow : nil }
+                return visible && host.bounds.contains(onWindow) && previous == onWindow
+            })
+        }
+        func seekInLane(_ identifier: String, to time: Double, zoom level: Int) async -> [String: Any] {
+            guard await revealLaneTime(identifier, time) else {
+                reject("analysis \(identifier) at \(time) s could not be scrolled into view at \(level)×")
+            }
+            if let reason = click(identifier: identifier, in: window,
+                                  fraction: NSPoint(x: time / analysisFixtureDuration, y: 0.5)) {
+                reject("analysis \(identifier) click at \(time) s: \(reason)")
+            }
+            let sectionStart = time < 6 ? 0.0 : 6.0
+            guard await waitUntil(timeout: .seconds(5), {
+                abs((value("analysis.play") ?? -1) - time) <= 0.05
+                    && probeState(identifier: "analysis.play", in: window) == false
+                    && value("analysis.selection") == sectionStart
+            }) else { reject("a click at \(time) s in \(identifier) at \(level)× did not move the playhead there") }
+            return ["lane": identifier, "zoom": level, "target": time,
+                    "position": value("analysis.play") ?? -1, "selectedStart": value("analysis.selection") ?? -1]
+        }
+        var laneSeeks: [[String: Any]] = []
+        laneSeeks.append(await seekInLane("analysis.energy", to: 1.5, zoom: 4))
+        laneSeeks.append(await seekInLane("analysis.grid", to: 4.5, zoom: 4))
+        laneSeeks.append(await seekInLane("analysis.waveform", to: 9, zoom: 4))
+        guard await revealProbe("analysis.play", in: window),
+              click(identifier: "analysis.play", in: window) == nil,
+              await waitUntil(timeout: .seconds(10), {
+                  probeState(identifier: "analysis.play", in: window) == true
+                      && (value("analysis.play") ?? 0) > 9.05
+              }) else { reject("analysis playback did not start from the playhead set in the lanes") }
+        guard click(identifier: "analysis.play", in: window) == nil,
+              await waitUntil(timeout: .seconds(5), {
+                  probeState(identifier: "analysis.play", in: window) == false
+              }) else { reject("analysis playback started from the lanes did not pause") }
+        let scrubPlayedPosition = value("analysis.play") ?? 0
+        guard scrubPlayedPosition > 9.05, scrubPlayedPosition < analysisFixtureDuration - 0.5 else {
+            reject("analysis playback did not continue from the lane position")
+        }
         let selectedName = "scale-\(scaleLabel(scale))-analysis-selected.png"
         guard snapshot(host, at: evidenceURL.appendingPathComponent(selectedName)),
+              await revealProbe("analysis.fit", in: window),
               click(identifier: "analysis.fit", in: window) == nil else { reject("analysis Fit could not be clicked") }
         let fitRestored = await waitUntil(timeout: .seconds(5), {
             host.layoutSubtreeIfNeeded()
@@ -1534,6 +1615,7 @@ enum WorkspaceUIAcceptance {
         })
         let fittedWidth = width("analysis.waveform")
         guard fitRestored, let home = editor.workingRoot else { reject("analysis Fit did not restore lane width") }
+        laneSeeks.append(await seekInLane("analysis.grid", to: 3, zoom: 1))
         do {
             let song = home.appendingPathComponent("pipeline/audio/Acceptance Track.wav")
             try Data("Changed source bytes".utf8).write(to: song, options: .atomic)
@@ -1557,6 +1639,7 @@ enum WorkspaceUIAcceptance {
         emit("analysis-interaction", scale: scale, fields: [
             "selectedStart": selectedStart ?? -1, "playedPosition": playbackPosition, "zoom": zoomed ?? -1,
             "initialWidth": Double(initialWidth), "zoomedWidth": Double(zoomedWidth), "fittedWidth": Double(fittedWidth),
+            "zoom4Width": Double(zoom4Width), "laneSeeks": laneSeeks, "scrubPlayedPosition": scrubPlayedPosition,
             "fitRestored": fitRestored, "changedSourceDisabled": changedSourceDisabled,
             "savedProjectUnchanged": finalSaved == savedBytes,
             "projectSHA256Before": snapshotDigest(savedBytes), "projectSHA256After": snapshotDigest(finalSaved),
@@ -1651,6 +1734,9 @@ enum WorkspaceUIAcceptance {
             "window": frameDescription(root.bounds), "clips": clips]
     }
 
+    /// Length of the synthetic track written by `makeAnalysisFixture`, in seconds.
+    private static let analysisFixtureDuration = 12.0
+
     private static func makeAnalysisFixture() throws -> URL {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("Analysis-\(UUID().uuidString).ngv")
         let root = home.appendingPathComponent("pipeline")
@@ -1687,7 +1773,7 @@ enum WorkspaceUIAcceptance {
         ]
         let artifact: [String: Any] = [
             "schema": "analysis/v3", "song_path": "audio/Acceptance Track.wav",
-            "song_sha256": try FileDigest.sha256(of: song), "duration_s": 12, "bpm": 120,
+            "song_sha256": try FileDigest.sha256(of: song), "duration_s": analysisFixtureDuration, "bpm": 120,
             "beats": (0..<24).map { Double($0) / 2 }, "downbeats": [0, 2, 4, 6, 8, 10],
             "sections": sections,
             "energy_curve": (0..<12).map { second -> [String: Double] in

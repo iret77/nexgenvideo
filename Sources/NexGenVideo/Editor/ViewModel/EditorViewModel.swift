@@ -722,6 +722,8 @@ final class EditorViewModel {
     private(set) var declaredPluginBinding: ProjectPackBinding?
     private(set) var declaredProductionContract: HostProductionContractBinding?
     var storyboardAnimaticPlayback: StoryboardAnimaticController?
+    /// The Audio Analysis transport while that surface is on screen in the Production center.
+    var analysisListening: AnalysisListeningTransport?
 
     private func capturePluginDeclaration(from projectURL: URL?) {
         if case .bound(let contract) = ProjectPluginSettings.productionContractResolution(projectURL: projectURL) {
@@ -1697,6 +1699,22 @@ final class EditorViewModel {
     var pendingSettingsContinuation: (@MainActor () -> Void)?
 
     // MARK: - Playback
+
+    /// Space while the Production center has focus plays what that surface shows (the Animatic or the
+    /// analyzed track) instead of the film. Returns false when no such surface is on screen.
+    func toggleProductionArtifactPlayback() -> Bool {
+        guard workspaceFocus == .production, focusedPanel == .project else { return false }
+        if let animatic = storyboardAnimaticPlayback {
+            if animatic.isPlaying { animatic.pause() } else { Task { await animatic.play() } }
+            return true
+        }
+        if let analysisListening {
+            // The analysis owns Space while it is shown, also when its track cannot play.
+            if analysisListening.canPlay { analysisListening.toggle(editor: self) }
+            return true
+        }
+        return false
+    }
 
     func togglePlayback() {
         guard activePreviewTab.clipType != .document, activePreviewTab.clipType != .image else { return }

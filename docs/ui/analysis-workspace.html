@@ -9,17 +9,31 @@ button{background:#30343b;color:white;border:1px solid #626772;border-radius:6px
 .beats{height:48px;background:repeating-linear-gradient(90deg,transparent 0 23px,#aaa 23px 24px)}
 .ruler{display:flex;justify-content:space-between;color:#aaa}.selected-row{background:#30343b;padding:12px}
 button:disabled{opacity:.35;cursor:default}
-.time-lanes{position:relative}.time-lanes p,.ruler span{position:relative;background:#1e2126}.playhead{position:absolute;left:25%;top:0;bottom:0;border-left:2px solid #f4f6fa;pointer-events:none}
+.transport{display:flex;align-items:center;gap:8px}.transport .spacer{flex:1}
+.play{width:32px;height:32px;border-radius:50%;padding:0;background:#e6ad45;color:#101114;border:none;font-size:15px}
+.readout{font-variant-numeric:tabular-nums}
+.time-lanes{position:relative;cursor:pointer}.time-lanes p{position:relative;background:#1e2126}
+.ruler{position:relative;height:24px;color:#aaa;font-size:11px}.ruler span{position:absolute;top:0;padding-left:3px;border-left:1px solid #777;height:24px;box-sizing:border-box}
+.playhead{position:absolute;left:25%;top:24px;bottom:0;border-left:1px solid #ff453a;pointer-events:none}
+.playhead::before{content:"";position:absolute;left:-5px;top:-8px;border:4.5px solid transparent;border-top:8px solid #ff453a}
 </style>
 <section id="spec"><h1>Analysis timeline and structure selection</h1>
 <p>The assigned song supplies one shared time axis. Zoom changes the display scale only.
-Horizontal scrolling never changes measured timestamps. Section bands and structure rows select the
-same measured section and show its exact start and end times. Selection never approves, rewrites,
-or remeasures analysis. Section selection seeks the listening position without starting audio.
-Play revalidates the assigned track's exact digest before starting. A visible Play/Pause control and
-listening-position slider share the playhead across all lanes. Leaving the view, replacing the source,
-or starting editor playback stops analysis listening. A changed analysis clears a selection whose
-measured range is no longer present.</p>
+Horizontal scrolling never changes measured timestamps. A time ruler above the lanes labels that axis at
+whole-second intervals that stay readable at every zoom.</p>
+<p>Listening uses a standard audio-review transport above the lanes: a round play/pause icon button
+(<code>play.fill</code> / <code>pause.fill</code>, read by VoiceOver as "Play" or "Pause") and an
+"elapsed / duration" readout such as 0:10 / 3:19. There is no separate position slider. A click or drag
+anywhere in the ruler, beat grid, waveform or energy lane moves the playhead and the playback position to
+that time, at every zoom level and scroll offset; while playing, audio continues from there. The playhead
+is a line through all lanes with a handle in the ruler; VoiceOver adjusts it in 5-second steps. Space
+toggles play/pause while the Production center with the analysis has focus.</p>
+<p>A lane click also selects the measured section under the playhead. Selecting a structure row selects
+that section and moves the playhead to its exact start. Both show the section's exact start and end times.
+Selection never approves, rewrites, or remeasures analysis, and never starts audio. Play revalidates the
+assigned track's exact digest before starting; after the end, Play starts again at the selected section.
+Leaving the view, replacing the source, or starting editor playback stops analysis listening. A changed
+analysis clears a selection whose measured range is no longer present.</p>
 <p>Analysis is an artifact surface: it shows the selected analysis and its listening controls only.
 Project-wide current-step status, readiness, approval and rewind controls live in the Pipeline tab.
 No global phase dock appears below Analysis or any other artifact tab, even when the active step
@@ -36,10 +50,13 @@ existing source extraction only after the assigned project-local song matches th
 SHA-256; cached waveform samples use that same source digest. RMS energy uses recorded normalized samples without inventing missing measurements.
 Missing or invalid layers show an explicit unavailable state. Energy remains visible for beatless
 tracks. Additional evidence layers must use declared actual measurements.</p></section>
-<article><h2>Measured structure</h2><button>Zoom: 1×</button> <button>Fit</button>
-<p><button>Play</button> <input type="range" aria-label="Listening position" min="0" max="120" value="30"> 0:30.000</p>
-<div class="time-lanes"><div class="playhead" aria-label="Playhead at 30 seconds"></div><div class="band"><span style="width:25%">Intro</span><span class="selected" style="width:75%">Verse</span></div>
-<div class="beats"></div><div class="ruler"><span>0:00</span><span>0:30</span><span>1:00</span><span>1:30</span><span>2:00</span></div>
+<article><h2>Measured structure</h2>
+<div class="transport"><button class="play" aria-label="Play" title="Play">&#9654;</button><span class="readout">0:30 / 2:00</span>
+<span class="spacer"></span><button>Zoom: 1×</button> <button>Fit</button></div>
+<div class="time-lanes" title="Click or drag to move the playhead"><div class="playhead" role="slider" aria-label="Playhead" aria-valuetext="0:30 of 2:00"></div>
+<div class="ruler"><span style="left:0">0:00</span><span style="left:25%">0:30</span><span style="left:50%">1:00</span><span style="left:75%">1:30</span></div>
+<div class="band"><span style="width:25%">Intro</span><span class="selected" style="width:75%">Verse</span></div>
+<div class="beats"></div>
 <p>Source waveform · amplitude envelope</p>
 <svg preserveAspectRatio="none" viewBox="0 0 1000 70" width="100%" height="70" role="img" aria-label="Illustrative waveform"><path d="M0 35 L100 28 L200 4 L300 20 L400 8 L500 25 L600 5 L700 23 L800 8 L900 26 L1000 35 L900 44 L800 62 L700 47 L600 65 L500 45 L400 62 L300 50 L200 66 L100 42 Z" fill="#929aa8"/></svg>
 <p>Measured energy · normalized RMS</p>

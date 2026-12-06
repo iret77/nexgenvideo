@@ -7,6 +7,7 @@ struct ExportView: View {
     enum Presentation { case sheet, workspaceSettings }
     var presentation: Presentation = .sheet
     @Environment(EditorViewModel.self) var editor
+    @Environment(\.interfaceScale) private var interfaceScale
     @State private var queue = ExportQueue.shared
     @State private var mode: ExportMode = .video
     @State private var codec: VideoCodec = .h264
@@ -27,6 +28,11 @@ struct ExportView: View {
     @State private var hdrCapability: HDRExportCapability?
     @State private var artworkSelection: ExportArtworkSelection?
     @State private var choosingArtwork = false
+
+    init(presentation: Presentation = .sheet, mode: ExportMode = .video) {
+        self.presentation = presentation
+        _mode = State(initialValue: mode)
+    }
 
     var body: some View {
         VStack(spacing: AppTheme.Spacing.none) {
@@ -135,23 +141,23 @@ struct ExportView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.none) {
-            // Settings rows
-            VStack(spacing: AppTheme.Spacing.none) {
-                settingRow(label: "Format") {
+            // One label column and one control column; notes span both from the labels' leading edge.
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.none) {
+                settingRow("Format", probe: "export.mode") {
                     Picker("", selection: $mode) {
                         ForEach(ExportMode.allCases) { m in
                             Text(m.rawValue).tag(m)
                         }
                     }
                     .labelsHidden()
-                        .reviewAcceptanceProbe("export.mode", text: mode.rawValue)
+                    .reviewAcceptanceProbe("export.mode", text: mode.rawValue)
                 }
 
-                AppDivider().opacity(AppTheme.Opacity.dim)
+                settingDivider
 
                 switch mode {
                 case .video:
-                    settingRow(label: "Target") {
+                    settingRow("Target", probe: "export.target") {
                         Picker("", selection: $deliveryTarget) {
                             Text("Master").tag(DeliveryTargetKindV1.master)
                             Text("Derivative").tag(DeliveryTargetKindV1.derivative)
@@ -160,9 +166,9 @@ struct ExportView: View {
                         .reviewAcceptanceProbe("export.target", text: deliveryTarget.rawValue)
                     }
 
-                    AppDivider().opacity(AppTheme.Opacity.dim)
+                    settingDivider
 
-                    settingRow(label: "Codec") {
+                    settingRow("Codec", probe: "export.codec") {
                         Picker("", selection: $codec) {
                             ForEach(VideoCodec.allCases) { c in
                                 Text(c.rawValue).tag(c)
@@ -172,9 +178,9 @@ struct ExportView: View {
                         .reviewAcceptanceProbe("export.codec", text: codec.rawValue)
                     }
 
-                    AppDivider().opacity(AppTheme.Opacity.dim)
+                    settingDivider
 
-                    settingRow(label: "Resolution") {
+                    settingRow("Resolution", probe: "export.resolution") {
                         Picker("", selection: $resolution) {
                             ForEach(ExportResolution.allCases) { p in
                                 Text(p.rawValue).tag(p)
@@ -184,80 +190,75 @@ struct ExportView: View {
                         .reviewAcceptanceProbe("export.resolution", text: resolution.rawValue)
                     }
 
-                    AppDivider().opacity(AppTheme.Opacity.dim)
+                    settingDivider
 
-                    settingRow(label: "Frame Rate") {
+                    settingRow("Frame Rate", probe: "export.fps") {
                         Text("\(editor.timeline.fps) fps")
                             .foregroundStyle(AppTheme.Text.tertiaryColor)
                     }
 
-                    AppDivider().opacity(AppTheme.Opacity.dim)
+                    settingDivider
 
                     if codec == .hdr {
-                        settingRow(label: "Color") {
+                        settingRow("Color", probe: "export.color") {
                             Text("BT.2020 · HLG · 10-bit")
                                 .foregroundStyle(AppTheme.Text.tertiaryColor)
                         }
 
-                        Text("Maps the Rec. 709 SDR timeline white to 75% HLG reference white. No HDR highlight detail is synthesized.")
-                            .interfaceFont(size: AppTheme.Typography.ui)
-                            .foregroundStyle(AppTheme.Text.tertiaryColor)
-                            .padding(.bottom, AppTheme.Spacing.sm)
+                        settingNote {
+                            Text("Maps the Rec. 709 SDR timeline white to 75% HLG reference white. No HDR highlight detail is synthesized.")
+                                .foregroundStyle(AppTheme.Text.tertiaryColor)
 
-                        if let hdrCapability, !hdrCapability.isSupported {
-                            Text(hdrCapability.reason ?? "HDR export is unavailable.")
-                                .interfaceFont(size: AppTheme.Typography.ui)
-                                .foregroundStyle(AppTheme.Status.errorColor)
-                                .padding(.bottom, AppTheme.Spacing.sm)
-                        }
-
-                        AppDivider().opacity(AppTheme.Opacity.dim)
-                    }
-
-                    if editor.usesProductionPlanningV2 {
-                        Text("A current film review is required before export.")
-                            .foregroundStyle(AppTheme.Text.secondaryColor)
-                            .reviewAcceptanceProbe("export.require-sequence", state: true)
-                    } else {
-                    Toggle("Require current sequence review", isOn: $requireSequenceReview)
-                        .interfaceFont(size: AppTheme.Typography.ui)
-                        .accessibilityIdentifier("export.require-sequence")
-                        .background {
-                            if WorkspaceUIAcceptance.isRequested || MusicvideoHostFlowAcceptance.isRequested {
-                                AppRelaunchClickProbe(identifier: "export.require-sequence", acceptanceState: requireSequenceReview)
+                            if let hdrCapability, !hdrCapability.isSupported {
+                                Text(hdrCapability.reason ?? "HDR export is unavailable.")
+                                    .foregroundStyle(AppTheme.Status.errorColor)
                             }
                         }
+
+                        settingDivider
                     }
 
-                    Text("Exports the current timeline and checks the saved video's format, duration, and media files.")
-                        .interfaceFont(size: AppTheme.Typography.ui)
-                        .foregroundStyle(AppTheme.Text.tertiaryColor)
-                        .padding(.top, AppTheme.Spacing.sm)
+                    settingNote {
+                        if editor.usesProductionPlanningV2 {
+                            Text("A current film review is required before export.")
+                                .foregroundStyle(AppTheme.Text.secondaryColor)
+                                .reviewAcceptanceProbe("export.require-sequence", state: true)
+                        } else {
+                            Toggle("Require current sequence review", isOn: $requireSequenceReview)
+                                .accessibilityIdentifier("export.require-sequence")
+                                .reviewAcceptanceProbe("export.require-sequence", state: requireSequenceReview)
+                        }
+                    }
 
-                    artworkPicker.padding(.top, AppTheme.Spacing.md)
+                    settingDivider
+
+                    settingNote {
+                        Text("Exports the current timeline and checks the saved video's format, duration, and media files.")
+                            .foregroundStyle(AppTheme.Text.tertiaryColor)
+                            .reviewAcceptanceProbe("export.description")
+                    }
+
+                    settingDivider
+
+                    settingNote { artworkPicker }
 
                 case .xml:
-                    VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+                    settingNote {
                         Text("Exports XMEML for Adobe Premiere Pro and legacy interchange workflows.")
-                            .interfaceFont(size: AppTheme.Typography.ui)
                             .foregroundStyle(AppTheme.Text.secondaryColor)
 
                         Text("Use Final Cut Pro XML for Final Cut Pro or DaVinci Resolve.")
-                            .interfaceFont(size: AppTheme.Typography.ui)
                             .foregroundStyle(AppTheme.Text.tertiaryColor)
 
                         ForEach(Array(XMLExporter.limitationSummary(timeline: editor.timeline).enumerated()), id: \.offset) { index, warning in
                             Text(warning)
                                 .reviewAcceptanceProbe("export.xml.warning.\(index)", text: warning)
-                                .interfaceFont(size: AppTheme.Typography.ui)
                                 .foregroundStyle(AppTheme.Status.warningColor)
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, AppTheme.Spacing.sm)
 
                 case .fcpxml:
-                    settingRow(label: "Version") {
+                    settingRow("Version", probe: "export.fcpxml.version") {
                         Picker("", selection: $fcpxmlVersion) {
                             ForEach(FCPXMLVersion.allCases) { version in
                                 Text(version.rawValue).tag(version)
@@ -267,9 +268,9 @@ struct ExportView: View {
                         .reviewAcceptanceProbe("export.fcpxml.version", text: fcpxmlVersion.rawValue)
                     }
 
-                    AppDivider().opacity(AppTheme.Opacity.dim)
+                    settingDivider
 
-                    settingRow(label: "Target") {
+                    settingRow("Target", probe: "export.fcpxml.target") {
                         Picker("", selection: $fcpxmlTarget) {
                             ForEach(FCPXMLTarget.allCases) { target in
                                 Text(target.displayName).tag(target)
@@ -279,35 +280,28 @@ struct ExportView: View {
                         .reviewAcceptanceProbe("export.fcpxml.target", text: fcpxmlTarget.rawValue)
                     }
 
-                    AppDivider().opacity(AppTheme.Opacity.dim)
+                    settingDivider
 
-                    VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+                    settingNote {
                         Text(fcpxmlVersion.compatibilityNote)
-                            .interfaceFont(size: AppTheme.Typography.ui)
                             .foregroundStyle(AppTheme.Text.secondaryColor)
+                            .reviewAcceptanceProbe("export.description")
 
                         Text("Exports exact clip timing, source timecode, titles, transforms, crop, opacity, and static gain. Unsupported properties are listed after export.")
-                            .interfaceFont(size: AppTheme.Typography.ui)
                             .foregroundStyle(AppTheme.Text.tertiaryColor)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, AppTheme.Spacing.sm)
 
                 case .ngvProject:
-                    VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+                    settingNote {
                         Text("Saves a copy of this project with all media bundled inside, so it opens on any machine.")
-                            .interfaceFont(size: AppTheme.Typography.ui)
                             .foregroundStyle(AppTheme.Text.secondaryColor)
 
                         if ngvSummary.missing > 0 {
                             Text("\(ngvSummary.missing) media file\(ngvSummary.missing == 1 ? "" : "s") missing — they'll be skipped.")
                                 .reviewAcceptanceProbe("export.project.missing", text: String(ngvSummary.missing))
-                                .interfaceFont(size: AppTheme.Typography.ui)
                                 .foregroundStyle(AppTheme.Status.errorColor)
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, AppTheme.Spacing.sm)
                 }
             }
 
@@ -443,6 +437,7 @@ struct ExportView: View {
             }
         }
         .interfaceFont(size: AppTheme.Typography.ui)
+        .reviewAcceptanceProbe("export.artwork")
     }
 
     private var workspaceActions: some View {
@@ -672,19 +667,35 @@ struct ExportView: View {
 
     // MARK: - Helpers
 
-    private func settingRow<Control: View>(label: String, @ViewBuilder control: () -> Control) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack {
-                settingLabel(label)
-                Spacer(minLength: AppTheme.Spacing.sm)
-                control().fixedSize()
-            }
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-                settingLabel(label)
-                control()
-            }
+    /// A label in the shared label column and its control filling the control column, so every picker has
+    /// the same width and right edge. `probe` names the control; its label probe is `probe + ".label"`.
+    private func settingRow<Control: View>(_ label: String, probe: String,
+                                           @ViewBuilder control: () -> Control) -> some View {
+        ExportSettingRowLayout(
+            labelWidth: AppTheme.ComponentSize.exportSettingLabelWidth * interfaceScale,
+            spacing: AppTheme.Spacing.md,
+            minimumControlWidth: AppTheme.ComponentSize.exportSettingControlMinWidth * interfaceScale
+        ) {
+            settingLabel(label)
+                .reviewAcceptanceProbe(probe + ".label")
+            control()
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.vertical, AppTheme.Spacing.sm)
+    }
+
+    /// Full-width settings content (checkbox, explanations, poster) on the labels' leading edge and row rhythm.
+    private func settingNote<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+            content()
+        }
+        .interfaceFont(size: AppTheme.Typography.ui)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, AppTheme.Spacing.sm)
+    }
+
+    private var settingDivider: some View {
+        AppDivider().opacity(AppTheme.Opacity.dim)
     }
 
     private func settingLabel(_ label: String) -> some View {
@@ -945,5 +956,47 @@ struct ExportView: View {
                 else { exportError = error.localizedDescription }
             }
         }
+    }
+}
+
+/// One export setting: the label in a fixed column and the control filling the rest. Every row gets the
+/// same proposed width, so all rows switch together to the label above a full-width control when the
+/// control column would fall below `minimumControlWidth`.
+private struct ExportSettingRowLayout: Layout {
+    let labelWidth: CGFloat
+    let spacing: CGFloat
+    let minimumControlWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width.flatMap { $0.isFinite ? max(0, $0) : nil }
+            ?? labelWidth + spacing + minimumControlWidth
+        return CGSize(width: width, height: frames(width: width, subviews: subviews).height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let layout = frames(width: bounds.width, subviews: subviews)
+        for (subview, frame) in zip(subviews, [layout.label, layout.control]) {
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                proposal: ProposedViewSize(width: frame.width, height: frame.height))
+        }
+    }
+
+    private func frames(width: CGFloat, subviews: Subviews) -> (label: CGRect, control: CGRect, height: CGFloat) {
+        guard subviews.count == 2 else { return (.zero, .zero, 0) }
+        if width < labelWidth + spacing + minimumControlWidth {
+            let label = subviews[0].sizeThatFits(ProposedViewSize(width: width, height: nil))
+            let control = subviews[1].sizeThatFits(ProposedViewSize(width: width, height: nil))
+            let controlY = label.height + AppTheme.Spacing.xs
+            return (CGRect(x: 0, y: 0, width: width, height: label.height),
+                    CGRect(x: 0, y: controlY, width: width, height: control.height),
+                    controlY + control.height)
+        }
+        let controlWidth = width - labelWidth - spacing
+        let label = subviews[0].sizeThatFits(ProposedViewSize(width: labelWidth, height: nil))
+        let control = subviews[1].sizeThatFits(ProposedViewSize(width: controlWidth, height: nil))
+        let height = max(label.height, control.height)
+        return (CGRect(x: 0, y: (height - label.height) / 2, width: labelWidth, height: label.height),
+                CGRect(x: labelWidth + spacing, y: (height - control.height) / 2, width: controlWidth, height: control.height),
+                height)
     }
 }
