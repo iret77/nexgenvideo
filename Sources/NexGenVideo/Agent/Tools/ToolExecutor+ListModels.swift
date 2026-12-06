@@ -100,8 +100,8 @@ extension ToolExecutor {
     static func discoveryInfo(_ progress: CatalogDiscoveryProgress) -> [String: Any] {
         guard progress.isRunning else { return ["running": false] }
         let note = "Model discovery is still running, so models from pendingProviders may be missing. Work with the "
-            + "models listed now; generation tools wait for discovery themselves. Do not call list_models again "
-            + "just to wait."
+            + "models listed now; a generation call for a model not listed yet waits briefly for discovery itself. "
+            + "Do not call list_models again just to wait."
         return ["running": true, "pendingProviders": progress.pendingProviders.map(\.rawValue), "note": note]
     }
 
