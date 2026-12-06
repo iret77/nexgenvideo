@@ -99,9 +99,11 @@ enum MCPGenerationLifecycle {
     }
 
     struct Submission: Equatable {
-        let jobID: String?
+        /// Every job the provider accepted for this request, the one its envelope names first.
+        let jobIDs: [String]
         let output: Output
 
+        var jobID: String? { jobIDs.first }
         var outputURLs: [String] { output.urls }
     }
 
@@ -117,17 +119,25 @@ enum MCPGenerationLifecycle {
         allowRootURL: Bool = false
     ) -> Submission {
         let objects = jsonObjects(payloads)
+        let primary = firstString(
+            keys: [
+                "job_set_id", "jobSetId", "job_id", "jobId", "job_handle",
+                "jobHandle", "generation_id", "generationId", "task_id",
+                "taskId",
+            ],
+            in: objects
+        ) ?? nestedJobID(in: objects)
+            ?? topLevelString(key: "id", in: objects)
+            ?? firstString(keys: ["request_id", "requestId"], in: objects)
+        var jobIDs = primary.map { [$0] } ?? []
+        // A job set is tracked as one unit; outside one, every listed job is a paid job of its own.
+        if !objects.contains(where: { containsKey(in: $0, ["job_set_id", "jobSetId", "job_set", "jobSet"]) }) {
+            for jobID in listedJobIDs(in: objects) where !jobIDs.contains(jobID) {
+                jobIDs.append(jobID)
+            }
+        }
         return Submission(
-            jobID: firstString(
-                keys: [
-                    "job_set_id", "jobSetId", "job_id", "jobId", "job_handle",
-                    "jobHandle", "generation_id", "generationId", "task_id",
-                    "taskId",
-                ],
-                in: objects
-            ) ?? nestedJobID(in: objects)
-                ?? topLevelString(key: "id", in: objects)
-                ?? firstString(keys: ["request_id", "requestId"], in: objects),
+            jobIDs: jobIDs,
             output: output(in: objects, allowRootURL: allowRootURL)
         )
     }
@@ -282,6 +292,45 @@ enum MCPGenerationLifecycle {
             }
         }
         return nil
+    }
+
+    private static func containsKey(in value: Any, _ keys: Set<String>) -> Bool {
+        if let object = value as? [String: Any] {
+            if object.keys.contains(where: { keys.contains($0) }) { return true }
+            return object.values.contains { containsKey(in: $0, keys) }
+        }
+        if let array = value as? [Any] {
+            return array.contains { containsKey(in: $0, keys) }
+        }
+        return false
+    }
+
+    /// The ids under `job_ids` and in `jobs[]` entries (`job_id`, `jobId` or `id`), in response order.
+    private static func listedJobIDs(in objects: [Any]) -> [String] {
+        var found: [String] = []
+        func append(_ id: String?) {
+            guard let id, !id.isEmpty, !found.contains(id) else { return }
+            found.append(id)
+        }
+        func visit(_ value: Any) {
+            if let object = value as? [String: Any] {
+                for key in ["job_ids", "jobIds"] {
+                    for case let id as String in object[key] as? [Any] ?? [] { append(id) }
+                }
+                for entry in object["jobs"] as? [Any] ?? [] {
+                    if let id = entry as? String {
+                        append(id)
+                    } else if let job = entry as? [String: Any] {
+                        append(["job_id", "jobId", "id"].lazy.compactMap { job[$0] as? String }.first { !$0.isEmpty })
+                    }
+                }
+                for child in object.values { visit(child) }
+            } else if let array = value as? [Any] {
+                for child in array { visit(child) }
+            }
+        }
+        for object in objects { visit(object) }
+        return found
     }
 
     private static func nestedJobID(in objects: [Any]) -> String? {

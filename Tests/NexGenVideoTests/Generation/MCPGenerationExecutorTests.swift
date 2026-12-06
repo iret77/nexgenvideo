@@ -171,17 +171,18 @@ struct MCPGenerationExecutorTests {
 
     private final class JobRecorder: @unchecked Sendable {
         private let lock = NSLock()
-        private var recorded: [String] = []
+        private var recorded: [[String]] = []
 
-        var jobIDs: [String] {
+        /// Each acceptance callback's job ids, in call order.
+        var acceptances: [[String]] {
             lock.lock()
             defer { lock.unlock() }
             return recorded
         }
 
-        func record(_ jobID: String) {
+        func record(_ jobIDs: [String]) {
             lock.lock()
-            recorded.append(jobID)
+            recorded.append(jobIDs)
             lock.unlock()
         }
     }
@@ -211,9 +212,108 @@ struct MCPGenerationExecutorTests {
         }
 
         #expect(await waitForCall("job_status", client: client))
-        #expect(recorder.jobIDs == ["job-accepted"])
+        #expect(recorder.acceptances == [["job-accepted"]])
         task.cancel()
         _ = try? await task.value
+    }
+
+    @Test func everyJobOfOneRequestIsRecordedPolledAndCollected() async throws {
+        let first = HiggsfieldMCPSurface.completedJobID
+        let second = "5f0c1a2e-8d4b-4c3a-9e2f-1b7d6c5a4e3f"
+        let generate = HiggsfieldMCPSurface.generateImage
+        let client = StubClient(responses: [
+            // Not recorded, since a submission spends credits: a count-2 request answering with
+            // jobs[] entries shaped like jobs_wait's.
+            "generate_image": [[
+                #"{"jobs":[{"index":0,"job_id":"\#(first)","status":"queued"},{"index":1,"job_id":"\#(second)","status":"queued"}]}"#,
+            ]],
+            "jobs_wait": [
+                [HiggsfieldMCPSurface.jobsWaitCompleted],
+                [HiggsfieldMCPSurface.jobsWaitCompleted.replacingOccurrences(of: first, with: second)],
+            ],
+        ])
+        let recorder = JobRecorder()
+
+        let result = try await MCPGenerationExecutor.run(
+            generationTool: generate,
+            arguments: ["params": .object([
+                "model": .string("gpt_image_2_6"),
+                "prompt": .string("compiled anchor"),
+            ])],
+            tools: [generate] + HiggsfieldMCPSurface.lifecycleTools,
+            provider: .higgsfield,
+            client: client,
+            maxPollAttempts: 2,
+            pollIntervalNanoseconds: 0,
+            onJobAccepted: { recorder.record($0) }
+        )
+
+        func snapshot(_ jobID: String) -> [String: Value] {
+            [
+                "jobs": .array([.object(["index": .int(0), "job_id": .string(jobID)])]),
+                "timeout_seconds": .int(0),
+            ]
+        }
+        #expect(recorder.acceptances == [[first, second]])
+        #expect(result.jobIDs == [first, second])
+        #expect(result.outputURLs == [
+            HiggsfieldMCPSurface.completedResultURL,
+            HiggsfieldMCPSurface.completedResultURL.replacingOccurrences(of: first, with: second),
+        ])
+        #expect(await client.recordedArguments("jobs_wait") == [snapshot(first), snapshot(second)])
+    }
+
+    @Test func aFailedJobOfOneRequestFailsItAndCancelsTheJobsStillRunning() async {
+        let generate = tool("generate_image", properties: [
+            "prompt": .object(["type": .string("string")]),
+        ])
+        let status = tool("job_status", properties: [
+            "job_id": .object(["type": .string("string")]),
+        ], outputSchema: mediaOutputSchema)
+        let cancel = tool("job_cancel", properties: [
+            "job_id": .object(["type": .string("string")]),
+        ])
+        let client = StubClient(responses: [
+            "generate_image": [[#"{"job_ids":["job-a","job-b","job-c"],"status":"queued"}"#]],
+            "job_status": [
+                [#"{"job_id":"job-a","status":"completed","result":{"url":"https://output.invalid/a.png"}}"#],
+                [#"{"job_id":"job-b","status":"failed","error":"Rejected by moderation."}"#],
+            ],
+            "job_cancel": [[#"{"status":"cancelled"}"#]],
+        ])
+        let recorder = JobRecorder()
+
+        do {
+            _ = try await MCPGenerationExecutor.run(
+                generationTool: generate,
+                arguments: ["prompt": .string("compiled anchor")],
+                tools: [generate, status, cancel],
+                provider: .higgsfield,
+                client: client,
+                maxPollAttempts: 2,
+                pollIntervalNanoseconds: 0,
+                onJobAccepted: { recorder.record($0) }
+            )
+            Issue.record("Expected the failed job to fail the request")
+        } catch let error as MCPGenerationExecutor.JobFailure {
+            #expect(error.jobID == "job-b")
+            #expect(error.jobIDs == ["job-a", "job-b", "job-c"])
+            #expect(error.message.contains("Rejected by moderation."))
+            #expect(error.message.contains("job-a, job-b, job-c"))
+            #expect(error.message.contains("Job 'job-c': NexGenVideo sent a cancellation request"))
+            // job-c was only asked to stop, so the request is not yet known to have ended.
+            #expect(!error.providerRunEnded)
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
+        #expect(recorder.acceptances == [["job-a", "job-b", "job-c"]])
+        #expect(await client.calledTools() == ["generate_image", "job_status", "job_status", "job_cancel"])
+        // A generic status tool declares neither timeout_seconds nor index, so it receives neither.
+        #expect(await client.recordedArguments("job_status") == [
+            ["job_id": .string("job-a")],
+            ["job_id": .string("job-b")],
+        ])
+        #expect(await client.recordedArguments("job_cancel") == [["job_id": .string("job-c")]])
     }
 
     @Test func aNullStatusWithMediaNeverEndsAnAcceptedJobsPolling() async {

@@ -1631,13 +1631,13 @@ final class GenerationService {
                 onSubmissionDispatched: {
                     submissionState.recordDispatch()
                 },
-                onJobAccepted: { jobID in
-                    await self.markMCPSubmitted(jobID: jobID, requestID: requestId, tools: tools,
+                onJobAccepted: { jobIDs in
+                    await self.markMCPSubmitted(jobIDs: jobIDs, requestID: requestId, tools: tools,
                         state: submissionState, authorization: authorization, editor: editor)
                 }
             )
             await client.disconnect()
-            markMCPSubmitted(jobID: result.jobID, requestID: requestId, tools: tools,
+            markMCPSubmitted(jobIDs: result.jobIDs, requestID: requestId, tools: tools,
                 state: submissionState, authorization: authorization, editor: editor)
             let job = BackendGenerationJob(
                 _id: result.jobID ?? requestId, status: .succeeded,
@@ -1665,7 +1665,7 @@ final class GenerationService {
             await client.disconnect()
             if let failure = error as? MCPGenerationExecutor.JobFailure {
                 Log.generation.error(
-                    "MCP provider job abandoned id=\(failure.jobID) error=\(failure.message)"
+                    "MCP provider job abandoned id=\(failure.jobIDs.joined(separator: ",")) error=\(failure.message)"
                 )
             }
             let tool = selectedToolName ?? "<undiscovered>"
@@ -1678,7 +1678,7 @@ final class GenerationService {
                 modelName: model
             ) {
             case .failJob(let message):
-                markMCPSubmitted(jobID: (error as? MCPGenerationExecutor.JobFailure)?.jobID, requestID: requestId,
+                markMCPSubmitted(jobIDs: (error as? MCPGenerationExecutor.JobFailure)?.jobIDs ?? [], requestID: requestId,
                     tools: discoveredTools, state: submissionState, authorization: authorization, editor: editor)
                 failSubmittedJob(placeholders, message, after: error, authorization: authorization, editor: editor, onFailure: onFailure)
             case .failBeforeSubmission(let message):
@@ -1693,9 +1693,22 @@ final class GenerationService {
         }
     }
 
-    /// A real job id behind a status tool can later be reconciled; anything else stays a ledger id.
+    /// One real job id behind a status tool can later be reconciled; anything else stays a ledger id.
+    /// A receipt reads back one job, so a request that started several is never resumed from it.
+    nonisolated static func mcpReceipt(
+        jobIDs: [String],
+        requestID: String,
+        tools: [MCPProviderClient.DiscoveredTool]
+    ) -> (requestID: String, resumable: Bool) {
+        let usableJobIDs = jobIDs.filter { !$0.isEmpty }
+        return (
+            usableJobIDs.first ?? requestID,
+            usableJobIDs.count == 1 && MCPGenerationLifecycle.statusTool(in: tools) != nil
+        )
+    }
+
     private func markMCPSubmitted(
-        jobID: String?,
+        jobIDs: [String],
         requestID: String,
         tools: [MCPProviderClient.DiscoveredTool],
         state: MCPSubmissionDispatchState,
@@ -1703,12 +1716,17 @@ final class GenerationService {
         editor: EditorViewModel
     ) {
         guard !state.receiptBooked else { return }
-        let usableJobID = jobID.flatMap { $0.isEmpty ? nil : $0 }
+        if jobIDs.count > 1 {
+            Log.generation.notice(
+                "MCP request \(requestID) started \(jobIDs.count) provider jobs: \(jobIDs.joined(separator: ","))"
+            )
+        }
+        let receipt = Self.mcpReceipt(jobIDs: jobIDs, requestID: requestID, tools: tools)
         // A failed write keeps polling in memory; later calls retry it and the job is never resubmitted.
         if markSubmitted(
             authorization: authorization,
-            providerRequestId: usableJobID ?? requestID,
-            resumable: usableJobID != nil && MCPGenerationLifecycle.statusTool(in: tools) != nil,
+            providerRequestId: receipt.requestID,
+            resumable: receipt.resumable,
             editor: editor
         ) {
             state.recordReceipt()

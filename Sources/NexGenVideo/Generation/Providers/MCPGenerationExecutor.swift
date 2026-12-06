@@ -33,16 +33,21 @@ enum MCPGenerationExecutor {
     struct JobFailure: LocalizedError, ProviderRunEndReporting {
         let jobID: String
         let message: String
-        /// True only when the provider itself reported a terminal job state.
+        /// True only when the provider itself reported a terminal state for every job of the request.
         var providerRunEnded = false
+        /// Every job the request started, when the provider accepted more than one.
+        var requestJobIDs: [String] = []
 
+        var jobIDs: [String] { requestJobIDs.isEmpty ? [jobID] : requestJobIDs }
         var errorDescription: String? { "Provider job '\(jobID)' failed: \(message)" }
     }
 
     struct Result: Equatable {
-        let jobID: String?
+        /// Every job the request started, in the order the provider listed them.
+        let jobIDs: [String]
         let output: MCPGenerationLifecycle.Output
 
+        var jobID: String? { jobIDs.first }
         var outputURLs: [String] { output.urls }
     }
 
@@ -56,7 +61,7 @@ enum MCPGenerationExecutor {
         pollIntervalNanoseconds: UInt64 = 3_000_000_000,
         timeoutSeconds: TimeInterval = 30 * 60,
         onSubmissionDispatched: (@MainActor @Sendable () -> Void)? = nil,
-        onJobAccepted: (@Sendable (String) async -> Void)? = nil
+        onJobAccepted: (@Sendable ([String]) async -> Void)? = nil
     ) async throws -> Result {
         let hasLifecycle = hasUsableLifecycle(tools: tools)
         let hasDirectOutput = hasDirectOutputContract(generationTool)
@@ -86,8 +91,8 @@ enum MCPGenerationExecutor {
             from: payloads,
             allowRootURL: allowRootURL
         )
-        // The job id must be on record before any polling an interruption could cut short.
-        if let jobID = submission.jobID, !jobID.isEmpty, let onJobAccepted { await onJobAccepted(jobID) }
+        // Every job id must be on record before any polling an interruption could cut short.
+        if !submission.jobIDs.isEmpty, let onJobAccepted { await onJobAccepted(submission.jobIDs) }
         let inferred = MCPGenerationLifecycle.status(from: payloads, allowRootURL: allowRootURL)
         // A job id with any status tool needs a stated terminal status; a media schema proves no completion.
         let isAsyncAcceptance = submission.jobID != nil && MCPGenerationLifecycle.statusTool(in: tools) != nil
@@ -102,14 +107,30 @@ enum MCPGenerationExecutor {
         } else {
             acceptance = inferred
         }
+        if submission.jobIDs.count > 1 {
+            // Without a usable job lifecycle, media the provider answered with directly is all there is to collect.
+            if !hasLifecycle, case .succeeded = acceptance, !submission.output.isEmpty {
+                return Result(jobIDs: submission.jobIDs, output: submission.output)
+            }
+            return try await collectJobs(
+                submission.jobIDs,
+                hasLifecycle: hasLifecycle,
+                provider: provider,
+                tools: tools,
+                client: client,
+                maxPollAttempts: maxPollAttempts,
+                pollIntervalNanoseconds: pollIntervalNanoseconds,
+                timeoutSeconds: timeoutSeconds
+            )
+        }
         switch acceptance {
         case .succeeded where !submission.output.isEmpty:
-            return Result(jobID: submission.jobID, output: submission.output)
+            return Result(jobIDs: submission.jobIDs, output: submission.output)
         case .succeeded:
             if let jobID = submission.jobID {
                 do {
                     return Result(
-                        jobID: jobID,
+                        jobIDs: [jobID],
                         output: try await fetchResult(
                             jobID: jobID,
                             provider: provider,
@@ -162,9 +183,10 @@ enum MCPGenerationExecutor {
                 client: client,
                 maxAttempts: maxPollAttempts,
                 intervalNanoseconds: pollIntervalNanoseconds,
+                deadline: Date().addingTimeInterval(timeoutSeconds),
                 timeoutSeconds: timeoutSeconds
             )
-            return Result(jobID: jobID, output: output)
+            return Result(jobIDs: [jobID], output: output)
         } catch let terminal as TerminalProviderState {
             throw JobFailure(jobID: jobID, message: terminal.message, providerRunEnded: true)
         } catch {
@@ -181,6 +203,74 @@ enum MCPGenerationExecutor {
                 message: "\(reason) \(cancellation)"
             )
         }
+    }
+
+    /// Polls every job one request started, under one deadline, and returns their media in order.
+    /// A job that fails or cannot be followed fails the request, and every job still running is cancelled.
+    private static func collectJobs(
+        _ jobIDs: [String],
+        hasLifecycle: Bool,
+        provider: GenerationProvider,
+        tools: [MCPProviderClient.DiscoveredTool],
+        client: any MCPToolCalling,
+        maxPollAttempts: Int,
+        pollIntervalNanoseconds: UInt64,
+        timeoutSeconds: TimeInterval
+    ) async throws -> Result {
+        let listing = "This request started \(jobIDs.count) provider jobs: \(jobIDs.joined(separator: ", "))."
+        guard hasLifecycle else {
+            let cancellation = await cancelAcceptedJobsIndependently(jobIDs, tools: tools, client: client)
+            throw JobFailure(
+                jobID: jobIDs[0],
+                message: "\(provider.displayName)'s MCP accepted the request but exposes no usable asynchronous media result path to collect each job. \(listing) \(cancellation)",
+                requestJobIDs: jobIDs
+            )
+        }
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
+        var media: [MCPGenerationLifecycle.OutputMedia] = []
+        for (index, jobID) in jobIDs.enumerated() {
+            do {
+                let output = try await poll(
+                    jobID: jobID,
+                    provider: provider,
+                    tools: tools,
+                    client: client,
+                    maxAttempts: maxPollAttempts,
+                    intervalNanoseconds: pollIntervalNanoseconds,
+                    deadline: deadline,
+                    timeoutSeconds: timeoutSeconds
+                )
+                media.append(contentsOf: output.media)
+            } catch let terminal as TerminalProviderState {
+                let unfinished = Array(jobIDs[(index + 1)...])
+                var message = "\(terminal.message) \(listing)"
+                if !unfinished.isEmpty {
+                    let cancellation = await cancelAcceptedJobsIndependently(unfinished, tools: tools, client: client)
+                    message += " \(cancellation)"
+                }
+                throw JobFailure(
+                    jobID: jobID,
+                    message: message,
+                    providerRunEnded: unfinished.isEmpty,
+                    requestJobIDs: jobIDs
+                )
+            } catch {
+                let reason = error is CancellationError || Task.isCancelled
+                    ? "Generation cancelled."
+                    : error.localizedDescription
+                let cancellation = await cancelAcceptedJobsIndependently(
+                    Array(jobIDs[index...]),
+                    tools: tools,
+                    client: client
+                )
+                throw JobFailure(
+                    jobID: jobID,
+                    message: "\(reason) \(listing) \(cancellation)",
+                    requestJobIDs: jobIDs
+                )
+            }
+        }
+        return Result(jobIDs: jobIDs, output: MCPGenerationLifecycle.Output(media: media))
     }
 
     static func hasProvenResultPath(
@@ -276,6 +366,19 @@ enum MCPGenerationExecutor {
         return await cancellation.value
     }
 
+    private static func cancelAcceptedJobsIndependently(
+        _ jobIDs: [String],
+        tools: [MCPProviderClient.DiscoveredTool],
+        client: any MCPToolCalling
+    ) async -> String {
+        var notes: [String] = []
+        for jobID in jobIDs {
+            let note = await cancelAcceptedJobIndependently(jobID: jobID, tools: tools, client: client)
+            notes.append("Job '\(jobID)': \(note)")
+        }
+        return notes.joined(separator: " ")
+    }
+
     /// One status call for an accepted job; nil when the provider exposes no status tool.
     static func status(
         jobID: String,
@@ -360,6 +463,7 @@ enum MCPGenerationExecutor {
         client: any MCPToolCalling,
         maxAttempts: Int,
         intervalNanoseconds: UInt64,
+        deadline: Date,
         timeoutSeconds: TimeInterval
     ) async throws -> MCPGenerationLifecycle.Output {
         guard let statusTool = MCPGenerationLifecycle.statusTool(in: tools) else {
@@ -368,7 +472,6 @@ enum MCPGenerationExecutor {
             )
         }
         var unknownStatuses = 0
-        let deadline = Date().addingTimeInterval(timeoutSeconds)
         for attempt in 0..<max(1, maxAttempts) {
             try Task.checkCancellation()
             guard Date() < deadline else { break }

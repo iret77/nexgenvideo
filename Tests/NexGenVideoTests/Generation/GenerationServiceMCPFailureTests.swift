@@ -83,4 +83,19 @@ struct GenerationServiceMCPFailureTests {
             "Higgsfield MCP tool 'generate_video' for model 'veo' failed: Provider job 'job-1' failed: provider rejected input"
         ))
     }
+
+    @Test func onlyASingleJobBehindAStatusToolBooksAResumableReceipt() {
+        let tools = HiggsfieldMCPSurface.lifecycleTools
+
+        let single = GenerationService.mcpReceipt(jobIDs: ["job-1"], requestID: "ledger-1", tools: tools)
+        let several = GenerationService.mcpReceipt(jobIDs: ["job-1", "job-2"], requestID: "ledger-1", tools: tools)
+        let none = GenerationService.mcpReceipt(jobIDs: [], requestID: "ledger-1", tools: tools)
+        let untracked = GenerationService.mcpReceipt(jobIDs: ["job-1"], requestID: "ledger-1", tools: [])
+
+        #expect(single.requestID == "job-1" && single.resumable)
+        // Resuming from one id would read back only the first of the jobs the request paid for.
+        #expect(several.requestID == "job-1" && !several.resumable)
+        #expect(none.requestID == "ledger-1" && !none.resumable)
+        #expect(untracked.requestID == "job-1" && !untracked.resumable)
+    }
 }

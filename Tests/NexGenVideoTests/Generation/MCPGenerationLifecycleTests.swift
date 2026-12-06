@@ -63,6 +63,33 @@ struct MCPGenerationLifecycleTests {
         #expect(submission.jobID == "job-456")
     }
 
+    @Test func everyDocumentedJobIdentifierFormIsKept() {
+        // ai_influencer_generate documents job_id plus job_ids; jobs_wait answers with jobs[].job_id.
+        #expect(MCPGenerationLifecycle.submission(from: [
+            #"{"job_id":"job-1","job_ids":["job-1","job-2"]}"#,
+        ]).jobIDs == ["job-1", "job-2"])
+        #expect(MCPGenerationLifecycle.submission(from: [
+            #"{"job_ids":["job-1","job-2"]}"#,
+        ]).jobIDs == ["job-1", "job-2"])
+        #expect(MCPGenerationLifecycle.submission(from: [
+            #"{"jobs":[{"index":0,"job_id":"job-1","status":"queued"},{"index":1,"job_id":"job-2","status":"queued"}]}"#,
+        ]).jobIDs == ["job-1", "job-2"])
+        #expect(MCPGenerationLifecycle.submission(from: [
+            #"{"request_id":"request-1","jobs":[{"id":"job-1"},{"id":"job-2"}]}"#,
+        ]).jobIDs == ["job-1", "job-2"])
+        #expect(MCPGenerationLifecycle.submission(from: [
+            #"{"job_id":"job-1","job_ids":["job-1"]}"#,
+        ]).jobIDs == ["job-1"])
+    }
+
+    @Test func aJobSetStaysOneTrackedJob() {
+        let submission = MCPGenerationLifecycle.submission(from: [
+            #"{"job_set":{"id":"set-1","jobs":[{"id":"job-1"},{"id":"job-2"}]}}"#,
+        ])
+
+        #expect(submission.jobIDs == ["set-1"])
+    }
+
     @Test func completedStatusReturnsOnlyOutputMedia() {
         let status = MCPGenerationLifecycle.status(from: [
             #"{"status":"completed","medias":[{"type":"media_input","url":"https://input.invalid/ref.jpg"}],"results":{"raw":{"url":"https://output.invalid/result.png"}}}"#,
