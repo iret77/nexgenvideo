@@ -13,6 +13,14 @@ struct ModelDiscoveryActions {
     }
 }
 
+struct CatalogDiscoveryProgress: Sendable, Equatable {
+    let isRunning: Bool
+    /// Providers whose result the running pass has not published yet.
+    let pendingProviders: [GenerationProvider]
+
+    static let idle = CatalogDiscoveryProgress(isRunning: false, pendingProviders: [])
+}
+
 protocol MCPCatalogClient: MCPToolCalling {
     func discoverTools() async throws -> [MCPProviderClient.DiscoveredTool]
     func disconnect() async
@@ -264,6 +272,20 @@ enum CatalogDiscovery {
         guard let pass, pass.credentialGeneration == credentialGeneration else { return false }
         let age = now.timeIntervalSince(pass.completedAt)
         return age >= 0 && age < runtimeListingFreshness
+    }
+
+    /// A pass is running and these providers have not published their result yet; never waits.
+    static func progress(catalog: ModelCatalog = .shared) -> CatalogDiscoveryProgress {
+        progress(isRunning: running, catalog: catalog)
+    }
+
+    static func progress(isRunning: Bool, catalog: ModelCatalog) -> CatalogDiscoveryProgress {
+        guard isRunning else { return .idle }
+        let pending = GenerationProvider.allCases.filter { provider in
+            catalog.runtimeCatalogDiscovery[provider]?.phase == .refreshing
+                || catalog.providerDiscovery[provider] == .checking
+        }
+        return CatalogDiscoveryProgress(isRunning: true, pendingProviders: pending)
     }
 
     /// False when the wait ended before a discovery pass completed, so the catalog may still change.

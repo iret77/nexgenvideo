@@ -98,12 +98,14 @@ final class ToolExecutor {
     ) async throws -> Void
 
     typealias CatalogReadiness = @MainActor () async -> Bool
+    typealias CatalogDiscoveryProgressProvider = @MainActor () -> CatalogDiscoveryProgress
     typealias AudioAnalysisConfiguration = @MainActor (EngineRegistry) -> Void
 
     private let editorProvider: () -> EditorViewModel?
     let providerActivation: () -> ProviderActivation
     let productionRouteCandidates: ProductionRouteCandidateProvider
     let catalogReadiness: CatalogReadiness
+    let catalogDiscoveryProgress: CatalogDiscoveryProgressProvider
     let isModelEnabled: @MainActor (String) -> Bool
     let modelSetupChoices: @MainActor () -> ModelSetupChoices
     let modelCatalog: ModelCatalog
@@ -123,6 +125,7 @@ final class ToolExecutor {
         modelCatalog: ModelCatalog = .shared,
         productionRouteCandidates: ProductionRouteCandidateProvider? = nil,
         catalogReadiness: @escaping CatalogReadiness = { await CatalogDiscovery.ensureCurrent() },
+        catalogDiscoveryProgress: CatalogDiscoveryProgressProvider? = nil,
         isModelEnabled: @escaping @MainActor (String) -> Bool = { ModelPreferences.shared.isEnabled($0) },
         modelSetupChoices: @escaping @MainActor () -> ModelSetupChoices = { ModelPreferences.shared.choices },
         phaseMutationRecorder: @escaping PhaseMutationRecorder = ToolExecutor.defaultPhaseMutationRecorder,
@@ -134,6 +137,7 @@ final class ToolExecutor {
         self.providerActivation = providerActivation
         self.modelCatalog = modelCatalog
         self.catalogReadiness = catalogReadiness
+        self.catalogDiscoveryProgress = catalogDiscoveryProgress ?? { CatalogDiscovery.progress(catalog: modelCatalog) }
         self.isModelEnabled = isModelEnabled
         self.modelSetupChoices = modelSetupChoices
         self.phaseMutationRecorder = phaseMutationRecorder
@@ -151,6 +155,7 @@ final class ToolExecutor {
         modelCatalog: ModelCatalog = .shared,
         productionRouteCandidates: ProductionRouteCandidateProvider? = nil,
         catalogReadiness: @escaping CatalogReadiness = { await CatalogDiscovery.ensureCurrent() },
+        catalogDiscoveryProgress: CatalogDiscoveryProgressProvider? = nil,
         isModelEnabled: @escaping @MainActor (String) -> Bool = { ModelPreferences.shared.isEnabled($0) },
         modelSetupChoices: @escaping @MainActor () -> ModelSetupChoices = { ModelPreferences.shared.choices },
         phaseMutationRecorder: @escaping PhaseMutationRecorder = ToolExecutor.defaultPhaseMutationRecorder,
@@ -162,6 +167,7 @@ final class ToolExecutor {
         self.providerActivation = providerActivation
         self.modelCatalog = modelCatalog
         self.catalogReadiness = catalogReadiness
+        self.catalogDiscoveryProgress = catalogDiscoveryProgress ?? { CatalogDiscovery.progress(catalog: modelCatalog) }
         self.isModelEnabled = isModelEnabled
         self.modelSetupChoices = modelSetupChoices
         self.phaseMutationRecorder = phaseMutationRecorder
@@ -1044,7 +1050,6 @@ final class ToolExecutor {
             return try await upscaleMedia(editor, args, origin: origin)
         case .importMedia:   return try await importMedia(editor, args)
         case .listModels:
-            _ = await catalogReadiness()
             return listModels(args)
         case .proposeMediaOrganization: return try proposeMediaOrganization(editor, args, origin: origin)
         case .proposeCaptionRevision: return try await proposeCaptionRevision(editor, args, origin: origin)

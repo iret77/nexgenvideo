@@ -25,17 +25,25 @@ struct ListModelsTaskTests {
 
     private func harness(
         choices: ModelSetupChoices = ModelSetupChoices(),
-        enabled: Set<String> = Set(ListModelsTaskTests.automatic)
+        enabled: Set<String> = Set(ListModelsTaskTests.automatic),
+        discoveryRunning: Bool = false
     ) throws -> ToolHarness {
         let catalog = ModelCatalog()
         catalog.load(entries: try Self.modelIDs.map { id in try #require(FalModelRegistry.model(for: id)?.entry) })
+        if discoveryRunning {
+            catalog.setRuntimeCatalogDiscoveryState(RuntimeCatalogDiscoveryState(phase: .refreshing), for: .fal)
+        }
         let editor = EditorViewModel()
         let executor = ToolExecutor(
             editor: editor,
             enforceHardGates: false,
             providerActivation: { ProviderActivation(active: [.init(provider: .fal, transport: .api)]) },
             modelCatalog: catalog,
-            catalogReadiness: { true },
+            catalogReadiness: {
+                Issue.record("list_models waited for model discovery")
+                return false
+            },
+            catalogDiscoveryProgress: { CatalogDiscovery.progress(isRunning: discoveryRunning, catalog: catalog) },
             isModelEnabled: { enabled.contains($0) },
             modelSetupChoices: { choices }
         )
@@ -75,6 +83,25 @@ struct ListModelsTaskTests {
         #expect(seedance["capabilityTags"] as? [String] == ["native_audio"])
         #expect(seedance["offerings"] is [Any], "a task answer carries each model's capabilities")
         #expect((response["pick"] as? String)?.contains("models[0]") == true)
+    }
+
+    @Test("while discovery runs, every call answers at once from the current catalog and names unfinished providers")
+    func answersDuringDiscovery() async throws {
+        let tools = try harness(discoveryRunning: true)
+        let calls: [[String: Any]] = [[:], ["task": "video_from_text"], ["task": "video_from_text", "tier": "premium"]]
+        for args in calls {
+            let response = try await body(tools, args)
+            let discovery = try #require(response["discovery"] as? [String: Any])
+            #expect(discovery["running"] as? Bool == true)
+            #expect(discovery["pendingProviders"] as? [String] == ["fal"])
+            #expect((discovery["note"] as? String)?.contains("Do not call list_models again") == true)
+            #expect(!ids(response).isEmpty, "the current catalog is listed instead of waiting for discovery")
+        }
+
+        let idle = try await body(try harness(), ["task": "video_from_text"])
+        let discovery = try #require(idle["discovery"] as? [String: Any])
+        #expect(discovery["running"] as? Bool == false)
+        #expect(discovery["pendingProviders"] == nil)
     }
 
     @Test("a manual setup keeps the user's order and reports the models the agent skips")

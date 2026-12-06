@@ -77,16 +77,32 @@ extension ToolExecutor {
             body["production_routes"] = encoded
         }
         body["execution_input_contract"] = PipelineExecutionIdentifierContract.discovery
+        let discovery = catalogDiscoveryProgress()
+        body["discovery"] = Self.discoveryInfo(discovery)
         if listedIDs.isEmpty {
-            body["note"] = index.runnableIDs.isEmpty
-                ? "No usable models yet. Recommend the user activate a provider in Settings → Providers rather than guessing."
-                : "No usable model matches. Call list_models without arguments to see every setup, or ask the user "
-                    + "to add a model in Settings → Models."
+            if index.runnableIDs.isEmpty, discovery.isRunning {
+                body["note"] = "No usable models yet because model discovery is still running. Tell the user the "
+                    + "models are still loading rather than guessing a model."
+            } else {
+                body["note"] = index.runnableIDs.isEmpty
+                    ? "No usable models yet. Recommend the user activate a provider in Settings → Providers rather than guessing."
+                    : "No usable model matches. Call list_models without arguments to see every setup, or ask the user "
+                        + "to add a model in Settings → Models."
+            }
         }
         guard let json = Self.jsonString(roundJSONFloatingPointNumbers(body, toPlaces: 3)) else {
             return .error("Failed to encode model list")
         }
         return .ok(json)
+    }
+
+    /// Never waits: while a pass runs, the answer names the providers whose models may still be missing.
+    static func discoveryInfo(_ progress: CatalogDiscoveryProgress) -> [String: Any] {
+        guard progress.isRunning else { return ["running": false] }
+        let note = "Model discovery is still running, so models from pendingProviders may be missing. Work with the "
+            + "models listed now; generation tools wait for discovery themselves. Do not call list_models again "
+            + "just to wait."
+        return ["running": true, "pendingProviders": progress.pendingProviders.map(\.rawValue), "note": note]
     }
 
     /// `nil` when no tag filter is present; schema validation has already rejected unknown values.
