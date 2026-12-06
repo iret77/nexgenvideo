@@ -961,12 +961,20 @@ extension ToolExecutor {
         guard executionInputs.contains(where: PipelineReferenceRouteContract.requiresRoute) else {
             return .activatedRoutes([], discoveryComplete: true)
         }
+        let current = activatedRouteCandidates()
+        // Routes that bind now are used as is; only a missing route needs a completed pass.
+        if PipelineReferenceRouteContract.routesBind(executionInputs, routes: current) {
+            return .activatedRoutes(current, discoveryComplete: true)
+        }
         let discoveryComplete = await catalogReadiness()
-        let routes = productionRouteCandidates(providerActivation()).filter {
+        return .activatedRoutes(activatedRouteCandidates(), discoveryComplete: discoveryComplete)
+    }
+
+    private func activatedRouteCandidates() -> [ProductionRouteCandidateV1] {
+        productionRouteCandidates(providerActivation()).filter {
             $0.candidate.providerActivated && $0.candidate.liveAvailable
                 && isModelEnabled($0.modelID)
         }.map(\.candidate)
-        return .activatedRoutes(routes, discoveryComplete: discoveryComplete)
     }
 
     func archiveExisting(_ relative: String, dataRoot: URL) throws {
