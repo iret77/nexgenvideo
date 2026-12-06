@@ -107,8 +107,11 @@ struct CostGuardTests {
         provider: GenerationProvider,
         limitCents: Int?,
         legacyCredits: Int? = nil,
+        preparationError: ToolError? = nil,
         quoteLoader: @escaping GenerationBudgetGuard.QuoteLoader
-    ) async throws -> (estimate: GenerationMoney?, preparations: Int, dispatches: Int, approval: SpendApproval?) {
+    ) async throws -> (
+        estimate: GenerationMoney?, preparations: Int, dispatches: Int, cancels: Int, approval: SpendApproval?
+    ) {
         let suite = "ngv-cost-guard-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -117,19 +120,24 @@ struct CostGuardTests {
         let service = AgentService(backend: .claudeCode, refreshBackendStatusOnInit: false)
         let editor = EditorViewModel(agentService: service)
         let generation = try await GenerationPackageFixture.unreviewed(editor: editor, provider: provider)
-        let package = try await GenerationController.prepareReviewPackage(generation, editor: editor,
-            quoteLoader: quoteLoader)
-        let option = SpendOption(modelId: package.payload.target.modelId, modelName: "Fixture image",
-            target: package.payload.target, requiresCatalogAvailability: false)
+        let option = SpendOption(modelId: generation.target.modelId, modelName: "Fixture image",
+            target: generation.target, requiresCatalogAvailability: false)
         let executor = ToolExecutor(editor: editor, enforceHardGates: false, spendApprovalDefaults: defaults)
+        var estimate: GenerationMoney?
         var preparations = 0
         var dispatches = 0
+        var cancels = 0
         let result = try await executor.withSpendApproval(editor, currentModelId: option.modelId,
             currentModelName: option.modelName, actionLabel: "Generate image", selectionScope: .image,
             pipelineTool: .generateImage, origin: .direct, alternatives: { [] }, exactOptions: { [option] },
             recommendedTarget: option.target,
-            prepare: { _, _ in
+            cancel: { _ in cancels += 1 },
+            prepare: { current, _ in
                 preparations += 1
+                if let preparationError { throw preparationError }
+                let package = try await GenerationController.prepareReviewPackage(generation, editor: current,
+                    quoteLoader: quoteLoader)
+                estimate = package.payload.estimate
                 return AgentPreparedGeneration(package: package, generation: generation) {
                     dispatches += 1
                     return .ok("Generated.")
@@ -137,7 +145,7 @@ struct CostGuardTests {
             })
         let approval = service.pendingSpendApproval
         #expect((result.turnDisposition == .suspendTurn) == (approval != nil))
-        return (estimate: package.payload.estimate, preparations: preparations, dispatches: dispatches,
+        return (estimate: estimate, preparations: preparations, dispatches: dispatches, cancels: cancels,
             approval: approval)
     }
 
@@ -228,11 +236,30 @@ struct CostGuardTests {
     }
 
     @MainActor
+    @Test func failedPreCheckFallsBackToTheApprovalCard() async throws {
+        let unreachable: GenerationBudgetGuard.QuoteLoader = { target, _ in
+            throw GenerationPricingFailure(reason: .priceQueryUnavailable, provider: .fal,
+                endpoint: target.endpoint, detail: "fal.ai pricing could not be reached.")
+        }
+        let failures: [ToolError?] = [nil, ToolError("The reference image could not be read.")]
+        for failure in failures {
+            let render = try await agentRender(provider: .fal, limitCents: 200, preparationError: failure,
+                quoteLoader: unreachable)
+            #expect(render.estimate == nil)
+            #expect(render.preparations == 1)
+            #expect(render.approval != nil)
+            #expect(render.dispatches == 0)
+            #expect(render.cancels == 0)
+        }
+    }
+
+    @MainActor
     @Test func routeWithoutAVerifiedQuoteAsksWhateverTheLimit() async throws {
         for limitCents in [200, CostGuard.autoApproveCentsRange.upperBound] {
             let render = try await agentRender(provider: .higgsfield, limitCents: limitCents,
                 quoteLoader: LiveGenerationPricing.quote)
             #expect(render.estimate == nil)
+            #expect(render.preparations == 1)
             #expect(render.approval != nil)
             #expect(render.dispatches == 0)
         }

@@ -980,18 +980,26 @@ extension ToolExecutor {
         // Only the reviewed live quote of the exact route can skip the card; unpriced routes always ask.
         let autoApproveLimit = CostGuard.autoApproveLimitCents(defaults: spendApprovalDefaults)
         if let recommended, prepare != nil, autoApproveLimit > 0 {
+            var selected = recommended
             do {
-                var selected = recommended
                 selected.generationPackage = try await prepareSelected(editor, selected)
-                if !CostGuard.needsApproval(
-                    estimate: selected.generationPackage?.payload.estimate,
-                    limitCents: autoApproveLimit
-                ) {
-                    return try await executeSelected(editor, selected)
-                }
             } catch {
-                cancel(editor)
-                throw error
+                if error is CancellationError || Task.isCancelled {
+                    cancel(editor)
+                    throw error
+                }
+                // The card prepares again and shows why this check failed.
+            }
+            if !CostGuard.needsApproval(
+                estimate: selected.generationPackage?.payload.estimate,
+                limitCents: autoApproveLimit
+            ) {
+                do {
+                    return try await executeSelected(editor, selected)
+                } catch {
+                    cancel(editor)
+                    throw error
+                }
             }
         }
         var providerScope = Set(options.map(\.target.provider))
