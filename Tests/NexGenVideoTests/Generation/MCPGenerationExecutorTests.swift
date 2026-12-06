@@ -18,6 +18,7 @@ struct MCPGenerationExecutorTests {
     actor StubClient: MCPToolCalling {
         private var responses: [String: [[String]]]
         private var calls: [String] = []
+        private var argumentLog: [String: [[String: Value]]] = [:]
         private let suspendedTools: Set<String>
         private let failures: [String: String]
 
@@ -33,6 +34,7 @@ struct MCPGenerationExecutorTests {
 
         func callTool(name: String, arguments: [String: Value]) async throws -> [String] {
             calls.append(name)
+            argumentLog[name, default: []].append(arguments)
             if suspendedTools.contains(name) {
                 try await Task.sleep(nanoseconds: 60_000_000_000)
             }
@@ -48,6 +50,8 @@ struct MCPGenerationExecutorTests {
         }
 
         func calledTools() -> [String] { calls }
+
+        func recordedArguments(_ name: String) -> [[String: Value]] { argumentLog[name] ?? [] }
     }
 
     private func waitForCall(_ name: String, client: StubClient) async -> Bool {
@@ -1059,4 +1063,65 @@ struct MCPGenerationExecutorTests {
         }
         #expect(await client.calledTools().isEmpty)
     }
+
+    @Test func liveHiggsfieldJobIsPolledThroughJobsWait() async throws {
+        let jobID = HiggsfieldMCPSurface.completedJobID
+        let generate = HiggsfieldMCPSurface.generateVideo
+        let tools = [generate] + HiggsfieldMCPSurface.lifecycleTools
+        let client = StubClient(responses: [
+            // Not recorded, since a submission spends credits: the job_id/job_ids pair that
+            // ai_influencer_generate documents for the same job system.
+            "generate_video": [[#"{"job_id":"\#(jobID)","job_ids":["\#(jobID)"]}"#]],
+            "jobs_wait": [
+                [HiggsfieldMCPSurface.jobsWaitRunning],
+                [HiggsfieldMCPSurface.jobsWaitCompleted],
+            ],
+        ])
+
+        let result = try await MCPGenerationExecutor.run(
+            generationTool: generate,
+            arguments: ["params": .object([
+                "model": .string("seedance_2_5"),
+                "prompt": .string("compiled motion"),
+            ])],
+            tools: tools,
+            provider: .higgsfield,
+            client: client,
+            maxPollAttempts: 3,
+            pollIntervalNanoseconds: 0
+        )
+
+        let snapshot: [String: Value] = [
+            "jobs": .array([.object(["index": .int(0), "job_id": .string(jobID)])]),
+            "timeout_seconds": .int(0),
+        ]
+        #expect(result.jobID == jobID)
+        #expect(result.outputURLs == [HiggsfieldMCPSurface.completedResultURL])
+        #expect(await client.calledTools() == ["generate_video", "jobs_wait", "jobs_wait"])
+        #expect(await client.recordedArguments("jobs_wait") == [snapshot, snapshot])
+    }
+
+    @Test func liveHiggsfieldResumeReadsTheJobThroughJobsWait() async throws {
+        let jobID = HiggsfieldMCPSurface.completedJobID
+        let tools = HiggsfieldMCPSurface.lifecycleTools
+        let client = StubClient(responses: [
+            "jobs_wait": [
+                [HiggsfieldMCPSurface.jobsWaitRunning],
+                [HiggsfieldMCPSurface.jobsWaitCompleted],
+            ],
+        ])
+
+        let running = try await MCPGenerationExecutor.status(jobID: jobID, tools: tools, client: client)
+        let output = try await MCPGenerationExecutor.resumedOutput(
+            jobID: jobID,
+            provider: .higgsfield,
+            tools: tools,
+            client: client
+        )
+
+        #expect(running == .running)
+        #expect(output.urls == [HiggsfieldMCPSurface.completedResultURL])
+        #expect(await client.calledTools() == ["jobs_wait", "jobs_wait"])
+    }
+
 }

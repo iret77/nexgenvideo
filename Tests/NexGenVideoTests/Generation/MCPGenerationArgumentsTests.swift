@@ -501,7 +501,48 @@ struct MCPGenerationArgumentsTests {
         }
     }
 
-    @Test func higgsfieldJobSetIdentifierMapsToStatusTool() throws {
+    @Test func liveJobsWaitPollsOneIndexedJobAsAnImmediateSnapshot() throws {
+        let jobID = HiggsfieldMCPSurface.completedJobID
+
+        let poll = try MCPGenerationArguments.makeJob(
+            jobID: jobID,
+            schema: HiggsfieldMCPSurface.jobsWaitSchema,
+            sync: false
+        )
+        let lookup = try MCPGenerationArguments.makeJob(
+            jobID: jobID,
+            schema: HiggsfieldMCPSurface.jobsWaitSchema
+        )
+
+        let jobs: Value = .array([.object(["index": .int(0), "job_id": .string(jobID)])])
+        #expect(poll == ["jobs": jobs, "timeout_seconds": .int(0)])
+        #expect(lookup == ["jobs": jobs])
+        #expect(try MCPGenerationArguments.makeJob(
+            jobID: jobID,
+            schema: HiggsfieldMCPSurface.jobDisplaySchema
+        ) == ["id": .string(jobID)])
+    }
+
+    @Test func liveHiggsfieldMediaUploadAndConfirmReceiveTheirIdentifiers() throws {
+        let upload = try MCPGenerationArguments.makeMediaUpload(
+            filename: "anchor.jpg",
+            mimeType: "image/jpeg",
+            mediaType: "image",
+            fileSize: 1024,
+            schema: HiggsfieldMCPSurface.mediaUploadSchema
+        )
+        let confirm = try MCPGenerationArguments.makeMediaConfirm(
+            mediaID: "media-1",
+            filename: "anchor.jpg",
+            mediaType: "image",
+            schema: HiggsfieldMCPSurface.mediaConfirmSchema
+        )
+
+        #expect(upload == ["filename": .string("anchor.jpg"), "content_type": .string("image/jpeg")])
+        #expect(confirm == ["media_id": .string("media-1"), "type": .string("image")])
+    }
+
+    @Test func jobSetIdentifierMapsToStatusTool() throws {
         let schema: Value = .object([
             "properties": .object([
                 "job_set_id": .object(["type": .string("string")]),

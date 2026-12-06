@@ -162,7 +162,7 @@ enum MCPGenerationLifecycle {
         if ["succeeded", "success", "completed", "complete", "ready", "done"].contains(value) {
             return .succeeded(output(in: objects, allowRootURL: allowRootURL))
         }
-        if ["failed", "failure", "error", "cancelled", "canceled", "rejected"].contains(value) {
+        if ["failed", "failure", "error", "cancelled", "canceled", "rejected", "nsfw", "ipdetected"].contains(value) {
             let message = firstString(
                 keys: ["error_message", "errorMessage", "error", "message", "detail"],
                 in: objects
@@ -188,7 +188,10 @@ enum MCPGenerationLifecycle {
     ) -> MCPProviderClient.DiscoveredTool? {
         selectTool(
             in: tools,
-            exact: ["jobstatus", "generationstatus", "getjobstatus", "taskstatus", "checkjob", "getstatus"],
+            exact: [
+                "jobstatus", "generationstatus", "getjobstatus", "taskstatus", "checkjob", "getstatus",
+                "jobswait",
+            ],
             required: ["status"],
             context: ["job", "generation", "task"]
         )

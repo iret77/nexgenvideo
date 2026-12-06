@@ -102,7 +102,10 @@ enum MCPGenerationArguments {
             "jobid": .string(jobID),
             "jobids": .array([.string(jobID)]),
         ]
-        if let sync { candidates["sync"] = .bool(sync) }
+        if let sync {
+            candidates["sync"] = .bool(sync)
+            if !sync { candidates["waitseconds"] = .int(0) }
+        }
         let result = try map(candidates: candidates, media: [], schema: schema, mode: .job)
         guard result.mappedNames.contains("jobid") || result.mappedNames.contains("jobids") else {
             throw MappingError.missingJobID
@@ -298,6 +301,15 @@ enum MCPGenerationArguments {
                 result[field] = fixed
                 continue
             }
+            if mode == .job, let entries = jobEntries(
+                fieldSchema,
+                candidates: candidates,
+                path: path + field,
+                mappedNames: &mappedNames
+            ) {
+                result[field] = entries
+                continue
+            }
             if let child = schemaObject(fieldSchema), schemaProperties(child) != nil {
                 let nested = try mapObject(
                     child,
@@ -315,6 +327,41 @@ enum MCPGenerationArguments {
         let missing = requiredFields(schema).filter { result[$0] == nil }.map { path + $0 }
         if !missing.isEmpty { throw MappingError.unsupportedRequiredFields(missing.sorted()) }
         return result
+    }
+
+    /// One entry of a batch job field such as Higgsfield's `jobs: [{index, job_id}]`.
+    private static func jobEntries(
+        _ schema: Value,
+        candidates: [String: Value],
+        path: String,
+        mappedNames: inout Set<String>
+    ) -> Value? {
+        guard !mappedNames.contains("jobid"),
+              let object = schemaObject(schema),
+              case .string("array")? = object["type"],
+              let items = object["items"],
+              let itemSchema = schemaObject(items),
+              schemaProperties(itemSchema) != nil else {
+            return nil
+        }
+        var entryCandidates = candidates
+        entryCandidates["jobindex"] = .int(0)
+        var entryNames = mappedNames
+        var entryMedia = Set<String>()
+        guard let entry = try? mapObject(
+            itemSchema,
+            candidates: entryCandidates,
+            media: [],
+            path: path + "[0].",
+            mode: .job,
+            mappedNames: &entryNames,
+            mappedMedia: &entryMedia
+        ), entryNames.contains("jobid"),
+        let value = try? coerce(.array([.object(entry)]), for: schema, path: path) else {
+            return nil
+        }
+        mappedNames = entryNames
+        return value
     }
 
     private static func values(
@@ -457,7 +504,9 @@ enum MCPGenerationArguments {
                  "generationid", "taskid", "requestid": ["jobid"]
             case "handles", "ids", "jobhandles", "jobids", "jobsetids",
                  "generationids", "taskids", "requestids": ["jobids"]
+            case "index": ["jobindex"]
             case "sync", "wait", "block": ["sync"]
+            case "timeoutseconds": ["waitseconds"]
             default: []
             }
         case .mediaUpload:

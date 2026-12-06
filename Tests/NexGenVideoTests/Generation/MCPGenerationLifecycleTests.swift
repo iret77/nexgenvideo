@@ -35,7 +35,7 @@ struct MCPGenerationLifecycleTests {
         #expect(submission.jobID == "job-456")
     }
 
-    @Test func higgsfieldJobSetEnvelopeAndResultAreParsed() {
+    @Test func jobSetEnvelopeAndResultAreParsed() {
         let submission = MCPGenerationLifecycle.submission(from: [
             #"{"job_set_id":"set-123","status":"queued"}"#,
         ])
@@ -770,5 +770,31 @@ struct MCPGenerationLifecycleTests {
         #expect(MCPGenerationLifecycle.statusTool(in: tools)?.name == "job_status")
         #expect(MCPGenerationLifecycle.resultTool(in: tools)?.name == "job_display")
         #expect(MCPGenerationLifecycle.cancelTool(in: tools)?.name == "job_cancel")
+    }
+
+    @Test func liveHiggsfieldLifecyclePollsJobsWaitAndReadsJobDisplay() {
+        let tools = HiggsfieldMCPSurface.classificationTools + HiggsfieldMCPSurface.mediaUploadTools
+            + [HiggsfieldMCPSurface.modelsExplore]
+
+        #expect(MCPGenerationLifecycle.statusTool(in: tools)?.name == "jobs_wait")
+        #expect(MCPGenerationLifecycle.resultTool(in: tools)?.name == "job_display")
+    }
+
+    @Test func recordedJobsWaitResponsesMapToLifecycleStates() {
+        #expect(MCPGenerationLifecycle.status(from: [HiggsfieldMCPSurface.jobsWaitCompleted])
+            == .succeeded(output([HiggsfieldMCPSurface.completedResultURL])))
+        #expect(MCPGenerationLifecycle.status(from: [HiggsfieldMCPSurface.jobsWaitRunning]) == .pending)
+        #expect(MCPGenerationLifecycle.status(from: [HiggsfieldMCPSurface.jobsWaitModerated])
+            == .failed("The request was blocked by content moderation."))
+        #expect(MCPGenerationLifecycle.status(from: [
+            #"{"jobs":[{"index":0,"job_id":"job-1","status":"ip_detected","error":"Protected content."}],"all_terminal":true}"#,
+        ]) == .failed("Protected content."))
+    }
+
+    @Test func recordedJobDisplayYieldsTheResultButNeverTheInputVideo() {
+        let result = MCPGenerationLifecycle.resultOutput(from: [HiggsfieldMCPSurface.jobDisplayCompleted])
+
+        #expect(result.urls == [HiggsfieldMCPSurface.completedResultURL])
+        #expect(!result.urls.contains(HiggsfieldMCPSurface.inputVideoURL))
     }
 }
