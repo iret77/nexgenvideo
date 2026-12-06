@@ -19,14 +19,9 @@ struct ReviewDestinationParityTests {
             #expect(contract.phases["storyboard"] != nil)
             for surfaces in [contract.cockpitSurfaces, []] {
                 for phase in contract.phases.keys.sorted() {
-                    let label = PipelineSurfaceRouting.reviewDestinationLabel(
-                        for: phase, contract: contract, availablePackSurfaces: surfaces)
                     guard let route = PipelineSurfaceRouting.route(
-                        for: phase, contract: contract, availablePackSurfaces: surfaces) else {
-                        #expect(label == CockpitTab.pipeline.displayName)
-                        continue
-                    }
-                    #expect(route.destinationLabel == label, "\(phase)")
+                        for: phase, contract: contract, availablePackSurfaces: surfaces) else { continue }
+                    let label = route.destinationLabel
                     switch route.destination {
                     case .tab(let tab):
                         #expect(CockpitTab.allCases.contains(tab), "\(phase)")
@@ -73,6 +68,8 @@ struct ReviewDestinationParityTests {
         #expect(hint.hasPrefix("Production"))
         #expect(hint.contains("decision below the current phase"))
         #expect(!hint.contains("Tasks"))
+        #expect(PipelineSurfaceRouting.decisionLocationSentence.contains(PipelineSurfaceRouting.belowCurrentPhase))
+        #expect(PipelineSurfaceRouting.decisionLocationSentence.hasPrefix("Respond in \(EditorViewModel.WorkspaceFocus.production.label)"))
     }
 
     @Test("A pending Storyboard approval is named and opened as Storyboard by card, agent and Pipeline")
@@ -90,14 +87,11 @@ struct ReviewDestinationParityTests {
         await editor.refreshEngineState()
         let dataRoot = try #require(editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) })
         let contract = try #require(editor.uiContract)
-        let label = PipelineSurfaceRouting.reviewDestinationLabel(
-            for: "storyboard", contract: contract,
-            availablePackSurfaces: editor.availableCockpitPackSurfaces)
         let row = try #require(PipelineSurfaceRouting.route(
             for: "storyboard", contract: contract,
             availablePackSurfaces: editor.availableCockpitPackSurfaces))
-        #expect(label == CockpitTab.storyboard.displayName)
-        #expect(row.destinationLabel == label)
+        #expect(row.destinationLabel == CockpitTab.storyboard.displayName)
+        #expect(PipelineSurfaceRouting.reviewPaneTitle(for: "storyboard") == row.destinationLabel)
 
         _ = try editor.agentService.requestGateApproval(GateApproval(phase: "storyboard", dataRoot: dataRoot))
         let executor = ToolExecutor(editor: editor, enforceHardGates: false)

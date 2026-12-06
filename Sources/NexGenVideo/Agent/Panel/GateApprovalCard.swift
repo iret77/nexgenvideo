@@ -32,13 +32,10 @@ struct GateApprovalCard: View {
             media: approval.phase == "render" ? Dictionary(editor.mediaAssets.map { ($0.id, $0.url) }, uniquingKeysWith: { first, _ in first }) : nil)
     }
 
-    private var reviewDestination: String {
-        PipelineSurfaceRouting.reviewDestinationLabel(for: approval.phase, contract: editor.uiContract,
-            availablePackSurfaces: editor.availableCockpitPackSurfaces)
-    }
+    private var reviewPaneTitle: String { PipelineSurfaceRouting.reviewPaneTitle(for: approval.phase) }
 
     private var reviewHint: String {
-        approval.isRewind ? "Inspect the approved work before allowing a revision." : "Review in \(reviewDestination) before approving."
+        approval.isRewind ? "Inspect the approved work before allowing a revision." : "Review in \(PipelineSurfaceRouting.agentReviewSurface(for: approval.phase)) before approving."
     }
 
     private var control: GateApprovalControlState {
@@ -156,9 +153,9 @@ struct GateApprovalCard: View {
     }
 
     private var openButton: some View {
-        Button("Open \(reviewDestination)") { editor.revealReviewSurface(for: approval.phase) }
+        Button("Open \(reviewPaneTitle)") { editor.revealReviewSurface(for: approval.phase) }
             .disabled(isWorking || isBlocked)
-            .background { acceptanceProbe("open", enabled: !(isWorking || isBlocked), text: reviewDestination) }
+            .background { acceptanceProbe("open", enabled: !(isWorking || isBlocked), text: reviewPaneTitle) }
     }
 
     private var evidenceEnabled: Bool {
