@@ -13,6 +13,9 @@ import zipfile
 from file_dialog_ui import session, start, wait_for_native
 
 NATIVE_LIMIT_SECONDS = 360
+MINIMUM_CATALOG_ENTRIES = 1500
+MINIMUM_CATALOG_PUBLICATIONS = 3
+MAXIMUM_MAIN_THREAD_STALL_SECONDS = 1.0
 from release_acceptance_identity import after_case, before_case, digest, installed_target
 
 
@@ -33,6 +36,26 @@ def pack_metadata(path):
         "engineContract": info["NGVEngineContract"],
         "infoSHA256": hashlib.sha256(info_bytes).hexdigest(),
     }
+
+
+def catalog_publication_evidence(result):
+    """The native run published a realistic fal catalog repeatedly while Models was shown, without a 1 s stall."""
+    evidence = result.get("catalogPublication")
+    if not isinstance(evidence, dict):
+        raise AssertionError("The native run did not measure catalog publication responsiveness")
+    published = evidence.get("publishedVideoModels")
+    gap = evidence.get("maximumMainThreadGapSeconds")
+    if (evidence.get("syntheticEntries", 0) < MINIMUM_CATALOG_ENTRIES
+            or not isinstance(published, list) or len(published) < MINIMUM_CATALOG_PUBLICATIONS
+            or len(published) != evidence.get("publications")
+            or any(not isinstance(count, int) or count < MINIMUM_CATALOG_ENTRIES for count in published)):
+        raise AssertionError("The catalog publication case did not publish a realistic catalog often enough")
+    if (evidence.get("maximumAllowedGapSeconds") != MAXIMUM_MAIN_THREAD_STALL_SECONDS
+            or evidence.get("heartbeatSamples", 0) < 2 or not isinstance(gap, (int, float))
+            or not 0 < gap < MAXIMUM_MAIN_THREAD_STALL_SECONDS):
+        raise AssertionError("A catalog publication stalled the main thread for 1 s or more, or was not measured")
+    return {"entries": evidence["syntheticEntries"], "publications": len(published),
+            "maximumMainThreadGapSeconds": gap}
 
 
 def validate_result(output, isolated_home, baseline, target, scale, *, expected_tree=None):
@@ -104,9 +127,10 @@ def validate_result(output, isolated_home, baseline, target, scale, *, expected_
         raise AssertionError("The original exact project pin changed")
     if result.get("scale") != scale or result.get("realCredentials") is not False or result.get("realNetworkRequests") != 0:
         raise AssertionError("The native result does not declare its isolation limits")
+    catalog_publication = catalog_publication_evidence(result)
     return {"scale": scale, "pointerInputs": len(pointers), "screenshots": len(screenshots),
             "actualPackInfoSHA256": target["infoSHA256"], "actualPackTree": installed,
-            "recoveryUpgrade": "pending separate native project flow"}
+            "recoveryUpgrade": "pending separate native project flow", "catalogPublication": catalog_publication}
 
 
 def main():
