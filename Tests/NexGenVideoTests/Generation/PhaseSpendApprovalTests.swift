@@ -54,7 +54,6 @@ struct PhaseSpendApprovalTests {
                 binding: ProviderBinding(provider: .fal, transport: .api, kind: .generation,
                     providerRef: "m1", billing: .perCall)
             ),
-            credits: nil,
             requiresCatalogAvailability: false
         )
     }

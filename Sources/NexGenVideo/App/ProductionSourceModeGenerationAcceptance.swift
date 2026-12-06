@@ -206,7 +206,7 @@ final class ProductionSourceModeGenerationAcceptance {
         let item = GenerationBatch.Item(id: UUID().uuidString, purpose: "Generate the approved native source recipe", package: package)
         let batch = try GenerationBatch(payload: .init(nonce: UUID(), projectKey: package.payload.binding.projectKey, phase: "render", items: [item]))
         let option = SpendOption(modelId: modelID, modelName: model.displayName, target: selection.target,
-            credits: nil, requiresCatalogAvailability: true, generationPackage: package)
+            requiresCatalogAvailability: true, generationPackage: package)
         _ = try editor.agentService.presentGenerationBatch(batch, recoveries: [item.id: GenerationBatchRecovery(options: [option]) { current, _ in
             try await GenerationController.prepareReviewPackage(prepared, editor: current, quoteLoader: noPrice)
         }], origin: .inAppChat(sessionID: sessionID), editor: editor)

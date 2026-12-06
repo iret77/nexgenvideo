@@ -127,7 +127,7 @@ struct AgentServiceRuntimeContractTests {
         let origin = ToolCallOrigin.inAppChat(sessionID: try #require(service.currentSessionId))
         let option = SpendOption(modelId: "fixture", modelName: "Fixture",
             target: .init(modelId: "fixture", provider: .fal, endpoint: "fixture", binding: nil),
-            credits: nil, requiresCatalogAvailability: false)
+            requiresCatalogAvailability: false)
         _ = try service.requestSpendApproval(.init(id: "task-spend", recommendedOptionId: option.id,
             options: [option], actionLabel: "Generate image"), origin: origin, editor: editor,
             execute: { _, _ in .ok("Character sheet generated") })
@@ -658,7 +658,6 @@ struct AgentServiceRuntimeContractTests {
                 binding: ProviderBinding(provider: .fal, transport: .api, kind: .generation,
                     providerRef: "m1", billing: .perCall)
             ),
-            credits: nil,
             requiresCatalogAvailability: false
         )
         let suspended = "The spend approval card is open. End this turn and wait for the host result; do not retry this tool call."

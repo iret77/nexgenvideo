@@ -66,7 +66,6 @@ extension ToolExecutor {
                 modelId: match.name,
                 modelName: match.name,
                 target: authorization.target,
-                credits: nil,
                 requiresCatalogAvailability: false
             )
             let approval = SpendApproval(

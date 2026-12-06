@@ -182,7 +182,8 @@ struct GenerationPackageReviewView: View {
     }
 
     static func euro(_ amount: Double) -> String {
-        "€" + String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), amount)
+        let shown = EuroCents.displayed(amount).map { Double($0) / 100 } ?? amount
+        return "€" + String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), shown)
     }
 }
 

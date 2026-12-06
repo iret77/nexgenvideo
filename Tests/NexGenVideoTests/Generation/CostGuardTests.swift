@@ -4,11 +4,7 @@ import Testing
 
 @testable import NexGenVideo
 
-// `.serialized`: every test here mutates the same global `UserDefaults` key
-// (`CostGuard.autoApproveKey`) via `withThreshold`. swift-testing runs a suite's
-// tests in parallel by default, so without serialization they race on that shared
-// key — one test's threshold leaks into another's `needsApproval` read (observed:
-// `rendersAtOrUnderCeilingArePreApproved` intermittently failing on credits: 51).
+// `.serialized`: these tests share the global spend-selection defaults that `requestSpendApproval` reads.
 @Suite("CostGuard — the user's final word on paid agent renders (M7)", .serialized)
 struct CostGuardTests {
 
@@ -74,8 +70,7 @@ struct CostGuardTests {
     private func option(
         modelId: String,
         name: String,
-        provider: GenerationProvider,
-        credits: Int?
+        provider: GenerationProvider
     ) -> SpendOption {
         let binding = ProviderBinding(
             provider: provider,
@@ -93,20 +88,65 @@ struct CostGuardTests {
                 endpoint: modelId,
                 binding: binding
             ),
-            credits: credits,
             requiresCatalogAvailability: false
         )
     }
 
-    private func withThreshold(_ n: Int, _ body: () -> Void) {
-        let key = CostGuard.autoApproveKey
-        let old = UserDefaults.standard.object(forKey: key)
-        UserDefaults.standard.set(n, forKey: key)
-        defer {
-            if let old { UserDefaults.standard.set(old, forKey: key) }
-            else { UserDefaults.standard.removeObject(forKey: key) }
+    @MainActor
+    private func quote(usd: Double, eur: Double) -> GenerationBudgetGuard.QuoteLoader {
+        { _, _ in
+            GenerationMoney(nativeAmount: usd, nativeCurrency: "USD", eurAmount: eur, eurPerNativeUnit: eur / usd,
+                exchangeRateDate: "2026-12-04", pricingSource: "https://api.fal.ai/v1/models/pricing",
+                exchangeRateSource: "fixture://ecb")
         }
-        body()
+    }
+
+    /// One agent render through the real approval decision, with the limit in isolated defaults.
+    @MainActor
+    private func agentRender(
+        provider: GenerationProvider,
+        limitCents: Int?,
+        legacyCredits: Int? = nil,
+        preparationError: ToolError? = nil,
+        quoteLoader: @escaping GenerationBudgetGuard.QuoteLoader
+    ) async throws -> (
+        estimate: GenerationMoney?, preparations: Int, dispatches: Int, cancels: Int, approval: SpendApproval?
+    ) {
+        let suite = "ngv-cost-guard-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        if let limitCents { defaults.set(limitCents, forKey: CostGuard.autoApproveKey) }
+        if let legacyCredits { defaults.set(legacyCredits, forKey: "agentAutoApproveCredits") }
+        let service = AgentService(backend: .claudeCode, refreshBackendStatusOnInit: false)
+        let editor = EditorViewModel(agentService: service)
+        let generation = try await GenerationPackageFixture.unreviewed(editor: editor, provider: provider)
+        let option = SpendOption(modelId: generation.target.modelId, modelName: "Fixture image",
+            target: generation.target, requiresCatalogAvailability: false)
+        let executor = ToolExecutor(editor: editor, enforceHardGates: false, spendApprovalDefaults: defaults)
+        var estimate: GenerationMoney?
+        var preparations = 0
+        var dispatches = 0
+        var cancels = 0
+        let result = try await executor.withSpendApproval(editor, currentModelId: option.modelId,
+            currentModelName: option.modelName, actionLabel: "Generate image", selectionScope: .image,
+            pipelineTool: .generateImage, origin: .direct, alternatives: { [] }, exactOptions: { [option] },
+            recommendedTarget: option.target,
+            cancel: { _ in cancels += 1 },
+            prepare: { current, _ in
+                preparations += 1
+                if let preparationError { throw preparationError }
+                let package = try await GenerationController.prepareReviewPackage(generation, editor: current,
+                    quoteLoader: quoteLoader)
+                estimate = package.payload.estimate
+                return AgentPreparedGeneration(package: package, generation: generation) {
+                    dispatches += 1
+                    return .ok("Generated.")
+                }
+            })
+        let approval = service.pendingSpendApproval
+        #expect((result.turnDisposition == .suspendTurn) == (approval != nil))
+        return (estimate: estimate, preparations: preparations, dispatches: dispatches, cancels: cancels,
+            approval: approval)
     }
 
     @MainActor
@@ -163,27 +203,74 @@ struct CostGuardTests {
         return (editor, dataRoot, package)
     }
 
-    @Test func freeRenderNeverNeedsApproval() {
-        withThreshold(0) { #expect(CostGuard.needsApproval(credits: 0) == false) }
-    }
-
-    @Test func everyPaidRenderNeedsApprovalAtZeroCeiling() {
-        withThreshold(0) {
-            #expect(CostGuard.needsApproval(credits: 1))
-            #expect(CostGuard.needsApproval(credits: 200))
+    @MainActor
+    @Test func everyPaidAgentRenderAsksAtTheDefaultZeroEuroLimit() async throws {
+        for limitCents in [nil, 0] as [Int?] {
+            let render = try await agentRender(provider: .fal, limitCents: limitCents,
+                quoteLoader: quote(usd: 0.02, eur: 0.01))
+            #expect(render.approval != nil)
+            #expect(render.preparations == 0)
+            #expect(render.dispatches == 0)
         }
     }
 
-    @Test func unknownCostIsTreatedAsOverBudget() {
-        withThreshold(1000) { #expect(CostGuard.needsApproval(credits: nil)) }
+    @MainActor
+    @Test func euroLimitComparesTheEuroQuoteOfTheExactRouteAsTheCardShowsIt() async throws {
+        let quotes: [(usd: Double, eur: Double, shown: String, runs: Bool)] = [
+            (usd: 1.74, eur: 1.50, shown: "€1.50", runs: true),
+            (usd: 2.33, eur: 2.00, shown: "€2.00", runs: true),
+            (usd: 2.33, eur: 2.004, shown: "€2.00", runs: true),
+            (usd: 2.30, eur: 1.98, shown: "€1.98", runs: true),
+            (usd: 2.33, eur: 2.006, shown: "€2.01", runs: false),
+            (usd: 2.90, eur: 2.50, shown: "€2.50", runs: false),
+        ]
+        for quoted in quotes {
+            #expect(GenerationPackageReviewView.euro(quoted.eur) == quoted.shown)
+            let render = try await agentRender(provider: .fal, limitCents: 200,
+                quoteLoader: quote(usd: quoted.usd, eur: quoted.eur))
+            #expect(render.estimate?.eurAmount == quoted.eur)
+            #expect(render.preparations == 1)
+            #expect(render.dispatches == (quoted.runs ? 1 : 0))
+            #expect((render.approval == nil) == quoted.runs)
+        }
     }
 
-    @Test func rendersAtOrUnderCeilingArePreApproved() {
-        withThreshold(50) {
-            #expect(CostGuard.needsApproval(credits: 49) == false)
-            #expect(CostGuard.needsApproval(credits: 50) == false)
-            #expect(CostGuard.needsApproval(credits: 51))
+    @MainActor
+    @Test func failedPreCheckFallsBackToTheApprovalCard() async throws {
+        let unreachable: GenerationBudgetGuard.QuoteLoader = { target, _ in
+            throw GenerationPricingFailure(reason: .priceQueryUnavailable, provider: .fal,
+                endpoint: target.endpoint, detail: "fal.ai pricing could not be reached.")
         }
+        let failures: [ToolError?] = [nil, ToolError("The reference image could not be read.")]
+        for failure in failures {
+            let render = try await agentRender(provider: .fal, limitCents: 200, preparationError: failure,
+                quoteLoader: unreachable)
+            #expect(render.estimate == nil)
+            #expect(render.preparations == 1)
+            #expect(render.approval != nil)
+            #expect(render.dispatches == 0)
+            #expect(render.cancels == 0)
+        }
+    }
+
+    @MainActor
+    @Test func routeWithoutAVerifiedQuoteAsksWhateverTheLimit() async throws {
+        for limitCents in [200, CostGuard.autoApproveCentsRange.upperBound] {
+            let render = try await agentRender(provider: .higgsfield, limitCents: limitCents,
+                quoteLoader: LiveGenerationPricing.quote)
+            #expect(render.estimate == nil)
+            #expect(render.preparations == 1)
+            #expect(render.approval != nil)
+            #expect(render.dispatches == 0)
+        }
+    }
+
+    @MainActor
+    @Test func storedLegacyCreditLimitAutoApprovesNothing() async throws {
+        let render = try await agentRender(provider: .fal, limitCents: nil, legacyCredits: 1_000,
+            quoteLoader: quote(usd: 0.12, eur: 0.10))
+        #expect(render.approval != nil)
+        #expect(render.dispatches == 0)
     }
 
     @Test func providerDiagnosticScopeSurvivesAnEmptyOptionRefresh() {
@@ -212,14 +299,12 @@ struct CostGuardTests {
         let runway = option(
             modelId: "shared-image-model",
             name: "Shared image model",
-            provider: .runway,
-            credits: 10
+            provider: .runway
         )
         let fal = option(
             modelId: "shared-image-model",
             name: "Shared image model",
-            provider: .fal,
-            credits: 10
+            provider: .fal
         )
         let first = SpendApproval(
             id: "remember-first-image",
@@ -260,8 +345,8 @@ struct CostGuardTests {
     @Test func approvalEndsTheTurnAndRunsTheStoredOperationAfterTheClick() async throws {
         let editor = EditorViewModel()
         let service = editor.agentService
-        let recommended = option(modelId: "m1", name: "Model One", provider: .fal, credits: 120)
-        let selected = option(modelId: "m2", name: "Model Two", provider: .runway, credits: 40)
+        let recommended = option(modelId: "m1", name: "Model One", provider: .fal)
+        let selected = option(modelId: "m2", name: "Model Two", provider: .runway)
         let approval = SpendApproval(
             id: "spend-1",
             recommendedOptionId: recommended.id,
@@ -307,8 +392,7 @@ struct CostGuardTests {
         let selected = option(
             modelId: "m1",
             name: "Model One",
-            provider: .fal,
-            credits: 120
+            provider: .fal
         )
         let approval = SpendApproval(
             id: "human-wait-has-no-lease",
@@ -358,8 +442,7 @@ struct CostGuardTests {
         let selected = option(
             modelId: "m1",
             name: "Model One",
-            provider: .fal,
-            credits: 120
+            provider: .fal
         )
 
         #expect(throws: ToolError.self) {
@@ -388,8 +471,7 @@ struct CostGuardTests {
         let selected = option(
             modelId: "m1",
             name: "Model One",
-            provider: .fal,
-            credits: 120
+            provider: .fal
         )
         let approval = SpendApproval(
             id: "approved-spend-lease",
@@ -465,8 +547,7 @@ struct CostGuardTests {
         let selected = option(
             modelId: "m1",
             name: "Model One",
-            provider: .fal,
-            credits: 120
+            provider: .fal
         )
         let approval = SpendApproval(
             id: "spend-conflict-before-provider",
@@ -523,8 +604,7 @@ struct CostGuardTests {
         let selected = option(
             modelId: "m1",
             name: "Model One",
-            provider: .fal,
-            credits: 120
+            provider: .fal
         )
         var providerWasCalled = false
         _ = try fixture.editor.agentService.requestSpendApproval(
@@ -580,8 +660,7 @@ struct CostGuardTests {
         let selected = option(
             modelId: "m1",
             name: "Model One",
-            provider: .fal,
-            credits: 120
+            provider: .fal
         )
         var providerWasCalled = false
         _ = try fixture.editor.agentService.requestSpendApproval(
@@ -625,8 +704,7 @@ struct CostGuardTests {
         let selected = option(
             modelId: "m1",
             name: "Model One",
-            provider: .fal,
-            credits: 120
+            provider: .fal
         )
         var providerWasCalled = false
         _ = try fixture.editor.agentService.requestSpendApproval(
@@ -680,7 +758,7 @@ struct CostGuardTests {
             try ToolExecutor(editor: editor).spendPipelineScope(tool: .generateImage, editor: editor)
         )
         #expect(scope.declaredProductionContract == nil)
-        let selected = option(modelId: "m1", name: "Model One", provider: .fal, credits: 120)
+        let selected = option(modelId: "m1", name: "Model One", provider: .fal)
         var providerWasCalled = false
         _ = try editor.agentService.requestSpendApproval(
             SpendApproval(
@@ -736,7 +814,7 @@ struct CostGuardTests {
             chatSessionID: try #require(service.currentSessionId),
             runtimeGenerationID: UUID()
         )
-        let selected = option(modelId: "m1", name: "Model One", provider: .fal, credits: 120)
+        let selected = option(modelId: "m1", name: "Model One", provider: .fal)
         let approval = SpendApproval(
             id: "provider-status",
             recommendedOptionId: selected.id,
@@ -793,8 +871,7 @@ struct CostGuardTests {
         let selected = option(
             modelId: "m1",
             name: "Model One",
-            provider: .fal,
-            credits: 120
+            provider: .fal
         )
         let approval = SpendApproval(
             id: "owned-spend",
@@ -861,8 +938,7 @@ struct CostGuardTests {
         let selected = option(
             modelId: "fal-ai/nano-banana-pro/edit",
             name: "Nano Banana Pro (edit)",
-            provider: .fal,
-            credits: 120
+            provider: .fal
         )
         service.messages = [AgentMessage(role: .user, blocks: [
             .toolResult(
@@ -914,8 +990,7 @@ struct CostGuardTests {
         let selected = option(
             modelId: "fal-ai/nano-banana-pro/edit",
             name: "Nano Banana Pro (edit)",
-            provider: .fal,
-            credits: 120
+            provider: .fal
         )
         let approval = SpendApproval(
             id: "visible-result",
@@ -994,8 +1069,7 @@ struct CostGuardTests {
         let selected = option(
             modelId: "m1",
             name: "Model One",
-            provider: .fal,
-            credits: 120
+            provider: .fal
         )
         let approval = SpendApproval(
             id: "working-copy-retry",
@@ -1047,8 +1121,7 @@ struct CostGuardTests {
         let selected = option(
             modelId: "fal-ai/nano-banana-pro/edit",
             name: "Nano Banana Pro (edit)",
-            provider: .fal,
-            credits: 120
+            provider: .fal
         )
         let approval = SpendApproval(
             id: "tab-switch-result",
@@ -1129,8 +1202,7 @@ struct CostGuardTests {
         let selected = option(
             modelId: "fal-ai/nano-banana-pro/edit",
             name: "Nano Banana Pro (edit)",
-            provider: .fal,
-            credits: 120
+            provider: .fal
         )
         let approval = SpendApproval(
             id: "cancel-running-spend",
@@ -1225,8 +1297,7 @@ struct CostGuardTests {
         let selected = option(
             modelId: "m1",
             name: "Model One",
-            provider: .fal,
-            credits: 120
+            provider: .fal
         )
         let suspensionText = "The spend approval card is open. End this turn and wait for the host result; do not retry this tool call."
         service.messages = [AgentMessage(role: .user, blocks: [
@@ -1316,7 +1387,7 @@ struct CostGuardTests {
     @Test func declineCancelsTheStoredOperationAndClears() throws {
         let editor = EditorViewModel()
         let service = editor.agentService
-        let selected = option(modelId: "m1", name: "Model One", provider: .fal, credits: 120)
+        let selected = option(modelId: "m1", name: "Model One", provider: .fal)
         let approval = SpendApproval(
             id: "spend-2",
             recommendedOptionId: selected.id,
@@ -1349,8 +1420,7 @@ struct CostGuardTests {
         let selected = option(
             modelId: "m1",
             name: "Model One",
-            provider: .fal,
-            credits: 120
+            provider: .fal
         )
         let approval = SpendApproval(
             id: "embedded-spend",
@@ -1405,8 +1475,7 @@ struct CostGuardTests {
         let selected = option(
             modelId: "m1",
             name: "Model One",
-            provider: .fal,
-            credits: 120
+            provider: .fal
         )
         let approval = SpendApproval(
             id: "failed-spend",
@@ -1435,8 +1504,8 @@ struct CostGuardTests {
     @Test func pendingApprovalCanRefreshItsProviderAndModelOptions() throws {
         let editor = EditorViewModel()
         let service = editor.agentService
-        let initial = option(modelId: "m1", name: "Model One", provider: .fal, credits: 120)
-        let discovered = option(modelId: "m2", name: "Model Two", provider: .higgsfield, credits: 40)
+        let initial = option(modelId: "m1", name: "Model One", provider: .fal)
+        let discovered = option(modelId: "m2", name: "Model Two", provider: .higgsfield)
         let approval = SpendApproval(
             id: "refreshable-spend",
             recommendedOptionId: initial.id,
@@ -1468,7 +1537,7 @@ struct CostGuardTests {
         let editor = EditorViewModel()
         let service = editor.agentService
         _ = try service.requestGateApproval(GateApproval(phase: "brief"))
-        let selected = option(modelId: "m1", name: "Model One", provider: .fal, credits: 120)
+        let selected = option(modelId: "m1", name: "Model One", provider: .fal)
         let approval = SpendApproval(
             id: "blocked-by-gate",
             recommendedOptionId: selected.id,
@@ -1503,7 +1572,7 @@ struct CostGuardTests {
             sections: []
         )
         try service.presentDialog(dialog)
-        let selected = option(modelId: "m1", name: "Model One", provider: .fal, credits: 120)
+        let selected = option(modelId: "m1", name: "Model One", provider: .fal)
         let approval = SpendApproval(
             id: "blocked-by-dialog",
             recommendedOptionId: selected.id,
@@ -1527,7 +1596,7 @@ struct CostGuardTests {
     @Test func secondSpendAndGateCannotReplacePendingSpend() throws {
         let editor = EditorViewModel()
         let service = editor.agentService
-        let selected = option(modelId: "m1", name: "Model One", provider: .fal, credits: 120)
+        let selected = option(modelId: "m1", name: "Model One", provider: .fal)
         let first = SpendApproval(
             id: "first-spend",
             recommendedOptionId: selected.id,
@@ -1587,8 +1656,7 @@ struct CostGuardTests {
         let selected = option(
             modelId: "m1",
             name: "Model One",
-            provider: .fal,
-            credits: 120
+            provider: .fal
         )
         let approval = SpendApproval(
             id: "weak-editor",

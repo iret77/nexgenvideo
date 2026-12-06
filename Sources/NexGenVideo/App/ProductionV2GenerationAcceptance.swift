@@ -185,7 +185,7 @@ final class ProductionV2GenerationAcceptance {
         let coordinator = editor.generationBatchCoordinator
         coordinator.quoteLoader = noPrice
         let option = SpendOption(modelId: modelID, modelName: model.displayName, target: selection.target,
-            credits: nil, requiresCatalogAvailability: true, generationPackage: package)
+            requiresCatalogAvailability: true, generationPackage: package)
         _ = try editor.agentService.presentGenerationBatch(batch, recoveries: [item.id: GenerationBatchRecovery(options: [option]) { currentEditor, _ in
             try await GenerationController.prepareReviewPackage(prepared, editor: currentEditor, quoteLoader: noPrice)
         }], origin: .inAppChat(sessionID: sessionID), editor: editor)

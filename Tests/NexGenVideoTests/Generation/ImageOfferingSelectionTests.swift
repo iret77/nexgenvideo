@@ -443,7 +443,6 @@ struct ImageOfferingSelectionTests {
                 endpoint: endpoint,
                 binding: binding
             ),
-            credits: nil,
             requiresCatalogAvailability: false
         )
     }
