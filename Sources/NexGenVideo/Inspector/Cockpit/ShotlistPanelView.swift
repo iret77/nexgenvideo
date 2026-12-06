@@ -41,8 +41,12 @@ struct ShotlistPanelView: View {
                                    startProduction: { editor.startProduction() },
                                    isStarting: editor.productionStarting, hasProduction: editor.hasProductionPipeline) { Task { await load() } }
         case .loaded(nil):
-            CockpitStateView.empty(icon: "film.stack", title: "No Shot List yet",
-                                   message: "This project doesn't have a Shot List.")
+            if let work = editor.phaseWork(for: "shotlist") {
+                PhaseWorkingView(work: work)
+            } else {
+                CockpitStateView.empty(icon: "film.stack", title: "No Shot List yet",
+                                       message: "This project doesn't have a Shot List.")
+            }
         case .loaded(.some(let data)):
             loadedBody(data)
         }

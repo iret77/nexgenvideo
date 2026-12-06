@@ -80,8 +80,12 @@ struct StoryboardPanelView: View {
                                    startProduction: { editor.startProduction() },
                                    isStarting: editor.productionStarting, hasProduction: editor.hasProductionPipeline) { Task { await load() } }
         case .loaded(nil):
-            CockpitStateView.empty(icon: "rectangle.split.3x1", title: "No storyboard yet",
-                                   message: "This project doesn't have a storyboard.")
+            if let work = editor.phaseWork(for: "storyboard") {
+                PhaseWorkingView(work: work)
+            } else {
+                CockpitStateView.empty(icon: "rectangle.split.3x1", title: "No storyboard yet",
+                                       message: "This project doesn't have a storyboard.")
+            }
         case .loaded(.some(let snapshot)):
             StoryboardDocumentView(storyboard: snapshot.storyboard)
                 .background { acceptanceProbe("storyboard.document", text: snapshot.sha256) }

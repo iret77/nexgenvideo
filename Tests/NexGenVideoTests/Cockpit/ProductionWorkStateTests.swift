@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import NexGenVideo
 
-@Suite("Production start state")
+@Suite("Production start and working states")
 struct ProductionWorkStateTests {
     @Test("Without a workflow the center starts production; settings and existing workflows keep their surface")
     func centerContent() {
@@ -46,5 +46,71 @@ struct ProductionWorkStateTests {
             #expect(!state.isEnabled)
             #expect(state.reason?.isEmpty == false)
         }
+    }
+
+    @Test("Agent work on a phase names its latest step and can be stopped; other phases are idle")
+    func agentPhaseWork() {
+        let started = Date(timeIntervalSince1970: 1_000)
+        let events = [AgentActivityEvent(at: started, label: "Agent request started"),
+                      AgentActivityEvent(at: started, label: "Listing generation models")]
+        let work = PhaseWorkActivity.resolve(phase: "brief", hostRun: nil, agentTaskPhase: "brief",
+            agentEvents: events, agentStartedAt: started)
+        #expect(work?.source == .agent)
+        #expect(work?.step == "Listing generation models")
+        #expect(work?.startedAt == started)
+        #expect(work?.canStop == true)
+        #expect(work?.title(hasResult: false) == "Drafting the brief")
+        #expect(work?.title(hasResult: true) == "Revising the brief")
+        #expect(PhaseWorkActivity.resolve(phase: "treatment", hostRun: nil, agentTaskPhase: "brief",
+            agentEvents: events, agentStartedAt: started) == nil)
+        #expect(PhaseWorkActivity.resolve(phase: "brief", hostRun: nil, agentTaskPhase: nil,
+            agentEvents: events, agentStartedAt: started) == nil)
+    }
+
+    @Test("A host phase run names its stage and is not stopped from the workspace")
+    func hostPhaseWork() {
+        var run = PipelinePhaseExecutionSnapshot(runID: UUID(), projectRootPath: "/project", phase: "analysis",
+            sourceFilename: "song.mp3", stageID: "measure_structure", completedUnitCount: 1, totalUnitCount: 7,
+            nextStageID: nil, status: .running)
+        let work = PhaseWorkActivity.resolve(phase: "analysis", hostRun: run, agentTaskPhase: nil,
+            agentEvents: [], agentStartedAt: nil)
+        #expect(work?.source == .host)
+        #expect(work?.step == "Measuring rhythm and structure")
+        #expect(work?.startedAt == run.startedAt)
+        #expect(work?.canStop == false)
+        run.status = .completed
+        #expect(PhaseWorkActivity.resolve(phase: "analysis", hostRun: run, agentTaskPhase: nil,
+            agentEvents: [], agentStartedAt: nil) == nil)
+    }
+
+    @Test("After a completed tool the running phase's step is the next step, never finished")
+    func toolCompletionWhileRunning() throws {
+        let success = try #require(AgentActivityEvent.toolCompletionLabel(tool: "mcp__nexgen__list_models",
+            failed: false, continuesTurn: true))
+        let started = Date(timeIntervalSince1970: 1_000)
+        let events = AgentActivityEvent.appending(.init(at: started, label: success),
+            to: [AgentActivityEvent(at: started, label: "Listing generation models")])
+        let work = PhaseWorkActivity.resolve(phase: "brief", hostRun: nil, agentTaskPhase: "brief",
+            agentEvents: events, agentStartedAt: started)
+        #expect(work?.step == "Planning the next step")
+    }
+
+    @Test("The direction input is hidden while the AI works and returns once the result exists")
+    func directionInput() {
+        let work = PhaseWorkActivity(phase: "brief", source: .agent, step: "Writing · brief.yaml",
+            startedAt: nil, canStop: true)
+        let drafting = PhaseWorkspaceContent.resolve(hasResult: false, work: work)
+        #expect(drafting == .working(work))
+        #expect(drafting.workWithoutResult == work)
+        #expect(!drafting.acceptsDirection)
+        let revising = PhaseWorkspaceContent.resolve(hasResult: true, work: work)
+        #expect(revising.workOnResult == work)
+        #expect(revising.workWithoutResult == nil)
+        #expect(!revising.acceptsDirection)
+        let drafted = PhaseWorkspaceContent.resolve(hasResult: true, work: nil)
+        #expect(drafted == .result(working: nil))
+        #expect(drafted.acceptsDirection)
+        #expect(PhaseWorkspaceContent.resolve(hasResult: false, work: nil) == .idle)
+        #expect(PhaseWorkspaceContent.idle.acceptsDirection)
     }
 }

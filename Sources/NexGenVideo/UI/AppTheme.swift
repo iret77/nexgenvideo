@@ -663,6 +663,18 @@ enum AppTheme {
         static let shimmerRotationDegrees: Double = 18
     }
 
+    /// The Production working state: a phase result taking shape while the AI works on it.
+    enum WorkingState {
+        static let skeletonMaxWidth: CGFloat = 620
+        static let skeletonHeadingHeight: CGFloat = 14
+        static let skeletonLineHeight: CGFloat = 10
+        static let skeletonTileHeight: CGFloat = 54
+        static let skeletonTileCount = 3
+        static let skeletonHeadingFraction: CGFloat = 0.3
+        static let skeletonLineFractions: [CGFloat] = [0.92, 0.84]
+        static let skeletonClosingFraction: CGFloat = 0.7
+    }
+
     // MARK: - Shadows
 
     struct ShadowStyle {

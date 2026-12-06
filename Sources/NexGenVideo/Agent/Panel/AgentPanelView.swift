@@ -505,13 +505,7 @@ struct AgentPanelView: View {
         PhaseSpendApprovalIndicator(editor: editor)
         AgentLiveStatusView(
             status: status,
-            onCancel: {
-                if service.currentSpendRun != nil {
-                    service.cancelRunningSpend()
-                } else if let batchID = editor.generationBatchCoordinator.activeBatchID {
-                    editor.generationBatchCoordinator.cancelRemaining(batchID: batchID, editor: editor)
-                } else { service.cancel() }
-            },
+            onCancel: { editor.stopRunningAgentWork() },
             onOpenPipeline: editor.hasProductionPipeline || presentation == .activity
                 ? { openProduction() } : nil
         )

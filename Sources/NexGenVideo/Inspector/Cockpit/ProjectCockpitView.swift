@@ -125,10 +125,15 @@ struct ProjectCockpitView: View {
                     case .bible: BiblePanelView()
                     case .pipeline:
                         if production {
-                            CockpitStateView.empty(icon: "doc", title: "No result yet",
-                                message: editor.productionSelectedPhase.map {
-                                    "\(PhaseDisplay.label($0)) has no artifact to display yet."
-                                } ?? "Select a workflow phase to review its result.")
+                            // A phase without its own surface: its working state while it runs, else its empty state.
+                            if let work = editor.phaseWork(for: editor.productionSelectedPhase ?? editor.runningWorkPhase) {
+                                PhaseWorkingView(work: work)
+                            } else {
+                                CockpitStateView.empty(icon: "doc", title: "No result yet",
+                                    message: editor.productionSelectedPhase.map {
+                                        "\(PhaseDisplay.label($0)) has no artifact to display yet."
+                                    } ?? "Select a workflow phase to review its result.")
+                            }
                         } else {
                             PipelinePanelView()
                         }

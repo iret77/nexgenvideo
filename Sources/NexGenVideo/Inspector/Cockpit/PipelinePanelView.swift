@@ -333,8 +333,14 @@ struct PipelinePanelView: View {
                         waiting: current && dockLayout(for: phase.phase).waiting, ready: current && approvalReadiness.isReady)
                     Button { selectPhase(phase.phase) } label: {
                         HStack(spacing: AppTheme.Spacing.sm) {
-                            Image(systemName: status.symbol)
-                                .frame(width: AppTheme.IconSize.md)
+                            Group {
+                                if status == .running {
+                                    PhaseWorkingIndicator(controlSize: .mini)
+                                } else {
+                                    Image(systemName: status.symbol)
+                                }
+                            }
+                            .frame(width: AppTheme.IconSize.md)
                             VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
                                 Text(PhaseDisplay.label(phase.phase))
                                     .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.medium)

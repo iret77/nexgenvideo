@@ -1,9 +1,23 @@
 import AppKit
 import SwiftUI
 
-// Production start state (#1033). State logic lives in ProductionWorkState.swift.
+// Production start and working states (#1033, #1037). State logic lives in ProductionWorkState.swift.
 
 extension EditorViewModel {
+    /// The work producing `phase`'s result right now, if any.
+    func phaseWork(for phase: String?) -> PhaseWorkActivity? {
+        guard let phase else { return nil }
+        return PhaseWorkActivity.resolve(phase: phase, hostRun: activityPhaseSnapshot,
+            agentTaskPhase: agentService.currentTaskPhase, agentEvents: agentService.activityEvents,
+            agentStartedAt: agentService.activityStartedAt)
+    }
+
+    /// The phase whose result is being produced, for a workspace without a selected phase.
+    var runningWorkPhase: String? {
+        if let run = activityPhaseSnapshot, run.isRunning { return run.phase }
+        return agentService.currentTaskPhase
+    }
+
     var productionStartState: ProductionStartState {
         ProductionStartState.resolve(
             starting: productionStarting,
@@ -12,6 +26,17 @@ extension EditorViewModel {
             workRunning: agentService.isStreaming || agentService.currentSpendRun != nil
                 || generationBatchCoordinator.activeBatchID != nil
         )
+    }
+
+    /// The one stop path for running AI work: a paid run first, then a generation batch, then the agent turn.
+    func stopRunningAgentWork() {
+        if agentService.currentSpendRun != nil {
+            agentService.cancelRunningSpend()
+        } else if let batchID = generationBatchCoordinator.activeBatchID {
+            generationBatchCoordinator.cancelRemaining(batchID: batchID, editor: self)
+        } else {
+            agentService.cancel()
+        }
     }
 }
 
@@ -66,5 +91,160 @@ struct PhaseWorkingIndicator: View {
             }
         }
         .accessibilityHidden(true)
+    }
+}
+
+/// The current step in plain words and the elapsed time of the running work.
+struct PhaseWorkingStatusLine: View {
+    let work: PhaseWorkActivity
+
+    var body: some View {
+        HStack(spacing: AppTheme.Spacing.lgXl) {
+            if let step = work.step {
+                HStack(spacing: AppTheme.Spacing.xs) {
+                    Image(systemName: "arrow.right").accessibilityHidden(true)
+                    Text("Now:")
+                    Text(step)
+                        .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
+                        .foregroundStyle(AppTheme.Text.primaryColor)
+                        .reviewAcceptanceProbe("production.working.step", text: step)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            if let startedAt = work.startedAt {
+                SwiftUI.TimelineView(.periodic(from: startedAt, by: 1)) { context in
+                    let elapsed = AgentActivityTiming.clock(AgentActivityTiming.seconds(from: startedAt, to: context.date))
+                    Label(elapsed, systemImage: "clock")
+                        .monospacedDigit()
+                        .accessibilityLabel("Elapsed \(elapsed)")
+                }
+            }
+        }
+        .interfaceFont(size: AppTheme.Typography.ui)
+        .foregroundStyle(AppTheme.Text.secondaryColor)
+    }
+}
+
+/// Stops the AI task that produces the shown phase.
+struct PhaseWorkingStopButton: View {
+    @Environment(EditorViewModel.self) private var editor
+
+    var body: some View {
+        Button("Stop") { editor.stopRunningAgentWork() }
+            .buttonStyle(.capsule(.secondary, size: .regular))
+            .help("Stop the AI task. Work it already saved stays in the project.")
+            .reviewAcceptanceProbe("production.working.stop")
+    }
+}
+
+/// A phase without a result while the AI produces it: what happens now, how long it runs, and the
+/// shape of the result to come. Replaces the phase's idle empty state and its direction input.
+struct PhaseWorkingView: View {
+    let work: PhaseWorkActivity
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        // Scrolls only where its container is too short, e.g. above the dock or at larger text sizes.
+        ViewThatFits(in: .vertical) {
+            content
+            ScrollView { content }
+        }
+    }
+
+    private var content: some View {
+        VStack(spacing: AppTheme.Spacing.xlXxl) {
+            VStack(spacing: AppTheme.Spacing.mdLg) {
+                PhaseWorkingIndicator(controlSize: .large, symbolSize: AppTheme.Typography.title)
+                Text(work.title(hasResult: false))
+                    .interfaceFont(size: AppTheme.Typography.title, weight: AppTheme.FontWeight.semibold)
+                    .foregroundStyle(AppTheme.Text.primaryColor)
+                    .accessibilityAddTraits(.isHeader)
+                    .reviewAcceptanceProbe("production.working", text: work.title(hasResult: false))
+                PhaseWorkingStatusLine(work: work)
+            }
+            .multilineTextAlignment(.center)
+            skeleton
+            HStack(spacing: AppTheme.Spacing.mdLg) {
+                Label("Appears here for review when ready", systemImage: "checkmark")
+                    .interfaceFont(size: AppTheme.Typography.ui)
+                    .foregroundStyle(AppTheme.Text.secondaryColor)
+                    .fixedSize(horizontal: false, vertical: true)
+                if work.canStop { PhaseWorkingStopButton() }
+            }
+        }
+        .padding(.horizontal, AppTheme.Spacing.xl)
+        .padding(.vertical, AppTheme.Spacing.xxl)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var skeleton: some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
+            skeletonBar(fraction: AppTheme.WorkingState.skeletonHeadingFraction,
+                height: AppTheme.WorkingState.skeletonHeadingHeight)
+            ForEach(AppTheme.WorkingState.skeletonLineFractions, id: \.self) { fraction in
+                skeletonBar(fraction: fraction, height: AppTheme.WorkingState.skeletonLineHeight)
+            }
+            HStack(spacing: AppTheme.Spacing.md) {
+                ForEach(0..<AppTheme.WorkingState.skeletonTileCount, id: \.self) { _ in
+                    skeletonShape
+                        .frame(maxWidth: .infinity)
+                        .frame(height: AppTheme.WorkingState.skeletonTileHeight)
+                }
+            }
+            .padding(.top, AppTheme.Spacing.sm)
+            skeletonBar(fraction: AppTheme.WorkingState.skeletonClosingFraction,
+                height: AppTheme.WorkingState.skeletonLineHeight)
+        }
+        .padding(AppTheme.Spacing.xl)
+        .frame(maxWidth: AppTheme.WorkingState.skeletonMaxWidth)
+        .background(RoundedRectangle(cornerRadius: AppTheme.Radius.mdLg).fill(AppTheme.Background.raisedColor))
+        .overlay(
+            RoundedRectangle(cornerRadius: AppTheme.Radius.mdLg)
+                .strokeBorder(AppTheme.Border.subtleColor, lineWidth: AppTheme.BorderWidth.hairline)
+        )
+        .shimmering(active: !reduceMotion)
+        .accessibilityHidden(true)
+    }
+
+    private func skeletonBar(fraction: CGFloat, height: CGFloat) -> some View {
+        GeometryReader { geometry in
+            skeletonShape.frame(width: geometry.size.width * fraction)
+        }
+        .frame(height: height)
+    }
+
+    private var skeletonShape: some View {
+        RoundedRectangle(cornerRadius: AppTheme.Radius.xsSm).fill(AppTheme.Background.prominentColor)
+    }
+}
+
+/// Running work on a phase that already has a result: shown above the result, which stays readable.
+struct PhaseWorkingBanner: View {
+    let work: PhaseWorkActivity
+
+    var body: some View {
+        HStack(spacing: AppTheme.Spacing.smMd) {
+            PhaseWorkingIndicator()
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+                Text(work.title(hasResult: true))
+                    .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
+                    .foregroundStyle(AppTheme.Text.primaryColor)
+                    .reviewAcceptanceProbe("production.working", text: work.title(hasResult: true))
+                PhaseWorkingStatusLine(work: work)
+                Text("The updated result appears here for review when ready.")
+                    .interfaceFont(size: AppTheme.Typography.metadata)
+                    .foregroundStyle(AppTheme.Text.tertiaryColor)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: AppTheme.Spacing.none)
+            if work.canStop { PhaseWorkingStopButton() }
+        }
+        .padding(AppTheme.Spacing.mdLg)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: AppTheme.Radius.md).fill(AppTheme.Background.raisedColor))
+        .overlay(
+            RoundedRectangle(cornerRadius: AppTheme.Radius.md)
+                .strokeBorder(AppTheme.Border.subtleColor, lineWidth: AppTheme.BorderWidth.hairline)
+        )
     }
 }

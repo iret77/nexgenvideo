@@ -1,6 +1,6 @@
 import Foundation
 
-// Pure state for the Production workspace's start state (#1033). The views in
+// Pure state for the Production workspace's start and working states (#1033, #1037). The views in
 // ProductionWorkingViews.swift only render what these types resolve, so the tests pin the behavior.
 
 /// What the Production center shows before the selected tab's own surface.
@@ -51,5 +51,85 @@ enum ProductionStartState: Equatable {
     var reason: String? {
         if case .unavailable(let reason) = self { return reason }
         return nil
+    }
+}
+
+/// Work that is producing a phase's result right now, from a host phase run or an agent task.
+struct PhaseWorkActivity: Equatable {
+    enum Source: Equatable { case agent, host }
+
+    let phase: String
+    let source: Source
+    /// The current step in plain words, e.g. "Listing generation models".
+    let step: String?
+    let startedAt: Date?
+    /// Only agent work can be stopped from the workspace; a host phase run finishes its stage.
+    let canStop: Bool
+
+    static func resolve(
+        phase: String,
+        hostRun: PipelinePhaseExecutionSnapshot?,
+        agentTaskPhase: String?,
+        agentEvents: [AgentActivityEvent],
+        agentStartedAt: Date?
+    ) -> PhaseWorkActivity? {
+        let agentWorks = agentTaskPhase == phase
+        if let hostRun, hostRun.isRunning, hostRun.phase == phase {
+            return PhaseWorkActivity(phase: phase, source: .host,
+                step: PipelinePhaseProgressPresentation(stageID: hostRun.stageID).title,
+                startedAt: hostRun.startedAt, canStop: agentWorks)
+        }
+        guard agentWorks else { return nil }
+        return PhaseWorkActivity(phase: phase, source: .agent, step: agentEvents.last?.label,
+            startedAt: agentStartedAt, canStop: true)
+    }
+
+    /// The headline names what the AI does with this phase's result.
+    func title(hasResult: Bool) -> String {
+        switch phase {
+        case "brief": hasResult ? String(localized: "Revising the brief") : String(localized: "Drafting the brief")
+        case "treatment": hasResult ? String(localized: "Revising the treatment") : String(localized: "Drafting the treatment")
+        case "script": hasResult ? String(localized: "Revising the script") : String(localized: "Writing the script")
+        default:
+            hasResult ? String(localized: "Updating \(PhaseDisplay.label(phase))")
+                : String(localized: "Preparing \(PhaseDisplay.label(phase))")
+        }
+    }
+}
+
+/// What a phase workspace shows: its result, its working state, or its idle empty state.
+enum PhaseWorkspaceContent: Equatable {
+    /// No result yet and work is running: the working state replaces the empty state and its input.
+    case working(PhaseWorkActivity)
+    /// The result, with the running work (if any) above it.
+    case result(working: PhaseWorkActivity?)
+    /// No result and nothing running: the empty state with its direction input.
+    case idle
+
+    static func resolve(hasResult: Bool, work: PhaseWorkActivity?) -> Self {
+        if hasResult { return .result(working: work) }
+        if let work { return .working(work) }
+        return .idle
+    }
+
+    /// Running work that replaces the empty state.
+    var workWithoutResult: PhaseWorkActivity? {
+        if case .working(let work) = self { return work }
+        return nil
+    }
+
+    /// Running work shown above the existing result.
+    var workOnResult: PhaseWorkActivity? {
+        if case .result(let work) = self { return work }
+        return nil
+    }
+
+    /// Direction input is only offered while no work runs for this phase.
+    var acceptsDirection: Bool {
+        switch self {
+        case .working: false
+        case .result(let working): working == nil
+        case .idle: true
+        }
     }
 }

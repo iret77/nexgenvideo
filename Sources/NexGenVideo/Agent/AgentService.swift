@@ -3827,14 +3827,16 @@ final class AgentService {
         return activityTask
     }
 
+    /// `taskActivity` names the phase a control turn works on, so Production shows that phase as running.
     @discardableResult
-    func send(controlTurn: AgentControlTurn) -> Bool {
+    func send(controlTurn: AgentControlTurn, taskActivity: AgentTurnActivity? = nil) -> Bool {
         guard !isStreaming else { return false }
         return send(
             text: controlTurn.command,
             mentions: [],
             hidden: true,
-            presentation: controlTurn.presentation
+            presentation: controlTurn.presentation,
+            taskActivity: taskActivity
         )
     }
 
