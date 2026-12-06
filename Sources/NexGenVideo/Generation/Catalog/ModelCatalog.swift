@@ -132,6 +132,11 @@ final class ModelCatalog {
         for provider: GenerationProvider,
         liveEndpointIDs: Set<String>? = nil
     ) {
+        // Every discovery pass reports each idle provider again; an unchanged empty result must not rebuild the catalog.
+        if entries.isEmpty, discoveredByProvider[provider] == nil, liveEndpointIDsByProvider[provider] == nil,
+           completedDiscoveryProviders.contains(provider) {
+            return
+        }
         completedDiscoveryProviders.insert(provider)
         discoveredByProvider[provider] = entries.isEmpty ? nil : entries
         liveEndpointIDsByProvider[provider] = entries.isEmpty ? nil : liveEndpointIDs
@@ -142,11 +147,12 @@ final class ModelCatalog {
         _ state: RuntimeCatalogDiscoveryState,
         for provider: GenerationProvider
     ) {
+        guard runtimeCatalogDiscovery[provider] != state else { return }
         runtimeCatalogDiscovery[provider] = state
     }
 
     func beginDirectDiscovery(for provider: GenerationProvider) {
-        completedDiscoveryProviders.insert(provider)
+        guard completedDiscoveryProviders.insert(provider).inserted else { return }
         rebuild()
     }
 
@@ -168,6 +174,7 @@ final class ModelCatalog {
         _ state: ProviderDiscoveryState,
         for provider: GenerationProvider
     ) {
+        guard providerDiscovery[provider] != state else { return }
         providerDiscovery[provider] = state
         NotificationCenter.default.post(name: .modelCatalogChanged, object: nil)
     }
