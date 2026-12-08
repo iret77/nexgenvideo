@@ -107,7 +107,7 @@ final class VisualModelLoader {
         await SearchIndexCoordinator.resetAll()
         embedder = nil
         state = .notInstalled
-        try? FileManager.default.removeItem(at: ModelDownloader.modelsDir)
+        try? ModelDownloader.removeInstalls()
     }
 
     func removeChecked() async throws {
@@ -127,10 +127,7 @@ final class VisualModelLoader {
         state = .preparing
         await SearchIndexCoordinator.resetAll()
         do {
-            try await Task.detached {
-                do { try FileManager.default.removeItem(at: ModelDownloader.modelsDir) }
-                catch let error as CocoaError where error.code == .fileNoSuchFile { }
-            }.value
+            try await Task.detached { try ModelDownloader.removeInstalls() }.value
             embedder = nil
             state = .notInstalled
         } catch {
