@@ -60,7 +60,10 @@ let package = Package(
         // ONNX Runtime (ObjC/C bindings via a checksummed pod-archive binaryTarget) — the on-device
         // inference runtime behind the app's Demucs (stem separation) and Beat This! (neural downbeat)
         // implementations of the engine's audio-ML seams.
-        .package(url: "https://github.com/microsoft/onnxruntime-swift-package-manager", from: "1.19.2"),
+        // Temporary mirror of Microsoft's package 1.24.2 (commit b7fb7f7d, Microsoft's binary checksums
+        // unchanged) while the official repository and download host are unavailable (#1043). Switch back
+        // to https://github.com/microsoft/onnxruntime-swift-package-manager once it works again.
+        .package(url: "https://github.com/iret77/onnxruntime-swift-package-manager", exact: "1.24.2-ngv.1"),
     ],
     targets: [
         .executableTarget(

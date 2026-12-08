@@ -686,10 +686,6 @@ jobs:
 
       - uses: ./.github/actions/cache-swiftpm-dependencies
 
-      - name: Bind original ONNX package and binary transports
-        if: inputs.internal_image_only
-        run: python3 scripts/prepare_release_onnx.py
-
       - name: Resolve the locked release dependencies
         if: inputs.internal_image_only
         timeout-minutes: 10
@@ -1201,10 +1197,6 @@ jobs:
 
       - uses: ./.github/actions/cache-swiftpm-dependencies
 
-      - name: Bind original ONNX package and binary transports
-        if: inputs.internal_image_only
-        run: python3 scripts/prepare_release_onnx.py
-
       - name: Resolve the locked release dependencies
         if: inputs.internal_image_only
         timeout-minutes: 10
@@ -1488,10 +1480,6 @@ jobs:
 
       - uses: ./.github/actions/cache-swiftpm-dependencies
         if: env.NGV_PARALLEL_CANDIDATE == 'true'
-
-      - name: Bind original ONNX package and binary transports
-        if: env.NGV_PARALLEL_CANDIDATE == 'true' && inputs.internal_image_only
-        run: python3 scripts/prepare_release_onnx.py
 
       - name: Resolve the locked release dependencies
         if: env.NGV_PARALLEL_CANDIDATE == 'true' && inputs.internal_image_only
