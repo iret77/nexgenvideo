@@ -1447,6 +1447,16 @@ jobs:
           echo "NGV_NOTARY_MODE=$MODE" >> "$GITHUB_ENV"
           echo "Notarization mode: $MODE"
 
+      - uses: ./.github/actions/cache-swiftpm-dependencies
+        if: env.NGV_PARALLEL_CANDIDATE == 'true'
+
+      - name: Resolve the locked release dependencies
+        if: env.NGV_PARALLEL_CANDIDATE == 'true' && inputs.internal_image_only
+        timeout-minutes: 10
+        run: |
+          swift package --cache-path "$NGV_SWIFTPM_CACHE_PATH" --force-resolved-versions resolve
+          git diff --exit-code -- Package.swift Package.resolved
+
       - name: Import Developer ID cert into a temporary keychain
         env:
           CERT_B64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
@@ -1477,16 +1487,6 @@ jobs:
           [ "$CHANGED_PATHS" = "$PLIST" ] \
             || { echo "::error::Release build mutated tracked files beyond $PLIST"; exit 1; }
           echo "BUILD_NUMBER=$NEW" >> "$GITHUB_ENV"
-
-      - uses: ./.github/actions/cache-swiftpm-dependencies
-        if: env.NGV_PARALLEL_CANDIDATE == 'true'
-
-      - name: Resolve the locked release dependencies
-        if: env.NGV_PARALLEL_CANDIDATE == 'true' && inputs.internal_image_only
-        timeout-minutes: 10
-        run: |
-          swift package --cache-path "$NGV_SWIFTPM_CACHE_PATH" --force-resolved-versions resolve
-          git diff --exit-code -- Package.swift Package.resolved
 
       - name: Record release compiler configuration
         if: env.NGV_PARALLEL_CANDIDATE == 'true'
