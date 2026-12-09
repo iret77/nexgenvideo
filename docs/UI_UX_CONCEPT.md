@@ -219,3 +219,37 @@ generic editing, including failure, cancellation, reopen and recovery. The
 cover understandable purpose, professional guidance, consistent state and visual
 quality. A source review, screenshot or successful build alone cannot establish
 the complete release result. Current runtime evidence is recorded in the trace.
+
+## 10. Visual language (binding)
+
+These rules come from [issue #1034](https://github.com/iret77/nexgenvideo/issues/1034) and bind every
+workspace. Shared components implement them: `PhaseStatusGlyph`, `ValueChip` and `DecisionBar` under
+`Sources/NexGenVideo/UI/`. The first screen built to them is [Project Init](ui/project-init.html).
+
+1. **Icon plus visible label** for anything non-standard. Icon-only is reserved for standard toolbar
+   glyphs. ([NN/g icon usability](https://www.nngroup.com/articles/icon-usability/),
+   [HIG toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars))
+2. **Phase state is a status glyph** in the icon slot: not started, running, done, needs approval,
+   failed. Each state differs in shape **and** color and has an accessibility label. A word appears only
+   for the exception, the current or blocked phase.
+   ([HIG sidebars](https://developer.apple.com/design/human-interface-guidelines/sidebars),
+   [HIG accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility),
+   [NN/g progressive disclosure](https://www.nngroup.com/articles/progressive-disclosure/))
+3. **Explanations go behind disclosure** (an info popover or Details). Each title appears once per
+   screen. ([NN/g progressive disclosure](https://www.nngroup.com/articles/progressive-disclosure/),
+   [HIG toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars))
+4. **One primary action per context**, in the prominent style, on the trailing side. Everything else is
+   secondary. ([HIG toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars))
+5. **Empty states** show a status line plus the direct first action.
+   ([NN/g empty states](https://www.nngroup.com/articles/empty-state-interface-design/))
+6. **Approval is a first-class state**: one amber glyph in the phase row, a count badge in the status
+   bar, and a decision bar at the point of work that names what is approved. The AI activity panel
+   links to that decision instead of explaining where it is.
+   ([HIG generative AI](https://developer.apple.com/design/human-interface-guidelines/generative-ai))
+7. **Metadata is a header**: thumbnail (for a song, its waveform), title, and chips with icon **and**
+   value. A file path stays behind "Show in Finder", with the path as help text.
+8. **AI progress text is specific** ("Rendering shot 3 of 8") and comes from the runner, never from a
+   timer or model narration. Progress is determinate where the count is known.
+   ([HIG progress indicators](https://developer.apple.com/design/human-interface-guidelines/progress-indicators))
+9. **Calm density comes from hierarchy**: surface elevation, alignment and one accent, not decoration.
+   ([Linear UI redesign](https://linear.app/now/how-we-redesigned-the-linear-ui))
