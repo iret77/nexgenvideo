@@ -25,3 +25,22 @@ struct NativeVideoPlayerTests {
         #expect(view.player === player)
     }
 }
+
+@Suite("Embedded player wheel routing")
+struct PlayerWheelRoutingTests {
+    private func route(_ events: [(NSEvent.Phase, CGFloat, CGFloat)]) -> [Bool] {
+        var routing = PlayerWheelRouting()
+        return events.map { routing.scrollsPage(phase: $0.0, deltaX: $0.1, deltaY: $0.2) }
+    }
+
+    @Test func wheelStepsScrollThePageUnlessTheyAreHorizontal() {
+        #expect(route([([], 0, -3), ([], 4, 1)]) == [true, false])
+    }
+
+    @Test func aTrackpadGestureKeepsTheAxisItStartedWith() {
+        let vertical: [(NSEvent.Phase, CGFloat, CGFloat)] = [(.mayBegin, 0, 0), (.began, 1, -6), (.changed, 5, -1), (.ended, 0, 0)]
+        let horizontal: [(NSEvent.Phase, CGFloat, CGFloat)] = [(.began, 6, 1), (.changed, 1, -5), (.ended, 0, 0)]
+        let momentum: [(NSEvent.Phase, CGFloat, CGFloat)] = [([], 0, -2)]
+        #expect(route(vertical + horizontal + momentum) == [true, true, true, true, false, false, false, true])
+    }
+}
