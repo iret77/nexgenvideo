@@ -319,10 +319,11 @@ struct GenerationView: View {
         }
     }
 
-    /// Whether the video model takes every input of the current request.
+    /// Whether the video model takes every input of the current request under the reference tags the prompt uses.
     private func acceptsCurrentInputs(_ model: VideoModelConfig) -> Bool {
         guard let capabilities = videoTarget(for: model).binding?.resolvedVideoCapabilities,
-              capabilities.inputPolicy.requiresSourceVideo == (sourceVideo != nil) else { return false }
+              capabilities.inputPolicy.requiresSourceVideo == (sourceVideo != nil),
+              refImages.isEmpty || model.referenceTagNoun == videoModel.referenceTagNoun else { return false }
         let inputs = capabilities.inputPolicy.requiresSourceVideo
             ? VideoGenerationSubmission.InputAssets(sourceVideo: sourceVideo, imageRefs: imageReferences)
             : VideoGenerationSubmission.InputAssets(
