@@ -95,6 +95,7 @@ enum ToolRunPresentation {
         "generate_audio": "Generating audio",
         "upscale_media": "Upscaling media",
         "list_models": "Listing generation models",
+        "propose_model": "Asking which model to use",
         "get_production_knowledge": "Reading production guidance",
         "resolve_model": "Choosing the right model",
         // Production pipeline

@@ -1059,7 +1059,8 @@ final class ToolExecutor {
             return try await upscaleMedia(editor, args, origin: origin)
         case .importMedia:   return try await importMedia(editor, args)
         case .listModels:
-            return listModels(args)
+            return listModels(args, preferences: editor.projectModelPreferences)
+        case .proposeModel: return try proposeModel(editor, args, origin: origin)
         case .proposeMediaOrganization: return try proposeMediaOrganization(editor, args, origin: origin)
         case .proposeCaptionRevision: return try await proposeCaptionRevision(editor, args, origin: origin)
         case .listFolders:   return listFolders(editor)

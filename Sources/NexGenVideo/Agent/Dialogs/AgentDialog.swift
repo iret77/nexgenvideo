@@ -259,6 +259,7 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
         case workflowIntake
         case mediaOrganization
         case captionRevision
+        case modelChoice
     }
 
     enum WorkflowDecision: String, Equatable, Hashable, Sendable, Codable {
@@ -437,13 +438,14 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
     let workflowDecision: WorkflowDecision?
     let mediaOrganization: MediaOrganizationPlan?
     let captionRevision: CaptionRevisionPlan?
+    let modelChoice: ProjectModelChoicePlan?
 
     init(id: String, title: String, symbol: String, intro: String?, costHint: String?,
          confirmLabel: String, textField: DialogTextField?, sections: [Section],
          fileIntake: FileIntake? = nil,
          projection: Projection = Projection(), purpose: Purpose = .chatClarification,
          workflowDecision: WorkflowDecision? = nil, mediaOrganization: MediaOrganizationPlan? = nil,
-         captionRevision: CaptionRevisionPlan? = nil) {
+         captionRevision: CaptionRevisionPlan? = nil, modelChoice: ProjectModelChoicePlan? = nil) {
         self.id = id
         self.title = title
         self.symbol = symbol
@@ -458,13 +460,15 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
         self.workflowDecision = workflowDecision
         self.mediaOrganization = mediaOrganization
         self.captionRevision = captionRevision
+        self.modelChoice = modelChoice
     }
 
     func hasSameControls(as other: AgentDialog) -> Bool {
         AgentDialog(id: other.id, title: title, symbol: symbol, intro: intro,
             costHint: costHint, confirmLabel: confirmLabel, textField: textField,
             sections: sections, fileIntake: fileIntake, projection: projection,
-            purpose: purpose, workflowDecision: workflowDecision, mediaOrganization: mediaOrganization, captionRevision: captionRevision) == other
+            purpose: purpose, workflowDecision: workflowDecision, mediaOrganization: mediaOrganization, captionRevision: captionRevision,
+            modelChoice: modelChoice) == other
     }
 
     /// Derives a compact label when the dialog omits `shortLabel`.
