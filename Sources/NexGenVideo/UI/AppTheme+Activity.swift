@@ -1,0 +1,36 @@
+import SwiftUI
+
+extension AppTheme {
+    /// AI activity panel: live phase card, stage stepper, result card and tab bar.
+    enum ActivityPanel {
+        static let cardPadding: CGFloat = Spacing.lg
+        static let cardSpacing: CGFloat = Spacing.lg
+        static let cardRadius: CGFloat = Radius.mdLg
+        static let cardInset: CGFloat = Spacing.mdLg
+        static let liveBorderOpacity: Double = Opacity.shadow
+        static let tintOpacity: Double = Opacity.muted
+
+        static let phaseTileSize: CGFloat = 34
+        static let phaseTileRadius: CGFloat = Radius.smMd
+        static let phaseSymbolSize: CGFloat = FontSize.xl
+
+        static let stageNodeSize: CGFloat = IconSize.sm
+        static let stageOpenNodeSize: CGFloat = IconSize.xs
+        static let stageCheckSize: CGFloat = FontSize.micro
+        static let stageConnectorHeight: CGFloat = BorderWidth.thick
+        static let stageOpenOpacity: Double = Opacity.medium
+        static let stageTrackOpacity: Double = Opacity.muted
+        static let stagePulseDuration: Double = 0.8
+        static let stagePulseScale: CGFloat = 1.45
+
+        static let outcomeBadgeSize: CGFloat = IconSize.md
+        static let outcomeTintOpacity: Double = Opacity.selection
+        static let factIconWidth: CGFloat = IconSize.smMd
+        static let factLabelWidth: CGFloat = 64
+        static let factStateWidth: CGFloat = FontSize.lgXl
+        static let factValueFill: Double = Opacity.hint
+
+        static let tabSymbolSize: CGFloat = FontSize.lgXl
+        static let tabSelectedFill: Double = Opacity.faint
+    }
+}
