@@ -236,17 +236,18 @@ struct GenerationView: View {
         switch selectedType {
         case .video:
             let ids = videoModels.map(\.id)
-            selectedVideoModelIndex = enabledIndex(projectModelIndex(in: ids) ?? selectedVideoModelIndex, in: ids)
+            selectedVideoModelIndex = enabledIndex(routedModelIndex(in: ids) ?? selectedVideoModelIndex, in: ids)
         case .image:
             let ids = imageModels.map(\.id)
-            selectedImageModelIndex = enabledIndex(projectModelIndex(in: ids) ?? selectedImageModelIndex, in: ids)
+            selectedImageModelIndex = enabledIndex(routedModelIndex(in: ids) ?? selectedImageModelIndex, in: ids)
         case .audio:
             let ids = audioModels.map(\.id)
-            selectedAudioModelIndex = enabledIndex(projectModelIndex(in: ids) ?? selectedAudioModelIndex, in: ids)
+            selectedAudioModelIndex = enabledIndex(routedModelIndex(in: ids) ?? selectedAudioModelIndex, in: ids)
         }
     }
 
-    /// Use cases the request's inputs name, the most specific first.
+    /// Use cases the request's inputs name, the most specific first. Audio inputs follow the model,
+    /// so an audio request keeps the use case of its selected model.
     private var requestTasks: [GenerationTask] {
         switch selectedType {
         case .video:
@@ -256,24 +257,20 @@ struct GenerationView: View {
             [GenerationTaskInference.image(mask: seededImageOptions?.imageMaskAssetId != nil,
                                            references: !imageReferences.isEmpty)]
         case .audio:
-            GenerationTask.allCases.filter { $0.medium == .audio }
+            audioModels.isEmpty ? [] : [services.preferences.state.index.listing(audioModel.id)?.tasks
+                .first { $0.medium == .audio }].compactMap { $0 }
         }
     }
 
-    /// The project's preferred model for the request, until a model of this type was picked.
-    private func projectModelIndex(in ids: [String]) -> Int? {
+    /// The request's routed model (project preference, else setup default), until a model of this type was picked.
+    private func routedModelIndex(in ids: [String]) -> Int? {
         guard !pickedModelTypes.contains(selectedType) else { return nil }
         let preferences = services.preferences
-        for task in requestTasks {
-            let route = ProjectModelRouting.route(
-                for: task, preferences: editor.projectModelPreferences, state: preferences.state,
-                isEnabled: { preferences.isEnabled($0) }
-            )
-            guard route.source == .project, let id = route.preferredID, isUsable(id),
-                  let index = ids.firstIndex(of: id) else { continue }
-            return index
-        }
-        return nil
+        guard let id = ProjectModelRouting.routedModelID(
+            for: requestTasks, offered: ids.filter { isUsable($0) }, preferences: editor.projectModelPreferences,
+            state: preferences.state, isEnabled: { preferences.isEnabled($0) }
+        ) else { return nil }
+        return ids.firstIndex(of: id)
     }
 
     /// The selected model and the use case it serves here, when "Always in This Project" would make it the preference.

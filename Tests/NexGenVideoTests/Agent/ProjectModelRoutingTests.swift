@@ -214,6 +214,27 @@ struct ProjectModelRoutingTests {
         #expect(pick() == Self.automatic[0], "a preference missing from the catalog falls back to the setup default")
     }
 
+    @Test("a picker starts a job with the model the agent routes to: the project preference, else the setup default")
+    func pickerFollowsTheRoute() throws {
+        let tools = try harness()
+        let state = try state()
+        let enabled = Set(Self.automatic)
+        func start(_ tasks: [GenerationTask], offered: [String] = ProjectModelRoutingTests.modelIDs) -> String? {
+            ProjectModelRouting.routedModelID(
+                for: tasks, offered: offered, preferences: tools.editor.projectModelPreferences, state: state,
+                isEnabled: { enabled.contains($0) })
+        }
+        tools.editor.setPreferredModel("fal-ai/veo3", for: .videoFromText)
+        #expect(start([.videoFromText]) == "fal-ai/veo3")
+        #expect(start([.videoFromText]) == tools.executor.routedModelID(for: .videoFromText, editor: tools.editor))
+
+        tools.editor.setPreferredModel(nil, for: .videoFromText)
+        #expect(start([.videoFromText]) == Self.automatic[0], "Use Setup Default hands the next job to the setup default")
+        #expect(start([.videoFromText]) == tools.executor.routedModelID(for: .videoFromText, editor: tools.editor))
+        #expect(start([.music, .videoFromText]) == Self.automatic[0], "a use case without a setup yields to the next one")
+        #expect(start([.videoFromText], offered: ["fal-ai/veo3"]) == nil, "the picker doesn't offer the routed model")
+    }
+
     @Test("a request's inputs name the use case whose model it defaults to")
     func requestTasks() {
         #expect(ToolExecutor.videoRequestTask(["prompt": "dawn"]) == .videoFromText)

@@ -45,6 +45,24 @@ enum ProjectModelRouting {
         )
     }
 
+    /// The model a picker starts a job with: the routed model of the first use case, most specific first,
+    /// that the picker offers. The agent's `generate_*` default follows the same route.
+    static func routedModelID(
+        for tasks: [GenerationTask],
+        offered: [String],
+        preferences: ProjectModelPreferences,
+        state: ModelSetupState,
+        isEnabled: (String) -> Bool
+    ) -> String? {
+        for task in tasks {
+            if let id = route(for: task, preferences: preferences, state: state, isEnabled: isEnabled).modelID,
+               offered.contains(id) {
+                return id
+            }
+        }
+        return nil
+    }
+
     static func problem(
         with id: String,
         for task: GenerationTask,

@@ -42,18 +42,17 @@ struct MusicTab: View {
 
     private var model: AudioModelConfig? {
         if let id = selectedModelId, let m = models.first(where: { $0.id == id }) { return m }
-        if let id = projectMusicModelID, let m = models.first(where: { $0.id == id }) { return m }
+        if let id = routedMusicModelID, let m = models.first(where: { $0.id == id }) { return m }
         return models.first
     }
 
-    /// The project's preferred music model, when it can run.
-    private var projectMusicModelID: String? {
+    /// The project's preferred music model, else the setup default, as the agent routes music.
+    private var routedMusicModelID: String? {
         let preferences = services.preferences
-        let route = ProjectModelRouting.route(
-            for: .music, preferences: editor.projectModelPreferences, state: preferences.state,
-            isEnabled: { preferences.isEnabled($0) }
+        return ProjectModelRouting.routedModelID(
+            for: [.music], offered: models.map(\.id), preferences: editor.projectModelPreferences,
+            state: preferences.state, isEnabled: { preferences.isEnabled($0) }
         )
-        return route.source == .project ? route.preferredID : nil
     }
 
     private var offersProjectScope: Bool {
