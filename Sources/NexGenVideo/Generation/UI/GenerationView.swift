@@ -1702,20 +1702,9 @@ struct GenerationView: View {
             }
             if let offer = projectScopeOffer {
                 Divider() // app-theme: native-menu-divider
-                Section("Use \(currentModelName) for \(offer.task.sectionTitle)") {
-                    Picker("Use", selection: Binding(
-                        get: { ProjectModelChoicePlan.Scope.thisTime },
-                        set: { scope in
-                            guard scope == .always else { return }
-                            pickedModelTypes.insert(selectedType)
-                            editor.setPreferredModel(offer.modelID, for: offer.task)
-                        }
-                    )) {
-                        ForEach(ProjectModelChoicePlan.Scope.allCases, id: \.self) { Text($0.label).tag($0) }
-                    }
-                    .pickerStyle(.inline)
-                    .labelsHidden()
-                }
+                ProjectModelScopeMenuSection(
+                    editor: editor, modelID: offer.modelID, modelName: currentModelName, task: offer.task
+                )
             }
             Divider() // app-theme: native-menu-divider
             Button {
