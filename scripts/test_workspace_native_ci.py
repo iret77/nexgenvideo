@@ -954,5 +954,17 @@ class NativeIdleWatchdogTests(unittest.TestCase):
                   "    (pathlib.Path(sys.argv[1]) / 'progress.json').write_text(str(index)); time.sleep(0.8)\n")
         self.assertEqual(self.run_native(script, idle=2), 0)
 
+    def test_incomplete_case_names_its_newest_evidence_writes(self):
+        from workspace_native_case import latest_writes
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            (output / 'nested').mkdir()
+            for name, moment in (('nested/old.json', 1), ('nested', 2), ('new.json', 3), ('case-result.json', 4)):
+                path = output / name
+                if not path.exists():
+                    path.write_text('{}')
+                os.utime(path, ns=(moment * 10**9, moment * 10**9))
+            self.assertEqual([row['path'] for row in latest_writes(output)], ['new.json', 'nested/', 'nested/old.json'])
+
 
 if __name__ == '__main__': unittest.main()

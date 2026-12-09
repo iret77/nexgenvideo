@@ -18,7 +18,9 @@ final class ProductionVisualSourcesDriver {
     let name: String
     private(set) var interactions: [[String: Any]] = []
     private(set) var screenshots: [String] = []
-    private(set) var stage = "start"
+    private(set) var stage = "start" {
+        didSet { NativeAcceptanceStallGuard.enter(stage: stage) }
+    }
     private var latestField: [String: Any] = [:]
     private var accessibilityFailure: String?
     var settleLimit = NativeInputSettling.limitSeconds
@@ -817,6 +819,7 @@ final class ProductionVisualSourcesDriver {
                 readiness = nil
             }
             try visible([id], in: target)
+            NativeAcceptanceStallGuard.step("pointer control check")
             guard !enabled || state(id, in: target) == true,
                   let root = target.contentView else { throw GateBlocked("Control is disabled: " + id) }
             guard let found = probe(id, in: target) else { throw GateBlocked("The native pointer probe disappeared: " + id) }
@@ -2058,8 +2061,10 @@ final class ProductionVisualSourcesDriver {
         let value: [String: Any] = ["schema": "native-visual-source-progress/v1", "stage": stage,
             "interactions": interactions, "screenshots": screenshots, "latestField": latestField,
             "diagnostic": diagnostic(), "failure": failure as Any? ?? NSNull()]
-        try JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys])
-            .write(to: output.appendingPathComponent(name + ".json"), options: .atomic)
+        let document = try JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys])
+        let file = output.appendingPathComponent(name + ".json")
+        try document.write(to: file, options: .atomic)
+        NativeAcceptanceStallGuard.persisted(document, to: file)
     }
 
     private func diagnostic() -> String {
@@ -2486,6 +2491,7 @@ enum NativeAcceptancePointer {
             }
             positions.append(location)
             for position in positions {
+                NativeAcceptanceStallGuard.detail("move window check")
                 try checkWindow(at: position)
                 try validate()
                 try Task.checkCancellation()
@@ -2500,6 +2506,7 @@ enum NativeAcceptancePointer {
                 posted.append(["type": CGEventType.mouseMoved.rawValue, "point": [position.x, position.y],
                     "tag": tag, "postedUptime": ProcessInfo.processInfo.systemUptime])
                 try record(evidence("posted"))
+                NativeAcceptanceStallGuard.detail("awaiting the posted move")
                 let deadline = ProcessInfo.processInfo.systemUptime + seconds
                 while !delivery.matched && ProcessInfo.processInfo.systemUptime < deadline {
                     try Task.checkCancellation()
@@ -2759,6 +2766,7 @@ enum NativeAcceptancePointer {
         let local = NSPoint(x: probe.bounds.minX + probe.bounds.width * fraction.x,
                             y: probe.bounds.minY + probe.bounds.height * fraction.y)
         let point = probe.convert(local, to: nil)
+        NativeAcceptanceStallGuard.detail("hit test")
         guard let actualHit = root.hitTest(probe.convert(local, to: root.superview)) else {
             throw GateBlocked("The native pointer target cannot receive input.")
         }
@@ -2797,6 +2805,7 @@ enum NativeAcceptancePointer {
         }
         let appKitPoint = window.convertPoint(toScreen: point)
         let quartzPoint = CGPoint(x: appKitPoint.x, y: screen.frame.maxY - appKitPoint.y)
+        NativeAcceptanceStallGuard.detail("window list")
         let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []
         let matches = windows.filter { item in
@@ -2830,6 +2839,7 @@ enum NativeAcceptancePointer {
             } else { decodedBoundsOperand = ["DECODE_FAILED"] }
             return present("decodedOriginalWindowBounds", value)
         }
+        NativeAcceptanceStallGuard.detail("window at point")
         let windowAtPoint = NSWindow.windowNumber(at: appKitPoint, belowWindowWithWindowNumber: 0)
         let originalWindowNumber = window.windowNumber
         guard clause("windowAtPointMatches", windowAtPoint == originalWindowNumber),
@@ -2866,7 +2876,9 @@ enum NativeAcceptancePointer {
         }
         do {
             if let surface = hosting as? any NativeAcceptanceHostingSurface {
+                NativeAcceptanceStallGuard.detail("accessibility hit test")
                 let leaf = try accessibilityHit(surface.accessibilityHitTest(appKitPoint))
+                NativeAcceptanceStallGuard.detail("accessibility ancestry")
                 let ancestry = try accessibilityControl(from: leaf, receiver: hit, window: window, point: appKitPoint,
                                                         trace: &accessibilityTrace)
                 if let control = ancestry.control {
@@ -2906,7 +2918,9 @@ enum NativeAcceptancePointer {
                     hitEvidence["hitClass"] = String(reflecting: type(of: hit))
                     throw GateBlocked("A disabled or different native view covers the pointer control.")
                 }
+                NativeAcceptanceStallGuard.detail("accessibility hit test")
                 let leaf = try accessibilityHit(hit.accessibilityHitTest(appKitPoint))
+                NativeAcceptanceStallGuard.detail("accessibility ancestry")
                 guard let control = try accessibilityControl(from: leaf, receiver: hit, window: window, point: appKitPoint,
                                                              trace: &accessibilityTrace).control else {
                     throw GateBlocked("The native pointer target has no enabled canonical accessibility control.")
@@ -3130,6 +3144,8 @@ enum NativeAcceptancePointer {
             try? record(["kind": "native-pointer", "status": "refused-accessibility", "accessibilityGuardFailure": value,
                          "posted": [], "received": [], "ownedDownPosted": false, "ownedUpPosted": false])
         }
+        NativeAcceptanceStallGuard.step("pointer target")
+        defer { NativeAcceptanceStallGuard.step(nil) }
         let original = try target(probe, window: window, fraction: fraction, editing: editing, windowFailure: reportWindowFailure,
                                   accessibilityFailure: reportAccessibilityFailure)
         if let fieldPresentation, !fieldPresentation.matches(original) {
@@ -3296,12 +3312,14 @@ enum NativeAcceptancePointer {
                 }
                 try validateMovementTarget()
             } else {
+                NativeAcceptanceStallGuard.step("pointer move")
                 try await move(to: original.quartzPoint, window: window, token: token, source: source, tag: tag,
                                validate: validateMovementTarget, record: { value in
                     movement = value
                     posted = value["posted"] as? [[String: Any]] ?? []
                 })
             }
+            NativeAcceptanceStallGuard.step("pointer pre-Down guard")
             let actual = NSEvent.mouseLocation
             preDownActualPoint = actual
             guard preDownClause("pointerX", abs(actual.x - original.screenPoint.x) < 0.5),
@@ -3317,11 +3335,13 @@ enum NativeAcceptancePointer {
                 }
                 throw GateBlocked("The actual system pointer or original control changed before Down.")
             }
+            NativeAcceptanceStallGuard.detail("action readiness")
             if let preDown, !preDownClause("actionReady", preDown()) {
                 throw GateBlocked("The expected workspace state changed before Down.")
             }
             try record(evidence("prepared"))
             try Task.checkCancellation()
+            NativeAcceptanceStallGuard.step("pointer button")
             let worker = Task.detached { await poster.run() }
             await withTaskCancellationHandler {
                 await worker.value
@@ -3343,6 +3363,7 @@ enum NativeAcceptancePointer {
                 throw GateBlocked(refusal["reason"] as? String ?? "AppKit refused the tagged Down.")
             }
             // The OS releases the button before AppKit dispatches the Up to the local monitor.
+            NativeAcceptanceStallGuard.step("pointer Up delivery")
             let upDeadline = ProcessInfo.processInfo.systemUptime + 0.5
             while !delivery.up && ProcessInfo.processInfo.systemUptime < upDeadline { await pause() }
             try record(evidence("delivered"))

@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import pwd
+import stat
 import subprocess
 import sys
 import time
@@ -102,6 +103,22 @@ def evidence_progress(output):
     return count, latest, size
 
 
+# Names what kept changing in the evidence, the input of the idle limit, when a case does not complete.
+def latest_writes(output, limit=8):
+    rows = []
+    for path in output.rglob('*'):
+        try:
+            status = path.lstat()
+        except OSError:
+            continue
+        name = str(path.relative_to(output)) + ('/' if stat.S_ISDIR(status.st_mode) else '')
+        if name != 'case-result.json':
+            rows.append((status.st_mtime_ns, name))
+    end = time.time_ns()
+    return [{'path': name, 'secondsBeforeEnd': round((end - mtime) / 1e9, 1)}
+            for mtime, name in sorted(rows, reverse=True)[:limit]]
+
+
 def validate_processes(case, rows, scale):
     starts = [row for row in rows if row.get('event') == 'started']
     count = 3 if case == 'generationrecovery' else 2 if case == 'exportrecovery' else 1
@@ -172,6 +189,11 @@ def run_case(executable, output, case, scale):
     finally:
         if isinstance(code, int) and code < 0 and 'processID' in result:
             record_crash(output, result['processID'], wall)
+        if not result['completed']:
+            try:
+                result['latestEvidenceWrites'] = latest_writes(output)
+            except OSError as error:
+                result['latestEvidenceWrites'] = {'error': type(error).__name__}
         result.update(exitCode=code, elapsedSeconds=time.monotonic() - started)
         atomic_json(result_path, result)
     print(json.dumps(result, sort_keys=True))

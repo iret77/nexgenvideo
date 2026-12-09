@@ -258,7 +258,7 @@ final class MainThreadHangWatchdog: @unchecked Sendable {
             )
         }
 
-        report.sampleStatus = captureProcessSample(to: sampleURL)
+        report.sampleStatus = Self.captureProcessSample(to: sampleURL)
         do {
             try write(report, to: reportURL)
         } catch {
@@ -268,7 +268,8 @@ final class MainThreadHangWatchdog: @unchecked Sendable {
         }
     }
 
-    private func captureProcessSample(to url: URL) -> String {
+    /// Samples this process with `/usr/bin/sample` and returns the outcome; bounded by the sample timeout.
+    static func captureProcessSample(to url: URL) -> String {
         let process = Process()
         let completed = DispatchSemaphore(value: 0)
         process.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
