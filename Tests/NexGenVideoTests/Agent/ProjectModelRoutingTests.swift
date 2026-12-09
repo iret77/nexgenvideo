@@ -227,7 +227,9 @@ struct ProjectModelRoutingTests {
         #expect(plan.oneTimeChoice(for: always, sessionID: session) == nil)
         let once = try plan.decision(from: ["model": [kling], "scope": ["this_time"]])
         #expect(plan.oneTimeChoice(for: once, sessionID: nil) == nil)
-        tools.editor.agentService.rememberOneTimeModelChoice(try #require(plan.oneTimeChoice(for: once, sessionID: session)))
+        let choice = try #require(plan.oneTimeChoice(for: once, sessionID: session))
+        #expect(choice == OneTimeModelChoice(sessionID: session, task: .videoFromText, modelID: kling))
+        tools.editor.agentService.rememberOneTimeModelChoice(choice)
 
         let origin = ToolCallOrigin.inAppChat(sessionID: session)
         func pick(_ origin: ToolCallOrigin, _ task: GenerationTask = .videoFromText) -> String? {
