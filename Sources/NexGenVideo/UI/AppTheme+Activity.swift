@@ -20,7 +20,7 @@ extension AppTheme {
         static let stageConnectorHeight: CGFloat = BorderWidth.thick
         static let stageOpenOpacity: Double = Opacity.medium
         static let stageTrackOpacity: Double = Opacity.muted
-        static let stagePulseDuration: Double = 0.8
+        static let stagePulseDuration: Double = 1.6
         static let stagePulseScale: CGFloat = 1.45
 
         static let outcomeBadgeSize: CGFloat = IconSize.md
