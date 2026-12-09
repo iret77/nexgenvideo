@@ -268,6 +268,27 @@ struct ProjectModelRoutingTests {
         #expect(start([.videoFromText], offered: ["fal-ai/veo3"]) == nil, "the picker doesn't offer the routed model")
     }
 
+    @Test("a model picked for one job stops overriding the route once it is the project's preference")
+    func pickReleasedWhenItBecomesThePreference() throws {
+        let setup = try state()
+        let enabled = Set(Self.automatic)
+        func released(_ id: String, _ preferences: ProjectModelPreferences,
+                      tasks: [GenerationTask] = [.videoFromText]) -> Bool {
+            ProjectModelRouting.isRoutedPreference(
+                id, for: tasks, offered: Self.modelIDs, preferences: preferences, state: setup,
+                isEnabled: { enabled.contains($0) })
+        }
+        #expect(released("fal-ai/veo3", ProjectModelPreferences([.videoFromText: "fal-ai/veo3"])),
+                "Always in This Project makes the pick the route")
+        #expect(!released("fal-ai/veo3", ProjectModelPreferences()), "a This Time Only pick keeps overriding")
+        #expect(!released(Self.automatic[0], ProjectModelPreferences()),
+                "a pick that only matches the setup default keeps overriding")
+        #expect(!released("fal-ai/veo3", ProjectModelPreferences([.videoFromText: Self.automatic[1]])),
+                "another preferred model leaves the pick")
+        #expect(!released(Self.outsideSetup, ProjectModelPreferences([.videoFromText: Self.outsideSetup])),
+                "a preference that can't be used doesn't route, so the pick stays")
+    }
+
     @Test("an input that changes the request's use case hands the job to that use case's routed model")
     func newInputFollowsItsUseCase() {
         let listings = [

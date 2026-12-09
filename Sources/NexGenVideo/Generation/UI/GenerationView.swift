@@ -269,6 +269,23 @@ struct GenerationView: View {
         return services.preferences.state.index.listing(audioModel.id)?.tasks.first { $0.medium == .audio }
     }
 
+    /// A model picked for this request that became the project's preference stops overriding the route.
+    private func releasePickThatBecamePreferred() {
+        guard pickedModelTypes.contains(selectedType) else { return }
+        let ids: [String] = switch selectedType {
+        case .video: videoModels.map(\.id)
+        case .image: imageModels.map(\.id)
+        case .audio: audioModels.map(\.id)
+        }
+        let preferences = services.preferences
+        guard ProjectModelRouting.isRoutedPreference(
+            currentModelId, for: requestTasks, offered: ids.filter { isUsable($0) },
+            preferences: editor.projectModelPreferences, state: preferences.state,
+            isEnabled: { preferences.isEnabled($0) }
+        ) else { return }
+        pickedModelTypes.remove(selectedType)
+    }
+
     /// The request's routed model (project preference, else setup default), until a model of this type was picked.
     private func routedModelIndex(in ids: [String]) -> Int? {
         guard !pickedModelTypes.contains(selectedType) else { return nil }
@@ -841,6 +858,7 @@ struct GenerationView: View {
         }
         .onChange(of: editor.projectModelPreferences) { _, _ in
             guard !isPopulatingPanel else { return }
+            releasePickThatBecamePreferred()
             normalizeModelSelection()
         }
         .onReceive(NotificationCenter.default.publisher(for: .providerKeysChanged)) { _ in

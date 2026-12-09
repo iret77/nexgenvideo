@@ -63,6 +63,26 @@ enum ProjectModelRouting {
         return nil
     }
 
+    /// Whether a model picked for one job is now the project's preference the picker routes to: the pick no longer
+    /// overrides the route, so the picker follows it again and a later preference change, such as Use Setup
+    /// Default, reaches the picker.
+    static func isRoutedPreference(
+        _ id: String,
+        for tasks: [GenerationTask],
+        offered: [String],
+        preferences: ProjectModelPreferences,
+        state: ModelSetupState,
+        isEnabled: (String) -> Bool
+    ) -> Bool {
+        for task in tasks {
+            let route = route(for: task, preferences: preferences, state: state, isEnabled: isEnabled)
+            if let routed = route.modelID, offered.contains(routed) {
+                return route.source == .project && routed == id
+            }
+        }
+        return false
+    }
+
     static func problem(
         with id: String,
         for task: GenerationTask,

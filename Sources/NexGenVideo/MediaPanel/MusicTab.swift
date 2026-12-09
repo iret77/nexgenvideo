@@ -56,6 +56,18 @@ struct MusicTab: View {
         )
     }
 
+    /// A model picked for this job that became the project's music preference stops overriding the route, so a
+    /// later Use Setup Default reaches this panel.
+    private func releasePickThatBecamePreferred() {
+        guard let id = selectedModelId else { return }
+        let preferences = services.preferences
+        guard ProjectModelRouting.isRoutedPreference(
+            id, for: [.music], offered: models.map(\.id), preferences: editor.projectModelPreferences,
+            state: preferences.state, isEnabled: { preferences.isEnabled($0) }
+        ) else { return }
+        selectedModelId = nil
+    }
+
     private var offersProjectScope: Bool {
         guard let model else { return false }
         let preferences = services.preferences
@@ -185,6 +197,7 @@ struct MusicTab: View {
         .background(AppTheme.Background.surfaceColor)
         .onAppear { synchronizeDuration() }
         .onChange(of: model?.id) { _, _ in dismissGenerationDialog(); synchronizeDuration() }
+        .onChange(of: editor.projectModelPreferences) { _, _ in releasePickThatBecamePreferred() }
         .onDisappear { preparationTask?.cancel(); dismissGenerationDialog() }
     }
 
