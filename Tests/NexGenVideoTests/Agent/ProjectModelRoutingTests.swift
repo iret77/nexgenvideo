@@ -48,7 +48,7 @@ struct ProjectModelRoutingTests {
             providerActivation: { ProviderActivation(active: [.init(provider: .fal, transport: .api)]) },
             modelCatalog: catalog,
             catalogReadiness: { false },
-            catalogDiscoveryProgress: { CatalogDiscovery.progress(isRunning: false, catalog: catalog) },
+            catalogDiscoveryProgress: { .idle },
             isModelEnabled: { enabled.contains($0) },
             modelSetupChoices: { ModelSetupChoices() }
         )
