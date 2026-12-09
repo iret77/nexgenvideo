@@ -48,7 +48,7 @@ struct ProjectModelRoutingTests {
             providerActivation: { ProviderActivation(active: [.init(provider: .fal, transport: .api)]) },
             modelCatalog: catalog,
             catalogReadiness: { false },
-            catalogDiscoveryProgress: { CatalogDiscovery.progress(isRunning: false, catalog: catalog) },
+            catalogDiscoveryProgress: { .idle },
             isModelEnabled: { enabled.contains($0) },
             modelSetupChoices: { ModelSetupChoices() }
         )
@@ -196,7 +196,8 @@ struct ProjectModelRoutingTests {
         func pick(_ requested: String? = nil, task: GenerationTask? = .videoFromText,
                   available: [String] = ProjectModelRoutingTests.modelIDs) -> String? {
             tools.executor.generationModelID(
-                requested: requested, task: task, editor: tools.editor, available: available, fallback: "catalog-first")
+                requested: requested, task: task, editor: tools.editor, origin: .direct, available: available,
+                fallback: "catalog-first")
         }
         #expect(pick() == Self.automatic[0], "setup default without a project preference")
 
@@ -212,6 +213,80 @@ struct ProjectModelRoutingTests {
         #expect(pick() == Self.automatic[0], "a preference outside the user's setups falls back to the setup default")
         tools.editor.projectModelPreferences = ProjectModelPreferences([.videoFromText: "fal-ai/retired-model"])
         #expect(pick() == Self.automatic[0], "a preference missing from the catalog falls back to the setup default")
+    }
+
+    @Test("This Time Only holds the chosen model for the next generation of its use case in the asking chat session")
+    func oneTimeChoiceHoldsForItsJob() async throws {
+        let tools = try harness()
+        tools.editor.setPreferredModel("fal-ai/veo3", for: .videoFromText)
+        let kling = "fal-ai/kling-video/v2.5-turbo/pro/text-to-video"
+        let plan = ProjectModelChoicePlan(task: .videoFromText, modelIDs: Self.automatic,
+                                          proposedID: kling, currentID: "fal-ai/veo3")
+        let session = UUID()
+        let always = try plan.decision(from: ["model": [kling], "scope": ["always"]])
+        #expect(plan.oneTimeChoice(for: always, sessionID: session) == nil)
+        let once = try plan.decision(from: ["model": [kling], "scope": ["this_time"]])
+        #expect(plan.oneTimeChoice(for: once, sessionID: nil) == nil)
+        let choice = try #require(plan.oneTimeChoice(for: once, sessionID: session))
+        #expect(choice == OneTimeModelChoice(sessionID: session, task: .videoFromText, modelID: kling))
+        tools.editor.agentService.rememberOneTimeModelChoice(choice)
+
+        let origin = ToolCallOrigin.inAppChat(sessionID: session)
+        func pick(_ origin: ToolCallOrigin, _ task: GenerationTask = .videoFromText) -> String? {
+            tools.executor.generationModelID(requested: nil, task: task, editor: tools.editor, origin: origin,
+                                             available: Self.modelIDs, fallback: nil)
+        }
+        #expect(pick(.inAppChat(sessionID: UUID())) == "fal-ai/veo3", "another chat keeps the project's model")
+        #expect(pick(.direct) == "fal-ai/veo3")
+        #expect(pick(origin) == kling, "the matching generation uses the one-time model")
+
+        _ = try await tools.executor.finishingOneTimeModelChoices(tools.editor, origin: origin) { .error("Provider failed.") }
+        #expect(pick(origin) == kling, "a failed generation keeps it for the retry")
+        _ = try await tools.executor.finishingOneTimeModelChoices(tools.editor, origin: origin) { .ok("Generated.") }
+        #expect(tools.editor.agentService.oneTimeModelChoices.isEmpty)
+        #expect(pick(origin) == "fal-ai/veo3", "the next job uses the project's model again")
+    }
+
+    @Test("a picker starts a job with the model the agent routes to: the project preference, else the setup default")
+    func pickerFollowsTheRoute() throws {
+        let tools = try harness()
+        let state = try state()
+        let enabled = Set(Self.automatic)
+        func start(_ tasks: [GenerationTask], offered: [String] = ProjectModelRoutingTests.modelIDs) -> String? {
+            ProjectModelRouting.routedModelID(
+                for: tasks, offered: offered, preferences: tools.editor.projectModelPreferences, state: state,
+                isEnabled: { enabled.contains($0) })
+        }
+        tools.editor.setPreferredModel("fal-ai/veo3", for: .videoFromText)
+        #expect(start([.videoFromText]) == "fal-ai/veo3")
+        #expect(start([.videoFromText]) == tools.executor.routedModelID(for: .videoFromText, editor: tools.editor))
+
+        tools.editor.setPreferredModel(nil, for: .videoFromText)
+        #expect(start([.videoFromText]) == Self.automatic[0], "Use Setup Default hands the next job to the setup default")
+        #expect(start([.videoFromText]) == tools.executor.routedModelID(for: .videoFromText, editor: tools.editor))
+        #expect(start([.music, .videoFromText]) == Self.automatic[0], "a use case without a setup yields to the next one")
+        #expect(start([.videoFromText], offered: ["fal-ai/veo3"]) == nil, "the picker doesn't offer the routed model")
+    }
+
+    @Test("an input that changes the request's use case hands the job to that use case's routed model")
+    func newInputFollowsItsUseCase() {
+        let listings = [
+            ModelSetupFixture.listing("kling/v3-pro", family: "kling", generation: "3",
+                                      tasks: [.videoFromText, .videoFromStartFrame]),
+            ModelSetupFixture.listing("seedance/2.5", family: "seedance", generation: "2.5",
+                                      tasks: [.videoFromText, .videoFromStartFrame, .videoFromReferences]),
+        ]
+        let state = ModelSetupState(index: ModelSetupFixture.index(listings, unrunnable: []),
+                                    choices: ModelSetupChoices(), protectedIDs: [])
+        let preferences = ProjectModelPreferences([.videoFromText: "kling/v3-pro", .videoFromStartFrame: "seedance/2.5"])
+        func start(startFrame: Bool) -> String? {
+            ProjectModelRouting.routedModelID(
+                for: [GenerationTaskInference.video(startFrame: startFrame, endFrame: false, references: false,
+                                                    sourceVideo: false)],
+                offered: listings.map(\.id), preferences: preferences, state: state, isEnabled: { _ in true })
+        }
+        #expect(start(startFrame: false) == "kling/v3-pro")
+        #expect(start(startFrame: true) == "seedance/2.5", "a start frame switches to the start-frame preference")
     }
 
     @Test("a request's inputs name the use case whose model it defaults to")
@@ -236,6 +311,27 @@ struct ProjectModelRoutingTests {
         #expect(GenerationTaskInference.shot(.predecessorFrame) == [.videoFromStartFrame])
         #expect(GenerationTaskInference.shot(.startEnd) == [.videoFromFirstLastFrame])
         #expect(GenerationTaskInference.shot(.nativeExtension) == [.videoExtend])
+    }
+
+    @Test("a source video is extended when the call's prompt was compiled for an extension model, else edited")
+    func sourceVideoOperationFollowsTheCompilation() async throws {
+        let source: [String: Any] = ["sourceVideoMediaRef": "clip"]
+        #expect(ToolExecutor.videoRequestTask(source, compiledTasks: [.videoExtend]) == .videoExtend)
+        #expect(ToolExecutor.videoRequestTask(source, compiledTasks: [.videoEdit]) == .videoEdit)
+        #expect(ToolExecutor.videoRequestTask(source) == .videoEdit, "no compilation names the operation")
+        #expect(ToolExecutor.videoRequestTask(["prompt": "dawn"], compiledTasks: [.videoExtend]) == .videoFromText)
+
+        let compiled = try await PromptCompiler.compile(
+            intent: "a lighthouse at dawn", modelId: "fal-ai/veo3", modality: .video, editor: nil)
+        #expect(PromptCompiler.rememberedModelID(token: compiled.token, text: compiled.text) == "fal-ai/veo3")
+        #expect(PromptCompiler.rememberedModelID(token: compiled.token, text: compiled.text + " again") == nil)
+
+        let tools = try harness()
+        let call: [String: Any] = ["sourceVideoMediaRef": "clip", "compileToken": compiled.token, "prompt": compiled.text]
+        let tasks = tools.executor.compiledModelTasks(call)
+        #expect(tasks.contains(.videoFromText) && !tasks.contains(.videoExtend))
+        #expect(tools.executor.videoRequestTask(compiled: call) == .videoEdit)
+        #expect(tools.executor.compiledModelTasks(["compileToken": "forged", "prompt": compiled.text]).isEmpty)
     }
 
     // MARK: - The user's own model choices
