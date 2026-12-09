@@ -35,6 +35,8 @@ enum ProjectWorkingCopy {
         let thumbnail: Data?
         let chatSessionFiles: [(name: String, data: Data)]
         var editorState: Data? = nil
+        /// `nil` leaves the stored preferences untouched.
+        var modelPreferences: ProjectModelPreferences? = nil
     }
 
     @discardableResult
@@ -221,6 +223,9 @@ enum ProjectWorkingCopy {
         }
         if let editorState = snapshot.editorState {
             try editorState.write(to: root.appendingPathComponent(ProjectEditorState.filename), options: .atomic)
+        }
+        if let preferences = snapshot.modelPreferences {
+            try writeOptional(try preferences.encoded(), named: ProjectModelPreferences.filename, in: root, fm: fm)
         }
         try replaceChatDirectory(snapshot.chatSessionFiles, in: root, fm: fm)
     }

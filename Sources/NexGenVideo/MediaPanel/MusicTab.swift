@@ -42,7 +42,27 @@ struct MusicTab: View {
 
     private var model: AudioModelConfig? {
         if let id = selectedModelId, let m = models.first(where: { $0.id == id }) { return m }
+        if let id = projectMusicModelID, let m = models.first(where: { $0.id == id }) { return m }
         return models.first
+    }
+
+    /// The project's preferred music model, when it can run.
+    private var projectMusicModelID: String? {
+        let preferences = services.preferences
+        let route = ProjectModelRouting.route(
+            for: .music, preferences: editor.projectModelPreferences, state: preferences.state,
+            isEnabled: { preferences.isEnabled($0) }
+        )
+        return route.source == .project ? route.preferredID : nil
+    }
+
+    private var offersProjectScope: Bool {
+        guard let model else { return false }
+        let preferences = services.preferences
+        return ProjectModelRouting.canPrefer(
+            model.id, for: .music, preferences: editor.projectModelPreferences, state: preferences.state,
+            isEnabled: { preferences.isEnabled($0) }
+        )
     }
 
     private func supportsTextMode(_ m: AudioModelConfig) -> Bool {
@@ -239,6 +259,12 @@ struct MusicTab: View {
                 Menu {
                     ForEach(models, id: \.id) { m in
                         Button(m.displayName) { selectedModelId = m.id }
+                    }
+                    if let model, offersProjectScope {
+                        Divider() // app-theme: native-menu-divider
+                        ProjectModelScopeMenuSection(
+                            editor: editor, modelID: model.id, modelName: model.displayName, task: .music
+                        )
                     }
                 } label: {
                     HStack(spacing: AppTheme.Spacing.xxs) {

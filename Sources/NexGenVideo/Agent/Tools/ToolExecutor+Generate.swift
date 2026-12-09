@@ -511,8 +511,10 @@ extension ToolExecutor {
                 )
             }
             guard let modelId = productionRouting?.selection.modelID
-                ?? requestedModelID
-                ?? VideoModelConfig.allModels.first?.id else {
+                ?? generationModelID(
+                    requested: requestedModelID, task: Self.videoRequestTask(args), editor: editor,
+                    available: VideoModelConfig.allModels.map(\.id), fallback: VideoModelConfig.allModels.first?.id
+                ) else {
                 throw ToolError("Model catalog not loaded yet. Try again in a moment.")
             }
             guard let model = VideoModelConfig.allModels.first(where: { $0.id == modelId }) else {
@@ -834,6 +836,7 @@ extension ToolExecutor {
         targetIsCompatible: @escaping @MainActor (ResolvedGenerationTarget) -> Bool = { _ in true },
         diagnosticProviderScope: @escaping @MainActor () -> [GenerationProvider] = { [] },
         modelRequirement: SpendModelRequirementInput? = nil,
+        modelTask: GenerationTask? = nil,
         cancel: @escaping @MainActor (EditorViewModel) -> Void = { _ in },
         prepare: (@MainActor (EditorViewModel, SpendOption) async throws -> AgentPreparedGeneration)? = nil,
         execute: (@MainActor (EditorViewModel, SpendOption) async throws -> ToolResult)? = nil
@@ -1023,7 +1026,8 @@ extension ToolExecutor {
                 },
                 selectionScope: selectionScope,
                 requiresGenerationPackage: prepare != nil,
-                modelRequirement: latestRequirement
+                modelRequirement: latestRequirement,
+                modelTask: modelTask
             )
         }
         return try editor.agentService.requestSpendApproval(
@@ -1357,6 +1361,10 @@ extension ToolExecutor {
                     displayName: candidate.displayName
                 ) == nil
             },
+            modelTask: productionRouting == nil ? GenerationTaskInference.video(
+                startFrame: false, endFrame: false, references: false, sourceVideo: true,
+                extendsSource: offeringCapabilities.inputPolicy.sourceOperation.map { $0 != .transform } ?? false
+            ) : nil,
             prepare: { editor, approved in
                 let selectedRouting: PipelineProductionRouteSelection?
                 let selectedInputs: ProductionVideoGenerationInputs?
@@ -1644,6 +1652,7 @@ extension ToolExecutor {
                     displayName: candidate.displayName
                 ) == nil
             },
+            modelTask: productionRouting == nil ? Self.videoRequestTask(args) : nil,
             prepare: { editor, approved in
                 let selectedRouting: PipelineProductionRouteSelection?
                 let selectedInputs: ProductionVideoGenerationInputs?
@@ -1812,7 +1821,13 @@ extension ToolExecutor {
         let defaultModel = self.modelCatalog.image.first {
             $0.id == defaultModelID
         } ?? self.modelCatalog.image.first
-        guard let modelId = requiredModel?.id ?? requestedModelID ?? defaultModel?.id else {
+        let imageTask = GenerationTaskInference.image(
+            mask: args.string("maskMediaRef") != nil, references: requestedEditInputs
+        )
+        guard let modelId = requiredModel?.id ?? generationModelID(
+            requested: requestedModelID, task: imageTask, editor: editor,
+            available: self.modelCatalog.image.map(\.id), fallback: defaultModel?.id
+        ) else {
             throw ToolError("Model catalog not loaded yet. Try again in a moment.")
         }
         guard let model = self.modelCatalog.image.first(where: { $0.id == modelId }) else {
@@ -1973,6 +1988,7 @@ extension ToolExecutor {
             exactOptions: exactImageOptions,
             diagnosticProviderScope: { self.activeImageProviderScope() },
             modelRequirement: modelRequirement,
+            modelTask: imageTask,
             prepare: { editor, approved in
                 var verifiedProductionDesignRoot: URL?
                 if let productionDesignSnapshot {
@@ -2773,7 +2789,11 @@ extension ToolExecutor {
         _ args: [String: Any],
         origin: ToolCallOrigin
     ) async throws -> ToolResult {
-        guard let modelId = args.string("model").map({ ModelCatalog.shared.internalId(forLogical: $0) }) ?? AudioModelConfig.allModels.first?.id else {
+        guard let modelId = generationModelID(
+            requested: args.string("model").map({ ModelCatalog.shared.internalId(forLogical: $0) }),
+            task: Self.audioRequestTask(args), editor: editor,
+            available: AudioModelConfig.allModels.map(\.id), fallback: AudioModelConfig.allModels.first?.id
+        ) else {
             throw ToolError("Model catalog not loaded yet. Try again in a moment.")
         }
         guard let model = AudioModelConfig.allModels.first(where: { $0.id == modelId }) else {
@@ -2907,6 +2927,7 @@ extension ToolExecutor {
             pipelineTool: .generateAudio,
             origin: origin,
             alternatives: { [] },
+            modelTask: primaryTask(of: model.id),
             cancel: { _ in
                 for url in cleanupURLs { try? FileManager.default.removeItem(at: url) }
             },
@@ -2975,7 +2996,8 @@ extension ToolExecutor {
                         + (targetResolution.map { " at \($0)" } ?? "")
                 )
             }
-            selection = first
+            let routed = routedModelID(for: GenerationTaskInference.upscale(video: asset.type == .video), editor: editor)
+            selection = candidates.first { $0.model.id == routed } ?? first
         }
         let model = selection.model
 
@@ -2987,6 +3009,7 @@ extension ToolExecutor {
             pipelineTool: .upscaleMedia,
             origin: origin,
             alternatives: { [] },
+            modelTask: GenerationTaskInference.upscale(video: asset.type == .video),
             prepare: { editor, approved in
                 let request = try EditSubmitter.upscaleRequest(asset: asset, model: model,
                     targetResolution: selection.targetResolution, trimmedSource: trimmed,

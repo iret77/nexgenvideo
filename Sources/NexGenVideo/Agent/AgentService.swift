@@ -727,6 +727,17 @@ final class AgentService {
             } catch { dialogSubmissionError = error.localizedDescription }
             return
         }
+        if dialog.purpose == .modelChoice {
+            guard let plan = dialog.modelChoice, let editor else { return }
+            do {
+                let decision = try plan.decision(from: result.selectedOptionIDs)
+                plan.apply(decision, editor: editor)
+                dialogSubmissionError = nil
+                pendingDialog = nil
+                sendDialogResponse(dialog, result: result, agentContext: plan.agentContext(for: decision))
+            } catch { dialogSubmissionError = error.localizedDescription }
+            return
+        }
         if dialog.purpose == .workflowIntake,
            let role = dialog.fileIntake?.attachAs,
            let conflict = intakeRoleConflict(role, urls: result.fileURLs) {
@@ -804,7 +815,7 @@ final class AgentService {
                     agentContext: imported.failureContext
                 )
             }
-        case .generationIntent, .mediaOrganization, .captionRevision:
+        case .generationIntent, .mediaOrganization, .captionRevision, .modelChoice:
             break
         case .workflowIntake:
             completeWorkflowIntake(
@@ -1929,10 +1940,12 @@ final class AgentService {
         dialogSubmissionError = nil
         pendingDialog = nil
         if dialog?.purpose == .captionRevision, origin == .direct { return }
-        if let dialog, [.chatClarification, .mediaOrganization, .captionRevision].contains(dialog.purpose) {
+        if let dialog, [.chatClarification, .mediaOrganization, .captionRevision, .modelChoice].contains(dialog.purpose) {
             sendDialogTurn(
                 text: dialog.purpose == .mediaOrganization
                     ? "The user dismissed the media organization proposal. Do not propose it again unless the user asks."
+                    : dialog.purpose == .modelChoice
+                    ? "The user dismissed the model choice. Use the model list_models returns first and do not propose a model again unless the user asks."
                     : dialog.purpose == .captionRevision
                     ? "The user dismissed the caption revision proposal. This task is complete; do not change the timeline or propose again unless asked."
                     : "The user dismissed the \u{201C}\(dialog.title)\u{201D} dialog without answering. Ask in prose or move on.",
@@ -4633,7 +4646,7 @@ final class AgentService {
     private func restoreDecision(for id: UUID) {
         guard pendingDialog == nil,
               let saved = sessions.first(where: { $0.id == id })?.decision,
-              saved.belongs(to: id), [.chatClarification, .mediaOrganization, .captionRevision].contains(saved.dialog.purpose) else { return }
+              saved.belongs(to: id), [.chatClarification, .mediaOrganization, .captionRevision, .modelChoice].contains(saved.dialog.purpose) else { return }
         let wasRestoring = isRestoringComposer
         isRestoringComposer = true
         defer { isRestoringComposer = wasRestoring }

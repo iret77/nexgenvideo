@@ -41,6 +41,7 @@ final class EditorViewModel {
     }
     var mediaManifest = MediaManifest()
     var generationLog = GenerationLog()
+    var projectModelPreferences = ProjectModelPreferences()
 
     // MARK: - Panel focus
 

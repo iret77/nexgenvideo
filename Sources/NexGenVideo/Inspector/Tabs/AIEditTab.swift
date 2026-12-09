@@ -273,12 +273,28 @@ struct AIEditTab: View {
     private func actionTrigger(action: EditAction, title: String, isEnabled: Bool) -> some View {
         switch action {
         case .upscale:
+            let selections = upscaleMenuSelections
+            let keepable = selections.filter { canPreferUpscaler($0.model.id) }
             Menu {
-                ForEach(services.upscaleSelections(for: asset, duration: effectiveDurationForAvailability)) { selection in
-                    Button {
-                        runUpscale(selection)
-                    } label: {
-                        Text(upscaleLabel(for: selection))
+                Section("This Time Only") {
+                    ForEach(selections) { selection in
+                        Button {
+                            runUpscale(selection)
+                        } label: {
+                            Text(upscaleLabel(for: selection))
+                        }
+                    }
+                }
+                if !keepable.isEmpty {
+                    Menu("Always in This Project") {
+                        ForEach(keepable) { selection in
+                            Button {
+                                editor.setPreferredModel(selection.model.id, for: upscaleTask)
+                                runUpscale(selection)
+                            } label: {
+                                Text(upscaleLabel(for: selection))
+                            }
+                        }
                     }
                 }
             } label: { ActionMenuLabel(title: title) }
@@ -379,6 +395,28 @@ struct AIEditTab: View {
             startFrame: clip.startFrame,
             spanSeconds: max(spanSeconds, 1 / Double(max(1, editor.timeline.fps))),
             actionName: actionName
+        )
+    }
+
+    private var upscaleTask: GenerationTask { GenerationTaskInference.upscale(video: asset.type == .video) }
+
+    /// Upscale options with the project's preferred upscaler first.
+    private var upscaleMenuSelections: [UpscaleSelection] {
+        let all = services.upscaleSelections(for: asset, duration: effectiveDurationForAvailability)
+        let preferences = services.preferences
+        let route = ProjectModelRouting.route(
+            for: upscaleTask, preferences: editor.projectModelPreferences, state: preferences.state,
+            isEnabled: { preferences.isEnabled($0) }
+        )
+        guard route.source == .project, let preferred = route.preferredID else { return all }
+        return all.filter { $0.model.id == preferred } + all.filter { $0.model.id != preferred }
+    }
+
+    private func canPreferUpscaler(_ id: String) -> Bool {
+        let preferences = services.preferences
+        return ProjectModelRouting.canPrefer(
+            id, for: upscaleTask, preferences: editor.projectModelPreferences, state: preferences.state,
+            isEnabled: { preferences.isEnabled($0) }
         )
     }
 

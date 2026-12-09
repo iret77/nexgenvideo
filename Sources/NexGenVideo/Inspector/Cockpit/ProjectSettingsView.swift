@@ -32,6 +32,7 @@ struct ProjectSettingsView: View {
                     }
                 }
                 formatSection
+                ProjectModelPreferencesSection()
             }
             .padding(.horizontal, AppTheme.Spacing.xl)
             .padding(.vertical, AppTheme.Spacing.lg)

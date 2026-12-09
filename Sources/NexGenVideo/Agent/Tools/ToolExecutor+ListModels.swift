@@ -7,7 +7,8 @@ extension ToolExecutor {
     ]
 
     /// Setups per use case; with `task` that setup in order, with tag filters a search for the task.
-    func listModels(_ args: [String: Any]) -> ToolResult {
+    /// A usable project preference comes first and is the default.
+    func listModels(_ args: [String: Any], preferences: ProjectModelPreferences = ProjectModelPreferences()) -> ToolResult {
         let typeFilter = args.string("type")
         let taskValue = args.string("task")
         let task = taskValue.flatMap(GenerationTask.init(rawValue:))
@@ -25,6 +26,13 @@ extension ToolExecutor {
         func matchesType(_ id: String) -> Bool {
             typeFilter.map { index.listing(id)?.kind.rawValue == $0 } ?? true
         }
+        func projectRoute(_ task: GenerationTask) -> ProjectModelRoute {
+            ProjectModelRouting.route(for: task, preferences: preferences, state: state, isEnabled: { self.isModelEnabled($0) })
+        }
+        func ordered(_ setupIDs: [String], _ route: ProjectModelRoute) -> [String] {
+            guard route.source == .project, let preferred = route.preferredID else { return setupIDs }
+            return [preferred] + setupIDs.filter { $0 != preferred }
+        }
 
         var body: [String: Any] = ["loaded": modelCatalog.isLoaded]
         let listedIDs: [String]
@@ -41,7 +49,8 @@ extension ToolExecutor {
                 + "lacks and ask the user to add the model to \(task.sectionTitle) in Settings → Models."
         } else if let task {
             let setup = state.setup(for: task)
-            listedIDs = (setup?.effectiveIDs ?? []).filter { usable($0) && matchesType($0) }
+            let route = projectRoute(task)
+            listedIDs = ordered(setup?.effectiveIDs ?? [], route).filter { usable($0) && matchesType($0) }
             body["task"] = task.rawValue
             if let setup {
                 body["setup"] = Self.setupInfo(setup)
@@ -51,16 +60,34 @@ extension ToolExecutor {
             body["models"] = listedIDs.enumerated().map { item -> [String: Any] in
                 var info = modelInfo(item.element, index: index, detailed: true, activation: activation)
                 if item.offset == 0 { info["default"] = true }
+                if route.source == .project, item.element == route.preferredID { info["projectPreference"] = true }
                 return info
             }
-            body["pick"] = "Use models[0] unless the brief needs a capability it lacks. Then call list_models with "
-                + "task and tag filters, and say which capability made you choose another model."
+            if let first = listedIDs.first {
+                body["default_source"] = route.source == .project && first == route.preferredID ? "project" : "setup"
+            }
+            if let preference = Self.projectPreferenceInfo(route, preferences: preferences) {
+                body["project_preference"] = preference
+            }
+            body["pick"] = "Use models[0]: the project's preferred model when default_source is project, otherwise the "
+                + "setup default. Choose another model only when the brief needs a capability models[0] lacks; then call "
+                + "list_models with task and tag filters, and say which capability made you choose it. To change the "
+                + "model this project uses for the task, call propose_model; the user decides."
         } else {
-            listedIDs = Self.unique(state.setups.flatMap(\.effectiveIDs)).filter { usable($0) && matchesType($0) }
-            body["setups"] = state.setups.map { setup -> [String: Any] in
+            let setupRoutes = state.setups.map { projectRoute($0.task) }
+            listedIDs = Self.unique(zip(state.setups, setupRoutes).flatMap { ordered($0.effectiveIDs, $1) })
+                .filter { usable($0) && matchesType($0) }
+            body["setups"] = zip(state.setups, setupRoutes).map { setup, route -> [String: Any] in
                 var info = Self.setupInfo(setup)
                 info["task"] = setup.task.rawValue
-                info["models"] = setup.effectiveIDs.filter(usable).map(ModelCatalog.deriveLogicalId)
+                let models = ordered(setup.effectiveIDs, route).filter(usable)
+                info["models"] = models.map(ModelCatalog.deriveLogicalId)
+                if let first = models.first {
+                    info["default_source"] = route.source == .project && first == route.preferredID ? "project" : "setup"
+                }
+                if let preference = Self.projectPreferenceInfo(route, preferences: preferences) {
+                    info["project_preference"] = preference
+                }
                 return info
             }
             body["models"] = listedIDs.map { modelInfo($0, index: index, detailed: typeFilter != nil, activation: activation) }
@@ -137,6 +164,22 @@ extension ToolExecutor {
         let members = state.setup(for: task)?.modelIDs ?? []
         let ordered = members.filter(ranked.contains) + ranked.filter { !members.contains($0) }
         return Array(ordered.prefix(Self.searchLimit))
+    }
+
+    /// What the project prefers for the task and, when it can't run, why the setup default applies instead.
+    private static func projectPreferenceInfo(_ route: ProjectModelRoute, preferences: ProjectModelPreferences) -> [String: Any]? {
+        if preferences.isUnreadable {
+            return ["usable": false, "reason": "unreadable",
+                    "note": "This project's preferred models can't be read, so the setup default applies."]
+        }
+        guard let preferred = route.preferredID else { return nil }
+        var info: [String: Any] = ["model": ModelCatalog.deriveLogicalId(preferred), "usable": route.problem == nil]
+        if let problem = route.problem {
+            info["reason"] = problem.rawValue
+            info["note"] = "The project's preferred model can't be used, so the setup default applies. Tell the user "
+                + "once; they can choose another preferred model in Project Settings."
+        }
+        return info
     }
 
     private static func setupInfo(_ setup: ModelSetup) -> [String: Any] {

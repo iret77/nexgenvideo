@@ -39,6 +39,7 @@ enum ToolName: String, CaseIterable, Sendable {
     case upscaleMedia = "upscale_media"
     case importMedia = "import_media"
     case listModels = "list_models"
+    case proposeModel = "propose_model"
     case inspectMedia = "inspect_media"
     case getTranscript = "get_transcript"
     case inspectTimeline = "inspect_timeline"
@@ -912,7 +913,7 @@ enum ToolDefinitions {
                     "prompt": ["type": "string", "description": "Text description of the video to generate"],
                     "shotId": ["type": "string", "description": "The exact shotId returned by compile_prompt, including the literal 'none' for free generation."],
                     "name": ["type": "string", "description": "Display name for the asset in the media library. Defaults to first 30 chars of prompt."],
-                    "model": ["type": "string", "description": "Model ID (e.g. 'veo3.1-fast'). Use list_models to see options. Defaults to first available model."],
+                    "model": ["type": "string", "description": "Model ID (e.g. 'veo3.1-fast'). Use list_models to see options. Defaults to the project's preferred model for the request's use case (text, start frame, first and last frame, references or source video), then the first model of that setup."],
                     "duration": [
                         "anyOf": [
                             ["type": "integer", "minimum": 1, "maximum": ToolIntegerArgument.maximumFrame] as [String: Any],
@@ -944,7 +945,7 @@ enum ToolDefinitions {
                     "prompt": ["type": "string", "description": "Unchanged compiledPrompt returned by compile_prompt or compile_storyboard_sketch."],
                     "shotId": ["type": "string", "description": "The exact shotId returned by compile_prompt or compile_storyboard_sketch, including the literal 'none' for free generation and Storyboard v2 sketches."],
                     "name": ["type": "string", "description": "Display name for the asset in the media library. Defaults to first 30 chars of prompt."],
-                    "model": ["type": "string", "description": "Model ID (e.g. 'nano-banana-pro'). Use list_models to see options. Defaults to first available model."],
+                    "model": ["type": "string", "description": "Model ID (e.g. 'nano-banana-pro'). Use list_models to see options. Defaults to the project's preferred model for the request's use case (generation, editing with references or inpainting with a mask), then the first model of that setup."],
                     "aspectRatio": ["type": "string", "description": "Aspect ratio (e.g. '16:9', '9:16')"],
                     "resolution": ["type": "string", "description": "Resolution (e.g. '2K', '4K')"],
                     "quality": ["type": "string", "description": "Image quality (e.g. 'low', 'medium', 'high'). Only supported by some models — see list_models."],
@@ -971,7 +972,7 @@ enum ToolDefinitions {
                     "prompt": ["type": "string", "description": "Required for TTS (the text to speak) and text-to-music (style/mood/genre; MiniMax needs ≥10 chars). For Lyria 3 Pro, include lyrics, tempo, language, and vocal style directly in the prompt. Optional style guide for video-to-music models."],
                     "shotId": ["type": "string", "description": "The exact shotId returned by compile_prompt; use the literal 'none' for audio that belongs to no pipeline shot."],
                     "name": ["type": "string", "description": "Display name for the asset in the media library. Defaults to first 30 chars of prompt."],
-                    "model": ["type": "string", "description": "Model ID. Use list_models with type='audio' to see options and their 'inputs'. Defaults to the first model."],
+                    "model": ["type": "string", "description": "Model ID. Use list_models with type='audio' to see options and their 'inputs'. With voice it defaults to the project's preferred speech model, with lyrics or instrumental to the preferred music model, then the first model of that setup; otherwise to the first audio model, so name the model."],
                     "voice": ["type": "string", "description": "TTS only. Voice preset name. list_models shows voicesSample (first 3) + voiceCount; any voice supported by the model is accepted. Defaults to the model's defaultVoice. Ignored by music models."],
                     "lyrics": ["type": "string", "description": "MiniMax Music only. Lyrics with optional [Verse]/[Chorus] section tags. If omitted and instrumental=false, MiniMax auto-writes lyrics from the prompt."],
                     "styleInstructions": ["type": "string", "description": "Gemini TTS only. Optional delivery instructions (e.g. 'warm and slow', 'British accent')."],
@@ -991,7 +992,7 @@ enum ToolDefinitions {
             inputSchema: objectSchema(
                 properties: [
                     "mediaRef": ["type": "string", "description": "ID of the video or image asset to upscale"],
-                    "model": ["type": "string", "description": "Upscaler model ID from list_models. Defaults to the first model that supports the source and target."],
+                    "model": ["type": "string", "description": "Upscaler model ID from list_models. Defaults to the project's preferred upscaler, then the setup's first, when it supports the source and target; otherwise the first model that does."],
                     "targetResolution": ["type": "string", "enum": ["8K"], "description": "Optional output target. Use list_models to confirm the selected model and source dimensions support it."],
                     "sourceClipId": ["type": "string", "description": "Optional. Video clip id (from get_timeline) referencing mediaRef. When set and the clip is trimmed, only the clip's visible range is upscaled, not the full source."],
                 ],
@@ -1187,7 +1188,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .listModels,
-            description: "Lists the user's model setups. Each use case (task) has a setup of up to four models in order; the first is the default, and only setup models are enabled for generation. Always call it with the production task before generate_video, generate_image, generate_audio, or upscale_media. With task: that setup's runnable models in order with their capabilities (durations, aspect ratios, resolutions, first/last frame and reference support, voices/category for audio, upscaler speed), the setup's mode (automatic or manual) and reason; take models[0] unless the brief needs a capability it lacks. Then call again with task plus tag filters (capabilities, tier, provider, min_duration_seconds, min_resolution, status, kind, knowledge) to search every runnable model for that task; results carry inSetup and usable, and a model with usable false needs the user to add it to the setup in Settings → Models first. Say which capability made you leave the default. Without task: a compact list of all setups. Every model reports family, generation, tier, variant, status, kind and knowledge (verified, researched, unrated); unrated models carry no claims, so judge them by their capabilities. An empty models list comes with a 'note': usually no provider is activated yet — recommend the user activate one in Settings → Providers rather than guessing a model. It answers at once: discovery.running true means model discovery is still running and discovery.pendingProviders may add models later; work with what is listed and do not call again just to wait. NGV proposes the cheapest active provider; the user can change provider and model in spend approval.",
+            description: "Lists the user's model setups. Each use case (task) has a setup of up to four models in order; the first is the default unless the project prefers another model for the task, and only setup models are enabled for generation. Always call it with the production task before generate_video, generate_image, generate_audio, or upscale_media. With task: that setup's runnable models in order, led by the project's preferred model when it can run (default_source project; project_preference explains a preferred model that can't run and the setup default applies), with their capabilities (durations, aspect ratios, resolutions, first/last frame and reference support, voices/category for audio, upscaler speed), the setup's mode (automatic or manual) and reason; take models[0] unless the brief needs a capability it lacks. Then call again with task plus tag filters (capabilities, tier, provider, min_duration_seconds, min_resolution, status, kind, knowledge) to search every runnable model for that task; results carry inSetup and usable, and a model with usable false needs the user to add it to the setup in Settings → Models first. Say which capability made you leave the default. To change the model the project uses for a task, call propose_model. Without task: a compact list of all setups. Every model reports family, generation, tier, variant, status, kind and knowledge (verified, researched, unrated); unrated models carry no claims, so judge them by their capabilities. An empty models list comes with a 'note': usually no provider is activated yet — recommend the user activate one in Settings → Providers rather than guessing a model. It answers at once: discovery.running true means model discovery is still running and discovery.pendingProviders may add models later; work with what is listed and do not call again just to wait. NGV proposes the cheapest active provider; the user can change provider and model in spend approval.",
             inputSchema: objectSchema(
                 properties: [
                     "type": ["type": "string", "enum": ["video", "image", "audio", "upscale"], "description": "Filter by type. Omit to list all models."],
@@ -1201,6 +1202,18 @@ enum ToolDefinitions {
                     "kind": ["type": "string", "enum": ModelTags.Kind.allCases.map(\.rawValue), "description": "Tag filter: model (takes a prompt) or tool (a prompt-less utility)."],
                     "knowledge": ["type": "string", "enum": ModelKnowledgeConfidence.allCases.map(\.rawValue), "description": "Tag filter: how well NexGenVideo knows the model."],
                 ]
+            )
+        ),
+        AgentTool(
+            name: .proposeModel,
+            description: "Ask the user which model this project uses for one production task. The host shows the task's usable models with yours preselected and two scopes: This Time Only (use it for the next generation; the project is unchanged) or Always in This Project (it becomes the project's preferred model for the task, and list_models returns it first). Call it when you recommend a model other than list_models' models[0], or when the user asks to change the model for a task. model is a logical id that list_models lists for the task as usable. Nothing is generated or spent. Stop after calling and wait; the answer names the model to use. The project's preferred model changes only through this choice or the user's Project Settings.",
+            inputSchema: objectSchema(
+                properties: [
+                    "task": ["type": "string", "enum": GenerationTask.allCases.map(\.rawValue), "description": "Use case the model is for."],
+                    "model": ["type": "string", "minLength": 1, "maxLength": 300, "description": "Logical model id from list_models for this task."],
+                    "reason": ["type": "string", "minLength": 1, "maxLength": 300, "description": "One sentence for the user: why this model fits the brief, e.g. the capability the current model lacks."],
+                ],
+                required: ["task", "model", "reason"]
             )
         ),
         AgentTool(
