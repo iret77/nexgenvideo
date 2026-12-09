@@ -260,9 +260,13 @@ struct GenerationView: View {
             [GenerationTaskInference.image(mask: seededImageOptions?.imageMaskAssetId != nil,
                                            references: !imageReferences.isEmpty)]
         case .audio:
-            audioModels.isEmpty ? [] : [services.preferences.state.index.listing(audioModel.id)?.tasks
-                .first { $0.medium == .audio }].compactMap { $0 }
+            selectedAudioTask.map { [$0] } ?? []
         }
+    }
+
+    private var selectedAudioTask: GenerationTask? {
+        guard !audioModels.isEmpty else { return nil }
+        return services.preferences.state.index.listing(audioModel.id)?.tasks.first { $0.medium == .audio }
     }
 
     /// The request's routed model (project preference, else setup default), until a model of this type was picked.
