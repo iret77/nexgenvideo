@@ -9,6 +9,7 @@ struct MusicTab: View {
 
     init(services: GenerationPanelServices? = nil) { self.suppliedServices = services }
 
+    /// The model picked for the current job; the next job starts from the routed model again.
     @State private var selectedModelId: String?
     @State private var mode: MusicGenerationSubmission.Mode = .videoToMusic
     @State private var prompt: String = ""
@@ -535,6 +536,7 @@ struct MusicTab: View {
                     musicProgress: .init(onPhase: { generatingLabel = $0.label }, onFinished: { isGenerating = false }),
                     onSuccess: { _ in
                         banner = .init(text: "Music added on an audio track — selected on the timeline.", kind: .success)
+                        selectedModelId = nil
                     }, onFailure: { isGenerating = false }, quoteLoader: services.quoteLoader)
                 if case .failure(let error) = outcome { throw error }
             } catch {

@@ -78,7 +78,8 @@ struct GenerationView: View {
 
     @State private var isPopulatingPanel = false
     @State private var seededChanges = GenerationPanelSeedChanges()
-    /// Types whose model the user or a seeded edit chose; the project's preferred model no longer preselects there.
+    /// Types whose model the user or a seeded edit chose for the current job; the routed model no longer preselects
+    /// there until the job is submitted or a new request starts.
     @State private var pickedModelTypes: Set<GenerationType> = []
     @State private var editFolderId: String?
 
@@ -699,6 +700,7 @@ struct GenerationView: View {
                     Button("Start a new request") {
                         startNewRequest()
                         prompt = ""; clearReferences()
+                        normalizeModelSelection()
                     }.buttonStyle(InlineActionButtonStyle())
                         .reviewAcceptanceProbe(probeID("new-request"))
                 }
@@ -2050,6 +2052,8 @@ struct GenerationView: View {
                 prompt = ""
                 editFolderId = nil
                 clearReferences()
+                pickedModelTypes = []
+                normalizeModelSelection()
             }
         }
     }
@@ -2412,6 +2416,7 @@ struct GenerationView: View {
     }
 
     private func startNewRequest() {
+        pickedModelTypes = []
         seedAttemptID = nil
         isLoadingSeed = false
         seededChanges = .init()
