@@ -111,7 +111,7 @@ struct ProjectModelRoutingTests {
 
         let offline = ProjectModelRouting.route(
             for: .videoFromText, preferences: ProjectModelPreferences([.videoFromText: "fal-ai/veo3"]),
-            state: try state(activation: ProviderActivation(active: [])), isEnabled: { _ in true })
+            state: try self.state(activation: ProviderActivation(active: [])), isEnabled: { _ in true })
         #expect(offline.problem == .notRunnable)
         #expect(offline.modelID == nil && offline.fallsBack)
 
