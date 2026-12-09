@@ -31,6 +31,15 @@ enum WorkbenchActivityState: Equatable {
         }
     }
 
+    /// Decisions waiting for the user: a question, a paid run and a phase approval count once each.
+    static func pendingDecisionCount(_ input: AgentSurfaceState.Input) -> Int {
+        [input.hasDialog, input.hasSpendApproval, input.hasGateApproval].filter { $0 }.count
+    }
+
+    static func pendingDecisionLabel(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 decision waiting") : String(localized: "\(count) decisions waiting")
+    }
+
     static func attentionDetail(_ input: AgentSurfaceState.Input, batchPaused: Bool, decisionLocation: String) -> String? {
         if hasUsableDecision(input) { return decisionLocation }
         if batchPaused { return String(localized: "Generation needs attention. Review Generation batches below.") }
