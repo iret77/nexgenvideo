@@ -512,7 +512,7 @@ extension ToolExecutor {
             }
             guard let modelId = productionRouting?.selection.modelID
                 ?? generationModelID(
-                    requested: requestedModelID, task: Self.videoRequestTask(args), editor: editor,
+                    requested: requestedModelID, task: videoRequestTask(compiled: args), editor: editor,
                     available: VideoModelConfig.allModels.map(\.id), fallback: VideoModelConfig.allModels.first?.id
                 ) else {
                 throw ToolError("Model catalog not loaded yet. Try again in a moment.")

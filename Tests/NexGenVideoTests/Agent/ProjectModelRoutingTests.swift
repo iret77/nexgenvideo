@@ -280,6 +280,27 @@ struct ProjectModelRoutingTests {
         #expect(GenerationTaskInference.shot(.nativeExtension) == [.videoExtend])
     }
 
+    @Test("a source video is extended when the call's prompt was compiled for an extension model, else edited")
+    func sourceVideoOperationFollowsTheCompilation() async throws {
+        let source: [String: Any] = ["sourceVideoMediaRef": "clip"]
+        #expect(ToolExecutor.videoRequestTask(source, compiledTasks: [.videoExtend]) == .videoExtend)
+        #expect(ToolExecutor.videoRequestTask(source, compiledTasks: [.videoEdit]) == .videoEdit)
+        #expect(ToolExecutor.videoRequestTask(source) == .videoEdit, "no compilation names the operation")
+        #expect(ToolExecutor.videoRequestTask(["prompt": "dawn"], compiledTasks: [.videoExtend]) == .videoFromText)
+
+        let compiled = try await PromptCompiler.compile(
+            intent: "a lighthouse at dawn", modelId: "fal-ai/veo3", modality: .video, editor: nil)
+        #expect(PromptCompiler.rememberedModelID(token: compiled.token, text: compiled.text) == "fal-ai/veo3")
+        #expect(PromptCompiler.rememberedModelID(token: compiled.token, text: compiled.text + " again") == nil)
+
+        let tools = try harness()
+        let call: [String: Any] = ["sourceVideoMediaRef": "clip", "compileToken": compiled.token, "prompt": compiled.text]
+        let tasks = tools.executor.compiledModelTasks(call)
+        #expect(tasks.contains(.videoFromText) && !tasks.contains(.videoExtend))
+        #expect(tools.executor.videoRequestTask(compiled: call) == .videoEdit)
+        #expect(tools.executor.compiledModelTasks(["compileToken": "forged", "prompt": compiled.text]).isEmpty)
+    }
+
     // MARK: - The user's own model choices
 
     @Test("Always in This Project is offered only for a model the use case can prefer and doesn't prefer yet")
