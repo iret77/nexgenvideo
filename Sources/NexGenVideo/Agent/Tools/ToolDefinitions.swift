@@ -886,7 +886,7 @@ enum ToolDefinitions {
                     "prompt": ["type": "string", "description": "Text description of the video to generate"],
                     "shotId": ["type": "string", "description": "The exact shotId returned by compile_prompt, including the literal 'none' for free generation."],
                     "name": ["type": "string", "description": "Display name for the asset in the media library. Defaults to first 30 chars of prompt."],
-                    "model": ["type": "string", "description": "Model ID (e.g. 'veo3.1-fast'). Use list_models to see options. Defaults to first available model."],
+                    "model": ["type": "string", "description": "Model ID (e.g. 'veo3.1-fast'). Use list_models to see options. Defaults to the project's preferred model for the request's use case (text, start frame, first and last frame, references or source video), then the first model of that setup."],
                     "duration": [
                         "anyOf": [
                             ["type": "integer", "minimum": 1, "maximum": ToolIntegerArgument.maximumFrame] as [String: Any],
@@ -918,7 +918,7 @@ enum ToolDefinitions {
                     "prompt": ["type": "string", "description": "Unchanged compiledPrompt returned by compile_prompt or compile_storyboard_sketch."],
                     "shotId": ["type": "string", "description": "The exact shotId returned by compile_prompt or compile_storyboard_sketch, including the literal 'none' for free generation and Storyboard v2 sketches."],
                     "name": ["type": "string", "description": "Display name for the asset in the media library. Defaults to first 30 chars of prompt."],
-                    "model": ["type": "string", "description": "Model ID (e.g. 'nano-banana-pro'). Use list_models to see options. Defaults to first available model."],
+                    "model": ["type": "string", "description": "Model ID (e.g. 'nano-banana-pro'). Use list_models to see options. Defaults to the project's preferred model for the request's use case (generation, editing with references or inpainting with a mask), then the first model of that setup."],
                     "aspectRatio": ["type": "string", "description": "Aspect ratio (e.g. '16:9', '9:16')"],
                     "resolution": ["type": "string", "description": "Resolution (e.g. '2K', '4K')"],
                     "quality": ["type": "string", "description": "Image quality (e.g. 'low', 'medium', 'high'). Only supported by some models — see list_models."],
@@ -945,7 +945,7 @@ enum ToolDefinitions {
                     "prompt": ["type": "string", "description": "Required for TTS (the text to speak) and text-to-music (style/mood/genre; MiniMax needs ≥10 chars). For Lyria 3 Pro, include lyrics, tempo, language, and vocal style directly in the prompt. Optional style guide for video-to-music models."],
                     "shotId": ["type": "string", "description": "The exact shotId returned by compile_prompt; use the literal 'none' for audio that belongs to no pipeline shot."],
                     "name": ["type": "string", "description": "Display name for the asset in the media library. Defaults to first 30 chars of prompt."],
-                    "model": ["type": "string", "description": "Model ID. Use list_models with type='audio' to see options and their 'inputs'. Defaults to the first model."],
+                    "model": ["type": "string", "description": "Model ID. Use list_models with type='audio' to see options and their 'inputs'. With voice it defaults to the project's preferred speech model, with lyrics or instrumental to the preferred music model, then the first model of that setup; otherwise to the first audio model, so name the model."],
                     "voice": ["type": "string", "description": "TTS only. Voice preset name. list_models shows voicesSample (first 3) + voiceCount; any voice supported by the model is accepted. Defaults to the model's defaultVoice. Ignored by music models."],
                     "lyrics": ["type": "string", "description": "MiniMax Music only. Lyrics with optional [Verse]/[Chorus] section tags. If omitted and instrumental=false, MiniMax auto-writes lyrics from the prompt."],
                     "styleInstructions": ["type": "string", "description": "Gemini TTS only. Optional delivery instructions (e.g. 'warm and slow', 'British accent')."],
@@ -965,7 +965,7 @@ enum ToolDefinitions {
             inputSchema: objectSchema(
                 properties: [
                     "mediaRef": ["type": "string", "description": "ID of the video or image asset to upscale"],
-                    "model": ["type": "string", "description": "Upscaler model ID from list_models. Defaults to the first model that supports the source and target."],
+                    "model": ["type": "string", "description": "Upscaler model ID from list_models. Defaults to the project's preferred upscaler, then the setup's first, when it supports the source and target; otherwise the first model that does."],
                     "targetResolution": ["type": "string", "enum": ["8K"], "description": "Optional output target. Use list_models to confirm the selected model and source dimensions support it."],
                     "sourceClipId": ["type": "string", "description": "Optional. Video clip id (from get_timeline) referencing mediaRef. When set and the clip is trimmed, only the clip's visible range is upscaled, not the full source."],
                 ],

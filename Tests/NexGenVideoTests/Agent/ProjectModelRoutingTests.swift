@@ -188,6 +188,56 @@ struct ProjectModelRoutingTests {
         #expect(plain["project_preference"] == nil)
     }
 
+    // MARK: - generate_* without a model
+
+    @Test("a generate call without a model uses the runnable project preference, then the setup default")
+    func generateDefaultPrecedence() throws {
+        let tools = try harness()
+        func pick(_ requested: String? = nil, task: GenerationTask? = .videoFromText,
+                  available: [String] = ProjectModelRoutingTests.modelIDs) -> String? {
+            tools.executor.generationModelID(
+                requested: requested, task: task, editor: tools.editor, available: available, fallback: "catalog-first")
+        }
+        #expect(pick() == Self.automatic[0], "setup default without a project preference")
+
+        tools.editor.projectModelPreferences = ProjectModelPreferences([.videoFromText: "fal-ai/veo3"])
+        #expect(pick() == "fal-ai/veo3", "the project preference comes first")
+        #expect(tools.executor.routedModelID(for: .videoFromText, editor: tools.editor) == "fal-ai/veo3")
+        #expect(pick(Self.automatic[1]) == Self.automatic[1], "an explicit model wins")
+        #expect(pick(task: .music) == "catalog-first", "no setup serves the task")
+        #expect(pick(task: nil) == "catalog-first", "the request names no single use case")
+        #expect(pick(available: ["fal-ai/other"]) == "catalog-first", "the tool doesn't offer the routed model")
+
+        tools.editor.projectModelPreferences = ProjectModelPreferences([.videoFromText: Self.outsideSetup])
+        #expect(pick() == Self.automatic[0], "a preference outside the user's setups falls back to the setup default")
+        tools.editor.projectModelPreferences = ProjectModelPreferences([.videoFromText: "fal-ai/retired-model"])
+        #expect(pick() == Self.automatic[0], "a preference missing from the catalog falls back to the setup default")
+    }
+
+    @Test("a request's inputs name the use case whose model it defaults to")
+    func requestTasks() {
+        #expect(ToolExecutor.videoRequestTask(["prompt": "dawn"]) == .videoFromText)
+        #expect(ToolExecutor.videoRequestTask(["startFrameMediaRef": "a"]) == .videoFromStartFrame)
+        #expect(ToolExecutor.videoRequestTask(["startFrameMediaRef": "a", "endFrameMediaRef": "b"]) == .videoFromFirstLastFrame)
+        #expect(ToolExecutor.videoRequestTask(["referenceImageMediaRefs": ["a"]]) == .videoFromReferences)
+        #expect(ToolExecutor.videoRequestTask(["sourceVideoMediaRef": "a", "startFrameMediaRef": "b"]) == .videoEdit)
+        #expect(GenerationTaskInference.video(
+            startFrame: false, endFrame: false, references: false, sourceVideo: true, extendsSource: true) == .videoExtend)
+        #expect(GenerationTaskInference.image(mask: true, references: true) == .imageInpaint)
+        #expect(GenerationTaskInference.image(mask: false, references: true) == .imageEdit)
+        #expect(GenerationTaskInference.image(mask: false, references: false) == .imageConcept)
+        #expect(ToolExecutor.audioRequestTask(["voice": "Rachel"]) == .speech)
+        #expect(ToolExecutor.audioRequestTask(["lyrics": "la la"]) == .music)
+        #expect(ToolExecutor.audioRequestTask(["instrumental": false]) == .music)
+        #expect(ToolExecutor.audioRequestTask(["prompt": "rain on a tin roof"]) == nil)
+        #expect(GenerationTaskInference.upscale(video: true) == .videoUpscale)
+        #expect(GenerationTaskInference.upscale(video: false) == .imageUpscale)
+        #expect(GenerationTaskInference.shot(.none) == [.videoFromText, .videoFromReferences])
+        #expect(GenerationTaskInference.shot(.predecessorFrame) == [.videoFromStartFrame])
+        #expect(GenerationTaskInference.shot(.startEnd) == [.videoFromFirstLastFrame])
+        #expect(GenerationTaskInference.shot(.nativeExtension) == [.videoExtend])
+    }
+
     // MARK: - propose_model
 
     @Test("propose_model's schema rejects unknown fields, unknown tasks and missing or empty values")
