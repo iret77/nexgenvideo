@@ -232,19 +232,81 @@ struct ProjectModelRoutingTests {
         tools.editor.agentService.rememberOneTimeModelChoice(choice)
 
         let origin = ToolCallOrigin.inAppChat(sessionID: session)
-        func pick(_ origin: ToolCallOrigin, _ task: GenerationTask = .videoFromText) -> String? {
-            tools.executor.generationModelID(requested: nil, task: task, editor: tools.editor, origin: origin,
-                                             available: Self.modelIDs, fallback: nil)
+        let service = tools.editor.agentService
+        /// One generation tool call: it picks its model, then ends with `result`, or hands its job to a spend card.
+        func job(_ origin: ToolCallOrigin, _ result: ToolResult = .ok("Generated."),
+                 handOff: Bool = false) async throws -> String? {
+            var picked: String?
+            _ = try await tools.executor.finishingOneTimeModelChoices(tools.editor) {
+                picked = tools.executor.generationModelID(
+                    requested: nil, task: .videoFromText, editor: tools.editor, origin: origin,
+                    available: Self.modelIDs, fallback: nil)
+                if handOff { OneTimeModelJob.current?.isHandedOff = true }
+                return result
+            }
+            return picked
         }
-        #expect(pick(.inAppChat(sessionID: UUID())) == "fal-ai/veo3", "another chat keeps the project's model")
-        #expect(pick(.direct) == "fal-ai/veo3")
-        #expect(pick(origin) == kling, "the matching generation uses the one-time model")
+        #expect(try await job(.inAppChat(sessionID: UUID())) == "fal-ai/veo3", "another chat keeps the project's model")
+        #expect(try await job(.direct) == "fal-ai/veo3")
+        #expect(try await job(origin, .error("Provider failed.")) == kling, "the matching generation uses the one-time model")
+        #expect(try await job(origin, .error("Provider failed.")) == kling, "a failed generation keeps it for the retry")
 
-        _ = try await tools.executor.finishingOneTimeModelChoices(tools.editor, origin: origin) { .error("Provider failed.") }
-        #expect(pick(origin) == kling, "a failed generation keeps it for the retry")
-        _ = try await tools.executor.finishingOneTimeModelChoices(tools.editor, origin: origin) { .ok("Generated.") }
-        #expect(tools.editor.agentService.oneTimeModelChoices.isEmpty)
-        #expect(pick(origin) == "fal-ai/veo3", "the next job uses the project's model again")
+        #expect(try await job(origin, .suspended("The spend approval card is open."), handOff: true) == kling)
+        let cardJob = try #require(service.oneTimeModelChoices.first?.reservedBy, "the open card keeps it for its job")
+        #expect(try await job(origin) == "fal-ai/veo3", "another job meanwhile routes as usual")
+        service.finishOneTimeModelJob(cardJob, succeeded: false)
+        #expect(service.oneTimeModelChoices.first?.reservedBy == nil, "a failed or declined card run releases it")
+
+        #expect(try await job(origin) == kling)
+        #expect(service.oneTimeModelChoices.isEmpty, "the successful generation used it up")
+        #expect(try await job(origin) == "fal-ai/veo3", "the next job uses the project's model again")
+    }
+
+    @Test("the spend card's approved run, not its opening, ends a This Time Only choice")
+    func spendCardRunSettlesTheOneTimeChoice() async throws {
+        let tools = try harness()
+        let service = tools.editor.agentService
+        let session = UUID()
+        let kling = "fal-ai/kling-video/v2.5-turbo/pro/text-to-video"
+        let origin = ToolCallOrigin.inAppChat(sessionID: session)
+        let option = SpendOption(modelId: kling, modelName: "Kling",
+                                 target: .init(modelId: kling, provider: .fal, endpoint: kling, binding: nil),
+                                 requiresCatalogAvailability: false)
+        var outcome = ToolResult.error("Provider failed.")
+        /// A generate call that takes the one-time model and opens the spend card for it.
+        func openCard() async throws {
+            let result = try await tools.executor.finishingOneTimeModelChoices(tools.editor) {
+                #expect(tools.executor.generationModelID(
+                    requested: nil, task: .videoFromText, editor: tools.editor, origin: origin,
+                    available: Self.modelIDs, fallback: nil) == kling)
+                return try await tools.executor.withSpendApproval(
+                    tools.editor, currentModelId: kling, currentModelName: "Kling", actionLabel: "Generate video",
+                    selectionScope: .video, pipelineTool: .generateVideo, origin: origin,
+                    alternatives: { [] }, exactOptions: { [option] }, recommendedTarget: option.target,
+                    execute: { _, _ in outcome })
+            }
+            #expect(result.turnDisposition == .suspendTurn)
+            #expect(service.oneTimeModelChoices.first?.reservedBy != nil, "the open card keeps the choice")
+        }
+        func approve() async {
+            await service.approveSpend(option, recordSelection: false)
+            for _ in 0..<1_000 where service.spendApprovalIsRunning { await Task.yield() }
+            #expect(!service.spendApprovalIsRunning)
+        }
+        service.rememberOneTimeModelChoice(OneTimeModelChoice(sessionID: session, task: .videoFromText, modelID: kling))
+
+        try await openCard()
+        service.declineSpend()
+        #expect(service.oneTimeModelChoices.first?.reservedBy == nil, "a declined card releases it")
+
+        try await openCard()
+        await approve()
+        #expect(service.oneTimeModelChoices.first?.reservedBy == nil, "a failed run releases it for the retry")
+
+        outcome = .ok("Generated.")
+        try await openCard()
+        await approve()
+        #expect(service.oneTimeModelChoices.isEmpty, "the approved run's success used it up")
     }
 
     @Test("a picker starts a job with the model the agent routes to: the project preference, else the setup default")

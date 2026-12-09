@@ -531,22 +531,24 @@ final class AgentService {
         oneTimeModelChoices.append(choice)
     }
 
-    /// The one-time model for a generation of the task in this session; it holds until the generation finishes.
-    func useOneTimeModelChoice(for task: GenerationTask, sessionID: UUID?) -> String? {
-        guard let index = oneTimeModelChoices.firstIndex(where: { $0.sessionID == sessionID && $0.task == task }) else {
-            return nil
-        }
-        oneTimeModelChoices[index].isInUse = true
+    /// The one-time model for a generation job of the task in this session. The job reserves it until its result,
+    /// so another job, such as the next entry of the same batch, routes as usual meanwhile.
+    func reserveOneTimeModelChoice(for task: GenerationTask, sessionID: UUID?, job: UUID) -> String? {
+        guard let index = oneTimeModelChoices.firstIndex(where: {
+            $0.sessionID == sessionID && $0.task == task && $0.reservedBy == nil
+        }) else { return nil }
+        oneTimeModelChoices[index].reservedBy = job
         return oneTimeModelChoices[index].modelID
     }
 
-    /// A successful generation ends the session's one-time choices it used; a failed one keeps them for the retry.
-    func finishOneTimeModelChoices(sessionID: UUID?, succeeded: Bool) {
+    /// A job's result: success ends the one-time choices it reserved; a failure, decline or cancellation releases
+    /// them for the retry.
+    func finishOneTimeModelJob(_ job: UUID, succeeded: Bool) {
         if succeeded {
-            oneTimeModelChoices.removeAll { $0.sessionID == sessionID && $0.isInUse }
+            oneTimeModelChoices.removeAll { $0.reservedBy == job }
         } else {
-            for index in oneTimeModelChoices.indices where oneTimeModelChoices[index].sessionID == sessionID {
-                oneTimeModelChoices[index].isInUse = false
+            for index in oneTimeModelChoices.indices where oneTimeModelChoices[index].reservedBy == job {
+                oneTimeModelChoices[index].reservedBy = nil
             }
         }
     }

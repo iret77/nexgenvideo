@@ -101,6 +101,16 @@ struct OneTimeModelChoice: Equatable, Sendable {
     let sessionID: UUID
     let task: GenerationTask
     let modelID: String
-    /// A running generation uses it; its success ends the choice, a failure keeps it for the retry.
-    var isInUse = false
+    /// The generation job that uses it until the job's result: success ends the choice, a failure, decline or
+    /// cancellation releases it for the retry. Other jobs meanwhile route as usual.
+    var reservedBy: UUID?
+}
+
+/// One generation job: a generation tool call, or one entry of a generation batch.
+@MainActor
+final class OneTimeModelJob {
+    @TaskLocal static var current: OneTimeModelJob?
+    let id = UUID()
+    /// A spend approval or a generation batch took the job over and settles it with the run's result.
+    var isHandedOff = false
 }

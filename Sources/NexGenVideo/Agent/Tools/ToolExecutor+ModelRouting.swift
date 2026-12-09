@@ -11,7 +11,7 @@ extension ToolExecutor {
     }
 
     /// An explicit model wins; without one the user's one-time choice for the task in this chat session, then the
-    /// routed model, when the tool offers it, else `fallback`. The generation uses up a one-time choice either way.
+    /// routed model, when the tool offers it, else `fallback`. The job uses up a one-time choice either way.
     func generationModelID(
         requested: String?,
         task: GenerationTask?,
@@ -20,28 +20,50 @@ extension ToolExecutor {
         available: [String],
         fallback: String?
     ) -> String? {
-        let oneTime = task.flatMap {
-            editor.agentService.useOneTimeModelChoice(for: $0, sessionID: origin.chatSessionID)
-        }
+        let oneTime = task.flatMap { reserveOneTimeModelID(for: $0, editor: editor, origin: origin) }
         if let requested { return requested }
         if let oneTime, available.contains(oneTime) { return oneTime }
         if let task, let routed = routedModelID(for: task, editor: editor), available.contains(routed) { return routed }
         return fallback
     }
 
-    /// Runs a generation tool call; its success ends the one-time model choices it used.
+    /// The chat session's one-time model for the task, reserved for the current generation job; none outside a job.
+    func reserveOneTimeModelID(for task: GenerationTask, editor: EditorViewModel, origin: ToolCallOrigin) -> String? {
+        guard let job = OneTimeModelJob.current else { return nil }
+        return editor.agentService.reserveOneTimeModelChoice(for: task, sessionID: origin.chatSessionID, job: job.id)
+    }
+
+    /// Runs a generation tool call as one job. Its result ends the one-time model choices it reserved, unless a spend
+    /// approval or batch took the job over; then the approved run's result does.
     func finishingOneTimeModelChoices(
         _ editor: EditorViewModel,
-        origin: ToolCallOrigin,
         _ generation: @MainActor () async throws -> ToolResult
     ) async throws -> ToolResult {
-        let sessionID = origin.chatSessionID
+        let job = OneTimeModelJob()
         do {
-            let result = try await generation()
-            editor.agentService.finishOneTimeModelChoices(sessionID: sessionID, succeeded: !result.isError)
+            let result = try await OneTimeModelJob.$current.withValue(job) { try await generation() }
+            if !job.isHandedOff { editor.agentService.finishOneTimeModelJob(job.id, succeeded: !result.isError) }
             return result
         } catch {
-            editor.agentService.finishOneTimeModelChoices(sessionID: sessionID, succeeded: false)
+            if !job.isHandedOff { editor.agentService.finishOneTimeModelJob(job.id, succeeded: false) }
+            throw error
+        }
+    }
+
+    /// A spend approval's run settles the job that opened it: the approved generation's result ends its one-time
+    /// choices, a failure, decline or cancellation releases them.
+    static func settlingOneTimeModelJob(
+        _ job: OneTimeModelJob?,
+        _ editor: EditorViewModel,
+        _ run: @MainActor () async throws -> ToolResult
+    ) async throws -> ToolResult {
+        guard let job else { return try await run() }
+        do {
+            let result = try await run()
+            editor.agentService.finishOneTimeModelJob(job.id, succeeded: !result.isError)
+            return result
+        } catch {
+            editor.agentService.finishOneTimeModelJob(job.id, succeeded: false)
             throw error
         }
     }

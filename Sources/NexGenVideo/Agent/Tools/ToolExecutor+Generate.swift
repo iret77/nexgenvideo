@@ -1030,7 +1030,9 @@ extension ToolExecutor {
                 modelTask: modelTask
             )
         }
-        return try editor.agentService.requestSpendApproval(
+        // The card takes the job over: the approved run's result, not this suspension, settles its one-time choices.
+        let oneTimeJob = OneTimeModelJob.current
+        let suspended = try editor.agentService.requestSpendApproval(
             makeApproval(),
             origin: origin,
             editor: editor,
@@ -1039,10 +1041,17 @@ extension ToolExecutor {
                 editor: editor
             ),
             refresh: makeApproval,
-            cancel: cancel,
+            cancel: { editor in
+                if let oneTimeJob { editor.agentService.finishOneTimeModelJob(oneTimeJob.id, succeeded: false) }
+                cancel(editor)
+            },
             prepare: prepare == nil ? nil : prepareSelected,
-            execute: executeSelected
+            execute: { editor, option in
+                try await Self.settlingOneTimeModelJob(oneTimeJob, editor) { try await executeSelected(editor, option) }
+            }
         )
+        oneTimeJob?.isHandedOff = true
+        return suspended
     }
 
     @MainActor
@@ -3001,7 +3010,7 @@ extension ToolExecutor {
         }
         let selection: UpscaleSelection
         let upscaleTask = GenerationTaskInference.upscale(video: asset.type == .video)
-        let oneTime = editor.agentService.useOneTimeModelChoice(for: upscaleTask, sessionID: origin.chatSessionID)
+        let oneTime = reserveOneTimeModelID(for: upscaleTask, editor: editor, origin: origin)
         if let requested = args.string("model").map({ ModelCatalog.shared.internalId(forLogical: $0) }) {
             guard let match = candidates.first(where: { $0.model.id == requested }) else {
                 let options = candidates.map(\.displayName).joined(separator: ", ")

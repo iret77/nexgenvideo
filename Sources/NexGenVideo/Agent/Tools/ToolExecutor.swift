@@ -1044,28 +1044,28 @@ final class ToolExecutor {
         case .assignStoryboardSketch: return try assignStoryboardSketchTool(editor, args)
         case .generateVideo:
             try await awaitOfferedModels([(.generateVideo, args.string("model"))])
-            return try await finishingOneTimeModelChoices(editor, origin: origin) {
+            return try await finishingOneTimeModelChoices(editor) {
                 try await self.generate(editor, args, type: .video, origin: origin)
             }
         case .generateImage:
             try await awaitOfferedModels([(.generateImage, args.string("model"))])
-            return try await finishingOneTimeModelChoices(editor, origin: origin) {
+            return try await finishingOneTimeModelChoices(editor) {
                 try await self.generate(editor, args, type: .image, origin: origin)
             }
         case .prepareGenerationBatch:
-            return try await finishingOneTimeModelChoices(editor, origin: origin) {
+            return try await finishingOneTimeModelChoices(editor) {
                 try await self.prepareGenerationBatch(editor, args, origin: origin)
             }
         case .getGenerationBatches:
             return try await getGenerationBatches(editor, args)
         case .generateAudio:
             try await awaitOfferedModels([(.generateAudio, args.string("model"))])
-            return try await finishingOneTimeModelChoices(editor, origin: origin) {
+            return try await finishingOneTimeModelChoices(editor) {
                 try await self.generateAudio(editor, args, origin: origin)
             }
         case .upscaleMedia:
             try await awaitOfferedModels([(.upscaleMedia, args.string("model"))])
-            return try await finishingOneTimeModelChoices(editor, origin: origin) {
+            return try await finishingOneTimeModelChoices(editor) {
                 try await self.upscaleMedia(editor, args, origin: origin)
             }
         case .importMedia:   return try await importMedia(editor, args)
