@@ -28,6 +28,7 @@ struct ProductionPlanTechnicalEditor: View {
     @State private var stale = false
     @State private var failure: String?
     @State private var generation = UUID()
+    @State private var modelScope = ProjectModelChoicePlan.Scope.thisTime
 
     private var candidate: PipelineProductionPlanWriter.Candidate? { snapshot?.candidates.first { $0.id == candidateID } }
     private var intent: ShotPlanningDraftV1.ShotIntent? { snapshot?.draft.shots.first { $0.shotID == shotID } }
@@ -71,7 +72,24 @@ struct ProductionPlanTechnicalEditor: View {
         guard let snapshot, let change else { return nil }
         return PipelineProductionPlanWriter.evaluateNative(change, snapshot: snapshot)
     }
-    private var canApply: Bool { editable && evaluation?.canApply == true && change != snapshot?.currentChange }
+    private var canApply: Bool {
+        editable && evaluation?.canApply == true && (change != snapshot?.currentChange || remembersModel)
+    }
+    /// The shot's use case the chosen model serves.
+    private var preferenceTask: GenerationTask? {
+        guard delivery == .providerVideo, let candidate else { return nil }
+        let listing = ModelPreferences.shared.state.index.listing(candidate.modelID)
+        return GenerationTaskInference.shot(conditioning).first { listing?.tasks.contains($0) == true }
+    }
+    private var offersProjectScope: Bool {
+        guard let candidate, let task = preferenceTask else { return false }
+        let preferences = ModelPreferences.shared
+        return ProjectModelRouting.canPrefer(
+            candidate.modelID, for: task, preferences: editor.projectModelPreferences,
+            state: preferences.state, isEnabled: { preferences.isEnabled($0) }
+        )
+    }
+    private var remembersModel: Bool { modelScope == .always && offersProjectScope }
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
@@ -148,6 +166,13 @@ struct ProductionPlanTechnicalEditor: View {
                         Text("\(candidate.displayName) · \(candidate.offering.providerID)").tag(Optional(candidate.id))
                     }
                 }.labelsHidden().reviewAcceptanceProbe("production.technical.model", state: editable, text: candidateID ?? "")
+            }
+            if offersProjectScope {
+                LabeledContent("Use") {
+                    Picker("Use", selection: $modelScope) {
+                        ForEach(ProjectModelChoicePlan.Scope.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }.labelsHidden().reviewAcceptanceProbe("production.technical.modelScope", state: editable, text: modelScope.rawValue)
+                }
             }
             if snapshot.candidates.isEmpty {
                 Text("No connected provider currently offers a verified video model. Connect a provider and refresh its models in Settings.")
@@ -246,7 +271,9 @@ struct ProductionPlanTechnicalEditor: View {
             guard !Task.isCancelled, generation == token, editor.workingRoot == home else { return }
             snapshot = value; stale = false
             let current = value.currentChange
-            delivery = current.delivery; candidateID = current.candidateID; modeID = current.modeID
+            delivery = current.delivery; modeID = current.modeID
+            candidateID = current.candidateID
+                ?? (current.delivery == .providerVideo ? preferredCandidateID(value, conditioning: current.conditioning) : nil)
             conditioning = current.conditioning; resolution = current.resolution
             nativeDuration = current.nativeDurationTicks.map {
                 ProductionTimeEntry.seconds($0, timebase: value.projection.timebase)
@@ -273,13 +300,34 @@ struct ProductionPlanTechnicalEditor: View {
         } catch { if generation == token && !applying { stale = true } }
     }
 
+    /// The offered candidate of the project's preferred model for the shot's use case.
+    private func preferredCandidateID(
+        _ snapshot: PipelineProductionPlanWriter.CandidateSnapshot,
+        conditioning: PipelineProductionPlanWriter.Conditioning
+    ) -> String? {
+        let preferences = ModelPreferences.shared
+        for task in GenerationTaskInference.shot(conditioning) {
+            let route = ProjectModelRouting.route(
+                for: task, preferences: editor.projectModelPreferences, state: preferences.state,
+                isEnabled: { preferences.isEnabled($0) }
+            )
+            guard route.source == .project, let preferredID = route.preferredID else { continue }
+            if let match = snapshot.candidates.first(where: { $0.modelID == preferredID }) { return match.id }
+        }
+        return nil
+    }
+
     private func apply() {
         guard canApply, let snapshot, let change else { return }
+        let remembered = remembersModel ? candidate.flatMap { item in preferenceTask.map { (item.modelID, $0) } } : nil
         applying = true; failure = nil
         Task {
             defer { applying = false }
             do {
-                _ = try await PipelineProductionPlanWriter.applyNative(change, snapshot: snapshot, editor: editor)
+                if change != snapshot.currentChange {
+                    _ = try await PipelineProductionPlanWriter.applyNative(change, snapshot: snapshot, editor: editor)
+                }
+                if let remembered, editor.workingRoot == home { editor.setPreferredModel(remembered.0, for: remembered.1) }
                 if editor.workingRoot == home { dismiss() }
             } catch {
                 guard editor.workingRoot == home else { return }
