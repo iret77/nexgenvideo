@@ -1,0 +1,65 @@
+import Foundation
+
+/// The project's preferred model per production task, kept in its own package-root file.
+struct ProjectModelPreferences: Sendable, Equatable {
+    static let filename = "model-preferences.json"
+    static let schema = 1
+
+    private struct Stored: Codable {
+        let schema: Int
+        let preferred: [String: String]
+    }
+
+    /// Internal catalog model IDs keyed by `GenerationTask` raw value; keys this build doesn't know are kept.
+    private(set) var entries: [String: String] = [:]
+    /// Bytes this build can't read (a newer schema or damage), written back unchanged until the user replaces them.
+    private(set) var unreadable: Data?
+
+    init() {}
+
+    init(_ preferred: [GenerationTask: String]) {
+        for (task, id) in preferred where !id.isEmpty { entries[task.rawValue] = id }
+    }
+
+    var isUnreadable: Bool { unreadable != nil }
+
+    func modelID(for task: GenerationTask) -> String? { entries[task.rawValue] }
+
+    /// Setting or clearing any task replaces unreadable saved preferences.
+    mutating func setModelID(_ id: String?, for task: GenerationTask) {
+        if unreadable != nil {
+            unreadable = nil
+            entries = [:]
+        }
+        entries[task.rawValue] = id.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    static func decode(_ data: Data) -> ProjectModelPreferences {
+        var result = ProjectModelPreferences()
+        if let stored = try? JSONDecoder().decode(Stored.self, from: data), stored.schema == schema {
+            result.entries = stored.preferred.filter { !$0.value.isEmpty }
+        } else {
+            result.unreadable = data
+        }
+        return result
+    }
+
+    /// `nil` when there is nothing to store, so a project without preferences keeps no file.
+    func encoded() throws -> Data? {
+        if let unreadable { return unreadable }
+        guard !entries.isEmpty else { return nil }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return try encoder.encode(Stored(schema: Self.schema, preferred: entries))
+    }
+
+    /// A missing file means no preferences; a file that exists but can't be read fails like other package files.
+    static func read(in root: URL) throws -> ProjectModelPreferences {
+        let url = root.appendingPathComponent(filename)
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true,
+              url.standardizedFileURL.resolvingSymlinksInPath().deletingLastPathComponent().path
+                == root.standardizedFileURL.resolvingSymlinksInPath().path else { return ProjectModelPreferences() }
+        return decode(try Data(contentsOf: url))
+    }
+}

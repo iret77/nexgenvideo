@@ -9,6 +9,7 @@ private struct ProjectEditableContents: Sendable {
     var generationLog: GenerationLog?
     var thumbnail: Data?
     var effectResourceProblems: [ProjectEffectResources.Problem]
+    var modelPreferences: ProjectModelPreferences
 }
 
 private struct ProjectPackageContents: Sendable {
@@ -19,6 +20,7 @@ private struct ProjectPackageContents: Sendable {
     var workingCopyKey: String
     var workingCopy: ProjectWorkingCopy.OpenResult
     var effectResourceProblems: [ProjectEffectResources.Problem]
+    var modelPreferences: ProjectModelPreferences
 }
 
 private struct ProjectPackageSnapshot: Sendable {
@@ -32,6 +34,7 @@ private struct ProjectPackageSnapshot: Sendable {
     var packDeclaration: ProjectPackGate.MutationDeclaration
     var packVerificationRoot: URL
     var editorState: Data
+    var modelPreferences: ProjectModelPreferences
 }
 
 private enum PackBindingFinalization: Equatable {
@@ -64,6 +67,7 @@ final class VideoProject: NSDocument {
     private nonisolated(unsafe) var loadedEffectResourceProblems: [ProjectEffectResources.Problem] = []
     private nonisolated(unsafe) var loadedWorkingCopyKey: String?
     private nonisolated(unsafe) var loadedWorkingCopy: ProjectWorkingCopy.OpenResult?
+    private nonisolated(unsafe) var loadedModelPreferences: ProjectModelPreferences?
 
     /// Captured on main thread before writes may continue off-main.
     private nonisolated(unsafe) var snapshotTimeline: Data?
@@ -127,6 +131,7 @@ final class VideoProject: NSDocument {
         loadedEffectResourceProblems = contents.effectResourceProblems
         loadedWorkingCopyKey = contents.workingCopyKey
         loadedWorkingCopy = contents.workingCopy
+        loadedModelPreferences = contents.modelPreferences
         Log.project.notice(
             "read ok tracks=\(self.loadedTimeline?.tracks.count ?? 0)",
             telemetry: "Project read",
@@ -174,7 +179,8 @@ final class VideoProject: NSDocument {
             thumbnail: contents.thumbnail,
             workingCopyKey: key,
             workingCopy: workingCopy,
-            effectResourceProblems: contents.effectResourceProblems
+            effectResourceProblems: contents.effectResourceProblems,
+            modelPreferences: contents.modelPreferences
         )
     }
 
@@ -223,13 +229,15 @@ final class VideoProject: NSDocument {
         }
         _ = try ChatSessionStore.loadThrowing(from: root)
         let thumbnail = try optionalData(Project.thumbnailFilename, in: root)
+        let modelPreferences = try ProjectModelPreferences.read(in: root)
 
         return ProjectEditableContents(
             timeline: ProjectEditorState.restoring(ProjectEditorState.read(in: root), to: resources.timeline),
             manifest: manifest,
             generationLog: generationLog,
             thumbnail: thumbnail,
-            effectResourceProblems: resources.problems
+            effectResourceProblems: resources.problems,
+            modelPreferences: modelPreferences
         )
     }
 
@@ -413,7 +421,8 @@ final class VideoProject: NSDocument {
         guard let data = snapshotTimeline,
               let packDeclaration = snapshotPackDeclaration,
               let packVerificationRoot = snapshotPackVerificationRoot,
-              let editorState = snapshotEditorState else {
+              let editorState = snapshotEditorState,
+              let modelPreferences = snapshotModelPreferences else {
             Log.project.error("save: prepared snapshot is incomplete at write()")
             throw CocoaError(.fileWriteUnknown)
         }
@@ -429,7 +438,8 @@ final class VideoProject: NSDocument {
                 mintNewIdentity: snapshotMintNewIdentity,
                 packDeclaration: packDeclaration,
                 packVerificationRoot: packVerificationRoot,
-                editorState: editorState
+                editorState: editorState,
+                modelPreferences: modelPreferences
             ),
             to: url,
             sourceURL: snapshotSourceProjectURL
@@ -448,6 +458,7 @@ final class VideoProject: NSDocument {
             try requireEditableWorkingCopy()
             snapshotTimeline = try JSONEncoder().encode(editorViewModel.timeline)
             snapshotEditorState = try ProjectEditorState.capture(editorViewModel.timeline)
+            snapshotModelPreferences = editorViewModel.projectModelPreferences
             snapshotManifest = try JSONEncoder().encode(editorViewModel.mediaManifest)
             snapshotGenerationLog = try JSONEncoder().encode(editorViewModel.generationLog)
             var chatFiles: [(name: String, data: Data)] = []
@@ -475,6 +486,7 @@ final class VideoProject: NSDocument {
     private nonisolated func clearSaveSnapshot() {
         snapshotTimeline = nil
         snapshotEditorState = nil
+        snapshotModelPreferences = nil
         snapshotManifest = nil
         snapshotGenerationLog = nil
         snapshotThumbnail = nil
@@ -518,7 +530,8 @@ final class VideoProject: NSDocument {
             generationLog: try JSONEncoder().encode(editorViewModel.generationLog),
             thumbnail: cachedThumbnail,
             chatSessionFiles: chatFiles,
-            editorState: try ProjectEditorState.capture(editorViewModel.timeline)
+            editorState: try ProjectEditorState.capture(editorViewModel.timeline),
+            modelPreferences: editorViewModel.projectModelPreferences
         )
         try ProjectWorkingCopy.checkpoint(key: key, snapshot: snapshot)
     }
@@ -567,7 +580,8 @@ final class VideoProject: NSDocument {
                     generationLog: snapshot.generationLog,
                     thumbnail: snapshot.thumbnail,
                     chatSessionFiles: snapshot.chatSessionFiles,
-                    editorState: snapshot.editorState
+                    editorState: snapshot.editorState,
+                    modelPreferences: snapshot.modelPreferences
                 )
             )
             try ProjectWorkingCopy.persist(
@@ -602,6 +616,12 @@ final class VideoProject: NSDocument {
         }
         _ = try ProjectEffectResources.capture(timeline: portableTimeline, projectRoot: staging)
         try snapshot.editorState.write(to: staging.appendingPathComponent(ProjectEditorState.filename), options: .atomic)
+        let preferencesURL = staging.appendingPathComponent(ProjectModelPreferences.filename)
+        if let preferences = try snapshot.modelPreferences.encoded() {
+            try preferences.write(to: preferencesURL, options: .atomic)
+        } else if fm.fileExists(atPath: preferencesURL.path) {
+            try fm.removeItem(at: preferencesURL)
+        }
         try portableData.write(
             to: staging.appendingPathComponent(Project.timelineFilename),
             options: .atomic
@@ -758,6 +778,10 @@ final class VideoProject: NSDocument {
             editorViewModel.timeline = loaded
             loadedTimeline = nil
         }
+        if let loaded = loadedModelPreferences {
+            editorViewModel.projectModelPreferences = loaded
+            loadedModelPreferences = nil
+        }
         editorViewModel.applyDefaultWorkspaceFocus()
         editorViewModel.undoManager = undoManager
         if let loadedWorkingCopyKey, let loadedWorkingCopy, let fileURL {
@@ -895,6 +919,7 @@ final class VideoProject: NSDocument {
             editorViewModel.effectResourceProblems = contents.effectResourceProblems
             editorViewModel.mediaManifest = contents.manifest ?? MediaManifest()
             editorViewModel.generationLog = contents.generationLog ?? GenerationLog()
+            editorViewModel.projectModelPreferences = contents.modelPreferences
             cachedThumbnail = contents.thumbnail
             editorViewModel.agentService.loadSessions(from: home)
             editorViewModel.mediaAssets.removeAll()
@@ -1042,6 +1067,7 @@ final class VideoProject: NSDocument {
 
     private(set) var draftCheckpointTask: Task<Void, Never>?
     private nonisolated(unsafe) var snapshotEditorState: Data?
+    private nonisolated(unsafe) var snapshotModelPreferences: ProjectModelPreferences?
     private(set) var generationRestorationTask: Task<Void, Never>?
 
 }
