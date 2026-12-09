@@ -469,6 +469,10 @@ final class AgentService {
     @ObservationIgnored
     private(set) var oneTimeModelChoices: [OneTimeModelChoice] = []
 
+    /// Per presented generation batch, the jobs of its entries that reserved a one-time choice, by batch item.
+    @ObservationIgnored
+    private var oneTimeBatchJobs: [String: [String: UUID]] = [:]
+
     @ObservationIgnored
     private var diagnosticCaptureScheduled = false
 
@@ -551,6 +555,13 @@ final class AgentService {
                 oneTimeModelChoices[index].reservedBy = nil
             }
         }
+    }
+
+    /// A presented batch holds its entries' jobs, by batch item, until it settles.
+    func holdOneTimeModelJobs(_ jobs: [String: UUID], forBatch batchID: String) {
+        let reserving = jobs.filter { entry in oneTimeModelChoices.contains { $0.reservedBy == entry.value } }
+        guard !reserving.isEmpty else { return }
+        oneTimeBatchJobs[batchID] = reserving
     }
 
     func abandonDialog() {
@@ -2097,6 +2108,7 @@ final class AgentService {
 
     func replaceGenerationBatchPresentation(oldID: String, newID: String) {
         if let origin = generationBatchOrigins.removeValue(forKey: oldID) { generationBatchOrigins[newID] = origin }
+        if let jobs = oneTimeBatchJobs.removeValue(forKey: oldID) { oneTimeBatchJobs[newID] = jobs }
         workIntervals.rekey("batch-wait:\(oldID)", to: "batch-wait:\(newID)")
     }
 
@@ -2106,7 +2118,12 @@ final class AgentService {
             category: .provider)
     }
 
-    func completeGenerationBatch(_ batchID: String, message: String) {
+    /// The batch settled or was declined. Its completed items end the one-time choices their jobs reserved; every
+    /// other item releases them.
+    func completeGenerationBatch(_ batchID: String, message: String, completedItemIDs: Set<String> = []) {
+        for (itemID, job) in oneTimeBatchJobs.removeValue(forKey: batchID) ?? [:] {
+            finishOneTimeModelJob(job, succeeded: completedItemIDs.contains(itemID))
+        }
         closeWorkInterval("batch-wait:\(batchID)")
         closeWorkInterval("batch-run:\(batchID)")
         guard let stored = generationBatchOrigins.removeValue(forKey: batchID) else { return }
@@ -3539,6 +3556,7 @@ final class AgentService {
         dialogOrigins.removeAll()
         dialogActivities.removeAll()
         oneTimeModelChoices.removeAll()
+        oneTimeBatchJobs.removeAll()
         abandonGateApproval()
         abandonSpendApproval()
         abandonRunningSpend()

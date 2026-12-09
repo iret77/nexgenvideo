@@ -79,37 +79,51 @@ extension ToolExecutor {
         var items: [GenerationBatch.Item] = []
         var recoveries: [String: GenerationBatchRecovery] = [:]
         var phase: String?
-        try await GenerationBatchPreparation.$current.withValue(collector) {
-            for entry in entries {
-                guard let toolName = entry["tool"] as? String, let tool = ToolName(rawValue: toolName),
-                      [.generateImage, .generateVideo].contains(tool), let purpose = entry["purpose"] as? String,
-                      !purpose.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, purpose.count <= 160,
-                      let rawRequest = entry["request"] as? [String: Any] else { throw ToolError("A batch item is incomplete.") }
-                if let root = DataRootResolver.dataRoot(of: home) {
-                    let actualPhase = try currentPhaseIfEnforced(tool: tool, editor: editor, dataRoot: root)
-                    if !items.isEmpty, actualPhase != phase { throw ToolError("One generation batch cannot cross pipeline phases.") }
-                    phase = actualPhase
+        // Each entry is its own job, so a one-time model choice goes to the first matching entry only.
+        var oneTimeJobs: [String: UUID] = [:]
+        do {
+            try await GenerationBatchPreparation.$current.withValue(collector) {
+                for entry in entries {
+                    guard let toolName = entry["tool"] as? String, let tool = ToolName(rawValue: toolName),
+                          [.generateImage, .generateVideo].contains(tool), let purpose = entry["purpose"] as? String,
+                          !purpose.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, purpose.count <= 160,
+                          let rawRequest = entry["request"] as? [String: Any] else { throw ToolError("A batch item is incomplete.") }
+                    if let root = DataRootResolver.dataRoot(of: home) {
+                        let actualPhase = try currentPhaseIfEnforced(tool: tool, editor: editor, dataRoot: root)
+                        if !items.isEmpty, actualPhase != phase { throw ToolError("One generation batch cannot cross pipeline phases.") }
+                        phase = actualPhase
+                    }
+                    let request = try expandingIdPrefixes(in: rawRequest, editor: editor)
+                    let count = collector.entries.count
+                    let itemID = UUID().uuidString
+                    let entryJob = OneTimeModelJob()
+                    oneTimeJobs[itemID] = entryJob.id
+                    _ = try await OneTimeModelJob.$current.withValue(entryJob) {
+                        try await generate(editor, request, type: tool == .generateImage ? .image : .video, origin: origin)
+                    }
+                    guard collector.entries.count == count + 1, let prepared = collector.entries.last else {
+                        throw ToolError("The batch item did not produce exactly one prepared request.")
+                    }
+                    try scope.requireCurrent(editor: editor)
+                    items.append(.init(id: itemID, purpose: purpose, package: prepared.package))
+                    recoveries[itemID] = prepared.recovery
                 }
-                let request = try expandingIdPrefixes(in: rawRequest, editor: editor)
-                let count = collector.entries.count
-                _ = try await generate(editor, request, type: tool == .generateImage ? .image : .video, origin: origin)
-                guard collector.entries.count == count + 1, let prepared = collector.entries.last else {
-                    throw ToolError("The batch item did not produce exactly one prepared request.")
-                }
-                try scope.requireCurrent(editor: editor)
-                let itemID = UUID().uuidString
-                items.append(.init(id: itemID, purpose: purpose, package: prepared.package))
-                recoveries[itemID] = prepared.recovery
             }
+            let batch = try GenerationBatch(payload: .init(nonce: nonce, projectKey: projectKey, phase: phase,
+                items: items, requestSHA256: requestHash))
+            editor.agentPanelVisible = true
+            let presented = try editor.agentService.presentGenerationBatch(
+                batch,
+                recoveries: recoveries,
+                origin: origin,
+                editor: editor
+            )
+            editor.agentService.holdOneTimeModelJobs(oneTimeJobs, forBatch: batch.id)
+            return presented
+        } catch {
+            // Preparation aborted: no entry ran, so every reserved one-time choice stays for the retry.
+            for job in oneTimeJobs.values { editor.agentService.finishOneTimeModelJob(job, succeeded: false) }
+            throw error
         }
-        let batch = try GenerationBatch(payload: .init(nonce: nonce, projectKey: projectKey, phase: phase,
-            items: items, requestSHA256: requestHash))
-        editor.agentPanelVisible = true
-        return try editor.agentService.presentGenerationBatch(
-            batch,
-            recoveries: recoveries,
-            origin: origin,
-            editor: editor
-        )
     }
 }

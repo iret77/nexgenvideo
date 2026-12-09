@@ -309,6 +309,33 @@ struct ProjectModelRoutingTests {
         #expect(service.oneTimeModelChoices.isEmpty, "the approved run's success used it up")
     }
 
+    @Test("a one-time choice goes to the first matching batch entry and ends with that item's result")
+    func oneTimeChoiceInABatch() {
+        let service = AgentService()
+        let session = UUID()
+        let kling = "fal-ai/kling-video/v2.5-turbo/pro/text-to-video"
+        service.rememberOneTimeModelChoice(OneTimeModelChoice(sessionID: session, task: .videoFromText, modelID: kling))
+        let first = UUID(), second = UUID()
+        #expect(service.reserveOneTimeModelChoice(for: .videoFromText, sessionID: session, job: first) == kling)
+        #expect(service.reserveOneTimeModelChoice(for: .videoFromText, sessionID: session, job: second) == nil,
+                "the second entry of the same use case routes as usual")
+
+        service.holdOneTimeModelJobs(["item-1": first, "item-2": second], forBatch: "batch-a")
+        service.replaceGenerationBatchPresentation(oldID: "batch-a", newID: "batch-b")
+        service.completeGenerationBatch("batch-b", message: "Declined.")
+        #expect(service.oneTimeModelChoices.first?.reservedBy == nil, "a declined batch releases it")
+
+        #expect(service.reserveOneTimeModelChoice(for: .videoFromText, sessionID: session, job: first) == kling)
+        service.holdOneTimeModelJobs(["item-1": first], forBatch: "batch-c")
+        service.completeGenerationBatch("batch-c", message: "Settled.", completedItemIDs: ["item-2"])
+        #expect(service.oneTimeModelChoices.first?.reservedBy == nil, "a failed item releases it for the retry")
+
+        #expect(service.reserveOneTimeModelChoice(for: .videoFromText, sessionID: session, job: first) == kling)
+        service.holdOneTimeModelJobs(["item-1": first], forBatch: "batch-d")
+        service.completeGenerationBatch("batch-d", message: "Settled.", completedItemIDs: ["item-1"])
+        #expect(service.oneTimeModelChoices.isEmpty, "the completed item used it up")
+    }
+
     @Test("a picker starts a job with the model the agent routes to: the project preference, else the setup default")
     func pickerFollowsTheRoute() throws {
         let tools = try harness()
