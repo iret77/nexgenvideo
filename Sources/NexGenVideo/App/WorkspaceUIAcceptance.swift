@@ -38,6 +38,7 @@ enum WorkspaceUIAcceptance {
         app.mainMenu = menu
         BundledFonts.register()
         let evidenceURL = URL(fileURLWithPath: evidencePath, isDirectory: true)
+        NativeAcceptanceStallGuard.start(evidence: evidenceURL, scale: scale)
         emit("started", scale: scale, fields: [
             "case": ProcessInfo.processInfo.environment["NGV_WORKSPACE_UI_CASE"] ?? "workspace",
             "restorationIgnored": UserDefaults.standard.bool(forKey: "ApplePersistenceIgnoreState"),
