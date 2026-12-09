@@ -127,7 +127,8 @@ struct ProjectModelPreferencesSection: View {
                     }
                 }
                 Divider()
-                Button(row.setupDefaultName.map { "Use Setup Default (\($0))" } ?? "Use Setup Default") {
+                Button(row.setupDefaultName.map { String(localized: "Use Setup Default (\($0))") }
+                       ?? String(localized: "Use Setup Default")) {
                     editor.setPreferredModel(nil, for: row.task)
                 }
             } label: {

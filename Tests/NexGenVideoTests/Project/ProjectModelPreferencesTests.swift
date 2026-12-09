@@ -15,11 +15,12 @@ struct ProjectModelPreferencesTests {
         var changed = decoded
         changed.setModelID("fal-ai/kling-video/v2.5-turbo/pro/text-to-video", for: .videoFromText)
         changed.setModelID("fal-ai/flux/dev", for: .imageConcept)
-        let reread = ProjectModelPreferences.decode(try #require(try changed.encoded()))
+        let encoded = try #require(try changed.encoded())
+        let reread = ProjectModelPreferences.decode(encoded)
         #expect(reread == changed)
         #expect(reread.modelID(for: .videoFromText) == "fal-ai/kling-video/v2.5-turbo/pro/text-to-video")
         #expect(reread.modelID(for: .imageConcept) == "fal-ai/flux/dev")
-        #expect(String(decoding: try #require(try reread.encoded()), as: UTF8.self).contains(#""future_task":"vendor/future""#))
+        #expect(String(decoding: encoded, as: UTF8.self).contains(#""future_task":"vendor/future""#))
     }
 
     @Test func clearingEveryTaskLeavesNothingToStore() throws {
