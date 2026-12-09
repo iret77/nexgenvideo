@@ -284,6 +284,7 @@ struct ProjectSettingsView: View {
                     menuRow("Frame Rate", "\(editor.timeline.fps) fps") { fpsMenuItems }
                     menuRow("Aspect Ratio", formatAspectRatio(width: editor.timeline.width, height: editor.timeline.height)) { aspectMenuItems }
                 }
+                ProjectModelPreferencesSection()
 
                 ProjectBudgetView().id(editor.workingRoot)
                 pluginSection
