@@ -160,11 +160,44 @@ enum PipelinePhaseAccess {
                 "The \(packName) workflow contract is unavailable. Reopen the project before continuing."
             )
         }
+        try requireCurrentPhase(phase, dataRoot: dataRoot, order: prepared.order)
+        guard let step = IntakePlanner.next(
+            manifest.steps(for: phase),
+            dataRoot: dataRoot,
+            ledger: IntakeLedger.load(dataRoot: dataRoot),
+            workflowID: prepared.contract?.manifest.contractID
+        ) else { return }
+        throw GateBlocked(
+            "Complete the host-owned \(step.title) card before working on \(PhaseDisplay.label(phase))."
+        )
+    }
+
+    /// Approval admits only the current unapproved phase, also in legacy generic projects without a contract.
+    nonisolated static func requireCurrentApprovalPhase(
+        _ phase: String,
+        dataRoot: URL,
+        prepared: Prepared
+    ) throws {
+        guard prepared.contract == nil, prepared.packName == nil else {
+            try requireCurrentPhaseAndIntake(phase, dataRoot: dataRoot, prepared: prepared)
+            return
+        }
+        guard prepared.order.contains(phase) else {
+            throw GateBlocked("The pipeline has no registered phase named \"\(phase)\".")
+        }
+        try requireCurrentPhase(phase, dataRoot: dataRoot, order: prepared.order)
+    }
+
+    nonisolated private static func requireCurrentPhase(
+        _ phase: String,
+        dataRoot: URL,
+        order: [String]
+    ) throws {
         let snapshot: ProjectStateBuilder.ProjectState
         do {
             snapshot = try ProjectStateBuilder.buildSnapshot(
                 dataRoot: dataRoot,
-                order: prepared.order
+                order: order
             )
         } catch {
             throw GateBlocked(
@@ -183,15 +216,6 @@ enum PipelinePhaseAccess {
                     + "Explicitly rewind the pipeline before changing an approved artifact."
             )
         }
-        guard let step = IntakePlanner.next(
-            manifest.steps(for: phase),
-            dataRoot: dataRoot,
-            ledger: IntakeLedger.load(dataRoot: dataRoot),
-            workflowID: prepared.contract?.manifest.contractID
-        ) else { return }
-        throw GateBlocked(
-            "Complete the host-owned \(step.title) card before working on \(PhaseDisplay.label(phase))."
-        )
     }
 }
 

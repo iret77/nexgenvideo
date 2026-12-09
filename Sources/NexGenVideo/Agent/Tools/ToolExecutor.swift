@@ -140,7 +140,7 @@ final class ToolExecutor {
         self.providerActivation = providerActivation
         self.modelCatalog = modelCatalog
         self.catalogReadiness = catalogReadiness
-        self.catalogDiscoveryProgress = catalogDiscoveryProgress ?? { CatalogDiscovery.progress(catalog: modelCatalog) }
+        self.catalogDiscoveryProgress = catalogDiscoveryProgress ?? { CatalogDiscovery.progress() }
         self.modelAvailability = modelAvailability
         self.isModelEnabled = isModelEnabled
         self.modelSetupChoices = modelSetupChoices
@@ -174,7 +174,7 @@ final class ToolExecutor {
         self.providerActivation = providerActivation
         self.modelCatalog = modelCatalog
         self.catalogReadiness = catalogReadiness
-        self.catalogDiscoveryProgress = catalogDiscoveryProgress ?? { CatalogDiscovery.progress(catalog: modelCatalog) }
+        self.catalogDiscoveryProgress = catalogDiscoveryProgress ?? { CatalogDiscovery.progress() }
         self.modelAvailability = modelAvailability
         self.isModelEnabled = isModelEnabled
         self.modelSetupChoices = modelSetupChoices

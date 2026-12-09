@@ -43,7 +43,7 @@ struct ListModelsTaskTests {
                 Issue.record("list_models waited for model discovery")
                 return false
             },
-            catalogDiscoveryProgress: { CatalogDiscovery.progress(isRunning: discoveryRunning, catalog: catalog) },
+            catalogDiscoveryProgress: { CatalogDiscovery.progress(isRunning: discoveryRunning, checking: [.fal]) },
             isModelEnabled: { enabled.contains($0) },
             modelSetupChoices: { choices }
         )

@@ -184,6 +184,8 @@ enum CatalogDiscovery {
     static let runtimeListingFreshness: TimeInterval = 60 * 60
     private static var forcesRuntimeListings = false
     private static var runtimeListingPasses: [GenerationProvider: RuntimeListingPass] = [:]
+    /// Providers the running pass checks and has not published yet, whatever state they keep meanwhile.
+    private static var checkingProviders: Set<GenerationProvider> = []
 
     struct RuntimeListingPass: Sendable, Equatable {
         let credentialGeneration: UInt64
@@ -302,17 +304,16 @@ enum CatalogDiscovery {
     }
 
     /// A pass is running and these providers have not published their result yet; never waits.
-    static func progress(catalog: ModelCatalog = .shared) -> CatalogDiscoveryProgress {
-        progress(isRunning: running, catalog: catalog)
+    static func progress() -> CatalogDiscoveryProgress {
+        progress(isRunning: running, checking: checkingProviders)
     }
 
-    static func progress(isRunning: Bool, catalog: ModelCatalog) -> CatalogDiscoveryProgress {
+    static func progress(isRunning: Bool, checking: Set<GenerationProvider>) -> CatalogDiscoveryProgress {
         guard isRunning else { return .idle }
-        let pending = GenerationProvider.allCases.filter { provider in
-            catalog.runtimeCatalogDiscovery[provider]?.phase == .refreshing
-                || catalog.providerDiscovery[provider] == .checking
-        }
-        return CatalogDiscoveryProgress(isRunning: true, pendingProviders: pending)
+        return CatalogDiscoveryProgress(
+            isRunning: true,
+            pendingProviders: GenerationProvider.allCases.filter { checking.contains($0) }
+        )
     }
 
     /// False when the wait ended before a discovery pass completed, so the catalog may still change.
@@ -379,12 +380,15 @@ enum CatalogDiscovery {
         })
         // A pass that is not forced by a sign-in or key change revalidates in the background.
         let revalidating = reusesFreshListings
+        checkingProviders = []
         for provider in providers where provider.mcpCapability?.auth == .oauth {
             ModelCatalog.shared.setProviderDiscoveryState(
-                stateWhileChecking(
+                beginChecking(
+                    provider,
                     current: ModelCatalog.shared.providerDiscovery[provider],
                     isConfigured: ProviderMCP.hasConfig(provider),
-                    revalidating: revalidating
+                    revalidating: revalidating,
+                    pending: &checkingProviders
                 ),
                 for: provider
             )
@@ -395,16 +399,19 @@ enum CatalogDiscovery {
                 ModelCatalog.shared.beginDirectDiscovery(for: provider)
             }
             ModelCatalog.shared.setProviderDiscoveryState(
-                stateWhileChecking(
+                beginChecking(
+                    provider,
                     current: ModelCatalog.shared.providerDiscovery[provider],
                     isConfigured: hasKey,
-                    revalidating: revalidating
+                    revalidating: revalidating,
+                    pending: &checkingProviders
                 ),
                 for: provider
             )
         }
         let listingProviders = [GenerationProvider.fal, .elevenlabs].filter { providers.contains($0) }
         for provider in listingProviders where ProviderKeychain.load(provider) != nil {
+            checkingProviders.insert(provider)
             ModelCatalog.shared.setRuntimeCatalogDiscoveryState(
                 RuntimeCatalogDiscoveryState(
                     phase: .refreshing,
@@ -472,6 +479,7 @@ enum CatalogDiscovery {
             },
             consume: { result in
                 let provider = result.provider
+                checkingProviders.remove(provider)
                 guard acceptsResult(for: provider, passGeneration: credentialGeneration) else { return }
                 if provider == .fal || provider == .elevenlabs {
                     runtimeListingPasses[provider] = nil
@@ -585,6 +593,7 @@ enum CatalogDiscovery {
                 }
             }
         )
+        checkingProviders = []
         Log.generation.notice(
             "catalog discovery: \(providerCount) provider(s), \(modelCount) model(s)"
         )
@@ -619,6 +628,18 @@ enum CatalogDiscovery {
         wasConfigured
             ? .actionRequired("Sign in again to refresh this provider's models.")
             : .inactive
+    }
+
+    /// A configured provider stays pending until it publishes, also while it keeps a verified state.
+    static func beginChecking(
+        _ provider: GenerationProvider,
+        current: ProviderDiscoveryState?,
+        isConfigured: Bool,
+        revalidating: Bool,
+        pending: inout Set<GenerationProvider>
+    ) -> ProviderDiscoveryState {
+        if isConfigured { pending.insert(provider) }
+        return stateWhileChecking(current: current, isConfigured: isConfigured, revalidating: revalidating)
     }
 
     /// The state a provider shows while a pass checks it. A background revalidation keeps a verified

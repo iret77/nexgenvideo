@@ -3,7 +3,7 @@ import CryptoKit
 import Foundation
 
 /// Downloads, verifies, compiles, and installs the search encoders under Application Support.
-/// Layout: Models/<model>-v<version>/{ImageEncoder.mlmodelc, TextEncoder.mlmodelc, tokenizer/, spec.json}
+/// Layout: SearchModels/<model>-v<version>/{ImageEncoder.mlmodelc, TextEncoder.mlmodelc, tokenizer/, spec.json}
 final class ModelDownloader: @unchecked Sendable {
     struct Manifest: Codable, Sendable {
         struct File: Codable, Sendable {
@@ -43,9 +43,54 @@ final class ModelDownloader: @unchecked Sendable {
         case missingPackage(String)
     }
 
-    static let modelsDir = FileManager.default
-        .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("NexGenVideo/Models")
+    static let legacyModelsDir = legacyStore(in: AppPaths.applicationSupport)
+
+    static let modelsDir: URL = {
+        let store = searchStore(in: AppPaths.applicationSupport)
+        migrateLegacyInstalls(model: SearchIndexConfig.manifest.model, from: legacyModelsDir, to: store)
+        return store
+    }()
+
+    static func searchStore(in appSupport: URL) -> URL {
+        appSupport.appendingPathComponent("SearchModels", isDirectory: true)
+    }
+
+    // On case-insensitive volumes this is the analysis models' `models` folder (HFModelStore).
+    static func legacyStore(in appSupport: URL) -> URL {
+        appSupport.appendingPathComponent("Models", isDirectory: true)
+    }
+
+    static func migrateLegacyInstalls(model: String, from legacy: URL, to store: URL) {
+        let fm = FileManager.default
+        for entry in legacyInstalls(model: model, in: legacy) {
+            let target = store.appendingPathComponent(entry.lastPathComponent, isDirectory: true)
+            guard !fm.fileExists(atPath: target.path) else { continue }
+            do {
+                try fm.createDirectory(at: store, withIntermediateDirectories: true)
+                try fm.moveItem(at: entry, to: target)
+            } catch {
+                Log.search.error("search model migration failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// Deletes every search model install and leaves the rest of the legacy folder untouched.
+    static func removeInstalls(model: String, store: URL, legacy: URL) throws {
+        do { try FileManager.default.removeItem(at: store) }
+        catch let error as CocoaError where error.code == .fileNoSuchFile { }
+        for entry in legacyInstalls(model: model, in: legacy) {
+            try FileManager.default.removeItem(at: entry)
+        }
+    }
+
+    static func removeInstalls() throws {
+        try removeInstalls(model: SearchIndexConfig.manifest.model, store: modelsDir, legacy: legacyModelsDir)
+    }
+
+    private static func legacyInstalls(model: String, in legacy: URL) -> [URL] {
+        let entries = (try? FileManager.default.contentsOfDirectory(at: legacy, includingPropertiesForKeys: nil)) ?? []
+        return entries.filter { $0.lastPathComponent.hasPrefix("\(model)-v") }
+    }
 
     static func installDir(for manifest: Manifest) -> URL {
         modelsDir.appendingPathComponent("\(manifest.model)-v\(manifest.version)")

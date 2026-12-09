@@ -56,28 +56,38 @@ struct CatalogPublicationTests {
 
     @Test("progress names the providers the running pass has not published yet")
     func progressNamesPendingProviders() {
-        let catalog = ModelCatalog()
-        catalog.setRuntimeCatalogDiscoveryState(RuntimeCatalogDiscoveryState(phase: .refreshing), for: .fal)
-        catalog.setRuntimeCatalogDiscoveryState(RuntimeCatalogDiscoveryState(phase: .completed), for: .elevenlabs)
-        catalog.setProviderDiscoveryState(.checking, for: .runway)
-        catalog.setProviderDiscoveryState(.ready(modelCount: 2), for: .google)
-
-        let running = CatalogDiscovery.progress(isRunning: true, catalog: catalog)
+        let running = CatalogDiscovery.progress(isRunning: true, checking: [.runway, .fal])
         #expect(running == CatalogDiscoveryProgress(isRunning: true, pendingProviders: [.fal, .runway]))
-        #expect(CatalogDiscovery.progress(isRunning: false, catalog: catalog) == .idle)
+        #expect(CatalogDiscovery.progress(isRunning: false, checking: [.runway, .fal]) == .idle)
     }
 
     @Test("only a pending provider without any discovered models leaves the catalog unknown")
     func firstCatalogIsAwaitedOnlyWhileNothingIsKnown() throws {
         let catalog = ModelCatalog()
         let entry = try #require(FalModelRegistry.model(for: "fal-ai/veo3")?.entry)
-        catalog.setRuntimeCatalogDiscoveryState(RuntimeCatalogDiscoveryState(phase: .refreshing), for: .fal)
-        #expect(CatalogDiscovery.progress(isRunning: true, catalog: catalog).awaitsFirstCatalog(in: catalog))
+        #expect(CatalogDiscovery.progress(isRunning: true, checking: [.fal]).awaitsFirstCatalog(in: catalog))
         catalog.applyDiscovered([entry], for: .fal)
-        #expect(!CatalogDiscovery.progress(isRunning: true, catalog: catalog).awaitsFirstCatalog(in: catalog),
+        #expect(!CatalogDiscovery.progress(isRunning: true, checking: [.fal]).awaitsFirstCatalog(in: catalog),
             "a persisted listing is used while it refreshes")
-        catalog.setProviderDiscoveryState(.checking, for: .runway)
-        #expect(CatalogDiscovery.progress(isRunning: true, catalog: catalog).awaitsFirstCatalog(in: catalog))
-        #expect(!CatalogDiscovery.progress(isRunning: false, catalog: catalog).awaitsFirstCatalog(in: catalog))
+        #expect(CatalogDiscovery.progress(isRunning: true, checking: [.fal, .runway]).awaitsFirstCatalog(in: catalog))
+        #expect(!CatalogDiscovery.progress(isRunning: false, checking: [.fal, .runway]).awaitsFirstCatalog(in: catalog))
+    }
+
+    @Test("a provider re-checked in the background stays pending while it keeps its verified empty catalog")
+    func revalidatedProviderStaysPending() {
+        let catalog = ModelCatalog()
+        let verified = ProviderDiscoveryState.ready(modelCount: 0)
+        var checking: Set<GenerationProvider> = []
+        let shown = CatalogDiscovery.beginChecking(
+            .runway, current: verified, isConfigured: true, revalidating: true, pending: &checking
+        )
+        _ = CatalogDiscovery.beginChecking(
+            .google, current: nil, isConfigured: false, revalidating: true, pending: &checking
+        )
+        catalog.setProviderDiscoveryState(shown, for: .runway)
+        #expect(catalog.providerDiscovery[.runway] == verified)
+        let progress = CatalogDiscovery.progress(isRunning: true, checking: checking)
+        #expect(progress.pendingProviders == [.runway])
+        #expect(progress.awaitsFirstCatalog(in: catalog))
     }
 }

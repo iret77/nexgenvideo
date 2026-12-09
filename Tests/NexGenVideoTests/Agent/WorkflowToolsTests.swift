@@ -1149,6 +1149,61 @@ struct WorkflowToolsTests {
         #expect(reset.last == "render")
     }
 
+    @Test("legacy generic projects refuse approving an approved or future phase on every approval path")
+    func genericApprovalRequiresCurrentPhase() async throws {
+        let (h, savedRoot, cleanup) = try scaffold()
+        defer {
+            h.editor.releaseWorkingCopy()
+            try? FileManager.default.removeItem(at: cleanup)
+        }
+        let dataRoot = try h.openProject(dataRoot: savedRoot)
+        let dir = dataRoot.path
+        let home = FrameInventory.projectHome(of: dataRoot)
+        let gatesURL = dataRoot.appendingPathComponent(PipelineLayout.gatesFile)
+        _ = try await h.runGateOK("approve_gate", args: ["project_dir": dir, "phase": "project_init"])
+        let approved = try Data(contentsOf: gatesURL)
+
+        for phase in ["project_init", "production_design"] {
+            let request = await h.runRaw("approve_gate", args: ["project_dir": dir, "phase": phase])
+            #expect(request.isError)
+            #expect(ToolHarness.textOf(request).contains("\"brief\" is the current phase"))
+            #expect(h.editor.agentService.pendingGateApproval == nil)
+            let state = await h.runRaw("set_gate_state", args: [
+                "project_dir": dir, "phase": phase, "state": "approved_with_notes", "notes": "again",
+            ])
+            #expect(state.isError)
+            #expect(h.editor.agentService.pendingGateApproval == nil)
+            let readiness = await NativeGateWriter.controlReadiness(
+                projectDir: home, phase: phase, declaredPack: nil,
+                executionCoordinator: h.editor.pipelinePhaseRunCoordinator
+            ).approval
+            #expect(!readiness.isReady)
+            do {
+                try await NativeGateWriter.approve(
+                    projectDir: home, phase: phase, declaredPack: nil,
+                    executionCoordinator: h.editor.pipelinePhaseRunCoordinator
+                )
+                Issue.record("Native approval accepted the non-current phase \(phase)")
+            } catch {
+                #expect(error.localizedDescription.contains("\"brief\" is the current phase"))
+            }
+            #expect(try Data(contentsOf: gatesURL) == approved)
+        }
+
+        let pending = await h.runRaw("approve_gate", args: ["project_dir": dir, "phase": "brief"])
+        #expect(!pending.isError)
+        let approval = try #require(h.editor.agentService.pendingGateApproval)
+        let store = YAMLArtifactStore(dataRoot: dataRoot)
+        var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
+        GatesOperations.approve(&gates, phase: "brief", notes: "Approved before the click")
+        try store.save(gates, to: PipelineLayout.gatesFile)
+        let approvedBeforeClick = try Data(contentsOf: gatesURL)
+        let commit = try #require(await h.editor.agentService.resolveGate(.approved, approvalID: approval.id))
+        #expect(commit.isError)
+        #expect(ToolHarness.textOf(commit).contains("\"production_design\" is the current phase"))
+        #expect(try Data(contentsOf: gatesURL) == approvedBeforeClick)
+    }
+
     @Test("approve_gate is hard-blocked for analysis until a real artifact exists")
     func analysisGateHardBlocked() async throws {
         let (h, savedRoot, cleanup) = try scaffold(enforceHardGates: true)
