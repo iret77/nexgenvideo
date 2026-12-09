@@ -49,7 +49,7 @@ struct ProjectModelPreferences: Sendable, Equatable {
         if let unreadable { return unreadable }
         guard !entries.isEmpty else { return nil }
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return try encoder.encode(Stored(schema: Self.schema, preferred: entries))
     }
 
