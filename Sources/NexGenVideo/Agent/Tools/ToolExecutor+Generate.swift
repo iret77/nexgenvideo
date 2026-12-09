@@ -511,8 +511,10 @@ extension ToolExecutor {
                 )
             }
             guard let modelId = productionRouting?.selection.modelID
-                ?? requestedModelID
-                ?? VideoModelConfig.allModels.first?.id else {
+                ?? generationModelID(
+                    requested: requestedModelID, task: videoRequestTask(compiled: args), editor: editor, origin: origin,
+                    available: VideoModelConfig.allModels.map(\.id), fallback: VideoModelConfig.allModels.first?.id
+                ) else {
                 throw ToolError("Model catalog not loaded yet. Try again in a moment.")
             }
             guard let model = VideoModelConfig.allModels.first(where: { $0.id == modelId }) else {
@@ -834,6 +836,7 @@ extension ToolExecutor {
         targetIsCompatible: @escaping @MainActor (ResolvedGenerationTarget) -> Bool = { _ in true },
         diagnosticProviderScope: @escaping @MainActor () -> [GenerationProvider] = { [] },
         modelRequirement: SpendModelRequirementInput? = nil,
+        modelTask: GenerationTask? = nil,
         cancel: @escaping @MainActor (EditorViewModel) -> Void = { _ in },
         prepare: (@MainActor (EditorViewModel, SpendOption) async throws -> AgentPreparedGeneration)? = nil,
         execute: (@MainActor (EditorViewModel, SpendOption) async throws -> ToolResult)? = nil
@@ -1023,10 +1026,13 @@ extension ToolExecutor {
                 },
                 selectionScope: selectionScope,
                 requiresGenerationPackage: prepare != nil,
-                modelRequirement: latestRequirement
+                modelRequirement: latestRequirement,
+                modelTask: modelTask
             )
         }
-        return try editor.agentService.requestSpendApproval(
+        // The card takes the job over: the approved run's result, not this suspension, settles its one-time choices.
+        let oneTimeJob = OneTimeModelJob.current
+        let suspended = try editor.agentService.requestSpendApproval(
             makeApproval(),
             origin: origin,
             editor: editor,
@@ -1035,10 +1041,17 @@ extension ToolExecutor {
                 editor: editor
             ),
             refresh: makeApproval,
-            cancel: cancel,
+            cancel: { editor in
+                if let oneTimeJob { editor.agentService.finishOneTimeModelJob(oneTimeJob.id, succeeded: false) }
+                cancel(editor)
+            },
             prepare: prepare == nil ? nil : prepareSelected,
-            execute: executeSelected
+            execute: { editor, option in
+                try await Self.settlingOneTimeModelJob(oneTimeJob, editor) { try await executeSelected(editor, option) }
+            }
         )
+        oneTimeJob?.isHandedOff = true
+        return suspended
     }
 
     @MainActor
@@ -1218,6 +1231,29 @@ extension ToolExecutor {
         return (compiled.text, compiled.token, compiled.binding)
     }
 
+    /// The `duration` argument: whole seconds or "auto", else `fallback`.
+    static func requestedVideoDuration(_ args: [String: Any], default fallback: VideoDuration) throws -> VideoDuration {
+        if let raw = args["duration"] as? String {
+            guard raw.lowercased() == "auto" else {
+                throw ToolError("duration must be an integer number of seconds or 'auto'")
+            }
+            return .automatic
+        }
+        return args.int("duration").map(VideoDuration.seconds) ?? fallback
+    }
+
+    /// The length a source-video request renders: an edit keeps the source's length, an extension renders the
+    /// requested length, else the endpoint's default.
+    static func sourceVideoDuration(
+        _ args: [String: Any],
+        policy: ProviderProductionInputPolicyV1,
+        durations: VideoDurationCapabilities,
+        sourceSeconds: Double
+    ) throws -> VideoDuration {
+        guard !policy.preservesSourceComposition else { return .seconds(Int(sourceSeconds.rounded())) }
+        return try requestedVideoDuration(args, default: durations.defaultValue)
+    }
+
     private func generateVideoEdit(
         _ editor: EditorViewModel, _ args: [String: Any],
         prompt: String, model modelIn: VideoModelConfig,
@@ -1274,8 +1310,13 @@ extension ToolExecutor {
             routedInputs = nil
         }
         let inputAssets = routedInputs?.assets ?? submittedInputAssets
-        let editSeconds = Int((trimmed?.durationSeconds ?? sourceAsset.duration).rounded())
-        let editDuration = VideoDuration.seconds(editSeconds)
+        let initialCapabilities = routedInputs?.offeringCapabilities
+            ?? offeringCapabilities
+        let editDuration = try Self.sourceVideoDuration(
+            args, policy: initialCapabilities.inputPolicy, durations: initialCapabilities.durationCapabilities,
+            sourceSeconds: trimmed?.durationSeconds ?? sourceAsset.duration
+        )
+        let editSeconds = editDuration.seconds ?? initialCapabilities.durationCapabilities.maximumSeconds ?? 0
         let editAspectRatio = productionRouting?.selection.requirement.aspectRatio
             ?? args.string("aspectRatio") ?? ""
         let editResolution = productionRouting?.selection.requirement.resolution
@@ -1288,8 +1329,6 @@ extension ToolExecutor {
                 requirement: productionRouting.selection.requirement
             )
         }
-        let initialCapabilities = routedInputs?.offeringCapabilities
-            ?? offeringCapabilities
         let requestedGenerateAudio = productionRouting?.selection.requirement
             .requiresOutputAudio ?? initialCapabilities.supportsNativeAudio
         if let error = initialCapabilities.validate(
@@ -1357,6 +1396,10 @@ extension ToolExecutor {
                     displayName: candidate.displayName
                 ) == nil
             },
+            modelTask: productionRouting == nil ? GenerationTaskInference.video(
+                startFrame: false, endFrame: false, references: false, sourceVideo: true,
+                extendsSource: offeringCapabilities.inputPolicy.sourceOperation.map { $0 != .transform } ?? false
+            ) : nil,
             prepare: { editor, approved in
                 let selectedRouting: PipelineProductionRouteSelection?
                 let selectedInputs: ProductionVideoGenerationInputs?
@@ -1413,12 +1456,14 @@ extension ToolExecutor {
                 let name = args.string("name")
                 let folderId = finalSourceAsset.folderId
                 let finalTrimmed = selectedRouting == nil ? trimmed : nil
-                let placeholderDuration = finalTrimmed?.durationSeconds
-                    ?? (finalSourceAsset.duration > 0 ? finalSourceAsset.duration : 5)
-                let finalDuration = VideoDuration.seconds(
-                    Int((finalTrimmed?.durationSeconds ?? finalSourceAsset.duration).rounded())
+                let finalDuration = try Self.sourceVideoDuration(
+                    args, policy: finalCapabilities.inputPolicy, durations: finalCapabilities.durationCapabilities,
+                    sourceSeconds: finalTrimmed?.durationSeconds ?? finalSourceAsset.duration
                 )
-                let finalSeconds = finalDuration.seconds ?? 0
+                let finalSeconds = finalDuration.seconds ?? finalCapabilities.durationCapabilities.maximumSeconds ?? 0
+                let placeholderDuration = finalCapabilities.inputPolicy.preservesSourceComposition
+                    ? (finalTrimmed?.durationSeconds ?? (finalSourceAsset.duration > 0 ? finalSourceAsset.duration : 5))
+                    : Double(finalSeconds)
                 let finalAspectRatio = selectedRouting?.requirement.aspectRatio
                     ?? editAspectRatio
                 let finalResolution = selectedRouting?.requirement.resolution
@@ -1494,17 +1539,9 @@ extension ToolExecutor {
         guard !prompt.isEmpty else { throw ToolError("Empty prompt") }
 
         let model = modelIn
-        var duration: VideoDuration
-        if let raw = args["duration"] as? String {
-            guard raw.lowercased() == "auto" else {
-                throw ToolError("duration must be an integer number of seconds or 'auto'")
-            }
-            duration = .automatic
-        } else if let seconds = args.int("duration") {
-            duration = .seconds(seconds)
-        } else {
-            duration = offeringCapabilities.durationCapabilities.defaultValue
-        }
+        let duration = try Self.requestedVideoDuration(
+            args, default: offeringCapabilities.durationCapabilities.defaultValue
+        )
         let billedDuration = duration.seconds
             ?? offeringCapabilities.durationCapabilities.maximumSeconds ?? 0
         let aspectRatio = args.string("aspectRatio")
@@ -1644,6 +1681,7 @@ extension ToolExecutor {
                     displayName: candidate.displayName
                 ) == nil
             },
+            modelTask: productionRouting == nil ? Self.videoRequestTask(args) : nil,
             prepare: { editor, approved in
                 let selectedRouting: PipelineProductionRouteSelection?
                 let selectedInputs: ProductionVideoGenerationInputs?
@@ -1812,7 +1850,13 @@ extension ToolExecutor {
         let defaultModel = self.modelCatalog.image.first {
             $0.id == defaultModelID
         } ?? self.modelCatalog.image.first
-        guard let modelId = requiredModel?.id ?? requestedModelID ?? defaultModel?.id else {
+        let imageTask = GenerationTaskInference.image(
+            mask: args.string("maskMediaRef") != nil, references: requestedEditInputs
+        )
+        guard let modelId = requiredModel?.id ?? generationModelID(
+            requested: requestedModelID, task: imageTask, editor: editor, origin: origin,
+            available: self.modelCatalog.image.map(\.id), fallback: defaultModel?.id
+        ) else {
             throw ToolError("Model catalog not loaded yet. Try again in a moment.")
         }
         guard let model = self.modelCatalog.image.first(where: { $0.id == modelId }) else {
@@ -1973,6 +2017,7 @@ extension ToolExecutor {
             exactOptions: exactImageOptions,
             diagnosticProviderScope: { self.activeImageProviderScope() },
             modelRequirement: modelRequirement,
+            modelTask: imageTask,
             prepare: { editor, approved in
                 var verifiedProductionDesignRoot: URL?
                 if let productionDesignSnapshot {
@@ -2722,6 +2767,11 @@ extension ToolExecutor {
         return .ok("Rendered \(blocks.count) block(s) natively in the transcript. Don't repeat their content in prose.")
     }
 
+    func showResultSummary(_ args: [String: Any]) throws -> ToolResult {
+        _ = try AgentResultSummary.parse(args)
+        return .ok("Rendered the result card natively in AI activity. Keep your closing reply to one short sentence and don't repeat its facts.")
+    }
+
     func compilePrompt(_ editor: EditorViewModel, _ args: [String: Any]) async throws -> ToolResult {
         let intent = try args.requireString("intent")
         let frameRole = args["frameRole"] == nil ? nil : try args.requireString("frameRole")
@@ -2768,7 +2818,18 @@ extension ToolExecutor {
         _ args: [String: Any],
         origin: ToolCallOrigin
     ) async throws -> ToolResult {
-        guard let modelId = args.string("model").map({ ModelCatalog.shared.internalId(forLogical: $0) }) ?? AudioModelConfig.allModels.first?.id else {
+        let audioTask = Self.audioRequestTask(args)
+            ?? compiledModelTasks(args).first(where: { $0.medium == .audio })
+            ?? Self.videoSourcedAudioTask(
+                args, choices: editor.agentService.oneTimeModelChoices, sessionID: origin.chatSessionID,
+                scoresVideo: { id in AudioModelConfig.allModels.first(where: { $0.id == id })?.inputs.contains(.video) == true }
+            )
+        guard let modelId = generationModelID(
+            requested: args.string("model").map({ ModelCatalog.shared.internalId(forLogical: $0) }),
+            task: audioTask,
+            editor: editor, origin: origin,
+            available: AudioModelConfig.allModels.map(\.id), fallback: AudioModelConfig.allModels.first?.id
+        ) else {
             throw ToolError("Model catalog not loaded yet. Try again in a moment.")
         }
         guard let model = AudioModelConfig.allModels.first(where: { $0.id == modelId }) else {
@@ -2902,6 +2963,7 @@ extension ToolExecutor {
             pipelineTool: .generateAudio,
             origin: origin,
             alternatives: { [] },
+            modelTask: primaryTask(of: model.id),
             cancel: { _ in
                 for url in cleanupURLs { try? FileManager.default.removeItem(at: url) }
             },
@@ -2953,6 +3015,8 @@ extension ToolExecutor {
             return $0.targetResolution?.caseInsensitiveCompare(targetResolution) == .orderedSame
         }
         let selection: UpscaleSelection
+        let upscaleTask = GenerationTaskInference.upscale(video: asset.type == .video)
+        let oneTime = reserveOneTimeModelID(for: upscaleTask, editor: editor, origin: origin)
         if let requested = args.string("model").map({ ModelCatalog.shared.internalId(forLogical: $0) }) {
             guard let match = candidates.first(where: { $0.model.id == requested }) else {
                 let options = candidates.map(\.displayName).joined(separator: ", ")
@@ -2970,7 +3034,9 @@ extension ToolExecutor {
                         + (targetResolution.map { " at \($0)" } ?? "")
                 )
             }
-            selection = first
+            let routed = routedModelID(for: upscaleTask, editor: editor)
+            selection = candidates.first { $0.model.id == oneTime }
+                ?? candidates.first { $0.model.id == routed } ?? first
         }
         let model = selection.model
 
@@ -2982,6 +3048,7 @@ extension ToolExecutor {
             pipelineTool: .upscaleMedia,
             origin: origin,
             alternatives: { [] },
+            modelTask: GenerationTaskInference.upscale(video: asset.type == .video),
             prepare: { editor, approved in
                 let request = try EditSubmitter.upscaleRequest(asset: asset, model: model,
                     targetResolution: selection.targetResolution, trimmedSource: trimmed,

@@ -7,6 +7,7 @@ private enum SpendApprovalFocusTarget: Hashable {
 
 struct SpendApprovalCard: View {
     @Environment(\.productionDecisionCompact) private var compact
+    @Environment(EditorViewModel.self) private var editor
     let approval: SpendApproval
     let error: String?
     let isWorking: Bool
@@ -21,6 +22,7 @@ struct SpendApprovalCard: View {
     @State private var chosenProvider: GenerationProvider?
     @State private var approvalError: String?
     @State private var showsModelSelection = false
+    @State private var modelScope = ProjectModelChoicePlan.Scope.thisTime
     @FocusState private var focusedControl: SpendApprovalFocusTarget?
 
     init(
@@ -242,7 +244,47 @@ struct SpendApprovalCard: View {
                 .focused($focusedControl, equals: .model)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+
+            if offersProjectScope {
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+                    Text("USE")
+                        .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
+                        .tracking(AppTheme.Tracking.wide)
+                        .foregroundStyle(AppTheme.Text.secondaryColor)
+                    NativeChoicePicker(
+                        label: "Use",
+                        options: ProjectModelChoicePlan.Scope.allCases.map { .init(id: $0.rawValue, title: $0.label) },
+                        selection: scopeSelection
+                    )
+                    .disabled(isWorking)
+                    .reviewAcceptanceProbe("generation-approval.model-scope", text: modelScope.rawValue)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
+    }
+
+    /// The user picked a model this request's use case may prefer project-wide.
+    private var offersProjectScope: Bool {
+        guard let task = approval.modelTask, approval.modelRequirement == nil,
+              let option = selectedOption, option.requiresCatalogAvailability else { return false }
+        let preferences = ModelPreferences.shared
+        return ProjectModelRouting.canPrefer(
+            option.modelId, for: task, preferences: editor.projectModelPreferences,
+            state: preferences.state, isEnabled: { preferences.isEnabled($0) }
+        )
+    }
+
+    private var scopeSelection: Binding<String> {
+        Binding(
+            get: { modelScope.rawValue },
+            set: { modelScope = ProjectModelChoicePlan.Scope(rawValue: $0) ?? .thisTime }
+        )
+    }
+
+    private func applyModelScope(_ option: SpendOption) {
+        guard modelScope == .always, offersProjectScope, let task = approval.modelTask else { return }
+        editor.setPreferredModel(option.modelId, for: task)
     }
 
     private var providerSelection: Binding<String> {
@@ -284,6 +326,7 @@ struct SpendApprovalCard: View {
                 onApprove: {
                     guard let selectedOption else { return }
                     approvalError = nil
+                    applyModelScope(selectedOption)
                     onApprove(selectedOption)
                 },
                 onDecline: onDecline,
@@ -291,6 +334,7 @@ struct SpendApprovalCard: View {
                     {
                         guard let selectedOption else { return }
                         approvalError = nil
+                        applyModelScope(selectedOption)
                         approvePhase(selectedOption)
                     }
                 },

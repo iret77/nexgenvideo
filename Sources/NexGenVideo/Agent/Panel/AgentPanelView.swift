@@ -93,19 +93,24 @@ struct AgentPanelView: View {
     private var panelContents: some View {
         let items = taskItems
         return VStack(spacing: AppTheme.Spacing.none) {
-            if presentation != .decision {
+            if presentation == .activity {
                 taskHeader
-                statusRegion(items: items)
-            }
-            if surfaceState.dockOwner != .composer && surfaceState.dockOwner != .backendRecovery {
-                if presentation != .activity { composerDock.layoutPriority(2) }
-            }
-            if presentation != .decision {
-                taskResult(items: items)
-                if surfaceState.dockOwner == .composer || surfaceState.dockOwner == .backendRecovery {
+                activityPanel(items: items)
+            } else {
+                if presentation != .decision {
+                    taskHeader
+                    statusRegion(items: items)
+                }
+                if surfaceState.dockOwner != .composer && surfaceState.dockOwner != .backendRecovery {
                     composerDock.layoutPriority(2)
                 }
-                GenerationBatchProgressView(editor: editor)
+                if presentation != .decision {
+                    taskResult(items: items)
+                    if surfaceState.dockOwner == .composer || surfaceState.dockOwner == .backendRecovery {
+                        composerDock.layoutPriority(2)
+                    }
+                    GenerationBatchProgressView(editor: editor)
+                }
             }
         }
         // A zero minimum keeps an overflowing panel anchored at the header instead of pushing the live status above it.
@@ -193,8 +198,12 @@ struct AgentPanelView: View {
 
     private var liveStatus: AgentLiveStatus {
         let notices = editor.generationBatchCoordinator.activityNotices(projectID: editor.projectId)
-        let attention = WorkbenchActivityState.attentionDetail(.current(editor: editor),
-            batchPaused: notices.contains { $0.needsAttention }, decisionLocation: decisionLocation)
+        let input = AgentSurfaceState.Input.current(editor: editor)
+        // The activity panel links to an open decision with its own card instead of describing where it is.
+        let attention = presentation == .activity && WorkbenchActivityState.hasUsableDecision(input)
+            ? nil
+            : WorkbenchActivityState.attentionDetail(input,
+                batchPaused: notices.contains { $0.needsAttention }, decisionLocation: decisionLocation)
         if surfaceState.statusOwner == .ready || surfaceState.statusOwner == .hostFollowUp {
             let batches = editor.generationBatchCoordinator
             if !notices.isEmpty || batches.activityError != nil {
@@ -297,7 +306,8 @@ struct AgentPanelView: View {
             return AgentLiveStatus(state: .unavailable, title: "Agent unavailable")
         case .ready:
             let detail = [service.stoppedAgent ? String(localized: "Submitted provider jobs may continue.") : nil,
-                editor.hasProductionPipeline ? String(localized: "No approval request is open. Check Production for the next step.") : nil]
+                editor.hasProductionPipeline && presentation != .activity
+                    ? String(localized: "No approval request is open. Check Production for the next step.") : nil]
                 .compactMap { $0 }.joined(separator: " ")
             return AgentLiveStatus(state: .ready,
                 title: service.stoppedAgent ? String(localized: "Agent stopped") : String(localized: "No task running"),
@@ -318,13 +328,20 @@ struct AgentPanelView: View {
             : String(localized: "Respond in the decision area.")
     }
 
+    /// The phase an open gate or spend approval belongs to.
+    private var decisionPhase: String? {
+        switch surfaceState.dockOwner {
+        case .gateApproval: service.pendingGateApproval?.phase
+        case .spendApproval: editor.generationBatchCoordinator.pending?.payload.phase ?? service.pendingSpendPhase
+        default: nil
+        }
+    }
+
     private func openProduction() {
         let phase: String?
         switch surfaceState.dockOwner {
-        case .gateApproval:
-            phase = service.pendingGateApproval?.phase
-        case .spendApproval:
-            phase = editor.generationBatchCoordinator.pending?.payload.phase ?? service.pendingSpendPhase
+        case .gateApproval, .spendApproval:
+            phase = decisionPhase
         default:
             phase = editor.projectState?.nextPhaseName
         }
@@ -442,8 +459,9 @@ struct AgentPanelView: View {
                 })
         } else if surfaceState.statusOwner == .phaseRun,
            let run = editor.activityPhaseSnapshot, run.isRunning {
+            // The activity panel's stage stepper already shows the count.
             AgentActivityProgressView(timing: .init(startedAt: run.startedAt, lastEventAt: run.lastEventAt),
-                completed: run.completedUnitCount, total: run.totalUnitCount,
+                completed: run.completedUnitCount, total: presentation == .activity ? 0 : run.totalUnitCount,
                 scope: "stages in this phase",
                 events: [AgentActivityEvent(at: run.startedAt, label: "\(PhaseDisplay.label(run.phase)) started")]
                     + run.stageEvents.map { AgentActivityEvent(at: $0.at, label: PipelinePhaseProgressPresentation(stageID: $0.stageID).title) })
@@ -491,7 +509,7 @@ struct AgentPanelView: View {
         }
         .padding(.horizontal, AppTheme.Spacing.md)
         .panelHeaderBar()
-        .popover(isPresented: Binding(get: { editor.agentConversationHistoryPresented },
+        .popover(isPresented: Binding(get: { presentation != .activity && editor.agentConversationHistoryPresented },
             set: { editor.agentConversationHistoryPresented = $0 })) {
             sessionHistory
         }
@@ -506,7 +524,7 @@ struct AgentPanelView: View {
         AgentLiveStatusView(
             status: status,
             onCancel: { editor.stopRunningAgentWork() },
-            onOpenPipeline: editor.hasProductionPipeline || presentation == .activity
+            onOpenPipeline: editor.hasProductionPipeline && editor.workspaceFocus != .production
                 ? { openProduction() } : nil
         )
         ScrollView {
@@ -543,6 +561,187 @@ struct AgentPanelView: View {
         Rectangle()
             .fill(AppTheme.Border.subtleColor)
             .frame(height: AppTheme.BorderWidth.hairline)
+    }
+
+    // MARK: AI activity panel
+
+    private var selectedActivityTab: AgentActivityTab {
+        AgentActivityTab.selected(stored: activityTab, sessionsPresented: editor.agentConversationHistoryPresented)
+    }
+
+    private func selectActivityTab(_ tab: AgentActivityTab) {
+        activityTab = tab
+        editor.agentConversationHistoryPresented = tab == .sessions
+    }
+
+    private var activityLayout: AgentActivityLayout {
+        AgentActivityLayout.resolve(
+            statusOwner: surfaceState.statusOwner,
+            hasUsableDecision: WorkbenchActivityState.hasUsableDecision(.current(editor: editor)),
+            phaseRunIsLive: editor.activityPhaseSnapshot?.isRunning == true,
+            isInProduction: editor.workspaceFocus == .production
+        )
+    }
+
+    private var decisionPrompt: AgentDecisionPrompt? {
+        AgentDecisionPrompt.resolve(dockOwner: surfaceState.dockOwner,
+            gateIsRewind: service.pendingGateApproval?.isRewind == true, phase: decisionPhase)
+    }
+
+    private var activityNextPhase: AgentNextPhase? {
+        let snapshot = editor.activityPhaseSnapshot
+        var failedPhase: String?
+        if case .failed? = snapshot?.status { failedPhase = snapshot?.phase }
+        let usableDecision = WorkbenchActivityState.hasUsableDecision(.current(editor: editor))
+        let phases = editor.projectState?.phases ?? []
+        return AgentNextPhase.resolve(
+            nextPhase: editor.projectState?.nextPhaseName,
+            runningPhase: snapshot?.isRunning == true ? snapshot?.phase : nil,
+            failedPhase: failedPhase,
+            decisionPhase: usableDecision ? decisionPhase : nil,
+            taskPhase: service.isStreaming ? service.currentTaskPhase : nil,
+            revisionPhases: Set(phases.filter { $0.state == "needs_revision" }.map(\.phase))
+        )
+    }
+
+    @ViewBuilder private func activityPanel(items: [AgentTranscriptItem]) -> some View {
+        let tab = selectedActivityTab
+        AgentActivityTabBar(selection: tab, onSelect: { selectActivityTab($0) })
+        statusDivider
+        switch tab {
+        case .activity:
+            activityTabContents(items: items)
+        case .decisions:
+            AgentDecisionHistoryView(messages: service.messages, inline: true)
+                .padding(.top, AppTheme.Spacing.mdLg)
+        case .diagnostics:
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.none) {
+                workTimeSummary
+                diagnosticReplayTranscript
+                    .padding(.horizontal, AppTheme.Spacing.mdLg)
+            }
+            .padding(.top, AppTheme.Spacing.mdLg)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background {
+                if WorkspaceUIAcceptance.isRequested || ChatHangReplay.isRequested {
+                    AppRelaunchClickProbe(identifier: "agent.diagnostics.transcript")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .allowsHitTesting(false)
+                }
+            }
+        case .sessions:
+            activitySessions
+        }
+    }
+
+    // Cards keep their height above the scroll; the scroll holds detail, progress and the last result.
+    @ViewBuilder private func activityTabContents(items: [AgentTranscriptItem]) -> some View {
+        let layout = activityLayout
+        let status = liveStatus
+        let accent = editor.projectPalette.accent
+        let result = AgentTranscriptProjection.lastResult(messages: service.messages, isStreaming: service.isStreaming)
+        PhaseSpendApprovalIndicator(editor: editor)
+        if layout.showsDecisionCard || layout.live == .phaseRun {
+            VStack(alignment: .leading, spacing: AppTheme.ActivityPanel.cardSpacing) {
+                if layout.showsDecisionCard, let prompt = decisionPrompt {
+                    AgentDecisionCard(prompt: prompt, isLiveStatus: layout.live == .decision,
+                        onGoToDecision: { openProduction() })
+                }
+                if layout.live == .phaseRun, let snapshot = editor.activityPhaseSnapshot {
+                    AgentPhaseRunCard(
+                        phase: snapshot.phase,
+                        stageTitle: PipelinePhaseProgressPresentation(stageID: snapshot.stageID).title,
+                        progress: AgentStageProgress(completed: snapshot.completedUnitCount,
+                            total: snapshot.totalUnitCount),
+                        accent: accent,
+                        onAccent: editor.projectPalette.onAccent,
+                        stopLabel: service.isStreaming ? String(localized: "Stop agent") : nil,
+                        approvalBlocked: pendingGateIsBlockedByPhaseRun,
+                        onStop: { editor.stopRunningAgentWork() },
+                        onOpenProduction: layout.showsOpenProduction ? { openProduction() } : nil
+                    )
+                }
+            }
+            .padding(AppTheme.ActivityPanel.cardInset)
+        }
+        if layout.live == .status {
+            AgentLiveStatusView(
+                status: status,
+                onCancel: { editor.stopRunningAgentWork() },
+                onOpenPipeline: layout.showsOpenProduction ? { openProduction() } : nil
+            )
+        }
+        ScrollView {
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.none) {
+                if layout.live == .status {
+                    AgentLiveStatusDetailView(detail: status.detail)
+                }
+                Group {
+                    activityProgress
+                    PhaseSpendApprovalRunsView(editor: editor)
+                }
+                .modifier(AgentStatusTextColumn())
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
+                    if let result {
+                        AgentLastResultCard(result: result, next: activityNextPhase, accent: accent,
+                            toolResults: toolResults)
+                    } else if showsTaskChoices(hasItems: !items.isEmpty) {
+                        emptyState
+                    }
+                    ForEach(AgentActivityNotices.trailing(items)) { notice in
+                        Text(notice.text).textSelection(.enabled)
+                            .interfaceFont(size: AppTheme.Typography.ui)
+                            .foregroundStyle(AppTheme.Text.secondaryColor)
+                    }
+                    errorBanner
+                }
+                .padding(AppTheme.ActivityPanel.cardInset)
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        if let result {
+            HStack {
+                Button("Reply") { service.stageReply(to: result.message.id) }
+                    .buttonStyle(.capsule(.secondary, size: .small))
+                    .help("Reply to the agent’s last result")
+                    .reviewAcceptanceProbe("agent.transcript.reply")
+                    .disabled(service.isStreaming || service.isComposerBlocked)
+                Spacer(minLength: AppTheme.Spacing.none)
+            }
+            .padding(.horizontal, AppTheme.ActivityPanel.cardInset)
+            .padding(.bottom, AppTheme.Spacing.sm)
+        }
+        if surfaceState.dockOwner == .composer || surfaceState.dockOwner == .backendRecovery {
+            composerDock.layoutPriority(2)
+        }
+        GenerationBatchProgressView(editor: editor)
+    }
+
+    private var activitySessions: some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+            Button("New Session") {
+                service.startNewConversation()
+                selectActivityTab(.activity)
+            }
+            .buttonStyle(.inlineAction())
+            .disabled(!service.canStartNewConversation)
+            .reviewAcceptanceProbe("agent.sessions.new", state: service.canStartNewConversation)
+            .padding(.horizontal, AppTheme.Spacing.md)
+            .padding(.top, AppTheme.Spacing.sm)
+            ChatHistoryList(
+                sessions: service.sessions.sorted { $0.updatedAt > $1.updatedAt },
+                currentId: service.currentSessionId,
+                cuesBySessionID: conversationCues,
+                canSwitch: !service.isComposerBlocked && !service.isStreaming,
+                onSelect: { id in
+                    service.selectSession(id)
+                    selectActivityTab(.activity)
+                },
+                onDelete: { service.deleteSession($0) },
+                inline: true
+            )
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private var taskHistoryButtons: some View {
@@ -601,6 +800,7 @@ struct AgentPanelView: View {
     }
 
     @State private var showDecisionHistory = false
+    @State private var activityTab: AgentActivityTab = .activity
     @State private var showDiagnostics = false
     @State private var statusRegionHeight: CGFloat?
     @State private var messageScrollPosition = ScrollPosition(idType: String.self)

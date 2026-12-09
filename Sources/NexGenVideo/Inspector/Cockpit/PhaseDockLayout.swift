@@ -5,7 +5,7 @@ struct PhaseDockReadiness: Equatable {
     var mutation: PhaseControlReadiness
     var approval: NativeGateApprovalReadiness
 
-    static let readyMessage = "Review this phase’s artifact, then approve it to continue."
+    static let readyMessage = "Paid generation asks for your approval separately."
     static let incompleteMessage = "This phase is incomplete. Continue the phase before approval."
     static let savingMessage = "Saving the phase decision…"
 
@@ -47,12 +47,6 @@ struct PhaseDockLayout: Equatable {
         guard let stable else { return placeholderMessages }
         return text == stable.message ? [] : [stable.message]
     }
-
-    func reservedStatuses(for status: PipelinePhasePresentation) -> [PipelinePhasePresentation] {
-        guard status == .checking || status == .waiting else { return [] }
-        guard let stable else { return [.incomplete] }
-        return [stable.approves ? .ready : .incomplete]
-    }
 }
 
 struct PhaseDockRevisionLayout: Equatable {
@@ -85,87 +79,119 @@ struct PhaseDockCurrentPhaseView: View {
     var approve: () -> Void = {}
     var continuePhase: () -> Void = {}
     var retry: () -> Void = {}
+    @Environment(\.projectPalette) private var palette
+
+    static let workingMessage = "Approval is available when the AI finishes."
+
+    private var label: String { PhaseDisplay.label(phase) }
+    private var approveTitle: String { "Approve \(label)?" }
+    private var continueTitle: String { "Continue \(label)?" }
+    private var approves: Bool { layout.stable?.approves == true }
 
     var body: some View {
-        let text = activity ?? layout.message
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-            PhaseDockStatusLabel(phase: phase, status: status, reserved: layout.reservedStatuses(for: status))
-                .background { PipelineAcceptanceProbe(part: "dock.status", text: status.label) }
+        let text = activity ?? (showsActions ? layout.message : Self.workingMessage)
+        DecisionBar(systemImage: !showsActions ? "sparkles" : approves ? "person.crop.circle.badge.checkmark" : "arrow.forward.circle",
+                    tint: showsActions && approves ? AppTheme.Status.warningColor : palette.accent,
+                    title: title, reservedTitles: showsActions && layout.stable == nil ? [approveTitle, continueTitle] : []) {
             PhaseDockMessage(text: text, reserved: showsActions ? layout.reservedMessages(showing: text) : [])
                 .background { PipelineAcceptanceProbe(part: "dock.reason", text: text) }
-            if showsActions {
-                if let stable = layout.stable {
-                    actions(stable)
-                } else {
-                    // No result yet: keep the actions' space without offering one.
-                    PhaseDockPrimaryAction(settling: true) {
-                        WrapLayout(spacing: AppTheme.Spacing.sm) {
-                            PhaseApproveButton(phase: phase, enabled: false, probed: false, dockProminence: .secondary, action: {})
-                            continueButton(enabled: false, primary: true)
-                        }
-                        .hidden()
-                    }
-                    Button("Diagnostics") {}.buttonStyle(.inlineAction(.neutral)).disabled(true).hidden()
-                }
-            }
+        } details: {
+            if showsActions { detailsButton }
+        } secondary: {
+            if showsActions { secondaryActions }
+        } primary: {
+            if showsActions { primaryAction }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background { PipelineAcceptanceProbe(part: "dock.status", text: status.label) }
+    }
+
+    private var title: String {
+        guard showsActions else { return String(localized: "AI is working") }
+        guard let stable = layout.stable else { return String(localized: "Checking…") }
+        return stable.approves ? approveTitle : continueTitle
+    }
+
+    // Continue stays available to redo a revised result; Approve stays visibly disabled while blocked.
+    @ViewBuilder
+    private var secondaryActions: some View {
+        PhaseDockSettlingIndicator(settling: layout.settling)
+        if let stable = layout.stable {
+            if stable.offersRetry {
+                let enabled = !layout.settling && !checkInFlight
+                Button("Retry", action: retry)
+                    .disabled(!enabled)
+                    .help("Check the phase controls again")
+                    .background { PipelineAcceptanceProbe(part: "dock.retry", enabled: enabled) }
+            }
+            if stable.approves { continueButton } else { approveButton(stable) }
+        } else {
+            // No result yet: keep the actions' space without offering one.
+            PhaseApproveButton(phase: phase, enabled: false, probed: false, inDecision: true, action: {}).hidden()
+        }
     }
 
     @ViewBuilder
-    private func actions(_ stable: PhaseDockReadiness) -> some View {
-        // Continue stays available to redo a revised result; Approve stays visibly disabled while blocked.
-        PhaseDockPrimaryAction(settling: layout.settling) {
-            let continues = !layout.settling && controlsReady
-            WrapLayout(spacing: AppTheme.Spacing.sm) {
-                PhaseApproveButton(phase: phase, enabled: stable.approves && approveEnabled,
-                                   unavailableHelp: layout.settling ? layout.message : nil,
-                                   dockProminence: stable.approves ? .prominent : .secondary, action: approve)
-                continueButton(enabled: continues, primary: !stable.approves)
-                    .background { PipelineAcceptanceProbe(part: "dock.continue", enabled: continues) }
-            }
-        }
-        if stable.offersRetry {
-            let enabled = !layout.settling && !checkInFlight
-            Button("Retry phase controls", action: retry)
-                .buttonStyle(.inlineAction(.neutral))
-                .disabled(!enabled)
-                .background { PipelineAcceptanceProbe(part: "dock.retry", enabled: enabled) }
-        }
-        if let diagnostic = stable.diagnostic {
-            diagnosticsButton(diagnostic)
-                .disabled(layout.settling)
-                .background { PipelineAcceptanceProbe(part: "dock.diagnostics", enabled: !layout.settling) }
+    private var primaryAction: some View {
+        if let stable = layout.stable {
+            if stable.approves { approveButton(stable) } else { continueButton }
+        } else {
+            Button("Continue") {}.disabled(true).hidden()
         }
     }
 
-    private func continueButton(enabled: Bool, primary: Bool) -> some View {
-        Button("Continue \(PhaseDisplay.label(phase))", action: continuePhase)
-            .buttonStyle(.capsule(primary ? .prominent : .secondary))
+    private func approveButton(_ stable: PhaseDockReadiness) -> some View {
+        PhaseApproveButton(phase: phase, enabled: stable.approves && approveEnabled,
+                           unavailableHelp: layout.settling ? layout.message : nil, inDecision: true, action: approve)
+    }
+
+    private var continueButton: some View {
+        let enabled = !layout.settling && controlsReady
+        return Button("Continue", action: continuePhase)
             .disabled(!enabled)
+            .help("Continue \(label) with the AI")
+            .background { PipelineAcceptanceProbe(part: "dock.continue", enabled: enabled) }
     }
 
-    private func diagnosticsButton(_ diagnostic: String) -> some View {
-        Button("Diagnostics") { showsDiagnostics = true }
-            .buttonStyle(.inlineAction(.neutral))
-            .popover(isPresented: $showsDiagnostics) {
-                VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-                    Text("\(PhaseDisplay.label(phase)) diagnostics")
-                        .interfaceFont(size: AppTheme.Typography.section, weight: AppTheme.FontWeight.semibold)
-                    ScrollView {
-                        Text(diagnostic)
-                            .interfaceFont(size: AppTheme.Typography.metadata, design: .monospaced)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background { PipelineAcceptanceProbe(part: "dock.diagnostic-text", text: diagnostic) }
-                    }
-                    Button("Done") { showsDiagnostics = false }
-                        .buttonStyle(.inlineAction(.neutral))
-                        .background { PipelineAcceptanceProbe(part: "dock.diagnostics-done", enabled: true) }
+    private var detailsButton: some View {
+        let diagnostic = layout.stable?.diagnostic
+        return DecisionInfoButton { showsDiagnostics = true }
+            .disabled(layout.settling)
+            .background { if diagnostic != nil { PipelineAcceptanceProbe(part: "dock.diagnostics", enabled: !layout.settling) } }
+            .popover(isPresented: $showsDiagnostics) { detailsPopover(diagnostic: diagnostic) }
+    }
+
+    private func detailsPopover(diagnostic: String?) -> some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
+            Text(approves ? approveTitle : continueTitle)
+                .interfaceFont(size: AppTheme.Typography.section, weight: AppTheme.FontWeight.semibold)
+            Text(approves
+                 ? "Approving makes the current \(label) result the basis for the next phase. Generation that costs money asks for your approval separately."
+                 : "\(layout.stable?.message ?? layout.message) Continue asks the AI to finish \(label).")
+                .interfaceFont(size: AppTheme.Typography.ui)
+                .foregroundStyle(AppTheme.Text.secondaryColor)
+                .fixedSize(horizontal: false, vertical: true)
+            if let diagnostic {
+                Text("Diagnostics")
+                    .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
+                ScrollView {
+                    Text(diagnostic)
+                        .interfaceFont(size: AppTheme.Typography.metadata, design: .monospaced)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background { PipelineAcceptanceProbe(part: "dock.diagnostic-text", text: diagnostic) }
                 }
-                .padding(AppTheme.Spacing.md)
-                .frame(width: AppTheme.Layout.activityFlyoutWidth, height: AppTheme.Layout.activityFlyoutHeight)
             }
+            HStack {
+                Spacer(minLength: AppTheme.Spacing.none)
+                Button("Done") { showsDiagnostics = false }
+                    .buttonStyle(.capsule(.secondary, size: .regular))
+                    .background { PipelineAcceptanceProbe(part: "dock.diagnostics-done", enabled: true) }
+            }
+        }
+        .padding(AppTheme.Spacing.md)
+        .frame(width: diagnostic == nil ? AppTheme.ComponentSize.inspectorPopoverWidth : AppTheme.Layout.activityFlyoutWidth,
+               height: diagnostic == nil ? nil : AppTheme.Layout.activityFlyoutHeight)
     }
 }
 
@@ -178,29 +204,31 @@ struct PhaseDockRevisionView: View {
     var revise: () -> Void = {}
     var retry: () -> Void = {}
 
+    static let resetMessage = "Resets its approval and all later approvals."
+
     var body: some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-            PhaseDockStatusLabel(phase: phase, status: status)
-                .background { PipelineAcceptanceProbe(part: "dock.status", text: status.label) }
-            Text("Revising this phase resets its approval and all following approvals.")
-                .interfaceFont(size: AppTheme.Typography.metadata)
-                .foregroundStyle(AppTheme.Text.secondaryColor)
-            if let reason = layout.reason {
-                PhaseDockMessage(text: reason, reserved: layout.reserved.map { [$0] } ?? [])
-                if layout.offersRetry {
-                    Button("Retry phase controls", action: retry)
-                        .buttonStyle(.inlineAction(.neutral))
-                        .disabled(layout.settling || checkInFlight)
-                }
+        DecisionBar(systemImage: "arrow.uturn.backward.circle", tint: AppTheme.Text.secondaryColor,
+                    title: "Revise \(PhaseDisplay.label(phase))?") {
+            PhaseDockMessage(text: layout.reason ?? Self.resetMessage,
+                             reserved: layout.reason == nil ? [] : layout.reserved.map { [$0] } ?? [])
+        } details: {
+            EmptyView()
+        } secondary: {
+            PhaseDockSettlingIndicator(settling: layout.settling)
+            if layout.reason != nil && layout.offersRetry {
+                Button("Retry", action: retry)
+                    .disabled(layout.settling || checkInFlight)
+                    .help("Check the phase controls again")
             }
-            PhaseDockPrimaryAction(settling: layout.settling) {
-                Button("Revise \(PhaseDisplay.label(phase))…", action: revise)
-                    .buttonStyle(.inlineAction(.neutral))
-                    .disabled(!reviseEnabled)
-                    .background { PipelineAcceptanceProbe(part: "dock.revise", enabled: reviseEnabled) }
-            }
+            Button("Revise…", action: revise)
+                .disabled(!reviseEnabled)
+                .help("Revise \(PhaseDisplay.label(phase)). You confirm the reset next.")
+                .background { PipelineAcceptanceProbe(part: "dock.revise", enabled: reviseEnabled) }
+        } primary: {
+            EmptyView()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background { PipelineAcceptanceProbe(part: "dock.status", text: status.label) }
     }
 }
 
@@ -210,15 +238,19 @@ struct PhaseApproveButton: View {
     let enabled: Bool
     var unavailableHelp: String?
     var probed = true
-    // Phase rows keep the compact inline action; the dock pairs Approve with Continue as capsules.
-    var dockProminence: CapsuleButtonStyle.Variant?
+    /// In a decision bar the bar styles the button; phase rows keep the compact inline action.
+    var inDecision = false
     let action: () -> Void
 
     var body: some View {
         Group {
-            if let dockProminence {
-                Button("Approve", action: action)
-                    .buttonStyle(.capsule(dockProminence))
+            if inDecision {
+                Button(action: action) {
+                    HStack(spacing: AppTheme.Spacing.xs) {
+                        Image(systemName: "checkmark").accessibilityHidden(true)
+                        Text("Approve")
+                    }
+                }
             } else {
                 Button(action: action) {
                     Text("Approve")
@@ -306,45 +338,15 @@ struct PhaseDockMessage: View {
     }
 }
 
-struct PhaseDockStatusLabel: View {
-    let phase: String
-    let status: PipelinePhasePresentation
-    var reserved: [PipelinePhasePresentation] = []
-
-    var body: some View {
-        if reserved.isEmpty {
-            label(status)
-        } else {
-            ZStack(alignment: .topLeading) {
-                ForEach(reserved, id: \.self) { label($0) }
-            }
-            .hidden()
-            .overlay(alignment: .topLeading) {
-                label(status).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            }
-        }
-    }
-
-    private func label(_ presentation: PipelinePhasePresentation) -> some View {
-        Label("\(PhaseDisplay.label(phase)) · \(presentation.label)", systemImage: presentation.symbol)
-            .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-// The progress indicator always occupies its slot so starting or finishing a check never resizes the row.
-struct PhaseDockPrimaryAction<Content: View>: View {
+// The progress indicator always occupies its slot so starting or finishing a check never resizes the bar.
+struct PhaseDockSettlingIndicator: View {
     let settling: Bool
-    @ViewBuilder let content: () -> Content
 
     var body: some View {
-        HStack(spacing: AppTheme.Spacing.sm) {
-            content()
-            ProgressView()
-                .controlSize(.small)
-                .opacity(settling ? AppTheme.Opacity.opaque : AppTheme.Opacity.transparent)
-                .accessibilityLabel("Updating phase controls")
-                .accessibilityHidden(!settling)
-        }
+        ProgressView()
+            .controlSize(.small)
+            .opacity(settling ? AppTheme.Opacity.opaque : AppTheme.Opacity.transparent)
+            .accessibilityLabel("Updating phase controls")
+            .accessibilityHidden(!settling)
     }
 }

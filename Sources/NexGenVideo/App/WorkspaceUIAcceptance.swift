@@ -3573,7 +3573,7 @@ extension WorkspaceUIAcceptance {
             var detail = "\(message) Unmet: \(conditionText). State: \(editorReport())."
             var reports = identifiers.map { probeReport($0, in: window) }
             if let popover {
-                reports.append(probeReport("agent.open-production", in: popover)
+                reports.append(probeReport("agent.go-to-decision", in: popover)
                     + " popover visible \(popover.isVisible) key \(popover.isKeyWindow)")
             }
             if !reports.isEmpty { detail += " Probes: " + reports.joined(separator: "; ") + "." }
@@ -3676,19 +3676,19 @@ extension WorkspaceUIAcceptance {
                     func otherWindows() -> String {
                         NSApp.windows.filter { $0 !== window }.map {
                             "\(type(of: $0)) \($0.windowNumber) visible \($0.isVisible) return state "
-                                + (probeState(identifier: "agent.open-production", in: $0).map { "\($0)" } ?? "nil")
+                                + (probeState(identifier: "agent.go-to-decision", in: $0).map { "\($0)" } ?? "nil")
                         }.joined(separator: ", ")
                     }
                     guard await waitUntil(timeout: .seconds(5), {
                         NSApp.windows.contains { $0 !== window && $0.isVisible
-                            && probeState(identifier: "agent.open-production", in: $0) == true }
+                            && probeState(identifier: "agent.go-to-decision", in: $0) == true }
                     }) else {
                         throw failure("Activity has no native return action in its popover.",
                             unmet: ["visible window with an enabled return action; windows: \(otherWindows())"],
                             probes: ["production.ai"], screenshot: "activity-popover-\(workspace.rawValue)")
                     }
                     let popovers = NSApp.windows.filter { $0 !== window && $0.isVisible
-                        && probeState(identifier: "agent.open-production", in: $0) == true }
+                        && probeState(identifier: "agent.go-to-decision", in: $0) == true }
                     guard popovers.count == 1, let popover = popovers.first,
                           let popoverHost = popover.contentView,
                           editor.workspaceFocus == workspace, editor.showsAgentActivity else {
@@ -3701,12 +3701,16 @@ extension WorkspaceUIAcceptance {
                             ]) + ["windows: \(otherWindows())"])
                     }
                     popover.makeKeyAndOrderFront(nil)
-                    let revealed = await revealProbe("agent.open-production", in: popover)
-                    guard revealed, visibleProbe(identifier: "agent.open-production", in: popover,
+                    let revealed = await revealProbe("agent.go-to-decision", in: popover)
+                    guard revealed, visibleProbe(identifier: "agent.go-to-decision", in: popover,
                             containedBy: popoverHost.bounds, requiredState: true) else {
                         throw failure("The Activity return action is not fully visible in the popover.",
                             unmet: revealed ? ["return action inside the popover and enabled"] : ["return action revealed"],
                             popover: popover)
+                    }
+                    guard probes(in: popoverHost, identifier: "agent.open-production").isEmpty else {
+                        throw failure("The Activity popover offers Open Production beside its decision.",
+                            unmet: ["Go to decision is the only return action"], popover: popover)
                     }
                     let sourceScreenshot = "scale-\(scaleLabel(scale))-activity-return-\(workspace.rawValue)-popover.png"
                     let destinationScreenshot = "scale-\(scaleLabel(scale))-activity-return-\(workspace.rawValue)-production.png"
@@ -3725,7 +3729,7 @@ extension WorkspaceUIAcceptance {
                         throw failure("The native Activity return action could not be captured.", unmet: ["popover captured"],
                             popover: popover)
                     }
-                    if let reason = click(identifier: "agent.open-production", in: popover) {
+                    if let reason = click(identifier: "agent.go-to-decision", in: popover) {
                         throw failure("The native Activity return action could not be clicked.",
                             unmet: ["clicked: \(reason)"], popover: popover)
                     }
@@ -3762,7 +3766,7 @@ extension WorkspaceUIAcceptance {
                     activityNavigation.append([
                         "sourceWorkspace": sourceWorkspace, "destinationWorkspace": editor.workspaceFocus.rawValue,
                         "phase": editor.productionSelectedPhase ?? "", "decisionBeforeID": decisionID,
-                        "decisionAfterID": remainingDecisionID, "controlID": "agent.open-production",
+                        "decisionAfterID": remainingDecisionID, "controlID": "agent.go-to-decision",
                         "documentWindowNumber": window.windowNumber, "popoverWindowNumber": popoverWindowNumber,
                         "clickWindowNumber": popoverWindowNumber, "popoverClosed": !popover.isVisible && !editor.showsAgentActivity,
                         "approveEnabled": probeState(identifier: "agent.gate.approve", in: window) == true,

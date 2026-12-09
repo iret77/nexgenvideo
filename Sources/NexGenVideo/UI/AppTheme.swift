@@ -474,6 +474,14 @@ enum AppTheme {
         static let beatTimelineBandHeight: CGFloat = 20
         /// Label column of the Brief field rows — wide enough for the longest label ("Director pattern").
         static let briefLabelWidth: CGFloat = 104
+        static let phaseGlyphDiameter: CGFloat = 16
+        static let phaseGlyphArcFraction: CGFloat = 0.7
+        static let decisionBadgeDiameter: CGFloat = 36
+        static let workflowProgressSegmentHeight: CGFloat = 4
+        static let workingRingDiameter: CGFloat = 64
+        static let projectWaveform = CGSize(width: 240, height: 96)
+        static let projectWaveformBarPitch: CGFloat = 3
+        static let formatIconTile = CGSize(width: 56, height: 40)
         /// Theater's floating transport cluster — wide enough for a comfortable scrub without
         /// spanning the whole window.
         static let theaterTransportWidth: CGFloat = 460
@@ -733,6 +741,7 @@ enum AppTheme {
         static let splashHold: Double = 2.4
         static let splashFade: Double = 0.35
         static let slipPreviewRefresh: Duration = .milliseconds(67)
+        static let spinnerRevolution: Double = 1
     }
 }
 

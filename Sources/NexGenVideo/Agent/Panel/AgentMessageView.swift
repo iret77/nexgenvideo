@@ -506,6 +506,10 @@ struct AgentMessageView: View {
                         if index == firstStructuredResultIndex {
                             AgentBlocksView(blocks: combinedStructuredBlocks, messageID: message.id)
                         }
+                    } else if AgentTranscriptProjection.isResultSummary(name),
+                              toolResults[id]?.isError != true,
+                              let summary = AgentResultSummary.parse(inputJSON: inputJSON) {
+                        AgentResultSummaryView(summary: summary)
                     } else {
                         ToolRunRow(name: name, inputJSON: inputJSON, result: toolResults[id])
                     }

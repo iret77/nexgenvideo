@@ -97,28 +97,28 @@ enum ChatHangReplay {
                     }
                     let clickFailure = WorkspaceUIAcceptance.click(identifier: "agent.diagnostics", in: activity)
                     guard clickFailure == nil,
-                          let presented = await waitForControlWindow("agent.diagnostics.done") else {
+                          let presented = await waitForControlWindow("agent.diagnostics.transcript") else {
                         emit("diagnostics-open-failed", step: step,
-                             reason: clickFailure ?? "diagnostic window did not settle")
+                             reason: clickFailure ?? "diagnostics tab did not settle")
                         exit(2)
                     }
                     diagnosticsWindow = presented
                     if let content = presented.contentView { snapshot(content, step: step) }
                     emit("diagnostics-opened", step: step)
                 } else if step % 400 == 300 {
-                    guard let presented = await waitForControlWindow("agent.diagnostics.done"),
+                    guard let presented = await waitForControlWindow("agent.diagnostics.transcript"),
                           presented === diagnosticsWindow else {
-                        emit("diagnostics-close-failed", step: step, reason: "diagnostic window did not remain presented")
+                        emit("diagnostics-close-failed", step: step, reason: "diagnostics tab did not remain presented")
                         exit(2)
                     }
-                    let clickFailure = WorkspaceUIAcceptance.click(identifier: "agent.diagnostics.done", in: presented)
+                    let clickFailure = WorkspaceUIAcceptance.click(identifier: "agent.activity", in: presented)
                     guard clickFailure == nil,
                           await WorkspaceUIAcceptance.waitUntil(timeout: .seconds(5), {
-                              !presented.isVisible && controlWindow("agent.diagnostics.done") == nil
+                              controlWindow("agent.diagnostics.transcript") == nil
                           }) else {
                         if let content = presented.contentView { snapshot(content, step: step) }
                         emit("diagnostics-close-failed", step: step,
-                             reason: clickFailure ?? "diagnostic window remained presented after click")
+                             reason: clickFailure ?? "diagnostics tab remained selected after choosing Activity")
                         exit(2)
                     }
                     diagnosticsWindow = nil

@@ -805,6 +805,8 @@ extension FalClient {
         var consecutiveRateLimits = 0
         var rateLimitExhausted = false
         var usedControls: Set<String> = []
+        /// A control that answered, keyed by schema expansion, proves later all-404 batches of that mode.
+        var answeringControls: [Bool: String] = [:]
     }
 
     /// Lists, looks up unlisted ids, then reads changed schemas; skips what `previous` finished.
@@ -1077,10 +1079,16 @@ extension FalClient {
         if notFound.count == batch.count {
             let requested = Set(batch)
             let used = run.usedControls
+            let live = run.discovery.liveEndpoints
+            var control = run.answeringControls[expandSchema]
+            if let remembered = control, requested.contains(remembered) || live[remembered] == nil {
+                control = nil
+            }
+            if control == nil {
+                control = live.keys.sorted().first { !requested.contains($0) && !used.contains($0) }
+            }
             var answered = false
-            if let control = run.discovery.liveEndpoints.keys.sorted().first(where: {
-                !requested.contains($0) && !used.contains($0)
-            }) {
+            if let control {
                 run.usedControls.insert(control)
                 var query = [URLQueryItem(name: "endpoint_id", value: control)]
                 if expandSchema { query.append(URLQueryItem(name: "expand", value: "openapi-3.0")) }
@@ -1103,6 +1111,7 @@ extension FalClient {
                     break
                 }
             }
+            run.answeringControls[expandSchema] = answered ? control : nil
             guard answered else {
                 run.discovery.markPartial("fal.ai answered 404 for every endpoint of a lookup.")
                 return true

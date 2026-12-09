@@ -9,6 +9,7 @@ struct MusicTab: View {
 
     init(services: GenerationPanelServices? = nil) { self.suppliedServices = services }
 
+    /// The model picked for the current job; the next job starts from the routed model again.
     @State private var selectedModelId: String?
     @State private var mode: MusicGenerationSubmission.Mode = .videoToMusic
     @State private var prompt: String = ""
@@ -42,7 +43,38 @@ struct MusicTab: View {
 
     private var model: AudioModelConfig? {
         if let id = selectedModelId, let m = models.first(where: { $0.id == id }) { return m }
+        if let id = routedMusicModelID, let m = models.first(where: { $0.id == id }) { return m }
         return models.first
+    }
+
+    /// The project's preferred music model, else the setup default, as the agent routes music.
+    private var routedMusicModelID: String? {
+        let preferences = services.preferences
+        return ProjectModelRouting.routedModelID(
+            for: [.music], offered: models.map(\.id), preferences: editor.projectModelPreferences,
+            state: preferences.state, isEnabled: { preferences.isEnabled($0) }
+        )
+    }
+
+    /// A model picked for this job that became the project's music preference stops overriding the route, so a
+    /// later Use Setup Default reaches this panel.
+    private func releasePickThatBecamePreferred() {
+        guard let id = selectedModelId else { return }
+        let preferences = services.preferences
+        guard ProjectModelRouting.isRoutedPreference(
+            id, for: [.music], offered: models.map(\.id), preferences: editor.projectModelPreferences,
+            state: preferences.state, isEnabled: { preferences.isEnabled($0) }
+        ) else { return }
+        selectedModelId = nil
+    }
+
+    private var offersProjectScope: Bool {
+        guard let model else { return false }
+        let preferences = services.preferences
+        return ProjectModelRouting.canPrefer(
+            model.id, for: .music, preferences: editor.projectModelPreferences, state: preferences.state,
+            isEnabled: { preferences.isEnabled($0) }
+        )
     }
 
     private func supportsTextMode(_ m: AudioModelConfig) -> Bool {
@@ -165,6 +197,7 @@ struct MusicTab: View {
         .background(AppTheme.Background.surfaceColor)
         .onAppear { synchronizeDuration() }
         .onChange(of: model?.id) { _, _ in dismissGenerationDialog(); synchronizeDuration() }
+        .onChange(of: editor.projectModelPreferences) { _, _ in releasePickThatBecamePreferred() }
         .onDisappear { preparationTask?.cancel(); dismissGenerationDialog() }
     }
 
@@ -239,6 +272,12 @@ struct MusicTab: View {
                 Menu {
                     ForEach(models, id: \.id) { m in
                         Button(m.displayName) { selectedModelId = m.id }
+                    }
+                    if let model, offersProjectScope {
+                        Divider() // app-theme: native-menu-divider
+                        ProjectModelScopeMenuSection(
+                            editor: editor, modelID: model.id, modelName: model.displayName, task: .music
+                        )
                     }
                 } label: {
                     HStack(spacing: AppTheme.Spacing.xxs) {
@@ -510,6 +549,7 @@ struct MusicTab: View {
                     musicProgress: .init(onPhase: { generatingLabel = $0.label }, onFinished: { isGenerating = false }),
                     onSuccess: { _ in
                         banner = .init(text: "Music added on an audio track — selected on the timeline.", kind: .success)
+                        selectedModelId = nil
                     }, onFailure: { isGenerating = false }, quoteLoader: services.quoteLoader)
                 if case .failure(let error) = outcome { throw error }
             } catch {

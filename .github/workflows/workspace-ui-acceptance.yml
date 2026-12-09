@@ -363,9 +363,6 @@ jobs:
         with:
           mode: build
 
-      - name: Bind original ONNX package and binary transports
-        run: python3 scripts/prepare_release_onnx.py
-
       - name: Resolve the locked dependencies
         timeout-minutes: 10
         run: |

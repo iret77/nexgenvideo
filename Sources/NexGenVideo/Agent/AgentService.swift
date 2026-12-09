@@ -467,6 +467,13 @@ final class AgentService {
     private var dialogActivities: [String: AgentTurnActivity] = [:]
 
     @ObservationIgnored
+    private(set) var oneTimeModelChoices: [OneTimeModelChoice] = []
+
+    /// Per presented generation batch, the jobs of its entries that reserved a one-time choice, by batch item.
+    @ObservationIgnored
+    private var oneTimeBatchJobs: [String: [String: UUID]] = [:]
+
+    @ObservationIgnored
     private var diagnosticCaptureScheduled = false
 
     func captureDiagnosticTranscript() {
@@ -520,6 +527,41 @@ final class AgentService {
             dialogChoiceSelections = saved.selections
         }
         editor?.agentPanelVisible = true
+    }
+
+    /// A newer one-time choice for the same session and task replaces the older one.
+    func rememberOneTimeModelChoice(_ choice: OneTimeModelChoice) {
+        oneTimeModelChoices.removeAll { $0.sessionID == choice.sessionID && $0.task == choice.task }
+        oneTimeModelChoices.append(choice)
+    }
+
+    /// The one-time model for a generation job of the task in this session. The job reserves it until its result,
+    /// so another job, such as the next entry of the same batch, routes as usual meanwhile.
+    func reserveOneTimeModelChoice(for task: GenerationTask, sessionID: UUID?, job: UUID) -> String? {
+        guard let index = oneTimeModelChoices.firstIndex(where: {
+            $0.sessionID == sessionID && $0.task == task && $0.reservedBy == nil
+        }) else { return nil }
+        oneTimeModelChoices[index].reservedBy = job
+        return oneTimeModelChoices[index].modelID
+    }
+
+    /// A job's result: success ends the one-time choices it reserved; a failure, decline or cancellation releases
+    /// them for the retry.
+    func finishOneTimeModelJob(_ job: UUID, succeeded: Bool) {
+        if succeeded {
+            oneTimeModelChoices.removeAll { $0.reservedBy == job }
+        } else {
+            for index in oneTimeModelChoices.indices where oneTimeModelChoices[index].reservedBy == job {
+                oneTimeModelChoices[index].reservedBy = nil
+            }
+        }
+    }
+
+    /// A presented batch holds its entries' jobs, by batch item, until it settles.
+    func holdOneTimeModelJobs(_ jobs: [String: UUID], forBatch batchID: String) {
+        let reserving = jobs.filter { entry in oneTimeModelChoices.contains { $0.reservedBy == entry.value } }
+        guard !reserving.isEmpty else { return }
+        oneTimeBatchJobs[batchID] = reserving
     }
 
     func abandonDialog() {
@@ -727,6 +769,22 @@ final class AgentService {
             } catch { dialogSubmissionError = error.localizedDescription }
             return
         }
+        if dialog.purpose == .modelChoice {
+            guard let plan = dialog.modelChoice, let editor else { return }
+            do {
+                let decision = try plan.decision(from: result.selectedOptionIDs)
+                plan.apply(decision, editor: editor)
+                if let choice = plan.oneTimeChoice(
+                    for: decision, sessionID: dialogOrigins[dialog.id]?.chatSessionID ?? currentSessionId
+                ) {
+                    rememberOneTimeModelChoice(choice)
+                }
+                dialogSubmissionError = nil
+                pendingDialog = nil
+                sendDialogResponse(dialog, result: result, agentContext: plan.agentContext(for: decision))
+            } catch { dialogSubmissionError = error.localizedDescription }
+            return
+        }
         if dialog.purpose == .workflowIntake,
            let role = dialog.fileIntake?.attachAs,
            let conflict = intakeRoleConflict(role, urls: result.fileURLs) {
@@ -804,7 +862,7 @@ final class AgentService {
                     agentContext: imported.failureContext
                 )
             }
-        case .generationIntent, .mediaOrganization, .captionRevision:
+        case .generationIntent, .mediaOrganization, .captionRevision, .modelChoice:
             break
         case .workflowIntake:
             completeWorkflowIntake(
@@ -1929,10 +1987,12 @@ final class AgentService {
         dialogSubmissionError = nil
         pendingDialog = nil
         if dialog?.purpose == .captionRevision, origin == .direct { return }
-        if let dialog, [.chatClarification, .mediaOrganization, .captionRevision].contains(dialog.purpose) {
+        if let dialog, [.chatClarification, .mediaOrganization, .captionRevision, .modelChoice].contains(dialog.purpose) {
             sendDialogTurn(
                 text: dialog.purpose == .mediaOrganization
                     ? "The user dismissed the media organization proposal. Do not propose it again unless the user asks."
+                    : dialog.purpose == .modelChoice
+                    ? "The user dismissed the model choice. Use the model list_models returns first and do not propose a model again unless the user asks."
                     : dialog.purpose == .captionRevision
                     ? "The user dismissed the caption revision proposal. This task is complete; do not change the timeline or propose again unless asked."
                     : "The user dismissed the \u{201C}\(dialog.title)\u{201D} dialog without answering. Ask in prose or move on.",
@@ -2048,6 +2108,7 @@ final class AgentService {
 
     func replaceGenerationBatchPresentation(oldID: String, newID: String) {
         if let origin = generationBatchOrigins.removeValue(forKey: oldID) { generationBatchOrigins[newID] = origin }
+        if let jobs = oneTimeBatchJobs.removeValue(forKey: oldID) { oneTimeBatchJobs[newID] = jobs }
         workIntervals.rekey("batch-wait:\(oldID)", to: "batch-wait:\(newID)")
     }
 
@@ -2057,7 +2118,12 @@ final class AgentService {
             category: .provider)
     }
 
-    func completeGenerationBatch(_ batchID: String, message: String) {
+    /// The batch settled or was declined. Its completed items end the one-time choices their jobs reserved; every
+    /// other item releases them.
+    func completeGenerationBatch(_ batchID: String, message: String, completedItemIDs: Set<String> = []) {
+        for (itemID, job) in oneTimeBatchJobs.removeValue(forKey: batchID) ?? [:] {
+            finishOneTimeModelJob(job, succeeded: completedItemIDs.contains(itemID))
+        }
         closeWorkInterval("batch-wait:\(batchID)")
         closeWorkInterval("batch-run:\(batchID)")
         guard let stored = generationBatchOrigins.removeValue(forKey: batchID) else { return }
@@ -3489,6 +3555,8 @@ final class AgentService {
         abandonDialog()
         dialogOrigins.removeAll()
         dialogActivities.removeAll()
+        oneTimeModelChoices.removeAll()
+        oneTimeBatchJobs.removeAll()
         abandonGateApproval()
         abandonSpendApproval()
         abandonRunningSpend()
@@ -4633,7 +4701,7 @@ final class AgentService {
     private func restoreDecision(for id: UUID) {
         guard pendingDialog == nil,
               let saved = sessions.first(where: { $0.id == id })?.decision,
-              saved.belongs(to: id), [.chatClarification, .mediaOrganization, .captionRevision].contains(saved.dialog.purpose) else { return }
+              saved.belongs(to: id), [.chatClarification, .mediaOrganization, .captionRevision, .modelChoice].contains(saved.dialog.purpose) else { return }
         let wasRestoring = isRestoringComposer
         isRestoringComposer = true
         defer { isRestoringComposer = wasRestoring }

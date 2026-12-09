@@ -65,7 +65,11 @@ struct ProjectCockpitView: View {
                 showsPackSurface: selectedSurface != nil)
             : .phaseSurface
         let showsDock = production && ProductionCenterContent.showsDock(hasPipeline: editor.hasProductionPipeline,
-            hostDecisionPending: editor.agentService.isComposerBlocked || editor.generationBatchCoordinator.pending != nil)
+            hostDecisionPending: editor.agentService.isComposerBlocked || editor.generationBatchCoordinator.pending != nil,
+            // Paid runs and generation batches keep their progress in the dock.
+            shownPhaseWorking: editor.phaseWork(for: shownPhase) != nil
+                && editor.agentService.currentSpendRun == nil && editor.generationBatchCoordinator.activeBatchID == nil)
+        let headerPhase = center == .startProduction ? nil : shownPhase
 
         return GeometryReader { geometry in
         let contentHeight = max(AppTheme.Spacing.none, geometry.size.height
@@ -77,11 +81,23 @@ struct ProjectCockpitView: View {
             : sharedDockHeight
         VStack(spacing: AppTheme.Spacing.none) {
             if production {
-                HStack {
+                HStack(spacing: AppTheme.Spacing.smMd) {
                     Text(center == .startProduction ? String(localized: "Production")
-                        : editor.productionSelectedPhase.map(PhaseDisplay.label) ?? selectedTitle)
-                        .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
-                    Spacer()
+                        : headerPhase.map(PhaseDisplay.label) ?? selectedTitle)
+                        .interfaceFont(size: AppTheme.Typography.section, weight: AppTheme.FontWeight.semibold)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                        .accessibilityAddTraits(.isHeader)
+                    if let headerPhase, let status = headerStatus(headerPhase) {
+                        // A narrow header keeps the state as its glyph; VoiceOver reads the same words.
+                        ViewThatFits(in: .horizontal) {
+                            ValueChip(status.chipText, tint: status.glyphState.tint(accent: editor.projectPalette.accent)) {
+                                PhaseStatusGlyph(state: status.glyphState, diameter: AppTheme.IconSize.xxs)
+                            }
+                            PhaseStatusGlyph(state: status.glyphState, label: status.chipText)
+                        }
+                    }
+                    Spacer(minLength: AppTheme.Spacing.sm)
                     settingsButton
                 }
                 .padding(.horizontal, AppTheme.Spacing.md)
@@ -181,6 +197,22 @@ struct ProjectCockpitView: View {
         .onChange(of: editor.engineStateRevision) { _, _ in Task { await resolvePackSurface() } }
     }
 
+    /// The selected phase while its own surface is shown; a tab opened from elsewhere names itself.
+    private var shownPhase: String? {
+        guard let phase = editor.productionSelectedPhase else { return nil }
+        switch PipelineSurfaceRouting.route(for: phase, contract: editor.uiContract,
+            availablePackSurfaces: editor.availableCockpitPackSurfaces)?.destination {
+        case .tab(let tab): return editor.cockpitPackSurfaceID == nil && editor.cockpitTab == tab ? phase : nil
+        case .pack(let id, _): return editor.cockpitPackSurfaceID == id ? phase : nil
+        case nil: return editor.cockpitPackSurfaceID == nil && editor.cockpitTab == .pipeline ? phase : nil
+        }
+    }
+
+    private func headerStatus(_ phase: String) -> PipelinePhasePresentation? {
+        guard let state = editor.projectState, let entry = state.phases.first(where: { $0.phase == phase }) else { return nil }
+        return editor.phasePresentation(of: entry, current: state.nextPhaseName)
+    }
+
     private var pendingReviewTitles: Set<String> {
         CockpitReviewAttention.titles(approval: editor.agentService.pendingGateApproval,
             acknowledged: editor.acknowledgedReviewRequests, contract: editor.uiContract,
@@ -260,297 +292,5 @@ extension EditorViewModel {
         } else if let selected = cockpitPackSurfaceID, !surfaces.contains(where: { $0.id == selected }) {
             cockpitPackSurfaceID = nil
         }
-    }
-}
-
-/// Project-level settings: name/path/duration plus resolution, frame rate, and aspect ratio. Self
-/// contained so it does not depend on the Inspector's private row helpers.
-struct ProjectSettingsView: View {
-    @Environment(EditorViewModel.self) private var editor
-    @State private var showsPluginPicker = false
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
-                section("Project") {
-                    if let url = editor.projectURL {
-                        plainRow("Name", url.deletingPathExtension().lastPathComponent)
-                        plainRow("Path", url.path, truncate: .middle)
-                    }
-                    plainRow("Duration", formatDuration(Double(editor.timeline.totalFrames) / Double(editor.timeline.fps)))
-                }
-                section("Settings") {
-                    menuRow("Resolution", "\(editor.timeline.width) × \(editor.timeline.height)") { qualityMenuItems }
-                    menuRow("Frame Rate", "\(editor.timeline.fps) fps") { fpsMenuItems }
-                    menuRow("Aspect Ratio", formatAspectRatio(width: editor.timeline.width, height: editor.timeline.height)) { aspectMenuItems }
-                }
-
-                ProjectBudgetView().id(editor.workingRoot)
-                pluginSection
-            }
-            .padding(.horizontal, AppTheme.Spacing.lg)
-            .padding(.vertical, AppTheme.Spacing.md)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    // MARK: - Format plugin (the activation surface — Epic #98 / #95 C3)
-
-    /// Exactly one plugin is active per project ("installed ≠ active"); none = the generic
-    /// workflow. The pane shows ONLY the project's state — the active pack with its global
-    /// actions, or the choose entry. Browsing/activating lives in `PluginPickerView`.
-    private var pluginSection: some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
-            Text("FORMAT PLUGIN")
-                .interfaceFont(size: AppTheme.Typography.metadata, weight: AppTheme.FontWeight.semibold)
-                .tracking(AppTheme.Tracking.wide)
-                .foregroundStyle(AppTheme.Text.mutedColor)
-            if let active = InstalledPack.named(editor.activePluginName) {
-                activePluginCard(active)
-            } else if let missing = editor.activePluginName {
-                missingPluginRow(name: missing)
-            } else {
-                noPluginRow
-            }
-        }
-        .sheet(isPresented: $showsPluginPicker) {
-            PluginPickerView(editor: editor)
-        }
-    }
-
-    /// The project names a format plugin that isn't installed (or failed the load
-    /// gate) — don't pretend it's active; point at the library to install it.
-    private func missingPluginRow(name: String) -> some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
-            Label("The \"\(name)\" plugin isn't installed", systemImage: "exclamationmark.triangle")
-                .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.medium)
-                .foregroundStyle(AppTheme.Status.warningColor)
-                .fixedSize(horizontal: false, vertical: true)
-            Text("This project was built with it. Open the plugin library to add it, or remove it to continue generically.")
-                .interfaceFont(size: AppTheme.Typography.ui)
-                .foregroundStyle(AppTheme.Text.tertiaryColor)
-                .fixedSize(horizontal: false, vertical: true)
-            WrapLayout(spacing: AppTheme.Spacing.sm) {
-                Button("Open Plugins…") { showsPluginPicker = true }
-                    .buttonStyle(.capsule(.prominent, size: .regular))
-                // Once production has started the format is locked — the recovery path is to install
-                // the missing plugin, not to strand the pipeline by dropping to generic.
-                if editor.canChangeFormat {
-                    Button("Remove") { withAnimation { editor.setActivePlugin(nil) } }
-                        .buttonStyle(.capsule(.secondary, size: .regular))
-                        .help("Back to the generic workflow. Pipeline data stays in the project.")
-                }
-            }
-        }
-    }
-
-    private var noPluginRow: some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
-            Text(editor.canChangeFormat
-                 ? "Generic production workflow. Choose a format plugin to specialize this project."
-                 : "Generic production workflow. Format is locked now that production has started.")
-                .interfaceFont(size: AppTheme.Typography.ui)
-                .foregroundStyle(AppTheme.Text.tertiaryColor)
-                .fixedSize(horizontal: false, vertical: true)
-            if editor.canChangeFormat {
-                Button("Choose Plugin…") { showsPluginPicker = true }
-                    .buttonStyle(.capsule(.secondary, size: .regular))
-            }
-        }
-    }
-
-    /// The active pack: its badge, the state + entry point, and the pack-global actions
-    /// (switch / remove). Activating installs nothing — it binds the project's workflow.
-    /// Vertical, with a wrapping action row: this section also lives in the ~280pt Edit
-    /// sidebar, where a badge-beside-buttons row would crush.
-    private func activePluginCard(_ plugin: InstalledPack) -> some View {
-        let initialized = editor.projectState != nil
-        return VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
-            PluginBadgeView(plugin: plugin)
-                .frame(maxWidth: AppTheme.ComponentSize.pluginBadgeWidth, alignment: .leading)
-            Text(initialized
-                 ? "Active. Production runs the \(plugin.displayName) workflow. Continue in Pipeline."
-                 : "Active and ready. Start production and the agent guides each phase.")
-                .interfaceFont(size: AppTheme.Typography.ui)
-                .foregroundStyle(AppTheme.Text.secondaryColor)
-                .fixedSize(horizontal: false, vertical: true)
-            WrapLayout(spacing: AppTheme.Spacing.sm) {
-                if initialized && editor.workspaceFocus == .production {
-                    EmptyView()
-                } else if initialized {
-                    // Working the pipeline is Produce's job — land there, not in a sidebar tab.
-                    Button("Open Pipeline") {
-                        editor.cockpitTab = .pipeline
-                        editor.cockpitPackSurfaceID = nil
-                        editor.setWorkspaceFocus(.production)
-                    }
-                    .buttonStyle(.capsule(.prominent, size: .regular))
-                } else if editor.productionStarting {
-                    // Genuine in-flight scaffold — a spinner, not a re-tappable button.
-                    HStack(spacing: AppTheme.Spacing.xs) {
-                        ProgressView().controlSize(.small)
-                        Text("Starting…")
-                            .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.medium)
-                            .foregroundStyle(AppTheme.Text.tertiaryColor)
-                    }
-                } else if editor.hasProductionPipeline && editor.workspaceFocus == .production {
-                    EmptyView()
-                } else if editor.hasProductionPipeline {
-                    // The pipeline exists (e.g. the agent scaffolded it) but this view's state hasn't
-                    // loaded — never offer Start again (double-start), never spin forever; the real
-                    // state lives in Pipeline.
-                    Button("Open Pipeline") {
-                        editor.cockpitTab = .pipeline
-                        editor.cockpitPackSurfaceID = nil
-                        editor.setWorkspaceFocus(.production)
-                    }
-                    .buttonStyle(.capsule(.prominent, size: .regular))
-                } else {
-                    Button("Start production") { editor.startProduction() }
-                        .buttonStyle(.capsule(.prominent, size: .regular))
-                }
-                // Format is locked once production starts — its artifacts are format-specific.
-                if editor.canChangeFormat {
-                    Button("Switch…") { showsPluginPicker = true }
-                        .buttonStyle(.capsule(.secondary, size: .regular))
-                    Button("Remove") { withAnimation { editor.setActivePlugin(nil) } }
-                        .buttonStyle(.capsule(.secondary, size: .regular))
-                        .help("Back to the generic workflow. Pipeline data stays in the project.")
-                }
-            }
-        }
-    }
-
-    // MARK: - Rows
-
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
-            Text(title.uppercased())
-                .interfaceFont(size: AppTheme.Typography.metadata, weight: AppTheme.FontWeight.semibold)
-                .tracking(AppTheme.Tracking.wide)
-                .foregroundStyle(AppTheme.Text.mutedColor)
-            VStack(spacing: AppTheme.Spacing.sm) { content() }
-        }
-    }
-
-    private func plainRow(_ label: String, _ value: String, truncate: Text.TruncationMode = .tail) -> some View {
-        HStack(spacing: AppTheme.Spacing.sm) {
-            Text(label)
-                .interfaceFont(size: AppTheme.Typography.ui)
-                .foregroundStyle(AppTheme.Text.tertiaryColor)
-                .fixedSize()
-            Spacer()
-            Text(value)
-                .interfaceFont(size: AppTheme.Typography.ui)
-                .foregroundStyle(AppTheme.Text.secondaryColor)
-                .lineLimit(1)
-                .truncationMode(truncate)
-        }
-    }
-
-    private func menuRow<MenuContent: View>(
-        _ label: String, _ value: String,
-        @ViewBuilder menu: @escaping () -> MenuContent
-    ) -> some View {
-        HStack(spacing: AppTheme.Spacing.sm) {
-            Text(label)
-                .interfaceFont(size: AppTheme.Typography.ui)
-                .foregroundStyle(AppTheme.Text.tertiaryColor)
-                .fixedSize()
-            Spacer()
-            Menu {
-                menu()
-            } label: {
-                HStack(spacing: AppTheme.Spacing.xxs) {
-                    Text(value)
-                        .interfaceFont(size: AppTheme.Typography.ui)
-                        .foregroundStyle(AppTheme.Text.secondaryColor)
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .interfaceFont(size: AppTheme.Typography.metadata, weight: AppTheme.FontWeight.semibold)
-                        .foregroundStyle(AppTheme.Text.mutedColor)
-                }
-                .padding(.horizontal, AppTheme.Spacing.xs)
-                .interfaceControlHeight()
-                .hoverHighlight(cornerRadius: AppTheme.Radius.sm)
-            }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .reviewAcceptanceProbe("project.settings." + label, text: value)
-        }
-    }
-
-    // MARK: - Menu items
-
-    @ViewBuilder private var aspectMenuItems: some View {
-        ForEach(AspectPreset.allCases, id: \.self) { preset in
-            Button {
-                editor.applyTimelineSettings(fps: editor.timeline.fps, width: preset.width, height: preset.height)
-            } label: {
-                HStack {
-                    Text(preset.label)
-                    Spacer()
-                    if editor.timeline.width == preset.width && editor.timeline.height == preset.height {
-                        Image(systemName: "checkmark")
-                    }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder private var fpsMenuItems: some View {
-        ForEach([24, 25, 30, 50, 60], id: \.self) { fps in
-            Button {
-                editor.applyTimelineSettings(fps: fps, width: editor.timeline.width, height: editor.timeline.height)
-            } label: {
-                HStack {
-                    Text("\(fps) fps")
-                    Spacer()
-                    if editor.timeline.fps == fps { Image(systemName: "checkmark") }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder private var qualityMenuItems: some View {
-        ForEach(QualityPreset.allCases, id: \.self) { preset in
-            Button {
-                let (w, h) = preset.resolution(currentWidth: editor.timeline.width, currentHeight: editor.timeline.height)
-                editor.applyTimelineSettings(fps: editor.timeline.fps, width: w, height: h)
-            } label: {
-                HStack {
-                    Text(preset.label)
-                    Spacer()
-                    if preset.matches(width: editor.timeline.width, height: editor.timeline.height) {
-                        Image(systemName: "checkmark")
-                    }
-                }
-            }
-        }
-    }
-
-    // MARK: - Formatting
-
-    private func formatAspectRatio(width: Int, height: Int) -> String {
-        let d = greatestCommonDivisor(width, height)
-        guard d > 0 else { return "\(width):\(height)" }
-        return "\(width / d):\(height / d)"
-    }
-
-    private func greatestCommonDivisor(_ a: Int, _ b: Int) -> Int {
-        var x = abs(a), y = abs(b)
-        while y != 0 { (x, y) = (y, x % y) }
-        return x
-    }
-
-    private func formatDuration(_ seconds: Double) -> String {
-        guard seconds.isFinite, seconds >= 0 else { return "0:00" }
-        let total = Int(seconds.rounded())
-        let h = total / 3600, m = (total % 3600) / 60, s = total % 60
-        return h > 0
-            ? String(format: "%d:%02d:%02d", h, m, s)
-            : String(format: "%d:%02d", m, s)
     }
 }

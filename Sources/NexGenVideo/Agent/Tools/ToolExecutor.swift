@@ -140,7 +140,7 @@ final class ToolExecutor {
         self.providerActivation = providerActivation
         self.modelCatalog = modelCatalog
         self.catalogReadiness = catalogReadiness
-        self.catalogDiscoveryProgress = catalogDiscoveryProgress ?? { CatalogDiscovery.progress(catalog: modelCatalog) }
+        self.catalogDiscoveryProgress = catalogDiscoveryProgress ?? { CatalogDiscovery.progress() }
         self.modelAvailability = modelAvailability
         self.isModelEnabled = isModelEnabled
         self.modelSetupChoices = modelSetupChoices
@@ -174,7 +174,7 @@ final class ToolExecutor {
         self.providerActivation = providerActivation
         self.modelCatalog = modelCatalog
         self.catalogReadiness = catalogReadiness
-        self.catalogDiscoveryProgress = catalogDiscoveryProgress ?? { CatalogDiscovery.progress(catalog: modelCatalog) }
+        self.catalogDiscoveryProgress = catalogDiscoveryProgress ?? { CatalogDiscovery.progress() }
         self.modelAvailability = modelAvailability
         self.isModelEnabled = isModelEnabled
         self.modelSetupChoices = modelSetupChoices
@@ -1038,28 +1038,40 @@ final class ToolExecutor {
         case .exportProject: return try await exportProject(editor, args)
         case .showDialog: return try showDialog(editor, args, origin: origin)
         case .showBlocks: return try showBlocks(args)
+        case .showResultSummary: return try showResultSummary(args)
         case .compilePrompt: return try await compilePrompt(editor, args)
         case .compileStoryboardSketch: return try await compileStoryboardSketchTool(editor, args)
         case .assignStoryboardSketch: return try assignStoryboardSketchTool(editor, args)
         case .generateVideo:
             try await awaitOfferedModels([(.generateVideo, args.string("model"))])
-            return try await generate(editor, args, type: .video, origin: origin)
+            return try await finishingOneTimeModelChoices(editor) {
+                try await self.generate(editor, args, type: .video, origin: origin)
+            }
         case .generateImage:
             try await awaitOfferedModels([(.generateImage, args.string("model"))])
-            return try await generate(editor, args, type: .image, origin: origin)
+            return try await finishingOneTimeModelChoices(editor) {
+                try await self.generate(editor, args, type: .image, origin: origin)
+            }
         case .prepareGenerationBatch:
-            return try await prepareGenerationBatch(editor, args, origin: origin)
+            return try await finishingOneTimeModelChoices(editor) {
+                try await self.prepareGenerationBatch(editor, args, origin: origin)
+            }
         case .getGenerationBatches:
             return try await getGenerationBatches(editor, args)
         case .generateAudio:
             try await awaitOfferedModels([(.generateAudio, args.string("model"))])
-            return try await generateAudio(editor, args, origin: origin)
+            return try await finishingOneTimeModelChoices(editor) {
+                try await self.generateAudio(editor, args, origin: origin)
+            }
         case .upscaleMedia:
             try await awaitOfferedModels([(.upscaleMedia, args.string("model"))])
-            return try await upscaleMedia(editor, args, origin: origin)
+            return try await finishingOneTimeModelChoices(editor) {
+                try await self.upscaleMedia(editor, args, origin: origin)
+            }
         case .importMedia:   return try await importMedia(editor, args)
         case .listModels:
-            return listModels(args)
+            return listModels(args, preferences: editor.projectModelPreferences)
+        case .proposeModel: return try proposeModel(editor, args, origin: origin)
         case .proposeMediaOrganization: return try proposeMediaOrganization(editor, args, origin: origin)
         case .proposeCaptionRevision: return try await proposeCaptionRevision(editor, args, origin: origin)
         case .listFolders:   return listFolders(editor)

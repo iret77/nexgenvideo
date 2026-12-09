@@ -78,6 +78,11 @@ struct GenerationView: View {
 
     @State private var isPopulatingPanel = false
     @State private var seededChanges = GenerationPanelSeedChanges()
+    /// Types whose model the user or a seeded edit chose for the current job; the routed model no longer preselects
+    /// there until the job is submitted or a new request starts.
+    @State private var pickedModelTypes: Set<GenerationType> = []
+    /// The panel follows a new input's use case; the next video model change keeps the inputs, which the model accepts.
+    @State private var keepsInputsOnModelChange = false
     @State private var editFolderId: String?
 
     /// Bumped on `.providerKeysChanged` to re-evaluate the usable-model list and default
@@ -232,10 +237,117 @@ struct GenerationView: View {
 
     private func normalizeModelSelection() {
         switch selectedType {
-        case .video: selectedVideoModelIndex = enabledIndex(selectedVideoModelIndex, in: videoModels.map(\.id))
-        case .image: selectedImageModelIndex = enabledIndex(selectedImageModelIndex, in: imageModels.map(\.id))
-        case .audio: selectedAudioModelIndex = enabledIndex(selectedAudioModelIndex, in: audioModels.map(\.id))
+        case .video:
+            let ids = videoModels.map(\.id)
+            selectedVideoModelIndex = enabledIndex(routedModelIndex(in: ids) ?? selectedVideoModelIndex, in: ids)
+        case .image:
+            let ids = imageModels.map(\.id)
+            selectedImageModelIndex = enabledIndex(routedModelIndex(in: ids) ?? selectedImageModelIndex, in: ids)
+        case .audio:
+            let ids = audioModels.map(\.id)
+            selectedAudioModelIndex = enabledIndex(routedModelIndex(in: ids) ?? selectedAudioModelIndex, in: ids)
         }
+    }
+
+    /// Use cases the request's inputs name, the most specific first. Audio inputs follow the model,
+    /// so an audio request keeps the use case of its selected model.
+    private var requestTasks: [GenerationTask] {
+        switch selectedType {
+        case .video:
+            [GenerationTaskInference.video(startFrame: firstFrame != nil, endFrame: lastFrame != nil,
+                                           references: !allRefs.isEmpty, sourceVideo: sourceVideo != nil)]
+        case .image:
+            [GenerationTaskInference.image(mask: seededImageOptions?.imageMaskAssetId != nil,
+                                           references: !imageReferences.isEmpty)]
+        case .audio:
+            selectedAudioTask.map { [$0] } ?? []
+        }
+    }
+
+    private var selectedAudioTask: GenerationTask? {
+        guard !audioModels.isEmpty else { return nil }
+        return services.preferences.state.index.listing(audioModel.id)?.tasks.first { $0.medium == .audio }
+    }
+
+    /// A model picked for this request that became the project's preference stops overriding the route.
+    private func releasePickThatBecamePreferred() {
+        guard pickedModelTypes.contains(selectedType) else { return }
+        let ids: [String] = switch selectedType {
+        case .video: videoModels.map(\.id)
+        case .image: imageModels.map(\.id)
+        case .audio: audioModels.map(\.id)
+        }
+        let preferences = services.preferences
+        guard ProjectModelRouting.isRoutedPreference(
+            currentModelId, for: requestTasks, offered: ids.filter { isUsable($0) },
+            preferences: editor.projectModelPreferences, state: preferences.state,
+            isEnabled: { preferences.isEnabled($0) }
+        ) else { return }
+        pickedModelTypes.remove(selectedType)
+    }
+
+    /// The request's routed model (project preference, else setup default), until a model of this type was picked.
+    private func routedModelIndex(in ids: [String]) -> Int? {
+        guard !pickedModelTypes.contains(selectedType) else { return nil }
+        let preferences = services.preferences
+        guard let id = ProjectModelRouting.routedModelID(
+            for: requestTasks, offered: ids.filter { isUsable($0) }, preferences: editor.projectModelPreferences,
+            state: preferences.state, isEnabled: { preferences.isEnabled($0) }
+        ) else { return nil }
+        return ids.firstIndex(of: id)
+    }
+
+    /// The selected model and the use case it serves here, when "Always in This Project" would make it the preference.
+    private var projectScopeOffer: (modelID: String, task: GenerationTask)? {
+        let preferences = services.preferences
+        let id = currentModelId
+        guard let tasks = preferences.state.index.listing(id)?.tasks,
+              let task = requestTasks.first(where: { tasks.contains($0) }) ?? tasks.first,
+              ProjectModelRouting.canPrefer(
+                  id, for: task, preferences: editor.projectModelPreferences, state: preferences.state,
+                  isEnabled: { preferences.isEnabled($0) }
+              ) else { return nil }
+        return (id, task)
+    }
+
+    private func pickModel(_ type: GenerationType, select: () -> Void) {
+        pickedModelTypes.insert(type)
+        keepsInputsOnModelChange = false
+        select()
+    }
+
+    /// An input changed the request's use case: switch to its routed model unless a model was picked for this job.
+    /// The inputs stay, so the routed model must accept all of them.
+    private func followRequestTask() {
+        guard !isPopulatingPanel, !pickedModelTypes.contains(selectedType) else { return }
+        switch selectedType {
+        case .video:
+            guard let index = routedModelIndex(in: videoModels.map(\.id)), index != selectedVideoModelIndex,
+                  acceptsCurrentInputs(videoModels[index]) else { return }
+            keepsInputsOnModelChange = true
+            selectedVideoModelIndex = index
+        case .image:
+            guard let index = routedModelIndex(in: imageModels.map(\.id)), index != selectedImageModelIndex,
+                  imageReferences.isEmpty || (imageModels[index].supportsImageReference
+                    && imageReferences.count <= imageModels[index].maxReferenceImages) else { return }
+            selectedImageModelIndex = index
+        case .audio:
+            return
+        }
+    }
+
+    /// Whether the video model takes every input of the current request under the reference tags the prompt uses.
+    private func acceptsCurrentInputs(_ model: VideoModelConfig) -> Bool {
+        guard let capabilities = videoTarget(for: model).binding?.resolvedVideoCapabilities,
+              capabilities.inputPolicy.requiresSourceVideo == (sourceVideo != nil),
+              refImages.isEmpty || model.referenceTagNoun == videoModel.referenceTagNoun else { return false }
+        let inputs = capabilities.inputPolicy.requiresSourceVideo
+            ? VideoGenerationSubmission.InputAssets(sourceVideo: sourceVideo, imageRefs: imageReferences)
+            : VideoGenerationSubmission.InputAssets(
+                frames: [firstFrame, lastFrame].compactMap { $0 },
+                imageRefs: refImages, videoRefs: refVideos, audioRefs: refAudios
+            )
+        return inputs.validate(for: model, offeringCapabilities: capabilities) == nil
     }
 
     /// Preselects a runnable default: keeps the current pick when it's still usable,
@@ -646,6 +758,7 @@ struct GenerationView: View {
                     Button("Start a new request") {
                         startNewRequest()
                         prompt = ""; clearReferences()
+                        normalizeModelSelection()
                     }.buttonStyle(InlineActionButtonStyle())
                         .reviewAcceptanceProbe(probeID("new-request"))
                 }
@@ -743,6 +856,11 @@ struct GenerationView: View {
             guard !isPopulatingPanel else { return }
             normalizeModelSelection()
         }
+        .onChange(of: editor.projectModelPreferences) { _, _ in
+            guard !isPopulatingPanel else { return }
+            releasePickThatBecamePreferred()
+            normalizeModelSelection()
+        }
         .onReceive(NotificationCenter.default.publisher(for: .providerKeysChanged)) { _ in
             providerKeyRevision += 1
             guard !isPopulatingPanel else { return }
@@ -762,11 +880,19 @@ struct GenerationView: View {
             if newValue == .audio { resetAudioState() }
             editFolderId = nil
         }
+        .onChange(of: requestTasks) { _, _ in followRequestTask() }
         .onChange(of: selectedVideoModelIndex) { _, value in
+            let keepsInputs = keepsInputsOnModelChange
+            keepsInputsOnModelChange = false
             guard !isPopulatingPanel, !seededChanges.consume(.videoModel, value: String(value), currentValue: String(selectedVideoModelIndex)) else { return }
             seededTarget = nil
             if selectedType == .video {
-                resetSettings()
+                // A switch an input caused keeps the user's audio choice; a model the user picked starts fresh.
+                resetSettings(resetAudio: !keepsInputs)
+                if keepsInputs {
+                    framesRefsMode = allRefs.isEmpty ? .firstLast : .reference
+                    return
+                }
                 if selectedVideoInputPolicy?.requiresSourceVideo != true {
                     sourceVideo = nil
                 }
@@ -1623,22 +1749,28 @@ struct GenerationView: View {
             switch selectedType {
             case .video:
                 ForEach(usableVideoModels, id: \.index) { item in
-                    Button(item.model.displayName) { selectedVideoModelIndex = item.index }
+                    Button(item.model.displayName) { pickModel(.video) { selectedVideoModelIndex = item.index } }
                 }
             case .image:
                 ForEach(usableImageModels, id: \.index) { item in
-                    Button(item.model.displayName) { selectedImageModelIndex = item.index }
+                    Button(item.model.displayName) { pickModel(.image) { selectedImageModelIndex = item.index } }
                 }
             case .audio:
                 ForEach(AudioModelConfig.Category.allCases, id: \.self) { category in
                     if let items = usableAudioModelsByCategory[category], !items.isEmpty {
                         Section(category.label) {
                             ForEach(items, id: \.index) { item in
-                                Button(item.model.displayName) { selectedAudioModelIndex = item.index }
+                                Button(item.model.displayName) { pickModel(.audio) { selectedAudioModelIndex = item.index } }
                             }
                         }
                     }
                 }
+            }
+            if let offer = projectScopeOffer {
+                Divider() // app-theme: native-menu-divider
+                ProjectModelScopeMenuSection(
+                    editor: editor, modelID: offer.modelID, modelName: currentModelName, task: offer.task
+                )
             }
             Divider() // app-theme: native-menu-divider
             Button {
@@ -1987,6 +2119,8 @@ struct GenerationView: View {
                 prompt = ""
                 editFolderId = nil
                 clearReferences()
+                pickedModelTypes = []
+                normalizeModelSelection()
             }
         }
     }
@@ -2243,6 +2377,7 @@ struct GenerationView: View {
             return nil
         }
         seedError = nil
+        pickedModelTypes.insert(selectedType)
         defer {
             seededChanges = .init(before: previousSelection, after: panelSelection)
             isPopulatingPanel = false
@@ -2348,6 +2483,7 @@ struct GenerationView: View {
     }
 
     private func startNewRequest() {
+        pickedModelTypes = []
         seedAttemptID = nil
         isLoadingSeed = false
         seededChanges = .init()

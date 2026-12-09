@@ -538,6 +538,16 @@ enum PromptCompiler {
         return recipe.binding
     }
 
+    /// The model a remembered compile token was made for, when the token proves `text`.
+    @MainActor
+    static func rememberedModelID(token: String, text: String) -> String? {
+        guard let recipe = recipesByToken[token],
+              validate(token: token, text: text, modelId: recipe.modelId, binding: recipe.binding) else {
+            return nil
+        }
+        return recipe.modelId
+    }
+
     @MainActor
     static func currentBinding(
         editor: EditorViewModel?,

@@ -366,6 +366,25 @@ struct FalCatalogDiscoveryTests {
         #expect(Set(discovery.liveEndpoints.keys) == ["fal-ai/listed"])
     }
 
+    @Test("One live control endpoint proves every all-404 lookup batch of a pass")
+    func oneControlProvesEveryAll404Batch() async throws {
+        let gone = (1...(FalClient.findBatchLimit + 1)).map { "fal-ai/gone-\($0)" }
+        DiscoveryURLProtocol.install { components in
+            let ids = falQueryValues("endpoint_id", in: components)
+            guard ids.isEmpty || ids == ["fal-ai/listed"] else { return falNotFound() }
+            return (200, falListingPage([falListedItem("fal-ai/listed")]))
+        }
+
+        let discovery = try await discoveryClient().discoverCatalog(
+            knownEndpointIDs: gone,
+            categories: ["text-to-video"]
+        )
+
+        #expect(!discovery.isPartial)
+        #expect(discovery.missingEndpointIDs == Set(gone))
+        #expect(Set(discovery.liveEndpoints.keys) == ["fal-ai/listed"])
+    }
+
     @Test("A pass that finds no live endpoint fails transiently and keeps the last-known-good catalog")
     func passWithoutLiveEndpointsKeepsLastKnownGood() async throws {
         let store = FalRuntimeCatalog(storeURL: nil)

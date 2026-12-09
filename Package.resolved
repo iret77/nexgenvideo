@@ -1,5 +1,5 @@
 {
-  "originHash" : "51e0d52d429f52e2c30af54e46a8040e921004c7c4ce6124ab714ad4a7ff3440",
+  "originHash" : "fbbd09b43b2b7906b38c9b402a667dfaea109c9a83aa75aa72734f3683eee505",
   "pins" : [
     {
       "identity" : "eventsource",
@@ -22,10 +22,10 @@
     {
       "identity" : "onnxruntime-swift-package-manager",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/microsoft/onnxruntime-swift-package-manager",
+      "location" : "https://github.com/iret77/onnxruntime-swift-package-manager",
       "state" : {
-        "revision" : "b7fb7f7dea8a2469e6335d95a61b8f36d0dc83b2",
-        "version" : "1.24.2"
+        "revision" : "b387aecabff6710e66fc8f622e7d35be131d6ca6",
+        "version" : "1.24.2-ngv.1"
       }
     },
     {

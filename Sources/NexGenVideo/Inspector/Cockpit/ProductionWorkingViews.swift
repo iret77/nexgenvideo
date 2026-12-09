@@ -125,12 +125,53 @@ struct PhaseWorkingStatusLine: View {
     }
 }
 
+/// The working state's mark: a turning ring around the AI glyph. Reduce Motion keeps the ring still.
+struct PhaseWorkingRing: View {
+    @Environment(\.projectPalette) private var palette
+
+    var body: some View {
+        PhaseStatusGlyph(state: .running, diameter: AppTheme.ComponentSize.workingRingDiameter)
+            .overlay {
+                Image(systemName: "sparkles")
+                    .interfaceFont(size: AppTheme.Typography.title)
+                    .foregroundStyle(palette.accent)
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+/// The runner's reported count as a determinate bar, e.g. 3 of 8.
+struct PhaseWorkingProgressBar: View {
+    let progress: PhaseWorkActivity.UnitProgress
+
+    var body: some View {
+        HStack(spacing: AppTheme.Spacing.sm) {
+            ProgressView(value: progress.fraction)
+                .progressViewStyle(.linear)
+                .accessibilityHidden(true)
+            Text(progress.text)
+                .interfaceFont(size: AppTheme.Typography.ui)
+                .monospacedDigit()
+                .foregroundStyle(AppTheme.Text.secondaryColor)
+                .fixedSize()
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(String(localized: "Progress"))
+        .accessibilityValue(progress.text)
+    }
+}
+
 /// Stops the AI task that produces the shown phase.
 struct PhaseWorkingStopButton: View {
     @Environment(EditorViewModel.self) private var editor
 
     var body: some View {
-        Button("Stop") { editor.stopRunningAgentWork() }
+        Button { editor.stopRunningAgentWork() } label: {
+            HStack(spacing: AppTheme.Spacing.xs) {
+                Image(systemName: "stop.fill").accessibilityHidden(true)
+                Text("Stop")
+            }
+        }
             .buttonStyle(.capsule(.secondary, size: .regular))
             .help("Stop the AI task. Work it already saved stays in the project.")
             .reviewAcceptanceProbe("production.working.stop")
@@ -154,13 +195,17 @@ struct PhaseWorkingView: View {
     private var content: some View {
         VStack(spacing: AppTheme.Spacing.xlXxl) {
             VStack(spacing: AppTheme.Spacing.mdLg) {
-                PhaseWorkingIndicator(controlSize: .large, symbolSize: AppTheme.Typography.title)
+                PhaseWorkingRing()
                 Text(work.title(hasResult: false))
                     .interfaceFont(size: AppTheme.Typography.title, weight: AppTheme.FontWeight.semibold)
                     .foregroundStyle(AppTheme.Text.primaryColor)
                     .accessibilityAddTraits(.isHeader)
                     .reviewAcceptanceProbe("production.working", text: work.title(hasResult: false))
                 PhaseWorkingStatusLine(work: work)
+                if let progress = work.progress {
+                    PhaseWorkingProgressBar(progress: progress)
+                        .frame(maxWidth: AppTheme.WorkingState.skeletonMaxWidth / 2)
+                }
             }
             .multilineTextAlignment(.center)
             skeleton
@@ -231,6 +276,7 @@ struct PhaseWorkingBanner: View {
                     .foregroundStyle(AppTheme.Text.primaryColor)
                     .reviewAcceptanceProbe("production.working", text: work.title(hasResult: true))
                 PhaseWorkingStatusLine(work: work)
+                if let progress = work.progress { PhaseWorkingProgressBar(progress: progress) }
                 Text("The updated result appears here for review when ready.")
                     .interfaceFont(size: AppTheme.Typography.metadata)
                     .foregroundStyle(AppTheme.Text.tertiaryColor)

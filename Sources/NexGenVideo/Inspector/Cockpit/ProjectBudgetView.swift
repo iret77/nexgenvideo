@@ -11,7 +11,8 @@ struct ProjectBudgetView: View {
     }
 
     var body: some View {
-        Group {
+        // SwiftUI runs no task on an empty Group, and only that task loads the budget.
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.none) {
             if let data {
                 ProjectBudgetCard(data: data)
             } else if unavailable {

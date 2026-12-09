@@ -4,6 +4,17 @@ import Testing
 
 @Suite("Workbench activity status")
 struct WorkbenchActivityStateTests {
+    @Test func theStatusBadgeCountsWaitingDecisionsButNotRunningWork() {
+        #expect(WorkbenchActivityState.pendingDecisionCount(.init()) == 0)
+        #expect(WorkbenchActivityState.pendingDecisionCount(.init(hasSpendRun: true, hasBatchRun: true,
+            phaseIsRunning: true, isStreaming: true)) == 0)
+        #expect(WorkbenchActivityState.pendingDecisionCount(.init(hasGateApproval: true, isStreaming: true)) == 1)
+        #expect(WorkbenchActivityState.pendingDecisionCount(.init(hasSpendApproval: true, hasGateApproval: true,
+            hasDialog: true)) == 3)
+        #expect(WorkbenchActivityState.pendingDecisionLabel(1) == "1 decision waiting")
+        #expect(WorkbenchActivityState.pendingDecisionLabel(2) == "2 decisions waiting")
+    }
+
     @Test func waitingDecisionRemainsVisibleWhileTheAgentTurnIsOpen() {
         let waiting = AgentSurfaceState.Input(hasGateApproval: true, isStreaming: true)
         #expect(WorkbenchActivityState.agent(waiting, batchPaused: false, batchError: false) == .needsAttention)

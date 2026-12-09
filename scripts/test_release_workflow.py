@@ -143,25 +143,33 @@ def active_publication_steps(workflow, artifact_only, dry_run, resumed=False):
 
 
 class ReleaseWorkflowTests(unittest.TestCase):
-    def test_internal_build_resolves_exact_onnx_inputs_before_signing_credentials(self):
-        import prepare_release_onnx as transport
-        lock = json.loads((ROOT / 'Package.resolved').read_bytes())
+    def test_internal_build_resolves_exact_locked_inputs_before_signing_credentials(self):
+        # The lock must describe this manifest: same originHash (SHA-256 of Package.swift) and every remote
+        # dependency pinned at the URL the manifest names, so a cold release resolve fetches what was reviewed.
         manifest = (ROOT / 'Package.swift').read_bytes()
-        transport.validate_pin(lock, manifest)
-        with self.assertRaises(ValueError):
-            transport.validate_pin(lock, manifest + b'changed')
-        next(pin for pin in lock['pins'] if pin['location'] == transport.ORIGIN)['state']['revision'] = 'a' * 40
-        with self.assertRaises(ValueError):
-            transport.validate_pin(lock, manifest)
+        lock = json.loads((ROOT / 'Package.resolved').read_bytes())
+        self.assertEqual(lock['originHash'], hashlib.sha256(manifest).hexdigest())
+        def normalized(url):
+            url = url.lower().rstrip('/')
+            return url[:-4] if url.endswith('.git') else url
+        manifest_urls = {normalized(url) for url in re.findall(r'\.package\(\s*url:\s*"([^"]+)"', manifest.decode())}
+        pinned = {normalized(pin['location']) for pin in lock['pins'] if pin['kind'] == 'remoteSourceControl'}
+        self.assertTrue(manifest_urls)
+        self.assertLessEqual(manifest_urls, pinned)
         workflow = yaml.safe_load((ROOT / '.github/workflows/release.yml').read_text())
-        steps = workflow['jobs']['release-build']['steps']
-        names = [step.get('name') for step in steps]
-        bind = names.index('Bind original ONNX package and binary transports')
-        resolve = names.index('Resolve the locked release dependencies')
-        self.assertLess(bind, resolve)
-        self.assertLess(resolve, names.index('Import Developer ID cert into a temporary keychain'))
-        self.assertEqual(steps[bind]['if'], 'inputs.internal_image_only')
-        self.assertIn('--force-resolved-versions', steps[resolve]['run'])
+        checked = []
+        for job_name, job in workflow['jobs'].items():
+            steps = job.get('steps', [])
+            names = [step.get('name') for step in steps]
+            if 'Resolve the locked release dependencies' not in names:
+                continue
+            resolve = names.index('Resolve the locked release dependencies')
+            self.assertIn('--force-resolved-versions', steps[resolve]['run'])
+            self.assertIn('git diff --exit-code -- Package.swift Package.resolved', steps[resolve]['run'])
+            if 'Import Developer ID cert into a temporary keychain' in names:
+                self.assertLess(resolve, names.index('Import Developer ID cert into a temporary keychain'), job_name)
+                checked.append(job_name)
+        self.assertEqual(sorted(checked), ['release', 'release-build'])
 
     def test_boundary_slots_run_after_native_failure_only_with_verified_inputs(self):
         workflow = yaml.load((ROOT / '.github/workflows/bpy-runtime-acceptance.yml').read_text(), Loader=yaml.BaseLoader)

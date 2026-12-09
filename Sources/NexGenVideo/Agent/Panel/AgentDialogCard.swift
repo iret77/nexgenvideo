@@ -673,6 +673,8 @@ struct AgentDialogCard: View {
            choiceSelections["organization"]?.isEmpty != false { return false }
         if dialog.purpose == .captionRevision,
            choiceSelections["caption-revision"]?.isEmpty != false { return false }
+        if let plan = dialog.modelChoice,
+           (try? plan.decision(from: choiceSelections)) == nil { return false }
         return dialog.permitsSubmission(
             hasFiles: hasMaterial,
             direction: direction,

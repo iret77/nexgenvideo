@@ -492,6 +492,11 @@ final class GenerationBatchCoordinator {
         }
     }
 
+    /// The batch items whose generation completed.
+    static func completedItemIDs(_ snapshot: GenerationBatchStore.Snapshot) -> Set<String> {
+        Set(snapshot.journal.executions.filter { $0.state == .complete }.map(\.itemID))
+    }
+
     func cancelRemaining(batchID: String, editor: EditorViewModel) {
         guard !preventingNewWork else { return }
         readID = UUID()
@@ -503,7 +508,8 @@ final class GenerationBatchCoordinator {
                !canceled.journal.executions.contains(where: { [.queued, .submitting, .running].contains($0.state) }) {
                 clearPause(batchID: batchID)
                 editor.agentService.completeGenerationBatch(batchID,
-                    message: "Generation batch \(batchID) has settled after cancellation. Read get_generation_batches for completed outputs and canceled or blocked items before continuing the phase.")
+                    message: "Generation batch \(batchID) has settled after cancellation. Read get_generation_batches for completed outputs and canceled or blocked items before continuing the phase.",
+                    completedItemIDs: Self.completedItemIDs(canceled))
                 resumeAfterTerminalCancellation(editor: editor)
             }
         } catch { self.error = error.localizedDescription }
@@ -803,7 +809,8 @@ final class GenerationBatchCoordinator {
             }
             guard isCurrent() else { return }
             editor.agentService.completeGenerationBatch(batchID,
-                message: "Generation batch \(batchID) has settled. Read get_generation_batches for completed outputs and any failed or blocked items before continuing the phase.")
+                message: "Generation batch \(batchID) has settled. Read get_generation_batches for completed outputs and any failed or blocked items before continuing the phase.",
+                completedItemIDs: (try? GenerationBatchStore.load(id: batchID, home: home)).map { Self.completedItemIDs($0) } ?? [])
             settled = true
         } catch { if isCurrent() { self.error = error.localizedDescription } }
     }
