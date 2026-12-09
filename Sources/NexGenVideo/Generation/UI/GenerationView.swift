@@ -869,7 +869,8 @@ struct GenerationView: View {
             guard !isPopulatingPanel, !seededChanges.consume(.videoModel, value: String(value), currentValue: String(selectedVideoModelIndex)) else { return }
             seededTarget = nil
             if selectedType == .video {
-                resetSettings()
+                // A switch an input caused keeps the user's audio choice; a model the user picked starts fresh.
+                resetSettings(resetAudio: !keepsInputs)
                 if keepsInputs {
                     framesRefsMode = allRefs.isEmpty ? .firstLast : .reference
                     return
