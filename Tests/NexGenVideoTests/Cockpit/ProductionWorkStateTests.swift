@@ -20,6 +20,13 @@ struct ProductionWorkStateTests {
         #expect(ProductionCenterContent.showsDock(hasPipeline: true, hostDecisionPending: false))
     }
 
+    @Test("While the shown phase's work runs the center owns it; only a host decision brings the dock back")
+    func dockDuringShownPhaseWork() {
+        #expect(!ProductionCenterContent.showsDock(hasPipeline: true, hostDecisionPending: false, shownPhaseWorking: true))
+        #expect(ProductionCenterContent.showsDock(hasPipeline: true, hostDecisionPending: true, shownPhaseWorking: true))
+        #expect(ProductionCenterContent.showsDock(hasPipeline: true, hostDecisionPending: false, shownPhaseWorking: false))
+    }
+
     @Test("Start production is enabled only when nothing else owns the project, and starting disables it")
     func startState() {
         let idle = ProductionStartState.resolve(starting: false, packUnavailable: false,
@@ -78,9 +85,23 @@ struct ProductionWorkStateTests {
         #expect(work?.step == "Measuring rhythm and structure")
         #expect(work?.startedAt == run.startedAt)
         #expect(work?.canStop == false)
+        #expect(work?.progress == PhaseWorkActivity.UnitProgress(completed: 1, total: 7))
+        #expect(work?.progress?.text == "1 of 7")
         run.status = .completed
         #expect(PhaseWorkActivity.resolve(phase: "analysis", hostRun: run, agentTaskPhase: nil,
             agentEvents: [], agentStartedAt: nil) == nil)
+    }
+
+    @Test("Progress is determinate only for a runner-reported total and stays within it")
+    func reportedProgress() {
+        #expect(PhaseWorkActivity.UnitProgress.reported(completed: 0, total: 0) == nil)
+        #expect(PhaseWorkActivity.UnitProgress.reported(completed: 3, total: 8)?.fraction == 3.0 / 8.0)
+        #expect(PhaseWorkActivity.UnitProgress.reported(completed: 9, total: 8) == PhaseWorkActivity.UnitProgress(completed: 8, total: 8))
+        #expect(PhaseWorkActivity.UnitProgress.reported(completed: -1, total: 8) == PhaseWorkActivity.UnitProgress(completed: 0, total: 8))
+        let started = Date(timeIntervalSince1970: 1_000)
+        let agent = PhaseWorkActivity.resolve(phase: "brief", hostRun: nil, agentTaskPhase: "brief",
+            agentEvents: [AgentActivityEvent(at: started, label: "Listing generation models")], agentStartedAt: started)
+        #expect(agent?.progress == nil)
     }
 
     @Test("After a completed tool the running phase's step is the next step, never finished")

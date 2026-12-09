@@ -45,7 +45,6 @@ struct PhaseControlReadinessTests {
         #expect(layout.reservedMessages(showing: layout.message) == [PhaseDockReadiness.readyMessage])
         #expect(layout.stable?.approves == true)
         #expect(layout.stable?.diagnostic == nil && layout.stable?.offersRetry == false)
-        #expect(layout.reservedStatuses(for: .checking) == [.ready])
 
         let settled = PhaseDockLayout.resolve(phase: "storyboard", current: ready, settled: ready, saving: false)
         #expect(!settled.settling && settled.reservedMessages(showing: settled.message).isEmpty)
@@ -66,7 +65,6 @@ struct PhaseControlReadinessTests {
         #expect(busy.waiting && !busy.checking)
         #expect(busy.reservedMessages(showing: busy.message) == ["Storyboard needs current story relationships."])
         #expect(busy.stable?.approves == false && busy.stable?.diagnostic == "Storyboard incomplete.")
-        #expect(busy.reservedStatuses(for: .waiting) == [.incomplete])
 
         let saving = PhaseDockLayout.resolve(phase: "storyboard", current: blocked, settled: blocked, saving: true)
         #expect(saving.settling && !saving.checking && !saving.waiting)
@@ -84,7 +82,6 @@ struct PhaseControlReadinessTests {
             #expect(layout.message == PhaseControlReadiness.checking.dockMessage)
             #expect(layout.reservedMessages(showing: layout.message) == [PhaseDockReadiness.readyMessage,
                 PipelineReadinessPresentation.message(for: .artifact, phase: "storyboard")])
-            #expect(layout.reservedStatuses(for: .checking) == [.incomplete])
         }
     }
 

@@ -127,7 +127,12 @@ struct WorkbenchStatusBar: View {
     var body: some View {
         @Bindable var editor = editor
         HStack(spacing: AppTheme.Spacing.md) {
-            Button(budgetLabel) { showsBudget.toggle() }
+            Button { showsBudget.toggle() } label: {
+                HStack(spacing: AppTheme.Spacing.xs) {
+                    Image(systemName: "eurosign.circle").accessibilityHidden(true)
+                    Text(budgetLabel)
+                }
+            }
                 .popover(isPresented: $showsBudget, arrowEdge: .top) {
                     ScrollView { ProjectBudgetView().environment(editor).padding(AppTheme.Spacing.md) }
                         .frame(width: AppTheme.Layout.activityFlyoutWidth,
@@ -215,8 +220,11 @@ struct WorkbenchStatusBar: View {
         case (true, .needsAttention): String(localized: "Export · Interrupted")
         case (true, .failed): String(localized: "Export · Failed")
         }
-        let owner = AgentSurfaceState.resolve(.current(editor: editor)).statusOwner
-        let title = !isExport && owner == .backendUnavailable ? String(localized: "AI · Unavailable")
+        let input = AgentSurfaceState.Input.current(editor: editor)
+        let owner = AgentSurfaceState.resolve(input).statusOwner
+        let decisions = isExport ? 0 : WorkbenchActivityState.pendingDecisionCount(input)
+        let title = decisions > 0 ? String(localized: "AI")
+            : !isExport && owner == .backendUnavailable ? String(localized: "AI · Unavailable")
             : queued ? String(localized: "Export · Queued")
             : !isExport && state == .working && owner == .backendChecking
                 ? String(localized: "AI · Checking")
@@ -233,13 +241,22 @@ struct WorkbenchStatusBar: View {
                     ProgressView().controlSize(.mini)
                         .frame(width: AppTheme.IconSize.sm, height: AppTheme.IconSize.sm)
                 }
-            } else if state == .needsAttention || state == .failed {
+            } else if decisions == 0 && (state == .needsAttention || state == .failed) {
                 Image(systemName: "exclamationmark.circle.fill")
                     .foregroundStyle(state == .failed ? AppTheme.Status.errorColor : AppTheme.Status.warningColor)
             }
             Text(title).fixedSize(horizontal: false, vertical: true)
+            if decisions > 0 {
+                Text("\(decisions)")
+                    .interfaceFont(size: AppTheme.Typography.metadata, weight: AppTheme.FontWeight.bold)
+                    .monospacedDigit()
+                    .foregroundStyle(AppTheme.Background.baseColor)
+                    .padding(.horizontal, AppTheme.Spacing.sm)
+                    .padding(.vertical, AppTheme.Spacing.micro)
+                    .background(Capsule().fill(AppTheme.Status.warningColor))
+            }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title)
+        .accessibilityLabel(decisions > 0 ? "\(title), \(WorkbenchActivityState.pendingDecisionLabel(decisions))" : title)
     }
 }

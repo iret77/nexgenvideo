@@ -1,0 +1,441 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>UI-Spec — Production: Project Init</title>
+<meta name="ui-spec-viewports" content="1440x900,960x900">
+<style>
+  :root {
+    color-scheme: dark;
+    --base: #0a0a0a;
+    --surface: #161616;
+    --raised: #1e1e1e;
+    --prominent: #2c2c2c;
+    --border: rgba(255,255,255,.08);
+    --border-strong: rgba(255,255,255,.14);
+    --text: rgba(255,255,255,1);
+    --text-2: rgba(255,255,255,.80);
+    --text-3: rgba(255,255,255,.62);
+    --muted: rgba(255,255,255,.50);
+    --accent: #f07ab8;
+    --accent-soft: rgba(240,122,184,.15);
+    --prominent-fill: #c9327f;
+    --warning: #e89c3e;
+    --warning-soft: rgba(232,156,62,.15);
+    --warning-row: rgba(232,156,62,.10);
+    --success: #4fb85f;
+    --error: #e54f4f;
+    --s-xxs: 2px;
+    --s-xs: 4px;
+    --s-sm: 6px;
+    --s-md: 10px;
+    --s-mdlg: 12px;
+    --s-lg: 14px;
+    --s-xl: 20px;
+    --r-sm: 6px;
+    --r-md: 10px;
+    --r-mdlg: 12px;
+    --hair: .5px;
+    --f-meta: 11px;
+    --f-ui: 13px;
+    --f-reading: 14px;
+    --f-section: 15px;
+    --f-tile: 17px;
+    --f-title1: 22px;
+    --glyph: 16px;
+    --badge: 36px;
+    --segment: 4px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: #080808; color: var(--text-2);
+    font: 13px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  }
+  #spec {
+    max-width: 980px; margin: 28px auto; padding: 24px 28px;
+    background: #111; border: var(--hair) solid var(--border-strong); border-radius: var(--r-md);
+  }
+  h1 { margin: 0 0 8px; color: var(--text); font-size: 23px; font-weight: 600; }
+  h2 { margin: 20px 0 8px; color: var(--text); font-size: 14px; }
+  p, li { line-height: 1.45; }
+  ul { margin: 6px 0; padding-left: 19px; }
+  code { color: #d5bd9f; }
+  table { width: 100%; border-collapse: collapse; margin: 6px 0; }
+  th, td { padding: 6px 8px; text-align: left; vertical-align: top; border-bottom: var(--hair) solid var(--border-strong); }
+  th { color: var(--text); font-weight: 600; }
+  #mockups {
+    min-height: 850px; padding: 44px 28px 64px;
+    background: radial-gradient(circle at 70% 0%, #222 0%, #0a0a0a 48%);
+  }
+  #mockups:target { position: absolute; inset: 0; overflow: hidden; }
+  .stage {
+    margin: 0 auto; overflow: hidden; display: grid; grid-template-rows: 1fr 30px;
+    border: var(--hair) solid rgba(255,255,255,.18); border-radius: 11px;
+    box-shadow: 0 24px 70px rgba(0,0,0,.55); background: var(--base);
+  }
+  .stage.wide { width: 1380px; height: 760px; }
+  .stage.narrow { width: 960px; height: 900px; }
+  .columns { display: grid; min-height: 0; }
+  .wide .columns { grid-template-columns: 260px 1fr 300px; }
+  .narrow .columns { grid-template-columns: 260px 400px 300px; }
+  .caption { margin: 12px auto 36px; color: var(--text-3); font-size: 12px; text-align: center; }
+
+  .sidebar {
+    background: #121212; border-right: var(--hair) solid var(--border);
+    padding: var(--s-lg) var(--s-md); display: flex; flex-direction: column; gap: var(--s-lg);
+  }
+  .progress { padding: 0 8px; display: flex; flex-direction: column; gap: var(--s-sm); }
+  .progress-head { display: flex; justify-content: space-between; align-items: baseline; }
+  .progress-head b { color: var(--text); font-size: var(--f-ui); }
+  .progress-head span { color: var(--warning); font-size: var(--f-meta); font-weight: 600; }
+  .segments { display: flex; gap: var(--s-xxs); }
+  .segments i { flex: 1; height: var(--segment); border-radius: 99px; background: var(--prominent); }
+  .segments i.approval { background: var(--warning); }
+  .rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-xxs); }
+  .row {
+    display: flex; align-items: center; gap: var(--s-md); padding: var(--s-sm) var(--s-md);
+    border-radius: var(--r-sm); color: var(--text-2); font-size: var(--f-ui);
+  }
+  .row.attention { background: var(--warning-row); color: var(--text); font-weight: 600; }
+  .row .word { margin-left: auto; color: var(--warning); font-size: var(--f-meta); font-weight: 600; }
+  .glyph {
+    width: var(--glyph); height: var(--glyph); border-radius: 50%; flex: none;
+    display: inline-grid; place-items: center; font-size: 10px; font-weight: 800; line-height: 1;
+  }
+  .glyph.not-started { border: 1.5px dashed var(--muted); }
+  .glyph.approval { background: var(--warning); color: #1a1206; }
+  .glyph.done { background: var(--accent); color: #1a0610; }
+  .glyph.failed { color: var(--error); border-radius: 0; font-size: 13px; }
+  .glyph.running { border: 1.5px solid var(--accent-soft); border-top-color: var(--accent); }
+  .glyph.current { background: linear-gradient(90deg, var(--accent) 50%, transparent 50%); border: 1.5px solid var(--accent); }
+
+  .main { background: var(--surface); display: flex; flex-direction: column; min-width: 0; }
+  .header {
+    height: 44px; display: flex; align-items: center; gap: var(--s-md); padding: 0 var(--s-xl);
+    border-bottom: var(--hair) solid var(--border);
+  }
+  .header h2 { margin: 0; color: var(--text); font-size: var(--f-section); font-weight: 600; }
+  .chip {
+    display: inline-flex; align-items: center; gap: var(--s-xs); padding: 3px 8px; border-radius: 99px;
+    font-size: var(--f-meta); font-weight: 600; white-space: nowrap;
+  }
+  .chip.warning { color: var(--warning); background: var(--warning-soft); }
+  .chip.value { color: var(--text); background: var(--prominent); font-size: var(--f-ui); font-weight: 500; }
+  .content { flex: 1; padding: var(--s-lg) var(--s-xl); display: flex; flex-direction: column; gap: var(--s-xl); overflow: hidden; }
+  .card {
+    background: var(--raised); border: var(--hair) solid var(--border); border-radius: var(--r-mdlg);
+    padding: var(--s-lg); display: flex; gap: var(--s-lg); align-items: center;
+  }
+  .narrow .card.track { flex-direction: column; align-items: flex-start; }
+  .wave {
+    width: 240px; height: 96px; border-radius: var(--r-sm); background: var(--surface); flex: none;
+    background-image: repeating-linear-gradient(90deg, var(--accent) 0 1.5px, transparent 1.5px 3px);
+    -webkit-mask: radial-gradient(ellipse 60% 45% at 50% 50%, #000 40%, transparent 100%);
+  }
+  .track h3 { margin: 0 0 var(--s-smmd, 8px); color: var(--text); font-size: var(--f-title1); font-weight: 700; }
+  .chips { display: flex; flex-wrap: wrap; gap: var(--s-sm); }
+  .capsule {
+    display: inline-flex; align-items: center; gap: var(--s-xs); padding: 4px 10px; border-radius: 99px;
+    color: var(--text); background: var(--prominent); border: 0; font: inherit; font-size: var(--f-ui);
+  }
+  .capsule.primary { background: var(--prominent-fill); font-weight: 600; }
+  .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-md); }
+  .narrow .tiles { grid-template-columns: 1fr; }
+  .tile {
+    background: var(--raised); border: var(--hair) solid var(--border); border-radius: var(--r-md);
+    padding: var(--s-mdlg); display: flex; align-items: flex-start; gap: var(--s-sm); color: var(--text);
+  }
+  .tile .icon { color: var(--text-3); font-size: var(--f-section); width: 20px; text-align: center; }
+  .tile .value { font-size: var(--f-tile); font-weight: 600; }
+  .tile .label { color: var(--text-3); font-size: var(--f-meta); }
+  .tile .chev { margin-left: auto; color: var(--muted); font-size: var(--f-meta); }
+  .format { padding: var(--s-mdlg); border-radius: var(--r-md); }
+  .format .mark {
+    width: 56px; height: 40px; border-radius: var(--r-sm); display: grid; place-items: center;
+    color: var(--accent); background: var(--accent-soft); flex: none; font-size: var(--f-section);
+  }
+  .format .name { color: var(--text); font-size: var(--f-reading); font-weight: 600; }
+  .format .sub { color: var(--text-3); font-size: var(--f-meta); }
+  .format .active { margin-left: auto; color: var(--success); font-size: var(--f-ui); font-weight: 500; white-space: nowrap; }
+
+  .decision {
+    border-top: 1px solid rgba(232,156,62,.45); background: var(--raised);
+    padding: var(--s-mdlg) var(--s-xl); display: flex; align-items: center; gap: var(--s-mdlg); flex-wrap: wrap;
+  }
+  .decision .question { display: flex; align-items: center; gap: var(--s-mdlg); flex: 1 1 320px; min-width: 0; }
+  .badge {
+    width: var(--badge); height: var(--badge); border-radius: 50%; flex: none; display: grid; place-items: center;
+    color: var(--warning); background: var(--warning-soft); font-size: var(--f-section); font-weight: 600;
+  }
+  .decision .copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--s-xxs); }
+  .decision .title { color: var(--text); font-size: var(--f-reading); font-weight: 600; }
+  .decision .line { color: var(--text-2); font-size: var(--f-ui); }
+  .info {
+    width: 28px; height: 28px; border-radius: var(--r-sm); display: grid; place-items: center; flex: none;
+    color: var(--text-3); border: 1.5px solid var(--text-3); border-radius: 50%; transform: scale(.6);
+    font-weight: 700; font-size: 18px;
+  }
+  .actions { display: flex; gap: var(--s-sm); margin-left: auto; }
+  .narrow .decision .question { flex-basis: 100%; }
+
+  .inspector { background: #121212; border-left: var(--hair) solid var(--border); padding: var(--s-lg); color: var(--muted); font-size: 12px; }
+  .statusbar {
+    display: flex; align-items: center; gap: 16px; padding: 0 var(--s-lg); font-size: 12px;
+    border-top: var(--hair) solid var(--border); background: #121212; color: var(--text-2);
+  }
+  .statusbar .count { background: var(--warning); color: #1a1206; font-weight: 700; font-size: 10px; border-radius: 99px; padding: 0 6px; }
+  .statusbar .push { margin-left: auto; }
+
+  .states { width: 1380px; margin: 0 auto; display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+  .states .card { flex-direction: column; align-items: stretch; gap: var(--s-md); }
+  .states h4 { margin: 0; color: var(--text); font-size: var(--f-ui); }
+  .states .note { color: var(--text-3); font-size: 12px; }
+  .ring {
+    width: 64px; height: 64px; border-radius: 50%; margin: 0 auto; display: grid; place-items: center;
+    border: 3px solid var(--accent-soft); border-top-color: var(--accent); color: var(--accent); font-size: 22px;
+  }
+  .center { text-align: center; }
+  .bar { height: 4px; border-radius: 99px; background: var(--prominent); overflow: hidden; }
+  .bar i { display: block; width: 37%; height: 100%; background: var(--accent); }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+</style>
+
+<section id="spec">
+  <h1>Production: Project Init</h1>
+  <p>Normative layout for the Project Init phase in the Production workspace, and the first screen built to
+    the <a href="../UI_UX_CONCEPT.md#10-visual-language-binding">visual language rules</a>. It reuses the
+    canonical workflow sidebar, phase header, decision dock and status bar; nothing here is a second
+    variant of those surfaces.</p>
+
+  <h2>Rules</h2>
+  <ul>
+    <li><b>Workflow sidebar.</b> A header reads "Step N of M" with one segment per phase. The attention word
+      on the right is "Waiting for you" when a decision is pending, "AI working" while a phase runs, and
+      "Complete" once every phase is approved. Each phase row is the status glyph plus the phase name. Only
+      the current or blocked phase carries a word ("Approve", "Checking…", "Incomplete", "Drafting",
+      "Outdated", "Revise"); every other row has none. A row that needs the user gets a soft warning tint.</li>
+    <li><b>Status glyph.</b> Not started: dashed ring. Current: half-filled circle in the accent. Running:
+      turning accent arc, still under Reduce Motion. Done: filled check in the accent. Needs approval: amber
+      exclamation circle. Failed or outdated: red triangle. Each state differs in shape and color, and
+      VoiceOver reads "Name, state" on every row, in the words of the header chip.</li>
+    <li><b>Header.</b> The phase name appears once on the screen, followed by a state chip with the glyph
+      ("Needs approval", "AI working", "Not started", or the phase state). When the header is too narrow
+      for the chip, the bare glyph remains with the same accessibility label. The header chip and the
+      sidebar read one shared phase state.</li>
+    <li><b>Track header card.</b> The song waveform (only when the project has exactly one song), the project
+      name as the card title, a duration chip with clock icon and value, and a "Show in Finder" capsule
+      whose help text is the project path. No path, budget or plugin badge is printed as text.</li>
+    <li><b>Setting tiles.</b> Resolution, frame rate and aspect ratio as three tiles: icon, value, small
+      label and a chevron. Each tile opens the existing picker menu in place and applies through the same
+      timeline settings path as before.</li>
+    <li><b>Format row.</b> Format mark in the pack accent, the format name, "Format · N phases", and
+      "Active" with a check. Start, Open Pipeline, Switch… and Remove appear only when they apply.</li>
+    <li><b>Decision bar.</b> Replaces the former dock text and buttons. Icon badge, the question
+      ("Approve Project Init?", "Continue Project Init?", "Revise Project Init?"), one short line, the
+      Details info button, then secondary actions and the one primary action on the trailing side. The
+      explanation and diagnostics live in the Details popover. Approval runs through the same readiness
+      checks and revalidation as before.</li>
+    <li><b>No idle controls.</b> "Not yet" appears only where it declines a pending agent request. The
+      native dock shows no "Not yet", because it would do nothing.</li>
+    <li><b>Running.</b> While the AI produces the shown phase, the pane shows the working ring, the phase
+      title, "Now: &lt;runner stage&gt;", elapsed time, a determinate "N of M" bar when the runner reports a
+      count, the artifact placeholder and Stop. The decision bar is hidden for plain AI work on the shown
+      phase; it stays for paid runs, batches and host decisions.</li>
+    <li><b>Status bar.</b> Budget with a currency icon, AI with a warning count badge of waiting decisions
+      (accessibility label "N decisions waiting"), Export with its icon.</li>
+  </ul>
+
+  <h2>States</h2>
+  <table>
+    <tr><th>State</th><th>Sidebar row</th><th>Header chip</th><th>Decision bar</th></tr>
+    <tr><td>Needs approval</td><td>amber glyph, "Approve", tinted row</td><td>Needs approval</td>
+      <td>"Approve Project Init?", line "Paid generation asks for your approval separately.", primary Approve</td></tr>
+    <tr><td>Checking</td><td>current glyph, "Checking…"</td><td>Checking</td>
+      <td>title and actions of the last stable result, disabled, with a small progress indicator; height unchanged</td></tr>
+    <tr><td>Incomplete</td><td>current glyph, "Incomplete"</td><td>Incomplete</td>
+      <td>"Continue Project Init?", line names what is missing, primary Continue, Approve disabled</td></tr>
+    <tr><td>AI working</td><td>turning arc, "Drafting" (Brief, Treatment), "Writing" (Script) or "Working"</td><td>AI working</td>
+      <td>hidden; the working state fills the pane</td></tr>
+    <tr><td>Approved</td><td>accent check, no word</td><td>Approved</td>
+      <td>"Revise Project Init?", line "Resets its approval and all later approvals.", secondary Revise…</td></tr>
+    <tr><td>Failed check</td><td>current glyph</td><td>phase state</td>
+      <td>line points to Details; Retry stays available; the diagnostic text lives in the Details popover</td></tr>
+  </table>
+
+  <h2>Tokens</h2>
+  <ul>
+    <li>Glyph <code>ComponentSize.phaseGlyphDiameter</code>, arc <code>phaseGlyphArcFraction</code>,
+      dashed ring <code>Border.shortDash</code>; segment height <code>workflowProgressSegmentHeight</code>.</li>
+    <li>Decision badge <code>decisionBadgeDiameter</code>, title <code>Typography.reading</code> semibold, line
+      <code>Typography.ui</code>, info target <code>Control.iconTarget</code>, gaps <code>Spacing.mdLg</code>.</li>
+    <li>Waveform <code>projectWaveform</code> and <code>projectWaveformBarPitch</code>, format mark
+      <code>formatIconTile</code>, working ring <code>workingRingDiameter</code>, spin
+      <code>Anim.spinnerRevolution</code>.</li>
+    <li>Colors: <code>Status.warningColor</code> for approval, <code>Status.successColor</code> for Active,
+      <code>Status.errorColor</code> for failure, <code>projectPalette.accent</code> for done, current and
+      running; surfaces <code>Background.surface/raised/prominent</code>; tints at
+      <code>Opacity.soft</code> and <code>Opacity.muted</code>.</li>
+  </ul>
+
+  <h2>Acceptance criteria</h2>
+  <ul>
+    <li>No phase name appears twice on the screen; no state word sits under a phase that is neither current
+      nor blocked.</li>
+    <li>VoiceOver reads every phase row as "Name, state", the progress bar as "Step N of M, K of M approved",
+      and the status bar badge as "N decisions waiting".</li>
+    <li>At the narrow window width (960 pt with default sidebar and inspector) no text is clipped: the
+      decision actions move below the question on the trailing side, the tiles stack, the header card
+      stacks the waveform above the title.</li>
+    <li>Transient checks never change the decision bar's height or move its primary action.</li>
+    <li>Every control does what its label says; approval stays behind the shared readiness model.</li>
+    <li>The running state's "Now:" text and count come from runner stages, not timers or model text.</li>
+  </ul>
+</section>
+
+<section id="mockups">
+  <div class="stage wide">
+    <div class="columns">
+      <aside class="sidebar" aria-label="Workflow">
+        <div class="progress">
+          <div class="progress-head"><b>Step 1 of 12</b><span>Waiting for you</span></div>
+          <div class="segments" aria-hidden="true"><i class="approval"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        </div>
+        <ol class="rows">
+          <li class="row attention"><span class="glyph approval" role="img" aria-label="Needs approval">!</span>Project Init<span class="word">Approve</span></li>
+          <li class="row"><span class="glyph not-started" role="img" aria-label="Not started"></span>Audio Analysis</li>
+          <li class="row"><span class="glyph not-started" role="img" aria-label="Not started"></span>Brief</li>
+          <li class="row"><span class="glyph not-started" role="img" aria-label="Not started"></span>Production Design</li>
+          <li class="row"><span class="glyph not-started" role="img" aria-label="Not started"></span>Treatment</li>
+          <li class="row"><span class="glyph not-started" role="img" aria-label="Not started"></span>Script</li>
+          <li class="row"><span class="glyph not-started" role="img" aria-label="Not started"></span>Storyboard</li>
+          <li class="row"><span class="glyph not-started" role="img" aria-label="Not started"></span>References</li>
+          <li class="row"><span class="glyph not-started" role="img" aria-label="Not started"></span>Shot List</li>
+          <li class="row"><span class="glyph not-started" role="img" aria-label="Not started"></span>Sanity Check</li>
+          <li class="row"><span class="glyph not-started" role="img" aria-label="Not started"></span>Frames</li>
+          <li class="row"><span class="glyph not-started" role="img" aria-label="Not started"></span>Render</li>
+        </ol>
+      </aside>
+      <main class="main">
+        <div class="header"><h2>Project Init</h2><span class="chip warning"><span class="glyph approval" style="width:12px;height:12px;font-size:8px">!</span>Needs approval</span></div>
+        <div class="content">
+          <section class="card track">
+            <div class="wave" role="img" aria-label="Song waveform"></div>
+            <div>
+              <h3>Claude Mouse</h3>
+              <div class="chips">
+                <span class="chip value" aria-label="Duration, 3:19">◷ 3:19</span>
+                <button class="capsule" title="…/Claude Mouse.ngv">▭ Show in Finder</button>
+              </div>
+            </div>
+          </section>
+          <section class="tiles" aria-label="Video settings">
+            <div class="tile"><span class="icon">▭</span><span><div class="value">1920 × 1080</div><div class="label">Resolution</div></span><span class="chev">⌄</span></div>
+            <div class="tile"><span class="icon">◔</span><span><div class="value">30 fps</div><div class="label">Frame rate</div></span><span class="chev">⌄</span></div>
+            <div class="tile"><span class="icon">▬</span><span><div class="value">16:9</div><div class="label">Aspect ratio</div></span><span class="chev">⌄</span></div>
+          </section>
+          <section class="card format">
+            <span class="mark">▣</span>
+            <span><div class="name">Music Video</div><div class="sub">Format · 12 phases</div></span>
+            <span class="active">✓ Active</span>
+          </section>
+        </div>
+        <div class="decision" role="region" aria-label="Approve Project Init?">
+          <div class="question">
+            <span class="badge" aria-hidden="true">✓</span>
+            <span class="copy"><span class="title">Approve Project Init?</span><span class="line">Paid generation asks for your approval separately.</span></span>
+            <span class="info" aria-label="Details">i</span>
+          </div>
+          <div class="actions"><button class="capsule primary">✓ Approve</button></div>
+        </div>
+      </main>
+      <aside class="inspector">AI activity panel (own spec)</aside>
+    </div>
+    <footer class="statusbar">
+      <span>€ Budget €0.00</span>
+      <span class="push">✦ AI <span class="count" aria-label="1 decision waiting">1</span></span>
+      <span>⇪ Export</span>
+    </footer>
+  </div>
+  <div class="caption">Default width — one row per decision; the question on the left, the one primary action trailing.</div>
+
+  <div class="stage narrow">
+    <div class="columns">
+      <aside class="sidebar" aria-label="Workflow">
+        <div class="progress">
+          <div class="progress-head"><b>Step 1 of 12</b><span>Waiting for you</span></div>
+          <div class="segments" aria-hidden="true"><i class="approval"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        </div>
+        <ol class="rows">
+          <li class="row attention"><span class="glyph approval">!</span>Project Init<span class="word">Approve</span></li>
+          <li class="row"><span class="glyph not-started"></span>Audio Analysis</li>
+          <li class="row"><span class="glyph not-started"></span>Brief</li>
+          <li class="row"><span class="glyph not-started"></span>Production Design</li>
+        </ol>
+      </aside>
+      <main class="main">
+        <div class="header"><h2>Project Init</h2><span class="chip warning"><span class="glyph approval" style="width:12px;height:12px;font-size:8px">!</span>Needs approval</span></div>
+        <div class="content">
+          <section class="card track">
+            <div class="wave" role="img" aria-label="Song waveform"></div>
+            <div>
+              <h3>Claude Mouse</h3>
+              <div class="chips"><span class="chip value">◷ 3:19</span><button class="capsule">▭ Show in Finder</button></div>
+            </div>
+          </section>
+          <section class="tiles">
+            <div class="tile"><span class="icon">▭</span><span><div class="value">1920 × 1080</div><div class="label">Resolution</div></span><span class="chev">⌄</span></div>
+            <div class="tile"><span class="icon">◔</span><span><div class="value">30 fps</div><div class="label">Frame rate</div></span><span class="chev">⌄</span></div>
+            <div class="tile"><span class="icon">▬</span><span><div class="value">16:9</div><div class="label">Aspect ratio</div></span><span class="chev">⌄</span></div>
+          </section>
+        </div>
+        <div class="decision">
+          <div class="question">
+            <span class="badge">✓</span>
+            <span class="copy"><span class="title">Approve Project Init?</span><span class="line">Paid generation asks for your approval separately.</span></span>
+            <span class="info">i</span>
+          </div>
+          <div class="actions"><button class="capsule primary">✓ Approve</button></div>
+        </div>
+      </main>
+      <aside class="inspector">AI activity panel</aside>
+    </div>
+    <footer class="statusbar">
+      <span>€ Budget €0.00</span>
+      <span class="push">✦ AI <span class="count">1</span></span>
+      <span>⇪ Export</span>
+    </footer>
+  </div>
+  <div class="caption">Narrow width (960 pt) — the header card and tiles stack; the actions move below the question, trailing.</div>
+
+  <div class="states">
+    <div class="card">
+      <h4>Running (Brief)</h4>
+      <div class="ring" aria-hidden="true">✦</div>
+      <div class="center" style="color:var(--text);font-size:20px;font-weight:600">Drafting the brief</div>
+      <div class="center note">→ Now: <b style="color:var(--text)">Listing generation models</b> &nbsp; ◷ 1:12</div>
+      <div class="bar"><i></i></div>
+      <div class="center note">✓ Appears here for review when ready &nbsp; <button class="capsule">■ Stop</button></div>
+    </div>
+    <div class="card">
+      <h4>Incomplete</h4>
+      <div class="decision" style="border-top:0;padding:0;background:none">
+        <div class="question" style="flex-basis:100%">
+          <span class="badge" style="color:var(--accent);background:var(--accent-soft)">→</span>
+          <span class="copy"><span class="title">Continue Project Init?</span><span class="line">Add the song before approving.</span></span>
+          <span class="info">i</span>
+        </div>
+        <div class="actions"><button class="capsule" disabled style="opacity:.45">✓ Approve</button><button class="capsule primary">Continue</button></div>
+      </div>
+    </div>
+    <div class="card">
+      <h4>Approved</h4>
+      <div class="row" style="padding:0"><span class="glyph done">✓</span>Project Init</div>
+      <div class="decision" style="border-top:0;padding:0;background:none">
+        <div class="question" style="flex-basis:100%">
+          <span class="badge" style="color:var(--text-2);background:var(--prominent)">↺</span>
+          <span class="copy"><span class="title">Revise Project Init?</span><span class="line">Resets its approval and all later approvals.</span></span>
+          <span class="info">i</span>
+        </div>
+        <div class="actions"><button class="capsule">Revise…</button></div>
+      </div>
+    </div>
+  </div>
+</section>
