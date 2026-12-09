@@ -78,6 +78,8 @@ struct GenerationView: View {
 
     @State private var isPopulatingPanel = false
     @State private var seededChanges = GenerationPanelSeedChanges()
+    /// Types whose model the user or a seeded edit chose; the project's preferred model no longer preselects there.
+    @State private var pickedModelTypes: Set<GenerationType> = []
     @State private var editFolderId: String?
 
     /// Bumped on `.providerKeysChanged` to re-evaluate the usable-model list and default
@@ -232,10 +234,64 @@ struct GenerationView: View {
 
     private func normalizeModelSelection() {
         switch selectedType {
-        case .video: selectedVideoModelIndex = enabledIndex(selectedVideoModelIndex, in: videoModels.map(\.id))
-        case .image: selectedImageModelIndex = enabledIndex(selectedImageModelIndex, in: imageModels.map(\.id))
-        case .audio: selectedAudioModelIndex = enabledIndex(selectedAudioModelIndex, in: audioModels.map(\.id))
+        case .video:
+            let ids = videoModels.map(\.id)
+            selectedVideoModelIndex = enabledIndex(projectModelIndex(in: ids) ?? selectedVideoModelIndex, in: ids)
+        case .image:
+            let ids = imageModels.map(\.id)
+            selectedImageModelIndex = enabledIndex(projectModelIndex(in: ids) ?? selectedImageModelIndex, in: ids)
+        case .audio:
+            let ids = audioModels.map(\.id)
+            selectedAudioModelIndex = enabledIndex(projectModelIndex(in: ids) ?? selectedAudioModelIndex, in: ids)
         }
+    }
+
+    /// Use cases the request's inputs name, the most specific first.
+    private var requestTasks: [GenerationTask] {
+        switch selectedType {
+        case .video:
+            [GenerationTaskInference.video(startFrame: firstFrame != nil, endFrame: lastFrame != nil,
+                                           references: !allRefs.isEmpty, sourceVideo: sourceVideo != nil)]
+        case .image:
+            [GenerationTaskInference.image(mask: seededImageOptions?.imageMaskAssetId != nil,
+                                           references: !imageReferences.isEmpty)]
+        case .audio:
+            GenerationTask.allCases.filter { $0.medium == .audio }
+        }
+    }
+
+    /// The project's preferred model for the request, until a model of this type was picked.
+    private func projectModelIndex(in ids: [String]) -> Int? {
+        guard !pickedModelTypes.contains(selectedType) else { return nil }
+        let preferences = services.preferences
+        for task in requestTasks {
+            let route = ProjectModelRouting.route(
+                for: task, preferences: editor.projectModelPreferences, state: preferences.state,
+                isEnabled: { preferences.isEnabled($0) }
+            )
+            guard route.source == .project, let id = route.preferredID, isUsable(id),
+                  let index = ids.firstIndex(of: id) else { continue }
+            return index
+        }
+        return nil
+    }
+
+    /// The selected model and the use case it serves here, when "Always in This Project" would make it the preference.
+    private var projectScopeOffer: (modelID: String, task: GenerationTask)? {
+        let preferences = services.preferences
+        let id = currentModelId
+        guard let tasks = preferences.state.index.listing(id)?.tasks,
+              let task = requestTasks.first(where: { tasks.contains($0) }) ?? tasks.first,
+              ProjectModelRouting.canPrefer(
+                  id, for: task, preferences: editor.projectModelPreferences, state: preferences.state,
+                  isEnabled: { preferences.isEnabled($0) }
+              ) else { return nil }
+        return (id, task)
+    }
+
+    private func pickModel(_ type: GenerationType, select: () -> Void) {
+        pickedModelTypes.insert(type)
+        select()
     }
 
     /// Preselects a runnable default: keeps the current pick when it's still usable,
@@ -740,6 +796,10 @@ struct GenerationView: View {
             if !hadSeed { normalizeModelSelection() }
         }
         .onChange(of: services.preferences.revision) { _, _ in
+            guard !isPopulatingPanel else { return }
+            normalizeModelSelection()
+        }
+        .onChange(of: editor.projectModelPreferences) { _, _ in
             guard !isPopulatingPanel else { return }
             normalizeModelSelection()
         }
@@ -1623,21 +1683,38 @@ struct GenerationView: View {
             switch selectedType {
             case .video:
                 ForEach(usableVideoModels, id: \.index) { item in
-                    Button(item.model.displayName) { selectedVideoModelIndex = item.index }
+                    Button(item.model.displayName) { pickModel(.video) { selectedVideoModelIndex = item.index } }
                 }
             case .image:
                 ForEach(usableImageModels, id: \.index) { item in
-                    Button(item.model.displayName) { selectedImageModelIndex = item.index }
+                    Button(item.model.displayName) { pickModel(.image) { selectedImageModelIndex = item.index } }
                 }
             case .audio:
                 ForEach(AudioModelConfig.Category.allCases, id: \.self) { category in
                     if let items = usableAudioModelsByCategory[category], !items.isEmpty {
                         Section(category.label) {
                             ForEach(items, id: \.index) { item in
-                                Button(item.model.displayName) { selectedAudioModelIndex = item.index }
+                                Button(item.model.displayName) { pickModel(.audio) { selectedAudioModelIndex = item.index } }
                             }
                         }
                     }
+                }
+            }
+            if let offer = projectScopeOffer {
+                Divider() // app-theme: native-menu-divider
+                Section("Use \(currentModelName) for \(offer.task.sectionTitle)") {
+                    Picker("Use", selection: Binding(
+                        get: { ProjectModelChoicePlan.Scope.thisTime },
+                        set: { scope in
+                            guard scope == .always else { return }
+                            pickedModelTypes.insert(selectedType)
+                            editor.setPreferredModel(offer.modelID, for: offer.task)
+                        }
+                    )) {
+                        ForEach(ProjectModelChoicePlan.Scope.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
                 }
             }
             Divider() // app-theme: native-menu-divider
@@ -2243,6 +2320,7 @@ struct GenerationView: View {
             return nil
         }
         seedError = nil
+        pickedModelTypes.insert(selectedType)
         defer {
             seededChanges = .init(before: previousSelection, after: panelSelection)
             isPopulatingPanel = false
