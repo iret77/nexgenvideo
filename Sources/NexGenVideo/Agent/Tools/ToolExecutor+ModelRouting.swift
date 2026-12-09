@@ -10,17 +10,40 @@ extension ToolExecutor {
         ).modelID
     }
 
-    /// An explicit model wins; without one the routed model for the task, when the tool offers it, else `fallback`.
+    /// An explicit model wins; without one the user's one-time choice for the task in this chat session, then the
+    /// routed model, when the tool offers it, else `fallback`. The generation uses up a one-time choice either way.
     func generationModelID(
         requested: String?,
         task: GenerationTask?,
         editor: EditorViewModel,
+        origin: ToolCallOrigin,
         available: [String],
         fallback: String?
     ) -> String? {
+        let oneTime = task.flatMap {
+            editor.agentService.useOneTimeModelChoice(for: $0, sessionID: origin.chatSessionID)
+        }
         if let requested { return requested }
+        if let oneTime, available.contains(oneTime) { return oneTime }
         if let task, let routed = routedModelID(for: task, editor: editor), available.contains(routed) { return routed }
         return fallback
+    }
+
+    /// Runs a generation tool call; its success ends the one-time model choices it used.
+    func finishingOneTimeModelChoices(
+        _ editor: EditorViewModel,
+        origin: ToolCallOrigin,
+        _ generation: @MainActor () async throws -> ToolResult
+    ) async throws -> ToolResult {
+        let sessionID = origin.chatSessionID
+        do {
+            let result = try await generation()
+            editor.agentService.finishOneTimeModelChoices(sessionID: sessionID, succeeded: !result.isError)
+            return result
+        } catch {
+            editor.agentService.finishOneTimeModelChoices(sessionID: sessionID, succeeded: false)
+            throw error
+        }
     }
 
     /// The model's main use case, for a request whose inputs don't name one.

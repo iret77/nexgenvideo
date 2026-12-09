@@ -467,6 +467,9 @@ final class AgentService {
     private var dialogActivities: [String: AgentTurnActivity] = [:]
 
     @ObservationIgnored
+    private(set) var oneTimeModelChoices: [OneTimeModelChoice] = []
+
+    @ObservationIgnored
     private var diagnosticCaptureScheduled = false
 
     func captureDiagnosticTranscript() {
@@ -520,6 +523,32 @@ final class AgentService {
             dialogChoiceSelections = saved.selections
         }
         editor?.agentPanelVisible = true
+    }
+
+    /// A newer one-time choice for the same session and task replaces the older one.
+    func rememberOneTimeModelChoice(_ choice: OneTimeModelChoice) {
+        oneTimeModelChoices.removeAll { $0.sessionID == choice.sessionID && $0.task == choice.task }
+        oneTimeModelChoices.append(choice)
+    }
+
+    /// The one-time model for a generation of the task in this session; it holds until the generation finishes.
+    func useOneTimeModelChoice(for task: GenerationTask, sessionID: UUID?) -> String? {
+        guard let index = oneTimeModelChoices.firstIndex(where: { $0.sessionID == sessionID && $0.task == task }) else {
+            return nil
+        }
+        oneTimeModelChoices[index].isInUse = true
+        return oneTimeModelChoices[index].modelID
+    }
+
+    /// A successful generation ends the session's one-time choices it used; a failed one keeps them for the retry.
+    func finishOneTimeModelChoices(sessionID: UUID?, succeeded: Bool) {
+        if succeeded {
+            oneTimeModelChoices.removeAll { $0.sessionID == sessionID && $0.isInUse }
+        } else {
+            for index in oneTimeModelChoices.indices where oneTimeModelChoices[index].sessionID == sessionID {
+                oneTimeModelChoices[index].isInUse = false
+            }
+        }
     }
 
     func abandonDialog() {
@@ -732,6 +761,11 @@ final class AgentService {
             do {
                 let decision = try plan.decision(from: result.selectedOptionIDs)
                 plan.apply(decision, editor: editor)
+                if let choice = plan.oneTimeChoice(
+                    for: decision, sessionID: dialogOrigins[dialog.id]?.chatSessionID ?? currentSessionId
+                ) {
+                    rememberOneTimeModelChoice(choice)
+                }
                 dialogSubmissionError = nil
                 pendingDialog = nil
                 sendDialogResponse(dialog, result: result, agentContext: plan.agentContext(for: decision))
@@ -3502,6 +3536,7 @@ final class AgentService {
         abandonDialog()
         dialogOrigins.removeAll()
         dialogActivities.removeAll()
+        oneTimeModelChoices.removeAll()
         abandonGateApproval()
         abandonSpendApproval()
         abandonRunningSpend()

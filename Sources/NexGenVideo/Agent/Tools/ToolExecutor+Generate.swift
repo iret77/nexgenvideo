@@ -512,7 +512,7 @@ extension ToolExecutor {
             }
             guard let modelId = productionRouting?.selection.modelID
                 ?? generationModelID(
-                    requested: requestedModelID, task: videoRequestTask(compiled: args), editor: editor,
+                    requested: requestedModelID, task: videoRequestTask(compiled: args), editor: editor, origin: origin,
                     available: VideoModelConfig.allModels.map(\.id), fallback: VideoModelConfig.allModels.first?.id
                 ) else {
                 throw ToolError("Model catalog not loaded yet. Try again in a moment.")
@@ -1825,7 +1825,7 @@ extension ToolExecutor {
             mask: args.string("maskMediaRef") != nil, references: requestedEditInputs
         )
         guard let modelId = requiredModel?.id ?? generationModelID(
-            requested: requestedModelID, task: imageTask, editor: editor,
+            requested: requestedModelID, task: imageTask, editor: editor, origin: origin,
             available: self.modelCatalog.image.map(\.id), fallback: defaultModel?.id
         ) else {
             throw ToolError("Model catalog not loaded yet. Try again in a moment.")
@@ -2791,7 +2791,8 @@ extension ToolExecutor {
     ) async throws -> ToolResult {
         guard let modelId = generationModelID(
             requested: args.string("model").map({ ModelCatalog.shared.internalId(forLogical: $0) }),
-            task: Self.audioRequestTask(args), editor: editor,
+            task: Self.audioRequestTask(args) ?? compiledModelTasks(args).first(where: { $0.medium == .audio }),
+            editor: editor, origin: origin,
             available: AudioModelConfig.allModels.map(\.id), fallback: AudioModelConfig.allModels.first?.id
         ) else {
             throw ToolError("Model catalog not loaded yet. Try again in a moment.")
@@ -2979,6 +2980,8 @@ extension ToolExecutor {
             return $0.targetResolution?.caseInsensitiveCompare(targetResolution) == .orderedSame
         }
         let selection: UpscaleSelection
+        let upscaleTask = GenerationTaskInference.upscale(video: asset.type == .video)
+        let oneTime = editor.agentService.useOneTimeModelChoice(for: upscaleTask, sessionID: origin.chatSessionID)
         if let requested = args.string("model").map({ ModelCatalog.shared.internalId(forLogical: $0) }) {
             guard let match = candidates.first(where: { $0.model.id == requested }) else {
                 let options = candidates.map(\.displayName).joined(separator: ", ")
@@ -2996,8 +2999,9 @@ extension ToolExecutor {
                         + (targetResolution.map { " at \($0)" } ?? "")
                 )
             }
-            let routed = routedModelID(for: GenerationTaskInference.upscale(video: asset.type == .video), editor: editor)
-            selection = candidates.first { $0.model.id == routed } ?? first
+            let routed = routedModelID(for: upscaleTask, editor: editor)
+            selection = candidates.first { $0.model.id == oneTime }
+                ?? candidates.first { $0.model.id == routed } ?? first
         }
         let model = selection.model
 

@@ -78,6 +78,12 @@ struct ProjectModelChoicePlan: Codable, Equatable, Sendable {
         editor.setPreferredModel(decision.modelID, for: task)
     }
 
+    /// "This Time Only" holds the model for the next generation of the task in the chat session that asked.
+    func oneTimeChoice(for decision: Decision, sessionID: UUID?) -> OneTimeModelChoice? {
+        guard decision.scope == .thisTime, let sessionID else { return nil }
+        return OneTimeModelChoice(sessionID: sessionID, task: task, modelID: decision.modelID)
+    }
+
     func agentContext(for decision: Decision) -> String {
         let model = ModelCatalog.deriveLogicalId(decision.modelID)
         switch decision.scope {
@@ -88,4 +94,13 @@ struct ProjectModelChoicePlan: Codable, Equatable, Sendable {
                 + "first. Use it for this generation."
         }
     }
+}
+
+/// A model the user chose "This Time Only": a generation of its task in its chat session uses it once.
+struct OneTimeModelChoice: Equatable, Sendable {
+    let sessionID: UUID
+    let task: GenerationTask
+    let modelID: String
+    /// A running generation uses it; its success ends the choice, a failure keeps it for the retry.
+    var isInUse = false
 }

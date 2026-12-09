@@ -196,7 +196,8 @@ struct ProjectModelRoutingTests {
         func pick(_ requested: String? = nil, task: GenerationTask? = .videoFromText,
                   available: [String] = ProjectModelRoutingTests.modelIDs) -> String? {
             tools.executor.generationModelID(
-                requested: requested, task: task, editor: tools.editor, available: available, fallback: "catalog-first")
+                requested: requested, task: task, editor: tools.editor, origin: .direct, available: available,
+                fallback: "catalog-first")
         }
         #expect(pick() == Self.automatic[0], "setup default without a project preference")
 
@@ -212,6 +213,36 @@ struct ProjectModelRoutingTests {
         #expect(pick() == Self.automatic[0], "a preference outside the user's setups falls back to the setup default")
         tools.editor.projectModelPreferences = ProjectModelPreferences([.videoFromText: "fal-ai/retired-model"])
         #expect(pick() == Self.automatic[0], "a preference missing from the catalog falls back to the setup default")
+    }
+
+    @Test("This Time Only holds the chosen model for the next generation of its use case in the asking chat session")
+    func oneTimeChoiceHoldsForItsJob() async throws {
+        let tools = try harness()
+        tools.editor.setPreferredModel("fal-ai/veo3", for: .videoFromText)
+        let kling = "fal-ai/kling-video/v2.5-turbo/pro/text-to-video"
+        let plan = ProjectModelChoicePlan(task: .videoFromText, modelIDs: Self.automatic,
+                                          proposedID: kling, currentID: "fal-ai/veo3")
+        let session = UUID()
+        let always = try plan.decision(from: ["model": [kling], "scope": ["always"]])
+        #expect(plan.oneTimeChoice(for: always, sessionID: session) == nil)
+        let once = try plan.decision(from: ["model": [kling], "scope": ["this_time"]])
+        #expect(plan.oneTimeChoice(for: once, sessionID: nil) == nil)
+        tools.editor.agentService.rememberOneTimeModelChoice(try #require(plan.oneTimeChoice(for: once, sessionID: session)))
+
+        let origin = ToolCallOrigin.inAppChat(sessionID: session)
+        func pick(_ origin: ToolCallOrigin, _ task: GenerationTask = .videoFromText) -> String? {
+            tools.executor.generationModelID(requested: nil, task: task, editor: tools.editor, origin: origin,
+                                             available: Self.modelIDs, fallback: nil)
+        }
+        #expect(pick(.inAppChat(sessionID: UUID())) == "fal-ai/veo3", "another chat keeps the project's model")
+        #expect(pick(.direct) == "fal-ai/veo3")
+        #expect(pick(origin) == kling, "the matching generation uses the one-time model")
+
+        _ = try await tools.executor.finishingOneTimeModelChoices(tools.editor, origin: origin) { .error("Provider failed.") }
+        #expect(pick(origin) == kling, "a failed generation keeps it for the retry")
+        _ = try await tools.executor.finishingOneTimeModelChoices(tools.editor, origin: origin) { .ok("Generated.") }
+        #expect(tools.editor.agentService.oneTimeModelChoices.isEmpty)
+        #expect(pick(origin) == "fal-ai/veo3", "the next job uses the project's model again")
     }
 
     @Test("a picker starts a job with the model the agent routes to: the project preference, else the setup default")
