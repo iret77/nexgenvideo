@@ -16,9 +16,10 @@ enum ProductionCenterContent: Equatable {
     }
 
     /// The phase dock belongs to a workflow. Before one exists it only appears for an open host decision,
-    /// so the start action in the center has no competing second action below it.
-    static func showsDock(hasPipeline: Bool, hostDecisionPending: Bool) -> Bool {
-        hasPipeline || hostDecisionPending
+    /// so the start action in the center has no competing second action below it. While the shown phase's
+    /// work runs, the center already shows its progress and Stop, so only a host decision brings the dock back.
+    static func showsDock(hasPipeline: Bool, hostDecisionPending: Bool, shownPhaseWorking: Bool = false) -> Bool {
+        hostDecisionPending || (hasPipeline && !shownPhaseWorking)
     }
 }
 
@@ -65,6 +66,22 @@ struct PhaseWorkActivity: Equatable {
     let startedAt: Date?
     /// Only agent work can be stopped from the workspace; a host phase run finishes its stage.
     let canStop: Bool
+    /// The runner's reported count, e.g. 3 of 8; nil when the runner reports no total.
+    var progress: UnitProgress?
+
+    struct UnitProgress: Equatable {
+        let completed: Int
+        let total: Int
+
+        var fraction: Double { Double(completed) / Double(total) }
+        var text: String { String(localized: "\(completed) of \(total)") }
+
+        /// A determinate count only when the runner reports a total; the completed count stays within it.
+        static func reported(completed: Int, total: Int) -> Self? {
+            guard total > 0 else { return nil }
+            return Self(completed: min(max(0, completed), total), total: total)
+        }
+    }
 
     static func resolve(
         phase: String,
@@ -77,7 +94,8 @@ struct PhaseWorkActivity: Equatable {
         if let hostRun, hostRun.isRunning, hostRun.phase == phase {
             return PhaseWorkActivity(phase: phase, source: .host,
                 step: PipelinePhaseProgressPresentation(stageID: hostRun.stageID).title,
-                startedAt: hostRun.startedAt, canStop: agentWorks)
+                startedAt: hostRun.startedAt, canStop: agentWorks,
+                progress: .reported(completed: hostRun.completedUnitCount, total: hostRun.totalUnitCount))
         }
         guard agentWorks else { return nil }
         return PhaseWorkActivity(phase: phase, source: .agent, step: agentEvents.last?.label,
