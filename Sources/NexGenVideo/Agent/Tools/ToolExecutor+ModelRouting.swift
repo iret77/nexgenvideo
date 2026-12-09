@@ -34,7 +34,7 @@ extension ToolExecutor {
     }
 
     /// Runs a generation tool call as one job. Its result ends the one-time model choices it reserved, unless a spend
-    /// approval or batch took the job over; then the approved run's result does.
+    /// approval took the job over; then the approved run's result does. Batch entries are jobs of their own.
     func finishingOneTimeModelChoices(
         _ editor: EditorViewModel,
         _ generation: @MainActor () async throws -> ToolResult

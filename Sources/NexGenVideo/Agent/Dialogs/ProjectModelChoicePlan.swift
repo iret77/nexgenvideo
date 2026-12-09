@@ -111,6 +111,6 @@ struct OneTimeModelChoice: Equatable, Sendable {
 final class OneTimeModelJob {
     @TaskLocal static var current: OneTimeModelJob?
     let id = UUID()
-    /// A spend approval or a generation batch took the job over and settles it with the run's result.
+    /// A spend approval took the job over and settles it with the approved run's result.
     var isHandedOff = false
 }
