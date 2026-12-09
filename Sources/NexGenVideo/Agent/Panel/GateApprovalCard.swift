@@ -10,7 +10,6 @@ struct GateApprovalCard: View {
     let onDecline: (String) -> Void
     @Environment(EditorViewModel.self) private var editor
     @Environment(\.productionDecisionCompact) private var compact
-    @Environment(\.generationDecisionMaximumHeight) private var availableHeight
     @State private var review = GateReviewModel()
     @State private var approving = false
     @State private var refusal: String?
@@ -80,50 +79,35 @@ struct GateApprovalCard: View {
         }
     }
 
+    // The Production dock's decision bar: the question, one line, the review behind Details, the actions.
     private var compactCard: some View {
-        GenerationBatchDecisionLayout(
-            maximumHeight: availableHeight ?? AppTheme.ComponentSize.agentDecisionMaxHeight,
-            minimumBodyHeight: AppTheme.ComponentSize.productionDecisionSummaryMinHeight,
-            spacing: AppTheme.Spacing.sm,
-            fillsMaximumHeight: false,
-            hasExplicitHeightLimit: availableHeight != nil
-        ) {
-            HStack(spacing: AppTheme.Spacing.md) {
-                openButton
-                    .buttonStyle(.inlineAction(.neutral))
-                Spacer(minLength: AppTheme.Spacing.none)
-                Button("Details") { showsReviewDetails = true }
-                    .buttonStyle(.inlineAction(.neutral))
-                    .accessibilityIdentifier("agent.gate.review.open")
-                    .background { acceptanceProbe("review.open", enabled: true) }
-            }
-            ScrollView {
-                compactSummary.frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            footerRow
+        DecisionBar(systemImage: approval.isRewind ? "arrow.uturn.backward.circle" : "person.crop.circle.badge.checkmark",
+                    tint: AppTheme.Status.warningColor, title: "\(approval.decisionTitle)?") {
+            Text(compactLine.text)
+                .foregroundStyle(compactLine.color)
+                .fixedSize(horizontal: false, vertical: true)
+        } details: {
+            DecisionInfoButton { showsReviewDetails = true }
+                .accessibilityIdentifier("agent.gate.review.open")
+                .background { acceptanceProbe("review.open", enabled: true) }
+        } secondary: {
+            // Open only leads somewhere while another phase is shown.
+            if editor.productionSelectedPhase != approval.phase { openButton }
+            declineButton
+        } primary: {
+            approveButton
         }
     }
 
-    private var compactSummary: some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-            if let comparison = priorComparisonText { Text(comparison).foregroundStyle(AppTheme.Text.primaryColor) }
-            if case .rewind(_, let phases) = approval.action {
-                Text("Resets approvals from \(approval.phaseLabel): \(phases.map(PhaseDisplay.label).joined(separator: ", ")). Existing media is kept.")
-                    .foregroundStyle(AppTheme.Text.primaryColor)
-            } else {
-                Text("Continue production. Generation costs require separate approval.")
-                    .foregroundStyle(AppTheme.Text.secondaryColor)
-            }
-            if isBlocked {
-                Text("Finish the running phase before approving.").foregroundStyle(AppTheme.Status.warningColor)
-            } else if !control.isReady {
-                Text(reviewStatusText).foregroundStyle(AppTheme.Text.secondaryColor)
-            }
-            if let message = refusal ?? error { Text(message).foregroundStyle(AppTheme.Status.errorColor) }
+    private var compactLine: (text: String, color: Color) {
+        if let message = refusal ?? error { return (message, AppTheme.Status.errorColor) }
+        if isBlocked { return ("Finish the running phase before approving.", AppTheme.Status.warningColor) }
+        if !control.isReady { return (reviewStatusText, AppTheme.Text.secondaryColor) }
+        if let comparison = priorComparisonText { return (comparison, AppTheme.Text.primaryColor) }
+        if case .rewind = approval.action {
+            return ("Resets approvals from \(approval.phaseLabel) onward. Existing media is kept.", AppTheme.Text.secondaryColor)
         }
-        .interfaceFont(size: AppTheme.Typography.ui)
-        .fixedSize(horizontal: false, vertical: true)
+        return (PhaseDockReadiness.readyMessage, AppTheme.Text.secondaryColor)
     }
 
     private var expandedCard: some View {
@@ -276,53 +260,66 @@ struct GateApprovalCard: View {
 
     private var approvalActions: some View {
         WrapLayout(spacing: AppTheme.Spacing.sm, trailingLastItem: true) {
-            Button("Not yet") { onDecline(approval.id) }
+            declineButton
                 .buttonStyle(.capsule(.secondary, size: .regular))
-                .disabled(isWorking || isBlocked)
-                .background { acceptanceProbe("decline", enabled: !(isWorking || isBlocked)) }
-            Button {
-                let selectedApproval = approval
-                guard !approving else { return }
-                approving = true
-                refusal = nil
-                Task {
-                    defer { approving = false }
-                    // Background re-checks can supersede the card's check; the click keeps its own verdict.
-                    for _ in 0..<3 {
-                        guard await review.refresh(approval: selectedApproval, editor: editor) else { continue }
-                        guard review.isReady, review.readyApprovalID == selectedApproval.id else { return }
-                        switch await editor.phaseApprovalReadiness.check(phase: selectedApproval.phase,
-                                                                         rewind: selectedApproval.isRewind, editor: editor) {
-                        case .ready: onApprove(selectedApproval.id); return
-                        case .blocked(let reason): refusal = reason
-                        case .checking: continue
-                        }
-                        break
-                    }
-                    if refusal == nil { refusal = "The check could not finish. Choose \(selectedApproval.decisionTitle) again." }
-                    // The card, dock and workflow list share one verdict; recheck it so the control shows this refusal.
-                    let shared = editor.phaseApprovalReadiness
-                    shared.refresh(phase: GateApprovalControlState.sharedCheckPhase(state: editor.projectState, lastChecked: shared.phase),
-                                   editor: editor, force: true)
-                }
-            } label: {
-                if isWorking || approving {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
-                    Text(approval.decisionTitle)
-                }
-            }
+            approveButton
                 .buttonStyle(.capsule(.prominent, size: .regular))
-                .disabled(!control.isEnabled(isWorking: isWorking || approving, isBlocked: isBlocked))
-                .background {
-                    acceptanceProbe("approve", enabled: control.isEnabled(isWorking: isWorking || approving, isBlocked: isBlocked),
-                        text: refusal ?? control.probeText)
-                }
-                .accessibilityHint(
-                    isBlocked ? "Finish the running phase before approving" : ""
-                )
         }
+    }
+
+    private var declineButton: some View {
+        Button("Not yet") { onDecline(approval.id) }
+            .disabled(isWorking || isBlocked)
+            .background { acceptanceProbe("decline", enabled: !(isWorking || isBlocked)) }
+    }
+
+    private var approveButton: some View {
+        Button {
+            let selectedApproval = approval
+            guard !approving else { return }
+            approving = true
+            refusal = nil
+            Task {
+                defer { approving = false }
+                // Background re-checks can supersede the card's check; the click keeps its own verdict.
+                for _ in 0..<3 {
+                    guard await review.refresh(approval: selectedApproval, editor: editor) else { continue }
+                    guard review.isReady, review.readyApprovalID == selectedApproval.id else { return }
+                    switch await editor.phaseApprovalReadiness.check(phase: selectedApproval.phase,
+                                                                     rewind: selectedApproval.isRewind, editor: editor) {
+                    case .ready: onApprove(selectedApproval.id); return
+                    case .blocked(let reason): refusal = reason
+                    case .checking: continue
+                    }
+                    break
+                }
+                if refusal == nil { refusal = "The check could not finish. Choose \(selectedApproval.decisionTitle) again." }
+                // The card, dock and workflow list share one verdict; recheck it so the control shows this refusal.
+                let shared = editor.phaseApprovalReadiness
+                shared.refresh(phase: GateApprovalControlState.sharedCheckPhase(state: editor.projectState, lastChecked: shared.phase),
+                               editor: editor, force: true)
+            }
+        } label: {
+            if isWorking || approving {
+                ProgressView()
+                    .controlSize(.small)
+            } else if compact {
+                HStack(spacing: AppTheme.Spacing.xs) {
+                    Image(systemName: approval.isRewind ? "arrow.uturn.backward" : "checkmark").accessibilityHidden(true)
+                    Text(approval.isRewind ? "Revise" : "Approve")
+                }
+            } else {
+                Text(approval.decisionTitle)
+            }
+        }
+            .disabled(!control.isEnabled(isWorking: isWorking || approving, isBlocked: isBlocked))
+            .background {
+                acceptanceProbe("approve", enabled: control.isEnabled(isWorking: isWorking || approving, isBlocked: isBlocked),
+                    text: refusal ?? control.probeText)
+            }
+            .accessibilityHint(
+                isBlocked ? "Finish the running phase before approving" : ""
+            )
     }
 
     @ViewBuilder

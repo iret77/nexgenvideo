@@ -395,6 +395,9 @@ struct PipelinePanelView: View {
         let hasDecision = hasHostDecision
         let selected = hasDecision ? data.nextPhaseName : (editor.productionSelectedPhase ?? data.nextPhaseName)
         let phase = data.phases.first { $0.phase == selected }
+        let awaitsApproval = editor.agentService.pendingGateApproval != nil
+            || (!hasDecision && !phaseWorkIsRunning && phase?.phase == data.nextPhaseName
+                && approvalPhase == phase?.phase && approvalReadiness.isReady)
         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
             if let phase {
                 let isCurrent = phase.phase == data.nextPhaseName
@@ -427,31 +430,27 @@ struct PipelinePanelView: View {
                         },
                         retry: { refreshApprovalReadiness(force: true) })
                 } else {
-                    PhaseDockStatusLabel(phase: phase.phase, status: status)
-                        .background { acceptanceProbe("dock.status", text: status.label) }
-                    if hasDecision {
-                        AgentPanelView(presentation: .decision)
-                    } else if let recovery = data.confirmedIdentityRecovery {
-                        ScrollView { confirmedIdentityRecoveryCard(recovery) }
-                            .frame(maxHeight: AppTheme.ComponentSize.agentDecisionMaxHeight)
-                    } else if generating, let batchID = editor.generationBatchCoordinator.activeBatchID {
-                        GenerationBatchProgressView(editor: editor, batchID: batchID)
-                    } else if isCurrent, let run = editor.agentService.currentSpendRun {
-                        Label("\(run.actionLabel) · \(run.modelName)", systemImage: "sparkles")
-                            .interfaceFont(size: AppTheme.Typography.ui)
-                        Text("The result will appear here for review.")
-                            .interfaceFont(size: AppTheme.Typography.metadata)
-                            .foregroundStyle(AppTheme.Text.secondaryColor)
-                    } else if let current = data.nextPhaseName {
-                        Text("Complete \(PhaseDisplay.label(current)) before starting this phase.")
-                            .interfaceFont(size: AppTheme.Typography.ui)
-                            .foregroundStyle(AppTheme.Text.secondaryColor)
-                        if PipelineSurfaceRouting.route(for: current, contract: editor.uiContract,
-                            availablePackSurfaces: editor.availableCockpitPackSurfaces) != nil {
-                            Button("Go to \(PhaseDisplay.label(current))") { selectPhase(current) }
-                                .buttonStyle(.inlineAction(.neutral))
+                    // The phase's state shows in the workflow and the header; the dock holds only what needs the user.
+                    VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+                        if hasDecision {
+                            AgentPanelView(presentation: .decision)
+                        } else if let recovery = data.confirmedIdentityRecovery {
+                            ScrollView { confirmedIdentityRecoveryCard(recovery) }
+                                .frame(maxHeight: AppTheme.ComponentSize.agentDecisionMaxHeight)
+                        } else if generating, let batchID = editor.generationBatchCoordinator.activeBatchID {
+                            GenerationBatchProgressView(editor: editor, batchID: batchID)
+                        } else if isCurrent, let run = editor.agentService.currentSpendRun {
+                            Label("\(run.actionLabel) · \(run.modelName)", systemImage: "sparkles")
+                                .interfaceFont(size: AppTheme.Typography.ui)
+                            Text("The result will appear here for review.")
+                                .interfaceFont(size: AppTheme.Typography.metadata)
+                                .foregroundStyle(AppTheme.Text.secondaryColor)
+                        } else if let current = data.nextPhaseName {
+                            upcomingPhaseRow(current: current)
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background { acceptanceProbe("dock.status", text: status.label) }
                 }
             }
             if phase == nil {
@@ -474,6 +473,26 @@ struct PipelinePanelView: View {
                 && readinessRevision == editor.engineStateRevision, text: readinessRevision.map(String.init))
         }
         .background(AppTheme.Background.raisedColor)
+        .overlay(alignment: .top) {
+            if awaitsApproval {
+                Rectangle().fill(AppTheme.Status.warningColor).frame(height: AppTheme.BorderWidth.medium)
+            }
+        }
+    }
+
+    // A phase after the current one: the status line and the direct way to the step that comes first.
+    private func upcomingPhaseRow(current: String) -> some View {
+        WrapLayout(spacing: AppTheme.Spacing.sm) {
+            Text("Complete \(PhaseDisplay.label(current)) before starting this phase.")
+                .interfaceFont(size: AppTheme.Typography.ui)
+                .foregroundStyle(AppTheme.Text.secondaryColor)
+                .fixedSize(horizontal: false, vertical: true)
+            if PipelineSurfaceRouting.route(for: current, contract: editor.uiContract,
+                availablePackSurfaces: editor.availableCockpitPackSurfaces) != nil {
+                Button("Go to \(PhaseDisplay.label(current))") { selectPhase(current) }
+                    .buttonStyle(.capsule(.secondary, size: .regular))
+            }
+        }
     }
 
     private var revisionLayout: PhaseDockRevisionLayout {
@@ -1110,7 +1129,7 @@ enum PhaseControlReadiness: Equatable {
         case .ready: nil
         case .checking: "Checking phase readiness…"
         case .busy(let operation): "Wait for \(Self.operationName(operation)) to finish."
-        case .failed: Self.failurePrefix + " Open Diagnostics for the reason, then retry."
+        case .failed: Self.failurePrefix + " Open Details for the reason, then retry."
         }
     }
 
