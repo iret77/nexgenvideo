@@ -836,6 +836,7 @@ extension ToolExecutor {
         targetIsCompatible: @escaping @MainActor (ResolvedGenerationTarget) -> Bool = { _ in true },
         diagnosticProviderScope: @escaping @MainActor () -> [GenerationProvider] = { [] },
         modelRequirement: SpendModelRequirementInput? = nil,
+        modelTask: GenerationTask? = nil,
         cancel: @escaping @MainActor (EditorViewModel) -> Void = { _ in },
         prepare: (@MainActor (EditorViewModel, SpendOption) async throws -> AgentPreparedGeneration)? = nil,
         execute: (@MainActor (EditorViewModel, SpendOption) async throws -> ToolResult)? = nil
@@ -1025,7 +1026,8 @@ extension ToolExecutor {
                 },
                 selectionScope: selectionScope,
                 requiresGenerationPackage: prepare != nil,
-                modelRequirement: latestRequirement
+                modelRequirement: latestRequirement,
+                modelTask: modelTask
             )
         }
         return try editor.agentService.requestSpendApproval(
@@ -1359,6 +1361,10 @@ extension ToolExecutor {
                     displayName: candidate.displayName
                 ) == nil
             },
+            modelTask: productionRouting == nil ? GenerationTaskInference.video(
+                startFrame: false, endFrame: false, references: false, sourceVideo: true,
+                extendsSource: offeringCapabilities.inputPolicy.sourceOperation.map { $0 != .transform } ?? false
+            ) : nil,
             prepare: { editor, approved in
                 let selectedRouting: PipelineProductionRouteSelection?
                 let selectedInputs: ProductionVideoGenerationInputs?
@@ -1646,6 +1652,7 @@ extension ToolExecutor {
                     displayName: candidate.displayName
                 ) == nil
             },
+            modelTask: productionRouting == nil ? Self.videoRequestTask(args) : nil,
             prepare: { editor, approved in
                 let selectedRouting: PipelineProductionRouteSelection?
                 let selectedInputs: ProductionVideoGenerationInputs?
@@ -1981,6 +1988,7 @@ extension ToolExecutor {
             exactOptions: exactImageOptions,
             diagnosticProviderScope: { self.activeImageProviderScope() },
             modelRequirement: modelRequirement,
+            modelTask: imageTask,
             prepare: { editor, approved in
                 var verifiedProductionDesignRoot: URL?
                 if let productionDesignSnapshot {
@@ -2914,6 +2922,7 @@ extension ToolExecutor {
             pipelineTool: .generateAudio,
             origin: origin,
             alternatives: { [] },
+            modelTask: primaryTask(of: model.id),
             cancel: { _ in
                 for url in cleanupURLs { try? FileManager.default.removeItem(at: url) }
             },
@@ -2995,6 +3004,7 @@ extension ToolExecutor {
             pipelineTool: .upscaleMedia,
             origin: origin,
             alternatives: { [] },
+            modelTask: GenerationTaskInference.upscale(video: asset.type == .video),
             prepare: { editor, approved in
                 let request = try EditSubmitter.upscaleRequest(asset: asset, model: model,
                     targetResolution: selection.targetResolution, trimmedSource: trimmed,

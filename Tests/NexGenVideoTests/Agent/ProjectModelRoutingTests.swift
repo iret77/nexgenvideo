@@ -238,6 +238,40 @@ struct ProjectModelRoutingTests {
         #expect(GenerationTaskInference.shot(.nativeExtension) == [.videoExtend])
     }
 
+    // MARK: - The user's own model choices
+
+    @Test("Always in This Project is offered only for a model the use case can prefer and doesn't prefer yet")
+    func alwaysScopeIsOfferedOnlyWhenItChangesSomething() throws {
+        let state = try state()
+        let enabled = Set(Self.automatic)
+        func offers(_ id: String, _ task: GenerationTask = .videoFromText,
+                    _ preferences: ProjectModelPreferences = ProjectModelPreferences()) -> Bool {
+            ProjectModelRouting.canPrefer(id, for: task, preferences: preferences, state: state,
+                                          isEnabled: { enabled.contains($0) })
+        }
+        #expect(offers("fal-ai/veo3"))
+        #expect(!offers("fal-ai/veo3", .videoFromText, ProjectModelPreferences([.videoFromText: "fal-ai/veo3"])),
+                "already the project's preference")
+        #expect(offers(Self.automatic[0], .videoFromText, ProjectModelPreferences([.videoFromText: "fal-ai/veo3"])))
+        #expect(!offers(Self.outsideSetup), "not in the user's setups")
+        #expect(!offers("fal-ai/retired-model"), "not in the catalog")
+        #expect(!offers("fal-ai/veo3", .music), "doesn't serve the use case")
+    }
+
+    @Test("a spend approval keeps its use case through refreshes and encoding; older approvals have none")
+    func spendApprovalCarriesTheUseCase() throws {
+        let approval = SpendApproval(id: "spend", recommendedOptionId: "", options: [], actionLabel: "Generate video",
+                                     modelTask: .videoFromStartFrame)
+        #expect(approval.replacingOptions([]).modelTask == .videoFromStartFrame)
+        let decoded = try JSONDecoder().decode(SpendApproval.self, from: JSONEncoder().encode(approval))
+        #expect(decoded.modelTask == .videoFromStartFrame)
+
+        let older = SpendApproval(id: "older", recommendedOptionId: "", options: [], actionLabel: "Generate video")
+        let encoded = try JSONEncoder().encode(older)
+        #expect(!String(decoding: encoded, as: UTF8.self).contains("modelTask"))
+        #expect(try JSONDecoder().decode(SpendApproval.self, from: encoded).modelTask == nil)
+    }
+
     // MARK: - propose_model
 
     @Test("propose_model's schema rejects unknown fields, unknown tasks and missing or empty values")

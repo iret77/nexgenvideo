@@ -23,6 +23,11 @@ extension ToolExecutor {
         return fallback
     }
 
+    /// The model's main use case, for a request whose inputs don't name one.
+    func primaryTask(of modelID: String) -> GenerationTask? {
+        ModelCatalogOverview.index(catalog: modelCatalog, activation: providerActivation()).listing(modelID)?.tasks.first
+    }
+
     static func videoRequestTask(_ args: [String: Any]) -> GenerationTask {
         GenerationTaskInference.video(
             startFrame: args.string("startFrameMediaRef") != nil,

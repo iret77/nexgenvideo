@@ -58,6 +58,17 @@ enum ProjectModelRouting {
         return nil
     }
 
+    /// Choosing the model "Always in This Project" would change the preference, and the model can be one.
+    static func canPrefer(
+        _ id: String,
+        for task: GenerationTask,
+        preferences: ProjectModelPreferences,
+        state: ModelSetupState,
+        isEnabled: (String) -> Bool
+    ) -> Bool {
+        preferences.modelID(for: task) != id && problem(with: id, for: task, index: state.index, isEnabled: isEnabled) == nil
+    }
+
     /// Models a project can prefer for the task: the setup's usable models in order, then other usable ones.
     static func choices(
         for task: GenerationTask,
