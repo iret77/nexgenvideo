@@ -201,7 +201,7 @@ class ActivityEvidenceTests(unittest.TestCase):
             self.row["activityNavigation"].append({
                 "sourceWorkspace": workspace, "destinationWorkspace": "production", "phase": "storyboard",
                 "decisionBeforeID": "pending-storyboard", "decisionAfterID": "pending-storyboard",
-                "controlID": "agent.open-production", "documentWindowNumber": 1,
+                "controlID": "agent.go-to-decision", "documentWindowNumber": 1,
                 "popoverWindowNumber": 2, "clickWindowNumber": 2, "popoverClosed": True,
                 "approveEnabled": True, "declineEnabled": True,
                 "primaryFrame": {"x": 500, "y": 500, "width": 180, "height": 40},

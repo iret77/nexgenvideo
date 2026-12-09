@@ -94,7 +94,7 @@ enum AgentActivityAcceptance {
         }
         let idleStop = visibleProbes("agent.stop", in: host).count
         let restoredAnswerVisible = visibleProbes(resultID, in: host).count == 1
-        try await requireLiveStatus(in: host, state: "restored", stops: 0, withdraws: 0, scale: scale, history: true)
+        try await requireLiveStatus(in: host, state: "restored", stops: 0, withdraws: 0, scale: scale)
         var screenshots = [try capture(host, name: "agent-resumed", scale: scale, directory: evidenceURL)]
         guard editor.continueProductionPhase(phase) else {
             throw Failure("Could not start the current phase work order")
@@ -245,18 +245,18 @@ enum AgentActivityAcceptance {
     }
 
     // Measured before any reveal: a scroll would hide exactly the clipping this guards against.
-    private static func requireLiveStatus(in host: NSView, state: String, stops: Int, withdraws: Int, scale: Double,
-                                          history: Bool = false) async throws {
+    private static func requireLiveStatus(in host: NSView, state: String, stops: Int, withdraws: Int,
+                                          scale: Double) async throws {
         _ = try? await waitUntil {
-            liveStatusDefect(in: host, state: state, stops: stops, withdraws: withdraws, scale: scale, history: history) == nil
+            liveStatusDefect(in: host, state: state, stops: stops, withdraws: withdraws, scale: scale) == nil
         }
-        if let defect = liveStatusDefect(in: host, state: state, stops: stops, withdraws: withdraws, scale: scale, history: history) {
+        if let defect = liveStatusDefect(in: host, state: state, stops: stops, withdraws: withdraws, scale: scale) {
             throw Failure(defect)
         }
     }
 
-    private static func liveStatusDefect(in host: NSView, state: String, stops: Int, withdraws: Int, scale: Double,
-                                         history: Bool) -> String? {
+    private static func liveStatusDefect(in host: NSView, state: String, stops: Int, withdraws: Int,
+                                         scale: Double) -> String? {
         host.layoutSubtreeIfNeeded()
         // One device pixel absorbs coordinate rounding between the panel and its last row, nothing more.
         let pixel = 1 / max(host.window?.backingScaleFactor ?? 1, 1)
@@ -328,7 +328,7 @@ enum AgentActivityAcceptance {
             return "The \(state) activity shows \(signs.count) phase approval signs instead of \(withdraws)"
         }
         var actions: [(id: String, frame: NSRect)] = []
-        for id in ["agent.stop", "agent.open-production", "phase-approval.withdraw"] {
+        for id in ["agent.stop", "agent.open-production", "agent.go-to-decision", "phase-approval.withdraw"] {
             for probe in shownProbes(id, in: host) {
                 guard let frame = unclipped(probe) else {
                     return "The \(state) live status action \(id) is not fully visible before any scroll: \(geometry(probe))"
@@ -346,46 +346,66 @@ enum AgentActivityAcceptance {
             case .failure(let failure): return failure.message
             }
         }
-        // The detail continues the title: its first line needs no scroll and no other status block sits between them.
-        let details = column("agent.live.detail")
-        guard details.count == 1, let detail = details.first else {
-            return "The \(state) activity shows \(details.count) live status details instead of one"
-        }
-        let detailFrame = windowFrame(detail)
-        // Since macOS 14 visibleRect may extend past the view's own bounds.
-        let shownLocal = detail.visibleRect.intersection(detail.bounds)
-        let detailShown = detail.convert(shownLocal, to: host)
-        // SwiftUI's own rendered line, independent of the font metrics the panel reserves from.
-        let line = NSHostingView(rootView: Text(verbatim: "Ag").font(.system(size: AppTheme.Typography.ui * scale)).fixedSize())
-        let firstLine = min(detailFrame.height, line.fittingSize.height)
-        guard !detail.bounds.isEmpty, !shownLocal.isEmpty, abs(top(detailShown) - top(detailFrame)) <= pixel,
-              detailShown.height >= firstLine - pixel, host.bounds.contains(detailShown), panelLimit.contains(detailShown) else {
-            return "The \(state) live status detail's first line is not visible inside its panel "
-                + "\(NSStringFromRect(panel)) before any scroll: \(geometry(detail))"
-        }
         let titleEnd = ([titleFrame] + actions.filter { $0.id != "phase-approval.withdraw" }.map { $0.frame })
             .map(bottom).max() ?? bottom(titleFrame)
-        guard top(detailFrame) >= titleEnd - pixel else {
-            return "The \(state) live status detail \(NSStringFromRect(detailFrame)) starts above the end of its title and actions"
+        // A detail, when the state has one, continues the title: its first line needs no scroll and no other status block sits between them.
+        let details = column("agent.live.detail")
+        guard details.count <= 1 else {
+            return "The \(state) activity shows \(details.count) live status details instead of at most one"
         }
-        for id in ["phase-approval.sign", "agent.decisions", "agent.diagnostics", "agent.sessions"] {
-            for probe in column(id) {
+        if let detail = details.first {
+            let detailFrame = windowFrame(detail)
+            // Since macOS 14 visibleRect may extend past the view's own bounds.
+            let shownLocal = detail.visibleRect.intersection(detail.bounds)
+            let detailShown = detail.convert(shownLocal, to: host)
+            // SwiftUI's own rendered line, independent of the font metrics the panel reserves from.
+            let line = NSHostingView(rootView: Text(verbatim: "Ag").font(.system(size: AppTheme.Typography.ui * scale)).fixedSize())
+            let firstLine = min(detailFrame.height, line.fittingSize.height)
+            guard !detail.bounds.isEmpty, !shownLocal.isEmpty, abs(top(detailShown) - top(detailFrame)) <= pixel,
+                  detailShown.height >= firstLine - pixel, host.bounds.contains(detailShown), panelLimit.contains(detailShown) else {
+                return "The \(state) live status detail's first line is not visible inside its panel "
+                    + "\(NSStringFromRect(panel)) before any scroll: \(geometry(detail))"
+            }
+            guard top(detailFrame) >= titleEnd - pixel else {
+                return "The \(state) live status detail \(NSStringFromRect(detailFrame)) starts above the end of its title and actions"
+            }
+            for probe in column("phase-approval.sign") {
                 let middle = (top(windowFrame(probe)) + bottom(windowFrame(probe))) / 2
                 if middle > titleEnd, middle < top(detailFrame) {
-                    return "The \(state) \(id) separates the live status title from its detail: \(geometry(probe))"
+                    return "The \(state) phase approval sign separates the live status title from its detail: \(geometry(probe))"
                 }
             }
+            texts.append(("detail", detailShown))
         }
-        texts.append(("detail", detailShown))
         for text in texts {
             for action in actions where overlaps(text.frame, action.frame) {
                 return "The \(state) live status \(text.name) \(NSStringFromRect(text.frame)) overlaps \(action.id) "
                     + "\(NSStringFromRect(action.frame))"
             }
         }
-        // Latest message and Reply stay reachable without scrolling, below every status block.
+        // The section tabs sit above the live status, one of each, with Activity selected.
+        for id in ["agent.activity", "agent.decisions", "agent.diagnostics", "agent.sessions"] {
+            let probes = column(id)
+            guard probes.count == 1, let probe = probes.first else {
+                return "The \(state) activity shows \(probes.count) \(id) tabs instead of one"
+            }
+            switch fitted(probe, id) {
+            case .success(let frame):
+                guard bottom(frame) <= top(titleFrame) + pixel else {
+                    return "The \(state) \(id) tab is not above the live status title: \(geometry(probe))"
+                }
+            case .failure(let failure): return failure.message
+            }
+        }
+        guard column("agent.activity").first?.acceptanceText == "selected" else {
+            return "The \(state) activity does not show the Activity tab as selected"
+        }
+        // Reply to the last result stays reachable without scrolling, below every status block; the full transcript lives in Diagnostics.
+        guard column("agent.transcript.latest").isEmpty else {
+            return "The \(state) activity repeats the transcript's Latest message action"
+        }
         var affordances: [(id: String, frame: NSRect)] = []
-        for id in ["agent.transcript.latest", "agent.transcript.reply"] {
+        for id in ["agent.transcript.reply"] {
             let probes = column(id)
             guard probes.count == 1, let probe = probes.first else {
                 return "The \(state) activity shows \(probes.count) \(id) actions instead of one"
@@ -426,55 +446,47 @@ enum AgentActivityAcceptance {
                     + "\(NSStringFromRect(block.frame))"
             }
         }
-        // The history row closes the status scroll, below the detail it must never displace.
-        if history {
-            for id in ["agent.decisions", "agent.diagnostics", "agent.sessions"] {
-                let probes = column(id)
-                guard probes.count == 1, let probe = probes.first else {
-                    return "The \(state) activity shows \(probes.count) \(id) actions instead of one"
-                }
-                guard top(windowFrame(probe)) >= bottom(detailFrame) - pixel else {
-                    return "The \(state) \(id) is not below the live status detail: \(geometry(probe))"
-                }
-            }
-        }
         return nil
     }
 
     private static func verifyUtilities(editor: EditorViewModel, controller: EditorWindowController,
                                         evidenceURL: URL, scale: Double) async throws {
         guard let statusWindow = controller.window else { throw Failure("The editor window is unavailable") }
-        for utility in ["sessions", "decisions", "diagnostics"] {
-            let action = "agent.\(utility)"
-            let done = "\(action).done"
+        // Each section replaces the Activity tab inside the same panel; the Activity tab brings the live status back.
+        for (utility, content) in [("sessions", "agent.sessions.new"), ("decisions", "agent.decisions.list"),
+                                   ("diagnostics", "agent.diagnostics.transcript")] {
+            let tab = "agent.\(utility)"
             try await openActivity(editor: editor, in: statusWindow, evidenceURL: evidenceURL, scale: scale)
             guard let window = utilityWindow("agent.live.title"), let flyout = window.contentView else {
                 throw Failure("The activity flyout cannot open \(utility)")
             }
             if utility == "sessions" {
-                try await requireLiveStatus(in: flyout, state: "restored edit-focus", stops: 0, withdraws: 0, scale: scale, history: true)
+                try await requireLiveStatus(in: flyout, state: "restored edit-focus", stops: 0, withdraws: 0, scale: scale)
             }
-            try await activate(action, in: window, evidenceURL: evidenceURL, scale: scale)
-            try await waitUntil { utilityWindow(done) != nil }
-            guard let presented = utilityWindow(done) else {
-                throw Failure("The activity flyout did not present usable \(utility)")
+            try await activate(tab, in: window, evidenceURL: evidenceURL, scale: scale)
+            try await waitUntil { utilityWindow(content) != nil && utilityWindow("agent.live.title") == nil }
+            guard let presented = utilityWindow(content), presented === window,
+                  let selected = presented.contentView.flatMap({ visibleProbes(tab, in: $0).first }),
+                  selected.acceptanceText == "selected" else {
+                throw Failure("The activity panel did not show \(utility) in its own selected tab")
             }
-            try await activate(done, in: presented, evidenceURL: evidenceURL, scale: scale)
-            try await waitUntil { utilityWindow(done) == nil }
+            try await activate("agent.activity", in: presented, evidenceURL: evidenceURL, scale: scale)
+            try await waitUntil { utilityWindow(content) == nil && utilityWindow("agent.live.title") != nil }
         }
         editor.showsAgentActivity = false
-        try await waitUntil { utilityWindow("agent.sessions") == nil && utilityWindow("agent.sessions.done") == nil }
+        try await waitUntil { utilityWindow("agent.sessions") == nil && utilityWindow("agent.sessions.new") == nil }
         statusWindow.makeKeyAndOrderFront(nil)
         guard NSApp.sendAction(#selector(EditorWindowController.showAgentConversationHistory(_:)),
             to: controller, from: nil) else {
             throw Failure("The Sessions menu action was not handled by the editor window")
         }
-        try await waitUntil { utilityWindow("agent.sessions.done") != nil }
-        guard let history = utilityWindow("agent.sessions.done") else {
-            throw Failure("The Sessions menu action did not present usable history from the closed flyout")
+        try await waitUntil { utilityWindow("agent.sessions.new") != nil }
+        guard let history = utilityWindow("agent.sessions.new"),
+              history.contentView.flatMap({ visibleProbes("agent.sessions", in: $0).first })?.acceptanceText == "selected" else {
+            throw Failure("The Sessions menu action did not open the Sessions tab from the closed flyout")
         }
-        try await activate("agent.sessions.done", in: history, evidenceURL: evidenceURL, scale: scale)
-        try await waitUntil { utilityWindow("agent.sessions.done") == nil }
+        try await activate("agent.activity", in: history, evidenceURL: evidenceURL, scale: scale)
+        try await waitUntil { utilityWindow("agent.sessions.new") == nil && !editor.agentConversationHistoryPresented }
     }
 
     // production.ai toggles, so an open panel is detected by its state and pinned title, never clicked shut.
