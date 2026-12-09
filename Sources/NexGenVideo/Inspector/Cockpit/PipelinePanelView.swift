@@ -326,52 +326,64 @@ struct PipelinePanelView: View {
 
     @ViewBuilder
     private func workflowSidebar(_ data: ProjectStateData) -> some View {
+        let statuses = data.phases.map { editor.phasePresentation(of: $0, current: data.nextPhaseName) }
+        let summary = WorkflowProgressSummary.resolve(statuses: statuses,
+            currentIndex: data.phases.firstIndex { $0.phase == data.nextPhaseName }, hostDecisionPending: hasHostDecision)
         ScrollView {
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-                ForEach(data.phases) { phase in
-                    let current = phase.phase == data.nextPhaseName
-                    let hasSurface = PipelineSurfaceRouting.route(for: phase.phase, contract: editor.uiContract,
-                        availablePackSurfaces: editor.availableCockpitPackSurfaces) != nil
-                    let running = runningPhase == phase.phase || editor.agentService.currentTaskPhase == phase.phase
-                        || activeGenerationPhase == phase.phase
-                    let status = PipelinePhasePresentation.resolve(phase: phase, isCurrent: current, isRunning: running,
-                        checking: current && dockLayout(for: phase.phase).checking,
-                        waiting: current && dockLayout(for: phase.phase).waiting, ready: current && approvalReadiness.isReady)
-                    Button { selectPhase(phase.phase) } label: {
-                        HStack(spacing: AppTheme.Spacing.sm) {
-                            Group {
-                                if status == .running {
-                                    PhaseWorkingIndicator(controlSize: .mini)
-                                } else {
-                                    Image(systemName: status.symbol)
-                                }
-                            }
-                            .frame(width: AppTheme.IconSize.md)
-                            VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-                                Text(PhaseDisplay.label(phase.phase))
-                                    .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.medium)
-                                Text(status.label)
-                                    .interfaceFont(size: AppTheme.Typography.metadata)
-                                    .foregroundStyle(AppTheme.Text.secondaryColor)
-                            }
-                            Spacer(minLength: AppTheme.Spacing.none)
-                        }
-                        .padding(AppTheme.Spacing.sm)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(editor.productionSelectedPhase == phase.phase
-                            ? editor.projectPalette.accent.opacity(AppTheme.Opacity.subtle)
-                            : AppTheme.Background.clearColor,
-                            in: RoundedRectangle(cornerRadius: AppTheme.Radius.sm))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.inlineAction(.neutral))
-                    .disabled(!hasSurface)
-                    .accessibilityLabel("\(PhaseDisplay.label(phase.phase)), \(status.label)")
-                    .background { acceptanceProbe("select.\(phase.phase)", text: status.label) }
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+                WorkflowProgressHeader(summary: summary)
+                    .padding(.horizontal, AppTheme.Spacing.sm)
+                    .padding(.bottom, AppTheme.Spacing.smMd)
+                ForEach(Array(data.phases.enumerated()), id: \.element.id) { index, phase in
+                    workflowRow(phase, status: statuses[index])
                 }
             }
             .padding(AppTheme.Spacing.sm)
         }
+    }
+
+    // One line per phase: its glyph and name; only the current or a blocked phase adds a word.
+    private func workflowRow(_ phase: ProjectPhase, status: PipelinePhasePresentation) -> some View {
+        let hasSurface = PipelineSurfaceRouting.route(for: phase.phase, contract: editor.uiContract,
+            availablePackSurfaces: editor.availableCockpitPackSurfaces) != nil
+        let selected = editor.productionSelectedPhase == phase.phase
+        let word = status.rowWord(phase: phase.phase)
+        let tint = status.glyphState.tint(accent: editor.projectPalette.accent)
+        return Button { selectPhase(phase.phase) } label: {
+            HStack(spacing: AppTheme.Spacing.smMd) {
+                PhaseStatusGlyph(state: status.glyphState, label: status.chipText)
+                Text(PhaseDisplay.label(phase.phase))
+                    .interfaceFont(size: AppTheme.Typography.ui,
+                                   weight: selected ? AppTheme.FontWeight.semibold : AppTheme.FontWeight.medium)
+                    .foregroundStyle(status == .upcoming ? AppTheme.Text.secondaryColor : AppTheme.Text.primaryColor)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: AppTheme.Spacing.sm)
+                if let word {
+                    Text(word)
+                        .interfaceFont(size: AppTheme.Typography.metadata, weight: AppTheme.FontWeight.semibold)
+                        .foregroundStyle(status.glyphState == .current ? AppTheme.Text.secondaryColor : tint)
+                        .fixedSize()
+                }
+            }
+            .padding(.horizontal, AppTheme.Spacing.sm)
+            .padding(.vertical, AppTheme.Spacing.sm)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(word != nil ? tint.opacity(AppTheme.Opacity.soft)
+                        : selected ? editor.projectPalette.accent.opacity(AppTheme.Opacity.subtle)
+                        : AppTheme.Background.clearColor,
+                        in: RoundedRectangle(cornerRadius: AppTheme.Radius.sm))
+            .overlay {
+                if selected && word != nil {
+                    RoundedRectangle(cornerRadius: AppTheme.Radius.sm)
+                        .strokeBorder(tint.opacity(AppTheme.Opacity.moderate), lineWidth: AppTheme.BorderWidth.thin)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.inlineAction(.neutral))
+        .disabled(!hasSurface)
+        .accessibilityLabel("\(PhaseDisplay.label(phase.phase)), \(status.chipText)")
+        .background { acceptanceProbe("select.\(phase.phase)", text: status.label) }
     }
 
     private func selectPhase(_ phase: String) {
