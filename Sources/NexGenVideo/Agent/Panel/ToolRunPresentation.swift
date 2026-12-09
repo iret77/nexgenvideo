@@ -89,6 +89,7 @@ enum ToolRunPresentation {
         // Dialog & generation
         "show_dialog": "Asking for your direction",
         "show_blocks": "Preparing a report",
+        "show_result_summary": "Summarizing the result",
         "compile_prompt": "Compiling the prompt",
         "generate_video": "Generating video",
         "generate_image": "Generating an image",

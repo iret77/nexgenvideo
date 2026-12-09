@@ -27,6 +27,7 @@ enum ToolName: String, CaseIterable, Sendable {
     case exportProject = "export_project"
     case showDialog = "show_dialog"
     case showBlocks = "show_blocks"
+    case showResultSummary = "show_result_summary"
     case compilePrompt = "compile_prompt"
     case compileStoryboardSketch = "compile_storyboard_sketch"
     case assignStoryboardSketch = "assign_storyboard_sketch"
@@ -225,7 +226,7 @@ enum ToolDefinitions {
     // Nearly every turn reads project state, works the phase gate, asks or reports, or compiles and generates.
     static let core: Set<ToolName> = [
         .getTimeline, .getProjectState, .runPhase, .showArtifact, .approveGate, .setGateState,
-        .showDialog, .showBlocks, .compilePrompt, .generateImage, .generateVideo,
+        .showDialog, .showBlocks, .showResultSummary, .compilePrompt, .generateImage, .generateVideo,
     ]
 
     static let all: [AgentTool] = base + [
@@ -395,7 +396,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .showBlocks,
-            description: "Present one bounded native result document in the transcript instead of a Markdown wall. USE THIS whenever you report state (project status, brief fields, cost, phase results); plain chat text is for genuine conversation only. Interaction stays with show_dialog. Supply version 1 and fixed slot order: optional headline, optional body text, optional status, up to two key-value groups, optional callout. Unknown fields, arbitrary symbols, repeated slots, and invalid ordering are rejected with the exact violation; fix and re-call.",
+            description: "Present one bounded native result document in the transcript instead of a Markdown wall. USE THIS whenever you report state (project status, brief fields, cost); the outcome of a finished phase step goes to show_result_summary. Plain chat text is for genuine conversation only. Interaction stays with show_dialog. Supply version 1 and fixed slot order: optional headline, optional body text, optional status, up to two key-value groups, optional callout. Unknown fields, arbitrary symbols, repeated slots, and invalid ordering are rejected with the exact violation; fix and re-call.",
             inputSchema: objectSchema(
                 properties: [
                     "version": [
@@ -411,6 +412,32 @@ enum ToolDefinitions {
                     ],
                 ],
                 required: ["version", "blocks"]
+            )
+        ),
+        AgentTool(
+            name: .showResultSummary,
+            description: "Present the outcome of the phase step or task you just finished as one native result card in AI activity. Call it once whenever a phase step ends or a task changed the project, before any approval request and before your closing reply; then close with one short sentence that does not repeat its facts. title is the short outcome, e.g. 'Project set up'. outcome is done, needs_review, or blocked. Each fact is one checked result row: kind picks its icon, label names it, value is the measured or chosen value verbatim (file names, tempo, duration), state is ok, info, attention, missing, or failed, and the optional note is a short qualifier such as 'from file name'. Write in the conversation language. Presentation only: it never writes project files, approves a gate, or replaces show_dialog. Unknown fields and out-of-range values are rejected with the exact violation; fix and re-call.",
+            inputSchema: objectSchema(
+                properties: [
+                    "title": ["type": "string", "minLength": 1, "maxLength": AgentResultSummary.maxTitleLength],
+                    "outcome": ["type": "string", "enum": AgentResultSummary.Outcome.allCases.map(\.rawValue)],
+                    "facts": [
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": AgentResultSummary.maxFacts,
+                        "items": objectSchema(
+                            properties: [
+                                "kind": ["type": "string", "enum": AgentResultSummary.FactKind.allCases.map(\.rawValue)],
+                                "label": ["type": "string", "minLength": 1, "maxLength": AgentResultSummary.maxLabelLength],
+                                "value": ["type": "string", "minLength": 1, "maxLength": AgentResultSummary.maxValueLength],
+                                "state": ["type": "string", "enum": AgentResultSummary.FactState.allCases.map(\.rawValue)],
+                                "note": ["type": "string", "minLength": 1, "maxLength": AgentResultSummary.maxNoteLength],
+                            ],
+                            required: ["kind", "label", "value", "state"]
+                        ),
+                    ],
+                ],
+                required: ["title", "outcome", "facts"]
             )
         ),
         AgentTool(

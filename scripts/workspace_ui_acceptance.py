@@ -1666,7 +1666,7 @@ def activity_evidence(rows, output, scale):
     navigation_images = []
     for item in navigation:
         if (item.get("destinationWorkspace") != "production" or item.get("phase") != "storyboard"
-            or item.get("controlID") != "agent.open-production"
+            or item.get("controlID") != "agent.go-to-decision"
             or item.get("decisionBeforeID") != decision_id or item.get("decisionAfterID") != decision_id
             or not all(item.get(key) is True for key in ("popoverClosed", "approveEnabled", "declineEnabled"))
             or not all(type(item.get(key)) is int for key in

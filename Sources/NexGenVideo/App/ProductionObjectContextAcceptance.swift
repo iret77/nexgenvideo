@@ -290,8 +290,8 @@ enum ProductionObjectContextAcceptance {
                 guard preservedSessions.allSatisfy({ id, messages in service.sessions.first(where: { $0.id == id })?.messages == messages }),
                       editor.timeline == readContext.timeline, try await canonicalBytes(root) == canonical else { throw failure("Object/history actions altered unrelated conversations or canonical production.") }
                 if editor.agentConversationHistoryPresented {
-                    let done = try await containing("agent.sessions.done", driver: driver)
-                    try await driver.click("agent.sessions.done", in: done)
+                    let activity = try await containing("agent.activity", driver: driver)
+                    try await driver.click("agent.activity", in: activity)
                 }
                 try await driver.wait("actual document is dirty before native history Save") {
                     document.isDocumentEdited && window.isKeyWindow && !editor.agentConversationHistoryPresented

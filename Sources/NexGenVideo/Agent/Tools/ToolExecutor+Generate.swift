@@ -2722,6 +2722,11 @@ extension ToolExecutor {
         return .ok("Rendered \(blocks.count) block(s) natively in the transcript. Don't repeat their content in prose.")
     }
 
+    func showResultSummary(_ args: [String: Any]) throws -> ToolResult {
+        _ = try AgentResultSummary.parse(args)
+        return .ok("Rendered the result card natively in AI activity. Keep your closing reply to one short sentence and don't repeat its facts.")
+    }
+
     func compilePrompt(_ editor: EditorViewModel, _ args: [String: Any]) async throws -> ToolResult {
         let intent = try args.requireString("intent")
         let frameRole = args["frameRole"] == nil ? nil : try args.requireString("frameRole")

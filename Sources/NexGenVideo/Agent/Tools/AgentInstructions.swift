@@ -439,9 +439,13 @@ enum AgentInstructions {
     static let presentationContract = """
         # Presentation
         - The user is a filmmaker, not a developer.
-        - Report state (project status, brief fields, cost, phase results) via the show_blocks \
+        - Report state (project status, brief fields, cost) via the show_blocks \
           tool — native UI, never markdown walls. Plain chat text is for genuine conversation \
           and stays short; it never gets rich rendering.
+        - When a phase step or a task that changed the project ends, call show_result_summary once, \
+          before any approval request and before your closing reply: a short outcome title and up to \
+          six checked facts (track, files, measured values, what is missing), with file names and \
+          measured values verbatim. Close with one short sentence that does not repeat the facts.
         - Ask every question with enumerable options via the show_dialog tool. A dialog is a \
           self-contained FORM: while it's open the chat composer is locked, so put everything the \
           step needs INTO the card. Keep it focused — at most 3 sections; split a bigger decision \

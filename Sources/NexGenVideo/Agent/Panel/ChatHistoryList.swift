@@ -13,6 +13,8 @@ struct ChatHistoryList: View {
     let canSwitch: Bool
     let onSelect: (UUID) -> Void
     let onDelete: (UUID) -> Void
+    /// Inline in the activity panel's Sessions tab: fills the tab instead of floating as a popover.
+    var inline = false
 
     @State private var query = ""
     @State private var pendingDeletion: ChatSession?
@@ -24,6 +26,39 @@ struct ChatHistoryList: View {
     }()
 
     var body: some View {
+        chrome(list)
+            .confirmationDialog(
+                "Delete conversation?",
+                isPresented: deletionIsPresented,
+                titleVisibility: .visible
+            ) {
+                if let pendingDeletion {
+                    Button("Delete “\(pendingDeletion.title)”", role: .destructive) {
+                        guard canSwitch else { return }
+                        onDelete(pendingDeletion.id)
+                        self.pendingDeletion = nil
+                    }.disabled(!canSwitch)
+                        .reviewAcceptanceProbe("agent.history.delete-confirm", state: canSwitch, text: pendingDeletion.id.uuidString)
+                }
+                Button("Cancel", role: .cancel) { pendingDeletion = nil }
+                    .reviewAcceptanceProbe("agent.history.delete-cancel")
+            } message: {
+                Text("This permanently removes the selected conversation from history.")
+            }
+    }
+
+    @ViewBuilder
+    private func chrome<V: View>(_ content: V) -> some View {
+        if inline {
+            content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        } else {
+            content
+                .frame(width: AppTheme.ComponentSize.chatHistoryWidth)
+                .glassEffect(.clear, in: .rect(cornerRadius: AppTheme.Radius.md))
+        }
+    }
+
+    private var list: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.none) {
             if sessions.isEmpty {
                 Text("No conversations yet")
@@ -43,28 +78,8 @@ struct ChatHistoryList: View {
                     }
                 }
                 .scrollIndicators(.never)
-                .frame(maxHeight: AppTheme.ComponentSize.chatHistoryMaxHeight)
+                .frame(maxHeight: inline ? .infinity : AppTheme.ComponentSize.chatHistoryMaxHeight)
             }
-        }
-        .frame(width: AppTheme.ComponentSize.chatHistoryWidth)
-        .glassEffect(.clear, in: .rect(cornerRadius: AppTheme.Radius.md))
-        .confirmationDialog(
-            "Delete conversation?",
-            isPresented: deletionIsPresented,
-            titleVisibility: .visible
-        ) {
-            if let pendingDeletion {
-                Button("Delete “\(pendingDeletion.title)”", role: .destructive) {
-                    guard canSwitch else { return }
-                    onDelete(pendingDeletion.id)
-                    self.pendingDeletion = nil
-                }.disabled(!canSwitch)
-                    .reviewAcceptanceProbe("agent.history.delete-confirm", state: canSwitch, text: pendingDeletion.id.uuidString)
-            }
-            Button("Cancel", role: .cancel) { pendingDeletion = nil }
-                .reviewAcceptanceProbe("agent.history.delete-cancel")
-        } message: {
-            Text("This permanently removes the selected conversation from history.")
         }
     }
 

@@ -127,6 +127,13 @@ struct AgentTranscriptTurn: Identifiable {
     let items: [AgentTranscriptItem]
 }
 
+struct AgentLastResult {
+    let message: AgentMessage
+    let summary: AgentResultSummary?
+    let title: String
+    let prose: AgentMessage?
+}
+
 enum AgentTranscriptProjection {
     static func taskItems(messages: [AgentMessage], isStreaming: Bool) -> [AgentTranscriptItem] {
         let streamingID = isStreaming ? messages.last(where: { $0.role == .assistant })?.id : nil
@@ -389,9 +396,7 @@ enum AgentTranscriptProjection {
                     if !status.isEmpty, statuses.last != status { statuses.append(status) }
                 case .toolUse(let id, let name, let inputJSON):
                     guard !message.isIncompleteAPIResponse else { continue }
-                    guard ToolRunPresentation.baseName(for: name) != ToolName.showBlocks.rawValue else {
-                        continue
-                    }
+                    guard !isPresentationTool(name) else { continue }
                     steps.append(.init(
                         id: id, name: name, inputJSON: inputJSON,
                         thinkingSummaries: thinkingSummaries
@@ -440,12 +445,63 @@ enum AgentTranscriptProjection {
 
     private static func isActivityTool(_ block: AgentContentBlock) -> Bool {
         guard case .toolUse(_, let name, _) = block else { return false }
-        return ToolRunPresentation.baseName(for: name) != ToolName.showBlocks.rawValue
+        return !isPresentationTool(name)
     }
 
     private static func isPersistentTool(_ block: AgentContentBlock) -> Bool {
         guard case .toolUse(_, let name, _) = block else { return false }
-        return ToolRunPresentation.baseName(for: name) == ToolName.showBlocks.rawValue
+        return isPresentationTool(name)
+    }
+
+    private static func isPresentationTool(_ name: String) -> Bool {
+        let base = ToolRunPresentation.baseName(for: name)
+        return base == ToolName.showBlocks.rawValue || base == ToolName.showResultSummary.rawValue
+    }
+
+    static func isResultSummary(_ name: String) -> Bool {
+        ToolRunPresentation.baseName(for: name) == ToolName.showResultSummary.rawValue
+    }
+
+    /// The newest finished turn's answer; the running turn never reads as its own result.
+    static func lastResult(messages: [AgentMessage], isStreaming: Bool) -> AgentLastResult? {
+        let turns = splitIntoTurns(messages)
+        for index in turns.indices.reversed() where !(isStreaming && index == turns.count - 1) {
+            let turn = turns[index]
+            guard let projected = project(turn, isRunning: false),
+                  let message = projected.items.lazy.compactMap({ item -> AgentMessage? in
+                      guard case .assistantResult(let message) = item else { return nil }
+                      return message
+                  }).first else { continue }
+            let failedCalls = Set(turn.flatMap(\.blocks).compactMap { block -> String? in
+                guard case .toolResult(let id, _, let isError) = block, isError else { return nil }
+                return id
+            })
+            let summary = message.blocks.compactMap { block -> AgentResultSummary? in
+                guard case .toolUse(let id, let name, let inputJSON) = block, isResultSummary(name),
+                      !failedCalls.contains(id) else { return nil }
+                return AgentResultSummary.parse(inputJSON: inputJSON)
+            }.last
+            var prose = message
+            prose.blocks = message.blocks.filter { block in
+                guard case .toolUse(_, let name, _) = block else { return true }
+                return !isResultSummary(name)
+            }
+            let hasProse = prose.blocks.contains { block in
+                switch block {
+                case .text(let text): !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                case .toolUse: true
+                default: false
+                }
+            }
+            let workOrder = turn.lazy.compactMap { AgentTurnActivity.workOrder($0.userPresentation) }.first
+            return AgentLastResult(
+                message: message,
+                summary: summary,
+                title: summary?.title ?? workOrder?.title ?? String(localized: "Agent message"),
+                prose: hasProse ? prose : nil
+            )
+        }
+        return nil
     }
 
     private static func compactStatus(_ text: String) -> String {
