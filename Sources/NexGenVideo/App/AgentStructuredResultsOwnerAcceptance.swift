@@ -48,6 +48,14 @@ enum AgentStructuredResultsOwnerAcceptance {
                 guard let call = runtime.calls.last, call.name == "show_blocks", !call.result.isError else { throw failed("The native result did not pass the real schema tool.") }
                 let messageID = try structuredMessageID(for: call.id, messages: service.messages)
                 let prefix = "agent.structured." + messageID.uuidString.lowercased()
+                // The Activity tab shows the current result; its blocks sit behind Full message.
+                let card = try await containing("agent.result." + messageID.uuidString, driver: driver)
+                if driver.text("agent.result.full", in: card) != "expanded" {
+                    try await driver.click("agent.result.full", in: card)
+                    try await driver.wait("current result's full message expanded") {
+                        driver.text("agent.result.full", in: card) == "expanded"
+                    }
+                }
                 let target = try await containing(prefix + ".0", driver: driver)
                 let expectedObjects: [[String: Any]] = [
                     ["type": "headline", "text": "Native result"],
@@ -72,6 +80,8 @@ enum AgentStructuredResultsOwnerAcceptance {
                 rendered.append(["turn": number, "tone": tone, "values": expected, "toolUseID": call.id, "messageID": messageID.uuidString])
             }
             try await send("Show a deliberately invalid result to verify refusal.", expected: 4, runtime: runtime, service: service, driver: driver)
+            // Tool errors and their details live in the Diagnostics transcript.
+            try await showDiagnostics(driver: driver)
             let invalid = try await containing("agent.toolrow.show_blocks", driver: driver)
             try await driver.click("agent.toolrow.show_blocks", in: invalid)
             try await driver.wait("visible actual schema refusal") {
@@ -84,6 +94,7 @@ enum AgentStructuredResultsOwnerAcceptance {
             try await driver.reveal("agent.tool.detail.show_blocks", in: invalid)
             try driver.capture("actual-invalid-payload-refusal", target: invalid)
             let errorText = driver.text("agent.tool.detail.show_blocks", in: invalid) ?? ""
+            try await showActivity(driver: driver)
             try await send("Inspect the actual imported image.", expected: 5, runtime: runtime, service: service, driver: driver)
             guard let inspected = runtime.calls.last, inspected.name == "inspect_media", !inspected.result.isError,
                   let imageBytes = inspected.result.content.compactMap({ block -> Data? in
@@ -93,6 +104,7 @@ enum AgentStructuredResultsOwnerAcceptance {
                 throw failed("The actual image inspection returned no decodable image.")
             }
             try imageBytes.write(to: output.appendingPathComponent("actual-inspection-image.bin"))
+            try await showDiagnostics(driver: driver)
             let activityID = "agent.activity.details." + inspected.id
             let activity = try await containing(activityID, driver: driver)
             try await driver.click(activityID, in: activity)
@@ -162,6 +174,8 @@ enum AgentStructuredResultsOwnerAcceptance {
             }
             if reopenedEditor.showsAgentActivity { try await driver.click("production.ai", in: reopenedWindow) }
             try await driver.click("production.ai", in: reopenedWindow)
+            // Activity shows only the latest result; earlier results, the refusal and the image are in Diagnostics.
+            try await showDiagnostics(driver: driver)
             for number in 1...3 {
                 let messageID = try structuredMessageID(for: runtime.calls[number - 1].id, messages: saved.messages)
                 let prefix = "agent.structured." + messageID.uuidString.lowercased()
@@ -230,6 +244,18 @@ enum AgentStructuredResultsOwnerAcceptance {
         guard runtime.failure == nil, (runtime.requests.last?["textBlocks"] as? [String])?.contains(text) == true else {
             throw failed(runtime.failure ?? "The actual native composer direction did not reach its runtime request.")
         }
+    }
+
+    private static func showDiagnostics(driver: ProductionVisualSourcesDriver) async throws {
+        let panel = try await containing("agent.diagnostics", driver: driver)
+        try await driver.click("agent.diagnostics", in: panel)
+        _ = try await containing("agent.diagnostics.transcript", driver: driver)
+    }
+
+    private static func showActivity(driver: ProductionVisualSourcesDriver) async throws {
+        let panel = try await containing("agent.activity", driver: driver)
+        try await driver.click("agent.activity", in: panel)
+        _ = try await containing("agent.composer.input", driver: driver)
     }
 
     private static func containing(_ id: String, driver: ProductionVisualSourcesDriver) async throws -> NSWindow {
