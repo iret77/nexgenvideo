@@ -1222,6 +1222,29 @@ extension ToolExecutor {
         return (compiled.text, compiled.token, compiled.binding)
     }
 
+    /// The `duration` argument: whole seconds or "auto", else `fallback`.
+    static func requestedVideoDuration(_ args: [String: Any], default fallback: VideoDuration) throws -> VideoDuration {
+        if let raw = args["duration"] as? String {
+            guard raw.lowercased() == "auto" else {
+                throw ToolError("duration must be an integer number of seconds or 'auto'")
+            }
+            return .automatic
+        }
+        return args.int("duration").map(VideoDuration.seconds) ?? fallback
+    }
+
+    /// The length a source-video request renders: an edit keeps the source's length, an extension renders the
+    /// requested length, else the endpoint's default.
+    static func sourceVideoDuration(
+        _ args: [String: Any],
+        policy: ProviderProductionInputPolicyV1,
+        durations: VideoDurationCapabilities,
+        sourceSeconds: Double
+    ) throws -> VideoDuration {
+        guard !policy.preservesSourceComposition else { return .seconds(Int(sourceSeconds.rounded())) }
+        return try requestedVideoDuration(args, default: durations.defaultValue)
+    }
+
     private func generateVideoEdit(
         _ editor: EditorViewModel, _ args: [String: Any],
         prompt: String, model modelIn: VideoModelConfig,
@@ -1278,8 +1301,13 @@ extension ToolExecutor {
             routedInputs = nil
         }
         let inputAssets = routedInputs?.assets ?? submittedInputAssets
-        let editSeconds = Int((trimmed?.durationSeconds ?? sourceAsset.duration).rounded())
-        let editDuration = VideoDuration.seconds(editSeconds)
+        let initialCapabilities = routedInputs?.offeringCapabilities
+            ?? offeringCapabilities
+        let editDuration = try Self.sourceVideoDuration(
+            args, policy: initialCapabilities.inputPolicy, durations: initialCapabilities.durationCapabilities,
+            sourceSeconds: trimmed?.durationSeconds ?? sourceAsset.duration
+        )
+        let editSeconds = editDuration.seconds ?? initialCapabilities.durationCapabilities.maximumSeconds ?? 0
         let editAspectRatio = productionRouting?.selection.requirement.aspectRatio
             ?? args.string("aspectRatio") ?? ""
         let editResolution = productionRouting?.selection.requirement.resolution
@@ -1292,8 +1320,6 @@ extension ToolExecutor {
                 requirement: productionRouting.selection.requirement
             )
         }
-        let initialCapabilities = routedInputs?.offeringCapabilities
-            ?? offeringCapabilities
         let requestedGenerateAudio = productionRouting?.selection.requirement
             .requiresOutputAudio ?? initialCapabilities.supportsNativeAudio
         if let error = initialCapabilities.validate(
@@ -1421,12 +1447,14 @@ extension ToolExecutor {
                 let name = args.string("name")
                 let folderId = finalSourceAsset.folderId
                 let finalTrimmed = selectedRouting == nil ? trimmed : nil
-                let placeholderDuration = finalTrimmed?.durationSeconds
-                    ?? (finalSourceAsset.duration > 0 ? finalSourceAsset.duration : 5)
-                let finalDuration = VideoDuration.seconds(
-                    Int((finalTrimmed?.durationSeconds ?? finalSourceAsset.duration).rounded())
+                let finalDuration = try Self.sourceVideoDuration(
+                    args, policy: finalCapabilities.inputPolicy, durations: finalCapabilities.durationCapabilities,
+                    sourceSeconds: finalTrimmed?.durationSeconds ?? finalSourceAsset.duration
                 )
-                let finalSeconds = finalDuration.seconds ?? 0
+                let finalSeconds = finalDuration.seconds ?? finalCapabilities.durationCapabilities.maximumSeconds ?? 0
+                let placeholderDuration = finalCapabilities.inputPolicy.preservesSourceComposition
+                    ? (finalTrimmed?.durationSeconds ?? (finalSourceAsset.duration > 0 ? finalSourceAsset.duration : 5))
+                    : Double(finalSeconds)
                 let finalAspectRatio = selectedRouting?.requirement.aspectRatio
                     ?? editAspectRatio
                 let finalResolution = selectedRouting?.requirement.resolution
@@ -1502,17 +1530,9 @@ extension ToolExecutor {
         guard !prompt.isEmpty else { throw ToolError("Empty prompt") }
 
         let model = modelIn
-        var duration: VideoDuration
-        if let raw = args["duration"] as? String {
-            guard raw.lowercased() == "auto" else {
-                throw ToolError("duration must be an integer number of seconds or 'auto'")
-            }
-            duration = .automatic
-        } else if let seconds = args.int("duration") {
-            duration = .seconds(seconds)
-        } else {
-            duration = offeringCapabilities.durationCapabilities.defaultValue
-        }
+        let duration = try Self.requestedVideoDuration(
+            args, default: offeringCapabilities.durationCapabilities.defaultValue
+        )
         let billedDuration = duration.seconds
             ?? offeringCapabilities.durationCapabilities.maximumSeconds ?? 0
         let aspectRatio = args.string("aspectRatio")

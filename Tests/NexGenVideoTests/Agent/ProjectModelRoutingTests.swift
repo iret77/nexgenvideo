@@ -334,6 +334,23 @@ struct ProjectModelRoutingTests {
         #expect(tools.executor.compiledModelTasks(["compileToken": "forged", "prompt": compiled.text]).isEmpty)
     }
 
+    @Test("a source extension renders the requested length; a source edit keeps the source's length")
+    func extensionRendersTheRequestedDuration() throws {
+        func policy(_ operation: VideoSourceOperationV1) -> ProviderProductionInputPolicyV1 {
+            ProviderProductionInputPolicyV1(requiresSourceVideo: true, framesCountTowardImageReferenceLimit: false,
+                                            framesCountTowardTotalReferenceLimit: false, sourceOperation: operation)
+        }
+        func length(_ args: [String: Any], _ operation: VideoSourceOperationV1) throws -> VideoDuration {
+            try ToolExecutor.sourceVideoDuration(args, policy: policy(operation),
+                                                 durations: VideoDurationCapabilities(discrete: [5, 10]), sourceSeconds: 8)
+        }
+        #expect(try length(["duration": 4], .extendForward) == .seconds(4))
+        #expect(try length([:], .extendForward) == .seconds(5), "the endpoint's default without a requested length")
+        #expect(try length(["duration": "auto"], .extendBackward) == .automatic)
+        #expect(try length(["duration": 4], .transform) == .seconds(8))
+        #expect(throws: ToolError.self) { try length(["duration": "soon"], .extendForward) }
+    }
+
     // MARK: - The user's own model choices
 
     @Test("Always in This Project is offered only for a model the use case can prefer and doesn't prefer yet")
