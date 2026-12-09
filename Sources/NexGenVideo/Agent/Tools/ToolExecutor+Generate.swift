@@ -2818,9 +2818,15 @@ extension ToolExecutor {
         _ args: [String: Any],
         origin: ToolCallOrigin
     ) async throws -> ToolResult {
+        let audioTask = Self.audioRequestTask(args)
+            ?? compiledModelTasks(args).first(where: { $0.medium == .audio })
+            ?? Self.videoSourcedAudioTask(
+                args, choices: editor.agentService.oneTimeModelChoices, sessionID: origin.chatSessionID,
+                scoresVideo: { id in AudioModelConfig.allModels.first(where: { $0.id == id })?.inputs.contains(.video) == true }
+            )
         guard let modelId = generationModelID(
             requested: args.string("model").map({ ModelCatalog.shared.internalId(forLogical: $0) }),
-            task: Self.audioRequestTask(args) ?? compiledModelTasks(args).first(where: { $0.medium == .audio }),
+            task: audioTask,
             editor: editor, origin: origin,
             available: AudioModelConfig.allModels.map(\.id), fallback: AudioModelConfig.allModels.first?.id
         ) else {

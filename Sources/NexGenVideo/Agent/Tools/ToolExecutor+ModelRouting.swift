@@ -100,6 +100,23 @@ extension ToolExecutor {
         )
     }
 
+    /// An audio call that gives only a video source names no use case: the chat session's unused one-time choice
+    /// of a model that scores video names it.
+    static func videoSourcedAudioTask(
+        _ args: [String: Any],
+        choices: [OneTimeModelChoice],
+        sessionID: UUID?,
+        scoresVideo: (String) -> Bool
+    ) -> GenerationTask? {
+        guard args.string("videoSourceMediaRef") != nil
+                || (args.int("videoSourceStartFrame") != nil && args.int("videoSourceEndFrame") != nil) else {
+            return nil
+        }
+        return choices.first(where: {
+            $0.sessionID == sessionID && $0.task.medium == .audio && $0.reservedBy == nil && scoresVideo($0.modelID)
+        })?.task
+    }
+
     static func audioRequestTask(_ args: [String: Any]) -> GenerationTask? {
         GenerationTaskInference.audio(
             voice: args.string("voice") != nil,

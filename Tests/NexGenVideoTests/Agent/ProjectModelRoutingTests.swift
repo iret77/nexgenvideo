@@ -336,6 +336,27 @@ struct ProjectModelRoutingTests {
         #expect(service.oneTimeModelChoices.isEmpty, "the completed item used it up")
     }
 
+    @Test("an audio call with only a video source follows the chat's one-time choice of a model that scores video")
+    func videoSourcedAudioFollowsTheOneTimeChoice() {
+        let session = UUID()
+        let scoring = "fal-ai/video-scoring-music", textOnly = "fal-ai/text-only-speech"
+        let choices = [OneTimeModelChoice(sessionID: session, task: .speech, modelID: textOnly),
+                       OneTimeModelChoice(sessionID: session, task: .music, modelID: scoring)]
+        func task(_ args: [String: Any], session sessionID: UUID? = nil,
+                  choices offered: [OneTimeModelChoice]? = nil) -> GenerationTask? {
+            ToolExecutor.videoSourcedAudioTask(args, choices: offered ?? choices, sessionID: sessionID ?? session,
+                                               scoresVideo: { $0 == scoring })
+        }
+        let video: [String: Any] = ["shotId": "shot-1", "videoSourceMediaRef": "media-1"]
+        #expect(task(video) == .music)
+        #expect(task(["videoSourceStartFrame": 0, "videoSourceEndFrame": 48]) == .music, "a timeline span is a video source")
+        #expect(task(["shotId": "shot-1", "prompt": "calm strings"]) == nil, "no video source")
+        #expect(task(video, session: UUID()) == nil, "another chat's choice")
+        var reserved = choices[1]
+        reserved.reservedBy = UUID()
+        #expect(task(video, choices: [choices[0], reserved]) == nil, "a choice another job uses")
+    }
+
     @Test("a picker starts a job with the model the agent routes to: the project preference, else the setup default")
     func pickerFollowsTheRoute() throws {
         let tools = try harness()
