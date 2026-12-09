@@ -81,6 +81,8 @@ struct GenerationView: View {
     /// Types whose model the user or a seeded edit chose for the current job; the routed model no longer preselects
     /// there until the job is submitted or a new request starts.
     @State private var pickedModelTypes: Set<GenerationType> = []
+    /// The panel follows a new input's use case; the next video model change keeps the inputs, which the model accepts.
+    @State private var keepsInputsOnModelChange = false
     @State private var editFolderId: String?
 
     /// Bumped on `.providerKeysChanged` to re-evaluate the usable-model list and default
@@ -289,7 +291,41 @@ struct GenerationView: View {
 
     private func pickModel(_ type: GenerationType, select: () -> Void) {
         pickedModelTypes.insert(type)
+        keepsInputsOnModelChange = false
         select()
+    }
+
+    /// An input changed the request's use case: switch to its routed model unless a model was picked for this job.
+    /// The inputs stay, so the routed model must accept all of them.
+    private func followRequestTask() {
+        guard !isPopulatingPanel, !pickedModelTypes.contains(selectedType) else { return }
+        switch selectedType {
+        case .video:
+            guard let index = routedModelIndex(in: videoModels.map(\.id)), index != selectedVideoModelIndex,
+                  acceptsCurrentInputs(videoModels[index]) else { return }
+            keepsInputsOnModelChange = true
+            selectedVideoModelIndex = index
+        case .image:
+            guard let index = routedModelIndex(in: imageModels.map(\.id)), index != selectedImageModelIndex,
+                  imageReferences.isEmpty || (imageModels[index].supportsImageReference
+                    && imageReferences.count <= imageModels[index].maxReferenceImages) else { return }
+            selectedImageModelIndex = index
+        case .audio:
+            return
+        }
+    }
+
+    /// Whether the video model takes every input of the current request.
+    private func acceptsCurrentInputs(_ model: VideoModelConfig) -> Bool {
+        guard let capabilities = videoTarget(for: model).binding?.resolvedVideoCapabilities,
+              capabilities.inputPolicy.requiresSourceVideo == (sourceVideo != nil) else { return false }
+        let inputs = capabilities.inputPolicy.requiresSourceVideo
+            ? VideoGenerationSubmission.InputAssets(sourceVideo: sourceVideo, imageRefs: imageReferences)
+            : VideoGenerationSubmission.InputAssets(
+                frames: [firstFrame, lastFrame].compactMap { $0 },
+                imageRefs: refImages, videoRefs: refVideos, audioRefs: refAudios
+            )
+        return inputs.validate(for: model, offeringCapabilities: capabilities) == nil
     }
 
     /// Preselects a runnable default: keeps the current pick when it's still usable,
@@ -821,11 +857,18 @@ struct GenerationView: View {
             if newValue == .audio { resetAudioState() }
             editFolderId = nil
         }
+        .onChange(of: requestTasks) { _, _ in followRequestTask() }
         .onChange(of: selectedVideoModelIndex) { _, value in
+            let keepsInputs = keepsInputsOnModelChange
+            keepsInputsOnModelChange = false
             guard !isPopulatingPanel, !seededChanges.consume(.videoModel, value: String(value), currentValue: String(selectedVideoModelIndex)) else { return }
             seededTarget = nil
             if selectedType == .video {
                 resetSettings()
+                if keepsInputs {
+                    framesRefsMode = allRefs.isEmpty ? .firstLast : .reference
+                    return
+                }
                 if selectedVideoInputPolicy?.requiresSourceVideo != true {
                     sourceVideo = nil
                 }

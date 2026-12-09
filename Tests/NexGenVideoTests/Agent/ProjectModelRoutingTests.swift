@@ -235,6 +235,27 @@ struct ProjectModelRoutingTests {
         #expect(start([.videoFromText], offered: ["fal-ai/veo3"]) == nil, "the picker doesn't offer the routed model")
     }
 
+    @Test("an input that changes the request's use case hands the job to that use case's routed model")
+    func newInputFollowsItsUseCase() {
+        let listings = [
+            ModelSetupFixture.listing("kling/v3-pro", family: "kling", generation: "3",
+                                      tasks: [.videoFromText, .videoFromStartFrame]),
+            ModelSetupFixture.listing("seedance/2.5", family: "seedance", generation: "2.5",
+                                      tasks: [.videoFromText, .videoFromStartFrame, .videoFromReferences]),
+        ]
+        let state = ModelSetupState(index: ModelSetupFixture.index(listings, unrunnable: []),
+                                    choices: ModelSetupChoices(), protectedIDs: [])
+        let preferences = ProjectModelPreferences([.videoFromText: "kling/v3-pro", .videoFromStartFrame: "seedance/2.5"])
+        func start(startFrame: Bool) -> String? {
+            ProjectModelRouting.routedModelID(
+                for: [GenerationTaskInference.video(startFrame: startFrame, endFrame: false, references: false,
+                                                    sourceVideo: false)],
+                offered: listings.map(\.id), preferences: preferences, state: state, isEnabled: { _ in true })
+        }
+        #expect(start(startFrame: false) == "kling/v3-pro")
+        #expect(start(startFrame: true) == "seedance/2.5", "a start frame switches to the start-frame preference")
+    }
+
     @Test("a request's inputs name the use case whose model it defaults to")
     func requestTasks() {
         #expect(ToolExecutor.videoRequestTask(["prompt": "dawn"]) == .videoFromText)
