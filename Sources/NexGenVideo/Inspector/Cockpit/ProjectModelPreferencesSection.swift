@@ -126,7 +126,7 @@ struct ProjectModelPreferencesSection: View {
                         }
                     }
                 }
-                Divider()
+                Divider() // app-theme: native-menu-divider
                 Button(row.setupDefaultName.map { String(localized: "Use Setup Default (\($0))") }
                        ?? String(localized: "Use Setup Default")) {
                     editor.setPreferredModel(nil, for: row.task)
