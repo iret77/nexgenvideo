@@ -28,6 +28,7 @@ enum ToolName: String, CaseIterable, Sendable {
     case showDialog = "show_dialog"
     case showBlocks = "show_blocks"
     case showResultSummary = "show_result_summary"
+    case recordStoryVariants = "record_story_variants"
     case compilePrompt = "compile_prompt"
     case compileStoryboardSketch = "compile_storyboard_sketch"
     case assignStoryboardSketch = "assign_storyboard_sketch"
@@ -121,7 +122,8 @@ enum ToolName: String, CaseIterable, Sendable {
              .writeAnalysisInterpretation,
              .writeProductionDesign, .writeTreatment, .writeStoryboard, .writeBible,
              .writeScript, .writeStoryboardBundle, .writeShotPlanningDraft, .writeRenderReview,
-             .writeShotlist, .writePhaseExtension, .cropToAspect, .assembleTimeline, .runSanity:
+             .writeShotlist, .writePhaseExtension, .cropToAspect, .assembleTimeline, .runSanity,
+             .recordStoryVariants:
             return true
         case .nextRenderShot:
             return true
@@ -284,7 +286,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .showDialog,
-            description: "Present a native structured dialog in the current task interaction dock for an enumerable user decision instead of asking with an option list in prose. It is the one input surface while open. Keep it focused: at most 3 sections; split larger decisions. Write every option from the user's point of view: first person always means the user, different actors must be named, and each outcome must be clear without its icon (for example, 'Create sequences for me' versus 'I'll provide sequences'). Use allowsCustom for a non-exhaustive choice set, textField only for focused typed notes, and costHint when confirmation spends money. When the decision is between concrete image assets, call get_media and give every option its exact mediaRef plus a descriptive shortLabel; the card shows clickable thumbnails and the library filename, so never use bare labels such as v1/v2. Format-pack inputs such as the track, lyrics, scripts, prepared identities, and style references are host-owned hard steps: never ask for, combine, replace, or duplicate them with this tool. During Audio Analysis, workflowDecision is mandatory and the host accepts only its three bounded decisions; story, identity, style, and later-phase questions are rejected. At the start of Treatment, workflowDecision=treatment_path is mandatory and must offer agent_proposal before user_supplied; never require the user to bring a treatment. Use fileIntake only for ad-hoc media-library input the workflow did not declare. The sole recovery exception is replacing a track after run_phase(\"analysis\") proved it undecodable: collect one audio file as ordinary media, then call attach_song(media, replace:true). Only one decision may be pending; after calling, STOP and wait for the user's answer. Use projection.timelineRanges for visible timeline spans and projection.reviewShot for generated-frame choices.",
+            description: "Present a native structured dialog in the current task interaction dock for an enumerable user decision instead of asking with an option list in prose. It is the one input surface while open. Keep it focused: at most 3 sections; split larger decisions. Write every option from the user's point of view: first person always means the user, different actors must be named, and each outcome must be clear without its icon (for example, 'Create sequences for me' versus 'I'll provide sequences'). Use allowsCustom for a non-exhaustive choice set, textField only for focused typed notes, and costHint when confirmation spends money. When the decision is between concrete image assets, call get_media and give every option its exact mediaRef plus a descriptive shortLabel; the card shows clickable thumbnails and the library filename, so never use bare labels such as v1/v2. Format-pack inputs such as the track, lyrics, scripts, prepared identities, and style references are host-owned hard steps: never ask for, combine, replace, or duplicate them with this tool. During Audio Analysis, workflowDecision is mandatory and the host accepts only its three bounded decisions; story, identity, style, and later-phase questions are rejected. At the start of Treatment, workflowDecision=treatment_path is mandatory and must offer agent_proposal before user_supplied; never require the user to bring a treatment. To let the user pick between story variants, first record them with record_story_variants so they appear as cards in the Treatment workspace, then ask with workflowDecision=treatment_variant whose options are exactly those variants; never offer content candidates as bare labels. Use fileIntake only for ad-hoc media-library input the workflow did not declare. The sole recovery exception is replacing a track after run_phase(\"analysis\") proved it undecodable: collect one audio file as ordinary media, then call attach_song(media, replace:true). Only one decision may be pending; after calling, STOP and wait for the user's answer. Use projection.timelineRanges for visible timeline spans and projection.reviewShot for generated-frame choices.",
             inputSchema: objectSchema(
                 properties: [
                     "title": ["type": "string", "description": "Short imperative title, e.g. 'Shape the B-roll'."],
@@ -299,10 +301,11 @@ enum ToolDefinitions {
                             "analysis_interpretation_review",
                             "analysis_track_replacement",
                             "treatment_path",
+                            "treatment_variant",
                             "storyboard_mode",
                             "storyboard_input",
                         ],
-                        "description": "Declares a phase-owned bounded decision. Required for Audio Analysis decisions, the initial Treatment path choice, the initial Storyboard creation-mode choice, and the single Storyboard text intake after user_supplied.",
+                        "description": "Declares a phase-owned bounded decision. Required for Audio Analysis decisions, the initial Treatment path choice, the Treatment story-variant choice after record_story_variants, the initial Storyboard creation-mode choice, and the single Storyboard text intake after user_supplied.",
                     ],
                     "textField": [
                         "type": "object",
@@ -439,6 +442,34 @@ enum ToolDefinitions {
                     ],
                 ],
                 required: ["title", "outcome", "facts"]
+            )
+        ),
+        AgentTool(
+            name: .recordStoryVariants,
+            description: "Treatment only, before the first Treatment exists and after the user chose agent_proposal: record 2–3 materially different story variants as the phase's candidate set. The host shows them side by side as cards in the Treatment workspace and keeps them across resume. Each variant: id (lowercase letters, digits, underscores), title (short card and option label), logline (one sentence), approach (story/performance/abstract approach and look), song_use (how it uses the measured song sections and the lyrics, by section label), key_images (1–4 concrete images). Write in the conversation language. Then ask with show_dialog workflowDecision=treatment_variant: one single-select treatment_variant section with Other enabled whose options are exactly these ids and titles, in order. Recording again replaces the set. Unknown fields and out-of-range values are rejected with the exact violation; fix and re-call.",
+            inputSchema: objectSchema(
+                properties: [
+                    "variants": [
+                        "type": "array",
+                        "minItems": TreatmentVariants.minVariants,
+                        "maxItems": TreatmentVariants.maxVariants,
+                        "items": objectSchema(
+                            properties: [
+                                "id": ["type": "string", "minLength": 1, "maxLength": TreatmentVariants.maxIDLength, "pattern": "^[a-z0-9_]+$"],
+                                "title": ["type": "string", "minLength": 1, "maxLength": TreatmentVariants.maxTitleLength],
+                                "logline": ["type": "string", "minLength": 1, "maxLength": TreatmentVariants.maxLoglineLength],
+                                "approach": ["type": "string", "minLength": 1, "maxLength": TreatmentVariants.maxApproachLength],
+                                "song_use": ["type": "string", "minLength": 1, "maxLength": TreatmentVariants.maxSongUseLength],
+                                "key_images": [
+                                    "type": "array", "minItems": 1, "maxItems": TreatmentVariants.maxKeyImages,
+                                    "items": ["type": "string", "minLength": 1, "maxLength": TreatmentVariants.maxKeyImageLength],
+                                ],
+                            ],
+                            required: ["id", "title", "logline", "approach", "song_use", "key_images"]
+                        ),
+                    ],
+                ],
+                required: ["variants"]
             )
         ),
         AgentTool(

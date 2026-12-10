@@ -19,6 +19,46 @@ struct PipelineAgentDecisionContextTests {
         try fixture.editor.pipelineAgentHarness.guardAgentDecision(dialog, editor: fixture.editor)
     }
 
+    @Test func briefRefusesAskingForTheProjectResolutionAgain() throws {
+        let fixture = try makeCore()
+        defer { fixture.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: fixture.home) }
+        let question = try AgentDialog.parse(["title": "Figures, budget and resolution", "sections": [
+            ["id": "output", "label": "Output", "type": "choices", "options": [["id": "a", "label": "720p"], ["id": "b", "label": "1080p"]]],
+        ]])
+        #expect(throws: ToolError.self) {
+            try fixture.editor.pipelineAgentHarness.guardAgentDecision(question, editor: fixture.editor)
+        }
+        try fixture.editor.pipelineAgentHarness.guardAgentDecision(clarification(), editor: fixture.editor)
+    }
+
+    @Test func answeredPhaseChoiceIsNotAskedAgainUntilThePhaseReopens() throws {
+        let fixture = try makeCore()
+        defer { fixture.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: fixture.home) }
+        let harness = fixture.editor.pipelineAgentHarness
+        let preview = try AgentDialog.parse(["title": "Preview pass", "sections": [
+            ["id": "preview_mode", "label": "Preview first?", "type": "choices", "options": [["id": "skip", "label": "No preview"], ["id": "smallest", "label": "Smallest preview"]]],
+        ]])
+        try harness.guardAgentDecision(preview, editor: fixture.editor)
+        try harness.recordPhaseAnswer(preview, result: AgentDialogResult(selectedLabels: ["preview_mode": ["No preview"]],
+            toggles: [:], direction: "", selectedOptionIDs: ["preview_mode": ["skip"]]), editor: fixture.editor)
+        let answers = try PhaseDecisionLedger.current(phase: "brief", dataRoot: fixture.root)
+        #expect(answers.map(\.answer) == ["No preview"])
+        harness.reset()
+        #expect(throws: ToolError.self) { try harness.guardAgentDecision(preview, editor: fixture.editor) }
+        try harness.guardAgentDecision(clarification(), editor: fixture.editor)
+        let otherQuestion = try AgentDialog.parse(["title": "Draft pass", "sections": [
+            ["id": "preview_mode", "label": "Render a draft of the second section?", "type": "choices", "options": [["id": "skip", "label": "No preview"], ["id": "smallest", "label": "Smallest preview"]]],
+        ]])
+        try harness.guardAgentDecision(otherQuestion, editor: fixture.editor)
+
+        let store = YAMLArtifactStore(dataRoot: fixture.root)
+        var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
+        _ = try GatesOperations.rewindTo(&gates, target: "brief", order: ProductionWorkflowV2.corePhases)
+        try store.save(gates, to: PipelineLayout.gatesFile)
+        #expect(try PhaseDecisionLedger.current(phase: "brief", dataRoot: fixture.root).isEmpty)
+        try harness.guardAgentDecision(preview, editor: fixture.editor)
+    }
+
     @Test func changedCoreDeclarationCannotFallBackToAnUnrestrictedDialog() throws {
         let fixture = try makeCore()
         defer { fixture.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: fixture.home) }

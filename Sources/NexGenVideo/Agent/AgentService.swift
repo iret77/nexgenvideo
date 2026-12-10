@@ -823,13 +823,15 @@ final class AgentService {
                     dialog,
                     editor: editor
                 )
+                let selectedOptionIDs = result.selectedOptionIDs.isEmpty ? dialogChoiceSelections : result.selectedOptionIDs
                 try editor.pipelineAgentHarness.recordAgentDecision(
                     dialog,
                     result: result,
-                    selectedOptionIDs: result.selectedOptionIDs.isEmpty
-                        ? dialogChoiceSelections
-                        : result.selectedOptionIDs
+                    selectedOptionIDs: selectedOptionIDs
                 )
+                var answered = result
+                answered.selectedOptionIDs = selectedOptionIDs
+                try editor.pipelineAgentHarness.recordPhaseAnswer(dialog, result: answered, editor: editor)
             } catch {
                 dialogSubmissionError = error.localizedDescription
                 return

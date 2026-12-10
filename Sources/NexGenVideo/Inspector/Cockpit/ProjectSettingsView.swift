@@ -269,6 +269,7 @@ struct ProjectSettingsView: View {
                         Button("Start production") { editor.startProduction() }
                             .buttonStyle(.capsule(.prominent, size: .regular))
                             .help("Start production and the agent guides each phase.")
+                            .reviewAcceptanceProbe("project.settings.startProduction")
                     }
                     // Format is locked once production starts — its artifacts are format-specific.
                     if editor.canChangeFormat {

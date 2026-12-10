@@ -144,7 +144,7 @@ enum BriefWriteContract {
         Field(key: "stems_provider", kind: .enumField(options: StemsProvider.allCases.map(\.rawValue)),
               required: false, description: "Stem-separation provider that ran (default demucs)."),
         Field(key: "final_resolution", kind: .enumField(options: VideoResolution.allCases.map(\.rawValue)),
-              required: false, description: "Final render resolution (default 1080p)."),
+              required: false, description: "Final render resolution. A production workflow binds it to the project resolution; omit it there."),
         Field(key: "preview_mode", kind: .enumField(options: PreviewMode.allCases.map(\.rawValue)),
               required: false, description: "Preview-pass strategy (default skip)."),
         Field(key: "cut_handles_mode", kind: .enumField(options: CutHandlesMode.allCases.map(\.rawValue)),
@@ -165,5 +165,46 @@ enum BriefWriteContract {
 
     static func field(_ key: String) -> Field? {
         fields.first { $0.key == key }
+    }
+}
+
+/// The project's resolution is the one source of the Brief's final_resolution in a production workflow.
+enum BriefResolutionBinding {
+    /// The smallest generation resolution that covers the project size without upscaling; nil above 1080p.
+    static func resolution(width: Int, height: Int) -> VideoResolution? {
+        switch min(width, height) {
+        case 1...720: return .res720p
+        case 721...1080: return .res1080p
+        default: return nil
+        }
+    }
+
+    static func bind(_ args: [String: Any], width: Int, height: Int) throws -> [String: Any] {
+        guard let bound = resolution(width: width, height: height) else {
+            throw ToolError("brief rejected — the project resolution \(width) × \(height) exceeds what generation delivers. "
+                + "Generation delivers up to 1080p and the Brief has no upscale route. Tell the user to choose 720p or 1080p "
+                + "in Project Settings, then re-call write_brief without final_resolution. Nothing was written.")
+        }
+        if let supplied = args["final_resolution"], supplied as? String != bound.rawValue {
+            throw ToolError("brief rejected — field `final_resolution`: the host binds it to the project resolution "
+                + "(\(bound.rawValue), set in Project Settings). Omit it and never ask the user for a resolution; a change "
+                + "goes through Project Settings. Nothing was written; fix and re-call.")
+        }
+        var boundArgs = args
+        boundArgs["final_resolution"] = bound.rawValue
+        return boundArgs
+    }
+
+    /// A Brief question about resolution re-asks what Project Settings already decided.
+    static func asksForResolution(_ dialog: AgentDialog) -> Bool {
+        dialog.sections.contains { section in
+            if section.id.lowercased().contains("resolution") { return true }
+            guard case .choices(let options, _) = section.kind else { return false }
+            return options.contains { option in
+                [option.id, option.label, option.shortLabel].contains { value in
+                    value.range(of: #"(?i)\b(\d{3,4}p|[248]k|uhd|full ?hd)\b"#, options: .regularExpression) != nil
+                }
+            }
+        }
     }
 }

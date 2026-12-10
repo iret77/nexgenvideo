@@ -124,6 +124,24 @@ struct ProductionWorkflowRecoveryMigrationTests {
         #expect(!path.contains("legacy"))
     }
 
+    @Test func startingTheWorkflowProtectsProjectFilesWithoutReadingThem() throws {
+        let root = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try ProjectPluginSettings.setProductionContract(.current, projectURL: root)
+        let media = root.appendingPathComponent("media/locked.mov")
+        try FileManager.default.createDirectory(at: media.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("media that is not read".utf8).write(to: media)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: media.path)
+        #expect(throws: (any Error).self) { try FileHandle(forReadingFrom: media) }
+        let dataRoot = root.appendingPathComponent("pipeline")
+        try ProductionWorkflowRecoveryMigration.initializeOutputNamespace(dataRoot: dataRoot, workflow: .core(.current))
+        let namespace = try JSONArtifactStore(dataRoot: dataRoot).load(ProductionWorkflowRecoveryMigration.OutputNamespace.self,
+            at: ProductionWorkflowRecoveryMigration.OutputNamespace.relativePath)
+        #expect(namespace.protectedPaths.contains("media/locked.mov"))
+        #expect(namespace.protectedPaths.contains("pipeline/frames/legacy.png"))
+        #expect(namespace.protectedPaths == namespace.protectedPaths.sorted())
+    }
+
     @Test func dirtyRecoveryPreviewAndCoreTransactionPreserveUnsavedTimeline() throws {
         let root = try fixture()
         let savedTimeline = try JSONEncoder().encode(Timeline(fps: 24))

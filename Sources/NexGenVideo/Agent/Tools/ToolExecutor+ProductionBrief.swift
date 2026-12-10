@@ -10,6 +10,7 @@ extension ToolExecutor {
             expectedPack: declaration.binding, expectedProductionContract: declaration.productionContract), workflow.isProductionV2 else {
             return try writeBriefTool(editor, args)
         }
+        let args = try BriefResolutionBinding.bind(args, width: editor.timeline.width, height: editor.timeline.height)
         let access = try PipelinePlanningWriteAccess(dataRoot: root, declaration: declaration, phase: "brief")
         guard try PipelineStorySourceWriter.confirmedSelection(dataRoot: root, workflowID: workflow.contractID) != nil else {
             throw ToolError("Choose existing story material or Develop from scratch in the native story card first.")
