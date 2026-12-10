@@ -41,8 +41,7 @@ struct StatTile: Identifiable, Equatable {
     var muted: Bool = false
 }
 
-/// A wrapping row of stat tiles (label + value). Each tile takes its value's width; tiles wrap only
-/// when the row is full, and only a value wider than the whole row truncates (in the middle).
+/// Stat tiles at their value's width, wrapping only when the row is full; only an over-wide value truncates.
 struct StatRow: View {
     let tiles: [StatTile]
 
