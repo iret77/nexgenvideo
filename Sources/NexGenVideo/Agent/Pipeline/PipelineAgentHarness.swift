@@ -869,10 +869,10 @@ final class PipelineAgentHarness {
             )
         }
         guard prepared.packName == "musicvideo" || contract.manifest.contractID == "core.production.v2" else { return }
-        if dialog.purpose == .chatClarification, dialog.workflowDecision == nil,
+        if phase == "brief", dialog.purpose == .chatClarification, dialog.workflowDecision == nil,
            let answered = PhaseDecisionLedger.repeated(dialog, in: try PhaseDecisionLedger.current(phase: phase, dataRoot: dataRoot)) {
             throw ToolError(
-                "Already answered in \(PhaseDisplay.label(phase)): “\(answered.question)” = \(answered.answer). Use this answer; ask again only when the user asks to change it."
+                "Already answered in \(PhaseDisplay.label(phase)): “\(answered.question)” = \(answered.answer). Use this answer and do not ask it again; when the user asks to change it, take the new value from their message."
             )
         }
         switch phase {

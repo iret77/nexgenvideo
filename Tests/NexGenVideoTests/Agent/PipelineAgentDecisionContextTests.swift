@@ -46,6 +46,10 @@ struct PipelineAgentDecisionContextTests {
         harness.reset()
         #expect(throws: ToolError.self) { try harness.guardAgentDecision(preview, editor: fixture.editor) }
         try harness.guardAgentDecision(clarification(), editor: fixture.editor)
+        let otherQuestion = try AgentDialog.parse(["title": "Draft pass", "sections": [
+            ["id": "preview_mode", "label": "Render a draft of the second section?", "type": "choices", "options": [["id": "skip", "label": "No preview"], ["id": "smallest", "label": "Smallest preview"]]],
+        ]])
+        try harness.guardAgentDecision(otherQuestion, editor: fixture.editor)
 
         let store = YAMLArtifactStore(dataRoot: fixture.root)
         var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)

@@ -61,10 +61,16 @@ struct PhaseDecisionLedger: Codable, Equatable, Sendable {
     /// The earlier answer to the same question with the same options, if the dialog repeats one.
     static func repeated(_ dialog: AgentDialog, in answers: [Answer]) -> Answer? {
         for section in dialog.sections {
-            let ids = optionIDs(section)
-            if let match = answers.first(where: { $0.sectionID == section.id && $0.optionIDs == ids }) { return match }
+            let ids = optionIDs(section), question = normalized(section.label)
+            if let match = answers.first(where: { $0.sectionID == section.id && $0.optionIDs == ids && normalized($0.question) == question }) {
+                return match
+            }
         }
         return nil
+    }
+
+    private static func normalized(_ text: String) -> String {
+        String(text.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }).lowercased()
     }
 
     private static func optionIDs(_ section: AgentDialog.Section) -> [String] {
