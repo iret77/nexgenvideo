@@ -495,7 +495,7 @@ enum ProductionWorkflowRecoveryMigration {
             PipelineLayout.productionDesignFile, ResolvedProductionStyleV1.relativePath, PipelineLayout.bibleFile,
             PipelineLayout.confirmedIdentityAdoptionsFile, PipelineLayout.bibleIdentityVariantsFile,
             PipelineLayout.confirmedIdentityAssetsFile, PipelineLayout.framesManifestFile, PipelineLayout.sanityReportFile,
-            "bible/provenance.json", "production_design/provenance.json"].contains(path) { return true }
+            "bible/provenance.json", "production_design/provenance.json", PhaseDecisionLedger.filename].contains(path) { return true }
         if ["brief/", "treatment/", "storyboard/", "script/", "shot-planning/", "shotlist/", "render-review/"].contains(where: path.hasPrefix) {
             return ["json", "yaml", "yml", "md"].contains((path as NSString).pathExtension)
                 && !path.hasPrefix("storyboard/sketches/")

@@ -281,7 +281,7 @@ final class MusicvideoHostFlowAcceptance {
     }
 
     private func finishBrief(finalResolution: VideoResolution, conceptType: ConceptType,
-                             sectionLabels: [String], reconfirmRangeAfterReanalysis: Bool = false,
+                             sectionLabels: [String], reconfirmRangeAfterReanalysis: Bool = false, reopenAfterAnswer: Bool = true,
                              beforeBriefApproval: (@MainActor (EditorViewModel) async throws -> Void)? = nil) async throws {
         try await tool("record_affect", ["detected": [["tag": "meditative", "weight": 1.0]],
             "basis": "inferred", "rationale": "Supplied acceptance interpretation; no live LLM inference."])
@@ -292,6 +292,7 @@ final class MusicvideoHostFlowAcceptance {
             expectedProductionContract: editor.declaredProductionContract)?.isProductionV2 == true
         if productionV2 {
             try await requireProjectResolutionBinding(finalResolution)
+            try await requireAnsweredChoiceSurvivesResume(reopen: reopenAfterAnswer)
         } else {
             brief["final_resolution"] = finalResolution.rawValue
         }
@@ -327,6 +328,33 @@ final class MusicvideoHostFlowAcceptance {
         let refusal = question.content.compactMap { if case .text(let text) = $0 { text } else { nil } }.joined(separator: "\n")
         try require(question.isError && refusal.contains("bound to the project resolution") && service.pendingDialog?.id == pending,
             "A Brief dialog asked again for the resolution the project already set")
+    }
+
+    /// An answered Brief choice is kept by the host, so the reopened Brief cannot ask it again.
+    /// A flow that must leave its saved package untouched resets the agent harness instead of reopening.
+    private func requireAnsweredChoiceSurvivesResume(reopen: Bool) async throws {
+        let preview: [String: Any] = ["title": "Preview pass", "sections": [["id": "preview_mode",
+            "label": "Render a preview before the final pass?", "type": "choices",
+            "options": [["id": "skip", "label": "No preview"], ["id": "smallest", "label": "Smallest preview"]]]]]
+        let shown = await ToolExecutor(editor: editor).execute(name: "show_dialog", args: preview)
+        guard !shown.isError, let dialog = service.pendingDialog, dialog.sections.first?.id == "preview_mode" else {
+            throw Failure("The Brief preview question was not presented")
+        }
+        service.submitDialog(dialog, result: AgentDialogResult(selectedLabels: ["preview_mode": ["No preview"]],
+            toggles: [:], direction: "", selectedOptionIDs: ["preview_mode": ["skip"]]))
+        try await waitUntil("Brief preview answer delivered") {
+            self.service.pendingDialog == nil && self.service.submittingDialogID == nil && !self.service.isStreaming
+        }
+        if reopen {
+            try await saveAndReopen(backend: .claudeCode, expectedPhase: "brief")
+        } else {
+            editor.pipelineAgentHarness.reset()
+        }
+        let again = await ToolExecutor(editor: editor).execute(name: "show_dialog", args: preview)
+        let refusal = again.content.compactMap { if case .text(let text) = $0 { text } else { nil } }.joined(separator: "\n")
+        try require(again.isError && refusal.contains("Already answered") && refusal.contains("No preview")
+            && service.pendingDialog == nil, "The resumed Brief asked again for an already answered choice")
+        transitions.append(reopen ? "brief.answered choice kept across save and reopen" : "brief.answered choice kept after agent reset")
     }
 
     func finishPreviousWorkflowIntake(historyFingerprint: String, storySHA256: String,
@@ -408,7 +436,8 @@ final class MusicvideoHostFlowAcceptance {
             "confirmedIdentityID": identities[0].id, "storySHA256": storySHA256, "identitySHA256": identitySHA256,
             "projectID": editor.projectId ?? ""])
         try recordIntake(driver)
-        try await finishBrief(finalResolution: .res720p, conceptType: .abstract, sectionLabels: ["opening"])
+        try await finishBrief(finalResolution: .res720p, conceptType: .abstract, sectionLabels: ["opening"],
+            reopenAfterAnswer: false)
         return selected
     }
 

@@ -869,6 +869,12 @@ final class PipelineAgentHarness {
             )
         }
         guard prepared.packName == "musicvideo" || contract.manifest.contractID == "core.production.v2" else { return }
+        if dialog.purpose == .chatClarification, dialog.workflowDecision == nil,
+           let answered = PhaseDecisionLedger.repeated(dialog, in: try PhaseDecisionLedger.current(phase: phase, dataRoot: dataRoot)) {
+            throw ToolError(
+                "Already answered in \(PhaseDisplay.label(phase)): “\(answered.question)” = \(answered.answer). Use this answer; ask again only when the user asks to change it."
+            )
+        }
         switch phase {
         case "project_init":
             throw ToolError(
@@ -925,7 +931,7 @@ final class PipelineAgentHarness {
                 return
             }
             let variants = try TreatmentVariants.load(dataRoot: dataRoot)
-            let creationPath = effectiveTreatmentCreationPath(variants: variants)
+            let creationPath = try effectiveTreatmentCreationPath(variants: variants, dataRoot: dataRoot)
             if creationPath == nil {
                 guard dialog.workflowDecision == .treatmentPath else {
                     throw ToolError(
@@ -1000,9 +1006,37 @@ final class PipelineAgentHarness {
         }
     }
 
-    /// A recorded variant set proves the agent-proposal path, so a relaunch does not ask for it again.
-    private func effectiveTreatmentCreationPath(variants: TreatmentVariants?) -> TreatmentCreationPath? {
-        treatmentCreationPath ?? (variants == nil ? nil : .agentProposal)
+    /// The answered path or recorded variants survive a relaunch, so the path is not asked again.
+    private func effectiveTreatmentCreationPath(variants: TreatmentVariants?, dataRoot: URL) throws -> TreatmentCreationPath? {
+        if let treatmentCreationPath { return treatmentCreationPath }
+        if let answer = try PhaseDecisionLedger.current(phase: "treatment", dataRoot: dataRoot)
+            .first(where: { $0.sectionID == "treatment_path" }) {
+            switch answer.selectedOptionIDs {
+            case ["agent_proposal"]: return .agentProposal
+            case ["user_supplied"]: return .userSupplied
+            case []: return .custom
+            default: break
+            }
+        }
+        return variants == nil ? nil : .agentProposal
+    }
+
+    /// Keeps a clarification answer with its open production phase.
+    func recordPhaseAnswer(_ dialog: AgentDialog, result: AgentDialogResult, editor: EditorViewModel) throws {
+        guard dialog.purpose == .chatClarification,
+              let dataRoot = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return }
+        let prepared = try PipelinePhaseAccess.prepare(
+            dataRoot: dataRoot,
+            declaredPack: editor.declaredPluginName,
+            declaredBinding: editor.declaredPluginBinding,
+            declaredProductionContract: editor.declaredProductionContract
+        )
+        guard let contract = prepared.contract,
+              prepared.packName == "musicvideo" || contract.manifest.contractID == "core.production.v2",
+              let phase = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: prepared.order).nextPhase else { return }
+        if let key = editor.openWorkingCopyKey { try ProjectWorkingCopy.markDirty(key: key) }
+        try PhaseDecisionLedger.record(dialog, result: result, phase: phase, dataRoot: dataRoot)
+        editor.onPipelineChanged?()
     }
 
     func guardStoryVariants(editor: EditorViewModel, dataRoot: URL) throws {
@@ -1026,7 +1060,7 @@ final class PipelineAgentHarness {
         guard TreatmentStore.versions(dataRoot: dataRoot).isEmpty else {
             throw ToolError("A treatment already exists. Offer continue, revise, or restart instead of new variants.")
         }
-        switch effectiveTreatmentCreationPath(variants: try TreatmentVariants.load(dataRoot: dataRoot)) {
+        switch try effectiveTreatmentCreationPath(variants: try TreatmentVariants.load(dataRoot: dataRoot), dataRoot: dataRoot) {
         case .agentProposal, .custom: return
         case .userSupplied: throw ToolError("The user supplies this treatment; do not propose variants.")
         case nil: throw ToolError("Present the Treatment path choice with workflowDecision=treatment_path before recording variants.")

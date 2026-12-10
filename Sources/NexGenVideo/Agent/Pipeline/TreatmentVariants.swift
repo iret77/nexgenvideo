@@ -77,9 +77,9 @@ struct TreatmentVariants: Codable, Equatable, Sendable {
 
     /// The recorded variants, or nil when none exist. A present but unreadable file is an error.
     static func load(dataRoot: URL) throws -> TreatmentVariants? {
-        let url = url(dataRoot: dataRoot)
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        let value = try JSONDecoder().decode(TreatmentVariants.self, from: Data(contentsOf: url))
+        let file = Self.url(dataRoot: dataRoot)
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        let value = try JSONDecoder().decode(TreatmentVariants.self, from: Data(contentsOf: file))
         guard value.schema == schemaVersion,
               (minVariants...maxVariants).contains(value.variants.count) else {
             throw ToolError("The recorded story variants are unreadable. Record them again with \(toolName).")

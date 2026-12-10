@@ -31,6 +31,30 @@ struct PipelineAgentDecisionContextTests {
         try fixture.editor.pipelineAgentHarness.guardAgentDecision(clarification(), editor: fixture.editor)
     }
 
+    @Test func answeredPhaseChoiceIsNotAskedAgainUntilThePhaseReopens() throws {
+        let fixture = try makeCore()
+        defer { fixture.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: fixture.home) }
+        let harness = fixture.editor.pipelineAgentHarness
+        let preview = try AgentDialog.parse(["title": "Preview pass", "sections": [
+            ["id": "preview_mode", "label": "Preview first?", "type": "choices", "options": [["id": "skip", "label": "No preview"], ["id": "smallest", "label": "Smallest preview"]]],
+        ]])
+        try harness.guardAgentDecision(preview, editor: fixture.editor)
+        try harness.recordPhaseAnswer(preview, result: AgentDialogResult(selectedLabels: ["preview_mode": ["No preview"]],
+            toggles: [:], direction: "", selectedOptionIDs: ["preview_mode": ["skip"]]), editor: fixture.editor)
+        let answers = try PhaseDecisionLedger.current(phase: "brief", dataRoot: fixture.root)
+        #expect(answers.map(\.answer) == ["No preview"])
+        harness.reset()
+        #expect(throws: ToolError.self) { try harness.guardAgentDecision(preview, editor: fixture.editor) }
+        try harness.guardAgentDecision(clarification(), editor: fixture.editor)
+
+        let store = YAMLArtifactStore(dataRoot: fixture.root)
+        var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
+        _ = try GatesOperations.rewindTo(&gates, target: "brief", order: ProductionWorkflowV2.corePhases)
+        try store.save(gates, to: PipelineLayout.gatesFile)
+        #expect(try PhaseDecisionLedger.current(phase: "brief", dataRoot: fixture.root).isEmpty)
+        try harness.guardAgentDecision(preview, editor: fixture.editor)
+    }
+
     @Test func changedCoreDeclarationCannotFallBackToAnUnrestrictedDialog() throws {
         let fixture = try makeCore()
         defer { fixture.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: fixture.home) }
