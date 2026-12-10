@@ -7,6 +7,10 @@ struct PipelinePhaseProgressView: View {
         PipelinePhaseProgressPresentation(stageID: snapshot.stageID)
     }
 
+    private var stage: AgentStageProgress? {
+        AgentStageProgress(completed: snapshot.completedUnitCount, total: snapshot.totalUnitCount)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.mdLg) {
             HStack(spacing: AppTheme.Spacing.md) {
@@ -41,12 +45,10 @@ struct PipelinePhaseProgressView: View {
                     }
                 }
                 Spacer(minLength: AppTheme.Spacing.sm)
-                if snapshot.totalUnitCount > 0 {
-                    Text(
-                        "\(snapshot.completedUnitCount) of \(snapshot.totalUnitCount)"
-                    )
-                    .interfaceFont(size: AppTheme.Typography.ui).monospacedDigit()
-                    .foregroundStyle(AppTheme.Text.tertiaryColor)
+                if let stage {
+                    Text(stage.label)
+                        .interfaceFont(size: AppTheme.Typography.ui).monospacedDigit()
+                        .foregroundStyle(AppTheme.Text.tertiaryColor)
                 }
             }
 
@@ -105,7 +107,7 @@ struct PipelinePhaseProgressView: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(
             "\(PhaseDisplay.label(snapshot.phase)), \(presentation.title), "
-                + "\(snapshot.completedUnitCount) of \(snapshot.totalUnitCount)"
+                + (stage?.label ?? "")
         )
     }
 }

@@ -44,6 +44,8 @@ struct AgentActivityProgressView: View {
     let completed: Int
     let total: Int
     var scope: String = "in this operation"
+    /// Replaces "N of M" where the count names a stage in progress instead of finished units.
+    var countLabel: String? = nil
     let events: [AgentActivityEvent]
 
     var body: some View {
@@ -51,8 +53,8 @@ struct AgentActivityProgressView: View {
             if total > 0 {
                 ProgressView(value: Double(min(completed, total)), total: Double(total))
                     .progressViewStyle(.linear)
-                    .accessibilityLabel("\(completed) of \(total) \(scope)")
-                Text("\(completed) of \(total) \(scope)")
+                    .accessibilityLabel(countLabel ?? "\(completed) of \(total) \(scope)")
+                Text(countLabel ?? "\(completed) of \(total) \(scope)")
             }
             SwiftUI.TimelineView(.periodic(from: .now, by: 1)) { context in
                 let unconfirmed = timing.isUnconfirmed(at: context.date)

@@ -86,7 +86,9 @@ struct ProductionWorkStateTests {
         #expect(work?.startedAt == run.startedAt)
         #expect(work?.canStop == false)
         #expect(work?.progress == PhaseWorkActivity.UnitProgress(completed: 1, total: 7))
-        #expect(work?.progress?.text == "1 of 7")
+        // The center counts like the activity card: one stage finished means the second runs.
+        #expect(work?.progress?.text == "Stage 2 of 7")
+        #expect(work?.progress?.text == AgentStageProgress(completed: 1, total: 7)?.label)
         run.status = .completed
         #expect(PhaseWorkActivity.resolve(phase: "analysis", hostRun: run, agentTaskPhase: nil,
             agentEvents: [], agentStartedAt: nil) == nil)
