@@ -47,6 +47,25 @@ struct AgentLastResultTests {
         #expect(finished.summary == nil)
     }
 
+    @Test("an interrupted answer never displaces the last completed result")
+    func interruptedAnswerIsSkipped() throws {
+        let first = Self.workOrder("Set up the project", phase: "project_init")
+        let answer = AgentMessage(role: .assistant, blocks: [.text("The project is ready."), Self.summaryCall("sum")])
+        let second = Self.workOrder("Draft brief", phase: "brief")
+        var partial = AgentMessage(role: .assistant, blocks: [.text("Drafting the bri")])
+        partial.isIncompleteAPIResponse = true
+        let aborted = try #require(AgentTranscriptProjection.lastResult(
+            messages: [first, answer, second, partial], isStreaming: false))
+        #expect(aborted.message.id == answer.id)
+        #expect(aborted.title == "Project set up")
+
+        let retried = AgentMessage(role: .assistant, blocks: [.text("Brief drafted.")])
+        let completed = try #require(AgentTranscriptProjection.lastResult(
+            messages: [first, answer, second, partial, retried], isStreaming: false))
+        #expect(completed.message.id == retried.id)
+        #expect(completed.prose?.blocks == [.text("Brief drafted.")])
+    }
+
     @Test("a refused or invalid summary falls back to the work order title and the full message")
     func refusedSummaryFallsBack() throws {
         let request = Self.workOrder("Draft brief", phase: "brief")

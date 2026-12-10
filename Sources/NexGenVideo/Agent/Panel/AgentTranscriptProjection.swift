@@ -463,10 +463,12 @@ enum AgentTranscriptProjection {
     }
 
     /// The newest finished turn's answer; the running turn never reads as its own result.
+    /// An interrupted answer is no result either: its notice stands on its own beside the earlier result.
     static func lastResult(messages: [AgentMessage], isStreaming: Bool) -> AgentLastResult? {
         let turns = splitIntoTurns(messages)
         for index in turns.indices.reversed() where !(isStreaming && index == turns.count - 1) {
-            let turn = turns[index]
+            guard turns[index].last(where: { $0.role == .assistant })?.isIncompleteAPIResponse != true else { continue }
+            let turn = turns[index].filter { !($0.role == .assistant && $0.isIncompleteAPIResponse) }
             guard let projected = project(turn, isRunning: false),
                   let message = projected.items.lazy.compactMap({ item -> AgentMessage? in
                       guard case .assistantResult(let message) = item else { return nil }
