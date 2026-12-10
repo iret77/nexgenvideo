@@ -413,10 +413,8 @@ struct AIEditTab: View {
     }
 
     private func canPreferUpscaler(_ id: String) -> Bool {
-        let preferences = services.preferences
-        return ProjectModelRouting.canPrefer(
-            id, for: upscaleTask, preferences: editor.projectModelPreferences, state: preferences.state,
-            isEnabled: { preferences.isEnabled($0) }
+        ProjectModelRouting.canPrefer(
+            id, for: upscaleTask, preferences: editor.projectModelPreferences, state: services.preferences.state
         )
     }
 

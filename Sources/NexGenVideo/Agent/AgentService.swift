@@ -467,7 +467,12 @@ final class AgentService {
     private var dialogActivities: [String: AgentTurnActivity] = [:]
 
     @ObservationIgnored
-    private(set) var oneTimeModelChoices: [OneTimeModelChoice] = []
+    private(set) var oneTimeModelChoices: [OneTimeModelChoice] = [] {
+        didSet {
+            guard Set(oldValue.map(\.modelID)) != Set(oneTimeModelChoices.map(\.modelID)) else { return }
+            NotificationCenter.default.post(name: .projectModelChoicesChanged, object: self)
+        }
+    }
 
     /// Per presented generation batch, the jobs of its entries that reserved a one-time choice, by batch item.
     @ObservationIgnored

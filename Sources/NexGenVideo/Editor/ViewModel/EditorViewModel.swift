@@ -41,7 +41,12 @@ final class EditorViewModel {
     }
     var mediaManifest = MediaManifest()
     var generationLog = GenerationLog()
-    var projectModelPreferences = ProjectModelPreferences()
+    var projectModelPreferences = ProjectModelPreferences() {
+        didSet {
+            guard oldValue.entries != projectModelPreferences.entries else { return }
+            NotificationCenter.default.post(name: .projectModelChoicesChanged, object: self)
+        }
+    }
 
     // MARK: - Panel focus
 

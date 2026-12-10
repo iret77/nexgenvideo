@@ -5,7 +5,7 @@ enum ModelSetupMode: String, Sendable {
     case manual
 }
 
-/// The models one use case offers, first = default.
+/// The models one use case allows; the agent picks among them by fit, panels start with the first.
 struct ModelSetup: Sendable, Equatable, Identifiable {
     static let capacity = 4
 
@@ -46,7 +46,11 @@ enum ModelSetupHeuristic {
     /// Tier representatives in default order.
     static let tierOrder: [ModelTier] = [.production, .premium, .draft]
 
-    /// Newest runnable generation per family; known families first, one per tier, unknown families fill gaps.
+    /// Evidenced strengths that widen what a model fits without a request; speed is the draft tier's job, not fit.
+    static let fitTags = Set(ModelKnowledgeTag.all).subtracting([ModelKnowledgeTag.fastIteration])
+
+    /// Newest runnable generation per family, ranked by evidenced knowledge, then fit; price only breaks ties.
+    /// Known families first, one per tier, unknown families fill gaps.
     static func automaticIDs(
         for task: GenerationTask,
         index: ModelCatalogIndex,
@@ -59,9 +63,10 @@ enum ModelSetupHeuristic {
         }
         let newest = ModelShortlist.rank(
             task: task,
-            requirements: ModelRequirements(),
+            requirements: ModelRequirements(tags: fitTags),
             candidates: pool.map { $0.candidate(for: task) },
-            profileTier: nil
+            profileTier: nil,
+            order: .evidenceFirst
         ).entries.filter { $0.isNewestGeneration }
         func isKnown(_ entry: ModelShortlist.Entry) -> Bool {
             index.listing(entry.candidate.id)?.isRecognizedFamily ?? false
@@ -95,7 +100,7 @@ struct ModelSetupState: Sendable {
     let setups: [ModelSetup]
     /// Union of every setup's members and effective models.
     let enabledIDs: Set<String>
-    /// Models an open project's approved route uses.
+    /// Models an open project's approved route uses or its user chose, preferred or for one generation.
     let protectedIDs: Set<String>
     let excludedIDs: Set<String>
     private let restrictedTasks: Set<GenerationTask>

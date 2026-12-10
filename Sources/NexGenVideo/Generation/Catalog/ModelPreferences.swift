@@ -181,7 +181,10 @@ final class ModelPreferences {
 
     /// Synchronous on the posting thread, so a catalog rebuild never leaves stale setups behind.
     private func observeSetupInputs() {
-        for name in [Notification.Name.modelCatalogChanged, .providerKeysChanged, .projectDocumentSetChanged] {
+        let names: [Notification.Name] = [
+            .modelCatalogChanged, .providerKeysChanged, .projectDocumentSetChanged, .projectModelChoicesChanged,
+        ]
+        for name in names {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
                 guard let self else { return }
                 if Thread.isMainThread {
@@ -193,10 +196,10 @@ final class ModelPreferences {
         }
     }
 
-    /// Only the input that changed is re-read: keys for activation, open projects for route protection.
+    /// Only the input that changed is re-read: keys for activation, open projects and their choices for protection.
     private func inputChanged(_ name: Notification.Name) {
         if name == .providerKeysChanged { ActivationCache.invalidate() }
-        if name == .projectDocumentSetChanged { cachedProtectedIDs = nil }
+        if name == .projectDocumentSetChanged || name == .projectModelChoicesChanged { cachedProtectedIDs = nil }
         invalidateSetups()
     }
 

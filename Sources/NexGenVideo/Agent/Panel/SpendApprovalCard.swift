@@ -268,10 +268,8 @@ struct SpendApprovalCard: View {
     private var offersProjectScope: Bool {
         guard let task = approval.modelTask, approval.modelRequirement == nil,
               let option = selectedOption, option.requiresCatalogAvailability else { return false }
-        let preferences = ModelPreferences.shared
         return ProjectModelRouting.canPrefer(
-            option.modelId, for: task, preferences: editor.projectModelPreferences,
-            state: preferences.state, isEnabled: { preferences.isEnabled($0) }
+            option.modelId, for: task, preferences: editor.projectModelPreferences, state: ModelPreferences.shared.state
         )
     }
 

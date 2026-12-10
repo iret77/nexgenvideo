@@ -22,6 +22,7 @@ struct ProjectModelRoutingTests {
         "fal-ai/veo3",
     ]
     private static let outsideSetup = "bytedance/seedance-2.0/text-to-video"
+    private static let outsideSetups: Set<String> = [outsideSetup, "fal-ai/bytedance/seedance/v1/pro/text-to-video"]
 
     private func catalog() throws -> ModelCatalog {
         let catalog = ModelCatalog()
@@ -83,11 +84,12 @@ struct ProjectModelRoutingTests {
         #expect(veo.setupDefaultID == Self.automatic[0])
         #expect(veo.problem == nil && !veo.fallsBack)
 
-        let enabledOutside = enabled.union([Self.outsideSetup])
         let outside = ProjectModelRouting.route(
             for: .videoFromText, preferences: ProjectModelPreferences([.videoFromText: Self.outsideSetup]),
-            state: state, isEnabled: { enabledOutside.contains($0) })
-        #expect(outside.source == .project && outside.modelID == Self.outsideSetup)
+            state: state, isEnabled: { enabled.contains($0) })
+        #expect(outside.source == .project && outside.modelID == Self.outsideSetup,
+                "a project's choice counts as enabled for the project, also outside the setup")
+        #expect(outside.problem == nil)
     }
 
     @Test("a preferred model that can't be used falls back to the setup default with the reason")
@@ -96,7 +98,6 @@ struct ProjectModelRoutingTests {
         let enabled = Set(Self.automatic)
         let cases: [(GenerationTask, String, ProjectModelRoute.Problem, String?)] = [
             (.videoFromText, "fal-ai/retired-model", .notInCatalog, Self.automatic[0]),
-            (.videoFromText, Self.outsideSetup, .notEnabled, Self.automatic[0]),
             (.music, "fal-ai/veo3", .taskUnsupported, nil),
         ]
         for (task, preferred, problem, fallback) in cases {
@@ -122,7 +123,7 @@ struct ProjectModelRoutingTests {
         #expect(unreadable.modelID == Self.automatic[0])
     }
 
-    @Test("Project Settings marks a fallback and offers only usable models")
+    @Test("Project Settings marks a fallback and offers the setup's models, then every other runnable one")
     func settingsProjection() throws {
         let state = try state()
         let enabled = Set(Self.automatic)
@@ -131,7 +132,9 @@ struct ProjectModelRoutingTests {
             preferences: preferences, state: state, catalogLoaded: true, isEnabled: { enabled.contains($0) })
         let row = try #require(projection.rows.first)
         #expect(projection.rows.count == 1 && row.task == .videoFromText)
-        #expect(row.choices.map(\.id) == Self.automatic)
+        #expect(Array(row.choices.map(\.id).prefix(Self.automatic.count)) == Self.automatic)
+        #expect(Set(row.choices.map(\.id).dropFirst(Self.automatic.count)) == Self.outsideSetups,
+                "runnable models outside the setup follow it")
         let warning = try #require(row.warning)
         let defaultName = try #require(row.setupDefaultName)
         #expect(warning.contains("retired-model can't be used."))
@@ -146,12 +149,13 @@ struct ProjectModelRoutingTests {
             preferences: ProjectModelPreferences(), state: state, catalogLoaded: true, isEnabled: { enabled.contains($0) })
         #expect(empty.rows.isEmpty)
         #expect(empty.addable.map(\.task) == [.videoFromText])
-        #expect(empty.addable.first?.choices.map(\.id) == Self.automatic)
+        #expect(empty.addable.first?.choices.map(\.id).count == Self.modelIDs.count)
+        #expect(Array(empty.addable.first?.choices.map(\.id).prefix(Self.automatic.count) ?? []) == Self.automatic)
     }
 
     // MARK: - list_models
 
-    @Test("list_models lists the project's preferred model first and as the default")
+    @Test("list_models lists the project's preferred model first and as binding")
     func listModelsHonorsPreference() async throws {
         let tools = try harness()
         tools.editor.projectModelPreferences = ProjectModelPreferences([.videoFromText: "fal-ai/veo3"])
@@ -159,8 +163,8 @@ struct ProjectModelRoutingTests {
         #expect(ids(response) == ["veo3", "bytedance/seedance-2.5/text-to-video",
                                   "kling-video/v2.5-turbo/pro/text-to-video", "minimax/hailuo-02/standard/text-to-video"])
         let first = try #require((response["models"] as? [[String: Any]])?.first)
-        #expect(first["default"] as? Bool == true && first["projectPreference"] as? Bool == true)
-        #expect(response["default_source"] as? String == "project")
+        #expect(first["projectPreference"] as? Bool == true)
+        #expect(response["choice"] as? String == "project")
         let preference = try #require(response["project_preference"] as? [String: Any])
         #expect(preference["model"] as? String == "veo3" && preference["usable"] as? Bool == true)
         #expect((response["pick"] as? String)?.contains("propose_model") == true)
@@ -168,23 +172,40 @@ struct ProjectModelRoutingTests {
         let summary = try await listModels(tools, [:])
         let setup = try #require((summary["setups"] as? [[String: Any]])?.first)
         #expect((setup["models"] as? [String])?.first == "veo3")
-        #expect(setup["default_source"] as? String == "project")
+        #expect(setup["choice"] as? String == "project")
     }
 
-    @Test("list_models falls back to the setup default and reports why the preference can't be used")
-    func listModelsReportsFallback() async throws {
+    @Test("a preferred model outside the setup is listed first, usable and routed in the project")
+    func preferenceOutsideSetupIsUsable() async throws {
         let tools = try harness()
         tools.editor.projectModelPreferences = ProjectModelPreferences([.videoFromText: Self.outsideSetup])
         let response = try await listModels(tools, ["task": "video_from_text"])
+        #expect(ids(response) == ([Self.outsideSetup] + Self.automatic).map(ModelCatalog.deriveLogicalId))
+        #expect(response["choice"] as? String == "project")
+        let preference = try #require(response["project_preference"] as? [String: Any])
+        #expect(preference["usable"] as? Bool == true)
+        let search = try await listModels(tools, ["task": "video_from_text", "capabilities": ["native_audio"]])
+        let outside = try #require((search["models"] as? [[String: Any]])?.first {
+            $0["id"] as? String == ModelCatalog.deriveLogicalId(Self.outsideSetup)
+        })
+        #expect(outside["inSetup"] as? Bool == false && outside["usable"] as? Bool == true)
+        #expect(tools.executor.routedModelID(for: .videoFromText, editor: tools.editor) == Self.outsideSetup)
+    }
+
+    @Test("list_models falls back to a pick by fit and reports why the preference can't be used")
+    func listModelsReportsFallback() async throws {
+        let tools = try harness()
+        tools.editor.projectModelPreferences = ProjectModelPreferences([.videoFromText: "fal-ai/retired-model"])
+        let response = try await listModels(tools, ["task": "video_from_text"])
         #expect(ids(response) == Self.automatic.map(ModelCatalog.deriveLogicalId))
-        #expect(response["default_source"] as? String == "setup")
+        #expect(response["choice"] as? String == "fit")
         let preference = try #require(response["project_preference"] as? [String: Any])
         #expect(preference["usable"] as? Bool == false)
-        #expect(preference["reason"] as? String == "not_enabled")
-        #expect((preference["note"] as? String)?.contains("setup default applies") == true)
+        #expect(preference["reason"] as? String == "not_in_catalog")
+        #expect((preference["note"] as? String)?.contains("pick from the setup by fit") == true)
 
         let plain = try await listModels(try harness(), ["task": "video_from_text"])
-        #expect(plain["default_source"] as? String == "setup")
+        #expect(plain["choice"] as? String == "fit")
         #expect(plain["project_preference"] == nil)
     }
 
@@ -210,7 +231,7 @@ struct ProjectModelRoutingTests {
         #expect(pick(available: ["fal-ai/other"]) == "catalog-first", "the tool doesn't offer the routed model")
 
         tools.editor.projectModelPreferences = ProjectModelPreferences([.videoFromText: Self.outsideSetup])
-        #expect(pick() == Self.automatic[0], "a preference outside the user's setups falls back to the setup default")
+        #expect(pick() == Self.outsideSetup, "a preference outside the user's setups is binding in the project")
         tools.editor.projectModelPreferences = ProjectModelPreferences([.videoFromText: "fal-ai/retired-model"])
         #expect(pick() == Self.automatic[0], "a preference missing from the catalog falls back to the setup default")
     }
@@ -395,7 +416,7 @@ struct ProjectModelRoutingTests {
                 "a pick that only matches the setup default keeps overriding")
         #expect(!released("fal-ai/veo3", ProjectModelPreferences([.videoFromText: Self.automatic[1]])),
                 "another preferred model leaves the pick")
-        #expect(!released(Self.outsideSetup, ProjectModelPreferences([.videoFromText: Self.outsideSetup])),
+        #expect(!released("fal-ai/retired-model", ProjectModelPreferences([.videoFromText: "fal-ai/retired-model"])),
                 "a preference that can't be used doesn't route, so the pick stays")
     }
 
@@ -487,17 +508,15 @@ struct ProjectModelRoutingTests {
     @Test("Always in This Project is offered only for a model the use case can prefer and doesn't prefer yet")
     func alwaysScopeIsOfferedOnlyWhenItChangesSomething() throws {
         let state = try state()
-        let enabled = Set(Self.automatic)
         func offers(_ id: String, _ task: GenerationTask = .videoFromText,
                     _ preferences: ProjectModelPreferences = ProjectModelPreferences()) -> Bool {
-            ProjectModelRouting.canPrefer(id, for: task, preferences: preferences, state: state,
-                                          isEnabled: { enabled.contains($0) })
+            ProjectModelRouting.canPrefer(id, for: task, preferences: preferences, state: state)
         }
         #expect(offers("fal-ai/veo3"))
         #expect(!offers("fal-ai/veo3", .videoFromText, ProjectModelPreferences([.videoFromText: "fal-ai/veo3"])),
                 "already the project's preference")
         #expect(offers(Self.automatic[0], .videoFromText, ProjectModelPreferences([.videoFromText: "fal-ai/veo3"])))
-        #expect(!offers(Self.outsideSetup), "not in the user's setups")
+        #expect(offers(Self.outsideSetup), "a runnable model outside the user's setups")
         #expect(!offers("fal-ai/retired-model"), "not in the catalog")
         #expect(!offers("fal-ai/veo3", .music), "doesn't serve the use case")
     }
@@ -543,14 +562,14 @@ struct ProjectModelRoutingTests {
         #expect(tools.editor.agentService.pendingDialog == nil)
     }
 
-    @Test("propose_model refuses a model that isn't usable for the task and names the usable ones")
+    @Test("propose_model refuses a model that can't run the task and names the runnable ones")
     func proposeModelRefusesUnusableModel() async throws {
         let tools = try harness()
         let result = await tools.runRaw("propose_model", args: [
-            "task": "video_from_text", "model": Self.outsideSetup, "reason": "It is cheaper.",
+            "task": "video_from_text", "model": "fal-ai/retired-model", "reason": "It renders native audio.",
         ])
         #expect(result.isError)
-        #expect(ToolHarness.textOf(result).contains("Usable models: bytedance/seedance-2.5/text-to-video"))
+        #expect(ToolHarness.textOf(result).contains("Runnable models: bytedance/seedance-2.5/text-to-video"))
         #expect(tools.editor.agentService.pendingDialog == nil)
     }
 
@@ -567,7 +586,8 @@ struct ProjectModelRoutingTests {
         #expect(dialog.intro == "The brief needs a premium camera move.")
         let plan = try #require(dialog.modelChoice)
         #expect(plan.task == .videoFromText)
-        #expect(plan.modelIDs == Self.automatic)
+        #expect(Array(plan.modelIDs.prefix(Self.automatic.count)) == Self.automatic)
+        #expect(Set(plan.modelIDs.dropFirst(Self.automatic.count)) == Self.outsideSetups)
         #expect(plan.proposedID == "fal-ai/kling-video/v2.5-turbo/pro/text-to-video")
         #expect(plan.currentID == Self.automatic[0])
         #expect(dialog.sections.map(\.id) == ["model", "scope"])
