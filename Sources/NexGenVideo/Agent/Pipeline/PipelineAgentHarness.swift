@@ -915,7 +915,9 @@ final class PipelineAgentHarness {
                 treatmentCreationPath = nil
                 return
             }
-            if treatmentCreationPath == nil {
+            let variants = try TreatmentVariants.load(dataRoot: dataRoot)
+            let creationPath = effectiveTreatmentCreationPath(variants: variants)
+            if creationPath == nil {
                 guard dialog.workflowDecision == .treatmentPath else {
                     throw ToolError(
                         "Before requesting any treatment text, present the Treatment path choice: agent_proposal first (recommended), then user_supplied, with workflowDecision=treatment_path. The user is never required to upload a treatment."
@@ -929,15 +931,32 @@ final class PipelineAgentHarness {
                     "The Treatment path is already chosen. Continue with that path instead of asking again."
                 )
             }
+            if dialog.workflowDecision == .treatmentVariant {
+                guard let variants else {
+                    throw ToolError(
+                        "Record the story variants with record_story_variants first. The user picks between cards visible in the Treatment workspace, never between bare labels."
+                    )
+                }
+                try variants.validateSelectionDialog(dialog)
+                return
+            }
             if dialog.workflowDecision != nil {
                 throw ToolError(
                     "The declared workflow decision is not valid during Treatment."
                 )
             }
-            if treatmentCreationPath == .agentProposal,
+            if creationPath == .agentProposal,
                (dialog.fileIntake != nil || dialog.textField?.multiline == true) {
                 throw ToolError(
                     "The user chose an agent-proposed treatment. Create 2–3 variants from the approved analysis, lyrics, Brief, and Production Design; do not request a treatment upload or long-form treatment text."
+                )
+            }
+            if creationPath == .agentProposal, dialog.sections.contains(where: {
+                if case .choices = $0.kind { return true }
+                return false
+            }) {
+                throw ToolError(
+                    "Choices between story candidates belong in the Treatment workspace. Record them with record_story_variants, then ask with workflowDecision=treatment_variant; do not offer story content as bare labels."
                 )
             }
         case "storyboard":
@@ -969,6 +988,39 @@ final class PipelineAgentHarness {
                     "The declared workflow decision is not valid during \(PhaseDisplay.label(phase))."
                 )
             }
+        }
+    }
+
+    /// A recorded variant set proves the agent-proposal path, so a relaunch does not ask for it again.
+    private func effectiveTreatmentCreationPath(variants: TreatmentVariants?) -> TreatmentCreationPath? {
+        treatmentCreationPath ?? (variants == nil ? nil : .agentProposal)
+    }
+
+    func guardStoryVariants(editor: EditorViewModel, dataRoot: URL) throws {
+        let prepared = try PipelinePhaseAccess.prepare(
+            dataRoot: dataRoot,
+            declaredPack: editor.declaredPluginName,
+            declaredBinding: editor.declaredPluginBinding,
+            declaredProductionContract: editor.declaredProductionContract
+        )
+        guard let contract = prepared.contract,
+              prepared.packName == "musicvideo" || contract.manifest.contractID == "core.production.v2" else {
+            throw ToolError("Story variants belong to the Treatment phase of a production workflow.")
+        }
+        if let running = editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: dataRoot) {
+            throw ToolError("Wait for \(PhaseDisplay.label(running)) to finish before recording story variants.")
+        }
+        let snapshot = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: prepared.order)
+        guard snapshot.nextPhase == "treatment" else {
+            throw ToolError("Story variants can be recorded only during Treatment.")
+        }
+        guard TreatmentStore.versions(dataRoot: dataRoot).isEmpty else {
+            throw ToolError("A treatment already exists. Offer continue, revise, or restart instead of new variants.")
+        }
+        switch effectiveTreatmentCreationPath(variants: try TreatmentVariants.load(dataRoot: dataRoot)) {
+        case .agentProposal, .custom: return
+        case .userSupplied: throw ToolError("The user supplies this treatment; do not propose variants.")
+        case nil: throw ToolError("Present the Treatment path choice with workflowDecision=treatment_path before recording variants.")
         }
     }
 
