@@ -165,7 +165,8 @@ struct ListModelsTaskTests {
         #expect(models(audio).map { $0["inSetup"] as? Bool } == [true, true, false])
         #expect(models(audio).map { $0["usable"] as? Bool } == [true, true, false])
         #expect(models(audio).allSatisfy { ($0["capabilityTags"] as? [String])?.contains("native_audio") == true })
-        #expect((audio["note"] as? String)?.contains("Settings → Models") == true)
+        #expect((audio["note"] as? String)?.contains("propose_model") == true,
+                "a model outside the setup is proposed to the user, who chooses it for this generation or project")
 
         let premium = try await body(tools, ["task": "video_from_text", "tier": "premium"])
         #expect(ids(premium) == ["kling-video/v2.5-turbo/pro/text-to-video", "bytedance/seedance/v1/pro/text-to-video"])
