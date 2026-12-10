@@ -288,6 +288,8 @@ enum ProductionV2OwnerAcceptance {
         let flow = try await MusicvideoHostFlowAcceptance.start(track: song, lyrics: nil, binding: binding,
             evidenceURL: output.appendingPathComponent("startup"), nativeCreation: true)
         try await flow.runAnalysis { $0.registerAudioDecoder(AVFoundationAudioDecoder()) }
+        try await PackSurfaceStatRowAcceptance.run(editor: flow.editor,
+            projectWindow: flow.document.windowControllers.first?.window, output: output.appendingPathComponent("stat-row"))
         guard let url = AudioProjectLayout.expectedAnalysisArtifactURL(dataRoot: flow.dataRoot),
               let object = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any],
               let sections = object["sections"] as? [[String: Any]], !sections.isEmpty else { throw GateBlocked("The actual song analysis contains no measured sections.") }
