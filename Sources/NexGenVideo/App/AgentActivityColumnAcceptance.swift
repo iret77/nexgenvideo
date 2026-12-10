@@ -149,7 +149,9 @@ enum AgentActivityColumnAcceptance {
                     }
                 } else {
                     if let maxLines, lines > maxLines { problems.append("\(name) takes \(lines) lines instead of at most \(maxLines)") }
-                    let longest = text.split(whereSeparator: \.isWhitespace)
+                    // A line may break between words and after a hyphen (Unicode line breaking), so a hyphenated
+                    // compound such as "Beat-Raster" wraps between its parts without breaking a word.
+                    let longest = text.replacingOccurrences(of: "-", with: "- ").split(whereSeparator: \.isWhitespace)
                         .map { measure(String($0), size: spec.size, weight: spec.weight, scale: scale).width }.max() ?? 0
                     if longest > rect.width + tolerance { problems.append("\(name) wraps inside a word") }
                 }
