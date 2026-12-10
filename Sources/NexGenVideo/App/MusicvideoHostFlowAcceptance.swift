@@ -43,14 +43,15 @@ final class MusicvideoHostFlowAcceptance {
 
     static func start(track: URL, lyrics: URL?, binding: ProjectPackBinding, evidenceURL: URL,
                       toolExecutorFactory: (@MainActor (EditorViewModel) -> ToolExecutor)? = nil,
-                      nativeCreation: Bool = false) async throws -> MusicvideoHostFlowAcceptance {
+                      nativeCreation: Bool = false, startResolution: QualityPreset? = nil) async throws -> MusicvideoHostFlowAcceptance {
         try FileManager.default.createDirectory(at: evidenceURL, withIntermediateDirectories: true)
         let runtime = RecordingRuntime(backend: .claudeCode)
         let home: URL
         let document: VideoProject
         if nativeCreation {
             let created = try await NativeNewMusicvideoAcceptance.create(
-                service: makeService(runtime, toolExecutorFactory: toolExecutorFactory), binding: binding, output: evidenceURL)
+                service: makeService(runtime, toolExecutorFactory: toolExecutorFactory), binding: binding, output: evidenceURL,
+                resolution: startResolution)
             document = created.0
             home = created.1
         } else {
@@ -284,14 +285,48 @@ final class MusicvideoHostFlowAcceptance {
                              beforeBriefApproval: (@MainActor (EditorViewModel) async throws -> Void)? = nil) async throws {
         try await tool("record_affect", ["detected": [["tag": "meditative", "weight": 1.0]],
             "basis": "inferred", "rationale": "Supplied acceptance interpretation; no live LLM inference."])
-        try await tool("write_brief", ["mission": "single_release", "target_platform": "YouTube",
+        var brief: [String: Any] = ["mission": "single_release", "target_platform": "YouTube",
             "aspect_ratio": "16:9", "project_mode": "section", "concept_type": conceptType.rawValue,
-            "visual_medium": "live_action_realistic", "figures": "none", "lyrics_integration": "metaphorical",
-            "final_resolution": finalResolution.rawValue])
+            "visual_medium": "live_action_realistic", "figures": "none", "lyrics_integration": "metaphorical"]
+        let productionV2 = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: editor.declaredPluginBinding,
+            expectedProductionContract: editor.declaredProductionContract)?.isProductionV2 == true
+        if productionV2 {
+            try await requireProjectResolutionBinding(finalResolution)
+        } else {
+            brief["final_resolution"] = finalResolution.rawValue
+        }
+        try await tool("write_brief", brief)
+        if productionV2 {
+            let written = try YAMLArtifactStore(dataRoot: dataRoot).load(Brief.self, at: PipelineLayout.briefFile)
+            try require(written.finalResolution == finalResolution,
+                "The written Brief's final_resolution \(written.finalResolution.rawValue) differs from the project's \(finalResolution.rawValue)")
+            transitions.append("brief.final_resolution bound to the project resolution \(finalResolution.rawValue)")
+        }
         try await finishBriefObservation(beforeBriefApproval, reanalyze: reconfirmRangeAfterReanalysis, sectionLabels: sectionLabels, finalResolution: finalResolution, conceptType: conceptType)
         try await approve("brief")
         try await waitForHandoff("production_design")
         try require(editor.productionSelectedPhase == "production_design", "Brief approval left the old phase selected")
+    }
+
+    /// The project's resolution decides the Brief; the host refuses any Brief question that asks for it again.
+    private func requireProjectResolutionBinding(_ resolution: VideoResolution) async throws {
+        if nativeProjectCreation == nil,
+           BriefResolutionBinding.resolution(width: editor.timeline.width, height: editor.timeline.height) != resolution {
+            let preset: QualityPreset = resolution == .res720p ? .hd720 : .fullHD
+            let size = preset.resolution(currentWidth: editor.timeline.width, currentHeight: editor.timeline.height)
+            editor.applyTimelineSettings(fps: editor.timeline.fps, width: size.width, height: size.height)
+        }
+        try require(BriefResolutionBinding.resolution(width: editor.timeline.width, height: editor.timeline.height) == resolution,
+            "The resolution set before Start Production is not \(resolution.rawValue)")
+        let pending = service.pendingDialog?.id
+        let question = await ToolExecutor(editor: editor).execute(name: "show_dialog", args: [
+            "title": "Figures, budget and resolution",
+            "sections": [["id": "final_resolution", "label": "Final resolution", "type": "choices", "allowsCustom": true,
+                "options": [["id": "res_720p", "label": "720p"], ["id": "res_1080p", "label": "1080p"]]]],
+        ])
+        let refusal = question.content.compactMap { if case .text(let text) = $0 { text } else { nil } }.joined(separator: "\n")
+        try require(question.isError && refusal.contains("bound to the project resolution") && service.pendingDialog?.id == pending,
+            "A Brief dialog asked again for the resolution the project already set")
     }
 
     func finishPreviousWorkflowIntake(historyFingerprint: String, storySHA256: String,
@@ -806,7 +841,7 @@ extension MusicvideoHostFlowAcceptance {
                   appliedByUI.header.inputs.contains(newReceipt) else { throw Failure("Native Apply did not materialize the current full-song selection before the Brief writer") }
             let appliedRangeFromUI = try retain(PlaybackRangeV1.currentPath, as: "playback-reanalysis-native-applied-range.json")
             try await tool("write_brief", ["mission": "single_release", "target_platform": "YouTube", "aspect_ratio": "16:9", "project_mode": "section",
-                "concept_type": conceptType.rawValue, "visual_medium": "live_action_realistic", "figures": "none", "lyrics_integration": "metaphorical", "final_resolution": finalResolution.rawValue])
+                "concept_type": conceptType.rawValue, "visual_medium": "live_action_realistic", "figures": "none", "lyrics_integration": "metaphorical"])
             let applied = try retain(PlaybackRangeV1.currentPath, as: "playback-reanalysis-applied-range.json")
             _ = try capture("explicit-full-song-current")
             transitions.append("native reanalysis: Analysis approved again; range explicitly reconfirmed")

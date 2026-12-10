@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import NexGenVideo
 
+@MainActor
 @Suite("Treatment story variants")
 struct TreatmentVariantsTests {
     private func variant(_ id: String, _ title: String) -> [String: Any] {

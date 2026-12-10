@@ -899,6 +899,15 @@ final class PipelineAgentHarness {
                     "Wait for \(PhaseDisplay.label(running)) to finish before presenting the analysis decision."
                 )
             }
+        case "brief":
+            if dialog.purpose == .chatClarification, BriefResolutionBinding.asksForResolution(dialog) {
+                throw ToolError(
+                    "The Brief's final_resolution is bound to the project resolution set in Project Settings. Do not ask for a resolution or offer resolution options; a change goes through Project Settings."
+                )
+            }
+            if dialog.workflowDecision != nil {
+                throw ToolError("The declared workflow decision is not valid during \(PhaseDisplay.label(phase)).")
+            }
         case "treatment":
             let hasTreatment = !TreatmentStore.versions(dataRoot: dataRoot).isEmpty
             if hasTreatment {

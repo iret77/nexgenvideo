@@ -19,6 +19,18 @@ struct PipelineAgentDecisionContextTests {
         try fixture.editor.pipelineAgentHarness.guardAgentDecision(dialog, editor: fixture.editor)
     }
 
+    @Test func briefRefusesAskingForTheProjectResolutionAgain() throws {
+        let fixture = try makeCore()
+        defer { fixture.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: fixture.home) }
+        let question = try AgentDialog.parse(["title": "Figures, budget and resolution", "sections": [
+            ["id": "output", "label": "Output", "type": "choices", "options": [["id": "a", "label": "720p"], ["id": "b", "label": "1080p"]]],
+        ]])
+        #expect(throws: ToolError.self) {
+            try fixture.editor.pipelineAgentHarness.guardAgentDecision(question, editor: fixture.editor)
+        }
+        try fixture.editor.pipelineAgentHarness.guardAgentDecision(clarification(), editor: fixture.editor)
+    }
+
     @Test func changedCoreDeclarationCannotFallBackToAnUnrestrictedDialog() throws {
         let fixture = try makeCore()
         defer { fixture.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: fixture.home) }

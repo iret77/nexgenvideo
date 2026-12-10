@@ -287,7 +287,7 @@ enum ProductionV2OwnerAcceptance {
         let song = output.appendingPathComponent("owner-song.wav")
         try writeSong(to: song, duration: 8)
         let flow = try await MusicvideoHostFlowAcceptance.start(track: song, lyrics: nil, binding: binding,
-            evidenceURL: output.appendingPathComponent("startup"), nativeCreation: true)
+            evidenceURL: output.appendingPathComponent("startup"), nativeCreation: true, startResolution: .hd720)
         try await flow.runAnalysis { $0.registerAudioDecoder(AVFoundationAudioDecoder()) }
         guard let url = AudioProjectLayout.expectedAnalysisArtifactURL(dataRoot: flow.dataRoot),
               let object = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any],
