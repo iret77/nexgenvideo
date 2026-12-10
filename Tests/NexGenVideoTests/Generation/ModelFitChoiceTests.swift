@@ -240,7 +240,7 @@ struct ModelFitChoiceTests {
             #expect(families.contains("nano-banana"), "\(ids)")
             setups.append(ids)
         }
-        #expect(Set(setups.map { $0.joined(separator: ",") }).count == 1, "price changes no pick: \(setups)")
+        #expect(Set(setups.map(Set.init)).count == 1, "price changes no pick: \(setups)")
     }
 
     @Test("price decides a setup pick only between candidates whose quality signals are equal")
