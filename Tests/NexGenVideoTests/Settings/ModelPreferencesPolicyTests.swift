@@ -435,6 +435,34 @@ struct ModelPreferencesPolicyTests {
         }
     }
 
+    @Test("a project's preferred and one-time models count as enabled while it holds them")
+    func chosenModelsAreProtected() throws {
+        try ModelSetupFixture.withDefaults { defaults in
+            let editor = EditorViewModel()
+            let prefs = ModelPreferences(
+                defaults: defaults,
+                setupSource: { ModelSetupFixture.index() },
+                routeProtection: { ModelRouteProtection.chosenModelIDs(editor: editor) }
+            )
+            #expect(!prefs.isEnabled("seedance/2.0"))
+            editor.setPreferredModel("seedance/2.0", for: .videoFromText)
+            #expect(prefs.isEnabled("seedance/2.0"), "a preferred model outside the setup is usable in the project")
+            #expect(prefs.setup(for: task)?.modelIDs == ModelSetupFixture.automatic, "protection never edits a setup")
+            editor.setPreferredModel(nil, for: .videoFromText)
+            #expect(!prefs.isEnabled("seedance/2.0"))
+
+            let session = UUID()
+            let service = editor.agentService
+            service.rememberOneTimeModelChoice(
+                OneTimeModelChoice(sessionID: session, task: .videoFromText, modelID: "kling/v2-std"))
+            #expect(prefs.isEnabled("kling/v2-std"), "a This Time Only choice is usable for its job")
+            let job = UUID()
+            #expect(service.reserveOneTimeModelChoice(for: .videoFromText, sessionID: session, job: job) == "kling/v2-std")
+            service.finishOneTimeModelJob(job, succeeded: true)
+            #expect(!prefs.isEnabled("kling/v2-std"))
+        }
+    }
+
     @Test("an existing route keeps its catalog route live although setups leave the model out")
     func protectedRouteStaysLive() throws {
         try ModelSetupFixture.withDefaults { defaults in

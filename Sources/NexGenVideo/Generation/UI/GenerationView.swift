@@ -304,8 +304,7 @@ struct GenerationView: View {
         guard let tasks = preferences.state.index.listing(id)?.tasks,
               let task = requestTasks.first(where: { tasks.contains($0) }) ?? tasks.first,
               ProjectModelRouting.canPrefer(
-                  id, for: task, preferences: editor.projectModelPreferences, state: preferences.state,
-                  isEnabled: { preferences.isEnabled($0) }
+                  id, for: task, preferences: editor.projectModelPreferences, state: preferences.state
               ) else { return nil }
         return (id, task)
     }

@@ -120,7 +120,11 @@ enum SettingsOwnerAcceptance {
         }
         let local = LocalState(defaults: defaults, directory: directory)
         for name in ["cache.bin", "index.bin", "model.bin"] { try Data(repeating: 7, count: 128).write(to: local.file(name)) }
-        let preferences = ModelPreferences(defaults: defaults)
+        // The project whose Project Settings choose a preferred model; its choices count as enabled like an open project's.
+        let projectEditor = EditorViewModel()
+        let preferences = ModelPreferences(
+            defaults: defaults, routeProtection: { ModelRouteProtection.chosenModelIDs(editor: projectEditor) }
+        )
         let catalog = ModelCatalog(preferences: preferences)
         guard let entry = FalModelRegistry.model(for: "fal-ai/qwen-image")?.entry,
               let companion = FalModelRegistry.model(for: "fal-ai/flux/dev")?.entry else { throw GateBlocked("The actual image adapter fixture is missing.") }
@@ -243,6 +247,8 @@ enum SettingsOwnerAcceptance {
             guard ModelPreferences(defaults: defaults).manualSetups[.imageConcept] == [companion.id] else {
                 throw GateBlocked("The manual setup did not persist.")
             }
+            try await preferredModelOutsideSetup(entry.id, editor: projectEditor, services: services, catalog: catalog,
+                                                 driver: driver, settings: window)
             try await driver.click(setupProbe + ".automatic", in: window)
             try await driver.wait("model re-enabled in actual generation candidates") {
                 services.preferences.isEnabled(entry.id) && catalog.productionRouteCandidates(activation: services.activation()).contains {
@@ -421,6 +427,55 @@ enum SettingsOwnerAcceptance {
               root.hasPrefix(expected), root.hasSuffix("/NexGenVideo/Plugins"),
               home.standardizedFileURL.path != String(cString: actualHome) else {
             throw GateBlocked("The platform did not isolate its pack installation directory. No pack was changed.")
+        }
+    }
+
+    /// Project Settings offers a runnable model outside the setup; preferring it makes it usable in that project.
+    private static func preferredModelOutsideSetup(_ modelID: String, editor: EditorViewModel, services: SettingsServices,
+                                                   catalog: ModelCatalog, driver: ProductionVisualSourcesDriver,
+                                                   settings: NSWindow) async throws {
+        let preferences = services.preferences
+        let task = GenerationTask.imageConcept
+        func live() -> Bool {
+            catalog.productionRouteCandidates(activation: services.activation()).contains {
+                $0.modelID == modelID && $0.candidate.providerActivated && $0.candidate.liveAvailable
+            }
+        }
+        guard preferences.setup(for: task)?.modelIDs.contains(modelID) == false, !preferences.isEnabled(modelID), !live() else {
+            throw GateBlocked("The model outside the setup was already usable.")
+        }
+        let name = ProjectModelRouting.displayName(modelID, index: preferences.state.index)
+        let host = NSHostingView(rootView: ProjectModelPreferencesSection(modelPreferences: preferences, catalog: catalog)
+            .padding(AppTheme.Spacing.lg)
+            .interfaceStyle().environment(editor)
+            .frame(width: AppTheme.Acceptance.inspectorViewport.width, height: AppTheme.Acceptance.inspectorViewport.height))
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: AppTheme.Acceptance.inspectorViewport),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+            settings.makeKeyAndOrderFront(nil)
+        }
+        try await driver.wait("project settings offer a preferred model") {
+            probe("project.settings.preferredModel.add", in: window) != nil
+        }
+        try await driver.menu("project.settings.preferredModel.add", path: [task.sectionTitle, name], in: window)
+        try await driver.wait("preferred model outside the setup is usable in the project") {
+            editor.projectModelPreferences.modelID(for: task) == modelID && preferences.isEnabled(modelID) && live()
+                && driver.text("project.settings.preferredModel." + task.rawValue, in: window) == name
+                && probe("project.settings.preferredModel.fallback." + task.rawValue, in: window) == nil
+                && preferences.setup(for: task)?.modelIDs.contains(modelID) == false
+        }
+        try driver.capture("project-preferred-model", target: window)
+        editor.setPreferredModel(nil, for: task)
+        try await driver.wait("cleared preference leaves the model outside generation") {
+            !preferences.isEnabled(modelID) && !live()
         }
     }
 

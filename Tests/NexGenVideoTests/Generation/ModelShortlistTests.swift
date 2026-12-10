@@ -294,6 +294,31 @@ struct ModelShortlistTests {
             == [.verifiedKnowledge, .researchedKnowledge, .unratedKnowledge, .unratedKnowledge])
     }
 
+    @Test("without a request, evidenced knowledge ranks before card fit; with one, card fit ranks first")
+    func evidenceFirstOrder() {
+        let candidates: [ModelShortlistCandidate] = [
+            ModelShortlistCandidate(
+                id: "a/researched-fit", identity: identity("wan", "3.0"), task: .videoFromText,
+                card: ModelFamilyCard(familyKey: "wan", strengths: ["Claim"], tags: [ModelKnowledgeTag.nativeAudio],
+                                      source: "https://example.com", confidence: .researched),
+                price: 0.01
+            ),
+            ModelShortlistCandidate(
+                id: "b/verified", identity: identity("seedance", "2.5"), task: .videoFromText,
+                card: ModelFamilyCard(familyKey: "seedance", strengths: ["Claim"], source: "owner", confidence: .verified),
+                price: 9
+            ),
+        ]
+        let requirements = ModelRequirements(tags: [ModelKnowledgeTag.nativeAudio])
+        func ranked(_ order: ModelShortlistOrder) -> [String] {
+            ModelShortlist.rank(
+                task: .videoFromText, requirements: requirements, candidates: candidates, profileTier: nil, order: order
+            ).rankedIDs
+        }
+        #expect(ranked(.evidenceFirst) == ["b/verified", "a/researched-fit"])
+        #expect(ranked(.requestFit) == ["a/researched-fit", "b/verified"])
+    }
+
     @Test("price only breaks ties, and an unknown or invalid price sorts last")
     func priceIsOnlyATieBreak() {
         let candidates: [ModelShortlistCandidate] = [

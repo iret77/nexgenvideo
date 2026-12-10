@@ -162,7 +162,15 @@ enum ModelShortlistExclusion: String, Codable, Sendable {
     case nativeAudioUnsupported = "native_audio_unsupported"
 }
 
-/// Order: hard filters, tier fit, card fit, newest generation, evidenced knowledge, price, endpoint id.
+/// How eligible candidates are ordered after the hard filters; price and endpoint id only break ties.
+enum ModelShortlistOrder: Sendable {
+    /// A request: tier fit, card fit, newest generation, evidenced knowledge.
+    case requestFit
+    /// A setup without a request: tier fit, evidenced knowledge, card fit, newest generation.
+    case evidenceFirst
+}
+
+/// Order: hard filters, then `ModelShortlistOrder`, price, endpoint id.
 struct ModelShortlist: Sendable, Equatable {
     struct Entry: Sendable, Equatable {
         let candidate: ModelShortlistCandidate
@@ -202,7 +210,8 @@ struct ModelShortlist: Sendable, Equatable {
         task: GenerationTask,
         requirements: ModelRequirements,
         candidates: [ModelShortlistCandidate],
-        profileTier: ModelTier?
+        profileTier: ModelTier?,
+        order: ModelShortlistOrder = .requestFit
     ) -> ModelShortlist {
         var eligible: [ModelShortlistCandidate] = []
         var excluded: [Excluded] = []
@@ -227,7 +236,7 @@ struct ModelShortlist: Sendable, Equatable {
                 price: candidate.price.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
             )
         }
-        let entries = scored.sorted { precedes($0, $1) }.map { item in
+        let entries = scored.sorted { precedes($0, $1, order: order) }.map { item in
             Entry(
                 candidate: item.candidate,
                 reasons: reasons(for: item, profileTier: profileTier),
@@ -311,8 +320,9 @@ struct ModelShortlist: Sendable, Equatable {
         }
     }
 
-    private static func precedes(_ lhs: Scored, _ rhs: Scored) -> Bool {
+    private static func precedes(_ lhs: Scored, _ rhs: Scored, order: ModelShortlistOrder) -> Bool {
         if lhs.tierDistance != rhs.tierDistance { return lhs.tierDistance < rhs.tierDistance }
+        if order == .evidenceFirst, lhs.knowledgeRank != rhs.knowledgeRank { return lhs.knowledgeRank < rhs.knowledgeRank }
         if lhs.matchedTags.count != rhs.matchedTags.count { return lhs.matchedTags.count > rhs.matchedTags.count }
         if lhs.isNewest != rhs.isNewest { return lhs.isNewest }
         if lhs.knowledgeRank != rhs.knowledgeRank { return lhs.knowledgeRank < rhs.knowledgeRank }

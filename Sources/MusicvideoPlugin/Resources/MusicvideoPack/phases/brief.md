@@ -20,7 +20,7 @@ Use estimate_cost for proven money, provider credits in their own units, unknown
 
 Offer chord/stem use only when the approved analysis actually produced those data; an absent optional stage is not a new failure. Never claim chord or lyric timing was computed from a nonempty-looking label. Surface real failed/degraded stages accurately. Check contradictions among concept, figures, medium, mode, target and executable model choices without inventing another startup interview.
 
-Call list_models with task="image_concept", or task="image_edit" when the image must use reference images, before choosing an image offering. Use the first runnable model of that setup unless the image needs a reference, ratio or output capability it lacks; then search with the list_models tag filters and state the reason. A model name never proves availability.
+Call list_models with task="image_concept", or task="image_edit" when the image must use reference images, before choosing an image offering. Pick from that setup by fit: drop models lacking a reference, ratio or output capability the image needs, then choose by knowledge card and tier (pass needs such as text-rendering or photoreal to rank them), and state the reason in one sentence. A project's preferred model is binding; when no card says enough, call propose_model. A model name never proves availability.
 
 ## Canonical publication
 

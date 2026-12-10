@@ -41,7 +41,12 @@ final class EditorViewModel {
     }
     var mediaManifest = MediaManifest()
     var generationLog = GenerationLog()
-    var projectModelPreferences = ProjectModelPreferences()
+    var projectModelPreferences = ProjectModelPreferences() {
+        didSet {
+            guard oldValue.entries != projectModelPreferences.entries else { return }
+            NotificationCenter.default.post(name: .projectModelChoicesChanged, object: self)
+        }
+    }
 
     // MARK: - Panel focus
 
@@ -2015,6 +2020,9 @@ final class EditorViewModel {
     var requestedLUTClipID: String?
 
     @ObservationIgnored var captionTranscriptionClient = CaptionTranscriptionClient.live
+    @ObservationIgnored var confirmReplacingUnreadableModelPreferences: @MainActor () -> Bool = {
+        EditorViewModel.confirmReplacingUnreadableModelPreferencesWithAlert()
+    }
     var generationPanelServicesOverride: GenerationPanelServices?
     @ObservationIgnored var mediaPanelSelectionAnchor: String?
 

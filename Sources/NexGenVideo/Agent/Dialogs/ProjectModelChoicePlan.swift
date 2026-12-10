@@ -72,10 +72,23 @@ struct ProjectModelChoicePlan: Codable, Equatable, Sendable {
         return Decision(modelID: modelID, scope: scope)
     }
 
+    /// The answer checked against what can run now: a waiting or restored dialog may offer a model that no longer can.
+    func decision(from selections: [String: Set<String>], index: ModelCatalogIndex) throws -> Decision {
+        let decision = try decision(from: selections)
+        if let problem = ProjectModelRouting.problem(with: decision.modelID, for: task, index: index) {
+            let name = ProjectModelRouting.displayName(decision.modelID, index: index)
+            throw ToolError(String(localized: "\(name) can't be used.") + " "
+                + ProjectModelRouting.explanation(problem, task: task) + " " + String(localized: "Choose another model."))
+        }
+        return decision
+    }
+
+    /// `false` when the user keeps preferences this build can't read instead of replacing them.
     @MainActor
-    func apply(_ decision: Decision, editor: EditorViewModel) {
-        guard decision.scope == .always else { return }
-        editor.setPreferredModel(decision.modelID, for: task)
+    @discardableResult
+    func apply(_ decision: Decision, editor: EditorViewModel) -> Bool {
+        guard decision.scope == .always else { return true }
+        return editor.setPreferredModel(decision.modelID, for: task)
     }
 
     /// "This Time Only" holds the model for the next generation of the task in the chat session that asked.
