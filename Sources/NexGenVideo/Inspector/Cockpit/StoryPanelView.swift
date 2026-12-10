@@ -615,7 +615,7 @@ struct StoryPanelView: View {
     }
 
     private func loadStoryVariants() {
-        storyVariants = editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) }
+        storyVariants = editor.workingRoot.flatMap { NativeCockpitReader.dataRoot(of: $0) }
             .flatMap { try? TreatmentVariants.load(dataRoot: $0) }
     }
 
