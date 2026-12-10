@@ -219,7 +219,7 @@ extension ToolExecutor {
         let reason: String
         switch setup.mode {
         case .automatic:
-            reason = "Automatic: the newest runnable models of known families, one per tier with production first; "
+            reason = "Automatic: the best newest runnable model of each known family first, then a missing tier; "
                 + "ranked by evidenced knowledge, then fit; price only breaks ties."
         case .manual where setup.usesAutomaticFallback:
             reason = "The user's setup has no model that can run, so this is the automatic choice."

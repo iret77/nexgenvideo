@@ -50,7 +50,9 @@ enum ModelSetupHeuristic {
     static let fitTags = Set(ModelKnowledgeTag.all).subtracting([ModelKnowledgeTag.fastIteration])
 
     /// Newest runnable generation per family, ranked by evidenced knowledge, then fit; price only breaks ties.
-    /// Known families first, one per tier, unknown families fill gaps.
+    /// Every known family first gets one place for its best model, so a second model of one family never crowds out
+    /// another family's top model; free places then cover a missing tier, then further models, and unknown families
+    /// fill what is left. The result lists the tier representatives in default order, then the rest.
     static func automaticIDs(
         for task: GenerationTask,
         index: ModelCatalogIndex,
@@ -81,16 +83,19 @@ enum ModelSetupHeuristic {
                   !picked.contains(where: { $0.candidate.id == entry.candidate.id }) else { return }
             picked.append(entry)
         }
-        for tier in tierOrder {
-            if let entry = leaders.first(where: { $0.candidate.identity.tier == tier }) { take(entry) }
-        }
+        func covers(_ tier: ModelTier) -> Bool { picked.contains { $0.candidate.identity.tier == tier } }
         for entry in leaders where !picked.contains(where: {
             $0.candidate.identity.familyKey == entry.candidate.identity.familyKey
         }) {
             take(entry)
         }
+        for tier in tierOrder where !covers(tier) {
+            if let entry = leaders.first(where: { $0.candidate.identity.tier == tier }) { take(entry) }
+        }
         for entry in ordered { take(entry) }
-        return picked.map(\.candidate.id)
+        let representatives = tierOrder.compactMap { tier in picked.first { $0.candidate.identity.tier == tier } }
+        let rest = picked.filter { entry in !representatives.contains { $0.candidate.id == entry.candidate.id } }
+        return (representatives + rest).map(\.candidate.id)
     }
 }
 

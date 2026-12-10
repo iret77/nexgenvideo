@@ -134,7 +134,7 @@ struct ModelSetupHeuristicTests {
             == ["seedance/2.5", "kling/v4-pro", "seedance/2.5-lite"])
     }
 
-    @Test("after one model per tier, further known families come before a second model of a family")
+    @Test("every known family gets a place before a second model of a family or a missing tier")
     func familyDiversity() {
         let listing = { (id: String, family: String, tier: ModelTier) in
             ModelSetupFixture.listing(id, family: family, generation: "1", tier: tier)
@@ -143,7 +143,9 @@ struct ModelSetupHeuristicTests {
             listing("d/m1", "d", .production), listing("a/m1-fast", "a", .draft), listing("c/m1", "c", .production),
             listing("a/m1", "a", .production), listing("b/m1", "b", .production),
         ]
-        #expect(ModelSetupFixture.automaticIDs(listings) == ["a/m1", "a/m1-fast", "b/m1", "c/m1"])
+        #expect(ModelSetupFixture.automaticIDs(listings) == ["a/m1", "b/m1", "c/m1", "d/m1"])
+        #expect(ModelSetupFixture.automaticIDs(Array(listings.prefix(4))) == ["a/m1", "a/m1-fast", "c/m1", "d/m1"],
+                "a free place covers the missing draft tier")
     }
 
     @Test("verified knowledge outranks unrated, and price only breaks ties")
