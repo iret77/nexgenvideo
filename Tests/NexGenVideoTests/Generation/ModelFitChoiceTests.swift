@@ -297,11 +297,14 @@ struct ModelFitChoiceTests {
         #expect(card("openai/gpt-image-2/text-to-image")?.confidence == .unrated, "an older generation inherits nothing")
 
         let bundled = try Self.knowledge()
-        let researched = bundled.card(
+        let rated = bundled.card(
             for: bundled.identity(endpointID: "openai/gpt-image-2.6/sunburst/text-to-image"), media: [.image]
         )
-        #expect(researched?.confidence == .researched && researched?.isInherited == false,
-                "a generation with its own card keeps it")
+        #expect(rated?.confidence == .verified && rated?.inheritedFromGeneration == "2.5" && rated?.variant == "Sunburst",
+                "vendor research of a newer generation does not displace the owner-verified rating of its line")
+        let ownCard = bundled.card(for: bundled.identity(endpointID: "google/nano-banana-3"), media: [.image])
+        #expect(ownCard?.generation == "3" && ownCard?.isInherited == false,
+                "a generation whose own card is as strong as its line's keeps it")
     }
 
     @Test("an image card never describes a video endpoint of the same family and generation")
