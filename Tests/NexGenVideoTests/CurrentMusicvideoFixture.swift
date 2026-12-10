@@ -297,10 +297,15 @@ enum CurrentMusicvideoFixture {
             "detected": [["tag": "meditative", "weight": 1.0]], "basis": "inferred",
             "rationale": "Deterministic test interpretation of the measured track.",
         ], in: context)
+        // The project resolution is the Brief's only source: set it the way Project Settings does, then let the
+        // host bind final_resolution.
+        let preset: QualityPreset = finalResolution == .res720p ? .hd720 : .fullHD
+        let size = preset.resolution(currentWidth: editor.timeline.width, currentHeight: editor.timeline.height)
+        editor.applyTimelineSettings(fps: editor.timeline.fps, width: size.width, height: size.height)
         try await ProductionPlanningAcceptanceFixture.run("write_brief", args: [
             "mission": "single_release", "target_platform": "YouTube", "aspect_ratio": "16:9",
             "project_mode": "section", "concept_type": "abstract", "visual_medium": "live_action_realistic",
-            "figures": "none", "lyrics_integration": "metaphorical", "final_resolution": finalResolution.rawValue,
+            "figures": "none", "lyrics_integration": "metaphorical",
         ], in: context)
         try await ProductionPlanningAcceptanceFixture.approve("brief", in: context)
         let reference = "production_design/refs/lighting.png"
