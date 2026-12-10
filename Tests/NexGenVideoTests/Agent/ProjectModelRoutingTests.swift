@@ -42,18 +42,21 @@ struct ProjectModelRoutingTests {
 
     private func harness(enabled: Set<String> = Set(ProjectModelRoutingTests.automatic)) throws -> ToolHarness {
         let catalog = try catalog()
-        let editor = EditorViewModel()
-        let executor = ToolExecutor(
-            editor: editor,
-            enforceHardGates: false,
-            providerActivation: { ProviderActivation(active: [.init(provider: .fal, transport: .api)]) },
-            modelCatalog: catalog,
-            catalogReadiness: { false },
-            catalogDiscoveryProgress: { .idle },
-            isModelEnabled: { enabled.contains($0) },
-            modelSetupChoices: { ModelSetupChoices() }
-        )
-        return ToolHarness(editor: editor, executor: executor)
+        let executor: @MainActor (EditorViewModel) -> ToolExecutor = { editor in
+            ToolExecutor(
+                editor: editor,
+                enforceHardGates: false,
+                providerActivation: { ProviderActivation(active: [.init(provider: .fal, transport: .api)]) },
+                modelCatalog: catalog,
+                catalogReadiness: { false },
+                catalogDiscoveryProgress: { .idle },
+                isModelEnabled: { enabled.contains($0) },
+                modelSetupChoices: { ModelSetupChoices() }
+            )
+        }
+        // The agent confirms model choices against the same catalog the tools offer them from.
+        let editor = EditorViewModel(agentService: AgentService(refreshBackendStatusOnInit: false, toolExecutorFactory: executor))
+        return ToolHarness(editor: editor, executor: executor(editor))
     }
 
     private func listModels(_ harness: ToolHarness, _ args: [String: Any]) async throws -> [String: Any] {
@@ -605,7 +608,8 @@ struct ProjectModelRoutingTests {
             selectedLabels: [:], toggles: [:], direction: "",
             selectedOptionIDs: ["model": ["fal-ai/kling-video/v2.5-turbo/pro/text-to-video"]]))
         #expect(tools.editor.agentService.pendingDialog?.id == dialog.id)
-        #expect(tools.editor.agentService.dialogSubmissionError != nil)
+        #expect(tools.editor.agentService.dialogSubmissionError
+            == "Choose whether to use it this time only or always in this project.")
         #expect(tools.editor.projectModelPreferences == ProjectModelPreferences())
     }
 

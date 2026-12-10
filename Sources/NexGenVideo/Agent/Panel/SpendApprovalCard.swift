@@ -122,7 +122,7 @@ struct SpendApprovalCard: View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
             if selectedOption?.generationPackage == nil { summary }
             if let requirement = approval.modelRequirement { requirementNotice(requirement) }
-            if availableOptions.count > 1 || (selectedOption == nil && !availableOptions.isEmpty) {
+            if SpendApprovalSelection.offersModelChange(optionCount: availableOptions.count, hasSelection: selectedOption != nil) {
                 DisclosureSection("Change model", isExpanded: $showsModelSelection) {
                     selectionControls
                     Text("Only connected models compatible with this request are shown.")
@@ -130,6 +130,7 @@ struct SpendApprovalCard: View {
                         .foregroundStyle(AppTheme.Text.secondaryColor)
                 }
             }
+            if scopePlacement == .standalone { scopeControl }
             if approval.requiresGenerationPackage == true {
                 if let package = selectedOption?.generationPackage {
                     GenerationPackageReviewView(package: package)
@@ -245,23 +246,31 @@ struct SpendApprovalCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            if offersProjectScope {
-                VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-                    Text("USE")
-                        .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
-                        .tracking(AppTheme.Tracking.wide)
-                        .foregroundStyle(AppTheme.Text.secondaryColor)
-                    NativeChoicePicker(
-                        label: "Use",
-                        options: ProjectModelChoicePlan.Scope.allCases.map { .init(id: $0.rawValue, title: $0.label) },
-                        selection: scopeSelection
-                    )
-                    .disabled(isWorking)
-                    .reviewAcceptanceProbe("generation-approval.model-scope", text: modelScope.rawValue)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            if scopePlacement == .modelChange { scopeControl }
         }
+    }
+
+    private var scopeControl: some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+            Text("USE")
+                .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
+                .tracking(AppTheme.Tracking.wide)
+                .foregroundStyle(AppTheme.Text.secondaryColor)
+            NativeChoicePicker(
+                label: "Use",
+                options: ProjectModelChoicePlan.Scope.allCases.map { .init(id: $0.rawValue, title: $0.label) },
+                selection: scopeSelection
+            )
+            .disabled(isWorking)
+            .reviewAcceptanceProbe("generation-approval.model-scope", text: modelScope.rawValue)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var scopePlacement: SpendApprovalSelection.ScopePlacement {
+        SpendApprovalSelection.scopePlacement(
+            optionCount: availableOptions.count, hasSelection: selectedOption != nil, offersProjectScope: offersProjectScope
+        )
     }
 
     /// The user picked a model this request's use case may prefer project-wide.
@@ -280,9 +289,16 @@ struct SpendApprovalCard: View {
         )
     }
 
-    private func applyModelScope(_ option: SpendOption) {
-        guard modelScope == .always, offersProjectScope, let task = approval.modelTask else { return }
-        editor.setPreferredModel(option.modelId, for: task)
+    /// `false` when the user keeps preferences this build can't read; the approval then waits.
+    private func applyModelScope(_ option: SpendOption) -> Bool {
+        guard modelScope == .always, offersProjectScope, let task = approval.modelTask else { return true }
+        guard editor.setPreferredModel(option.modelId, for: task) else {
+            approvalError = String(
+                localized: "Preferred models kept. Choose This Time Only to use the model without replacing them."
+            )
+            return false
+        }
+        return true
     }
 
     private var providerSelection: Binding<String> {
@@ -324,7 +340,7 @@ struct SpendApprovalCard: View {
                 onApprove: {
                     guard let selectedOption else { return }
                     approvalError = nil
-                    applyModelScope(selectedOption)
+                    guard applyModelScope(selectedOption) else { return }
                     onApprove(selectedOption)
                 },
                 onDecline: onDecline,
@@ -332,7 +348,7 @@ struct SpendApprovalCard: View {
                     {
                         guard let selectedOption else { return }
                         approvalError = nil
-                        applyModelScope(selectedOption)
+                        guard applyModelScope(selectedOption) else { return }
                         approvePhase(selectedOption)
                     }
                 },
@@ -410,6 +426,23 @@ enum SpendApprovalProviderDiagnostics {
 }
 
 enum SpendApprovalSelection {
+    /// Where the card offers "Always in This Project": with the model controls, or on its own when they are hidden.
+    enum ScopePlacement: Equatable {
+        case hidden
+        case modelChange
+        case standalone
+    }
+
+    /// "Change model" appears only when there is a model to choose.
+    static func offersModelChange(optionCount: Int, hasSelection: Bool) -> Bool {
+        optionCount > 1 || (!hasSelection && optionCount > 0)
+    }
+
+    static func scopePlacement(optionCount: Int, hasSelection: Bool, offersProjectScope: Bool) -> ScopePlacement {
+        guard offersProjectScope else { return .hidden }
+        return offersModelChange(optionCount: optionCount, hasSelection: hasSelection) ? .modelChange : .standalone
+    }
+
     static func optionID(approval: SpendApproval, current: String) -> String {
         if approval.options.contains(where: { $0.id == current }) { return current }
         if approval.options.contains(where: { $0.id == approval.recommendedOptionId }) {

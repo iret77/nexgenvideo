@@ -775,10 +775,20 @@ final class AgentService {
             return
         }
         if dialog.purpose == .modelChoice {
-            guard let plan = dialog.modelChoice, let editor else { return }
+            guard let plan = dialog.modelChoice, let editor, let toolExecutor else { return }
             do {
-                let decision = try plan.decision(from: result.selectedOptionIDs)
-                plan.apply(decision, editor: editor)
+                guard toolExecutor.modelCatalog.isLoaded else {
+                    throw ToolError(String(localized: "Models are still loading. Try again in a moment."))
+                }
+                let index = ModelCatalogOverview.index(
+                    catalog: toolExecutor.modelCatalog, activation: toolExecutor.providerActivation()
+                )
+                let decision = try plan.decision(from: result.selectedOptionIDs, index: index)
+                guard plan.apply(decision, editor: editor) else {
+                    throw ToolError(String(
+                        localized: "Preferred models kept. Choose This Time Only to use the model without replacing them."
+                    ))
+                }
                 if let choice = plan.oneTimeChoice(
                     for: decision, sessionID: dialogOrigins[dialog.id]?.chatSessionID ?? currentSessionId
                 ) {

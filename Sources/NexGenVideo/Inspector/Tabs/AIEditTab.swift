@@ -289,8 +289,7 @@ struct AIEditTab: View {
                     Menu("Always in This Project") {
                         ForEach(keepable) { selection in
                             Button {
-                                editor.setPreferredModel(selection.model.id, for: upscaleTask)
-                                runUpscale(selection)
+                                if editor.setPreferredModel(selection.model.id, for: upscaleTask) { runUpscale(selection) }
                             } label: {
                                 Text(upscaleLabel(for: selection))
                             }

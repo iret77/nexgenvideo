@@ -2020,6 +2020,9 @@ final class EditorViewModel {
     var requestedLUTClipID: String?
 
     @ObservationIgnored var captionTranscriptionClient = CaptionTranscriptionClient.live
+    @ObservationIgnored var confirmReplacingUnreadableModelPreferences: @MainActor () -> Bool = {
+        EditorViewModel.confirmReplacingUnreadableModelPreferencesWithAlert()
+    }
     var generationPanelServicesOverride: GenerationPanelServices?
     @ObservationIgnored var mediaPanelSelectionAnchor: String?
 
