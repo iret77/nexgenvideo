@@ -129,7 +129,7 @@ enum ProductionWorkflowRecoveryMigration {
         let url = dataRoot.appendingPathComponent(OutputNamespace.relativePath)
         if FileManager.default.fileExists(atPath: url.path) { _ = try outputNamespace(dataRoot: dataRoot); return }
         let namespace = OutputNamespace(schema: "production-output-namespace/v1", id: UUID().uuidString.lowercased(),
-            sourceFingerprint: "", protectedPaths: try inventory(home).map(\.path))
+            sourceFingerprint: "", protectedPaths: try regularFiles(home, control: ProductionMigrationPreflight.Control()).map { $0.path })
         try JSONArtifactStore(dataRoot: dataRoot).save(namespace, to: OutputNamespace.relativePath)
     }
 
@@ -458,33 +458,40 @@ enum ProductionWorkflowRecoveryMigration {
 
     nonisolated private static func inventory(_ root: URL) throws -> [File] {
         try ProductionMigrationPreflight.perform { control in
-            let root = root.standardizedFileURL
-            guard root.resolvingSymlinksInPath() == root else { throw MigrationError.invalidSource }
-            let prefix = root.path + "/"
-            var failure: Error?
-            guard let enumerator = FileManager.default.enumerator(at: root,
-                includingPropertiesForKeys: [.isSymbolicLinkKey, .isRegularFileKey], errorHandler: { _, error in failure = error; return false }) else {
-                throw MigrationError.invalidSource
-            }
-            var urls: [(URL, String)] = []
-            for case let url as URL in enumerator {
-                try control.checkCancellation()
-                let values = try url.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey])
-                guard values.isSymbolicLink != true else { throw MigrationError.invalidSource }
-                guard values.isRegularFile == true else { continue }
-                let canonicalURL = url.standardizedFileURL
-                guard canonicalURL.resolvingSymlinksInPath() == canonicalURL,
-                      canonicalURL.path.hasPrefix(prefix) else { throw MigrationError.invalidSource }
-                let path = String(canonicalURL.path.dropFirst(prefix.count))
-                if !ProjectWorkingCopy.isPackageRuntimePath(path) { urls.append((canonicalURL, path)) }
-            }
-            if let failure { throw failure }
-            return try urls.sorted { $0.1 < $1.1 }.enumerated().map { index, file in
-                let digest = try control.digest(file.0)
-                control.progress(index + 1, urls.count)
-                return File(path: file.1, sha256: digest)
+            let files = try regularFiles(root, control: control)
+            return try files.enumerated().map { index, file in
+                let digest = try control.digest(file.url)
+                control.progress(index + 1, files.count)
+                return File(path: file.path, sha256: digest)
             }
         }
+    }
+
+    /// The package's files in path order, listed without reading their content.
+    nonisolated private static func regularFiles(_ root: URL,
+                                                 control: ProductionMigrationPreflight.Control) throws -> [(url: URL, path: String)] {
+        let root = root.standardizedFileURL
+        guard root.resolvingSymlinksInPath() == root else { throw MigrationError.invalidSource }
+        let prefix = root.path + "/"
+        var failure: Error?
+        guard let enumerator = FileManager.default.enumerator(at: root,
+            includingPropertiesForKeys: [.isSymbolicLinkKey, .isRegularFileKey], errorHandler: { _, error in failure = error; return false }) else {
+            throw MigrationError.invalidSource
+        }
+        var files: [(url: URL, path: String)] = []
+        for case let url as URL in enumerator {
+            try control.checkCancellation()
+            let values = try url.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey])
+            guard values.isSymbolicLink != true else { throw MigrationError.invalidSource }
+            guard values.isRegularFile == true else { continue }
+            let canonicalURL = url.standardizedFileURL
+            guard canonicalURL.resolvingSymlinksInPath() == canonicalURL,
+                  canonicalURL.path.hasPrefix(prefix) else { throw MigrationError.invalidSource }
+            let path = String(canonicalURL.path.dropFirst(prefix.count))
+            if !ProjectWorkingCopy.isPackageRuntimePath(path) { files.append((canonicalURL, path)) }
+        }
+        if let failure { throw failure }
+        return files.sorted { $0.path < $1.path }
     }
 
     private static func isCanonicalPlanningMetadata(_ path: String) -> Bool {
