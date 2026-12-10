@@ -94,8 +94,9 @@ struct ModelKnowledgeSeedTests {
         #expect(card("openai/gpt-image-2.5/flare/text-to-image")?.tags.contains(ModelKnowledgeTag.fastIteration) == true)
 
         let newerSunburst = card("openai/gpt-image-2.6/sunburst/edit")
-        #expect(newerSunburst?.familyKey == "gpt-image" && newerSunburst?.generation == "2.6")
-        #expect(newerSunburst?.confidence == .researched && newerSunburst?.isInherited == false)
+        #expect(newerSunburst?.familyKey == "gpt-image" && newerSunburst?.variant == "Sunburst")
+        #expect(newerSunburst?.confidence == .verified && newerSunburst?.inheritedFromGeneration == "2.5",
+                "vendor research of 2.6 does not displace the owner-verified 2.5 rating")
 
         let seedance = card("bytedance/seedance-2.5/text-to-video")
         #expect(seedance?.confidence == .verified)

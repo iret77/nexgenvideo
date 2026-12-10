@@ -4,6 +4,15 @@ enum ModelKnowledgeConfidence: String, Codable, Sendable, CaseIterable {
     case verified
     case researched
     case unrated
+
+    /// Higher is stronger evidence: the owner's verified rating outranks vendor research, which outranks none.
+    var strength: Int {
+        switch self {
+        case .verified: 2
+        case .researched: 1
+        case .unrated: 0
+        }
+    }
 }
 
 enum ModelKnowledgeTag {
@@ -276,16 +285,20 @@ struct ModelKnowledge: Sendable {
     }
 
     /// Most specific card of the model's own generation, else the newest evidenced card of an older generation of
-    /// the same variant, marked inherited, else the family-wide card; seed order breaks ties. `media` are the media
-    /// of the tasks the listing serves, so an image card never describes a video endpoint of the same family.
+    /// the same variant, marked inherited, else the family-wide card; seed order breaks ties. A generation counts as
+    /// rated itself only with evidence at least as strong as its line's: an owner-verified card of an older generation
+    /// outranks vendor research of the newer one and is returned marked inherited. `media` are the media of the tasks
+    /// the listing serves, so an image card never describes a video endpoint of the same family.
     func card(for identity: ModelIdentity, media: Set<GenerationTask.Medium>) -> ModelFamilyCard? {
         var best: ModelFamilyCard?
         for card in seed.cards where card.matches(identity, media: media) {
             if let current = best, card.specificity <= current.specificity { continue }
             best = card
         }
-        if best?.generation != nil { return best }
-        return inheritedCard(for: identity, media: media) ?? best
+        let inherited = inheritedCard(for: identity, media: media)
+        guard let own = best, own.generation != nil else { return inherited ?? best }
+        if let inherited, inherited.confidence.strength > own.confidence.strength { return inherited }
+        return own
     }
 
     private func inheritedCard(for identity: ModelIdentity, media: Set<GenerationTask.Medium>) -> ModelFamilyCard? {
