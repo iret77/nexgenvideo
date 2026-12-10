@@ -28,6 +28,8 @@ extension AppTheme {
         static let factIconWidth: CGFloat = IconSize.smMd
         static let factLabelWidth: CGFloat = 64
         static let factStateWidth: CGFloat = FontSize.lgXl
+        /// Narrowest value column beside the label; a narrower card stacks label above value.
+        static let factValueMinWidth: CGFloat = 120
         static let factValueFill: Double = Opacity.hint
 
         static let tabSymbolSize: CGFloat = FontSize.lgXl

@@ -193,7 +193,7 @@ enum AgentActivityAcceptance {
         return screenshots
     }
 
-    private static func advanceToProductionDesign(editor: EditorViewModel) async throws -> String {
+    static func advanceToProductionDesign(editor: EditorViewModel) async throws -> String {
         try await approve("project_init", editor: editor)
         try PipelineStorySourceWriter.confirmGreenfield(editor: editor)
         let brief = await ToolExecutor(editor: editor).execute(name: "write_brief", args: [
@@ -558,7 +558,7 @@ enum AgentActivityAcceptance {
         return found + view.subviews.flatMap { shownProbes(id, in: $0) }
     }
 
-    private static func capture(_ view: NSView, name: String, scale: Double, directory: URL) throws -> String {
+    static func capture(_ view: NSView, name: String, scale: Double, directory: URL) throws -> String {
         view.layoutSubtreeIfNeeded()
         guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { throw Failure("Could not capture agent state") }
         view.cacheDisplay(in: view.bounds, to: bitmap)
@@ -568,7 +568,7 @@ enum AgentActivityAcceptance {
         return filename
     }
 
-    private static func waitUntil(_ ready: () -> Bool) async throws {
+    static func waitUntil(_ ready: () -> Bool) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(10))
         while clock.now < deadline {
@@ -578,13 +578,13 @@ enum AgentActivityAcceptance {
         throw Failure("The native agent state did not settle")
     }
 
-    private struct Failure: LocalizedError {
+    struct Failure: LocalizedError {
         let message: String
         init(_ message: String) { self.message = message }
         var errorDescription: String? { message }
     }
 
-    private final class FixtureRuntime: AgentRuntimeAdapter {
+    final class FixtureRuntime: AgentRuntimeAdapter {
         let descriptor = AgentBackend.claudeCode.runtimeDescriptor(toolNames: [], providerExtensions: [])
         var readPath = ""
         private(set) var state: AgentRuntimeState = .idle

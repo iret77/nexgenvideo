@@ -17,6 +17,19 @@ struct ProjectSettingsView: View {
         let duration: Double?
     }
 
+    /// The track display reloads when the project or the song assigned to it changes.
+    struct TrackIdentity: Equatable {
+        let workingRoot: URL?
+        let songAssetID: String?
+        let songURL: URL?
+    }
+
+    @MainActor static func trackIdentity(of editor: EditorViewModel) -> TrackIdentity {
+        let anchor = editor.mediaManifest.songAnchorAssetId
+        return TrackIdentity(workingRoot: editor.workingRoot, songAssetID: anchor,
+            songURL: anchor.flatMap { id in editor.mediaAssets.first { $0.id == id }?.url })
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
@@ -38,7 +51,7 @@ struct ProjectSettingsView: View {
             .padding(.vertical, AppTheme.Spacing.lg)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .task(id: editor.workingRoot) { await loadTrack() }
+        .task(id: Self.trackIdentity(of: editor)) { await loadTrack() }
         .sheet(isPresented: $showsPluginPicker) {
             PluginPickerView(editor: editor)
         }
@@ -122,7 +135,7 @@ struct ProjectSettingsView: View {
             let samples = await MediaVisualCache.loadOrGenerateWaveform(url: song)
             return ProjectTrack(samples: samples, duration: seconds)
         }.value
-        guard editor.workingRoot == dir else { return }
+        guard !Task.isCancelled, editor.workingRoot == dir else { return }
         track = loaded
     }
 
