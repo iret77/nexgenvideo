@@ -54,7 +54,7 @@ enum PipelineProductionRuntimeContext {
         guard workflow.isProductionV2 else { throw changed() }
         let contract = try PhaseContractRuntime.contract(workflow: workflow)
         var prompt = try contract.instructions(for: phase)
-        if let iteration = TakeRepairPlan.runtimeInstructions(phase: phase) { prompt += "\n\n" + iteration }
+        if let iteration = try TakeRepairPlan.runtimeInstructions(phase: phase, dataRoot: dataRoot) { prompt += "\n\n" + iteration }
         if let timeline, let resolver,
            let repair = PipelineProductionSequenceReviewStore.repairInstructions(dataRoot: dataRoot,
                 phase: phase, timeline: timeline, resolver: resolver) {

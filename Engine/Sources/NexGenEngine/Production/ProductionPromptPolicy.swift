@@ -92,6 +92,45 @@ public enum ProductionPromptPolicy {
         }
     }
 
+    /// Camera policy for a video prompt of a project on `revision`. Legacy projects state the
+    /// approved movement exactly once (`videoPromptViolations(_:expectedMovement:expectedMovementDetail:)`).
+    /// From 3.6.0 on the camera is a model-owned axis: a prompt states either exactly the approved
+    /// movement once (steered) or no camera movement at all. `projectsCamera` is the compiler's
+    /// steering decision; a gate that does not know it passes nil and admits either form.
+    public static func videoPromptViolations(
+        _ prompt: String,
+        expectedMovement: CameraMovement?,
+        expectedMovementDetail: String?,
+        revision: ProductionKnowledgeRevisionV1,
+        projectsCamera: Bool? = nil
+    ) -> [String] {
+        guard revision.appliesEconomyDoctrine, projectsCamera != true else {
+            return videoPromptViolations(prompt, expectedMovement: expectedMovement,
+                                         expectedMovementDetail: expectedMovementDetail)
+        }
+        if projectsCamera == nil, let expectedMovement {
+            let approved = Rx.compile(
+                Rx.escape(expectedMovement.promptProse(detail: expectedMovementDetail)),
+                caseInsensitive: true
+            )
+            if !Rx.allGroup0(prompt, approved).isEmpty {
+                return videoPromptViolations(prompt, expectedMovement: expectedMovement,
+                                             expectedMovementDetail: expectedMovementDetail)
+            }
+        }
+        let unsteered = detectedMovementOccurrences(in: prompt)
+        guard unsteered.isEmpty else {
+            let labels = unsteered.map {
+                $0.count == 1 ? $0.category : "\($0.category) (\($0.count)x)"
+            }
+            return [
+                "video prompt states camera movement without a steering reason: "
+                    + labels.joined(separator: ", "),
+            ]
+        }
+        return []
+    }
+
     public static func videoPromptViolations(
         _ prompt: String,
         expectedMovement: CameraMovement?,

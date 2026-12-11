@@ -277,7 +277,7 @@ final class PipelineAgentHarness {
             if let lyrics = try PipelineRecognizedLyricsContext.prompt(dataRoot: dataRoot, phase: phase, packName: packName) {
                 prompt += "\n\n" + lyrics
             }
-            if let iteration = TakeRepairPlan.runtimeInstructions(phase: phase) {
+            if let iteration = try TakeRepairPlan.runtimeInstructions(phase: phase, dataRoot: dataRoot) {
                 prompt += "\n\n" + iteration
             }
             if let sequenceRepair = PipelineSequenceReviewStore.repairInstructions(
@@ -828,7 +828,7 @@ final class PipelineAgentHarness {
         let phase = coreGatePhases.first { !gates.get($0).approved } ?? "finish"
         let parts = [try ProductionStyleContext.prompt(dataRoot: dataRoot, phase: phase),
                      StoryCausalityContext.prompt(dataRoot: dataRoot, phase: phase),
-                     TakeRepairPlan.runtimeInstructions(phase: phase)].compactMap { $0 }
+                     try TakeRepairPlan.runtimeInstructions(phase: phase, dataRoot: dataRoot)].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
     }
 

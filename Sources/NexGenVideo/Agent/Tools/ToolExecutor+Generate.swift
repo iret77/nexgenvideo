@@ -1266,6 +1266,9 @@ extension ToolExecutor {
         origin: ToolCallOrigin
     ) async throws -> ToolResult {
         let model = modelIn
+        guard args.string("draftTakeId") == nil else {
+            throw ToolError("Draft→Final is never an edit or extension of the draft. Omit sourceVideoMediaRef and use a route that offers Draft→Final.")
+        }
         guard let sourceRef = args.string("sourceVideoMediaRef") else {
             throw ToolError("Model '\(model.id)' requires 'sourceVideoMediaRef' pointing to a video asset.")
         }
@@ -1537,6 +1540,10 @@ extension ToolExecutor {
         origin: ToolCallOrigin
     ) async throws -> ToolResult {
         guard !prompt.isEmpty else { throw ToolError("Empty prompt") }
+        let draftTakeID = args.string("draftTakeId")
+        guard draftTakeID == nil || productionRouting != nil else {
+            throw ToolError("Draft→Final renders the approved draft of a planned shot on its production route.")
+        }
 
         let model = modelIn
         let duration = try Self.requestedVideoDuration(
@@ -1788,6 +1795,7 @@ extension ToolExecutor {
                         genInput.promptProjectKey = approvedPrompt?.binding.projectKey
                         genInput.promptShotFingerprint = approvedPrompt?.binding.shotFingerprint
                         genInput.productionRouting = selectedInputs?.routingProof
+                        genInput.draftTakeID = draftTakeID
                         return VideoGenerationSubmission.make(
                             genInput: genInput, model: finalModel,
                             offeringCapabilities: finalCapabilities,
@@ -2772,6 +2780,30 @@ extension ToolExecutor {
         return .ok("Rendered the result card natively in AI activity. Keep your closing reply to one short sentence and don't repeat its facts.")
     }
 
+    /// Parses compile_prompt's `steering`: model-owned axes a 3.6.0 video prompt states, each with its
+    /// recorded reason. Absent means nothing is steered.
+    static func promptSteering(_ value: Any?) throws -> [PromptSteeringV1] {
+        guard let value else { return [] }
+        guard let items = value as? [[String: Any]] else {
+            throw ToolError("steering must be an array of {axis, reason, basis} objects.")
+        }
+        return try items.map { item -> PromptSteeringV1 in
+            let axes = PromptSteeringAxisV1.allCases.map(\.rawValue)
+            let reasons = PromptSteeringReasonV1.allCases.map(\.rawValue)
+            guard let axisValue = item["axis"] as? String, let axis = PromptSteeringAxisV1(rawValue: axisValue) else {
+                throw ToolError("steering.axis must be one of: \(axes.joined(separator: ", ")).")
+            }
+            guard let reasonValue = item["reason"] as? String, let reason = PromptSteeringReasonV1(rawValue: reasonValue) else {
+                throw ToolError("steering.reason must be one of: \(reasons.joined(separator: ", ")).")
+            }
+            guard let basis = item["basis"] as? String,
+                  !basis.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw ToolError("steering.basis must name the canon line, the look decision or the failed batch.")
+            }
+            return PromptSteeringV1(axis: axis, reason: reason, basis: basis)
+        }
+    }
+
     func compilePrompt(_ editor: EditorViewModel, _ args: [String: Any]) async throws -> ToolResult {
         let intent = try args.requireString("intent")
         let frameRole = args["frameRole"] == nil ? nil : try args.requireString("frameRole")
@@ -2802,7 +2834,7 @@ extension ToolExecutor {
             lighting: args.string("lighting") ?? "",
             style: args.string("style") ?? "",
             shotId: shotId, shot: projection, modelCatalog: isImage ? modelCatalog : .shared, frameRole: frameRole,
-            beforePublication: promptCompilationCheckpoint)
+            beforePublication: promptCompilationCheckpoint, steering: try Self.promptSteering(args["steering"]))
         let body: [String: Any] = [
             "compiledPrompt": compiled.text,
             "compileToken": compiled.token,

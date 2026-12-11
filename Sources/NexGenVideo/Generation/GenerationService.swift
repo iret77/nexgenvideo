@@ -297,6 +297,7 @@ final class GenerationService {
                 guard currentRepairPlan == authorization.takeRepairPlanID else {
                     throw ToolError("The iteration decision changed before submission. Review the current request again.")
                 }
+                try await PipelineProductionTakeGate.requireForGeneration(input: finalGenInput, home: projectURL)
                 try await authorization.referenceSnapshot?.requireUnchanged()
                 try authorization.referenceSnapshot?.requireIdentity(references)
                 if let package = authorization.generationPackage {

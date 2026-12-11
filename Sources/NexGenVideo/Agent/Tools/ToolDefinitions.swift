@@ -490,6 +490,21 @@ enum ToolDefinitions {
                     "style": ["type": "string", "description": "Optional English visual-style context for shotId=\"none\"; ignored for a planned shot."],
                     "model": ["type": "string", "description": "Target model id from list_models — limits and dialect are model-specific."],
                     "shotId": ["type": "string", "description": "REQUIRED. The shotlist shot being rendered (e.g. 's003'), or \"none\" when this prompt belongs to no shot. A shot id projects the shot's structured camera + framing into the prompt from the spec and runs the compliance drift linter; \"none\" does neither."],
+                    "steering": [
+                        "type": "array",
+                        "maxItems": PromptSteeringAxisV1.allCases.count,
+                        "description": "Planned video shots in projects on production knowledge 3.6.0 only. The prompt states the approved action, scene, blocking and end state; camera, continuity locks, match-action cue and rescue cut are model-owned axes, stated only when listed here with a recorded reason. One entry per axis. Rejected for older projects, which state every plan directive.",
+                        "items": [
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": [
+                                "axis": ["type": "string", "enum": PromptSteeringAxisV1.allCases.map(\.rawValue)],
+                                "reason": ["type": "string", "enum": PromptSteeringReasonV1.allCases.map(\.rawValue), "description": "canon: the canon says it in so many words; deliberate_look: the look needs exactly that control; failed_batch: a failed batch of this take showed the model doing that one thing against the canon."],
+                                "basis": ["type": "string", "description": "The canon line, the look decision or the failed batch the reason rests on."],
+                            ],
+                            "required": ["axis", "reason", "basis"],
+                        ],
+                    ],
                 ],
                 required: ["intent", "model", "shotId"]
             )
@@ -968,6 +983,7 @@ enum ToolDefinitions {
                     "referenceVideoMediaRefs": ["type": "array", "items": ["type": "string"], "description": "Media asset IDs of video references. See the selected runnable offering in list_models for its exact maximum and combined-duration limit."],
                     "referenceAudioMediaRefs": ["type": "array", "items": ["type": "string"], "description": "Media asset IDs of audio references. See the selected runnable offering in list_models for its exact maximum and combined-duration limit."],
                     "folderId": ["type": "string", "description": "Optional. Folder id (from list_folders or create_folder) to place the result in. Omit for the project root."],
+                    "draftTakeId": ["type": "string", "description": "Optional, final phase of a project on knowledge 3.6.0 only. The draft_take_id that get_render_manifest reports under production_take draft_to_final: renders that approved draft roll as its final (Draft→Final) at a final resolution. Prompt, references, duration and aspect ratio must equal the draft's. Omit for every other generation."],
                 ],
                 required: ["prompt", "shotId"]
             )

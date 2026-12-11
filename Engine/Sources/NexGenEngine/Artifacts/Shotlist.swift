@@ -1117,3 +1117,49 @@ public func loadShotlist(dataRoot: URL) throws -> Shotlist? {
     let relativePath = PipelineLayout.shotlistVersionFile(version)
     return try YAMLArtifactStore(dataRoot: dataRoot).load(Shotlist.self, at: relativePath)
 }
+
+extension ShotProductionPlan {
+    /// The plan directives a video prompt states under `projection`. The legacy projection returns
+    /// exactly `providerDirectives`; from 3.6.0 on the approved action is always stated and the
+    /// continuity locks, match-action cue and rescue cut only when steered with a recorded reason.
+    /// The plan itself stays complete and approved either way.
+    public func providerDirectives(projection: VideoPromptProjectionV1) -> [String] {
+        guard projection.appliesEconomy else { return providerDirectives }
+        var directives = ["Single approved subject action: \(primaryAction)"]
+        if projection.projects(.continuityLocks) {
+            directives.append(contentsOf: stillProviderDirectives)
+        }
+        if projection.projects(.matchActionCue),
+           let cue = matchActionCue?.trimmingCharacters(in: .whitespacesAndNewlines), !cue.isEmpty {
+            directives.append("Match-action cue: \(cue)")
+        }
+        if projection.projects(.rescueCut), renderability != .green,
+           let rescueCut = rescueCut?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rescueCut.isEmpty {
+            directives.append("Approved rescue-cut fallback: \(rescueCut)")
+        }
+        return directives
+    }
+}
+
+extension Shot {
+    /// The plan directives a compiled video prompt states under `projection`, camera line first.
+    /// The legacy projection returns exactly `videoProductionPromptRequirements`.
+    public func videoProductionPromptRequirements(projection: VideoPromptProjectionV1) -> [String] {
+        guard projection.appliesEconomy else { return videoProductionPromptRequirements }
+        guard let productionPlan else { return [] }
+        let camera = projection.projects(.camera)
+            ? [productionPlan.cameraMovement.promptProse(detail: productionPlan.cameraMovementDetail)]
+            : []
+        return camera + productionPlan.providerDirectives(projection: projection) + productionBlockingDirectives
+    }
+
+    /// What a Render gate requires in a stored video prompt of a project on `revision`: every plan
+    /// directive for legacy projects; from 3.6.0 on the unsteered core (approved action and blocking).
+    /// A steered directive is admissible only verbatim from the plan, which the camera policy and
+    /// the compile token enforce.
+    public func requiredVideoPromptDirectives(revision: ProductionKnowledgeRevisionV1) -> [String] {
+        guard revision.appliesEconomyDoctrine else { return videoProductionPromptRequirements }
+        return videoProductionPromptRequirements(projection: .unsteered(revision))
+    }
+}
