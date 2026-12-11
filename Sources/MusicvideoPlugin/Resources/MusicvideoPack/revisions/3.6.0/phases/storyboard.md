@@ -1,0 +1,1 @@
+A shot runs as long as the musical beat it covers. Tempo-based shot lengths are editorial conventions you offer as Crew choices, never fixed ranges; the selected route's take limit from the live catalog is the only technical bound.

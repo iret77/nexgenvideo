@@ -1,0 +1,1 @@
+Treatment variants and your own story beats are proposals: the causal change lint blocks them on items 1, 2, 5, 6 and 8 and names items 3, 4 and 7 (rule 16, 23g). A confirmed original story or the director's own treatment gets one note for a causal gap and is never blocked or rewritten. Performance and abstract concepts need no invented plot.

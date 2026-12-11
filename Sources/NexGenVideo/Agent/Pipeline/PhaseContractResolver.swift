@@ -63,6 +63,25 @@ struct ResolvedPhaseContract: Sendable {
         )
         return try String(contentsOf: url, encoding: .utf8)
     }
+
+    static let revisionOverlayDirectory = "revisions"
+
+    /// The phase document followed by the pack's overlay for `revision`, when the pack ships one.
+    func instructions(for phase: String, revision: ProductionKnowledgeRevisionV1) throws -> String {
+        let document = try instructions(for: phase)
+        guard let path = Self.overlayPath(for: phase, revision: revision, in: self),
+              FileManager.default.fileExists(atPath: resourceRoot.appendingPathComponent(path).path) else {
+            return document
+        }
+        let overlay = try String(contentsOf: PackResourceLocator.file(path, inside: resourceRoot), encoding: .utf8)
+        return document + "\n\n# Production knowledge \(revision.rawValue) for this phase\n\n" + overlay
+    }
+
+    static func overlayPath(for phase: String, revision: ProductionKnowledgeRevisionV1,
+                            in contract: ResolvedPhaseContract) -> String? {
+        guard revision != .legacy, let declaration = contract.phase(phase)?.declaration else { return nil }
+        return "\(revisionOverlayDirectory)/\(revision.rawValue)/\(declaration.instructions)"
+    }
 }
 
 enum PhaseContractError: Swift.Error, LocalizedError, Sendable, Equatable {

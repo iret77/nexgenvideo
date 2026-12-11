@@ -53,7 +53,7 @@ enum PipelineProductionRuntimeContext {
                              timeline: Timeline? = nil, resolver: MediaResolver? = nil) throws -> String {
         guard workflow.isProductionV2 else { throw changed() }
         let contract = try PhaseContractRuntime.contract(workflow: workflow)
-        var prompt = try contract.instructions(for: phase)
+        var prompt = try contract.instructions(for: phase, revision: ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot))
         if let iteration = TakeRepairPlan.runtimeInstructions(phase: phase) { prompt += "\n\n" + iteration }
         if let timeline, let resolver,
            let repair = PipelineProductionSequenceReviewStore.repairInstructions(dataRoot: dataRoot,
@@ -68,6 +68,8 @@ enum PipelineProductionRuntimeContext {
             }
             prompt = try PipelineProductionKnowledgeContext.append(to: prompt,
                 dataRoot: dataRoot, phase: phase, packName: packName)
+        } else {
+            prompt = try PipelineProductionKnowledgeContext.appendCore(to: prompt, dataRoot: dataRoot, phase: phase)
         }
         return prompt
     }
