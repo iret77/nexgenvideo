@@ -51,11 +51,8 @@ struct TitleBarView: View {
                 if let accent = editor.activePackAccentColor {
                     Rectangle().fill(accent.opacity(AppTheme.Opacity.subtle))
                 }
+                TitleBarDragArea()
             }
-            .contentShape(Rectangle())
-            .onTapGesture(count: 2) { NSApp.keyWindow?.zoom(nil) }
-            .gesture(WindowDragGesture())
-            .allowsWindowActivationEvents(true)
         )
         .reviewAcceptanceProbe("editor.titlebar")
         .overlay(alignment: .bottom) {
@@ -193,5 +190,29 @@ struct TitleBarView: View {
             }
         }
         .help("\(isVisible ? "Hide" : "Show") \(label.lowercased())")
+    }
+}
+
+/// Empty title bar space: a drag moves the window and a double-click zooms it.
+/// AppKit hands the mouse-down straight to the window server, so no SwiftUI gesture arbitration
+/// (double-tap versus drag) can delay or swallow the drag. Buttons above it keep their own clicks.
+private struct TitleBarDragArea: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { DragView() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    private final class DragView: NSView {
+        // A drag on an inactive window moves it at once, as on the native title bar.
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        // This view starts the drag itself; AppKit must not claim the mouse-down first.
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        override func mouseDown(with event: NSEvent) {
+            guard let window else { return }
+            if event.clickCount == 2 {
+                window.zoom(nil)
+            } else {
+                window.performDrag(with: event)
+            }
+        }
     }
 }
