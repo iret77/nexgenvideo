@@ -1,6 +1,6 @@
 # Production knowledge integration
 
-NexGenVideo 1.5.7 adapts ai-film-production 3.1.1 into the generic runtime, the Musicvideo pack and the shared pipeline harness. Future format packs remain specifications under #491 and are not shipped.
+NexGenVideo 1.5.7 adapts ai-film-production 3.1.1 into the generic runtime, the Musicvideo pack and the shared pipeline harness. Future format packs remain specifications under #491 and are not shipped. A production started now pins ai-film-production 3.6.0; projects without a pin stay on 3.1.1, as described here. [Production knowledge revisions](production-knowledge/README.md) lists what the 3.6.0 pin changes.
 
 ## Runtime coverage
 
