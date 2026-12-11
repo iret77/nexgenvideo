@@ -33,7 +33,7 @@ struct CompiledPromptLintTests {
             directives: ["Single approved subject action: Ari turns toward Bea."]
         ),
         modeID: "reference-to-video",
-        references: Self.references,
+        references: CompiledPromptLintTests.references,
         startState: "Ari faces away from Bea.",
         endState: "Ari faces Bea."
     )

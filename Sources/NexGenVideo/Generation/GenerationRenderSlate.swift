@@ -75,8 +75,9 @@ extension RenderSlateCompileFactsV1 {
 extension GenerationController {
     /// The Render Slate facts of a video prompt compiled in a 3.6.0 project; nil otherwise. The
     /// steering comes from the prompt's production-store record, else from the agent's compile recipe,
-    /// else from the host compile (which steers nothing); a raw prompt has no known steering. The
-    /// prompt-package revision exists only in the store record.
+    /// else from the host compile (which steers nothing). A raw prompt, or one without a planned shot,
+    /// has no plan axes to leave out, so its Crew choices are held. The prompt-package revision exists
+    /// only in the store record.
     static func renderSlateFacts(
         _ request: GenerationRequest, compiledPrompt: String, binding: PromptBinding,
         recipe: GenerationCompileRecipe?, home: URL?
@@ -89,6 +90,8 @@ extension GenerationController {
         let steering: [PromptSteeringV1]?
         if let record {
             steering = record.steering ?? []
+        } else if binding.shotId == "none" {
+            steering = nil
         } else if request.origin == .agentTool {
             steering = request.rawPrompt ? nil : recipe.map { $0.steering ?? [] }
         } else {
