@@ -88,7 +88,7 @@ struct GenerationRouteDeclarationTests {
         let (payload, params) = try await GenerationRenderSlateTests.videoPayload(prompt: GenerationRenderSlateTests.prompt)
         let slate = try #require(try GenerationPackageV1.renderSlate(
             payload: payload, parameters: params, projectTitle: "Lightcat", modelName: "Seedance 2.5",
-            facts: GenerationRenderSlateTests.facts, authorship: .agent
+            facts: GenerationRenderSlateTests.facts, canonDraft: false, authorship: .agent
         ))
         let declaration = try GenerationRouteDeclaration(receipt: payload.routeReceipt, modelName: "Seedance 2.5",
                                                          operation: payload.operation, knowledge: knowledge())

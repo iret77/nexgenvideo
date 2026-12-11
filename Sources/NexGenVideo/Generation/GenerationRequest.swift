@@ -355,6 +355,7 @@ enum GenerationController {
                 payload: payload, parameters: parameters.parameters, projectTitle: projectTitle,
                 modelName: ModelRegistry.displayName(for: generation.target.modelId),
                 facts: generation.renderSlateFacts,
+                canonDraft: try GenerationPackageV1.canonIsDraft(home: generation.home, shotID: payload.binding.shotId),
                 authorship: generation.request.origin == .agentTool ? .agent : .director)
         }
         return try GenerationPackageV1(payload: payload)
@@ -538,10 +539,13 @@ enum GenerationController {
             try destination.requireCurrent(editor: editor)
             try replacementTarget?.requireCurrent(editor: editor, modality: request.modality)
             if let error = effectivePreflight() { throw GenerationRequestError.gate(error) }
-            return .success(PreparedGeneration(request: request, submission: prepared, target: target,
+            let generation = PreparedGeneration(request: request, submission: prepared, target: target,
                 compiledPrompt: compiled, notes: notes, home: requestHome, scope: scope, binding: binding,
                 compilerInputsSHA256: compilerInputsSHA256, destination: destination,
-                recipe: recipe, repairPlanID: repairPlanID, references: referenceSnapshot, preflight: effectivePreflight, replacementTarget: replacementTarget))
+                recipe: recipe, repairPlanID: repairPlanID, references: referenceSnapshot, preflight: effectivePreflight, replacementTarget: replacementTarget)
+            generation.renderSlateFacts = try GenerationController.renderSlateFacts(request, compiledPrompt: compiled, binding: binding,
+                recipe: recipe, home: requestHome)
+            return .success(generation)
         } catch { return .failure(.gate(error.localizedDescription)) }
     }
 

@@ -86,6 +86,11 @@ public enum VideoPromptLintV1 {
     )
     static let referenceBlocks: Set<String> = ["ACTIVE REFERENCES"]
 
+    /// True when `text` names music the way the script's `--music-bleed` statement test does.
+    public static func mentionsMusic(_ text: String) -> Bool {
+        Rx.search(text, music)
+    }
+
     static func isReferenceBlock(_ label: String?) -> Bool {
         guard let label else { return false }
         return referenceBlocks.contains(label)

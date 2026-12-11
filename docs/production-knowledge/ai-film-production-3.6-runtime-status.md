@@ -48,7 +48,7 @@ Reads count only through receipts that match the archive; a self-reported readin
 | R15 renderability assessment | pending, not merged at this writing | WP8 |
 | R16 audio intent | pending, not merged at this writing | WP8 |
 | R17 evidence never executable | as described above | WP10 |
-| R18 Higgsfield MCP CIMD | open, outside this migration: the evidence (`HF-MCP@2026-12-09`, DCR off on 2027-01-01) is retrievable; `ProviderOAuth.register` still supports DCR only | separate issue |
+| R18 Higgsfield MCP CIMD | handled outside this migration and merged here: provider OAuth identifies NGV by a Client ID Metadata Document where the server advertises `client_id_metadata_document_supported`, and registers dynamically only otherwise; the evidence (`HF-MCP@2026-12-09`, DCR off on 2027-01-01) stays retrievable | separate fix |
 | 3.4-A1 coverage | `coverage.md` complete, checked by `validate_corpus.py`; runtime wiring per row above | WP1–WP10 |
 | 3.4-A6 Music Video ownership and startup order | pending, not merged at this writing | WP9 |
 | 3.4-§7 evidence | evidence view and route declaration above; the new 3.6.0 profiles and surfaces stay evidence until verified live | WP7, WP10 |
