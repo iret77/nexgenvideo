@@ -130,7 +130,8 @@ struct ProductionKnowledgeEvidenceTests {
         let all = try archive.evidence(kinds: ["unit"])
         let inherited = try #require(all.first { $0.dateScope == .section })
         let section = try #require(archive.record(inherited.sectionID))
-        #expect(ProductionKnowledgeEvidenceV1.dates(in: archive.record(inherited.recordID)?.text ?? "x").isEmpty)
+        let unit = try #require(archive.record(inherited.recordID))
+        #expect(ProductionKnowledgeEvidenceV1.dates(in: unit.text).isEmpty)
         #expect(inherited.dates == ProductionKnowledgeEvidenceV1.dates(in: section.text))
         #expect(!inherited.dates.isEmpty)
     }
