@@ -17,9 +17,9 @@ struct CoreProductionKnowledgeTests {
         return (home, root)
     }
 
-    private func brief(model: ModelPreference = .veo3, tone: [ToneTag] = []) throws -> Brief {
+    private func brief(model: ModelPreference = .veo3, tone: [ToneTag] = [], concept: ConceptType = .narrative) throws -> Brief {
         try Brief(project: "core-knowledge", generated: "fixture", mission: .demo, targetPlatform: "YouTube",
-            aspectRatio: .landscape16x9, projectMode: "section", modelPreference: model, conceptType: .narrative,
+            aspectRatio: .landscape16x9, projectMode: "section", modelPreference: model, conceptType: concept,
             visualMedium: .liveActionRealistic, tone: tone, figures: .none, lyricsIntegration: .ignored)
     }
 
@@ -66,10 +66,17 @@ struct CoreProductionKnowledgeTests {
     @Test func theBriefDecidesTheConditionalReads() throws {
         let named = try project(pinned: true, brief: brief(model: .veo3, tone: [.melancholic]))
         defer { try? FileManager.default.removeItem(at: named.home) }
-        let context = try context(named.root, "brief")
-        #expect(context.contains("(W7, sha256 "))
-        #expect(!context.contains("(renderability-6790d7e0229e, sha256 "))
-        #expect(context.contains("- While no video model is named: renderability-6790d7e0229e"))
+        let briefContext = try context(named.root, "brief")
+        #expect(briefContext.contains("(W7, sha256 "))
+        #expect(!briefContext.contains("(renderability-6790d7e0229e, sha256 "))
+        #expect(briefContext.contains("- While no video model is named: renderability-6790d7e0229e"))
+        #expect(!briefContext.contains("(genre-baselines-c1ea9b0b61cc, sha256 "))
+
+        let documentary = try project(pinned: true, brief: brief(concept: .documentary))
+        defer { try? FileManager.default.removeItem(at: documentary.home) }
+        let evident = try context(documentary.root, "brief")
+        #expect(evident.contains("(genre-baselines-c1ea9b0b61cc, sha256 "))
+        #expect(evident.contains("(genre-baselines-631110cd5c2f, sha256 "))
     }
 
     @Test func laterPhasesGetTheSelectedLibrariesOfThePinnedRevisionAndItsRules() throws {
