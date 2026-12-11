@@ -1266,6 +1266,9 @@ extension ToolExecutor {
         origin: ToolCallOrigin
     ) async throws -> ToolResult {
         let model = modelIn
+        guard args.string("draftTakeId") == nil else {
+            throw ToolError("Draft→Final is never an edit or extension of the draft. Omit sourceVideoMediaRef and use a route that offers Draft→Final.")
+        }
         guard let sourceRef = args.string("sourceVideoMediaRef") else {
             throw ToolError("Model '\(model.id)' requires 'sourceVideoMediaRef' pointing to a video asset.")
         }
@@ -1537,6 +1540,10 @@ extension ToolExecutor {
         origin: ToolCallOrigin
     ) async throws -> ToolResult {
         guard !prompt.isEmpty else { throw ToolError("Empty prompt") }
+        let draftTakeID = args.string("draftTakeId")
+        guard draftTakeID == nil || productionRouting != nil else {
+            throw ToolError("Draft→Final renders the approved draft of a planned shot on its production route.")
+        }
 
         let model = modelIn
         let duration = try Self.requestedVideoDuration(
@@ -1788,6 +1795,7 @@ extension ToolExecutor {
                         genInput.promptProjectKey = approvedPrompt?.binding.projectKey
                         genInput.promptShotFingerprint = approvedPrompt?.binding.shotFingerprint
                         genInput.productionRouting = selectedInputs?.routingProof
+                        genInput.draftTakeID = draftTakeID
                         return VideoGenerationSubmission.make(
                             genInput: genInput, model: finalModel,
                             offeringCapabilities: finalCapabilities,

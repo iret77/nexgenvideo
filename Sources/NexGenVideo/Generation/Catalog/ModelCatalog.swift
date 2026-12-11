@@ -1701,6 +1701,8 @@ struct VideoCaps: Decodable, Sendable {
     let framesCountTowardTotalReferenceLimit: Bool
     let maxReferenceImagesWhenVideoPresent: Int?
     let sourceVideoOperation: VideoSourceOperationV1?
+    /// Draft→Final operation (skill 3.6.0 rule 13), only where the catalog declares Draft mode.
+    let draftToFinal: VideoDraftToFinalCapabilityV1?
 
     var durations: [Int] { duration.discrete }
 
@@ -1712,6 +1714,7 @@ struct VideoCaps: Decodable, Sendable {
         case framesCountTowardImageReferenceLimit, framesCountTowardTotalReferenceLimit
         case maxReferenceImagesWhenVideoPresent
         case sourceVideoOperation
+        case draftToFinal
     }
 
     init(
@@ -1726,7 +1729,8 @@ struct VideoCaps: Decodable, Sendable {
         framesCountTowardImageReferenceLimit: Bool = false,
         framesCountTowardTotalReferenceLimit: Bool = false,
         maxReferenceImagesWhenVideoPresent: Int? = nil,
-        sourceVideoOperation: VideoSourceOperationV1? = nil
+        sourceVideoOperation: VideoSourceOperationV1? = nil,
+        draftToFinal: VideoDraftToFinalCapabilityV1? = nil
     ) {
         duration = VideoDurationCapabilities(
             discrete: durations,
@@ -1751,11 +1755,13 @@ struct VideoCaps: Decodable, Sendable {
         self.framesCountTowardTotalReferenceLimit = framesCountTowardTotalReferenceLimit
         self.maxReferenceImagesWhenVideoPresent = maxReferenceImagesWhenVideoPresent
         self.sourceVideoOperation = sourceVideoOperation
+        self.draftToFinal = draftToFinal
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         sourceVideoOperation = try container.decodeIfPresent(VideoSourceOperationV1.self, forKey: .sourceVideoOperation)
+        draftToFinal = try container.decodeIfPresent(VideoDraftToFinalCapabilityV1.self, forKey: .draftToFinal)
         duration = try container.decodeIfPresent(VideoDurationCapabilities.self, forKey: .duration)
             ?? VideoDurationCapabilities(discrete: try container.decodeIfPresent([Int].self, forKey: .durations) ?? [])
         resolutions = try container.decodeIfPresent([String].self, forKey: .resolutions)

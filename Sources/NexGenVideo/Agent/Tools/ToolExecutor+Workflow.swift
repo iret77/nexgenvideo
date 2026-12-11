@@ -2820,7 +2820,7 @@ extension ToolExecutor {
                 iterationDecisionErrors[shotID] = error.localizedDescription
             }
         }
-        return try jsonResult([
+        var payload: [String: Any] = [
             "project": manifest.project,
             "phase": phase,
             "entries": entries,
@@ -2834,7 +2834,10 @@ extension ToolExecutor {
                 "failed": failed,
                 "reported_phase_cost_eur": spent(manifest),
             ],
-        ])
+        ]
+        payload.merge(try PipelineProductionTakeGate.manifestReport(phase: phase, shotIDs: ordered,
+            takeShotIDs: Set(takes.compactMap { $0["shot_id"] as? String }), project: manifest.project, dataRoot: root)) { current, _ in current }
+        return try jsonResult(payload)
     }
 
     func getFramesManifestTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {

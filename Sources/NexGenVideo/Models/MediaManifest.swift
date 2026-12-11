@@ -133,6 +133,9 @@ struct GenerationInput: Codable, Sendable, Equatable {
     var imageMaskURL: String? = nil
     /// Source range an edit consumed. Nil on records written before ranges were recorded.
     var sourceRange: GenerationSourceRange? = nil
+    /// The approved draft take this generation renders as its final (Draft→Final, skill 3.6.0 rule 13).
+    /// Nil for every other generation, and then absent from the encoded bytes.
+    var draftTakeID: String? = nil
 }
 
 struct GenerationSourceRange: Codable, Sendable, Equatable {
