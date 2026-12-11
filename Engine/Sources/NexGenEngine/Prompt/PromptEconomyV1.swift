@@ -31,11 +31,16 @@ public struct PromptSteeringV1: Codable, Sendable, Equatable {
     public let reason: PromptSteeringReasonV1
     /// The canon line, the look decision or the failed batch the reason rests on.
     public let basis: String
+    /// The camera line of a free compile (axis `camera` only): a prompt without a planned shot has no
+    /// plan to take the camera from, so the steering entry carries it. Nil for planned shots, whose
+    /// camera comes verbatim from the plan; omitted from the encoded bytes when nil.
+    public let camera: String?
 
-    public init(axis: PromptSteeringAxisV1, reason: PromptSteeringReasonV1, basis: String) {
+    public init(axis: PromptSteeringAxisV1, reason: PromptSteeringReasonV1, basis: String, camera: String? = nil) {
         self.axis = axis
         self.reason = reason
         self.basis = basis
+        self.camera = camera
     }
 
     /// Validated steering in axis order: one entry per axis, each with a non-empty basis.
@@ -48,6 +53,11 @@ public struct PromptSteeringV1: Codable, Sendable, Equatable {
             guard !item.basis.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw PromptEconomyErrorV1.missingBasis(item.axis.rawValue)
             }
+            if let camera = item.camera {
+                guard item.axis == .camera, !camera.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    throw PromptEconomyErrorV1.cameraOffAxis(item.axis.rawValue)
+                }
+            }
         }
         return steering.sorted { $0.axis < $1.axis }
     }
@@ -59,6 +69,7 @@ public enum PromptEconomyErrorV1: Error, Sendable, Equatable, LocalizedError {
     case steeringWithoutEconomy
     case techniqueWithoutEconomy
     case candidateWithoutTechnique
+    case cameraOffAxis(String)
 
     public var errorDescription: String? {
         switch self {
@@ -72,6 +83,8 @@ public enum PromptEconomyErrorV1: Error, Sendable, Equatable, LocalizedError {
             return "A prompting technique applies only to projects pinned to knowledge 3.6.0 or later."
         case .candidateWithoutTechnique:
             return "A technique candidate compile names the candidate technique."
+        case .cameraOffAxis(let axis):
+            return "A steering entry carries a camera line only on the camera axis, and not empty (entry: \(axis))."
         }
     }
 }

@@ -63,6 +63,45 @@ struct VideoPromptContainerTests {
             .contains("EXCLUSIONS: photoreal skin; lens flare."))
     }
 
+    /// The script counts the admitted exclusion as a negation (its measure stays conform); the
+    /// agent's Render Slate admits that one sentence and says so in its Lint row, so the package
+    /// passes. Any further negation turns it red again.
+    @Test("an agent's Kling 4.x prompt with one style exclusion passes its slate; one more negation fails it")
+    func klingStyleExclusionGate() throws {
+        let one = try compile(ir(negatives: ["photoreal skin"]), family: .kling4)
+        let measured = VideoPromptLintV1.lint(one)
+        #expect(measured.negations == 2, "\(measured.findings)")
+        #expect(measured.fails == ["negations 2/1"])
+
+        let slate = try klingAgentSlate(one, admitsStyleExclusion: true)
+        #expect(slate.lint?.fails == [])
+        #expect(slate.lint?.styleExclusion == "Not photoreal skin.")
+        #expect(slate.lint?.row.contains("negations 2/1 (Kling 4.x style exclusion admitted, rule 6: counted 1)") == true)
+        try slate.validate(prompt: one)
+        let encoded = try JSONEncoder().encode(slate)
+        #expect(try JSONDecoder().decode(RenderSlateV1.self, from: encoded) == slate)
+
+        // Without the admission (any other model) the same prompt stays red.
+        #expect(throws: RenderSlateV1.ValidationError.self) {
+            _ = try klingAgentSlate(one, admitsStyleExclusion: false)
+        }
+
+        // One more negation: counted 2 after the admission, still red.
+        let more = try compile(ir(start: "Ari does not move.", negatives: ["photoreal skin"]), family: .kling4)
+        #expect(VideoPromptLintV1.lint(more).negations == 3)
+        #expect(throws: RenderSlateV1.ValidationError.self) {
+            _ = try klingAgentSlate(more, admitsStyleExclusion: true)
+        }
+
+        // A prompt without an exclusion beside its style statement admits nothing; its row stays the script's.
+        let plain = try compile(ir(), family: .kling4)
+        let plainSlate = try klingAgentSlate(plain, admitsStyleExclusion: true)
+        #expect(plainSlate.lint?.styleExclusion == nil)
+        #expect(plainSlate.lint?.row == VideoPromptLintV1.lint(plain).lintRow)
+        let unadmitted = try JSONEncoder().encode(plainSlate.lint)
+        #expect(String(decoding: unadmitted, as: UTF8.self).contains("styleExclusion") == false)
+    }
+
     // MARK: - Gemini Omni
 
     @Test("Gemini Omni opens on framing and closes a one-shot take with its single-take clause")
@@ -252,6 +291,17 @@ struct VideoPromptContainerTests {
             ir,
             dialect: dialect(family),
             projection: VideoPromptProjectionV1(revision: .v3_6_0, technique: technique)
+        )
+    }
+
+    private func klingAgentSlate(_ prompt: String, admitsStyleExclusion: Bool) throws -> RenderSlateV1 {
+        try RenderSlateV1(
+            prompt: prompt, medium: .video, authorship: .agent, renderID: nil,
+            intent: "Ari turns toward Bea", crewChoices: nil, runIn: nil,
+            settings: [.init(kind: .ratio, value: "16:9"), .init(kind: .resolution, value: "720p"),
+                       .init(kind: .duration, value: "5 s"), .init(kind: .audio, value: "on")],
+            admitsStyleExclusion: admitsStyleExclusion,
+            inputs: [], storeIn: nil, handoff: nil
         )
     }
 
