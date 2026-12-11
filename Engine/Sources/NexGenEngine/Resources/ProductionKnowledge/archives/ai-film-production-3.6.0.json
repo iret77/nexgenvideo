@@ -34759,5 +34759,739 @@
     }
    ]
   }
+ ],
+ "locators": [
+  {
+   "citation": "ch. 1",
+   "recordID": "production-pipeline-977f2cc9b7a8"
+  },
+  {
+   "citation": "ch. 10",
+   "recordID": "production-pipeline-ecbf8f1a4a66"
+  },
+  {
+   "citation": "ch. 11",
+   "recordID": "production-pipeline-23a605f3d8d5"
+  },
+  {
+   "citation": "ch. 12",
+   "recordID": "video-prompting-711dce0e97b1"
+  },
+  {
+   "citation": "ch. 12b",
+   "recordID": "video-prompting-c1200244ee09"
+  },
+  {
+   "citation": "ch. 12c",
+   "recordID": "video-prompting-e1d9c1b8d56d"
+  },
+  {
+   "citation": "ch. 12d",
+   "recordID": "video-prompting-fed1759f1d4c"
+  },
+  {
+   "citation": "ch. 12e",
+   "recordID": "video-prompting-7534694e8198"
+  },
+  {
+   "citation": "ch. 12f",
+   "recordID": "video-prompting-98ffd7f2e902"
+  },
+  {
+   "citation": "ch. 12g",
+   "recordID": "video-prompting-d59dfeab629e"
+  },
+  {
+   "citation": "ch. 12h",
+   "recordID": "video-prompting-2754d80e7b56"
+  },
+  {
+   "citation": "ch. 13",
+   "recordID": "platforms-models-3e97f30bf3c3"
+  },
+  {
+   "citation": "ch. 13b",
+   "recordID": "platforms-models-1a6e68fa0889"
+  },
+  {
+   "citation": "ch. 14",
+   "recordID": "video-prompting-70952046f7e4"
+  },
+  {
+   "citation": "ch. 14b",
+   "recordID": "video-prompting-0102beeec7ea"
+  },
+  {
+   "citation": "ch. 15",
+   "recordID": "video-prompting-c6e17974822b"
+  },
+  {
+   "citation": "ch. 16",
+   "recordID": "production-pipeline-a86c95843964"
+  },
+  {
+   "citation": "ch. 17",
+   "recordID": "post-audio-legal-8c72f9e07ed6"
+  },
+  {
+   "citation": "ch. 18",
+   "recordID": "post-audio-legal-a502592e3e20"
+  },
+  {
+   "citation": "ch. 19",
+   "recordID": "post-audio-legal-94e3696388e5"
+  },
+  {
+   "citation": "ch. 2",
+   "recordID": "production-pipeline-c9dcaf2e440c"
+  },
+  {
+   "citation": "ch. 20",
+   "recordID": "post-audio-legal-60a38c77eb53"
+  },
+  {
+   "citation": "ch. 21",
+   "recordID": "platforms-models-3b03db86eb91"
+  },
+  {
+   "citation": "ch. 22",
+   "recordID": "production-bible-ae2887b6d244"
+  },
+  {
+   "citation": "ch. 22a",
+   "recordID": "production-bible-547661ab8807"
+  },
+  {
+   "citation": "ch. 22b",
+   "recordID": "production-bible-a928803c934f"
+  },
+  {
+   "citation": "ch. 22c",
+   "recordID": "production-bible-a5212ed9d2b1"
+  },
+  {
+   "citation": "ch. 22d",
+   "recordID": "production-bible-13810b84093e"
+  },
+  {
+   "citation": "ch. 22e",
+   "recordID": "production-bible-667a50553a3f"
+  },
+  {
+   "citation": "ch. 23",
+   "recordID": "story-structures-aad78a9d801f"
+  },
+  {
+   "citation": "ch. 23a",
+   "recordID": "story-structures-c495ceb9495d"
+  },
+  {
+   "citation": "ch. 23b",
+   "recordID": "story-structures-a0bfaa4836fe"
+  },
+  {
+   "citation": "ch. 23c",
+   "recordID": "story-structures-400effcf2786"
+  },
+  {
+   "citation": "ch. 23d",
+   "recordID": "story-structures-9c8cae9b7a28"
+  },
+  {
+   "citation": "ch. 23e",
+   "recordID": "story-structures-394928d59d35"
+  },
+  {
+   "citation": "ch. 23f",
+   "recordID": "story-structures-2c3896843feb"
+  },
+  {
+   "citation": "ch. 23g",
+   "recordID": "story-structures-50c5cfef8b6b"
+  },
+  {
+   "citation": "ch. 24",
+   "recordID": "image-model-logic-b0518f4b1dae"
+  },
+  {
+   "citation": "ch. 24a",
+   "recordID": "image-model-logic-e0ef0d2a47b5"
+  },
+  {
+   "citation": "ch. 24b",
+   "recordID": "image-model-logic-d5d42a161955"
+  },
+  {
+   "citation": "ch. 24c",
+   "recordID": "image-model-logic-cdadc4ce6e1a"
+  },
+  {
+   "citation": "ch. 24d",
+   "recordID": "image-model-logic-adf2c8799be6"
+  },
+  {
+   "citation": "ch. 24e",
+   "recordID": "image-model-logic-c676e5243934"
+  },
+  {
+   "citation": "ch. 24f",
+   "recordID": "image-model-logic-d080fd556539"
+  },
+  {
+   "citation": "ch. 24g",
+   "recordID": "image-model-logic-d6342d5baea9"
+  },
+  {
+   "citation": "ch. 24h",
+   "recordID": "image-model-logic-55d5a6fa238c"
+  },
+  {
+   "citation": "ch. 24i",
+   "recordID": "image-model-logic-f9fdbc9a3911"
+  },
+  {
+   "citation": "ch. 25",
+   "recordID": "workflows-ab29f1f6912b"
+  },
+  {
+   "citation": "ch. 3",
+   "recordID": "production-pipeline-82691d259b22"
+  },
+  {
+   "citation": "ch. 4",
+   "recordID": "production-pipeline-71f613ef5f3a"
+  },
+  {
+   "citation": "ch. 5",
+   "recordID": "production-pipeline-41d34a736db8"
+  },
+  {
+   "citation": "ch. 5b",
+   "recordID": "production-pipeline-f3c9e25a0e6d"
+  },
+  {
+   "citation": "ch. 6",
+   "recordID": "production-pipeline-aaebc7a864b0"
+  },
+  {
+   "citation": "ch. 7",
+   "recordID": "production-pipeline-cedd6cbc4d11"
+  },
+  {
+   "citation": "ch. 7b",
+   "recordID": "production-pipeline-0aef1e6e09c2"
+  },
+  {
+   "citation": "ch. 8",
+   "recordID": "production-pipeline-12e434d8e915"
+  },
+  {
+   "citation": "ch. 9",
+   "recordID": "production-pipeline-73771d7763ea"
+  },
+  {
+   "citation": "film-craft §1",
+   "recordID": "film-craft-34e3ba884125"
+  },
+  {
+   "citation": "film-craft §2",
+   "recordID": "film-craft-4b45699903a8"
+  },
+  {
+   "citation": "film-craft §3",
+   "recordID": "film-craft-34906478034d"
+  },
+  {
+   "citation": "film-craft §4",
+   "recordID": "film-craft-be14c68f83c1"
+  },
+  {
+   "citation": "film-craft §5",
+   "recordID": "film-craft-2fe59608cae9"
+  },
+  {
+   "citation": "film-craft §6",
+   "recordID": "film-craft-1941e7dbc0a7"
+  },
+  {
+   "citation": "film-craft §7",
+   "recordID": "film-craft-5690118f43cb"
+  },
+  {
+   "citation": "film-craft §8",
+   "recordID": "film-craft-a0b4813c7816"
+  },
+  {
+   "citation": "film-craft §9",
+   "recordID": "film-craft-46f09b3b77df"
+  },
+  {
+   "citation": "image-model-logic ch. 24",
+   "recordID": "image-model-logic-b0518f4b1dae"
+  },
+  {
+   "citation": "image-model-logic ch. 24a",
+   "recordID": "image-model-logic-e0ef0d2a47b5"
+  },
+  {
+   "citation": "image-model-logic ch. 24b",
+   "recordID": "image-model-logic-d5d42a161955"
+  },
+  {
+   "citation": "image-model-logic ch. 24c",
+   "recordID": "image-model-logic-cdadc4ce6e1a"
+  },
+  {
+   "citation": "image-model-logic ch. 24d",
+   "recordID": "image-model-logic-adf2c8799be6"
+  },
+  {
+   "citation": "image-model-logic ch. 24e",
+   "recordID": "image-model-logic-c676e5243934"
+  },
+  {
+   "citation": "image-model-logic ch. 24f",
+   "recordID": "image-model-logic-d080fd556539"
+  },
+  {
+   "citation": "image-model-logic ch. 24g",
+   "recordID": "image-model-logic-d6342d5baea9"
+  },
+  {
+   "citation": "image-model-logic ch. 24h",
+   "recordID": "image-model-logic-55d5a6fa238c"
+  },
+  {
+   "citation": "image-model-logic ch. 24i",
+   "recordID": "image-model-logic-f9fdbc9a3911"
+  },
+  {
+   "citation": "pixar-look §1",
+   "recordID": "pixar-look-4e12a0564475"
+  },
+  {
+   "citation": "pixar-look §10",
+   "recordID": "pixar-look-2a3e72a3d1b6"
+  },
+  {
+   "citation": "pixar-look §2",
+   "recordID": "pixar-look-70fc2dc072af"
+  },
+  {
+   "citation": "pixar-look §3",
+   "recordID": "pixar-look-61bf03e96e25"
+  },
+  {
+   "citation": "pixar-look §4",
+   "recordID": "pixar-look-d866f797cf8b"
+  },
+  {
+   "citation": "pixar-look §5",
+   "recordID": "pixar-look-8d77a7371d87"
+  },
+  {
+   "citation": "pixar-look §6",
+   "recordID": "pixar-look-dbab5966991e"
+  },
+  {
+   "citation": "pixar-look §6a",
+   "recordID": "pixar-look-b200d5eaccc4"
+  },
+  {
+   "citation": "pixar-look §6b",
+   "recordID": "pixar-look-14f8ed06620b"
+  },
+  {
+   "citation": "pixar-look §6c",
+   "recordID": "pixar-look-96f0389f0642"
+  },
+  {
+   "citation": "pixar-look §7",
+   "recordID": "pixar-look-8df617736836"
+  },
+  {
+   "citation": "pixar-look §8",
+   "recordID": "pixar-look-7fe4492e5b13"
+  },
+  {
+   "citation": "pixar-look §9",
+   "recordID": "pixar-look-832fd3c1466b"
+  },
+  {
+   "citation": "platform-ui-workflows §0",
+   "recordID": "platform-ui-workflows-c5979d8ca667"
+  },
+  {
+   "citation": "platform-ui-workflows §1",
+   "recordID": "platform-ui-workflows-2ad7b9dfa672"
+  },
+  {
+   "citation": "platform-ui-workflows §2",
+   "recordID": "platform-ui-workflows-7f31238fb6a2"
+  },
+  {
+   "citation": "platform-ui-workflows §3",
+   "recordID": "platform-ui-workflows-003d4c408cc7"
+  },
+  {
+   "citation": "platform-ui-workflows §4",
+   "recordID": "platform-ui-workflows-c439a214678b"
+  },
+  {
+   "citation": "platform-ui-workflows §5",
+   "recordID": "platform-ui-workflows-f9a52af0a5b2"
+  },
+  {
+   "citation": "platform-ui-workflows §5b",
+   "recordID": "platform-ui-workflows-edf6e4d4cae6"
+  },
+  {
+   "citation": "platform-ui-workflows §5c",
+   "recordID": "platform-ui-workflows-90abaade61a6"
+  },
+  {
+   "citation": "platform-ui-workflows §5d",
+   "recordID": "platform-ui-workflows-434388a80134"
+  },
+  {
+   "citation": "platform-ui-workflows §6",
+   "recordID": "platform-ui-workflows-0ac7dc788cb3"
+  },
+  {
+   "citation": "platform-ui-workflows §7",
+   "recordID": "platform-ui-workflows-0f58e75ff55c"
+  },
+  {
+   "citation": "platform-ui-workflows §8",
+   "recordID": "platform-ui-workflows-4704610b2152"
+  },
+  {
+   "citation": "platforms-models ch. 13",
+   "recordID": "platforms-models-3e97f30bf3c3"
+  },
+  {
+   "citation": "platforms-models ch. 13b",
+   "recordID": "platforms-models-1a6e68fa0889"
+  },
+  {
+   "citation": "platforms-models ch. 21",
+   "recordID": "platforms-models-3b03db86eb91"
+  },
+  {
+   "citation": "post-audio-legal ch. 17",
+   "recordID": "post-audio-legal-8c72f9e07ed6"
+  },
+  {
+   "citation": "post-audio-legal ch. 18",
+   "recordID": "post-audio-legal-a502592e3e20"
+  },
+  {
+   "citation": "post-audio-legal ch. 19",
+   "recordID": "post-audio-legal-94e3696388e5"
+  },
+  {
+   "citation": "post-audio-legal ch. 20",
+   "recordID": "post-audio-legal-60a38c77eb53"
+  },
+  {
+   "citation": "production-bible ch. 22",
+   "recordID": "production-bible-ae2887b6d244"
+  },
+  {
+   "citation": "production-bible ch. 22a",
+   "recordID": "production-bible-547661ab8807"
+  },
+  {
+   "citation": "production-bible ch. 22b",
+   "recordID": "production-bible-a928803c934f"
+  },
+  {
+   "citation": "production-bible ch. 22c",
+   "recordID": "production-bible-a5212ed9d2b1"
+  },
+  {
+   "citation": "production-bible ch. 22d",
+   "recordID": "production-bible-13810b84093e"
+  },
+  {
+   "citation": "production-bible ch. 22e",
+   "recordID": "production-bible-667a50553a3f"
+  },
+  {
+   "citation": "production-pipeline ch. 1",
+   "recordID": "production-pipeline-977f2cc9b7a8"
+  },
+  {
+   "citation": "production-pipeline ch. 10",
+   "recordID": "production-pipeline-ecbf8f1a4a66"
+  },
+  {
+   "citation": "production-pipeline ch. 11",
+   "recordID": "production-pipeline-23a605f3d8d5"
+  },
+  {
+   "citation": "production-pipeline ch. 16",
+   "recordID": "production-pipeline-a86c95843964"
+  },
+  {
+   "citation": "production-pipeline ch. 2",
+   "recordID": "production-pipeline-c9dcaf2e440c"
+  },
+  {
+   "citation": "production-pipeline ch. 3",
+   "recordID": "production-pipeline-82691d259b22"
+  },
+  {
+   "citation": "production-pipeline ch. 4",
+   "recordID": "production-pipeline-71f613ef5f3a"
+  },
+  {
+   "citation": "production-pipeline ch. 5",
+   "recordID": "production-pipeline-41d34a736db8"
+  },
+  {
+   "citation": "production-pipeline ch. 5b",
+   "recordID": "production-pipeline-f3c9e25a0e6d"
+  },
+  {
+   "citation": "production-pipeline ch. 6",
+   "recordID": "production-pipeline-aaebc7a864b0"
+  },
+  {
+   "citation": "production-pipeline ch. 7",
+   "recordID": "production-pipeline-cedd6cbc4d11"
+  },
+  {
+   "citation": "production-pipeline ch. 7b",
+   "recordID": "production-pipeline-0aef1e6e09c2"
+  },
+  {
+   "citation": "production-pipeline ch. 8",
+   "recordID": "production-pipeline-12e434d8e915"
+  },
+  {
+   "citation": "production-pipeline ch. 9",
+   "recordID": "production-pipeline-73771d7763ea"
+  },
+  {
+   "citation": "renderability §1",
+   "recordID": "renderability-bc106fd1a218"
+  },
+  {
+   "citation": "renderability §2",
+   "recordID": "renderability-81bec1d2ecf4"
+  },
+  {
+   "citation": "renderability §3",
+   "recordID": "renderability-dd52d42341f8"
+  },
+  {
+   "citation": "renderability §4",
+   "recordID": "renderability-2e28105ca370"
+  },
+  {
+   "citation": "renderability §5",
+   "recordID": "renderability-b79d484df322"
+  },
+  {
+   "citation": "renderability §5b",
+   "recordID": "renderability-32486f234644"
+  },
+  {
+   "citation": "renderability §6",
+   "recordID": "renderability-6790d7e0229e"
+  },
+  {
+   "citation": "story-structures ch. 23",
+   "recordID": "story-structures-aad78a9d801f"
+  },
+  {
+   "citation": "story-structures ch. 23a",
+   "recordID": "story-structures-c495ceb9495d"
+  },
+  {
+   "citation": "story-structures ch. 23b",
+   "recordID": "story-structures-a0bfaa4836fe"
+  },
+  {
+   "citation": "story-structures ch. 23c",
+   "recordID": "story-structures-400effcf2786"
+  },
+  {
+   "citation": "story-structures ch. 23d",
+   "recordID": "story-structures-9c8cae9b7a28"
+  },
+  {
+   "citation": "story-structures ch. 23e",
+   "recordID": "story-structures-394928d59d35"
+  },
+  {
+   "citation": "story-structures ch. 23f",
+   "recordID": "story-structures-2c3896843feb"
+  },
+  {
+   "citation": "story-structures ch. 23g",
+   "recordID": "story-structures-50c5cfef8b6b"
+  },
+  {
+   "citation": "style-control §1",
+   "recordID": "style-control-356057ed3ad4"
+  },
+  {
+   "citation": "style-control §2",
+   "recordID": "style-control-c606f936093c"
+  },
+  {
+   "citation": "style-control §3",
+   "recordID": "style-control-8bb93c0ce714"
+  },
+  {
+   "citation": "style-control §4",
+   "recordID": "style-control-a85d052276bb"
+  },
+  {
+   "citation": "style-control §5",
+   "recordID": "style-control-0aee458e2e36"
+  },
+  {
+   "citation": "style-control §5b",
+   "recordID": "style-control-70d9cde3e1c7"
+  },
+  {
+   "citation": "style-control §6",
+   "recordID": "style-control-52ed3c5b1375"
+  },
+  {
+   "citation": "style-control §6b",
+   "recordID": "style-control-dfb02b42ce1b"
+  },
+  {
+   "citation": "style-control §6c",
+   "recordID": "style-control-229b9a58a150"
+  },
+  {
+   "citation": "style-control §7",
+   "recordID": "style-control-e171f0256b13"
+  },
+  {
+   "citation": "video-prompting ch. 12",
+   "recordID": "video-prompting-711dce0e97b1"
+  },
+  {
+   "citation": "video-prompting ch. 12b",
+   "recordID": "video-prompting-c1200244ee09"
+  },
+  {
+   "citation": "video-prompting ch. 12c",
+   "recordID": "video-prompting-e1d9c1b8d56d"
+  },
+  {
+   "citation": "video-prompting ch. 12d",
+   "recordID": "video-prompting-fed1759f1d4c"
+  },
+  {
+   "citation": "video-prompting ch. 12e",
+   "recordID": "video-prompting-7534694e8198"
+  },
+  {
+   "citation": "video-prompting ch. 12f",
+   "recordID": "video-prompting-98ffd7f2e902"
+  },
+  {
+   "citation": "video-prompting ch. 12g",
+   "recordID": "video-prompting-d59dfeab629e"
+  },
+  {
+   "citation": "video-prompting ch. 12h",
+   "recordID": "video-prompting-2754d80e7b56"
+  },
+  {
+   "citation": "video-prompting ch. 14",
+   "recordID": "video-prompting-70952046f7e4"
+  },
+  {
+   "citation": "video-prompting ch. 14b",
+   "recordID": "video-prompting-0102beeec7ea"
+  },
+  {
+   "citation": "video-prompting ch. 15",
+   "recordID": "video-prompting-c6e17974822b"
+  },
+  {
+   "citation": "w1",
+   "recordID": "W1"
+  },
+  {
+   "citation": "w10",
+   "recordID": "W10"
+  },
+  {
+   "citation": "w2",
+   "recordID": "W2"
+  },
+  {
+   "citation": "w3",
+   "recordID": "W3"
+  },
+  {
+   "citation": "w4",
+   "recordID": "W4"
+  },
+  {
+   "citation": "w5",
+   "recordID": "W5"
+  },
+  {
+   "citation": "w6",
+   "recordID": "W6"
+  },
+  {
+   "citation": "w7",
+   "recordID": "W7"
+  },
+  {
+   "citation": "w8",
+   "recordID": "W8"
+  },
+  {
+   "citation": "w9",
+   "recordID": "W9"
+  },
+  {
+   "citation": "worked-example §1",
+   "recordID": "worked-example-43df1c5b22dd"
+  },
+  {
+   "citation": "worked-example §1b",
+   "recordID": "worked-example-b99dd77170c4"
+  },
+  {
+   "citation": "worked-example §2",
+   "recordID": "worked-example-4b2bca7e1540"
+  },
+  {
+   "citation": "worked-example §3",
+   "recordID": "worked-example-bc1a9a0ed650"
+  },
+  {
+   "citation": "worked-example §3b",
+   "recordID": "worked-example-dcf17273fe29"
+  },
+  {
+   "citation": "worked-example §3c",
+   "recordID": "worked-example-469ea2191fac"
+  },
+  {
+   "citation": "worked-example §4",
+   "recordID": "worked-example-64ac593792ca"
+  },
+  {
+   "citation": "worked-example §5",
+   "recordID": "worked-example-4cd81227c749"
+  },
+  {
+   "citation": "workflows ch. 25",
+   "recordID": "workflows-ab29f1f6912b"
+  }
  ]
 }

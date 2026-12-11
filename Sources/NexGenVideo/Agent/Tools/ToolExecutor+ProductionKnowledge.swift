@@ -77,8 +77,10 @@ extension ToolExecutor {
         }
         if operation == "read" {
             let id = try args.requireString("entryID")
-            if !id.contains("/"), let archive, archive.record(id) != nil {
-                return try readProductionKnowledgeRecord(archive.read(id), archive: archive)
+            if let archive, let record = archive.record(id) ?? archive.resolveCitation(id) {
+                return try readProductionKnowledgeRecord(
+                    archive.read(record.id), archive: archive, citation: record.id == id ? nil : id
+                )
             }
             let parts = id.split(separator: "/", maxSplits: 1).map(String.init)
             guard parts.count == 2,
@@ -147,13 +149,15 @@ extension ToolExecutor {
 
     private func readProductionKnowledgeRecord(
         _ read: ProductionKnowledgeArchiveV1.Read,
-        archive: ProductionKnowledgeArchiveV1
+        archive: ProductionKnowledgeArchiveV1,
+        citation: String?
     ) throws -> ToolResult {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let encodedRead = String(decoding: try encoder.encode(read), as: UTF8.self)
+        let cited = citation.map { " for citation \"\($0)\"" } ?? ""
         return .ok("""
-        Knowledge record: \(read.record.id) @ \(archive.sourceVersion) (\(read.record.kind), \(read.record.disposition))
+        Knowledge record: \(read.record.id)\(cited) @ \(archive.sourceVersion) (\(read.record.kind), \(read.record.disposition))
         Source version: \(archive.sourceVersion). \(Self.archiveReadBoundary)
         Adaptation: \(archive.precedence)
         Read: \(encodedRead)

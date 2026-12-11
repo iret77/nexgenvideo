@@ -114,6 +114,13 @@ public struct ProductionKnowledgeArchiveV1: Codable, Sendable {
         public let steps: [Step]
     }
 
+    /// One citation of the SKILL citation convention (`ch. 23a`, `renderability §6`, `w7`) and
+    /// the record it addresses. Citations are lowercased and use single spaces.
+    public struct Locator: Codable, Sendable, Equatable {
+        public let citation: String
+        public let recordID: String
+    }
+
     public let schemaVersion: String
     public let sourceVersion: String
     public let sourceCommit: String
@@ -126,6 +133,7 @@ public struct ProductionKnowledgeArchiveV1: Codable, Sendable {
     public let techniques: [Technique]
     public let lintReference: LintReference
     public let readPlans: [ReadPlan]
+    public let locators: [Locator]
 
     /// The knowledge revision this archive belongs to.
     public var revision: ProductionKnowledgeRevisionV1? {
@@ -148,6 +156,24 @@ public struct ProductionKnowledgeArchiveV1: Codable, Sendable {
             sourceVersion: sourceVersion, archiveSHA256: archiveSHA256, recordID: id,
             sha256: record.sha256, utf8Bytes: record.text.utf8.count
         ))
+    }
+
+    /// The record a source citation addresses: `ch. N` (a bare `ch. N` up to 11 is
+    /// production-pipeline), `<file> ch. N`, `<file> §N` or a runbook `W1`–`W10`. File names may
+    /// carry `references/` and `.md`. A `§N` without its file name is ambiguous and resolves to nil.
+    public func resolveCitation(_ citation: String) -> Record? {
+        let key = Self.citationKey(citation)
+        return locators.first { $0.citation == key }.flatMap { record($0.recordID) }
+    }
+
+    static func citationKey(_ citation: String) -> String {
+        var value = citation.lowercased()
+            .replacingOccurrences(of: "references/", with: "")
+            .replacingOccurrences(of: ".md", with: "")
+            .replacingOccurrences(of: "chapter ", with: "ch. ")
+            .replacingOccurrences(of: "§ ", with: "§")
+        value = value.replacingOccurrences(of: #"\bch\.?\s*"#, with: "ch. ", options: .regularExpression)
+        return value.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     public func technique(_ id: String) -> Technique? {
@@ -358,6 +384,11 @@ public struct ProductionKnowledgeArchiveV1: Codable, Sendable {
         try require(lint.record.kind == "lint-reference" && lint.record.sha256 == lintReference.sha256,
                     "the lint reference differs from its conserved bytes")
         for id in lintReference.governingUnitIDs { _ = try read(id) }
+        try require(Set(locators.map(\.citation)).count == locators.count, "duplicate citations")
+        for locator in locators {
+            try require(Self.citationKey(locator.citation) == locator.citation && record(locator.recordID) != nil,
+                        "unresolvable citation \(locator.citation)")
+        }
         try require(!readPlans.isEmpty, "no read plans")
         for plan in readPlans {
             try require(record(plan.sourceSectionID)?.kind == "section", "read plan without its source section")

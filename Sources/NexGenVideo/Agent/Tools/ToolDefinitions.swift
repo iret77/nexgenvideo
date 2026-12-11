@@ -261,7 +261,7 @@ enum ToolDefinitions {
                     "mediumID": ["type": "string", "description": "Exact medium-row ID from search. Required only for technique C; exactly one physical medium is retrieved."],
                     "video_model": ["type": "string", "description": "read_plan new_project: the video model the director named, if any."],
                     "query": ["type": "string", "description": "Search words or a library ID; empty lists the index."],
-                    "entryID": ["type": "string", "description": "Exact entry ID from search (library/entry, or a record ID such as W1, a table, template or medium row); required for read."],
+                    "entryID": ["type": "string", "description": "Exact entry ID from search (library/entry, or a record ID such as W1, a table, template or medium row). From 3.6.0 also a source citation such as ch. 23a, production-pipeline ch. 8 or renderability §6. Required for read."],
                     "offset": ["type": "integer", "minimum": 0, "maximum": ToolIntegerArgument.maximumFrame, "description": "Index offset for search pagination."],
                     "genre": ["type": "string", "description": "Known genre or format signal for recommend_style and read_plan new_project."],
                     "named_styles": ["type": "array", "items": ["type": "string"], "description": "Explicitly named directors, DoPs, or a documented alias for recommend_style and read_plan new_project."],

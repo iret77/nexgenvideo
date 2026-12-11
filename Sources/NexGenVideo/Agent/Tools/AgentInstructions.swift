@@ -65,7 +65,9 @@ enum AgentInstructions {
           inside a project never ask for another sourceVersion. From 3.6.0, start a new project \
           with read_plan plan new_project, passing only the genre, directors/DoPs, moods and video \
           model the director has actually named, and read nothing more before the director's first \
-          answer. read_plan plan technique reads exactly A, B or C (C also needs one mediumID from \
+          answer. read also takes a source citation (ch. 23a, production-pipeline ch. 8, \
+          renderability §6, W3) and returns exactly that section or runbook. \
+          read_plan plan technique reads exactly A, B or C (C also needs one mediumID from \
           search) and only the shared lint units; it never records or approves the project's \
           technique. Receipts prove the returned bytes, not comprehension or observed model quality.
         - Before proposing or writing a production style, call get_production_knowledge with \

@@ -206,6 +206,47 @@ def bundle(version):
             for rid in step["recordIDs"] + [o["recordID"] for o in step["options"]]:
                 require(rid in ids, "read plan names a missing record " + rid)
 
+    # The SKILL citation convention: `ch. N` is a global chapter (chapters up to 11 also carry the
+    # production-pipeline stem), `§N` is local to a named file, runbooks are W1–W10.
+    citation_map = next(s for s in sections if s["title"].startswith("Citation convention"))
+    require("`ch. N` is a global chapter ID" in citation_map["contentMarkdown"]
+            and "`§N` is file-local" in citation_map["contentMarkdown"], "the citation convention changed")
+    global_files = {}
+    for key, stem in read("locators.json")["globalChapters"].items():
+        global_files[stem] = [part for part in key.split(",") if part.isdigit()]
+    locators = {}
+
+    def locate(citation, record_id):
+        require(locators.get(citation, record_id) == record_id, "ambiguous citation " + citation)
+        locators[citation] = record_id
+
+    by_file = {}
+    for section in sections:
+        by_file.setdefault(Path(section["source"]["path"]).stem, []).append(section)
+    for stem, file_sections in by_file.items():
+        numbered = {}
+        for section in file_sections[1:]:
+            match = re.match(r"^(\d+[a-z]?)\.\s", section["title"])
+            if match:
+                require(match.group(1) not in numbered, "duplicate heading number in " + stem)
+                numbered[match.group(1)] = section["id"]
+        if stem in global_files:
+            for number in global_files[stem]:
+                numbered.setdefault(number, file_sections[0]["id"])
+            for number, section_id in numbered.items():
+                locate("ch. " + number, section_id)
+                locate(stem + " ch. " + number, section_id)
+        elif numbered:
+            if stem == "platform-ui-workflows":
+                numbered["0"] = file_sections[0]["id"]
+            for number, section_id in numbered.items():
+                locate(stem + " §" + number, section_id)
+    for number in range(1, 11):
+        locate("w%d" % number, procedures["W%d" % number]["id"])
+    for anchor in ["ch. 23a", "renderability §6", "ch. 12h", "ch. 14b", "platforms-models ch. 21",
+                   "production-pipeline ch. 5", "style-control §6c", "ch. 24i", "platform-ui-workflows §0"]:
+        require(anchor in locators, "the citation convention cannot resolve " + anchor)
+
     counts = {}
     for r in records:
         counts[r["kind"]] = counts.get(r["kind"], 0) + 1
@@ -221,7 +262,8 @@ def bundle(version):
         inventory=dict(sorted(counts.items())), records=records, techniques=techniques,
         lintReference=dict(recordID=lint_id, sourcePath=lint["sourcePath"], sha256=lint["sha256"],
                            governingUnitIDs=lint["governingUnitIDs"]),
-        readPlans=read_plans)
+        readPlans=read_plans,
+        locators=[dict(citation=c, recordID=locators[c]) for c in sorted(locators)])
     data = (json.dumps(archive, ensure_ascii=False, indent=1) + "\n").encode()
     DESTINATION.mkdir(parents=True, exist_ok=True)
     name = "ai-film-production-%s.json" % version

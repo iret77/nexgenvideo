@@ -125,6 +125,27 @@ struct ProductionKnowledgeArchiveTests {
         #expect(try archive.read(plan.sourceSectionID).record.text.contains("only when no video model is named"))
     }
 
+    @Test("source citations resolve by the SKILL citation convention")
+    func citations() throws {
+        let archive = try archive()
+        func id(_ citation: String) -> String? { archive.resolveCitation(citation)?.id }
+        #expect(id("ch. 23a") == "story-structures-c495ceb9495d")
+        #expect(id("story-structures ch. 23a") == "story-structures-c495ceb9495d")
+        #expect(id("renderability §6") == "renderability-6790d7e0229e")
+        #expect(id("references/renderability.md § 6") == "renderability-6790d7e0229e")
+        #expect(id("Chapter 14b") == "video-prompting-0102beeec7ea")
+        // A bare chapter up to 11 is production-pipeline, never the file being read.
+        #expect(id("ch. 8") == "production-pipeline-12e434d8e915")
+        #expect(id("production-pipeline ch.8") == "production-pipeline-12e434d8e915")
+        #expect(id("W7") == "W7")
+        #expect(id("platform-ui-workflows §0") == "platform-ui-workflows-c5979d8ca667")
+        // § is file-local: without its file it is ambiguous, and files do not share numbers.
+        #expect(id("§6") == nil)
+        #expect(id("film-craft §6") == "film-craft-1941e7dbc0a7")
+        #expect(id("pixar-look §6") == "pixar-look-dbab5966991e")
+        #expect(id("renderability §9") == nil)
+    }
+
     @Test("the lint reference is the conserved script, readable and never a rule source")
     func lintReference() throws {
         let archive = try archive()

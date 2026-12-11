@@ -191,6 +191,9 @@ struct ProductionKnowledgeToolTests {
         let runbook = try text(executor.getProductionKnowledge(["operation": "read", "entryID": "W1"], dataRoot: current))
         #expect(runbook.contains("W1 — New project"))
         #expect(runbook.contains("f962bc5b419c68a99046c04f328090d320bb82a4929914bedea0891d4abc29d4"))
+        let cited = try text(executor.getProductionKnowledge(["operation": "read", "entryID": "renderability §6"], dataRoot: current))
+        #expect(cited.contains("Knowledge record: renderability-6790d7e0229e for citation \"renderability §6\" @ 3.6.0"))
+        #expect(cited.contains("6. Model quick profiles"))
 
         let legacy = try dataRoot(pinned: nil)
         #expect(throws: ToolError.self) {
@@ -198,6 +201,9 @@ struct ProductionKnowledgeToolTests {
         }
         #expect(throws: (any Error).self) {
             try executor.getProductionKnowledge(["operation": "read", "entryID": "W1"], dataRoot: legacy)
+        }
+        #expect(throws: (any Error).self) {
+            try executor.getProductionKnowledge(["operation": "read", "entryID": "renderability §6"], dataRoot: legacy)
         }
     }
 }
