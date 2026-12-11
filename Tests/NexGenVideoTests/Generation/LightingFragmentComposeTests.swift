@@ -73,7 +73,13 @@ struct LightingFragmentComposeTests {
         let repeated = try await Self.compose(home, shot: nil, lighting: Self.fragment)
 
         for text in [planned.text, free.text, repeated.text] {
-            #expect(text.contains("LIGHTING / COLOR: " + Self.fragment))
+            // Technique A (Caption Spine) states the look in its one STYLE line: the style tokens, then the
+            // light after "; ", closed as a sentence. It has no separate LIGHTING / COLOR block.
+            let styleLines = text.components(separatedBy: "\n").filter { $0.hasPrefix("STYLE: ") }
+            #expect(styleLines.count == 1)
+            let styleLine = styleLines.first ?? ""
+            #expect(styleLine == "STYLE: " + Self.fragment + "." || styleLine.hasSuffix("; " + Self.fragment + "."))
+            #expect(!text.contains("LIGHTING / COLOR:"))
             #expect(text.components(separatedBy: Self.fragment).count == 2)
             #expect(ProductionLightingFragmentV1.shotsMissingVerbatimFragment(
                 fragment: Self.fragment, promptsByShotID: ["shot": text], revision: .v3_6_0).isEmpty)
