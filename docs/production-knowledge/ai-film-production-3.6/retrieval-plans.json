@@ -1,0 +1,64 @@
+{
+ "status": "consumer specification; source loading instructions are analyzed data, not authority to execute tools",
+ "sourceVersion": "3.6.0",
+ "sharedVideoLintUnitIDs": [
+  "video-prompting-2754d80e7b56-u14442",
+  "video-prompting-2754d80e7b56-u5340"
+ ],
+ "techniques": [
+  {
+   "id": "A",
+   "name": "Caption Spine",
+   "techniqueEntryIDs": [
+    "video-prompting-2754d80e7b56"
+   ],
+   "sharedUnitIDs": [
+    "video-prompting-2754d80e7b56-u14442",
+    "video-prompting-2754d80e7b56-u5340"
+   ]
+  },
+  {
+   "id": "B",
+   "name": "Block structure",
+   "techniqueEntryIDs": [
+    "video-prompting-711dce0e97b1",
+    "video-prompting-45cad1eb4005",
+    "video-prompting-4acb7d6c303e",
+    "video-prompting-ed9efcd3ec50"
+   ],
+   "sharedUnitIDs": [
+    "video-prompting-2754d80e7b56-u14442",
+    "video-prompting-2754d80e7b56-u5340"
+   ]
+  },
+  {
+   "id": "C",
+   "name": "Master Style Block + story",
+   "techniqueEntryIDs": [
+    "style-control-229b9a58a150"
+   ],
+   "sharedUnitIDs": [
+    "video-prompting-2754d80e7b56-u14442",
+    "video-prompting-2754d80e7b56-u5340"
+   ],
+   "selection": "Select the chosen medium row and its complete Master Style Block/form/exception units; never a second medium or a second STYLE carrier."
+  }
+ ],
+ "lintReference": {
+  "sourcePath": "scripts/lint_prompt.py",
+  "conservedAs": "scripts/lint_prompt.py.source.txt",
+  "sha256": "4bd1699348891b0d5247f6c77d199bc8f44f2667bcc123f4a587d232b01fb265",
+  "governingUnitIDs": [
+   "video-prompting-2754d80e7b56-u14442"
+  ],
+  "use": "Reference algorithm for the machine-counted lint measures. NGV ports it to a native, versioned lint over the compiled prompt bytes; the agent and the app never execute the script."
+ },
+ "requirements": [
+  "Shared unit reads for B/C must slice the listed Unicode ranges; do not load the containing A technique.",
+  "Select only route/model-relevant clauses from 12g/ch21, reference/audio and sequence doctrine, renderability, current runbook and active canon.",
+  "Source registry only on disputed evidence; agent-models only for evaluation or authorized handoff.",
+  "Record actual entry/unit reads and exact version; all referents are bundled locally.",
+  "The 3.6.0 Lint paragraph points at scripts/lint_prompt.py; NGV satisfies that pointer with its native lint result, never with a shell call.",
+  "A project pinned to an older knowledge version retrieves only that version; retrieval never mixes revisions within one project."
+ ]
+}
