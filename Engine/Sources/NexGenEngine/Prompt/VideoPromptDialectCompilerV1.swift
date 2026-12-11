@@ -166,8 +166,8 @@ public enum VideoPromptDialectCompilerV1 {
         dialect: VideoPromptDialectV1,
         technique: ProductionTechniqueV1?
     ) throws -> String {
-        let notation: SeedanceAudioNotationV1 = dialect.family == .seedance
-            ? try SeedanceAudioNotationV1.detect(in: ir) : .none
+        let notation: SeedanceAudioNotationV1 = try dialect.family == .seedance
+            ? SeedanceAudioNotationV1.detect(in: ir) : .none
         if VideoPromptCameraDutyV1.requiresCameraLine(dialect: dialect) {
             guard ir.shotCount <= 1 else {
                 throw VideoPromptContainerErrorV1.veoOneScenePerClip(shotCount: ir.shotCount)

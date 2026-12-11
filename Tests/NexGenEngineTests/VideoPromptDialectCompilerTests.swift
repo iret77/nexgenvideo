@@ -115,10 +115,17 @@ struct VideoPromptDialectCompilerTests {
             + "OPTICS / CAMERA: medium two-shot static camera. LIGHTING / COLOR: soft window light. "
             + "STYLE: restrained live action. ENDING STATE: Ari faces Bea. "
             + "POSITIVE LOCKS: Wardrobe remains unchanged. OUTPUT: 5s, 16:9, mode reference-to-video."
-        let outputLine = " OUTPUT: 5s, 16:9, mode reference-to-video."
+        let economySeedance = "OPTICS / CAMERA: medium two-shot static camera.\nFIRST FRAME: Ari faces away from Bea.\n"
+            + "ACTION: Ari turns toward Bea.\nLIGHTING / COLOR: soft window light.\nSTYLE: restrained live action.\n"
+            + "ENDING STATE: Ari faces Bea.\nPOSITIVE LOCKS: Wardrobe remains unchanged."
+        let economyGeneric = "FIRST FRAME: Ari faces away from Bea.\nACTION: Ari turns toward Bea.\n"
+            + "OPTICS / CAMERA: medium two-shot static camera.\nLIGHTING / COLOR: soft window light.\n"
+            + "STYLE: restrained live action.\nENDING STATE: Ari faces Bea.\nPOSITIVE LOCKS: Wardrobe remains unchanged."
         let economy = VideoPromptProjectionV1.unsteered(.v3_6_0)
-        let fixtures: [(VideoPromptDialectFamilyV1, String)] = [(.seedance, legacySeedance), (.generic, legacyGeneric)]
-        for (family, legacy) in fixtures {
+        let fixtures: [(VideoPromptDialectFamilyV1, String, String)] = [
+            (.seedance, legacySeedance, economySeedance), (.generic, legacyGeneric, economyGeneric),
+        ]
+        for (family, legacy, economyBytes) in fixtures {
             let plain = try VideoPromptDialectCompilerV1.compile(ir(references: []), dialect: dialect(family))
             let pinnedLegacy = try PromptGenerator.buildVideoPrompt(
                 ir: ir(references: []), dialect: dialect(family), projection: .legacy
@@ -128,11 +135,11 @@ struct VideoPromptDialectCompilerTests {
             )
             #expect(plain == legacy)
             #expect(pinnedLegacy == legacy)
-            #expect(current == legacy.replacingOccurrences(of: outputLine, with: ""))
+            #expect(current == economyBytes)
         }
     }
 
-    @Test("3.6.0 drops only the OUTPUT settings line in every dialect")
+    @Test("3.6.0 block structure: the legacy blocks without OUTPUT, one per line, references on their own line")
     func economyDropsOnlyOutputLine() throws {
         let economy = VideoPromptProjectionV1.unsteered(.v3_6_0)
         let references = [reference(plan: 0, image: 1, asset: "ari", entity: "ari", view: "front")]
@@ -142,11 +149,15 @@ struct VideoPromptDialectCompilerTests {
                 ir(references: references), dialect: dialect(family), projection: economy
             )
             #expect(!current.contains("OUTPUT:"))
-            #expect(current == legacy.replacingOccurrences(of: " OUTPUT: 5s, 16:9, mode reference-to-video.", with: ""))
+            let withoutOutput = legacy.replacingOccurrences(of: " OUTPUT: 5s, 16:9, mode reference-to-video.", with: "")
             if family == .h3 {
                 #expect(current == legacy)
             } else {
-                #expect(current != legacy)
+                #expect(current.replacingOccurrences(of: "\n", with: " ") == withoutOutput)
+                let lines = current.components(separatedBy: "\n")
+                let referenceLine = try #require(lines.first { $0.hasPrefix("ACTIVE REFERENCES:") })
+                #expect(!referenceLine.contains("FIRST FRAME:"))
+                #expect(lines.count == 8)
             }
         }
     }
