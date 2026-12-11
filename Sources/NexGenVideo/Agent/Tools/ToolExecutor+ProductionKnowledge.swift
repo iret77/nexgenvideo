@@ -61,12 +61,21 @@ extension ToolExecutor {
                 }
                 return constraint
             }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            // 3.6.0 offers recipes, pairings and genre defaults as ASSUMED proposals the director decides;
+            // 3.1.1 projects keep the V1 recommendation byte for byte.
+            guard revision == .legacy else {
+                let proposals = try ProductionStyleAdvisorV2.recommend(
+                    revision: revision, genre: args.string("genre"), namedStyles: named, moods: moods,
+                    constraints: constraints, catalog: catalog
+                )
+                return .ok(String(decoding: try encoder.encode(proposals), as: UTF8.self))
+            }
             let recommendation = try ProductionStyleAdvisorV1.recommend(
                 genre: args.string("genre"), namedStyles: named, moods: moods,
                 constraints: constraints, catalog: catalog
             )
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys]
             return .ok(String(decoding: try encoder.encode(recommendation), as: UTF8.self))
         }
         if operation == "read_plan" {
