@@ -67,7 +67,7 @@ struct TakeIterationPolicyTests {
             TakeIterationRollV1(eventID: "s-\(index)", promptRevisionID: "c", reviewed: true, rejectedAxis: index < 2 ? "camera" : "identity")
         }
         #expect(try TakeIterationAssessmentV1.assess(rolls: split, currentPromptRevisionID: "c", policy: .init(), revision: .v3_6_0).completedFailedIterations == 0)
-        let three = batch("d") + batch("e") + Array(batch("f").prefix(3))
+        let three: [TakeIterationRollV1] = batch("d") + batch("e") + Array(batch("f").prefix(3))
             + [.init(eventID: "f-odd", promptRevisionID: "f", reviewed: true, rejectedAxis: "camera")]
         #expect(try TakeIterationAssessmentV1.assess(rolls: three, currentPromptRevisionID: "f", policy: .init(), revision: .v3_6_0).recommendation == .cleanRewriteAndChannelChange)
     }
