@@ -445,9 +445,11 @@ enum SettingsOwnerAcceptance {
             throw GateBlocked("The model outside the setup was already usable.")
         }
         let name = ProjectModelRouting.displayName(modelID, index: preferences.state.index)
+        // Project Settings are a tab of the project window, which this harness does not open; the production section is
+        // hosted at the inspector viewport instead, reading the interface scale from the same isolated store as Settings.
         let host = NSHostingView(rootView: ProjectModelPreferencesSection(modelPreferences: preferences, catalog: catalog)
             .padding(AppTheme.Spacing.lg)
-            .interfaceStyle().environment(editor)
+            .interfaceStyle().defaultAppStorage(services.defaults).environment(editor)
             .frame(width: AppTheme.Acceptance.inspectorViewport.width, height: AppTheme.Acceptance.inspectorViewport.height))
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: AppTheme.Acceptance.inspectorViewport),
             styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -473,6 +475,10 @@ enum SettingsOwnerAcceptance {
                 && preferences.setup(for: task)?.modelIDs.contains(modelID) == false
         }
         try driver.capture("project-preferred-model", target: window)
+        // The validator holds this capture to the inspector viewport at this backing scale, not to the Settings window's size.
+        try driver.record("project settings capture", fields: ["screenshot": driver.screenshots.last ?? "",
+            "viewport": [host.bounds.width, host.bounds.height], "backingScale": window.backingScaleFactor,
+            "interfaceScale": driver.interfaceScale()])
         editor.setPreferredModel(nil, for: task)
         try await driver.wait("cleared preference leaves the model outside generation") {
             !preferences.isEnabled(modelID) && !live()

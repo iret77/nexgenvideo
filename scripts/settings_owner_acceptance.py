@@ -3,6 +3,7 @@ import argparse
 from contextlib import ExitStack
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import plistlib
@@ -16,6 +17,9 @@ NATIVE_LIMIT_SECONDS = 360
 MINIMUM_CATALOG_ENTRIES = 1500
 MINIMUM_CATALOG_PUBLICATIONS = 3
 MAXIMUM_MAIN_THREAD_STALL_SECONDS = 1.0
+PROJECT_SETTINGS_CAPTURE = "project-preferred-model"
+# AppTheme.Acceptance.inspectorViewport: Project Settings belong to the project window, so the case hosts them at this size.
+INSPECTOR_VIEWPORT = [440, 650]
 from release_acceptance_identity import after_case, before_case, digest, installed_target
 
 
@@ -56,6 +60,39 @@ def catalog_publication_evidence(result):
         raise AssertionError("A catalog publication stalled the main thread for 1 s or more, or was not measured")
     return {"entries": evidence["syntheticEntries"], "publications": len(published),
             "maximumMainThreadGapSeconds": gap}
+
+
+def project_settings_capture(interactions, screenshots, scale):
+    """The one Project Settings capture and its exact pixel size: the inspector viewport at its recorded backing scale."""
+    names = [name for name in screenshots if name.endswith("-" + PROJECT_SETTINGS_CAPTURE + ".png")]
+    records = [row.get("evidence") for row in interactions
+               if row.get("kind") == "verified-state" and row.get("label") == "project settings capture"]
+    if len(names) != 1 or len(records) != 1 or not isinstance(records[0], dict) or records[0].get("screenshot") != names[0]:
+        raise AssertionError("The Project Settings capture has no single recorded viewport")
+    backing = records[0].get("backingScale")
+    if (records[0].get("viewport") != INSPECTOR_VIEWPORT or records[0].get("interfaceScale") != scale
+            or type(backing) not in (int, float) or not math.isfinite(backing) or backing <= 0):
+        raise AssertionError("The Project Settings capture was not taken at the inspector viewport and the requested scale")
+    return names[0], [bound * backing for bound in INSPECTOR_VIEWPORT]
+
+
+def screenshot_evidence(output, interactions, screenshots, scale):
+    """Settings window captures keep at least the acceptance viewport; the Project Settings capture has its exact size."""
+    if len(screenshots) < 8 or len(set(screenshots)) != len(screenshots):
+        raise AssertionError("Incomplete native Settings screenshots")
+    project_settings, project_settings_pixels = project_settings_capture(interactions, screenshots, scale)
+    for name in screenshots:
+        if Path(name).name != name:
+            raise AssertionError("Screenshot escaped its evidence directory")
+        raw = (output / name).read_bytes()
+        if len(raw) < 2048 or raw[:8] != b"\x89PNG\r\n\x1a\n":
+            raise AssertionError("Missing actual window PNG")
+        width, height = struct.unpack(">II", raw[16:24])
+        if name == project_settings:
+            if any(abs(actual - expected) > 0.5 for actual, expected in zip((width, height), project_settings_pixels)):
+                raise AssertionError("The Project Settings capture is not the inspector viewport at its backing scale")
+        elif not any(label in name for label in ("file-panel", "file-selected")) and (width < 900 or height < 600):
+            raise AssertionError("The actual native window was smaller than the acceptance viewport")
 
 
 def validate_result(output, isolated_home, baseline, target, scale, *, expected_tree=None):
@@ -104,17 +141,7 @@ def validate_result(output, isolated_home, baseline, target, scale, *, expected_
     if not any(row.get("kind") == "file-panel-cancel" for row in interactions):
         raise AssertionError("No native folder-panel cancellation was observed")
     screenshots = progress["screenshots"]
-    if len(screenshots) < 8 or len(set(screenshots)) != len(screenshots):
-        raise AssertionError("Incomplete native Settings screenshots")
-    for name in screenshots:
-        if Path(name).name != name:
-            raise AssertionError("Screenshot escaped its evidence directory")
-        raw = (output / name).read_bytes()
-        if len(raw) < 2048 or raw[:8] != b"\x89PNG\r\n\x1a\n":
-            raise AssertionError("Missing actual window PNG")
-        width, height = struct.unpack(">II", raw[16:24])
-        if not any(label in name for label in ("file-panel", "file-selected")) and (width < 900 or height < 600):
-            raise AssertionError("The actual native window was smaller than the acceptance viewport")
+    screenshot_evidence(output, interactions, screenshots, scale)
     installs = list(isolated_home.rglob(target["version"] + ".ngvpack/Contents/Info.plist"))
     if len(installs) != 1 or hashlib.sha256(installs[0].read_bytes()).hexdigest() != target["infoSHA256"]:
         raise AssertionError("The installed target Info.plist differs from the supplied archive")
