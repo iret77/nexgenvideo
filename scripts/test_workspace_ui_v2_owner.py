@@ -128,7 +128,7 @@ def owner_fixture(output, scale=1.0, kind="musicvideo"):
     startup = intake_fixture(directory / "startup") if kind == "musicvideo" else None
     if kind == "musicvideo":
         from test_native_new_musicvideo_evidence import new_musicvideo_fixture
-        startup.update(new_musicvideo_fixture(directory / "startup", scale)[0])
+        startup.update(new_musicvideo_fixture(directory / "startup", scale, settings_start=True)[0])
         from test_playback_reanalysis_evidence import fixture as playback_fixture
         analysis_index = next(index for index, gate in enumerate(gates) if gate["phase"] == "analysis")
         _, current_analysis = playback_fixture(directory / "startup", scale, analysis_gate=gates[analysis_index])

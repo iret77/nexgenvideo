@@ -9,6 +9,11 @@ from xml.parsers.expat import ExpatError
 import zlib
 
 
+DOCK_START = 'pipeline.overview.dock.start'
+# A start resolution is chosen in Project Settings, whose own Start Production button then starts the workflow.
+SETTINGS_START = 'project.settings.startProduction'
+
+
 def local(directory, name):
     if not isinstance(name, str) or not name or Path(name).name != name or name.startswith('.'):
         raise ValueError('Invalid native creation evidence path')
@@ -31,17 +36,25 @@ def validate(directory, report, scale):
     actions = record['interactions']
     if not isinstance(actions, list) or not all(isinstance(item, dict) for item in actions):
         raise ValueError('Malformed native creation actions')
+    creation = ['home.new', 'home.format.musicvideo', 'home.format.create']
     decisions = [item['id'] for item in actions if item.get('kind') == 'pointer'
-                 and item.get('id') in {'home.new', 'home.format.musicvideo', 'home.format.create', 'pipeline.overview.dock.start'}]
-    if decisions != ['home.new', 'home.format.musicvideo', 'home.format.create', 'pipeline.overview.dock.start']:
+                 and item.get('id') in {*creation, DOCK_START, SETTINGS_START}]
+    if decisions not in (creation + [DOCK_START], creation + [SETTINGS_START]):
         raise ValueError('Missing or reordered native Music Video decisions')
+    start_id = decisions[-1]
     save = [i for i, item in enumerate(actions) if item.get('kind') == 'save-panel']
-    start = next(i for i, item in enumerate(actions) if item.get('kind') == 'pointer' and item.get('id') == 'pipeline.overview.dock.start')
+    start = next(i for i, item in enumerate(actions) if item.get('kind') == 'pointer' and item.get('id') == start_id)
     create = next(i for i, item in enumerate(actions) if item.get('kind') == 'pointer' and item.get('id') == 'home.format.create')
     if (len(save) != 1 or not create < save[0] < start or actions[save[0]].get('filename') != 'Native Music Video.ngv'
             or actions[save[0]].get('nativeDirectoryAndFilenameTyped') is not True
             or actions[save[0]].get('exactURLVerified') is not True):
         raise ValueError('Native Music Video did not use its real Save panel before production')
+    if start_id == SETTINGS_START:
+        opened = [i for i, item in enumerate(actions) if item.get('kind') == 'pointer' and item.get('id') == 'project.settings.open']
+        chosen = [i for i, item in enumerate(actions) if item.get('kind') == 'menu' and item.get('id') == 'project.settings.Resolution']
+        if (len(opened) != 1 or len(chosen) != 1 or not save[0] < opened[0] < chosen[0] < start
+                or not isinstance(actions[chosen[0]].get('item'), str) or not actions[chosen[0]]['item']):
+            raise ValueError('Native Music Video did not set its start resolution in Project Settings before production')
     observation_indices = [i for i, item in enumerate(actions) if item.get('kind') == 'verified-state' and item.get('label') == 'native New Music Video completed']
     if len(observation_indices) != 1 or observation_indices[0] <= start:
         raise ValueError('Native Music Video completion did not follow its actual Start')
@@ -99,7 +112,8 @@ def validate(directory, report, scale):
     images = record['screenshots']
     if (not isinstance(images, list) or len(images) != len(set(images)) or len(images) < 4
             or not any(n.endswith('-native-musicvideo-format.png') for n in images)
-            or not any(n.endswith('-native-musicvideo-before-start.png') for n in images)):
+            or not any(n.endswith('-native-musicvideo-before-start.png') for n in images)
+            or (start_id == SETTINGS_START and not any(n.endswith('-native-musicvideo-start-resolution.png') for n in images))):
         raise ValueError('Missing native creation images')
     for name in images:
         data = local(directory, name).read_bytes()

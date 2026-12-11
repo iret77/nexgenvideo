@@ -11,7 +11,7 @@ import zipfile
 from native_new_musicvideo_evidence import validate
 
 
-def new_musicvideo_fixture(directory, scale=1):
+def new_musicvideo_fixture(directory, scale=1, settings_start=False):
     directory.mkdir(parents=True, exist_ok=True)
     info = {'NGVPackID': 'musicvideo', 'CFBundleShortVersionString': '0.6.0', 'NGVProjectSchema': 'musicvideo/3.0.0',
             'NGVMigratesFrom': [], 'NGVMinAppVersion': '1.8.0'}
@@ -34,9 +34,17 @@ def new_musicvideo_fixture(directory, scale=1):
         'freshCatalogGate': True, 'realInstallerAndSignature': True, 'pipelineAbsentBeforeStart': True,
         'nextIntake': 'Track', 'viewport': {'width': 960, 'height': 640, 'textScale': scale}, 'liveCatalog': False, 'runtimeFixture': True}
     actions = [{'kind': 'pointer', 'id': k} for k in ['home.new', 'home.format.musicvideo', 'home.format.create']]
-    actions += [{'kind': 'save-panel', 'filename': 'Native Music Video.ngv', 'nativeDirectoryAndFilenameTyped': True, 'exactURLVerified': True},
-                {'kind': 'pointer', 'id': 'pipeline.overview.dock.start'}, {'kind': 'verified-state', 'label': 'native New Music Video completed', 'evidence': observed}]
-    images = [f'owner-{label}.png' for label in ['native-musicvideo-format', 'native-musicvideo-before-start', 'save-panel', 'save-selected']]
+    actions += [{'kind': 'save-panel', 'filename': 'Native Music Video.ngv', 'nativeDirectoryAndFilenameTyped': True, 'exactURLVerified': True}]
+    labels = ['native-musicvideo-format', 'native-musicvideo-before-start', 'save-panel', 'save-selected']
+    if settings_start:
+        actions += [{'kind': 'pointer', 'id': 'project.settings.open'},
+                    {'kind': 'menu', 'id': 'project.settings.Resolution', 'item': '720p', 'path': ['720p']},
+                    {'kind': 'pointer', 'id': 'project.settings.startProduction'}]
+        labels.append('native-musicvideo-start-resolution')
+    else:
+        actions.append({'kind': 'pointer', 'id': 'pipeline.overview.dock.start'})
+    actions.append({'kind': 'verified-state', 'label': 'native New Music Video completed', 'evidence': observed})
+    images = [f'owner-{label}.png' for label in labels]
     for name in images: (directory / name).write_bytes(b'\x89PNG\r\n\x1a\n' + b'unit oracle png' * 100)
     record = {'progress': 'hostflow-new-project.json', 'interactions': actions, 'screenshots': images}
     write_new_result(directory, record)
@@ -87,6 +95,25 @@ class NativeNewMusicvideoEvidenceTests(unittest.TestCase):
         for name in self.record['screenshots']:
             path = self.directory / name; original = path.read_bytes(); path.write_bytes(b'missing screenshot')
             self.assertRaises(ValueError, validate, self.directory, self.report, 1); path.write_bytes(original)
+
+    def test_project_settings_start_requires_its_resolution_steps_in_order(self):
+        report, record = new_musicvideo_fixture(self.directory, settings_start=True)
+        self.assertEqual(len(validate(self.directory, report, 1)), 5)
+        for index in range(len(record['interactions'])):
+            changed = copy.deepcopy(record); changed['interactions'].pop(index); write_new_result(self.directory, changed)
+            with self.subTest(index=index), self.assertRaises(ValueError): validate(self.directory, report, 1)
+        for first, second in [(4, 5), (5, 6), (3, 4)]:
+            changed = copy.deepcopy(record)
+            changed['interactions'][first], changed['interactions'][second] = changed['interactions'][second], changed['interactions'][first]
+            write_new_result(self.directory, changed)
+            with self.subTest(swap=(first, second)), self.assertRaises(ValueError): validate(self.directory, report, 1)
+        changed = copy.deepcopy(record); changed['interactions'][5]['item'] = ''
+        write_new_result(self.directory, changed); self.assertRaises(ValueError, validate, self.directory, report, 1)
+        changed = copy.deepcopy(record); changed['screenshots'].remove('owner-native-musicvideo-start-resolution.png')
+        write_new_result(self.directory, changed); self.assertRaises(ValueError, validate, self.directory, report, 1)
+        changed = copy.deepcopy(record); changed['interactions'].insert(7, {'kind': 'pointer', 'id': 'pipeline.overview.dock.start'})
+        write_new_result(self.directory, changed)
+        with self.assertRaisesRegex(ValueError, 'reordered native Music Video decisions'): validate(self.directory, report, 1)
 
     def test_actual_new_completion_must_follow_start(self):
         changed = copy.deepcopy(self.record)
