@@ -31,14 +31,16 @@ struct RenderSlateCompileFactsV1: Sendable, Equatable {
 extension RenderSlateCompileFactsV1 {
     /// The facts of a compiled 3.6.0 video prompt. `steering` is nil when the compile is unknown
     /// (a raw prompt), which holds the Crew choices row; `record` is the prompt's entry in the
-    /// production store, which alone knows the prompt-package revision.
+    /// production store, which alone knows the prompt-package revision; `musicBleed` is a documented
+    /// music-bleed repeat on the shot (video-prompting 12b).
     static func compiledVideo(intent: String, steering: [PromptSteeringV1]?,
-                              record: ProductionCompiledPromptStore.Record?) -> RenderSlateCompileFactsV1 {
+                              record: ProductionCompiledPromptStore.Record?,
+                              musicBleed: Bool) -> RenderSlateCompileFactsV1 {
         RenderSlateCompileFactsV1(
             intent: GenerationPackageV1.firstLine(intent),
             crewChoices: steering.map { Self.crewChoices(steering: $0) },
             promptRevision: record?.promptRevision,
-            assetSubject: nil, operation: nil, inputs: nil, musicBleed: false, handoff: nil
+            assetSubject: nil, operation: nil, inputs: nil, musicBleed: musicBleed, handoff: nil
         )
     }
 
@@ -97,7 +99,37 @@ extension GenerationController {
         } else {
             steering = []
         }
-        return RenderSlateCompileFactsV1.compiledVideo(intent: recipe?.intent ?? request.intent, steering: steering, record: record)
+        return RenderSlateCompileFactsV1.compiledVideo(
+            intent: recipe?.intent ?? request.intent, steering: steering, record: record,
+            musicBleed: try documentedMusicBleed(shotID: binding.shotId, dataRoot: root)
+        )
+    }
+
+    /// Video-prompting 12b: the music-bleed escalation (`--music-bleed`) applies only on a documented
+    /// repeat, music appearing twice; without one the flag stays off, so a restated exclusion fails.
+    /// A take documents music when its review rejects the audio pass with an observation naming music.
+    nonisolated static func musicBleedDocumented(reviewFindings: [[TakeReview.Finding]]) -> Bool {
+        reviewFindings.filter { findings in
+            findings.contains { finding in
+                finding.pass == .audio && finding.verdict == .rejected
+                    && VideoPromptLintV1.mentionsMusic(finding.observation)
+            }
+        }.count >= 2
+    }
+
+    /// The reviewed preview and final takes of `shotID` against `musicBleedDocumented`.
+    static func documentedMusicBleed(shotID: String, dataRoot: URL) throws -> Bool {
+        guard shotID != "none" else { return false }
+        let project = try YAMLArtifactStore(dataRoot: dataRoot).load(ProjectMeta.self, at: PipelineLayout.projectFile).project
+        var reviewFindings: [[TakeReview.Finding]] = []
+        for phase in ["preview", "final"] {
+            for id in try PipelineRenderTakeStore.load(dataRoot: dataRoot, project: project, phase: phase).takeIDs {
+                let take = try PipelineRenderTakeStore.take(id: id, dataRoot: dataRoot, phase: phase)
+                guard take.shotID == shotID, let review = try TakeReview.load(take: take, dataRoot: dataRoot) else { continue }
+                reviewFindings.append(review.findings)
+            }
+        }
+        return musicBleedDocumented(reviewFindings: reviewFindings)
     }
 }
 
@@ -107,6 +139,20 @@ extension GenerationPackageV1 {
     static func knowledgeRevision(home: URL?) throws -> ProductionKnowledgeRevisionV1 {
         guard let root = home.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return .legacy }
         return try ProductionKnowledgePinStoreV1.revision(dataRoot: root)
+    }
+
+    /// The opening of the `Intent` row of a prompt written from an unapproved treatment (rule 14).
+    static let canonDraftPrefix = "Canon: DRAFT — approve the treatment before running"
+
+    /// SKILL rule 14: while the treatment is not approved, a prompt written from it for a planned shot
+    /// is the agent's DRAFT and its Render Slate says so. A prompt without a planned shot is not
+    /// written from the treatment; a pipeline without a gates record has no approval either.
+    static func canonIsDraft(home: URL?, shotID: String) throws -> Bool {
+        guard shotID != "none", let root = home.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return false }
+        guard FileManager.default.fileExists(atPath: root.appendingPathComponent(PipelineLayout.gatesFile).path) else {
+            return true
+        }
+        return !(try YAMLArtifactStore(dataRoot: root).load(Gates.self, at: PipelineLayout.gatesFile).get("treatment").approved)
     }
 
     /// The 22e platform token of an NGV provider; nil where the grammar defines none.
@@ -145,6 +191,7 @@ extension GenerationPackageV1 {
         projectTitle: String?,
         modelName: String,
         facts: RenderSlateCompileFactsV1?,
+        canonDraft: Bool,
         authorship: RenderSlateV1.Authorship
     ) throws -> RenderSlateV1? {
         let medium: RenderSlateV1.Medium
@@ -185,7 +232,8 @@ extension GenerationPackageV1 {
             )
         }
 
-        let intent = facts?.intent ?? Self.firstLine(payload.intent) ?? Self.firstLine(payload.prompt) ?? ""
+        let line = facts?.intent ?? Self.firstLine(payload.intent) ?? Self.firstLine(payload.prompt) ?? ""
+        let intent = !canonDraft ? line : line.isEmpty ? Self.canonDraftPrefix : Self.canonDraftPrefix + ". " + line
         let transport = payload.target.transport == .mcp ? "MCP" : "API"
         let receipt: String
         switch payload.routeReceipt.state {

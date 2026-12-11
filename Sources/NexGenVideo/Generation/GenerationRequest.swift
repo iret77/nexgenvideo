@@ -355,6 +355,7 @@ enum GenerationController {
                 payload: payload, parameters: parameters.parameters, projectTitle: projectTitle,
                 modelName: ModelRegistry.displayName(for: generation.target.modelId),
                 facts: generation.renderSlateFacts,
+                canonDraft: try GenerationPackageV1.canonIsDraft(home: generation.home, shotID: payload.binding.shotId),
                 authorship: generation.request.origin == .agentTool ? .agent : .director)
         }
         return try GenerationPackageV1(payload: payload)
