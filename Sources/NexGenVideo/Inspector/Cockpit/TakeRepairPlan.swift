@@ -169,6 +169,12 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
             && parent.compileRecipe?.preserveComposition == next.compileRecipe?.preserveComposition
             && parent.compileRecipe?.styleFingerprint == next.compileRecipe?.styleFingerprint
             && parent.compileRecipe?.medium == next.compileRecipe?.medium
+        // A changed steering record (knowledge 3.6.0) is a changed recipe context; the only steering a
+        // repair may add is one failed_batch axis in a prompt revision, and it keeps the word budget.
+        let steeringChanged = (parent.compileRecipe?.steering ?? []) != (next.compileRecipe?.steering ?? [])
+        let failedBatchSteering = revision.appliesProductionTakeDoctrine && operation == .revisePrompt && sameRecipeContext
+            && failedBatchSteeringAxis(from: parent.compileRecipe, to: next.compileRecipe) != nil
+        let sameSteeredContext = sameRecipeContext && !steeringChanged
         let modelChanged = parent.model != next.model || parent.productionRouting?.providerID != next.productionRouting?.providerID
             || parent.productionRouting?.endpointID != next.productionRouting?.endpointID
             || parent.productionRouting?.transportID != next.productionRouting?.transportID
@@ -186,7 +192,7 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
         }
         let allowed: Bool
         switch operation {
-        case .reroll: allowed = !promptChanged && !modelChanged && changedReferences == 0
+        case .reroll: allowed = !promptChanged && !steeringChanged && !modelChanged && changedReferences == 0
         case .revisePrompt:
             let oldLines = parent.prompt.components(separatedBy: .newlines), newLines = next.prompt.components(separatedBy: .newlines)
             let oneLineChanged = oldLines.count == newLines.count && zip(oldLines, newLines).filter { $0.0 != $0.1 }.count == 1
@@ -197,11 +203,15 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
                     remaining.remove(at: index)
                     return remaining == newLines
                 }
-            allowed = sameRecipeContext && !modelChanged && changedReferences == 0 && (oneLineChanged || oneLineRemoved)
-        case .changeReference: allowed = (!promptChanged || sameRecipe) && !modelChanged && changedReferences == 1
-        case .changeModel: allowed = (!promptChanged || sameRecipe) && modelChanged && changedReferences == 0
-        case .cleanRewriteWithReference: allowed = sameRecipeContext && promptChanged && intentChanged && !modelChanged && changedReferences == 1
-        case .cleanRewriteWithModel: allowed = sameRecipeContext && promptChanged && intentChanged && modelChanged && changedReferences == 0
+            // A failed_batch steering adds that axis's line: one line each of remove, change and add.
+            let steeredRepair = failedBatchSteering && promptChanged && lineEdits(from: oldLines, to: newLines).removed <= 2
+                && lineEdits(from: oldLines, to: newLines).added <= 2
+            allowed = !modelChanged && changedReferences == 0
+                && ((sameSteeredContext && (oneLineChanged || oneLineRemoved)) || steeredRepair)
+        case .changeReference: allowed = (!promptChanged || sameRecipe) && !steeringChanged && !modelChanged && changedReferences == 1
+        case .changeModel: allowed = (!promptChanged || sameRecipe) && !steeringChanged && modelChanged && changedReferences == 0
+        case .cleanRewriteWithReference: allowed = sameSteeredContext && promptChanged && intentChanged && !modelChanged && changedReferences == 1
+        case .cleanRewriteWithModel: allowed = sameSteeredContext && promptChanged && intentChanged && modelChanged && changedReferences == 0
         case .stop, .simplifyShot, .rescueRange: allowed = false
         }
         guard allowed else { throw ToolError("The request does not match the recorded repair decision. Review the intended change before generating again.") }
@@ -210,6 +220,28 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
                 failedPrompt: parent.prompt, repairedPrompt: next.prompt) {
             throw ToolError(violation)
         }
+    }
+
+    /// The one axis a repair newly steers, or steers again, for the reason `failed_batch`, with every other
+    /// steering entry unchanged; nil for any other steering change.
+    static func failedBatchSteeringAxis(from parent: GenerationCompileRecipe?, to next: GenerationCompileRecipe?) -> PromptSteeringAxisV1? {
+        let before = parent?.steering ?? [], after = next?.steering ?? []
+        let changed = after.filter { !before.contains($0) }
+        guard changed.count == 1, let steered = changed.first, steered.reason == .failedBatch,
+              before.allSatisfy({ entry in entry.axis == steered.axis || after.contains(entry) }),
+              before.filter({ $0.axis != steered.axis }).count + 1 == after.count else { return nil }
+        return steered.axis
+    }
+
+    /// Lines removed from and added to `old` to reach `new` (longest common subsequence of whole lines).
+    static func lineEdits(from old: [String], to new: [String]) -> (removed: Int, added: Int) {
+        var lengths = Array(repeating: Array(repeating: 0, count: new.count + 1), count: old.count + 1)
+        for i in stride(from: old.count - 1, through: 0, by: -1) {
+            for j in stride(from: new.count - 1, through: 0, by: -1) {
+                lengths[i][j] = old[i] == new[j] ? lengths[i + 1][j + 1] + 1 : max(lengths[i + 1][j], lengths[i][j + 1])
+            }
+        }
+        return (old.count - lengths[0][0], new.count - lengths[0][0])
     }
 
     static func requireForGeneration(input: GenerationInput, home: URL?) async throws -> String? {
@@ -231,6 +263,12 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
             }
             if let applicable, let parent {
                 try validateChange(from: parent.generationInput, to: input, operation: applicable.plan.operation, revision: knowledge)
+                if failedBatchSteeringAxis(from: parent.generationInput.compileRecipe, to: input.compileRecipe) != nil {
+                    let repaired = try PipelineRenderTakeStore.promptRevision(parent.generationInput)
+                    guard result.iterations.first(where: { $0.promptRevisionID == repaired })?.failedAxis != nil else {
+                        throw ToolError("A failed_batch steering rests on an observed failed batch. Review the complete batch of the prompt it repairs before steering that axis.")
+                    }
+                }
             }
             if result.recommendation == .cleanRewriteAndChannelChange,
                applicable?.plan.operation.cleanRewrite != true {

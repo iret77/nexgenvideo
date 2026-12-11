@@ -108,6 +108,30 @@ struct TakeRepairPlanTests {
         try TakeRepairPlan.validateChange(from: parent, to: rewrite, operation: .cleanRewriteWithModel, revision: .v3_1_1)
     }
 
+    @Test func aSteeringChangeIsANewRecipeContextUnlessOneFailedBatchAxisKeepsTheWordBudget() throws {
+        let parent = input()
+        let camera = PromptSteeringV1(axis: .camera, reason: .failedBatch, basis: "The camera drifted in three of four rolls.")
+        func steered(_ prompt: String, _ steering: [PromptSteeringV1]) -> GenerationInput {
+            var next = parent
+            next.prompt = prompt
+            next.compileRecipe = .init(intent: "Turn left.", setting: "", lighting: "", style: "", preserveComposition: false,
+                                       styleFingerprint: "style", steering: steering)
+            return next
+        }
+        let canon = steered("Wide view.\nThe mouse turns right.", [.init(axis: .camera, reason: .canon, basis: "Canon: a locked-off camera.")])
+        #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: parent, to: canon, operation: .revisePrompt, revision: .v3_6_0) }
+        #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: parent, to: steered(parent.prompt, [camera]), operation: .reroll, revision: .v3_6_0) }
+        var reference = steered(parent.prompt, [camera])
+        reference.referenceImageAssetIds = ["reference-two"]
+        #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: parent, to: reference, operation: .changeReference, revision: .v3_6_0) }
+        let repaired = steered("The mouse turns left.\nCamera holds.", [camera])
+        try TakeRepairPlan.validateChange(from: parent, to: repaired, operation: .revisePrompt, revision: .v3_6_0)
+        #expect(TakeRepairPlan.failedBatchSteeringAxis(from: parent.compileRecipe, to: repaired.compileRecipe) == .camera)
+        #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: parent, to: repaired, operation: .revisePrompt, revision: .v3_1_1) }
+        let longer = steered("The mouse turns left.\nThe camera holds perfectly still.", [camera])
+        #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: parent, to: longer, operation: .revisePrompt, revision: .v3_6_0) }
+    }
+
     private struct Fixture {
         let root: URL
         init() throws {
