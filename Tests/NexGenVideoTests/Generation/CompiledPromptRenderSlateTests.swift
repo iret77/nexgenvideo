@@ -69,7 +69,8 @@ struct CompiledPromptRenderSlateTests {
         PromptBinding(
             projectKey: projectID, shotId: "none", shotFingerprint: "none",
             promptDialectID: "seedance", promptDialectVersion: 1,
-            promptIRSHA256: try #require(composition.sourceIRSHA256)
+            promptIRSHA256: try #require(composition.sourceIRSHA256),
+            projectionSHA256: try ProductionCompiledPromptStore.projectionSHA256(composition.projection)
         )
     }
 

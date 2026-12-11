@@ -38,6 +38,38 @@ enum ProductionCompiledPromptStore {
         return try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes])
     }
 
+    /// The compile identity of a 3.6.0 video prompt's projection: the fields its record keeps
+    /// (revision, canonical steering, technique, technique-candidate status). Nil for legacy and
+    /// non-video compiles, so their bindings, tokens and addresses keep their bytes.
+    static func projectionSHA256(_ projection: VideoPromptProjectionV1?) throws -> String? {
+        guard let projection, projection.appliesEconomy else { return nil }
+        return try projectionSHA256(revision: projection.revision, steering: projection.steering,
+                                    technique: projection.technique, techniqueCandidate: projection.techniqueCandidate)
+    }
+
+    private static func projectionSHA256(
+        revision: ProductionKnowledgeRevisionV1, steering: [PromptSteeringV1],
+        technique: ProductionTechniqueV1?, techniqueCandidate: Bool
+    ) throws -> String {
+        struct Identity: Encodable {
+            let schema = "video-prompt-projection-identity/v1"
+            let revision: ProductionKnowledgeRevisionV1
+            let steering: [PromptSteeringV1]
+            let technique: ProductionTechniqueV1?
+            let techniqueCandidate: Bool
+        }
+        return FileDigest.sha256(of: try PlanningWriterIO.json(Identity(
+            revision: revision, steering: steering, technique: technique, techniqueCandidate: techniqueCandidate)))
+    }
+
+    /// The projection identity `record` was compiled under, from its own v2 fields.
+    private static func projectionSHA256(of record: Record) throws -> String? {
+        guard record.schema == economySchema, let revision = record.knowledgeRevision else { return nil }
+        return try projectionSHA256(revision: revision, steering: record.steering ?? [],
+                                    technique: record.technique, techniqueCandidate: record.techniqueCandidate == true)
+    }
+
+    /// The record's address: the binding (with its v2 projection identity), model and text.
     static func path(binding: PromptBinding, modelID: String, text: String) throws -> String {
         struct Key: Encodable { let binding: PromptBinding; let model: String; let text: String }
         return "execution/compiled-prompts/" + FileDigest.sha256(of: try PlanningWriterIO.json(Key(binding: binding, model: modelID, text: text))) + ".v1.json"
@@ -61,6 +93,12 @@ enum ProductionCompiledPromptStore {
             steering: economy ? projection?.steering : nil,
             technique: economy ? projection?.technique : nil,
             techniqueCandidate: economy && projection?.techniqueCandidate == true ? true : nil)
+        // The v2 identity binds the address: a technique-candidate and a production compile of the
+        // same text are two records, never one overwriting the other.
+        let identity = try projectionSHA256(of: value)
+        guard compiled.binding.projectionSHA256 == identity else {
+            throw GateBlocked("The compiled prompt is not bound to the projection it was compiled under.")
+        }
         let relative = try path(binding: compiled.binding, modelID: modelID, text: compiled.text)
         let candidate = dataRoot.appendingPathComponent(relative)
         if economy {
@@ -107,6 +145,7 @@ enum ProductionCompiledPromptStore {
               (record.knowledgeRevision ?? .legacy) == (record.modality == "video" ? pinned : .legacy),
               record.shotID == record.binding.shotId,
               record.binding.promptIRSHA256 == FileDigest.sha256(of: record.sourceIR),
+              try record.binding.projectionSHA256 == projectionSHA256(of: record),
               try path(binding: record.binding, modelID: record.modelID, text: record.text) == reference.path,
               try PlanningWriterIO.json(record) == bytes else { throw GateBlocked("The production prompt record changed.") }
         try requireCompilerOutput(record, dataRoot: dataRoot)

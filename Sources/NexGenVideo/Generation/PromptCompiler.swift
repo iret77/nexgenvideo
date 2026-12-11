@@ -19,6 +19,12 @@ struct PromptBinding: Codable, Sendable, Equatable {
     let frameReferencePlanSHA256: String
     let promptIRSHA256: String
     let frameRole: String?
+    /// Schema v2 compile identity: the digest of the 3.6.0 projection a video prompt was compiled
+    /// under (revision, steering, technique and technique-candidate status;
+    /// `ProductionCompiledPromptStore.projectionSHA256`). It binds the compile token and the compiled
+    /// record's address, so a candidate and a production compile of the same text stay apart. Nil,
+    /// and absent from the encoded bytes, for every legacy compile.
+    let projectionSHA256: String?
 
     private enum CodingKeys: String, CodingKey {
         case projectKey, shotId, shotFingerprint, routeArtifactSHA256
@@ -26,7 +32,7 @@ struct PromptBinding: Codable, Sendable, Equatable {
         case referencePlanSHA256, orderedBindingsSHA256, styleFingerprint
         case compilerInputsSHA256, promptDialectID, promptDialectVersion
         case frameReferencePlanSHA256
-        case promptIRSHA256, frameRole
+        case promptIRSHA256, frameRole, projectionSHA256
     }
 
     init(
@@ -45,7 +51,8 @@ struct PromptBinding: Codable, Sendable, Equatable {
         promptDialectVersion: Int = 0,
         frameReferencePlanSHA256: String = "none",
         promptIRSHA256: String = "none",
-        frameRole: String? = nil
+        frameRole: String? = nil,
+        projectionSHA256: String? = nil
     ) {
         self.projectKey = projectKey
         self.shotId = shotId
@@ -63,6 +70,7 @@ struct PromptBinding: Codable, Sendable, Equatable {
         self.frameReferencePlanSHA256 = frameReferencePlanSHA256
         self.promptIRSHA256 = promptIRSHA256
         self.frameRole = frameRole
+        self.projectionSHA256 = projectionSHA256
     }
 
     init(from decoder: Decoder) throws {
@@ -89,7 +97,8 @@ struct PromptBinding: Codable, Sendable, Equatable {
                 String.self,
                 forKey: .promptIRSHA256
             ) ?? "none",
-            frameRole: try values.decodeIfPresent(String.self, forKey: .frameRole)
+            frameRole: try values.decodeIfPresent(String.self, forKey: .frameRole),
+            projectionSHA256: try values.decodeIfPresent(String.self, forKey: .projectionSHA256)
         )
     }
 
@@ -314,9 +323,10 @@ enum PromptCompiler {
         }
         try Task.checkCancellation()
         try revalidate?()
+        let projectionSHA256 = try ProductionCompiledPromptStore.projectionSHA256(composed.projection)
         let compiledBinding = binding.withPromptIRSHA256(
             composed.sourceIRSHA256 ?? "none"
-        )
+        ).withProjectionSHA256(projectionSHA256)
         let compiled = CompiledPrompt(
             text: composed.text,
             token: token(
@@ -505,6 +515,7 @@ enum PromptCompiler {
             + "\(binding.orderedBindingsSHA256)|\(binding.styleFingerprint)|\(binding.compilerInputsSHA256 ?? "none")|"
             + "\(binding.promptDialectID)|\(binding.promptDialectVersion)|"
             + "\(binding.frameReferencePlanSHA256)|\(binding.promptIRSHA256)|\(binding.frameRole ?? "none")|"
+            + (binding.projectionSHA256.map { "projection=\($0)|" } ?? "")
             + "\(modelId)|\(text)"
         let digest = SHA256.hash(data: Data(material.utf8))
         return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
@@ -1068,12 +1079,38 @@ extension PromptBinding {
             promptDialectVersion: promptDialectVersion,
             frameReferencePlanSHA256: frameReferencePlanSHA256,
             promptIRSHA256: value,
-            frameRole: frameRole
+            frameRole: frameRole,
+            projectionSHA256: projectionSHA256
         )
     }
 
+    func withProjectionSHA256(_ value: String?) -> PromptBinding {
+        PromptBinding(
+            projectKey: projectKey,
+            shotId: shotId,
+            shotFingerprint: shotFingerprint,
+            routeArtifactSHA256: routeArtifactSHA256,
+            requirementSHA256: requirementSHA256,
+            capabilitiesSHA256: capabilitiesSHA256,
+            routeSHA256: routeSHA256,
+            referencePlanSHA256: referencePlanSHA256,
+            orderedBindingsSHA256: orderedBindingsSHA256,
+            styleFingerprint: styleFingerprint,
+            compilerInputsSHA256: compilerInputsSHA256,
+            promptDialectID: promptDialectID,
+            promptDialectVersion: promptDialectVersion,
+            frameReferencePlanSHA256: frameReferencePlanSHA256,
+            promptIRSHA256: promptIRSHA256,
+            frameRole: frameRole,
+            projectionSHA256: value
+        )
+    }
+
+    /// The project state a compile was bound to: everything but the compile's own output identity
+    /// (its IR and its projection).
     func matchesCurrentState(of compiled: PromptBinding) -> Bool {
-        withPromptIRSHA256("none") == compiled.withPromptIRSHA256("none")
+        withPromptIRSHA256("none").withProjectionSHA256(nil)
+            == compiled.withPromptIRSHA256("none").withProjectionSHA256(nil)
     }
 
     func hasSameShotPlan(as other: PromptBinding) -> Bool {

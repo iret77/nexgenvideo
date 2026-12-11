@@ -102,6 +102,33 @@ struct VideoPromptContainerTests {
         #expect(String(decoding: unadmitted, as: UTF8.self).contains("styleExclusion") == false)
     }
 
+    /// SKILL rule 7 admits a reasoned technical value: a steered camera keeps its lens and stop word
+    /// for word under 3.6.0, in every layout that states the camera. The legacy path keeps its strip.
+    @Test("a steered camera keeps its technical values verbatim under 3.6.0; the legacy path is unchanged")
+    func steeredCameraValuesVerbatim() throws {
+        let camera = "35mm, f/2, locked-off camera"
+        let steering = [PromptSteeringV1(axis: .camera, reason: .deliberateLook, basis: "The look is a locked-off 35mm frame.")]
+        let shot = ir(camera: camera)
+        let layouts: [(VideoPromptDialectFamilyV1, ProductionTechniqueV1)] = [
+            (.seedance, .blockStructure), (.seedance, .captionSpine), (.seedance, .masterStyleBlock),
+            (.cameraFirst, .blockStructure), (.kling4, .blockStructure), (.kling4, .captionSpine), (.h3, .blockStructure),
+        ]
+        for (family, technique) in layouts {
+            let prompt = try VideoPromptDialectCompilerV1.compile(
+                shot, dialect: dialect(family),
+                projection: VideoPromptProjectionV1(revision: .v3_6_0, steering: steering, technique: technique)
+            )
+            #expect(prompt.contains(camera), "\(family) \(technique): \(prompt)")
+            #expect(!prompt.contains("normal lens feel"), "\(family) \(technique)")
+            #expect(!prompt.contains("shallow depth of field"), "\(family) \(technique)")
+        }
+
+        // Legacy: the same IR compiles exactly as before, through the slop strip.
+        let legacy = try VideoPromptDialectCompilerV1.compile(shot, dialect: dialect(.cameraFirst), projection: .legacy)
+        #expect(legacy.contains("OPTICS / CAMERA: medium two-shot normal lens feel, shallow depth of field, locked-off camera."))
+        #expect(!legacy.contains("35mm"))
+    }
+
     // MARK: - Gemini Omni
 
     @Test("Gemini Omni opens on framing and closes a one-shot take with its single-take clause")

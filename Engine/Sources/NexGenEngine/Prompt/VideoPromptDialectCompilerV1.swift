@@ -172,7 +172,7 @@ public enum VideoPromptDialectCompilerV1 {
             guard ir.shotCount <= 1 else {
                 throw VideoPromptContainerErrorV1.veoOneScenePerClip(shotCount: ir.shotCount)
             }
-            guard !clean(ir.camera).isEmpty else { throw VideoPromptContainerErrorV1.veoCameraLineMissing }
+            guard !verbatim(ir.camera).isEmpty else { throw VideoPromptContainerErrorV1.veoCameraLineMissing }
         }
         if dialect.family == .kling4, ir.exclusions.count > 1 {
             throw VideoPromptContainerErrorV1.klingStyleExclusionLimit(count: ir.exclusions.count)
@@ -272,7 +272,7 @@ public enum VideoPromptDialectCompilerV1 {
         }
 
         var cameraLine: String? {
-            let values = [ir.composition, ir.camera].map(clean).filter { !$0.isEmpty }
+            let values = [ir.composition, ir.camera].map(verbatim).filter { !$0.isEmpty }
             return values.isEmpty ? nil : "Camera: " + values.joined(separator: ", ")
         }
 
@@ -461,7 +461,9 @@ public enum VideoPromptDialectCompilerV1 {
         case .setting:
             return labeled("SETTING", ir.setting)
         case .optics:
-            let values = [ir.composition, ir.camera].map(clean).filter { !$0.isEmpty }
+            // 3.6.0 states only an approved or steered camera, and keeps its reasoned technical
+            // values (lens, stop) word for word (SKILL rule 7); the legacy path still strips them.
+            let values = [ir.composition, ir.camera].map(economy ? verbatim : clean).filter { !$0.isEmpty }
             return values.isEmpty ? nil : "OPTICS / CAMERA: " + values.joined(separator: " ")
         case .light:
             return labeled("LIGHTING / COLOR", ir.light)
@@ -615,6 +617,13 @@ public enum VideoPromptDialectCompilerV1 {
 
     private static func clean(_ value: String) -> String {
         SlopStripper.strip(value).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// A 3.6.0 camera value as approved or steered: whitespace collapsed and surrounding separators
+    /// trimmed, nothing replaced or removed.
+    private static func verbatim(_ value: String) -> String {
+        value.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            .trimmingCharacters(in: CharacterSet(charactersIn: " ,.;:"))
     }
 
     private static func formatSeconds(_ seconds: Double) -> String {
