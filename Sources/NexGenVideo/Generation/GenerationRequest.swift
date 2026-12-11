@@ -171,6 +171,9 @@ enum GenerationController {
         let replacementTarget: GenerationClipReplacement.Snapshot?
         private(set) var reviewedPackage: GenerationPackageV1?
         private(set) var batchItem: GenerationBatchAuthorization?
+        /// Compile-time facts for the Render Slate of a prompt in a 3.6.0 project (intent, crew
+        /// choices, prompt-package revision). WP4 sets this from its compile result before review.
+        var renderSlateFacts: RenderSlateCompileFactsV1?
         private var submitted = false
 
         init(request: GenerationRequest, submission: PreparedSubmission, target: ResolvedGenerationTarget,
@@ -293,7 +296,8 @@ enum GenerationController {
         guard let package = try makePackage(
             generation,
             estimate: estimate,
-            pricingFailure: pricingFailure
+            pricingFailure: pricingFailure,
+            projectTitle: editor.projectURL?.deletingPathExtension().lastPathComponent
         ) else {
             throw GenerationRequestError.optionsInvalid("This operation does not support a visual generation package.")
 
@@ -310,7 +314,8 @@ enum GenerationController {
     private static func makePackage(
         _ generation: PreparedGeneration,
         estimate: GenerationMoney?,
-        pricingFailure: GenerationPricingFailure? = nil
+        pricingFailure: GenerationPricingFailure? = nil,
+        projectTitle: String?
     ) throws -> GenerationPackageV1? {
         var input: GenerationInput
         let parameters: PreparedProviderParameters
@@ -329,7 +334,7 @@ enum GenerationController {
         }
         let references = generation.references?.receipts ?? []
         input.referenceReceipts = references; input.compileRecipe = generation.recipe; input.takeRepairPlanID = generation.repairPlanID
-        return try GenerationPackageV1(payload: .init(target: generation.target, modality: modality,
+        var payload = try GenerationPackageV1.Payload(target: generation.target, modality: modality,
             operation: generation.request.modality == .upscale ? "upscale"
                 : (generation.request.modality == .music ? "music" : (input.productionRouting?.offeringCapabilities.inputPolicy.sourceOperation?.rawValue ?? "generate_\(modality)")),
             intent: generation.request.intent, prompt: generation.compiledPrompt,
@@ -342,7 +347,17 @@ enum GenerationController {
             routing: input.productionRouting,
             routeReceipt: .init(target: generation.target, checks: ModelCatalog.shared.routeChecks,
                 capabilitySnapshot: input.productionRouting?.route.capabilitySnapshot), estimate: estimate,
-            pricingFailure: pricingFailure))
+            pricingFailure: pricingFailure)
+        // Skill 3.6.0 rule 11: every prompt executed in a 3.6.0 project carries its Render Slate, whose
+        // Lint row the package recounts from the prompt bytes. Legacy projects keep slate-free packages.
+        if try GenerationPackageV1.knowledgeRevision(home: generation.home).appliesEconomyDoctrine {
+            payload.renderSlate = try GenerationPackageV1.renderSlate(
+                payload: payload, parameters: parameters.parameters, projectTitle: projectTitle,
+                modelName: ModelRegistry.displayName(for: generation.target.modelId),
+                facts: generation.renderSlateFacts,
+                authorship: generation.request.origin == .agentTool ? .agent : .director)
+        }
+        return try GenerationPackageV1(payload: payload)
     }
 
     @discardableResult
@@ -588,7 +603,8 @@ enum GenerationController {
                 requiresVerifiedCeiling: generation.batchItem != nil, batchItem: generation.batchItem,
                 quoteLoader: quoteLoader)
             do {
-                let package = try generation.reviewedPackage ?? makePackage(generation, estimate: priced.estimate)
+                let package = try generation.reviewedPackage ?? makePackage(generation, estimate: priced.estimate,
+                    projectTitle: editor.projectURL?.deletingPathExtension().lastPathComponent)
                 try package?.persist(editor: editor)
                 authorization = GenerationAuthorization(transactionId: priced.transactionId, target: priced.target, estimate: priced.estimate,
                     projectMutationScope: priced.projectMutationScope, takeRepairPlanID: generation.repairPlanID,
