@@ -242,4 +242,61 @@ struct PromptEconomyComposeTests {
             #expect(code == "VEO_CAMERA_NOT_APPROVED")
         }
     }
+
+    @Test("a free 3.6.0 compile states a camera only from one camera steering entry, recorded with the prompt")
+    func freeCompileCameraSteering() async throws {
+        let home = try Self.project(pinned: true, technique: .blockStructure)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let root = try #require(DataRootResolver.dataRoot(of: home))
+        let veoModel = "fal-ai/veo3.1/fast"
+        let cameraLine = "low, at shoulder height, the camera holds still"
+        let steered = PromptSteeringV1(axis: .camera, reason: .deliberateLook,
+                                       basis: "The look is locked off at shoulder height.", camera: cameraLine)
+
+        func free(_ steering: [PromptSteeringV1]) async throws -> PromptComposer.Composition {
+            try await PromptComposer.compose(
+                intent: "the performer raises one hand", modality: .video,
+                modelId: veoModel, projectDir: home, steering: steering
+            )
+        }
+
+        // The steered camera is Veo's one camera line, and the record keeps the entry with it.
+        let veo = try await free([steered])
+        let projection = try #require(veo.projection)
+        #expect(projection.cameraDuty)
+        #expect(projection.steering == [steered])
+        #expect(veo.text.components(separatedBy: cameraLine).count == 2)
+        let record = try Self.recordAndLoad(veo, root: root)
+        #expect(record.steering == [steered])
+
+        // Without the entry the block stays, and the message says how to pass the camera.
+        do {
+            _ = try await free([])
+            Issue.record("a free Veo compile ran without a camera")
+        } catch let PromptComposer.ComposeError.lintBlocked(code, message) {
+            #expect(code == "VEO_CAMERA_NOT_APPROVED")
+            #expect(message.contains("{axis: camera, reason, basis, camera:"))
+        }
+
+        // A free compile steers only the camera, and only with its camera line.
+        let offAxis = PromptSteeringV1(axis: .continuityLocks, reason: .canon, basis: "The treatment locks the jacket.")
+        let noLine = PromptSteeringV1(axis: .camera, reason: .canon, basis: "The treatment names the push-in.")
+        for steering in [[offAxis], [noLine]] {
+            do {
+                _ = try await free(steering)
+                Issue.record("a free compile accepted a steering entry off the camera axis or without its camera line")
+            } catch let PromptComposer.ComposeError.lintBlocked(code, _) {
+                #expect(code == "STEERING_WITHOUT_PLANNED_VIDEO")
+            }
+        }
+
+        // A planned shot takes its camera from the plan, never from a steering entry.
+        let shot = try Self.shot()
+        do {
+            _ = try await Self.compose(shot, home: home, modelId: veoModel, steering: [steered])
+            Issue.record("a planned shot took its camera from a steering entry")
+        } catch let PromptComposer.ComposeError.lintBlocked(code, _) {
+            #expect(code == "STEERING_CAMERA_FROM_PLAN")
+        }
+    }
 }

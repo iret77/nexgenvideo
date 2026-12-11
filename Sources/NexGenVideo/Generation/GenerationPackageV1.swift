@@ -129,6 +129,11 @@ struct GenerationPackageV1: Codable, Sendable, Equatable {
             guard (slate.medium == .video) == (payload.modality == "video") else {
                 throw GenerationRequestError.optionsInvalid("The Render Slate does not match the package's medium.")
             }
+            guard slate.lint?.styleExclusion == nil || Self.admitsKling4StyleExclusion(payload) else {
+                throw GenerationRequestError.optionsInvalid(
+                    "The Render Slate admits a style exclusion, which only a Kling 4.x prompt may carry."
+                )
+            }
             do {
                 try slate.validate(prompt: payload.prompt)
             } catch {

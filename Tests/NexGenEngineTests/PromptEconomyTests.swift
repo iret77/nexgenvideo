@@ -4,6 +4,33 @@ import Testing
 
 @Suite("Prompt economy (knowledge 3.6.0)")
 struct PromptEconomyTests {
+    @Test("a free compile's camera steering carries its camera line, on the camera axis only")
+    func freeCameraSteering() throws {
+        let free = PromptSteeringV1(axis: .camera, reason: .deliberateLook, basis: "Locked-off frames carry the look.",
+                                    camera: "low, at shoulder height, the camera holds still")
+        let projection = try VideoPromptProjectionV1(revision: .v3_6_0, steering: [free])
+        #expect(projection.steering == [free])
+        #expect(projection.projects(.camera))
+        #expect(throws: PromptEconomyErrorV1.cameraOffAxis("continuity_locks")) {
+            _ = try VideoPromptProjectionV1(revision: .v3_6_0, steering: [
+                PromptSteeringV1(axis: .continuityLocks, reason: .canon, basis: "fixture", camera: "low"),
+            ])
+        }
+        #expect(throws: PromptEconomyErrorV1.cameraOffAxis("camera")) {
+            _ = try VideoPromptProjectionV1(revision: .v3_6_0, steering: [
+                PromptSteeringV1(axis: .camera, reason: .canon, basis: "fixture", camera: " "),
+            ])
+        }
+
+        // The camera line round-trips; an entry without one keeps its pre-3.6 bytes.
+        let decoded = try JSONDecoder().decode(PromptSteeringV1.self, from: JSONEncoder().encode(free))
+        #expect(decoded == free)
+        let planned = PromptSteeringV1(axis: .camera, reason: .canon, basis: "fixture")
+        let plannedData = try JSONEncoder().encode(planned)
+        let plannedBytes = String(decoding: plannedData, as: UTF8.self)
+        #expect(!plannedBytes.contains("\"camera\":"))
+    }
+
     @Test("steering is one entry per axis with a basis, and only under the economy doctrine")
     func steeringValidation() throws {
         let camera = PromptSteeringV1(axis: .camera, reason: .canon, basis: "Treatment: the camera rises with the kite.")

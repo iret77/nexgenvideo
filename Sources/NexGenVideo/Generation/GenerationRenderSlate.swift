@@ -183,6 +183,17 @@ extension GenerationPackageV1 {
         }
     }
 
+    /// Kling 4.x admits one style exclusion beside the style statement (SKILL rule 6, ch. 14): a
+    /// prompt compiled in the Kling 4.x container, or one routed to a Kling 4.x model (model id and
+    /// endpoint, as the dialect registry reads them). A slate exists only in a 3.6.0 project, where
+    /// Kling 4.x compiles in its own container. The package re-checks it on decode.
+    static func admitsKling4StyleExclusion(_ payload: Payload) -> Bool {
+        payload.binding.promptDialectID == "kling-4"
+            || PromptDialectRegistry.isKling4(
+                [payload.target.modelId, payload.target.endpoint].joined(separator: " ").lowercased()
+            )
+    }
+
     /// The Render Slate of a package prepared in a 3.6.0 project: video and still prompts only.
     /// The Lint row is counted from `payload.prompt`; settings come from the prepared provider request.
     static func renderSlate(
@@ -264,6 +275,7 @@ extension GenerationPackageV1 {
             runIn: runIn,
             settings: settings,
             musicBleed: facts?.musicBleed ?? false,
+            admitsStyleExclusion: admitsKling4StyleExclusion(payload),
             inputs: inputs,
             storeIn: Self.storeIn(payload.destination),
             handoff: facts?.handoff

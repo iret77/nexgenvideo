@@ -2798,7 +2798,7 @@ extension ToolExecutor {
     static func promptSteering(_ value: Any?) throws -> [PromptSteeringV1] {
         guard let value else { return [] }
         guard let items = value as? [[String: Any]] else {
-            throw ToolError("steering must be an array of {axis, reason, basis} objects.")
+            throw ToolError("steering must be an array of {axis, reason, basis[, camera]} objects.")
         }
         return try items.map { item -> PromptSteeringV1 in
             let axes = PromptSteeringAxisV1.allCases.map(\.rawValue)
@@ -2813,7 +2813,15 @@ extension ToolExecutor {
                   !basis.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw ToolError("steering.basis must name the canon line, the look decision or the failed batch.")
             }
-            return PromptSteeringV1(axis: axis, reason: reason, basis: basis)
+            var camera: String?
+            if let value = item["camera"] {
+                guard axis == .camera, let line = value as? String,
+                      !line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    throw ToolError("steering.camera is the camera line of a free compile, on the camera axis only.")
+                }
+                camera = line
+            }
+            return PromptSteeringV1(axis: axis, reason: reason, basis: basis, camera: camera)
         }
     }
 

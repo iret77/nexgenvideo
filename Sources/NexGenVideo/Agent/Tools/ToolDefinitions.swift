@@ -493,7 +493,7 @@ enum ToolDefinitions {
                     "steering": [
                         "type": "array",
                         "maxItems": PromptSteeringAxisV1.allCases.count,
-                        "description": "Planned video shots in projects on production knowledge 3.6.0 only. The prompt states the approved action, scene, blocking and end state; camera, continuity locks, match-action cue and rescue cut are model-owned axes, stated only when listed here with a recorded reason. One entry per axis. Rejected for older projects, which state every plan directive.",
+                        "description": "Video prompts in projects on production knowledge 3.6.0 only. The prompt states the approved action, scene, blocking and end state; camera, continuity locks, match-action cue and rescue cut are model-owned axes, stated only when listed here with a recorded reason. One entry per axis. A planned shot takes each steered value from its plan. A free compile (shotId \"none\") steers only the camera, with the camera line in `camera`; Veo writes a camera line in every prompt, so a free Veo compile needs this entry. Rejected for older projects, which state every plan directive.",
                         "items": [
                             "type": "object",
                             "additionalProperties": false,
@@ -501,6 +501,7 @@ enum ToolDefinitions {
                                 "axis": ["type": "string", "enum": PromptSteeringAxisV1.allCases.map(\.rawValue)],
                                 "reason": ["type": "string", "enum": PromptSteeringReasonV1.allCases.map(\.rawValue), "description": "canon: the canon says it in so many words; deliberate_look: the look needs exactly that control; failed_batch: a failed batch of this take showed the model doing that one thing against the canon."],
                                 "basis": ["type": "string", "description": "The canon line, the look decision or the failed batch the reason rests on."],
+                                "camera": ["type": "string", "description": "Free compiles only, axis camera: the one camera line (position, height as a relation, viewing direction, moving or holding still). Planned shots omit it."],
                             ],
                             "required": ["axis", "reason", "basis"],
                         ],
