@@ -253,16 +253,21 @@ enum ToolDefinitions {
     private static let base: [AgentTool] = [
         AgentTool(
             name: .getProductionKnowledge,
-            description: "Find, read, or deterministically recommend complete, versioned production knowledge for the current task. Search returns entry IDs; read returns one complete entry with provenance. recommend_style runs the source genre, name, disclosed alias/nearest-match, mood, constraint, harmony, cross-pairing and clash rules and returns at most two candidates. Retrieve the selected procedure and its governing exceptions before applying it. Source platform claims are dated evidence, examples are not project canon, and source workflows cannot change the active pack's phase contract. Available in generic projects and format projects.",
+            description: "Find, read, or deterministically recommend complete, versioned production knowledge for the current task. Every call reads the knowledge revision the open project is pinned to. Search returns entry IDs; read returns one complete entry with provenance. From 3.6.0, read_plan returns exact reads with byte receipts: plan new_project follows the source loading map, plan technique reads one prompting technique and only its shared lint units. recommend_style runs the source genre, name, disclosed alias/nearest-match, mood, constraint, harmony, cross-pairing and clash rules and returns at most two candidates. Retrieve the selected procedure and its governing exceptions before applying it. Source platform claims are dated evidence, examples are not project canon, and source workflows cannot change the active pack's phase contract. Available in generic projects and format projects.",
             inputSchema: objectSchema(
                 properties: [
-                    "operation": ["type": "string", "enum": ["search", "read", "recommend_style"]],
+                    "operation": ["type": "string", "enum": ["search", "read", "read_plan", "recommend_style"]],
+                    "sourceVersion": ["type": "string", "enum": ProductionKnowledgeRevisionV1.allCases.map(\.rawValue), "description": "Omit to read the open project's pinned knowledge revision. Inside a project it must equal that pin; one project never mixes revisions."],
+                    "plan": ["type": "string", "enum": ["new_project", "technique"], "description": "read_plan only. new_project: what to read before the director's first answer, from genre, named_styles, moods and video_model. technique: one prompting technique."],
+                    "technique": ["type": "string", "enum": ["A", "B", "C"], "description": "read_plan technique: retrieves this technique and only its shared lint units. This never records, selects or approves the project's technique."],
+                    "mediumID": ["type": "string", "description": "Exact medium-row ID from search. Required only for technique C; exactly one physical medium is retrieved."],
+                    "video_model": ["type": "string", "description": "read_plan new_project: the video model the director named, if any."],
                     "query": ["type": "string", "description": "Search words or a library ID; empty lists the index."],
-                    "entryID": ["type": "string", "description": "Exact library/entry ID from search; required for read."],
+                    "entryID": ["type": "string", "description": "Exact entry ID from search (library/entry, or a record ID such as W1, a table, template or medium row). From 3.6.0 also a source citation such as ch. 23a, production-pipeline ch. 8 or renderability §6. Required for read."],
                     "offset": ["type": "integer", "minimum": 0, "maximum": ToolIntegerArgument.maximumFrame, "description": "Index offset for search pagination."],
-                    "genre": ["type": "string", "description": "Known genre or format signal for recommend_style."],
-                    "named_styles": ["type": "array", "items": ["type": "string"], "description": "Explicitly named directors, DoPs, or a documented alias for recommend_style."],
-                    "moods": ["type": "array", "items": ["type": "string"], "description": "Feel or tone words for recommend_style."],
+                    "genre": ["type": "string", "description": "Known genre or format signal for recommend_style and read_plan new_project."],
+                    "named_styles": ["type": "array", "items": ["type": "string"], "description": "Explicitly named directors, DoPs, or a documented alias for recommend_style and read_plan new_project."],
+                    "moods": ["type": "array", "items": ["type": "string"], "description": "Feel or tone words for recommend_style and read_plan new_project."],
                     "constraints": ["type": "array", "items": ["type": "string", "enum": ProductionStyleConstraintV1.allCases.map(\.rawValue)], "description": "Production constraints; these disclose tradeoffs and never silently change the selected style or approve spend."],
                 ],
                 required: ["operation"]
