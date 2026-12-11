@@ -41,7 +41,7 @@ public enum ProductionKnowledgeLoadingMapV1 {
             "- \(description($0.condition)): \($0.recordIDs.joined(separator: ", "))"
         }
         if !waiting.isEmpty {
-            lines.append("Not loaded yet; read them with get_production_knowledge read_plan new_project once their condition holds:\n"
+            lines.append("Not loaded yet; read them with get_production_knowledge operation=read_plan plan=new_project once their condition holds:\n"
                 + waiting.joined(separator: "\n"))
         }
         for read in plan.reads {
