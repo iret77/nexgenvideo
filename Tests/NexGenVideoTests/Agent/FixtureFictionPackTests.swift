@@ -472,10 +472,11 @@ struct FixtureFictionPackTests {
         #expect(!legacyStart.contains("New-project loading map"))
 
         for (phase, rule) in [("scene_plan", "there is no fixed shot-length range"),
-                              ("shotlist", "only through a recorded steering reason"),
-                              ("sanity", "3 or 4 failures on one axis fail it"),
+                              ("production_design", "Reuse one lighting fragment across the film"),
+                              ("bible", "Order sheets only for elements that recur"),
+                              ("shotlist", "there is no fixed shot-length range"),
                               ("frames", "as a tagged reference, not as a start or end frame"),
-                              ("render", "Draft→Final render of the approved draft roll")] {
+                              ("render", "belong to the Render Slate, never inside the prompt")] {
             let pinned = try context(current, phase)
             #expect(pinned.contains("# Production knowledge 3.6.0 rules for this phase"), "\(phase)")
             #expect(pinned.contains(rule), "\(phase)")

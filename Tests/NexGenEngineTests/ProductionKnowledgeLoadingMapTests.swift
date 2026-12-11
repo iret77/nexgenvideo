@@ -87,21 +87,19 @@ struct ProductionKnowledgeLoadingMapTests {
         #expect(!prompt.contains("(\(modelProfiles), sha256 "))
     }
 
-    @Test("phase rules exist only for 3.6.0 and cover every phase that changed")
+    @Test("phase rules exist only for 3.6.0 and cover the phases no other runtime text covers")
     func phaseRulesAreRevisionScoped() throws {
-        let phases = ["init", "brief", "production_design", "treatment", "storyboard", "bible", "shotlist",
-                      "frames", "review", "render"]
+        let phases = ["init", "brief", "production_design", "storyboard", "bible", "shotlist", "frames", "render"]
         for phase in phases {
             #expect(ProductionKnowledgePhaseRulesV1.rules(revision: .v3_1_1, knowledgePhase: phase).isEmpty)
             #expect(ProductionKnowledgePhaseRulesV1.prompt(revision: .v3_1_1, knowledgePhase: phase) == nil)
             #expect(!ProductionKnowledgePhaseRulesV1.rules(revision: .v3_6_0, knowledgePhase: phase).isEmpty, "\(phase)")
         }
         let render = try #require(ProductionKnowledgePhaseRulesV1.prompt(revision: .v3_6_0, knowledgePhase: "render"))
-        #expect(render.hasPrefix("# Production knowledge 3.6.0 rules for this phase"))
-        #expect(render.contains("Draft→Final"))
-        #expect(render.contains("diegetic only"))
-        let treatment = ProductionKnowledgePhaseRulesV1.rules(revision: .v3_6_0, knowledgePhase: "treatment").joined()
-        #expect(treatment.contains("items 1, 2, 5, 6 and 8 block"))
+        #expect(render.hasPrefix("# Production knowledge 3.6.0 rules for this phase\n- "))
+        #expect(render.contains("Render Slate"))
+        let shotlist = ProductionKnowledgePhaseRulesV1.rules(revision: .v3_6_0, knowledgePhase: "shotlist").joined()
+        #expect(shotlist.contains("there is no fixed shot-length range"))
         #expect(ProductionKnowledgePhaseRulesV1.rules(revision: .v3_6_0, knowledgePhase: "analysis").isEmpty)
     }
 }

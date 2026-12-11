@@ -83,7 +83,7 @@ struct CoreProductionKnowledgeTests {
         #expect(render.contains(selected))
         #expect(render.contains("film-production-video-prompting/"))
         #expect(render.contains(rules))
-        #expect(render.contains("Draft→Final"))
+        #expect(render.contains("belong to the Render Slate, never inside the prompt"))
         #expect(!render.contains(loadingMap))
 
         let legacyRender = try context(legacy.root, "render")

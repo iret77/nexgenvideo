@@ -246,6 +246,12 @@ Packages run in parallel after WP1's interfaces are fixed (pin type, catalog-per
 
 ### WP9 Packs: Generic, Music Video, fixture, future packs
 
+- Status: implemented. Interfaces for the other packages:
+  - `ProductionKnowledgeLoadingMapV1` (Engine): `conditions(brief:metadata:)` builds the archive's loading conditions from the Brief and a pack's `genre` metadata value (`genreValueKey`); `prompt(_:)` renders a `PlanRead`. At the knowledge phases `init` and `brief` of a 3.6.0 project the host reads the loading map instead of the library selection.
+  - `ProductionKnowledgePhaseRulesV1.rules(revision:knowledgePhase:)`: pack-neutral rules the host appends per knowledge phase for every pinned workflow, limited to rules that the system prompt, the render runtime and the tool contracts do not already state.
+  - `ResolvedPhaseContract.instructions(for:revision:)`: the phase document plus the pack's overlay at `revisions/<revision>/<instructions path>`, for pinned projects only; Music Video ships overlays for project_init, brief, treatment, storyboard, shotlist and render.
+  - `CoreProductionKnowledge` (host descriptor `core-production-knowledge` 1.0.0) and `PipelineProductionKnowledgeContext.appendCore`: Generic V2 phase knowledge for pinned projects.
+  - Music Video descriptor 1.4.0 declares the genre evident (`music film`). The pack version stays 0.6.0 for now: the locked harness tuple and `HostWorkflowKey` name it, so a bump needs a decision.
 - Files: `PipelineProductionRuntimeContext.swift` (phase knowledge for core V2 when pinned to 3.6.0; legacy Generic projects unchanged), Music Video descriptor 1.4.0 and pack version bump with `GateChecks.swift` calling the version-aware requirement functions, Music Video phase documents, fixture pack acceptance test (pack-neutral rules reach it without knowledge code), `formats/` specs and the future-pack spec (#491) delta; `MusicvideoPackTests`, `FixtureFictionPackTests`.
 - Depends on: WP1, WP4 (requirement API), WP8 (selection content).
 - Reuses from #547: none.
