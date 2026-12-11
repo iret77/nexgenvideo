@@ -133,6 +133,9 @@ struct GenerationInput: Codable, Sendable, Equatable {
     var imageMaskURL: String? = nil
     /// Source range an edit consumed. Nil on records written before ranges were recorded.
     var sourceRange: GenerationSourceRange? = nil
+    /// ElevenLabs text-to-speech only: the voice stability the director chose. Nil (never encoded) when the
+    /// voice's stored settings applied.
+    var voiceStability: Double? = nil
 }
 
 struct GenerationSourceRange: Codable, Sendable, Equatable {

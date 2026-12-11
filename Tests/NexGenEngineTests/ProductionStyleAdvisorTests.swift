@@ -137,4 +137,113 @@ struct ProductionStyleAdvisorTests {
         #expect(result.candidates.isEmpty)
         #expect(result.disclosure.first?.contains("No independent source recipe") == true)
     }
+
+    @Test("Gilligan with a DoP package stays a house-signature decision, never a listed cross-pairing")
+    func gilliganHouseSignature() {
+        let pairing = ProductionStyleAdvisorV1.pairing(
+            directorID: "director-vince-gilligan-procedural-corrosion", signatureID: "dop-greig-fraser")
+        #expect(pairing.disposition == .embeddedHouseSignature)
+        #expect(pairing.requiresExplicitTradeoffAcceptance)
+        #expect(ProductionStyleAdvisorV2.standing(
+            directorID: "director-vince-gilligan-procedural-corrosion", signatureID: "dop-greig-fraser") == .tension)
+    }
+
+    @Test("3.6.0 recipes are ASSUMED proposals: documented pairs are safe, clashes are named tensions")
+    func creativeAuthorityProposals() throws {
+        let current = try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .v3_6_0)
+        let genre = try ProductionStyleAdvisorV2.recommend(revision: .v3_6_0, genre: "action", catalog: current)
+        #expect(genre.schema == "production-style-recommendation/v2")
+        #expect(genre.proposals.map(\.candidate.directorID) == [
+            "director-akira-kurosawa-motion-and-weather",
+            "director-paul-greengrass-chaos-verit",
+        ])
+        #expect(genre.proposals.allSatisfy { $0.status == .assumed && $0.offer.contains("ASSUMED") && $0.tension == nil })
+
+        let documented = try ProductionStyleAdvisorV2.recommend(revision: .v3_6_0, namedStyles: ["Spielberg"], catalog: current)
+        let safe = try #require(documented.proposals.first)
+        #expect(safe.candidate.recommendedSignatureID == "dop-janusz-kami-ski")
+        #expect(safe.standing == .safeProposal)
+        #expect(safe.status == .assumed)
+        #expect(safe.tension == nil)
+
+        let clash = try ProductionStyleAdvisorV2.recommend(revision: .v3_6_0, namedStyles: ["Fincher", "Lubezki"], catalog: current)
+        let tension = try #require(clash.proposals.first)
+        #expect(tension.candidate.recommendedSignatureID == "dop-emmanuel-lubezki")
+        #expect(tension.standing == .tension)
+        #expect(tension.status == .assumed)
+        #expect(tension.tension?.contains("the director decides") == true)
+        #expect(tension.candidate.pairing.requiresExplicitTradeoffAcceptance)
+
+        let legacy = try EngineProductionKnowledgeResourcesV1.loadCatalog()
+        #expect(throws: ProductionKnowledgeErrorV1.self) {
+            _ = try ProductionStyleAdvisorV2.recommend(revision: .v3_1_1, genre: "action", catalog: legacy)
+        }
+        #expect(throws: ProductionKnowledgeErrorV1.self) {
+            _ = try ProductionStyleAdvisorV2.recommend(revision: .v3_6_0, genre: "action", catalog: legacy)
+        }
+    }
+
+    @Test("assembly-only Verify checks come from the 3.6.0 [edit] marker and never from 3.1.1")
+    func assemblyOnlyCriteria() throws {
+        let selection = ProductionStyleSelectionV1(directorID: "director-edgar-wright-comedy-in-the-cut")
+        let current = try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .v3_6_0)
+        let style = try ResolvedProductionStyleV1.resolve(selection, catalog: current)
+        let keys = try style.assemblyOnlyAuditKeys(catalog: current)
+        #expect(keys == [
+            "style.director-edgar-wright-comedy-in-the-cut.verify.0",
+            "style.director-edgar-wright-comedy-in-the-cut.verify.1",
+        ])
+        #expect(keys.count < style.criteria.count)
+
+        let legacyCatalog = try EngineProductionKnowledgeResourcesV1.loadCatalog()
+        let legacy = try ResolvedProductionStyleV1.resolve(selection, catalog: legacyCatalog)
+        #expect(try legacy.assemblyOnlyAuditKeys(catalog: legacyCatalog).isEmpty)
+        #expect(throws: ProductionKnowledgeErrorV1.self) {
+            _ = try legacy.assemblyOnlyAuditKeys(catalog: current)
+        }
+    }
+
+    @Test("no 3.6.0 assembly check can enter a still or frame gate")
+    func assemblyChecksStayOffFrameGates() throws {
+        let current = try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .v3_6_0)
+        let library = try #require(current.library(id: "film-production-blueprints"))
+        var assemblyChecks = 0
+        for entry in library.entries where entry.id.rawValue.hasPrefix("director-") {
+            let style = try ResolvedProductionStyleV1.resolve(.init(directorID: entry.id.rawValue), catalog: current)
+            let keys = try style.assemblyOnlyAuditKeys(catalog: current)
+            for criterion in style.criteria where keys.contains(criterion.auditKey) {
+                #expect(criterion.scope != .frame)
+                #expect(criterion.evidenceKind != .image)
+                assemblyChecks += 1
+            }
+        }
+        #expect(assemblyChecks == 34)
+    }
+
+    @Test("kept style deviations are logged append-only, once per criterion and reviewed cut")
+    func deviationLog() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = try ProjectScaffold.initProject(home: home, name: "deviation-log")
+        defer { try? FileManager.default.removeItem(at: home) }
+        func deviation(_ fingerprint: String, reason: String) -> ProductionStyleDeviationV1 {
+            .init(criterionID: "style.director-edgar-wright-comedy-in-the-cut.verify.0",
+                  recipeID: "director-edgar-wright-comedy-in-the-cut", sourceClause: "cuts landing on the beat?",
+                  expected: "cuts landing on the beat?", assemblyOnly: true, reviewFingerprint: fingerprint,
+                  reason: reason, reviewer: "project-owner", recordedAt: "2026-12-11T00:00:00Z")
+        }
+        #expect(try ProductionStyleDeviationLogStoreV1.load(dataRoot: root) == nil)
+        try ProductionStyleDeviationLogStoreV1.record([deviation("cut-a", reason: "The late cut is the joke.")], dataRoot: root)
+        try ProductionStyleDeviationLogStoreV1.record([
+            deviation("cut-a", reason: "A rewritten reason."),
+            deviation("cut-b", reason: "Kept again on the recut."),
+        ], dataRoot: root)
+        let loaded = try ProductionStyleDeviationLogStoreV1.load(dataRoot: root)
+        let log = try #require(loaded)
+        #expect(log.entries.map(\.reviewFingerprint) == ["cut-a", "cut-b"])
+        #expect(log.entries.first?.reason == "The late cut is the joke.")
+        #expect(throws: (any Error).self) {
+            try ProductionStyleDeviationLogStoreV1.record([deviation("cut-c", reason: "  ")], dataRoot: root)
+        }
+        #expect(try ProductionStyleDeviationLogStoreV1.load(dataRoot: root)?.entries.count == 2)
+    }
 }

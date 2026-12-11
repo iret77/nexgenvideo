@@ -1020,6 +1020,19 @@ final class GenerationService {
         let endpoint = target.endpoint
         let binding = target.binding
 
+        // A director's voice stability reaches the voice only on ElevenLabs' own text-to-speech API;
+        // every other route would drop it, so the request stops before anything is sent.
+        if case .audio(let audioParams) = params, audioParams.voiceStability != nil,
+           !(provider == .elevenlabs && binding?.transport != .mcp
+             && (ElevenLabsDirectCatalog.isTextToSpeechModel(endpoint)
+                 || endpoint == "fal-ai/elevenlabs/tts/multilingual-v2")) {
+            return failBeforeSubmission(
+                placeholders,
+                "The voice stability applies only to ElevenLabs text-to-speech on the ElevenLabs API. "
+                    + "Route this line to ElevenLabs or leave the stability unset.",
+                authorization: authorization, editor: editor, onFailure: onFailure)
+        }
+
         if binding?.transport == .mcp {
             await runMCPJob(
                 provider: provider, toolName: endpoint, modelParam: binding?.modelParam,
@@ -2391,9 +2404,11 @@ final class GenerationService {
             switch endpoint {
             case _ where directTextToSpeech:
                 audio = try await client.textToSpeech(
-                    text: params.prompt, voiceName: params.voice ?? "Rachel", modelID: endpoint)
+                    text: params.prompt, voiceName: params.voice ?? "Rachel", modelID: endpoint,
+                    stability: params.voiceStability)
             case "fal-ai/elevenlabs/tts/multilingual-v2":
-                audio = try await client.textToSpeech(text: params.prompt, voiceName: params.voice ?? "Rachel")
+                audio = try await client.textToSpeech(
+                    text: params.prompt, voiceName: params.voice ?? "Rachel", stability: params.voiceStability)
             case "fal-ai/elevenlabs/sound-effects":
                 audio = try await client.soundEffect(
                     text: params.prompt, durationSeconds: params.durationSeconds.map(Double.init))

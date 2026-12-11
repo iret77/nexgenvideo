@@ -300,6 +300,8 @@ enum PipelineShotPlanningPromotionStore {
         draft: ShotPlanningDraftV1, graph: AssetGraphV1, bible: Bible, dataRoot: URL) throws {
         let musicvideo = projection.executionPlan.extensionReferences.contains { $0.id == MusicvideoProductionExtensionV2.artifactID }
             ? try MusicvideoProductionExtensionStoreV2.requireCurrent(projection: projection, dataRoot: dataRoot) : nil
+        let knowledgeRevision = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot)
+        let identitySubjects = ProductionReferenceIdentityPolicyV1.subjectEntityIDs(bible: bible)
         for (shot, intent) in zip(projection.shots, draft.shots) {
             guard shot.blocking.allSatisfy({ bible.lookupId($0.entityID) != nil }) else { throw changed() }
             if shot.generationRequirement == nil {
@@ -321,6 +323,8 @@ enum PipelineShotPlanningPromotionStore {
             guard demands.projectID == projection.header.projectID, demands.shotID == shot.id else { throw changed() }
             try AssetGraphValidatorV1.validate(demands, against: graph, assetGraphPath: promotion.assetGraph.path)
             try PipelineProductionPlanWriter.validateRealDemands(demands.demands, requirement: requirement, graph: graph)
+            try ProductionReferenceIdentityPolicyV1.requireIdentityReferences(demands: demands.demands,
+                requirement: requirement, graph: graph, subjects: identitySubjects, revision: knowledgeRevision)
             try requireSpatialDemands(intent: intent, shot: shot, demands: demands.demands, graph: graph, dataRoot: dataRoot)
             let sourceDuration: Double?
             if intent.chainKind == .nativeExtension, let predecessor = intent.predecessorShotID,

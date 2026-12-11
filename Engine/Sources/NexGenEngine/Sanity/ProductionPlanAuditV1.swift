@@ -61,10 +61,23 @@ public enum ProductionPlanAuditV1 {
         return SanityReport(project: projection.header.projectID, findings: findings)
     }
 
+    /// The audit with the renderability findings of the project's knowledge revision. For 3.1.1 it returns
+    /// exactly what `run(projection:timing:profileIDs:routes:)` returns.
+    public static func run(projection: ProductionPlanProjectionV1, timing: StoryboardTimingV1,
+                           profileIDs: Set<ProductionProfileID>, routes: ProductionDisciplineSidecarV1,
+                           renderability: ProductionRenderabilityContextV1) throws -> SanityReport {
+        let report = try run(projection: projection, timing: timing, profileIDs: profileIDs, routes: routes)
+        guard profileIDs.contains(.generativeFilm) else { return report }
+        let added = ProductionRenderabilityAuditV1.findings(projection: projection, context: renderability)
+        guard !added.isEmpty else { return report }
+        return SanityReport(project: report.project, findings: report.findings + added)
+    }
+
     @discardableResult
     public static func save(projection: ProductionPlanProjectionV1, dataRoot: URL) throws -> SanityArtifact {
         let inputs = try currentInputs(projection: projection, dataRoot: dataRoot)
-        let report = try run(projection: projection, timing: inputs.timing, profileIDs: inputs.profiles, routes: inputs.routes)
+        let report = try run(projection: projection, timing: inputs.timing, profileIDs: inputs.profiles, routes: inputs.routes,
+                                renderability: inputs.renderability)
         let artifact = SanityArtifact(report: report, inputFingerprint: try ProductionPlanFilesV1.fingerprint(inputs.references))
         try ProductionPlanFilesV1.require(inputs.references, dataRoot: dataRoot)
         try JSONArtifactStore(dataRoot: dataRoot).save(artifact, to: PipelineLayout.sanityReportFile)
@@ -73,7 +86,8 @@ public enum ProductionPlanAuditV1 {
 
     public static func report(projection: ProductionPlanProjectionV1, dataRoot: URL) throws -> SanityReport {
         let inputs = try currentInputs(projection: projection, dataRoot: dataRoot)
-        let result = try run(projection: projection, timing: inputs.timing, profileIDs: inputs.profiles, routes: inputs.routes)
+        let result = try run(projection: projection, timing: inputs.timing, profileIDs: inputs.profiles, routes: inputs.routes,
+                                renderability: inputs.renderability)
         try ProductionPlanFilesV1.require(inputs.references, dataRoot: dataRoot)
         return result
     }
@@ -83,7 +97,8 @@ public enum ProductionPlanAuditV1 {
         let inputs = try currentInputs(projection: projection, dataRoot: dataRoot)
         let reportReference = try ProductionPlanFilesV1.reference(PipelineLayout.sanityReportFile, dataRoot: dataRoot)
         let artifact = try SanityArtifactStore.load(dataRoot: dataRoot)
-        let actual = try run(projection: projection, timing: inputs.timing, profileIDs: inputs.profiles, routes: inputs.routes)
+        let actual = try run(projection: projection, timing: inputs.timing, profileIDs: inputs.profiles, routes: inputs.routes,
+                                renderability: inputs.renderability)
         try PlanningValidation.require(artifact.schema == "sanity/v1" && artifact.project == projection.header.projectID
             && artifact.inputFingerprint == ProductionPlanFilesV1.fingerprint(inputs.references)
             && artifact.findings == actual.findings && artifact.errors.isEmpty, "sanity.currentReport")
@@ -100,6 +115,7 @@ public enum ProductionPlanAuditV1 {
         let profiles: Set<ProductionProfileID>
         let routes: ProductionDisciplineSidecarV1
         let references: [CanonicalArtifactReferenceV1]
+        let renderability: ProductionRenderabilityContextV1
     }
 
     private static func currentInputs(projection: ProductionPlanProjectionV1, dataRoot: URL) throws -> Inputs {
@@ -111,6 +127,13 @@ public enum ProductionPlanAuditV1 {
         var routes: [String: ProductionRouteDisciplineV1] = [:]
         var references = bundle.references
         references.append(try ProductionPlanFilesV1.reference(PipelineLayout.briefFile, dataRoot: dataRoot))
+        let revision = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot)
+        var modelIdentities: [String: String] = [:]
+        var lightingFragment: String?
+        if ProductionReferencePlanningRevisionV1.applies(revision), let bible = try loadBible(dataRoot: dataRoot) {
+            lightingFragment = ProductionLightingFragmentV1.fragment(bible: bible)
+            references.append(try ProductionPlanFilesV1.reference(PipelineLayout.bibleFile, dataRoot: dataRoot))
+        }
         for shot in projection.shots {
             guard let requirement = shot.generationRequirement, ShotDeliveryModeResolverV1.resolve(shot) == .providerVideo else { continue }
             let path = ShotPlanningPromotionV1.routePath(shotID: shot.id, revision: projection.header.revision)
@@ -124,10 +147,13 @@ public enum ProductionPlanAuditV1 {
                 && route.capabilitiesSHA256 == hashes.capabilitiesSHA256 && route.routeSHA256 == hashes.routeSHA256,
                                            "sanity.currentRoute")
             routes[shot.id] = ProductionRouteDisciplineV1(capabilityProfile: candidate.capabilities.effective)
+            modelIdentities[shot.id] = route.offering.catalogModelID + " " + route.offering.endpointID
             references.append(try ProductionPlanFilesV1.reference(path, dataRoot: dataRoot))
         }
         return Inputs(timing: bundle.timing, profiles: profiles, routes: .init(routesByShotID: routes),
-                      references: try ProductionPlanFilesV1.unique(references))
+                      references: try ProductionPlanFilesV1.unique(references),
+                      renderability: .init(revision: revision, modelIdentityByShotID: modelIdentities,
+                                           lightingFragment: lightingFragment))
     }
 
     private static func coverage(projection: ProductionPlanProjectionV1, timing: StoryboardTimingV1) -> [Finding] {

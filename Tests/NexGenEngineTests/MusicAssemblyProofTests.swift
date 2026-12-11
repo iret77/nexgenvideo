@@ -123,3 +123,24 @@ struct MusicAssemblyProofTests {
         String(repeating: value, count: 64)
     }
 }
+
+extension MusicAssemblyProofTests {
+    @Test("the owner's song is never replaced: provider audio stays muted and the song starts at frame zero")
+    func ownerSongIsNeverReplaced() throws {
+        let base = proof()
+        func variant(suppressed: Bool = true, songStart: Int = 0) -> MusicAssemblyProofV1 {
+            MusicAssemblyProofV1(projectID: base.projectID, performanceBindingSHA256: base.performanceBindingSHA256,
+                coveragePlanSHA256: base.coveragePlanSHA256, timelineAssemblySHA256: base.timelineAssemblySHA256,
+                originalSong: MusicAssemblyAudioLayerV1(mediaID: "song", clipID: "song-1", path: "audio/song.wav",
+                    sha256: hash("a"), startFrame: songStart, durationFrames: 120),
+                providerAudioSuppressed: suppressed, additionalAudioLayers: base.additionalAudioLayers, roles: base.roles)
+        }
+        try MusicAssemblyProofValidatorV1.validate(variant())
+        #expect(throws: MusicvideoProductionValidationErrorV1.invalidField("assembly")) {
+            try MusicAssemblyProofValidatorV1.validate(variant(suppressed: false))
+        }
+        #expect(throws: MusicvideoProductionValidationErrorV1.invalidField("assembly")) {
+            try MusicAssemblyProofValidatorV1.validate(variant(songStart: 12))
+        }
+    }
+}
