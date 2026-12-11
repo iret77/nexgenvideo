@@ -181,6 +181,30 @@ public enum ProductionFailureClassCatalogV1 {
     public static func knownRiskIDs(revision: ProductionKnowledgeRevisionV1) -> [String] {
         RenderabilityRisk.allCases.map(\.rawValue) + addedClasses(revision: revision).map(\.riskID)
     }
+
+    /// The risks a generated or AI-enhanced shot declares in its production plan (`execution.risks`), as
+    /// the catalog IDs the renderability audit reads. 3.6.0: every declared risk must name a known class
+    /// (`knownRiskIDs`); case, surrounding space and `-` versus `_` are normalized, so `Subtle-Acting` is
+    /// stored as `subtle_acting`; an unknown risk blocks the plan, because the audit could not assess it.
+    /// 3.1.1 projects keep their declared strings unchanged and unchecked.
+    public static func declaredRiskIDs(_ risks: [String], shotID: String,
+                                       revision: ProductionKnowledgeRevisionV1) throws -> [String] {
+        guard ProductionReferencePlanningRevisionV1.applies(revision) else { return risks }
+        let known = knownRiskIDs(revision: revision)
+        let byCanonical = Dictionary(known.map { (ProductionIdentifierNormalizerV1.canonical($0), $0) },
+                                     uniquingKeysWith: { first, _ in first })
+        let unknown = risks.filter { byCanonical[ProductionIdentifierNormalizerV1.canonical($0)] == nil }
+        guard unknown.isEmpty else {
+            throw GateBlocked("Shot \(shotID) declares risks the renderability audit does not know: "
+                + unknown.joined(separator: ", ") + ". Declare each risk by its ID: " + known.joined(separator: ", ")
+                + ". A subtle-acting beat is `\(subtleActingRiskID)`, an empty vehicle or room is `\(emptyVehicleOrRoomRiskID)`.")
+        }
+        let ids = risks.compactMap { byCanonical[ProductionIdentifierNormalizerV1.canonical($0)] }
+        guard Set(ids).count == ids.count else {
+            throw GateBlocked("Shot \(shotID) declares the same risk more than once; name each risk once.")
+        }
+        return ids
+    }
 }
 
 /// Renderability §5b: one lighting fragment, written once in the bible and pasted verbatim into every prompt;
@@ -293,18 +317,20 @@ public enum ProductionRenderabilityAuditV1 {
 
     static func findings(shot: ExecutionShotV1, modelIdentity: String?) -> [Finding] {
         var out: [Finding] = []
-        let risks = Set(shot.risks)
-        if risks.contains(ProductionFailureClassCatalogV1.subtleActingRiskID), shot.timedActionBeats.count > 1 {
+        // Matched in canonical form, so a declaration reads the same whatever its case or separator.
+        let risks = Set(shot.risks.map(ProductionIdentifierNormalizerV1.canonical))
+        func declares(_ id: String) -> Bool { risks.contains(ProductionIdentifierNormalizerV1.canonical(id)) }
+        if declares(ProductionFailureClassCatalogV1.subtleActingRiskID), shot.timedActionBeats.count > 1 {
             out.append(.init(level: .warn, code: "SUBTLE_ACTING_SHARED_TAKE", shotId: shot.id, message:
                 "The subtle-acting beat shares its take with other action. Give the beat its own take and cut on the reaction, "
                 + "act it for real and re-skin it, or carry it by a cut to the object's state and the still pose after it."))
         }
-        if risks.contains(ProductionFailureClassCatalogV1.emptyVehicleOrRoomRiskID), shot.blocking.isEmpty {
+        if declares(ProductionFailureClassCatalogV1.emptyVehicleOrRoomRiskID), shot.blocking.isEmpty {
             out.append(.init(level: .warn, code: "EMPTY_SPACE_OCCUPANCY", shotId: shot.id, message:
                 "The model fills an empty vehicle or room with people nobody asked for. Attach the cast that belongs in the space, "
                 + "state the occupancy positively, or describe an intended empty space by what fills it."))
         }
-        if risks.contains(RenderabilityRisk.readableInFrameText.rawValue), let modelIdentity {
+        if declares(RenderabilityRisk.readableInFrameText.rawValue), let modelIdentity {
             switch ProductionVideoModelFamilyV1.classify(modelIdentity) {
             case .kling40, .geminiOmni:
                 out.append(.init(level: .info, code: "IN_FRAME_TEXT_PROMPT_EXCEPTION", shotId: shot.id, message:

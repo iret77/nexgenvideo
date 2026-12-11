@@ -171,12 +171,15 @@ enum PipelineProductionPlanWriter {
                   proposed.sourceAssetID == nil || proposed.sourceAssetID == source?.id else {
                 throw GateBlocked("Production details must preserve the exact draft source, camera and Storyboard action.")
             }
+            // 3.6.0: a generated or AI-enhanced shot's declared risks are catalog IDs the renderability audit reads.
+            let risks = try mode == .imported ? proposed.risks
+                : ProductionFailureClassCatalogV1.declaredRiskIDs(proposed.risks, shotID: intent.shotID, revision: knowledgeRevision)
             let shot = ExecutionShotV1(id: intent.shotID, sourceMode: mode, sourceAssetID: source?.id,
                 startState: proposed.startState, endState: proposed.endState, primaryAction: action,
                 camera: .init(movementID: intent.camera.movement.rawValue, movementDetail: intent.camera.movementDetail,
                               framingID: intent.camera.framing.scale, placement: proposed.camera.placement, endpoint: proposed.camera.endpoint),
                 blocking: proposed.blocking, timedActionBeats: proposed.timedActionBeats, continuityLocks: proposed.continuityLocks,
-                transitionIntent: proposed.transitionIntent, renderability: proposed.renderability, risks: proposed.risks,
+                transitionIntent: proposed.transitionIntent, renderability: proposed.renderability, risks: risks,
                 rescue: proposed.rescue, acceptance: proposed.acceptance, generationRequirement: proposed.generationRequirement)
             let selectedRange: SourceFootageRangeV1?
             if let range = intent.sourceInputRange { selectedRange = range }

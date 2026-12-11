@@ -468,7 +468,46 @@ enum AgentInstructions {
         return legacy
             .replacingOccurrences(of: legacyPromptCraft, with: economyPromptCraft)
             .replacingOccurrences(of: legacyPlannedVideoProjection, with: economyPlannedVideoProjection)
+            .replacingOccurrences(of: legacyTreatmentPathEnd, with: legacyTreatmentPathEnd + "\n" + storyAuthorship)
+            .replacingOccurrences(of: legacyTextToSpeechDelivery, with: legacyTextToSpeechDelivery + "\n" + voiceStability)
+            .replacingOccurrences(of: legacyConditioningEnd, with: legacyConditioningEnd + "\n" + failureClasses)
     }
+
+    /// The last line of the 3.1.1 Treatment-path bullet; 3.6.0 adds the beat-authorship bullet after it.
+    static let legacyTreatmentPathEnd = "to choose; never ask them to upload or write the treatment."
+
+    /// Skill 3.6.0 rule 16 and story-structures ch. 23g: the change lint binds the agent's own proposals.
+    static let storyAuthorship = "- Treatment authorship: write_treatment's causality carries `beatAuthors`, one entry per new or "
+        + "changed beat. Mark a beat `director` only when it comes from the director's own story or treatment, and give "
+        + "`directorQuote` copied word for word from the director's imported story; mark every beat you wrote `agent`, "
+        + "including beats of the variants you proposed and the director picked. Unchanged beats keep their recorded author. "
+        + "The change lint blocks your own beats on items 1, 2, 5, 6 and 8 (therefore/but, visible cause, plant and payoff, "
+        + "deletion ripple, removal rewiring): fix or drop such a beat. Items 3, 4 and 7 (coincidence direction, ending turn, "
+        + "scene turn) you name for the director. The director's own material is never blocked: pass each "
+        + "`story_change_lint` note to the director once with the proposal and leave the material as written unless the "
+        + "director changes it. Never mark your own beat as the director's."
+
+    /// The 3.1.1 text-to-speech delivery line; 3.6.0 adds the voice stability control after it.
+    static let legacyTextToSpeechDelivery = "some models accept `styleInstructions` for delivery (e.g. \"warm and slow\")."
+
+    /// Post-audio-legal ch. 18 (3.6.0): stability is the director's performance control.
+    static let voiceStability = "  • Voice stability (ElevenLabs TTS): `voiceStability` is a performance control, not a quality "
+        + "setting; lower values give a more expressive, varied delivery, higher values hold it closer to a fixed baseline. "
+        + "Never choose it yourself: take the performance the director wants for the character or line (voice profile, script "
+        + "note, or one question), set the dial in that direction, name the value in Crew choices, and pass `voiceCharacterId` "
+        + "so the value is recorded in that character's voice profile (bible/voice-profiles.v1.json) and reused for the "
+        + "character's later lines. Restate it only when the director changes the performance. A lower value varies more "
+        + "between rolls: generate several takes and let the director pick."
+
+    /// The last line of the 3.1.1 conditioning bullet; 3.6.0 adds the failure classes after it.
+    static let legacyConditioningEnd =
+        "Never place a reference anchor in a first-frame slot or mix native extension with frame input."
+
+    /// Renderability §2 (3.6.0): failure classes a generated shot declares so the plan audit can assess them.
+    static let failureClasses = "- Declare each renderability risk of a generated or AI-enhanced shot in execution.risks by its "
+        + "catalog ID. Knowledge 3.6.0 adds `subtle_acting` (a reaction pause, realisation or gag landing that carries a beat; "
+        + "give it its own take) and `empty_vehicle_or_room` (an empty car, seats or room the model would fill with people; "
+        + "attach the cast or state the occupancy positively). An unknown risk blocks the plan."
 
     /// The 3.1.1 prompt-craft bullets, exactly as `serverInstructions(language:)` states them.
     static let legacyPromptCraft = """
