@@ -13,10 +13,11 @@ import Foundation
 /// timeline chain. Shown as CHECK and never decided here: numerals outside the exceptions, double
 /// mention candidates, reference-line clauses, contradictions.
 ///
-/// Python parity: `str.splitlines`, `str.split`, `str.strip`, `\w` of `normalise` and the word token
-/// test use Python's own character classes (`PythonText`). The regular expressions run on ICU; ICU and
-/// Python `re` agree for these patterns except on combining marks and non-ASCII connector punctuation,
-/// which ICU treats as word characters.
+/// Python parity: `str.splitlines`, `str.split`, `str.strip`, `str.startswith`, `\w` of `normalise`
+/// and the word token test use Python's own character classes (`PythonText`). The regular expressions
+/// run on ICU; ICU and Python `re` agree for these patterns except on combining marks and non-ASCII
+/// connector punctuation, which ICU treats as word characters, and on U+001F, which only Python's `\s`
+/// matches inside a line.
 public enum VideoPromptLintV1 {
     /// The prompt technique the script detects (SKILL rule 4): C when `MUST NOT APPEAR` appears, B with
     /// three or more block labels, else A.
@@ -141,7 +142,7 @@ public enum VideoPromptLintV1 {
     }
 
     static func stripFences(_ text: String) -> String {
-        let lines = PythonText.splitLines(text).filter { !PythonText.strip($0).hasPrefix("```") }
+        let lines = PythonText.splitLines(text).filter { !PythonText.startsWith(PythonText.strip($0), "```") }
         return PythonText.strip(lines.joined(separator: "\n"))
     }
 
@@ -357,7 +358,7 @@ public enum VideoPromptLintV1 {
         for block in blocks where block.label == "ENDING STATE" {
             closing.formUnion(sentences(block.body).map(normalise))
         }
-        closing.formUnion(sentences(text).filter { $0.lowercased().hasPrefix("end with") }.map(normalise))
+        closing.formUnion(sentences(text).filter { PythonText.startsWith($0.lowercased(), "end with") }.map(normalise))
         var referenceKeys = Set<String>()
         for block in blocks {
             for sentence in sentences(block.body)
@@ -487,6 +488,11 @@ enum PythonText {
     /// `\w` of Python `re` on `str`.
     static func isWordCharacter(_ scalar: Unicode.Scalar) -> Bool {
         scalar == "_" || isAlnum(scalar)
+    }
+
+    /// `str.startswith(prefix)`: code point by code point, without canonical equivalence.
+    static func startsWith(_ text: String, _ prefix: String) -> Bool {
+        text.unicodeScalars.starts(with: prefix.unicodeScalars)
     }
 
     /// `str.splitlines()` without line ends.
