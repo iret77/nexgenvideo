@@ -3,18 +3,20 @@ import NexGenEngine
 
 /// Facts of a 3.6.0 prompt that only its compiler knows: the director-readable intent, the two halves
 /// of the crew choices, the prompt-package revision and, for asset orders, the asset's tag and
-/// operation. Every field enters the Render Slate as given; without facts the slate keeps the rows
-/// the generation package itself can state and omits the rest (no placeholders).
+/// operation. Every field enters the Render Slate as given; a nil field leaves its row to what the
+/// generation package itself can state, or omits it (no placeholders).
 ///
-/// WP4 owns this: the 3.6.0 compile result supplies it (`PreparedGeneration.renderSlateFacts`).
+/// `GenerationController.prepare` sets it (`PreparedGeneration.renderSlateFacts`) from the compile
+/// result: the steering and the prompt-package revision recorded in `ProductionCompiledPromptStore`.
 struct RenderSlateCompileFactsV1: Sendable, Equatable {
     /// One director-readable line: shot, action, decisive creative constraint (opens with
     /// `Canon: DRAFT — approve the treatment before running` while the treatment is unapproved).
-    let intent: String
-    let crewChoices: RenderSlateV1.CrewChoices
-    /// The prompt-package revision for this subject, platform-model and operation: 1 for the first
-    /// prompt, the next number for a rewrite, unchanged for a rerun of the same text.
-    let promptRevision: Int
+    let intent: String?
+    let crewChoices: RenderSlateV1.CrewChoices?
+    /// The prompt-package revision for this subject and platform-model (`P<nn>`): 1 for the first
+    /// prompt, the next number for a rewrite, unchanged for a rerun of the same text. Nil holds the
+    /// Render ID row.
+    let promptRevision: Int?
     /// Asset prompts only: the asset's @tag without `@` (the Shot-ID slot) and its operation
     /// (`SHEET`, `PLATE`, `ANGLE`).
     let assetSubject: String?
@@ -24,6 +26,76 @@ struct RenderSlateCompileFactsV1: Sendable, Equatable {
     /// The prompt carries a documented music-bleed escalation (video-prompting 12b).
     let musicBleed: Bool
     let handoff: String?
+}
+
+extension RenderSlateCompileFactsV1 {
+    /// The facts of a compiled 3.6.0 video prompt. `steering` is nil when the compile is unknown
+    /// (a raw prompt), which holds the Crew choices row; `record` is the prompt's entry in the
+    /// production store, which alone knows the prompt-package revision.
+    static func compiledVideo(intent: String, steering: [PromptSteeringV1]?,
+                              record: ProductionCompiledPromptStore.Record?) -> RenderSlateCompileFactsV1 {
+        RenderSlateCompileFactsV1(
+            intent: GenerationPackageV1.firstLine(intent),
+            crewChoices: steering.map { Self.crewChoices(steering: $0) },
+            promptRevision: record?.promptRevision,
+            assetSubject: nil, operation: nil, inputs: nil, musicBleed: false, handoff: nil
+        )
+    }
+
+    /// Crew choices of the economy doctrine (rule 14): the model-owned axes the prompt leaves out are
+    /// left to the model; each steered axis is decided by the crew, with its reason and basis.
+    static func crewChoices(steering: [PromptSteeringV1]) -> RenderSlateV1.CrewChoices {
+        let steered = Set(steering.map(\.axis))
+        return RenderSlateV1.CrewChoices(
+            leftToModel: PromptSteeringAxisV1.allCases.filter { !steered.contains($0) }.map { axisLabel($0) },
+            decidedByCrew: steering.map { item in
+                "\(axisLabel(item.axis)) (\(reasonLabel(item.reason)): \(item.basis.trimmingCharacters(in: .whitespacesAndNewlines)))"
+            }
+        )
+    }
+
+    static func axisLabel(_ axis: PromptSteeringAxisV1) -> String {
+        switch axis {
+        case .camera: return "the camera line"
+        case .continuityLocks: return "the continuity locks"
+        case .matchActionCue: return "the match-action cue"
+        case .rescueCut: return "the rescue cut"
+        }
+    }
+
+    static func reasonLabel(_ reason: PromptSteeringReasonV1) -> String {
+        switch reason {
+        case .canon: return "canon"
+        case .deliberateLook: return "deliberate look"
+        case .failedBatch: return "failed batch"
+        }
+    }
+}
+
+extension GenerationController {
+    /// The Render Slate facts of a video prompt compiled in a 3.6.0 project; nil otherwise. The
+    /// steering comes from the prompt's production-store record, else from the agent's compile recipe,
+    /// else from the host compile (which steers nothing); a raw prompt has no known steering. The
+    /// prompt-package revision exists only in the store record.
+    static func renderSlateFacts(
+        _ request: GenerationRequest, compiledPrompt: String, binding: PromptBinding,
+        recipe: GenerationCompileRecipe?, home: URL?
+    ) throws -> RenderSlateCompileFactsV1? {
+        guard request.modality == .video, !compiledPrompt.isEmpty,
+              let root = home.flatMap({ DataRootResolver.dataRoot(of: $0) }),
+              try ProductionKnowledgePinStoreV1.revision(dataRoot: root).appliesEconomyDoctrine else { return nil }
+        let record = try ProductionCompiledPromptStore.recorded(binding: binding, modelID: request.modelId,
+                                                                text: compiledPrompt, dataRoot: root)
+        let steering: [PromptSteeringV1]?
+        if let record {
+            steering = record.steering ?? []
+        } else if request.origin == .agentTool {
+            steering = request.rawPrompt ? nil : recipe.map { $0.steering ?? [] }
+        } else {
+            steering = []
+        }
+        return RenderSlateCompileFactsV1.compiledVideo(intent: recipe?.intent ?? request.intent, steering: steering, record: record)
+    }
 }
 
 extension GenerationPackageV1 {
@@ -98,14 +170,15 @@ extension GenerationPackageV1 {
         var renderID: RenderSlateV1.RenderID?
         // The Render ID needs the project title, a Shot ID (or an asset's tag), a 22e platform and the
         // compiler's prompt-package revision; without any of them the row is held, never invented.
-        if let facts, let project = projectTitle.flatMap(RenderSlateV1.RenderID.projectToken(fromTitle:)),
+        if let facts, let revision = facts.promptRevision,
+           let project = projectTitle.flatMap(RenderSlateV1.RenderID.projectToken(fromTitle:)),
            let subject = facts.assetSubject ?? (payload.binding.shotId == "none" ? nil : payload.binding.shotId),
            let platform = renderPlatform(payload.target.provider),
            let model = RenderSlateV1.RenderID.modelToken(fromName: modelName),
            let operation = facts.operation ?? renderOperation(payload) {
             renderID = try? RenderSlateV1.RenderID(
                 project: project, subject: subject, platform: platform, model: model,
-                operation: operation, revision: facts.promptRevision
+                operation: operation, revision: revision
             )
         }
 

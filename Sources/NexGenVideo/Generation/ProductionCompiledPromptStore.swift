@@ -15,6 +15,9 @@ enum ProductionCompiledPromptStore {
         /// (schema v2). Legacy records omit both and keep their v1 bytes.
         var knowledgeRevision: ProductionKnowledgeRevisionV1? = nil
         var steering: [PromptSteeringV1]? = nil
+        /// Schema v2 only: the prompt-package revision of the Render ID (`P<nn>`). 1 for the shot's
+        /// first recorded prompt on this model, the next number for each further distinct prompt.
+        var promptRevision: Int? = nil
     }
 
     static let legacySchema = "production-compiled-prompt/v1"
@@ -48,13 +51,22 @@ enum ProductionCompiledPromptStore {
             throw GateBlocked("The production prompt was not compiled for this project's knowledge revision.")
         }
         let economy = projection?.appliesEconomy == true
-        let value = Record(schema: economy ? economySchema : legacySchema, projectID: projectID, shotID: compiled.binding.shotId,
+        var value = Record(schema: economy ? economySchema : legacySchema, projectID: projectID, shotID: compiled.binding.shotId,
             modelID: modelID, modality: modality, text: compiled.text, binding: compiled.binding, sourceIR: ir,
             knowledgeRevision: economy ? projection?.revision : nil,
             steering: economy ? projection?.steering : nil)
-        let bytes = try PlanningWriterIO.json(value)
         let relative = try path(binding: compiled.binding, modelID: modelID, text: compiled.text)
         let candidate = dataRoot.appendingPathComponent(relative)
+        if economy {
+            // A rerun of the same prompt keeps its recorded revision; a new prompt takes the next one.
+            if FileManager.default.fileExists(atPath: candidate.path) {
+                let existing = try Data(contentsOf: ProjectLocalFile.resolve(relative, dataRoot: dataRoot))
+                value.promptRevision = try JSONDecoder().decode(Record.self, from: existing).promptRevision
+            } else {
+                value.promptRevision = try nextPromptRevision(for: value, dataRoot: dataRoot)
+            }
+        }
+        let bytes = try PlanningWriterIO.json(value)
         if FileManager.default.fileExists(atPath: candidate.path) {
             guard try Data(contentsOf: ProjectLocalFile.resolve(relative, dataRoot: dataRoot)) == bytes else {
                 throw GateBlocked("A compiled production prompt cannot overwrite its recorded inputs.")
@@ -84,6 +96,7 @@ enum ProductionCompiledPromptStore {
         guard economy || record.schema == legacySchema,
               economy == (record.knowledgeRevision?.appliesEconomyDoctrine == true),
               economy || record.steering == nil,
+              economy ? (record.promptRevision ?? 0) >= 1 : record.promptRevision == nil,
               (record.knowledgeRevision ?? .legacy) == (record.modality == "video" ? pinned : .legacy),
               record.shotID == record.binding.shotId,
               record.binding.promptIRSHA256 == FileDigest.sha256(of: record.sourceIR),
@@ -91,6 +104,35 @@ enum ProductionCompiledPromptStore {
               try PlanningWriterIO.json(record) == bytes else { throw GateBlocked("The production prompt record changed.") }
         try requireCompilerOutput(record, dataRoot: dataRoot)
         return record
+    }
+
+    /// The next prompt-package revision for `record`'s shot and model: one above the highest recorded
+    /// v2 revision of the same project, shot, model and modality, or 1 for the first.
+    static func nextPromptRevision(for record: Record, dataRoot: URL) throws -> Int {
+        let directory = dataRoot.appendingPathComponent("execution/compiled-prompts", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: directory.path) else { return 1 }
+        var highest = 0
+        for name in try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        where name.hasSuffix(".v1.json") && !name.hasPrefix(".") {
+            let bytes = try Data(contentsOf: ProjectLocalFile.resolve("execution/compiled-prompts/" + name, dataRoot: dataRoot))
+            guard let other = try? JSONDecoder().decode(Record.self, from: bytes), other.schema == economySchema,
+                  other.projectID == record.projectID, other.shotID == record.shotID,
+                  other.modelID == record.modelID, other.modality == record.modality,
+                  let revision = other.promptRevision else { continue }
+            highest = max(highest, revision)
+        }
+        return highest + 1
+    }
+
+    /// The validated record of this exact compiled prompt, or nil when it was never recorded (a prompt
+    /// compiled outside the production store). Its v2 fields carry the Render Slate's steering and P.
+    static func recorded(binding: PromptBinding, modelID: String, text: String, dataRoot: URL) throws -> Record? {
+        let relative = try path(binding: binding, modelID: modelID, text: text)
+        guard FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(relative).path) else { return nil }
+        let bytes = try Data(contentsOf: ProjectLocalFile.resolve(relative, dataRoot: dataRoot))
+        let reference = PlanningWriterIO.reference(relative, id: "compiled-prompt." + binding.promptIRSHA256,
+            role: "host.production-compiled-prompt", bytes: bytes)
+        return try load(reference, dataRoot: dataRoot)
     }
 
     private struct ImageIR: Decodable {
