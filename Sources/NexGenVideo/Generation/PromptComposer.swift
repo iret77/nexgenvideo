@@ -206,9 +206,22 @@ enum PromptComposer {
             }
         }
         if !steering.isEmpty {
-            guard case .video = modality, shot != nil else {
+            guard case .video = modality else {
                 throw ComposeError.lintBlocked(code: "STEERING_WITHOUT_PLANNED_VIDEO",
-                    message: "Steering applies only to a planned video shot.")
+                    message: "Steering applies only to a video prompt.")
+            }
+            if shot != nil {
+                guard steering.allSatisfy({ $0.camera == nil }) else {
+                    throw ComposeError.lintBlocked(code: "STEERING_CAMERA_FROM_PLAN",
+                        message: "A planned shot takes its camera verbatim from the plan; a steering entry names only the axis, reason and basis.")
+                }
+            } else {
+                // A free compile has no plan: only the camera axis can be steered, and the entry
+                // carries the camera line itself.
+                guard steering.allSatisfy({ $0.axis == .camera && $0.camera != nil }) else {
+                    throw ComposeError.lintBlocked(code: "STEERING_WITHOUT_PLANNED_VIDEO",
+                        message: "Without a planned shot only the camera can be steered: one entry {axis: camera, reason, basis, camera: \"the camera line\"}. Other axes apply only to a planned video shot.")
+                }
             }
         }
 
@@ -304,10 +317,21 @@ enum PromptComposer {
             try apply(productionStyle, to: &payload, plannedCamera: shot != nil, still: false)
             if let filmLight { payload.light = filmLight }
             if acceptsFreeContext { applyMedium(medium, to: &payload) }
+            // A free compile states the camera only from its recorded camera steering entry.
+            if shot == nil, let steered = projection.steering.first(where: { $0.axis == .camera })?.camera {
+                let steeredCamera = normalize(steered)
+                guard payload.camera.isEmpty || normalize(payload.camera) == steeredCamera else {
+                    throw ComposeError.lintBlocked(code: "PROJECT_STYLE_CONFLICT",
+                        message: "The steered camera conflicts with the camera of Production Design. Explicitly revise and approve that decision before compiling a different camera.")
+                }
+                payload.camera = steeredCamera
+            }
             if cameraLineCarriesMovement,
                payload.camera.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                throw ComposeError.lintBlocked(code: "VEO_CAMERA_NOT_APPROVED",
-                    message: "Veo writes its one camera line in every prompt, and this shot has no approved camera. Approve the shot's camera before compiling for Veo; none is invented.")
+                let message = shot != nil
+                    ? "Veo writes its one camera line in every prompt, and this shot has no approved camera. Approve the shot's camera before compiling for Veo; none is invented."
+                    : "Veo writes its one camera line in every prompt, and this prompt has no planned shot to take it from. Pass the camera as one steering entry {axis: camera, reason, basis, camera: \"the camera line\"}; none is invented."
+                throw ComposeError.lintBlocked(code: "VEO_CAMERA_NOT_APPROVED", message: message)
             }
             try rejectDirectiveContradictions(payload, additional: videoContext.blocking + continuityLocks)
             let ir = VideoPromptIRV1(

@@ -270,11 +270,52 @@ public struct RenderSlateV1: Codable, Sendable, Equatable {
         /// The prompt carries a documented music-bleed escalation (12b): the restated music exclusion
         /// counts once.
         public let musicBleed: Bool
+        /// Kling 4.x only (SKILL rule 6, ch. 14): the one style exclusion written beside the style
+        /// statement. The script's count stays as measured; the gate admits this one sentence and the
+        /// row says so. Nil, and absent from the encoded bytes, everywhere else.
+        public let styleExclusion: String?
 
         public init(report: VideoPromptLintV1.Report) {
-            row = report.lintRow
-            fails = report.fails
+            self.init(report: report, styleExclusion: nil)
+        }
+
+        /// The row of `report`, admitting `styleExclusion` (a counted negation of the report).
+        public init(report: VideoPromptLintV1.Report, styleExclusion: String?) {
             musicBleed = report.musicBleed
+            self.styleExclusion = styleExclusion
+            guard styleExclusion != nil else {
+                row = report.lintRow
+                fails = report.fails
+                return
+            }
+            let measured = "negations \(report.negations)/1"
+            let counted = report.negations - 1
+            if let range = report.lintRow.range(of: measured) {
+                row = report.lintRow.replacingCharacters(
+                    in: range,
+                    with: measured + " (Kling 4.x style exclusion admitted, rule 6: counted \(counted))"
+                )
+            } else {
+                row = report.lintRow
+            }
+            fails = report.fails.compactMap { fail -> String? in
+                guard fail == measured else { return fail }
+                return counted > 1 ? measured + " (\(counted) after the admitted Kling 4.x style exclusion)" : nil
+            }
+        }
+
+        /// The one counted negation written beside the prompt's style statement: a negation sentence on
+        /// the line of the `STYLE:` statement, after it. Nil unless exactly one exists.
+        public static func styleExclusion(in prompt: String, report: VideoPromptLintV1.Report) -> String? {
+            let styleText = prompt.components(separatedBy: .newlines).compactMap { line -> String? in
+                guard let range = line.range(of: "STYLE:") else { return nil }
+                return String(line[range.upperBound...])
+            }
+            let beside = report.findings
+                .filter { $0.measure == "negation" }
+                .map(\.sentence)
+                .filter { sentence in styleText.contains { $0.contains(sentence) } }
+            return beside.count == 1 ? beside[0] : nil
         }
     }
 
@@ -312,6 +353,7 @@ public struct RenderSlateV1: Codable, Sendable, Equatable {
         runIn: String?,
         settings: [Setting],
         musicBleed: Bool = false,
+        admitsStyleExclusion: Bool = false,
         inputs: [Input],
         storeIn: String?,
         handoff: String?
@@ -324,7 +366,15 @@ public struct RenderSlateV1: Codable, Sendable, Equatable {
         self.crewChoices = crewChoices.flatMap { $0.leftToModel.isEmpty && $0.decidedByCrew.isEmpty ? nil : $0 }
         self.runIn = runIn.map(PythonText.strip).flatMap { $0.isEmpty ? nil : $0 }
         self.settings = settings.filter { !PythonText.strip($0.value).isEmpty }
-        lint = medium == .video ? LintRow(report: VideoPromptLintV1.lint(prompt, musicBleed: musicBleed)) : nil
+        if medium == .video {
+            let report = VideoPromptLintV1.lint(prompt, musicBleed: musicBleed)
+            lint = LintRow(
+                report: report,
+                styleExclusion: admitsStyleExclusion ? LintRow.styleExclusion(in: prompt, report: report) : nil
+            )
+        } else {
+            lint = nil
+        }
         self.inputs = inputs
         self.storeIn = storeIn.map(PythonText.strip).flatMap { $0.isEmpty ? nil : $0 }
         self.handoff = handoff.map(PythonText.strip).flatMap { $0.isEmpty ? nil : $0 }
@@ -353,7 +403,11 @@ public struct RenderSlateV1: Codable, Sendable, Equatable {
             guard lint == nil else { throw ValidationError.invalid("a still prompt carries no video Lint row") }
         case .video:
             guard let lint else { throw ValidationError.invalid("a video prompt needs its Lint row") }
-            let recount = LintRow(report: VideoPromptLintV1.lint(prompt, musicBleed: lint.musicBleed))
+            let report = VideoPromptLintV1.lint(prompt, musicBleed: lint.musicBleed)
+            let recount = LintRow(
+                report: report,
+                styleExclusion: lint.styleExclusion == nil ? nil : LintRow.styleExclusion(in: prompt, report: report)
+            )
             guard recount == lint else {
                 throw ValidationError.invalid("the Lint row does not match the prompt bytes (recount: \(recount.row))")
             }
