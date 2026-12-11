@@ -85,7 +85,7 @@ struct GenerationRenderSlateTests {
         var payload = built
         let slate = try #require(try GenerationPackageV1.renderSlate(
             payload: payload, parameters: params, projectTitle: "Lightcat", modelName: "Seedance 2.5",
-            facts: Self.facts, authorship: .agent
+            facts: Self.facts, canonDraft: false, authorship: .agent
         ))
         #expect(slate.renderID?.description == "LIGHTCAT_s001__FAL-SEEDANCE25__T2V__P02")
         #expect(slate.intent == Self.facts.intent)
@@ -115,10 +115,10 @@ struct GenerationRenderSlateTests {
         let (payload, params) = try await Self.videoPayload(prompt: failing)
         #expect(throws: RenderSlateV1.ValidationError.self) {
             try GenerationPackageV1.renderSlate(payload: payload, parameters: params, projectTitle: "Lightcat",
-                modelName: "Seedance 2.5", facts: Self.facts, authorship: .agent)
+                modelName: "Seedance 2.5", facts: Self.facts, canonDraft: false, authorship: .agent)
         }
         let director = try #require(try GenerationPackageV1.renderSlate(payload: payload, parameters: params,
-            projectTitle: "Lightcat", modelName: "Seedance 2.5", facts: nil, authorship: .director))
+            projectTitle: "Lightcat", modelName: "Seedance 2.5", facts: nil, canonDraft: false, authorship: .director))
         #expect(director.lint?.fails == ["negations 2/1", "absolute measures 1/0"])
         #expect(director.renderID == nil)
         #expect(director.crewChoices == nil)
@@ -129,7 +129,7 @@ struct GenerationRenderSlateTests {
         let (built, params) = try await Self.videoPayload(prompt: Self.prompt)
         var payload = built
         let videoSlate = try #require(try GenerationPackageV1.renderSlate(payload: payload, parameters: params,
-            projectTitle: nil, modelName: "Seedance 2.5", facts: nil, authorship: .director))
+            projectTitle: nil, modelName: "Seedance 2.5", facts: nil, canonDraft: false, authorship: .director))
         #expect(videoSlate.renderID == nil)
         let still = try RenderSlateV1(prompt: Self.prompt, medium: .still, authorship: .director, renderID: nil,
             intent: "Relight the lamp", crewChoices: nil, runIn: nil, settings: [], inputs: [], storeIn: nil, handoff: nil)
@@ -147,7 +147,68 @@ struct GenerationRenderSlateTests {
         #expect(GenerationPackageV1.renderOperation(payload) == .textToVideo)
         let (unbound, params) = try await Self.videoPayload(prompt: Self.prompt, shotID: "none")
         let slate = try #require(try GenerationPackageV1.renderSlate(payload: unbound, parameters: params,
-            projectTitle: "Lightcat", modelName: "Seedance 2.5", facts: Self.facts, authorship: .agent))
+            projectTitle: "Lightcat", modelName: "Seedance 2.5", facts: Self.facts, canonDraft: false, authorship: .agent))
         #expect(slate.renderID == nil)
+    }
+
+    /// Video-prompting 12b: the restated music exclusion counts once only on a documented repeat, two
+    /// reviewed takes whose audio pass was rejected for music; one such take keeps the flag off.
+    @Test func aDocumentedMusicBleedRepeatCountsTheRestatedExclusionOnce() async throws {
+        let restated = Self.prompt.replacingOccurrences(
+            of: "4–10 s, close-up: the cat pushes the brass lever until the lamp glows.",
+            with: "4–10 s, close-up: the cat pushes the brass lever until the lamp glows, with no music under it.")
+        let music = TakeReview.Finding(pass: .audio, verdict: .rejected,
+            observation: "A synth score swells under the lever push.", startSeconds: 4, endSeconds: 8)
+        let clean = TakeReview.Finding(pass: .identity, verdict: .conforms,
+            observation: "The cat matches its sheet.", startSeconds: 0, endSeconds: 10)
+        let speech = TakeReview.Finding(pass: .audio, verdict: .rejected,
+            observation: "The cat speaks a line.", startSeconds: 0, endSeconds: 2)
+        let once = GenerationController.musicBleedDocumented(reviewFindings: [[music, clean], [clean]])
+        let twice = GenerationController.musicBleedDocumented(reviewFindings: [[music, clean], [clean], [music]])
+        #expect(!once)
+        #expect(twice)
+        #expect(!GenerationController.musicBleedDocumented(reviewFindings: [[speech], [speech]]))
+
+        let (payload, params) = try await Self.videoPayload(prompt: restated)
+        let undocumented = RenderSlateCompileFactsV1.compiledVideo(intent: "Relight the lamp", steering: [], record: nil,
+                                                                   musicBleed: once)
+        let documented = RenderSlateCompileFactsV1.compiledVideo(intent: "Relight the lamp", steering: [], record: nil,
+                                                                 musicBleed: twice)
+        #expect(throws: RenderSlateV1.ValidationError.self) {
+            try GenerationPackageV1.renderSlate(payload: payload, parameters: params, projectTitle: "Lightcat",
+                modelName: "Seedance 2.5", facts: undocumented, canonDraft: false, authorship: .agent)
+        }
+        let escalated = try #require(try GenerationPackageV1.renderSlate(payload: payload, parameters: params,
+            projectTitle: "Lightcat", modelName: "Seedance 2.5", facts: documented, canonDraft: false, authorship: .agent))
+        #expect(escalated.lint?.musicBleed == true)
+        #expect(escalated.lint?.fails == [])
+        #expect(escalated.lint?.row.contains(
+            "negations 1/1 (music-bleed escalation: the music exclusion stated 2×, counted once)") == true)
+    }
+
+    /// SKILL rule 14: a planned shot's prompt written while the treatment is unapproved opens its
+    /// Intent row with the canon DRAFT line; approval of the treatment gate removes it.
+    @Test func aPromptFromAnUnapprovedTreatmentOpensItsIntentWithCanonDraft() async throws {
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("canon-draft-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let root = try ProjectScaffold.initProject(home: home, name: "canon-draft")
+        #expect(try GenerationPackageV1.canonIsDraft(home: home, shotID: "s001"))
+        #expect(try GenerationPackageV1.canonIsDraft(home: home, shotID: "none") == false)
+        #expect(try GenerationPackageV1.canonIsDraft(home: nil, shotID: "s001") == false)
+        let store = YAMLArtifactStore(dataRoot: root)
+        var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
+        gates.set("treatment", Gate(approved: true, approvedAt: "2026-12-11T01:00:00Z", approvedBy: "director"))
+        try store.save(gates, to: PipelineLayout.gatesFile)
+        #expect(try GenerationPackageV1.canonIsDraft(home: home, shotID: "s001") == false)
+
+        let (payload, params) = try await Self.videoPayload(prompt: Self.prompt)
+        let draft = try #require(try GenerationPackageV1.renderSlate(payload: payload, parameters: params,
+            projectTitle: "Lightcat", modelName: "Seedance 2.5", facts: Self.facts, canonDraft: true, authorship: .agent))
+        #expect(draft.intent == "Canon: DRAFT — approve the treatment before running. "
+            + "The wet cat relights the lamp — medium-wide → close-up on the lever")
+        let approved = try #require(try GenerationPackageV1.renderSlate(payload: payload, parameters: params,
+            projectTitle: "Lightcat", modelName: "Seedance 2.5", facts: Self.facts, canonDraft: false, authorship: .agent))
+        #expect(approved.intent == "The wet cat relights the lamp — medium-wide → close-up on the lever")
     }
 }
