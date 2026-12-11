@@ -6,6 +6,9 @@ source locators, plus the technique and loading-map read plans resolved from the
 `get_production_knowledge` serves it for projects pinned to that knowledge version. Only 3.6.0 is
 bundled: 3.1.1 projects read the materialized libraries, and 3.4 never shipped as a runtime.
 
+A section is dated evidence exactly when the corpus ledger `coverage.md` disposes it as evidence, so
+the archive and the ledger cannot disagree; worked examples keep their own disposition.
+
 Usage: python3 -I scripts/bundle_production_knowledge_archive.py --version 3.6.0
 """
 import argparse
@@ -21,8 +24,7 @@ CORPORA = {"3.6.0": ROOT / "docs/production-knowledge/ai-film-production-3.6"}
 SOURCE_COMMITS = {"3.6.0": "46a02f2038df1944ff58ff435fb406010f76b3e8"}
 ARCHIVE_SCHEMA = "production-knowledge-archive.v1"
 MANIFEST_SCHEMA = "production-knowledge-archive-manifest.v1"
-EVIDENCE_FILES = ("platforms-models.md", "platform-ui-workflows.md", "sources.md", "agent-models.md")
-EVIDENCE_CONTRACTS = {"routes", "evidence", "agent-evaluation"}
+COVERAGE_DISPOSITIONS = ("runtime consumer", "pack policy", "evidence", "documentation only")
 INVENTORY_KINDS = {"section": "sections", "unit": "knowledgeUnits", "runbook": "runbooks",
                    "table": "tables", "template": "templates"}
 
@@ -40,6 +42,21 @@ def folded(text):
     return [token for token in re.split(r"[^0-9a-z]+", text.lower()) if token]
 
 
+def coverage_dispositions(src):
+    """Each entry's disposition class (`evidence`, `runtime consumer`, ...) from `coverage.md`."""
+    dispositions = {}
+    for line in (src / "coverage.md").read_text(encoding="utf-8").splitlines():
+        match = re.match(r"^\| `([^`]+)` \|(.*)\|\s*$", line)
+        if not match:
+            continue
+        cells = [cell.strip() for cell in re.split(r"(?<!\\)\|", match.group(2))]
+        require(len(cells) == 7 and match.group(1) not in dispositions, "malformed coverage row: " + match.group(1))
+        kind = next((d for d in COVERAGE_DISPOSITIONS if cells[3].startswith(d + ":")), None)
+        require(kind is not None, "coverage row without a disposition: " + match.group(1))
+        dispositions[match.group(1)] = kind
+    return dispositions
+
+
 def build(version):
     """The archive file name and its exact bytes for one corpus version; writes nothing."""
     src = CORPORA[version]
@@ -51,14 +68,15 @@ def build(version):
     sections = [s for p in sorted((src / "chapters").glob("*.json")) for s in json.loads(p.read_text())]
     byid = {s["id"]: s for s in sections}
     require(len(byid) == len(sections), "duplicate section IDs")
+    coverage = coverage_dispositions(src)
+    require(set(byid) <= set(coverage), "sections without a coverage row: " + ", ".join(sorted(set(byid) - set(coverage))))
     records = []
 
     def disposition(section):
         if section["kind"] == "worked-example":
+            require(coverage[section["id"]] != "evidence", "worked example disposed as evidence: " + section["id"])
             return "worked-example-not-project-canon"
-        if (section["kind"] in ("evidence", "historical-evidence")
-                or section["applicationContract"] in EVIDENCE_CONTRACTS
-                or section["source"]["path"].endswith(EVIDENCE_FILES)):
+        if coverage[section["id"]] == "evidence":
             return "dated-evidence-not-executable"
         return "retrievable-guidance-under-current-contract"
 

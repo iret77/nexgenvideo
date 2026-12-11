@@ -10,9 +10,12 @@ import Foundation
 /// receipt that was not live-checked.
 public struct ProductionKnowledgeEvidenceV1: Codable, Sendable, Equatable {
     public enum Domain: String, Codable, Sendable, CaseIterable {
-        /// Vendor surfaces, access routes, ledger keys (platform-ui-workflows).
+        /// Vendor surfaces, access routes, ledger keys (platform-ui-workflows), the version-volatile
+        /// Higgsfield object model and perspective tools (production-pipeline ch. 5b) and the dated
+        /// vendor case study (pixar-look §10).
         case platform
-        /// Model prompt profiles and model quick profiles (platforms-models, renderability §6).
+        /// The historical Cinema Studio notes (platforms-models ch. 13) and the model quick profiles
+        /// (renderability §6). The cross-model prompt profiles of platforms-models ch. 21 are guidance.
         case model
         /// Legal, licensing and disclosure status (post-audio-legal ch. 20).
         case legal
@@ -113,59 +116,29 @@ extension ProductionKnowledgeArchiveV1 {
     /// The archive disposition of a passage that is dated evidence.
     public static let datedEvidenceDisposition = "dated-evidence-not-executable"
 
-    /// Sections whose coverage disposition (`coverage.md`) is dated evidence while their records carry
-    /// the contract's guidance disposition: the model quick profiles, the legal status chapter and the
-    /// version-volatile Higgsfield object model, perspective tools and vendor case study. Keyed by
-    /// citation, or by section ID where the section has no citation of its own.
-    public static let evidenceCitations: [String: ProductionKnowledgeEvidenceV1.Domain] = [
-        "renderability §6": .model,
-        "post-audio-legal ch. 20": .legal,
-        "production-pipeline ch. 5b": .platform,
-        "pixar-look §10": .platform,
-        // "Higgsfield perspective tools", a subsection of production-pipeline ch. 9.
-        "production-pipeline-28e3e538328e": .platform,
-    ]
-
+    /// The domain of the dated evidence in each source file that has any. Which records are evidence
+    /// is the archive's disposition alone: the bundler marks exactly the sections that the corpus
+    /// ledger `coverage.md` disposes as evidence, with their units, tables and templates.
     static let evidenceFiles: [String: ProductionKnowledgeEvidenceV1.Domain] = [
         "references/platform-ui-workflows.md": .platform,
         "references/platforms-models.md": .model,
         "references/sources.md": .sources,
         "references/agent-models.md": .agentModels,
+        "references/renderability.md": .model,
+        "references/post-audio-legal.md": .legal,
+        "references/production-pipeline.md": .platform,
+        "references/pixar-look.md": .platform,
     ]
-
-    /// The governing section IDs of `evidenceCitations` in this archive.
-    func evidenceSectionDomains() -> [String: ProductionKnowledgeEvidenceV1.Domain] {
-        var domains: [String: ProductionKnowledgeEvidenceV1.Domain] = [:]
-        for (citation, domain) in Self.evidenceCitations {
-            if let section = record(citation) ?? resolveCitation(citation) { domains[section.sectionID] = domain }
-        }
-        return domains
-    }
 
     /// The evidence domain of a record, nil when the record is guidance rather than evidence.
     public func evidenceDomain(of record: Record) -> ProductionKnowledgeEvidenceV1.Domain? {
-        evidenceDomain(of: record, sections: evidenceSectionDomains())
-    }
-
-    func evidenceDomain(
-        of record: Record,
-        sections: [String: ProductionKnowledgeEvidenceV1.Domain]
-    ) -> ProductionKnowledgeEvidenceV1.Domain? {
-        if let domain = sections[record.sectionID] { return domain }
         guard record.disposition == Self.datedEvidenceDisposition else { return nil }
         return Self.evidenceFiles[record.source.path]
     }
 
     /// The evidence view of one record with its receipt; nil when the record is not evidence.
     public func evidence(for record: Record) throws -> ProductionKnowledgeEvidenceV1? {
-        try evidence(for: record, sections: evidenceSectionDomains())
-    }
-
-    func evidence(
-        for record: Record,
-        sections: [String: ProductionKnowledgeEvidenceV1.Domain]
-    ) throws -> ProductionKnowledgeEvidenceV1? {
-        guard let domain = evidenceDomain(of: record, sections: sections) else { return nil }
+        guard let domain = evidenceDomain(of: record) else { return nil }
         let receipt = try self.read(record.id).receipt
         var dates = ProductionKnowledgeEvidenceV1.dates(in: record.text)
         var scope = ProductionKnowledgeEvidenceV1.DateScope.record
@@ -189,10 +162,9 @@ extension ProductionKnowledgeArchiveV1 {
         domain: ProductionKnowledgeEvidenceV1.Domain? = nil,
         kinds: Set<String>? = nil
     ) throws -> [ProductionKnowledgeEvidenceV1] {
-        let sections = evidenceSectionDomains()
-        return try records.compactMap { record in
+        try records.compactMap { record in
             if let kinds, !kinds.contains(record.kind) { return nil }
-            guard let evidence = try self.evidence(for: record, sections: sections) else { return nil }
+            guard let evidence = try self.evidence(for: record) else { return nil }
             return domain == nil || evidence.domain == domain ? evidence : nil
         }
     }

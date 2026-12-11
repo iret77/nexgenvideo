@@ -34,7 +34,7 @@ struct ProductionKnowledgeEvidenceTests {
         }
     }
 
-    @Test("the legal chapter and the model quick profiles are evidence although their records are guidance")
+    @Test("evidence is what coverage.md disposes as evidence: dated sections are evidence, rules and prompt profiles are guidance")
     func coverageEvidenceSectionsAreEvidence() throws {
         let archive = try archive()
         let legal = try archive.readEvidence("post-audio-legal ch. 20")
@@ -53,12 +53,38 @@ struct ProductionKnowledgeEvidenceTests {
         let unit = try #require(archive.records.first { $0.kind == "unit" && $0.sectionID == profiles.read.record.id })
         #expect(try archive.evidence(for: unit)?.domain == .model)
 
-        for (key, domain) in ProductionKnowledgeArchiveV1.evidenceCitations {
+        // Dated sections, also in files that are otherwise guidance, by citation or by section ID.
+        let evidence: [String: ProductionKnowledgeEvidenceV1.Domain] = [
+            "renderability §6": .model,
+            "post-audio-legal ch. 20": .legal,
+            "production-pipeline ch. 5b": .platform,
+            "pixar-look §10": .platform,
+            "production-pipeline-28e3e538328e": .platform, // Higgsfield perspective tools
+            "platform-ui-workflows-9c41ded60ef5": .platform, // Seedance 2.5 Draft Mode and Flash
+            "platform-ui-workflows-a1fd6a9c928d": .platform, // Higgsfield MCP tool inventory (CIMD)
+            "platforms-models-3e97f30bf3c3": .model, // ch. 13, the historical Cinema Studio archive
+        ]
+        for (key, domain) in evidence {
             let section = try #require(archive.record(key) ?? archive.resolveCitation(key), "\(key) does not resolve")
             #expect(section.kind == "section")
-            #expect(try archive.evidence(for: section)?.domain == domain)
+            #expect(section.disposition == ProductionKnowledgeArchiveV1.datedEvidenceDisposition, "\(key)")
+            #expect(try archive.evidence(for: section)?.domain == domain, "\(key)")
         }
-        #expect(try archive.readEvidence("production-pipeline ch. 5b").evidence.domain == .platform)
+
+        // The verification gate, the route declaration and the MCP execution gate are rules, and the
+        // live ch. 13b doctrine and the ch. 21 prompt-language profiles are guidance, although their
+        // files hold dated evidence.
+        for id in ["platform-ui-workflows-088f56e69ea5", "platform-ui-workflows-3bb5486988c8",
+                   "platform-ui-workflows-f08b43869cb6", "platforms-models-1a6e68fa0889",
+                   "platforms-models-3b03db86eb91", "platforms-models-6dd36106e42f", "platforms-models-9c3456e3404f"] {
+            let section = try #require(archive.record(id))
+            #expect(section.disposition == "retrievable-guidance-under-current-contract", "\(id)")
+            #expect(try archive.evidence(for: section) == nil, "\(id) is guidance")
+        }
+        // A worked example is neither evidence nor project canon.
+        let example = try #require(archive.record("worked-example-dcf17273fe29"))
+        #expect(example.disposition == "worked-example-not-project-canon")
+        #expect(try archive.evidence(for: example) == nil)
 
         // Neighbouring guidance sections of the same files stay guidance.
         #expect(throws: ProductionKnowledgeErrorV1.self) { try archive.readEvidence("renderability §2") }

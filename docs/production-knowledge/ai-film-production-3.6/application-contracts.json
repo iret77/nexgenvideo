@@ -34,7 +34,12 @@
    "PipelineAgentHarness",
    "PromptCompiler",
    "NativeGateWriter",
-   "AgentInstructions"
+   "AgentInstructions",
+   "ProductionKnowledgeArchiveV1",
+   "ProductionTechniqueStoreV1",
+   "VideoPromptLintV1",
+   "StillPromptLintV1",
+   "RenderSlateV1"
   ],
   "baselineIssues": [
    482,
@@ -43,10 +48,8 @@
   ],
   "migrationIssue": 1067,
   "supersededMigrationIssue": 547,
-  "plannedConsumers": [
-   "ProductionKnowledgeArchive34"
-  ],
-  "consumersVerifiedAt": "83ce92329a603572f529769e2e8145fa5fd8777a",
+  "plannedConsumers": [],
+  "consumersVerifiedAt": "4b8f1fd4fb72506018bd0aaab30a71ec36b34e0a",
   "migrationWorkPackages": [
    "WP1",
    "WP2",
@@ -104,7 +107,7 @@
   "migrationIssue": 1067,
   "supersededMigrationIssue": 547,
   "plannedConsumers": [],
-  "consumersVerifiedAt": "83ce92329a603572f529769e2e8145fa5fd8777a",
+  "consumersVerifiedAt": "4b8f1fd4fb72506018bd0aaab30a71ec36b34e0a",
   "migrationWorkPackages": [
    "WP8"
   ],
@@ -153,7 +156,7 @@
   "plannedConsumers": [
    "SpatialProductionPlanV1"
   ],
-  "consumersVerifiedAt": "83ce92329a603572f529769e2e8145fa5fd8777a",
+  "consumersVerifiedAt": "4b8f1fd4fb72506018bd0aaab30a71ec36b34e0a",
   "migrationWorkPackages": [
    "WP8"
   ],
@@ -201,7 +204,7 @@
   "migrationIssue": 1067,
   "supersededMigrationIssue": 547,
   "plannedConsumers": [],
-  "consumersVerifiedAt": "83ce92329a603572f529769e2e8145fa5fd8777a",
+  "consumersVerifiedAt": "4b8f1fd4fb72506018bd0aaab30a71ec36b34e0a",
   "migrationWorkPackages": [
    "WP8",
    "WP9"
@@ -251,7 +254,7 @@
    "TreatmentCausalityWriter",
    "StoryboardPlanWriter"
   ],
-  "consumersVerifiedAt": "83ce92329a603572f529769e2e8145fa5fd8777a",
+  "consumersVerifiedAt": "4b8f1fd4fb72506018bd0aaab30a71ec36b34e0a",
   "migrationWorkPackages": [
    "WP8"
   ],
@@ -310,7 +313,7 @@
   "plannedConsumers": [
    "SpatialProductionPlanV1"
   ],
-  "consumersVerifiedAt": "83ce92329a603572f529769e2e8145fa5fd8777a",
+  "consumersVerifiedAt": "4b8f1fd4fb72506018bd0aaab30a71ec36b34e0a",
   "migrationWorkPackages": [
    "WP6",
    "WP8"
@@ -348,7 +351,8 @@
   "runtimeConsumers": [
    "PipelineAgentHarness",
    "PipelineLineageStore",
-   "GenerationPackageV1"
+   "GenerationPackageV1",
+   "RenderSlateV1"
   ],
   "baselineIssues": [
    438,
@@ -359,7 +363,7 @@
   "migrationIssue": 1067,
   "supersededMigrationIssue": 547,
   "plannedConsumers": [],
-  "consumersVerifiedAt": "83ce92329a603572f529769e2e8145fa5fd8777a",
+  "consumersVerifiedAt": "4b8f1fd4fb72506018bd0aaab30a71ec36b34e0a",
   "migrationWorkPackages": [
    "WP3"
   ],
@@ -401,7 +405,9 @@
   "runtimeConsumers": [
    "VideoPromptIRV1",
    "VideoPromptDialectCompilerV1",
-   "PipelineProductionRouting"
+   "PipelineProductionRouting",
+   "ProductionTechniqueStoreV1",
+   "VideoPromptLintV1"
   ],
   "baselineIssues": [
    439,
@@ -413,7 +419,7 @@
   "migrationIssue": 1067,
   "supersededMigrationIssue": 547,
   "plannedConsumers": [],
-  "consumersVerifiedAt": "83ce92329a603572f529769e2e8145fa5fd8777a",
+  "consumersVerifiedAt": "4b8f1fd4fb72506018bd0aaab30a71ec36b34e0a",
   "migrationWorkPackages": [
    "WP4",
    "WP5",
@@ -454,7 +460,8 @@
   "runtimeConsumers": [
    "PromptCompiler",
    "ReferencePlannerV2",
-   "FrameAuditAcceptanceStoreV1"
+   "FrameAuditAcceptanceStoreV1",
+   "StillPromptLintV1"
   ],
   "baselineIssues": [
    439,
@@ -464,7 +471,7 @@
   "migrationIssue": 1067,
   "supersededMigrationIssue": 547,
   "plannedConsumers": [],
-  "consumersVerifiedAt": "83ce92329a603572f529769e2e8145fa5fd8777a",
+  "consumersVerifiedAt": "4b8f1fd4fb72506018bd0aaab30a71ec36b34e0a",
   "migrationWorkPackages": [
    "WP5",
    "WP7"
@@ -516,7 +523,7 @@
   "migrationIssue": 1067,
   "supersededMigrationIssue": 547,
   "plannedConsumers": [],
-  "consumersVerifiedAt": "83ce92329a603572f529769e2e8145fa5fd8777a",
+  "consumersVerifiedAt": "4b8f1fd4fb72506018bd0aaab30a71ec36b34e0a",
   "migrationWorkPackages": [
    "WP7",
    "WP8"
@@ -568,7 +575,7 @@
   "migrationIssue": 1067,
   "supersededMigrationIssue": 547,
   "plannedConsumers": [],
-  "consumersVerifiedAt": "83ce92329a603572f529769e2e8145fa5fd8777a",
+  "consumersVerifiedAt": "4b8f1fd4fb72506018bd0aaab30a71ec36b34e0a",
   "migrationWorkPackages": [
    "WP8",
    "WP9"
@@ -621,7 +628,7 @@
   "migrationIssue": 1067,
   "supersededMigrationIssue": 547,
   "plannedConsumers": [],
-  "consumersVerifiedAt": "83ce92329a603572f529769e2e8145fa5fd8777a",
+  "consumersVerifiedAt": "4b8f1fd4fb72506018bd0aaab30a71ec36b34e0a",
   "migrationWorkPackages": [
    "WP7",
    "WP8"
@@ -673,7 +680,7 @@
   "migrationIssue": 1067,
   "supersededMigrationIssue": 547,
   "plannedConsumers": [],
-  "consumersVerifiedAt": "83ce92329a603572f529769e2e8145fa5fd8777a",
+  "consumersVerifiedAt": "4b8f1fd4fb72506018bd0aaab30a71ec36b34e0a",
   "migrationWorkPackages": [
    "WP3",
    "WP6",
@@ -730,7 +737,7 @@
   "migrationIssue": 1067,
   "supersededMigrationIssue": 547,
   "plannedConsumers": [],
-  "consumersVerifiedAt": "83ce92329a603572f529769e2e8145fa5fd8777a",
+  "consumersVerifiedAt": "4b8f1fd4fb72506018bd0aaab30a71ec36b34e0a",
   "migrationWorkPackages": [
    "WP8",
    "WP10"
@@ -778,7 +785,7 @@
   "migrationIssue": 1067,
   "supersededMigrationIssue": 547,
   "plannedConsumers": [],
-  "consumersVerifiedAt": "83ce92329a603572f529769e2e8145fa5fd8777a",
+  "consumersVerifiedAt": "4b8f1fd4fb72506018bd0aaab30a71ec36b34e0a",
   "migrationWorkPackages": [
    "WP7"
   ],
@@ -816,7 +823,9 @@
   "runtimeConsumers": [
    "CatalogCapabilityRuntime",
    "PipelineProductionRouting",
-   "GenerationPackageV1"
+   "GenerationPackageV1",
+   "GenerationRouteReceipt",
+   "GenerationRouteDeclaration"
   ],
   "baselineIssues": [
    434,
@@ -827,7 +836,7 @@
   "migrationIssue": 1067,
   "supersededMigrationIssue": 547,
   "plannedConsumers": [],
-  "consumersVerifiedAt": "83ce92329a603572f529769e2e8145fa5fd8777a",
+  "consumersVerifiedAt": "4b8f1fd4fb72506018bd0aaab30a71ec36b34e0a",
   "migrationWorkPackages": [
    "WP10"
   ],
@@ -858,7 +867,10 @@
   "runtimeStatus": "3.6.0-extracted; runtime-delta-pending",
   "runtimeConsumers": [
    "GenerationPackageV1",
-   "get_production_knowledge"
+   "get_production_knowledge",
+   "GenerationRouteReceipt",
+   "GenerationRouteDeclaration",
+   "ProductionKnowledgeEvidenceV1"
   ],
   "baselineIssues": [
    436,
@@ -866,10 +878,8 @@
   ],
   "migrationIssue": 1067,
   "supersededMigrationIssue": 547,
-  "plannedConsumers": [
-   "RouteReceiptV1"
-  ],
-  "consumersVerifiedAt": "83ce92329a603572f529769e2e8145fa5fd8777a",
+  "plannedConsumers": [],
+  "consumersVerifiedAt": "4b8f1fd4fb72506018bd0aaab30a71ec36b34e0a",
   "migrationWorkPackages": [
    "WP10"
   ],
@@ -910,7 +920,7 @@
   "migrationIssue": 1067,
   "supersededMigrationIssue": 547,
   "plannedConsumers": [],
-  "consumersVerifiedAt": "83ce92329a603572f529769e2e8145fa5fd8777a",
+  "consumersVerifiedAt": "4b8f1fd4fb72506018bd0aaab30a71ec36b34e0a",
   "migrationWorkPackages": [
    "WP2"
   ],
@@ -941,7 +951,8 @@
   "adaptationAuthority": "NGV 3.6.0 extraction design; original source text remains separately attributed",
   "runtimeStatus": "3.6.0-extracted; runtime-delta-pending",
   "runtimeConsumers": [
-   "get_production_knowledge"
+   "get_production_knowledge",
+   "ProductionKnowledgeColdTestV1"
   ],
   "baselineIssues": [
    439,
@@ -951,10 +962,8 @@
   ],
   "migrationIssue": 1067,
   "supersededMigrationIssue": 547,
-  "plannedConsumers": [
-   "semantic acceptance fixtures"
-  ],
-  "consumersVerifiedAt": "83ce92329a603572f529769e2e8145fa5fd8777a",
+  "plannedConsumers": [],
+  "consumersVerifiedAt": "4b8f1fd4fb72506018bd0aaab30a71ec36b34e0a",
   "migrationWorkPackages": [
    "WP5"
   ],
@@ -990,9 +999,11 @@
   "migrationIssue": 1067,
   "adaptationAuthority": "NGV 3.6.0 extraction design; original source text remains separately attributed",
   "supersededMigrationIssue": 547,
-  "runtimeConsumers": [],
+  "runtimeConsumers": [
+   "ProductionKnowledgeColdTestV1"
+  ],
   "plannedConsumers": [],
-  "consumersVerifiedAt": "83ce92329a603572f529769e2e8145fa5fd8777a",
+  "consumersVerifiedAt": "4b8f1fd4fb72506018bd0aaab30a71ec36b34e0a",
   "migrationWorkPackages": [
    "WP10"
   ],
