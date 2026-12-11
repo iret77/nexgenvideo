@@ -234,17 +234,12 @@ extension GenerationPackageV1 {
 
         let line = facts?.intent ?? Self.firstLine(payload.intent) ?? Self.firstLine(payload.prompt) ?? ""
         let intent = !canonDraft ? line : line.isEmpty ? Self.canonDraftPrefix : Self.canonDraftPrefix + ". " + line
-        let transport = payload.target.transport == .mcp ? "MCP" : "API"
-        let receipt: String
-        switch payload.routeReceipt.state {
-        case .liveChecked:
-            receipt = "live-checked: " + payload.routeReceipt.checks
-                .map { "\($0.scope.rawValue) \($0.source) @ \($0.observedAt)" }.joined(separator: ", ")
-        case .fromReference:
-            receipt = "from reference, not live-checked; confirm model and mode before running"
-        }
-        let runIn = "\(payload.target.provider.displayName) → \(transport) → \(payload.target.endpoint) → "
-            + "\(modelName) → \(payload.operation) — \(receipt)"
+        // The route declaration comes from the package's route receipt; the 3.6.0 evidence only
+        // supplies the stored KEY a not-live-checked route cites (WP10).
+        let runIn = try GenerationRouteDeclaration(
+            receipt: payload.routeReceipt, modelName: modelName, operation: payload.operation,
+            knowledge: EngineProductionKnowledgeResourcesV1.loadArchive(revision: .v3_6_0)
+        ).receiptLine
 
         let inputs = facts?.inputs ?? zip(payload.references, payload.referenceRoles).map { reference, role in
             RenderSlateV1.Input(
