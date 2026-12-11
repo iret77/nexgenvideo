@@ -270,6 +270,7 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
         case treatmentVariant = "treatment_variant"
         case storyboardMode = "storyboard_mode"
         case storyboardInput = "storyboard_input"
+        case productionTechnique = "production_technique"
     }
 
     struct Choice: Identifiable, Equatable, Sendable, Codable {

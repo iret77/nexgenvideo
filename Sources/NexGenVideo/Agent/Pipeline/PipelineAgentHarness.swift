@@ -845,6 +845,9 @@ final class PipelineAgentHarness {
             declaredBinding: editor.declaredPluginBinding,
             declaredProductionContract: editor.declaredProductionContract
         )
+        if dialog.workflowDecision == .productionTechnique, prepared.contract == nil {
+            throw ToolError("The prompting technique belongs to a production workflow.")
+        }
         guard let contract = prepared.contract, let manifest = prepared.manifest else { return }
         if let running = editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: dataRoot) {
             throw ToolError("Wait for \(PhaseDisplay.label(running)) to finish before presenting a workflow decision.")
@@ -868,12 +871,22 @@ final class PipelineAgentHarness {
                 "Complete the host-owned \(step.title) card before presenting another decision."
             )
         }
+        if dialog.workflowDecision == .productionTechnique {
+            guard prepared.packName == "musicvideo" || contract.manifest.contractID == "core.production.v2" else {
+                throw ToolError("The prompting technique belongs to a production workflow that records phase decisions.")
+            }
+            try PipelineTechniqueDecision.guardPresentation(dialog, phase: phase, dataRoot: dataRoot)
+            return
+        }
         guard prepared.packName == "musicvideo" || contract.manifest.contractID == "core.production.v2" else { return }
         if phase == "brief", dialog.purpose == .chatClarification, dialog.workflowDecision == nil,
            let answered = PhaseDecisionLedger.repeated(dialog, in: try PhaseDecisionLedger.current(phase: phase, dataRoot: dataRoot)) {
             throw ToolError(
                 "Already answered in \(PhaseDisplay.label(phase)): “\(answered.question)” = \(answered.answer). Use this answer and do not ask it again; when the user asks to change it, take the new value from their message."
             )
+        }
+        if phase == "treatment", dialog.workflowDecision == .treatmentPath {
+            try PipelineTechniqueDecision.requireRecordedBeforeTreatment(dataRoot: dataRoot)
         }
         switch phase {
         case "project_init":
