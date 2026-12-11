@@ -7,7 +7,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "7c9a6568a0edd9d11d8457aa9a378f4d6ab2067bf06d3610414c1016137e8393"
+      "sha256": "bc645676cacea9c451d1fcfb469ecc04677bec4cabb121270f7d6e46cac06131"
     },
     {
       "path": "application-contracts.json",
@@ -107,19 +107,19 @@
     },
     {
       "path": "formats/future-packs.spec.md",
-      "sha256": "3d6f290821e91e6852a2ca45eeafc41a2f2025152c2e4012971709d78b030dd0"
+      "sha256": "3cb3fb5081f1d98493ae62bf9fbb5ea5a7daa43d7a40700b62e41ad795b82de9"
     },
     {
       "path": "formats/musicvideo-coverage.spec.md",
-      "sha256": "01b774e5265b275180b6cb165dfe3d8dc33f8d446c04207e07357f8823e1bc40"
+      "sha256": "26466121e325c9405fa40e5888b987015891f072989152560296de18505bfc32"
     },
     {
       "path": "formats/musicvideo-performance-sync.spec.md",
-      "sha256": "401b649fdca923227eae967fba2f78557dacc62fe9c514ffa43420927556db28"
+      "sha256": "f9e0f93b3b7f35d9b909f29bcc588aa2ad60e066fb41970e7792720f07ad23d5"
     },
     {
       "path": "formats/musicvideo-visual-arc.spec.md",
-      "sha256": "3a7c858941cb26733fb9912f8c5e9efb652974f8ef5edec36b644c6eadf00a8d"
+      "sha256": "99f385b2abbe58795e60bb770e31b2be7b48bbec358db37a1f325beec39b54ee"
     },
     {
       "path": "handbook/agent-models.md",
@@ -215,7 +215,7 @@
     },
     {
       "path": "migration-3.6.spec.md",
-      "sha256": "2d0f8ae17740720e39b9af03ef402989d2818b1b32bf010eaf428b511e43522e"
+      "sha256": "e03254ba2fc00419c7f0dbfb520e0c284e62e69fd2efa4275467e34bcfd17451"
     },
     {
       "path": "precedence.json",

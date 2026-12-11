@@ -29,7 +29,7 @@ public enum ProductionStyleStoreV1 {
             throw GateBlocked("Production Design changed while reading its style. Read it again.")
         }
         let style = try JSONDecoder().decode(ResolvedProductionStyleV1.self, from: data)
-        try style.validate(catalog: EngineProductionKnowledgeResourcesV1.loadCatalog())
+        try style.validate(catalog: EngineProductionKnowledgeResourcesV1.loadCatalog(dataRoot: dataRoot))
         try PipelineLineageStore.requireCurrent(phase: lineageID, snapshot: before, dataRoot: dataRoot)
         guard before == (try snapshot(dataRoot: dataRoot)) else {
             throw GateBlocked("Production Design changed while reading its style. Read it again.")
@@ -61,7 +61,7 @@ public enum ProductionStyleStoreV1 {
         let priorStyle = selection == nil && !clearStyle ? try load(dataRoot: dataRoot) : nil
         let hasTrace = try PipelineLineageStore.loadIfPresent(dataRoot: dataRoot)?.phases[lineageID] != nil
         let style = try selection.map {
-            try ResolvedProductionStyleV1.resolve($0, catalog: EngineProductionKnowledgeResourcesV1.loadCatalog())
+            try ResolvedProductionStyleV1.resolve($0, catalog: EngineProductionKnowledgeResourcesV1.loadCatalog(dataRoot: dataRoot))
         } ?? (clearStyle ? nil : priorStyle)
         let paths = [designPath, ResolvedProductionStyleV1.relativePath, PipelineLayout.lineageFile]
         let urls = try paths.map { path -> URL in

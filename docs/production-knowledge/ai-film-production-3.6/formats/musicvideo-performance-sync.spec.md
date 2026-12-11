@@ -1,4 +1,4 @@
-> Revision 3.6.0: The source is the supplied archive `ai-film-production-4.skill` (SHA256 `f962bc5b419c68a99046c04f328090d320bb82a4929914bedea0891d4abc29d4`), not a claimed Git commit. Runtime delta and work packages: [Migration contract 3.6](../migration-3.6.spec.md); corpus: [Handbook 3.6.0](../README.md). The 3.4 text below stays in force wherever this block does not change it. This spec does not change any locked phase order.
+> Revision 3.6.0: The source is the supplied archive `ai-film-production-4.skill` (SHA256 `f962bc5b419c68a99046c04f328090d320bb82a4929914bedea0891d4abc29d4`), identical to upstream tag `v3.6.0` (commit `46a02f20`). Runtime delta and work packages: [Migration contract 3.6](../migration-3.6.spec.md); corpus: [Handbook 3.6.0](../README.md). The 3.4 text below stays in force wherever this block does not change it. This spec does not change any locked phase order.
 
 ### Shared 3.6.0 delta
 

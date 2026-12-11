@@ -23,7 +23,7 @@ struct ProductionStyleReviewView: View {
         static func read(home: URL) throws -> Self? {
             guard let root = DataRootResolver.dataRoot(of: home),
                   let style = try ProductionStyleStoreV1.load(dataRoot: root) else { return nil }
-            let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog()
+            let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog(dataRoot: root)
             let entries = catalog.library(id: "film-production-blueprints")?.entries ?? []
             let gates = try YAMLArtifactStore(dataRoot: root).load(Gates.self, at: PipelineLayout.gatesFile)
             return Self(home: home, style: style,

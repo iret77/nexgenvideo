@@ -14,7 +14,7 @@ enum ProductionStyleContext {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let resolved = String(decoding: try encoder.encode(style), as: UTF8.self)
-        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog()
+        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog(dataRoot: dataRoot)
         guard let library = catalog.library(id: "film-production-blueprints") else {
             throw ToolError("The selected production style library is unavailable.")
         }

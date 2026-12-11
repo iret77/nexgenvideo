@@ -4,7 +4,7 @@ Tracking: [skill 3.6.0 integration #1067](https://github.com/iret77/nexgenvideo/
 
 Complete extraction of the supplied **3.6.0** skill archive, with updated NGV application contracts, format specifications and the [3.6.0 migration contract](migration-3.6.spec.md), which supersedes the 3.4 contract and carries all of its requirements. The implemented runtime is still 3.1.1; **the 3.6.0 behavior described here requires the runtime migration**. The 3.4 and 3.1.1 folders stay unchanged as history.
 
-Source: `ai-film-production-4.skill`, skill version 3.6.0, SHA256 `f962bc5b419c68a99046c04f328090d320bb82a4929914bedea0891d4abc29d4`. No upstream Git commit and no independent live verification of the provider facts is asserted for this archive.
+Source: `ai-film-production-4.skill`, skill version 3.6.0, SHA256 `f962bc5b419c68a99046c04f328090d320bb82a4929914bedea0891d4abc29d4`. All 22 files have the same Git blob IDs as upstream tag `v3.6.0` of `iret77/ai-film-production` (commit `46a02f2038df1944ff58ff435fb406010f76b3e8`). No independent live verification of the provider facts is asserted.
 
 | Complete material | Count | Local resource |
 |---|---:|---|

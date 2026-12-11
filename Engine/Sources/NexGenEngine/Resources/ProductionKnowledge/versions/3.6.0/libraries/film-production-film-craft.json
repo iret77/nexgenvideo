@@ -1,0 +1,432 @@
+{
+  "schemaVersion": "creative-library.v1",
+  "id": "film-production-film-craft",
+  "version": "3.6.0",
+  "applicability": {
+    "packIDs": [],
+    "phases": [
+      "assembly",
+      "finish",
+      "frames",
+      "generic",
+      "production_design",
+      "render",
+      "review",
+      "sanity",
+      "shotlist",
+      "storyboard",
+      "treatment"
+    ],
+    "intentTags": [
+      "film-craft",
+      "craft"
+    ],
+    "activeProfileIDs": []
+  },
+  "entries": [
+    {
+      "id": "film-craft-75a9ed8ed8d0",
+      "title": "Film Craft: Composition, Camera, Editing, Light, Color, Timing, Dramaturgy",
+      "applicability": {
+        "packIDs": [],
+        "phases": [
+          "production_design",
+          "treatment",
+          "storyboard",
+          "shotlist",
+          "sanity",
+          "frames",
+          "render",
+          "review",
+          "assembly",
+          "finish",
+          "generic"
+        ],
+        "intentTags": [
+          "film-craft",
+          "craft"
+        ],
+        "activeProfileIDs": []
+      },
+      "inputs": [],
+      "outputIntent": "Source knowledge for shared film-craft library + storyboard + editor",
+      "guidance": [
+        "# Film Craft: Composition, Camera, Editing, Light, Color, Timing, Dramaturgy\n\nModel-independent film-language knowledge — the DoP/editor/gaffer/script-consultant layer. Use it to advise the user (the director) and to make every technical choice a MOTIVATED choice. Established craft knowledge (film-school canon) — unlabeled house doctrine, ranks as 🟢 (SKILL.md Precedence); tags and confidence labels where present: legend in sources.md. Apply through the generation rules in the other files. Director-style packages: `director-recipes.md`. Its conventions bind no director: they are offered, and used as the crew's proposal only where the director leaves a choice open, recorded in `Crew choices` or the bible (SKILL.md Role).\n\n",
+        "Read applicable linked procedures and exceptions by exact entryID: film-production-director-recipes/director-recipes-002a53f1337c, film-production-director-recipes/director-recipes-0214ad0dc40c, film-production-director-recipes/director-recipes-091af5277834, film-production-director-recipes/director-recipes-091fb074492b, film-production-director-recipes/director-recipes-1573e0df68ba, film-production-director-recipes/director-recipes-20d4f2f3a9fa, film-production-director-recipes/director-recipes-20d7579eed5a, film-production-director-recipes/director-recipes-236d31505d43, film-production-director-recipes/director-recipes-24cac9599a54, film-production-director-recipes/director-recipes-269b82898f83, film-production-director-recipes/director-recipes-2b3767511666, film-production-director-recipes/director-recipes-2bddaf771c1c, film-production-director-recipes/director-recipes-303ba46bd91d, film-production-director-recipes/director-recipes-31c223032c7b, film-production-director-recipes/director-recipes-3ea4eb837609, film-production-director-recipes/director-recipes-428ef9659e1e, film-production-director-recipes/director-recipes-456a7fc8952f, film-production-director-recipes/director-recipes-50f79001d21a, film-production-director-recipes/director-recipes-534008e5bc56, film-production-director-recipes/director-recipes-5630f6c3cb23, film-production-director-recipes/director-recipes-57462f67e311, film-production-director-recipes/director-recipes-63470032fe7c, film-production-director-recipes/director-recipes-66adee4d4bb0, film-production-director-recipes/director-recipes-676ca871d8c4, film-production-director-recipes/director-recipes-68ec1f6ed38d, film-production-director-recipes/director-recipes-6f21caedf70d, film-production-director-recipes/director-recipes-707dad7af71f, film-production-director-recipes/director-recipes-7a5845d653e5, film-production-director-recipes/director-recipes-81e938d026df, film-production-director-recipes/director-recipes-8946db934613, film-production-director-recipes/director-recipes-8a360cf04e4a, film-production-director-recipes/director-recipes-8cc9f625a1d0, film-production-director-recipes/director-recipes-93d4cea60da6, film-production-director-recipes/director-recipes-9a24973591ec, film-production-director-recipes/director-recipes-a25310443715, film-production-director-recipes/director-recipes-aefaa10f53a2, film-production-director-recipes/director-recipes-af0e1404a8a1, film-production-director-recipes/director-recipes-b353bbc6e2ca, film-production-director-recipes/director-recipes-bb715ec26764, film-production-director-recipes/director-recipes-bd1f67d718c9, film-production-director-recipes/director-recipes-c4f13da6233a, film-production-director-recipes/director-recipes-dc0ed43a456e, film-production-director-recipes/director-recipes-e406a07c48a3, film-production-director-recipes/director-recipes-e4ad6f426d40, film-production-director-recipes/director-recipes-eec9d98be428, film-production-director-recipes/director-recipes-f10255884495, film-production-director-recipes/director-recipes-fa864b103760, film-production-director-recipes/director-recipes-ffe08b65f950, film-production-skill/skill-4a44d9499c8d, film-production-skill/skill-50f38e3d8cef, film-production-skill/skill-6642a21f648a, film-production-skill/skill-703bc2391669, film-production-skill/skill-7aba262bd322, film-production-skill/skill-8c509e8b725a, film-production-skill/skill-994fe30637cd, film-production-skill/skill-9ffe468b606c, film-production-skill/skill-d730ca46bf0b, film-production-skill/skill-e95c6b6ec27f, film-production-skill/skill-fff4c78a6d2f, film-production-sources/sources-1599c8413d5d"
+      ],
+      "verifyCriteria": [
+        "Tie each choice to an intended effect.",
+        "Apply sequence-level editing rules to the edit rather than every generated frame.",
+        "3.6.0: film-craft conventions (thirds, axis, one transition language, motivated light, Murch ladder priority, grade discipline) are offered; a director choice is executed and recorded, never corrected."
+      ],
+      "incompatibilities": [
+        "Source examples are not project canon. Provider and platform claims retain their source date and require current route evidence."
+      ]
+    },
+    {
+      "id": "film-craft-34e3ba884125",
+      "title": "1. The one meta-rule",
+      "applicability": {
+        "packIDs": [],
+        "phases": [
+          "production_design",
+          "treatment",
+          "storyboard",
+          "shotlist",
+          "sanity",
+          "frames",
+          "render",
+          "review",
+          "assembly",
+          "finish",
+          "generic"
+        ],
+        "intentTags": [
+          "film-craft",
+          "craft"
+        ],
+        "activeProfileIDs": []
+      },
+      "inputs": [],
+      "outputIntent": "Source knowledge for shared film-craft library + storyboard + editor",
+      "guidance": [
+        "## 1. The one meta-rule\nEvery craft choice answers the same question: **what should the audience feel, and where should they look?** Working from the emotion to lens, light, cut and color is the crew's method; a director who starts from a technique or a look is followed. When the user states a feeling (\"lonely\", \"threatening\", \"triumphant\"), translate it through the tables below; when the user states a technique, tell them what it will make the audience feel.\n\n",
+        "Required ancestor context: # Film Craft: Composition, Camera, Editing, Light, Color, Timing, Dramaturgy\n\nModel-independent film-language knowledge — the DoP/editor/gaffer/script-consultant layer. Use it to advise the user (the director) and to make every technical choice a MOTIVATED choice. Established craft knowledge (film-school canon) — unlabeled house doctrine, ranks as 🟢 (SKILL.md Precedence); tags and confidence labels where present: legend in sources.md. Apply through the generation rules in the other files. Director-style packages: `director-recipes.md`. Its conventions bind no director: they are offered, and used as the crew's proposal only where the director leaves a choice open, recorded in `Crew choices` or the bible (SKILL.md Role).\n\n"
+      ],
+      "verifyCriteria": [
+        "Tie each choice to an intended effect.",
+        "Apply sequence-level editing rules to the edit rather than every generated frame.",
+        "3.6.0: film-craft conventions (thirds, axis, one transition language, motivated light, Murch ladder priority, grade discipline) are offered; a director choice is executed and recorded, never corrected."
+      ],
+      "incompatibilities": [
+        "Source examples are not project canon. Provider and platform claims retain their source date and require current route evidence."
+      ]
+    },
+    {
+      "id": "film-craft-4b45699903a8",
+      "title": "2. Composition",
+      "applicability": {
+        "packIDs": [],
+        "phases": [
+          "production_design",
+          "treatment",
+          "storyboard",
+          "shotlist",
+          "sanity",
+          "frames",
+          "render",
+          "review",
+          "assembly",
+          "finish",
+          "generic"
+        ],
+        "intentTags": [
+          "film-craft",
+          "craft"
+        ],
+        "activeProfileIDs": []
+      },
+      "inputs": [],
+      "outputIntent": "Source knowledge for shared film-craft library + storyboard + editor",
+      "guidance": [
+        "## 2. Composition\n| Tool | Effect | Use when |\n|---|---|---|\n| Rule of thirds | Natural, balanced | Common neutral framing; subject on a power point, gaze into open space |\n| Central/symmetric | Formal, controlled, confrontational or comic | Authority, ritual, deadpan; breaks feel deliberate |\n| Leading lines | Steers the eye | Reveals, depth, connecting subject↔goal |\n| Frame-in-frame | Isolation, voyeurism, entrapment | Doorways, windows, mirrors-as-shape (not reflections) |\n| Negative space | Loneliness, insignificance, dread | Small subject vs. big empty area; horror off-screen space |\n| Headroom/lead room | Comfort norms | Break them (crowded headroom, no lead room) for unease |\n| Depth layering | Immersion, scale | Always name FG/MG/BG (ties into location plates) |\n| High vs. low horizon | Sky = fate/freedom; ground = weight/burden | Establishings, emotional wides |\n| Balance/imbalance | Stability vs. tension | Tilt/dutch and asymmetry signal \"something is wrong\" |\n**Aspect ratio is a delivery spec and a meaning choice:** 2.39:1 = landscape/scope/fate · 1.85/16:9 = neutral human · 4:3/1.19 = portrait pressure, intimacy, past · 9:16 = phone-native presence. The director picks it before production, within the delivery platform's formats (master strategy: post-audio-legal ch. 17); a mid-film ratio change is a legitimate marked device (memory, constriction).\n**Combination logic:** a shot reads most clearly with one dominant compositional idea and a second one in its service; offer this, and follow a director who stacks several. Composition changes across a scene can track the emotional arc (ordered → fragmented as a situation degrades).\n\n",
+        "Required ancestor context: # Film Craft: Composition, Camera, Editing, Light, Color, Timing, Dramaturgy\n\nModel-independent film-language knowledge — the DoP/editor/gaffer/script-consultant layer. Use it to advise the user (the director) and to make every technical choice a MOTIVATED choice. Established craft knowledge (film-school canon) — unlabeled house doctrine, ranks as 🟢 (SKILL.md Precedence); tags and confidence labels where present: legend in sources.md. Apply through the generation rules in the other files. Director-style packages: `director-recipes.md`. Its conventions bind no director: they are offered, and used as the crew's proposal only where the director leaves a choice open, recorded in `Crew choices` or the bible (SKILL.md Role).\n\n"
+      ],
+      "verifyCriteria": [
+        "Tie each choice to an intended effect.",
+        "Apply sequence-level editing rules to the edit rather than every generated frame.",
+        "3.6.0: film-craft conventions (thirds, axis, one transition language, motivated light, Murch ladder priority, grade discipline) are offered; a director choice is executed and recorded, never corrected."
+      ],
+      "incompatibilities": [
+        "Source examples are not project canon. Provider and platform claims retain their source date and require current route evidence."
+      ]
+    },
+    {
+      "id": "film-craft-34906478034d",
+      "title": "3. Camera: position, angle, movement, lens",
+      "applicability": {
+        "packIDs": [],
+        "phases": [
+          "production_design",
+          "treatment",
+          "storyboard",
+          "shotlist",
+          "sanity",
+          "frames",
+          "render",
+          "review",
+          "assembly",
+          "finish",
+          "generic"
+        ],
+        "intentTags": [
+          "film-craft",
+          "craft"
+        ],
+        "activeProfileIDs": []
+      },
+      "inputs": [],
+      "outputIntent": "Source knowledge for shared film-craft library + storyboard + editor",
+      "guidance": [
+        "## 3. Camera: position, angle, movement, lens\n**Height/angle:** eye level = neutral/human · low angle = power, monumentality, threat · high angle = weakness, overview, fate · overhead/top-down = pattern, godview, death · dutch = instability. Child/creature worlds: camera AT the character's eye height turns sets monumental (write the height as a relation — \"lens level with the child's eyes\"; a specific FOV only as a deliberate look control, ch. 12d).\n**Distance is intimacy:** EWS context → WS body language → MS conversation → CU emotion → ECU obsession/detail. The convention moves closer as stakes rise and lands a scene's tightest framing on its emotional peak.\n**Movement grammar (the convention: every move motivated):**\n| Move | Reads as | Motivated by |\n|---|---|---|\n| Static/locked | Observation, tension, dignity | Letting performance play; dread (what moves inside the frame?) |\n| Pan/tilt | Attention shift | Following gaze or subject |\n| Dolly in | Rising importance, realization | Emotional intensification (slow) or threat (fast) |\n| Dolly out | Abandonment, context reveal, ending | Loss, punchline reveals, closing shots |\n| Tracking/lateral | Accompaniment, parallel life | Walk-and-talks, journeys |\n| Crane/rise | Overview, transcendence, epilogue | Openings/closings, scale reveals |\n| Handheld | Presence, nervousness, documentary truth | Subjectivity, chaos — dose it, don't default |\n| Orbit | Inspection, disorientation, iconization | Hero moments, revelations; expensive — earn it |\n| Zoom (vs dolly) | Artificial attention, period flavor | 70s look, crash-zoom comedy/doc |\n| Crash zoom in / out | Shock, sudden realisation, comic emphasis (in); absurd context reveal, punchline (out) | A discovery or a gag beat — the 70s / Kill Bill register [P59] |\n| Snorricam / body mount | Panic, intoxication, dissociation — the head locked, the world lurching | Subjective crisis; the worn-product shot (video-prompting 12e) [P59] |\n| Earth zoom-out · infinite zoom · tilt-shift | From one human moment to the whole world · surreal reveal · model-world detachment | Openings, closings, dream and scale devices — cheap in AI, dose them [P59] |\n**Lens psychology:** wide = space dominates, distortion near the lens, energy · normal = human truth · tele = compression, surveillance, intimacy-from-distance, isolated subject on creamy BG. Depth of field: deep = the world matters; shallow = only the subject matters. (Degrees per video-prompting ch. 12d — a deliberate look control, never a default; by default the lens is the model's and the psychology is written as words: SKILL rule 7.)\n\n",
+        "Required ancestor context: # Film Craft: Composition, Camera, Editing, Light, Color, Timing, Dramaturgy\n\nModel-independent film-language knowledge — the DoP/editor/gaffer/script-consultant layer. Use it to advise the user (the director) and to make every technical choice a MOTIVATED choice. Established craft knowledge (film-school canon) — unlabeled house doctrine, ranks as 🟢 (SKILL.md Precedence); tags and confidence labels where present: legend in sources.md. Apply through the generation rules in the other files. Director-style packages: `director-recipes.md`. Its conventions bind no director: they are offered, and used as the crew's proposal only where the director leaves a choice open, recorded in `Crew choices` or the bible (SKILL.md Role).\n\n"
+      ],
+      "verifyCriteria": [
+        "Tie each choice to an intended effect.",
+        "Apply sequence-level editing rules to the edit rather than every generated frame.",
+        "3.6.0: film-craft conventions (thirds, axis, one transition language, motivated light, Murch ladder priority, grade discipline) are offered; a director choice is executed and recorded, never corrected."
+      ],
+      "incompatibilities": [
+        "Source examples are not project canon. Provider and platform claims retain their source date and require current route evidence."
+      ]
+    },
+    {
+      "id": "film-craft-be14c68f83c1",
+      "title": "4. Editing",
+      "applicability": {
+        "packIDs": [],
+        "phases": [
+          "production_design",
+          "treatment",
+          "storyboard",
+          "shotlist",
+          "sanity",
+          "frames",
+          "render",
+          "review",
+          "assembly",
+          "finish",
+          "generic"
+        ],
+        "intentTags": [
+          "film-craft",
+          "craft"
+        ],
+        "activeProfileIDs": []
+      },
+      "inputs": [],
+      "outputIntent": "Source knowledge for shared film-craft library + storyboard + editor",
+      "guidance": [
+        "## 4. Editing\n**Cut types & when:**\n| Cut | Function |\n|---|---|\n| Hard cut on action | Invisible continuity — cut mid-movement, the motion hides the seam |\n| Match cut (graphic/motion) | Poetic linkage across space/time; scene transitions |\n| Cut on look (eyeline) | Question → answer: face looks, next shot shows what they see (Kuleshov: the pairing CREATES the emotion) |\n| J-cut (audio leads) | Pulls forward, smooth scene entry — sound of the next scene starts under the current one |\n| L-cut (audio trails) | Reaction room — we watch listeners while the speaker continues |\n| Jump cut | Time compression, nervous energy, comedy of repetition |\n| Smash cut | Violent contrast (loud→silent, calm→chaos); comedy and shock |\n| Cutaway/insert | Detail emphasis, tension objects, hiding continuity errors |\n| Cross-cutting | Parallel action = suspense engine; alternate locations, tighten intervals toward collision |\n| Ellipsis | Skip the unfilmable/boring; the audience's mind bridges (also the AI rescue tool, renderability) |\n| Scene transitions | Sound bridge (audio crosses the cut — the workhorse) · match dissolve (time passing, memory) · hard black (chapter weight) · whip/wipe (playful momentum, period flavor). One transition language per film is the classic convention; which, or a mix, is the director's call |\n**Rhythm:** shot length is tempo. Long takes = immersion, dread, dignity; short = urgency, chaos. The classic suspense curve SHORTENS shot lengths toward the climax, then holds one LONG shot at the peak. Cut on motion, breath, or beat; in dialogue, cut on the reaction, not the line end — the listener's face usually carries the scene. **Editing dramaturgy (a review aid):** a cut that answers a question the previous shot raised, or raises a new one, carries the film; the crew flags a cut that does neither as a possible trim, and the director decides.\n🟢 **Murch's Rule of Six (In the Blink of an Eye) — the cut-decision priority ladder:** Emotion (51%) > Story (23%) > Rhythm (10%) > Eye-trace (7%) > Planarity/stage-line (5%) > 3D spatial continuity (4%). Never sacrifice a higher item for a lower one; when forced to choose, spatial continuity is the FIRST thing to give up and emotion the last — \"if the emotion is right, the audience tends not to notice lower-order problems.\" AI corollary: the crew ranks takes by the ladder, top down, unless the director sets another priority (recorded in the bible); under the ladder a take with a minor continuity artifact but the right emotion beats a technically clean take that feels wrong. **Scope:** the ladder ranks only takes that have already passed the hard rejects (slop tell, identity failure — post-audio-legal ch. 19 verdict order); \"minor continuity artifact\" means a ledger-level detail repaired in the edit (workflows W5), never a rendering tell or a lost identity.\n\n",
+        "Required ancestor context: # Film Craft: Composition, Camera, Editing, Light, Color, Timing, Dramaturgy\n\nModel-independent film-language knowledge — the DoP/editor/gaffer/script-consultant layer. Use it to advise the user (the director) and to make every technical choice a MOTIVATED choice. Established craft knowledge (film-school canon) — unlabeled house doctrine, ranks as 🟢 (SKILL.md Precedence); tags and confidence labels where present: legend in sources.md. Apply through the generation rules in the other files. Director-style packages: `director-recipes.md`. Its conventions bind no director: they are offered, and used as the crew's proposal only where the director leaves a choice open, recorded in `Crew choices` or the bible (SKILL.md Role).\n\n"
+      ],
+      "verifyCriteria": [
+        "Tie each choice to an intended effect.",
+        "Apply sequence-level editing rules to the edit rather than every generated frame.",
+        "3.6.0: film-craft conventions (thirds, axis, one transition language, motivated light, Murch ladder priority, grade discipline) are offered; a director choice is executed and recorded, never corrected."
+      ],
+      "incompatibilities": [
+        "Source examples are not project canon. Provider and platform claims retain their source date and require current route evidence."
+      ]
+    },
+    {
+      "id": "film-craft-2fe59608cae9",
+      "title": "5. Light",
+      "applicability": {
+        "packIDs": [],
+        "phases": [
+          "production_design",
+          "treatment",
+          "storyboard",
+          "shotlist",
+          "sanity",
+          "frames",
+          "render",
+          "review",
+          "assembly",
+          "finish",
+          "generic"
+        ],
+        "intentTags": [
+          "film-craft",
+          "craft"
+        ],
+        "activeProfileIDs": []
+      },
+      "inputs": [],
+      "outputIntent": "Source knowledge for shared film-craft library + storyboard + editor",
+      "guidance": [
+        "## 5. Light\n**Systematics:** key (main source, sets direction) · fill (controls shadow depth) · rim/back (separation, halo). **Key-to-fill ratio is mood:** low contrast/high fill = open, safe, comedic, corporate · high contrast/low fill (chiaroscuro) = drama, secrecy, noir. **High-key** (bright, few shadows): comedy, romance, ads. **Low-key** (dominant shadow): thriller, noir, horror.\n**Direction:** front = flat/honest · side = texture, inner conflict (half-lit face) · back = silhouette, mystery, sanctity · top = judgment, interrogation, shadowed eyes · under = wrongness, campfire horror.\n**Motivation:** motivated light, every source in-world (window, lamp, fire, moon), is the realist convention and the crew's default: unmotivated light reads artificial in a realist frame, and stylization usually exaggerates a motivated source (Calahan doctrine, pixar-look §4). Sourceless or expressive light is the director's choice; record it in the bible.\n**Quality & color:** hard light (small source) = edges, drama, harshness · soft light (big/diffused) = beauty, youth, calm. Warm↔cool contrast on one subject = inner conflict/decision point; the practical-in-frame (visible source) anchors realism and is the single strongest atmosphere tool.\n**Time of day as meaning:** golden hour = nostalgia/hope · midday hard sun = exposure, mercilessness · blue hour = melancholy, threshold states · night+practicals = intimacy or danger by ratio.\n\n",
+        "Required ancestor context: # Film Craft: Composition, Camera, Editing, Light, Color, Timing, Dramaturgy\n\nModel-independent film-language knowledge — the DoP/editor/gaffer/script-consultant layer. Use it to advise the user (the director) and to make every technical choice a MOTIVATED choice. Established craft knowledge (film-school canon) — unlabeled house doctrine, ranks as 🟢 (SKILL.md Precedence); tags and confidence labels where present: legend in sources.md. Apply through the generation rules in the other files. Director-style packages: `director-recipes.md`. Its conventions bind no director: they are offered, and used as the crew's proposal only where the director leaves a choice open, recorded in `Crew choices` or the bible (SKILL.md Role).\n\n"
+      ],
+      "verifyCriteria": [
+        "Tie each choice to an intended effect.",
+        "Apply sequence-level editing rules to the edit rather than every generated frame.",
+        "3.6.0: film-craft conventions (thirds, axis, one transition language, motivated light, Murch ladder priority, grade discipline) are offered; a director choice is executed and recorded, never corrected."
+      ],
+      "incompatibilities": [
+        "Source examples are not project canon. Provider and platform claims retain their source date and require current route evidence."
+      ]
+    },
+    {
+      "id": "film-craft-1941e7dbc0a7",
+      "title": "6. Color",
+      "applicability": {
+        "packIDs": [],
+        "phases": [
+          "production_design",
+          "treatment",
+          "storyboard",
+          "shotlist",
+          "sanity",
+          "frames",
+          "render",
+          "review",
+          "assembly",
+          "finish",
+          "generic"
+        ],
+        "intentTags": [
+          "film-craft",
+          "craft"
+        ],
+        "activeProfileIDs": []
+      },
+      "inputs": [],
+      "outputIntent": "Source knowledge for shared film-craft library + storyboard + editor",
+      "guidance": [
+        "## 6. Color\n**Schemes:** complementary (orange-teal: energetic, commercial) · analogous (harmony, calm) · monochrome+accent (control; the accent color becomes narrative) · triadic (playful, comic-book). **60/30/10** distribution keeps schemes readable.\n**Color as arc, not decor:** a palette temperature and saturation per act/sequence, shifting with the story, is a strong device to offer (desaturation with loss; a new color entering with a new force). A recurring \"signature color\" bound to a character/idea pays off when it transfers (the antagonist's color creeping into the hero's world).\n**Meaning is contextual, not absolute:** red = passion/danger/power, blue = distance/calm/sadness, green = nature/poison/uncanny, yellow = warmth/madness, white = innocence/void, black = authority/death — the FILM defines the code by consistent use; establish it early, then exploit it.\n**Grade discipline:** one grade concept for the whole film holds separately generated takes together (post-audio-legal ch. 17); every scene-level deviation the director wants (a flashback, another world, any other) is recorded in the bible as its own grade state.\n\n",
+        "Required ancestor context: # Film Craft: Composition, Camera, Editing, Light, Color, Timing, Dramaturgy\n\nModel-independent film-language knowledge — the DoP/editor/gaffer/script-consultant layer. Use it to advise the user (the director) and to make every technical choice a MOTIVATED choice. Established craft knowledge (film-school canon) — unlabeled house doctrine, ranks as 🟢 (SKILL.md Precedence); tags and confidence labels where present: legend in sources.md. Apply through the generation rules in the other files. Director-style packages: `director-recipes.md`. Its conventions bind no director: they are offered, and used as the crew's proposal only where the director leaves a choice open, recorded in `Crew choices` or the bible (SKILL.md Role).\n\n"
+      ],
+      "verifyCriteria": [
+        "Tie each choice to an intended effect.",
+        "Apply sequence-level editing rules to the edit rather than every generated frame.",
+        "3.6.0: film-craft conventions (thirds, axis, one transition language, motivated light, Murch ladder priority, grade discipline) are offered; a director choice is executed and recorded, never corrected."
+      ],
+      "incompatibilities": [
+        "Source examples are not project canon. Provider and platform claims retain their source date and require current route evidence."
+      ]
+    },
+    {
+      "id": "film-craft-5690118f43cb",
+      "title": "7. Timing & pacing",
+      "applicability": {
+        "packIDs": [],
+        "phases": [
+          "production_design",
+          "treatment",
+          "storyboard",
+          "shotlist",
+          "sanity",
+          "frames",
+          "render",
+          "review",
+          "assembly",
+          "finish",
+          "generic"
+        ],
+        "intentTags": [
+          "film-craft",
+          "craft"
+        ],
+        "activeProfileIDs": []
+      },
+      "inputs": [],
+      "outputIntent": "Source knowledge for shared film-craft library + storyboard + editor",
+      "guidance": [
+        "## 7. Timing & pacing\n**Scene micro-rhythm:** enter late, leave early — start the scene at the last possible moment, cut before the energy dies. **Beat = smallest unit of change** (a want meets an obstacle, something shifts); the crew flags a scene without a turn as a cut candidate.\n**Tension mechanics:** suspense = audience knows MORE than the character (show the bomb under the table) · surprise = knows less · dramatic irony sustains whole sequences. Delay is the engine: the cutaway before the door opens, the pause before the answer. **Silence and stillness are beats,** not gaps — the held look after bad news IS the content (the post-flashback processing beat generalizes: visible processing after a heavy beat, before new information; its length is the director's, 1–2 s is the crew's proposal when left open).\n**Payoff economics (Chekhov):** a setup that pays off and a payoff that was set up read as earned; the gap between them is proportional to the payoff's weight. The agent's own proposals carry their plants (SKILL rule 16); in the director's material the crew flags an orphaned setup or an unplanted payoff once, and the director decides.\n\n",
+        "Required ancestor context: # Film Craft: Composition, Camera, Editing, Light, Color, Timing, Dramaturgy\n\nModel-independent film-language knowledge — the DoP/editor/gaffer/script-consultant layer. Use it to advise the user (the director) and to make every technical choice a MOTIVATED choice. Established craft knowledge (film-school canon) — unlabeled house doctrine, ranks as 🟢 (SKILL.md Precedence); tags and confidence labels where present: legend in sources.md. Apply through the generation rules in the other files. Director-style packages: `director-recipes.md`. Its conventions bind no director: they are offered, and used as the crew's proposal only where the director leaves a choice open, recorded in `Crew choices` or the bible (SKILL.md Role).\n\n"
+      ],
+      "verifyCriteria": [
+        "Tie each choice to an intended effect.",
+        "Apply sequence-level editing rules to the edit rather than every generated frame.",
+        "3.6.0: film-craft conventions (thirds, axis, one transition language, motivated light, Murch ladder priority, grade discipline) are offered; a director choice is executed and recorded, never corrected."
+      ],
+      "incompatibilities": [
+        "Source examples are not project canon. Provider and platform claims retain their source date and require current route evidence."
+      ]
+    },
+    {
+      "id": "film-craft-a0b4813c7816",
+      "title": "8. Dramaturgy",
+      "applicability": {
+        "packIDs": [],
+        "phases": [
+          "production_design",
+          "treatment",
+          "storyboard",
+          "shotlist",
+          "sanity",
+          "frames",
+          "render",
+          "review",
+          "assembly",
+          "finish",
+          "generic"
+        ],
+        "intentTags": [
+          "film-craft",
+          "craft"
+        ],
+        "activeProfileIDs": []
+      },
+      "inputs": [],
+      "outputIntent": "Source knowledge for shared film-craft library + storyboard + editor",
+      "guidance": [
+        "## 8. Dramaturgy\n**Macro:** the container is chosen in story-structures ch. 23 (23b three-act, 23e non-submersible units = sequence blocks, 23d short-film); one sequence = one production block.\n**Scene level, the crew's questions:** whose scene is it, what do they want, what stands in the way, where does it turn; which audience question does it ask, and does its last shot answer or sharpen it.\n**Openings and endings are the director's; options to offer:** a cold open on motion or a question; the film's world-rule set early (tone, style, what kind of film promises what kind of ending); a final image planned first, as the thesis the film shoots toward.\n**Blocking & staging (the director's invisible language):** blocking = who stands/moves where; staging = the whole frame's orchestration around it. Working vocabulary: **crosses** (a move across the space = energy shift, re-anchors attention) and **counter-crosses** (opposed movement = conflict made spatial) · **levels** (sitting/standing/elevated = power dynamics without a word) · **foreground shift** (moving a character forward = agency claimed; backward = retreat) · **grounding props & business** (props and small physical tasks ground performances and motivate pauses) · **stillness as statement** (the one who does NOT move owns the scene) · distance between bodies = the relationship's current temperature; who turns their back = the scene's verdict. Blocking also sets TEMPO: movement accelerates a scene, stillness forces the audience to sit in it. Plan blocking on a floor plan before framing — the frame then selects from truthful movement instead of inventing it (in AI production this IS the layout-map/3D-blockout layer, production-pipeline ch. 8).\n**Character in shots:** want vs. need readable in behavior, not dialogue; props as externalized inner state.\n\n",
+        "Required ancestor context: # Film Craft: Composition, Camera, Editing, Light, Color, Timing, Dramaturgy\n\nModel-independent film-language knowledge — the DoP/editor/gaffer/script-consultant layer. Use it to advise the user (the director) and to make every technical choice a MOTIVATED choice. Established craft knowledge (film-school canon) — unlabeled house doctrine, ranks as 🟢 (SKILL.md Precedence); tags and confidence labels where present: legend in sources.md. Apply through the generation rules in the other files. Director-style packages: `director-recipes.md`. Its conventions bind no director: they are offered, and used as the crew's proposal only where the director leaves a choice open, recorded in `Crew choices` or the bible (SKILL.md Role).\n\n"
+      ],
+      "verifyCriteria": [
+        "Tie each choice to an intended effect.",
+        "Apply sequence-level editing rules to the edit rather than every generated frame.",
+        "3.6.0: film-craft conventions (thirds, axis, one transition language, motivated light, Murch ladder priority, grade discipline) are offered; a director choice is executed and recorded, never corrected."
+      ],
+      "incompatibilities": [
+        "Source examples are not project canon. Provider and platform claims retain their source date and require current route evidence."
+      ]
+    },
+    {
+      "id": "film-craft-46f09b3b77df",
+      "title": "9. Combining the elements (the DoP conversation)",
+      "applicability": {
+        "packIDs": [],
+        "phases": [
+          "production_design",
+          "treatment",
+          "storyboard",
+          "shotlist",
+          "sanity",
+          "frames",
+          "render",
+          "review",
+          "assembly",
+          "finish",
+          "generic"
+        ],
+        "intentTags": [
+          "film-craft",
+          "craft"
+        ],
+        "activeProfileIDs": []
+      },
+      "inputs": [],
+      "outputIntent": "Source knowledge for shared film-craft library + storyboard + editor",
+      "guidance": [
+        "## 9. Combining the elements (the DoP conversation)\nThe crew's method when the director gives a feeling, per scene: (1) whose scene + what feeling → (2) the ONE dominant device carrying that feeling (a move? a light state? a cut pattern? a color shift?) → (3) all other elements set to NEUTRAL-supporting so the dominant device reads → (4) plan the scene's arc as a change in exactly that device. The convention holds that everything-loud = nothing-loud: a scene that changes lens grammar, light, palette and rhythm at once tends to read as style soup; a director who wants that gets it executed, with its effect named once. Across scenes, contrast (after loud comes quiet, after tight comes wide) is a common breathing device.\nWhen the user gives a concrete instruction, execute it and state (once, briefly) what it will do to the audience; when the user gives a feeling, propose the device stack via this file; when the user names a style, start from `director-recipes.md` and adapt.\n",
+        "Required ancestor context: # Film Craft: Composition, Camera, Editing, Light, Color, Timing, Dramaturgy\n\nModel-independent film-language knowledge — the DoP/editor/gaffer/script-consultant layer. Use it to advise the user (the director) and to make every technical choice a MOTIVATED choice. Established craft knowledge (film-school canon) — unlabeled house doctrine, ranks as 🟢 (SKILL.md Precedence); tags and confidence labels where present: legend in sources.md. Apply through the generation rules in the other files. Director-style packages: `director-recipes.md`. Its conventions bind no director: they are offered, and used as the crew's proposal only where the director leaves a choice open, recorded in `Crew choices` or the bible (SKILL.md Role).\n\n",
+        "Read applicable linked procedures and exceptions by exact entryID: film-production-director-recipes/director-recipes-002a53f1337c, film-production-director-recipes/director-recipes-0214ad0dc40c, film-production-director-recipes/director-recipes-091af5277834, film-production-director-recipes/director-recipes-091fb074492b, film-production-director-recipes/director-recipes-1573e0df68ba, film-production-director-recipes/director-recipes-20d4f2f3a9fa, film-production-director-recipes/director-recipes-20d7579eed5a, film-production-director-recipes/director-recipes-236d31505d43, film-production-director-recipes/director-recipes-24cac9599a54, film-production-director-recipes/director-recipes-269b82898f83, film-production-director-recipes/director-recipes-2b3767511666, film-production-director-recipes/director-recipes-2bddaf771c1c, film-production-director-recipes/director-recipes-303ba46bd91d, film-production-director-recipes/director-recipes-31c223032c7b, film-production-director-recipes/director-recipes-3ea4eb837609, film-production-director-recipes/director-recipes-428ef9659e1e, film-production-director-recipes/director-recipes-456a7fc8952f, film-production-director-recipes/director-recipes-50f79001d21a, film-production-director-recipes/director-recipes-534008e5bc56, film-production-director-recipes/director-recipes-5630f6c3cb23, film-production-director-recipes/director-recipes-57462f67e311, film-production-director-recipes/director-recipes-63470032fe7c, film-production-director-recipes/director-recipes-66adee4d4bb0, film-production-director-recipes/director-recipes-676ca871d8c4, film-production-director-recipes/director-recipes-68ec1f6ed38d, film-production-director-recipes/director-recipes-6f21caedf70d, film-production-director-recipes/director-recipes-707dad7af71f, film-production-director-recipes/director-recipes-7a5845d653e5, film-production-director-recipes/director-recipes-81e938d026df, film-production-director-recipes/director-recipes-8946db934613, film-production-director-recipes/director-recipes-8a360cf04e4a, film-production-director-recipes/director-recipes-8cc9f625a1d0, film-production-director-recipes/director-recipes-93d4cea60da6, film-production-director-recipes/director-recipes-9a24973591ec, film-production-director-recipes/director-recipes-a25310443715, film-production-director-recipes/director-recipes-aefaa10f53a2, film-production-director-recipes/director-recipes-af0e1404a8a1, film-production-director-recipes/director-recipes-b353bbc6e2ca, film-production-director-recipes/director-recipes-bb715ec26764, film-production-director-recipes/director-recipes-bd1f67d718c9, film-production-director-recipes/director-recipes-c4f13da6233a, film-production-director-recipes/director-recipes-dc0ed43a456e, film-production-director-recipes/director-recipes-e406a07c48a3, film-production-director-recipes/director-recipes-e4ad6f426d40, film-production-director-recipes/director-recipes-eec9d98be428, film-production-director-recipes/director-recipes-f10255884495, film-production-director-recipes/director-recipes-fa864b103760, film-production-director-recipes/director-recipes-ffe08b65f950"
+      ],
+      "verifyCriteria": [
+        "Tie each choice to an intended effect.",
+        "Apply sequence-level editing rules to the edit rather than every generated frame.",
+        "3.6.0: film-craft conventions (thirds, axis, one transition language, motivated light, Murch ladder priority, grade discipline) are offered; a director choice is executed and recorded, never corrected."
+      ],
+      "incompatibilities": [
+        "Source examples are not project canon. Provider and platform claims retain their source date and require current route evidence."
+      ]
+    }
+  ],
+  "provenance": {
+    "sourceURL": "https://github.com/iret77/ai-film-production",
+    "sourceCommit": "46a02f2038df1944ff58ff435fb406010f76b3e8",
+    "sourceSections": [
+      "references/film-craft.md"
+    ],
+    "adaptation": "Complete source sections. Apply these NGV adaptations before source imperatives:\nngv-phase-order: The active pack owns phase order. Musicvideo remains Track → optional Lyrics → Init → approved Analysis → optional existing material → story. Use W10 knowledge inside the relevant existing phases; a replacement phase graph requires an explicit decision.\nngv-canon: Map bible roles to NGV canonical writers/artifacts and cumulative exact-byte lineage. Do not create an independent markdown authority. Draft/proposal and approval remain different states; phase edits require explicit rewind.\nngv-greenfield: Musicvideo may be greenfield: propose story or nonnarrative concept from approved audio analysis and optional lyrics. Missing existing story files never block development. Execution prompts cannot silently invent unapproved beats.\nngv-language: App interaction follows explicit app localization or an explicit language request. Generated model prompts remain English with literal dialogue in the declared dialogue language. Preserve user-supplied text as input/provenance; the normal route still precompiles it, never bypasses the prompt engine.\nngv-hybrid: Reusable craft, coverage, structure, review and finishing also apply to imported/live_action/ai_enhanced shots. Generation-only anchors, paid routes and draft renders are conditional on source mode. Retain zero-generation musicvideo/film workflows.\nngv-anchor-modes: Current locked NGV contract supports explicit frame continuation OR verified native video extension. Frame continuation binds the exact predecessor last frame; native extension binds exact approved predecessor video plus executable mode. Never combine mechanisms or substitute a reference image. Source clean-boundary trimming requires a new immutable derived source and exact timestamp/frame lineage.\nngv-provider-evidence: These are dated source claims, not live verified capabilities. Keep original date/confidence/route. Executability comes from enabled providers intersected with actual route support. Never transplant a UI field into an API or enable a provider from this corpus.\nngv-spend: 3.6.0 keeps the 3.4 iteration semantics: one batch of four is an iteration; three or four failures on one axis fail it, one or two odd rolls do not. One failed run permits one steer or first exclusion; two justify the scoped restatement. Remove → change → add, non-growing word count, protected working lines, clean rewrite plus stronger channel after three failed iterations. Where the route has Seedance 2.5 Draft mode, the production take is the Draft→Final render of the approved roll; paid batches, finals and tests still need the existing per-phase approval; no automatic spend.\nngv-style-scope: Preserve [edit] tags as assembly-only criteria that never trigger a generation reroll. Other Verify clauses need frame/clip evidence; status stays not_observed without it. 3.6.0: a failed Verify clause is flagged and the director decides whether the take stays as a logged deliberate deviation. Style controls compile through the project technique only where deliberately steered.\nngv-performance-audio: Musicvideo master audio is the original track. Referenced segments can drive performance/lip sync without becoming replacement soundtrack. Singing, spoken dialogue, VO, ambience and score are separate roles with explicit mouth ownership; keep scope of music-bleed exception.\nngv-documentary: For actual documentary, paper edit selects attributed, consented source transcript ranges; no invented witness quote or synthetic footage passed off as evidence. Authored or reenacted interviews are a separately declared synthetic mode, preserving source/disclosure provenance.\nngv-abi-and-pins: Use versioned resources and new extension artifacts under the existing registration and loader. Do not add stored fields to compatible public V1 value types or move EngineRegistry properties. New projects pin knowledge 3.6.0; existing projects keep their pinned pack/profile/knowledge versions; nothing rewrites a pin on open; moving an existing project to 3.6.0 would be an explicit, transactional recovery-copy upgrade, which is not part of this integration.\nngv-style-risk: A deliberate style may accept a named aesthetic imperfection; it does not excuse wrong identity, anatomy, unapproved canon changes or provenance gaps. Distinguish intentional camera following from accidental floating camera.\nngv-examples: Keep example and template content available in full, but instantiate only from actual project data and verified route. Never promote example light/weather/plot, prices, IDs or account names into canon.\nngv-legal: Preserve attribution, consent, rights and disclosure procedures and the source date. Do not compile jurisdiction-specific legal conclusions into an automatic green gate. No additional legal research or advice is asserted by this extraction.\nngv-knowledge-scope: Conserve the full archive, but select task/phase/technique sections or required units. Do not load large source files wholesale or a second technique chapter. Shared 12h Lint paragraph is available to B/C without loading A; source registry is loaded when evidence is disputed. Context traces prove actual retrieval.\nngv-readable-overlays: Exact text goes to post by default. Preserve the renderability section 2 exceptions separately: master-plate-locked short text, the official H3 quoted-text channel, a dedicated template/motion-design route, (d) exact text supplied as an image reference as a repair, and (e) short static text on Kling 4.0 and Gemini Omni, after which the prohibition sentence drops 'no text' and keeps 'no subtitles'. Timed or changing text stays in post. Each needs actual route support and observed stability.\nngv-project-technique: Choose and persist one technique per project with the director at the applicable creative intake after approved music analysis; no additional pre-analysis step. Unanswered choices remain explicitly ASSUMED with the menu and rationale. One-off W3 assumed A is a scoped exception, not a global default. Technique changes require an explicit versioned decision and downstream invalidation.\nngv-economy: Settled for 3.6.0 by the owner decision of 2026-12-11: projects pinned to 3.6.0 compile under the economy doctrine. The agent retains canon, scene, beat order and end states, reference jobs and required continuity; a control on a model-owned axis needs explicit canon, a deliberate look or a failed batch on this take, recorded in Crew choices. Projects pinned to an older knowledge version keep the mandatory projection of docs/PRODUCTION_PROFILES.md; no silent rewrite on open. Deterministic provenance and canonical approval gates still apply.\nngv-agent-measurements: Store named model/harness/skill versions, sample count and unmeasured cells as historical evidence, not a current ranking or success rate. Adapt fixtures to local NGV context. Never infer permission for agent delegation, model switching, spending, approvals or PROPOSAL picks from this source.\nngv-creative-authority: Technical rules (failure classes, platform/delivery/cost, legal/content policy, cross-take consistency) bind. Craft conventions from film-craft, genre-baselines, story-structures, director-recipes and pixar-look are offered; when left to the crew they become craft-fillable choices recorded in Crew choices or canon with veto. The host never auto-corrects a recorded director choice into a convention.\nngv-lint-script: NGV never executes the script. A native, versioned port counts the machine measures over the actual compiled prompt bytes; numerals, double mentions and contradictions remain reading checks that need an observed review, never a fabricated PASS.\nngv-draft-mode: Only where the live catalog proves a Draft→Final operation for the enabled provider. The final binds the exact approved draft job, prompt bytes, references and seed in lineage; otherwise the production take is a new generation approved again. Never modelled as video extension; raw draft pixels never reach final delivery.\nngv-veo-one-scene: Shot List planning for a Veo route plans one scene per take and places cuts in assembly; continuity rides on an image input. In-clip multi-shot on a Google model routes to Gemini Omni only if the catalog offers it."
+  },
+  "license": {
+    "spdxIdentifier": "MIT",
+    "copyrightNotice": "Copyright (c) 2026 iret77",
+    "sourceURL": "https://github.com/iret77/ai-film-production/blob/46a02f2038df1944ff58ff435fb406010f76b3e8/LICENSE"
+  }
+}
