@@ -20,6 +20,26 @@ struct ProductionTechniqueDecisionTests {
         return (home, root)
     }
 
+    private func makeCore(pinned: Bool) throws -> (home: URL, root: URL, editor: EditorViewModel) {
+        let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent("Technique decision \(UUID().uuidString).ngv")
+        try Fixtures.prepareProjectPackage(at: home)
+        let root = try ProjectScaffold.initProject(home: home, name: "Technique decision", mode: .generic)
+        try ProjectPluginSettings.setProductionContract(.current, projectURL: home)
+        try PhaseContractRuntime.initializeWorkflowState(dataRoot: root, workflow: HostWorkflowKey.core(.current))
+        let editor = EditorViewModel(agentService: AgentService(backend: .claudeCode,
+            refreshBackendStatusOnInit: false,
+            runtimeReadinessOverride: { .upstream("The technique fixture does not launch an agent runtime.") }))
+        editor.projectURL = home
+        let workingRoot = try #require(editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) })
+        let store = YAMLArtifactStore(dataRoot: workingRoot)
+        var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
+        GatesOperations.approve(&gates, phase: "project_init")
+        try store.save(gates, to: PipelineLayout.gatesFile)
+        if pinned { try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: workingRoot) }
+        return (home, workingRoot, editor)
+    }
+
     private func menu(
         _ ids: [String] = ["B", "A", "C"],
         intro: String? = "Several axes are steered at once, so explicit blocks fit.",
@@ -156,6 +176,32 @@ struct ProductionTechniqueDecisionTests {
         #expect(try ProductionTechniqueStoreV1.technique(dataRoot: current.root) == .blockStructure)
     }
 
+    @Test func aCoreWorkflowRecordsTheDirectorsAnswerAndCarriesItIntoThePhaseContext() throws {
+        let current = try makeCore(pinned: true)
+        defer { current.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: current.home) }
+        let dialog = try menu()
+        let harness = current.editor.pipelineAgentHarness
+        try harness.guardAgentDecision(dialog, editor: current.editor)
+        let (sure, sureIDs) = result(["A"])
+        try harness.recordTechniqueDecision(dialog, result: sure, selectedOptionIDs: sureIDs, editor: current.editor)
+        let state = try #require(try ProductionTechniqueStoreV1.load(dataRoot: current.root))
+        #expect(state.current?.technique == .captionSpine)
+        #expect(state.current?.phase == "brief")
+        #expect(state.current?.recommended == .blockStructure)
+        let context = try PipelineProductionRuntimeContext.instructions(dataRoot: current.root,
+            workflow: HostWorkflowKey.core(.current), phase: "brief")
+        #expect(context.contains("Technique A, Caption Spine: confirmed by the director"))
+
+        let legacy = try makeCore(pinned: false)
+        defer { legacy.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: legacy.home) }
+        #expect(throws: ToolError.self) {
+            try legacy.editor.pipelineAgentHarness.guardAgentDecision(dialog, editor: legacy.editor)
+        }
+        let legacyContext = try PipelineProductionRuntimeContext.instructions(dataRoot: legacy.root,
+            workflow: HostWorkflowKey.core(.current), phase: "brief")
+        #expect(!legacyContext.contains("Prompting technique"))
+    }
+
     @Test func aTechniqueChangeMakesCompiledPromptInputsStaleAndLegacyInputsStayUnchanged() async throws {
         let legacy = try project(pinned: false)
         #expect(try await PromptComposer.inputFingerprint(projectDir: legacy.home)
@@ -170,7 +216,7 @@ struct ProductionTechniqueDecisionTests {
         try PipelineTechniqueDecision.record(dialog, result: unsure, selectedOptionIDs: unsureIDs,
             phase: "brief", dataRoot: current.root)
         let assumed = try await PromptComposer.inputFingerprint(projectDir: current.home)
-        #expect(assumed == (try expectedCompilerInputs(technique: "B")))
+        #expect(try assumed == expectedCompilerInputs(technique: "B"))
 
         let (sure, sureIDs) = result(["B"])
         try PipelineTechniqueDecision.record(dialog, result: sure, selectedOptionIDs: sureIDs,
@@ -182,6 +228,6 @@ struct ProductionTechniqueDecisionTests {
             phase: "shotlist", dataRoot: current.root)
         let changed = try await PromptComposer.inputFingerprint(projectDir: current.home)
         #expect(changed != assumed)
-        #expect(changed == (try expectedCompilerInputs(technique: "C")))
+        #expect(try changed == expectedCompilerInputs(technique: "C"))
     }
 }
