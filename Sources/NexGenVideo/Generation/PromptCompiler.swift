@@ -115,13 +115,17 @@ struct CompiledPrompt: Sendable {
     let notes: [String]
     let binding: PromptBinding
     let sourceIRData: Data?
+    /// The knowledge projection of a compiled video prompt; nil for other modalities.
+    let projection: VideoPromptProjectionV1?
 
-    init(text: String, token: String, notes: [String], binding: PromptBinding, sourceIRData: Data? = nil) {
+    init(text: String, token: String, notes: [String], binding: PromptBinding, sourceIRData: Data? = nil,
+         projection: VideoPromptProjectionV1? = nil) {
         self.text = text
         self.token = token
         self.notes = notes
         self.binding = binding
         self.sourceIRData = sourceIRData
+        self.projection = projection
     }
 }
 
@@ -138,6 +142,7 @@ enum PromptCompiler {
         let medium: String
         let preserveComposition: Bool
         let binding: PromptBinding
+        var steering: [PromptSteeringV1] = []
     }
 
     /// Settings → Providers "Raw prompts (pro)". Off by default — the gate is the default path.
@@ -182,7 +187,8 @@ enum PromptCompiler {
         modelCatalog: ModelCatalog = .shared,
         revalidate: (@MainActor @Sendable () throws -> Void)? = nil,
         frameRole requestedFrameRole: String? = nil,
-        beforePublication: (@MainActor @Sendable () async throws -> Void)? = nil
+        beforePublication: (@MainActor @Sendable () async throws -> Void)? = nil,
+        steering: [PromptSteeringV1] = []
     ) async throws -> CompiledPrompt {
         try Task.checkCancellation()
         try revalidate?()
@@ -285,7 +291,8 @@ enum PromptCompiler {
             preserveComposition: preserveComposition,
             videoContext: videoContext,
             imageContext: imageContext,
-            capturesImageIR: workflowBefore?.isProductionV2 == true
+            capturesImageIR: workflowBefore?.isProductionV2 == true,
+            steering: steering
         )
         try await beforePublication?()
         try Task.checkCancellation()
@@ -315,7 +322,7 @@ enum PromptCompiler {
                 binding: compiledBinding
             ),
             notes: composed.notes,
-            binding: compiledBinding, sourceIRData: composed.sourceIRData)
+            binding: compiledBinding, sourceIRData: composed.sourceIRData, projection: composed.projection)
         if let root = editor?.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
            workflowBefore?.isProductionV2 == true, modality.usesVisualStyle {
             let project = try YAMLArtifactStore(dataRoot: root).load(ProjectMeta.self, at: PipelineLayout.projectFile)
@@ -339,7 +346,8 @@ enum PromptCompiler {
                 style: style,
                 medium: medium,
                 preserveComposition: preserveComposition,
-                binding: compiledBinding
+                binding: compiledBinding,
+                steering: steering
             )
         )
         return compiled
@@ -391,7 +399,8 @@ enum PromptCompiler {
             shotId: recipe.binding.shotId,
             shot: try currentShotProjection(editor: editor, shotId: recipe.binding.shotId),
             preserveCompositionOverride: preserveCompositionOverride,
-            modelCatalog: modelCatalog, frameRole: recipe.binding.frameRole
+            modelCatalog: modelCatalog, frameRole: recipe.binding.frameRole,
+            steering: recipe.steering
         )
     }
 
@@ -401,7 +410,8 @@ enum PromptCompiler {
               validate(token: token, text: text, modelId: modelId, binding: recipe.binding) else { return nil }
         return GenerationCompileRecipe(intent: recipe.intent, setting: recipe.setting, lighting: recipe.lighting,
             style: recipe.style, preserveComposition: recipe.preserveComposition, styleFingerprint: recipe.binding.styleFingerprint,
-            medium: recipe.medium.isEmpty ? nil : recipe.medium)
+            medium: recipe.medium.isEmpty ? nil : recipe.medium,
+            steering: recipe.steering.isEmpty ? nil : recipe.steering)
     }
 
     @MainActor
@@ -849,8 +859,9 @@ enum PromptCompiler {
             endState: execution.endState.summary,
             blocking: blocking,
             timedActionBeats: execution.timedActionBeats,
-            continuityLocks: execution.continuityLocks + musicvideoDirectives,
-            transitionIntent: execution.transitionIntent
+            continuityLocks: execution.continuityLocks,
+            transitionIntent: execution.transitionIntent,
+            packDirectives: musicvideoDirectives
         )
     }
 

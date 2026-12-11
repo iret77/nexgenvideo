@@ -815,6 +815,12 @@ final class AgentService {
                         ? dialogChoiceSelections
                         : result.selectedOptionIDs
                 )
+                try editor.pipelineAgentHarness.recordTechniqueDecision(
+                    dialog,
+                    result: result,
+                    selectedOptionIDs: result.selectedOptionIDs.isEmpty ? dialogChoiceSelections : result.selectedOptionIDs,
+                    editor: editor
+                )
             } catch {
                 dialogSubmissionError = error.localizedDescription
                 return
@@ -4043,7 +4049,10 @@ final class AgentService {
             return .hostOwned(interfaceLanguage: language, tools: toolExecutor == nil ? [] : ToolDefinitions.all)
         }
         let resolved: PipelineAgentHarness.RuntimeContext
+        var knowledgeRevision = ProductionKnowledgeRevisionV1.legacy
         if let dataRoot = DataRootResolver.dataRoot(of: workingRoot) {
+            do { knowledgeRevision = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot) }
+            catch { throw ToolError("The project's production knowledge pin is unreadable. Reopen the project before continuing.") }
             let timeline = editor.timeline
             let resolver = editor.mediaResolver.snapshot()
             let prepared: PipelineProductionRuntimeContext.Prepared?
@@ -4102,6 +4111,7 @@ final class AgentService {
         }
         return .hostOwned(
             interfaceLanguage: language,
+            knowledgeRevision: knowledgeRevision,
             pack: pack,
             phaseInstructions: resolved.instructions
         )

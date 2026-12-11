@@ -200,6 +200,47 @@ public enum ProductionProfileGuidance {
         }.joined(separator: "\n\n")
     }
 
+    /// Phase guidance for a project's knowledge revision. A revision without the economy doctrine
+    /// gets `instructions(for:profiles:)` unchanged. Under the economy doctrine the plan stays
+    /// complete and approved; only the phases that steer prompt text state what a prompt projects.
+    public static func instructions(
+        for phase: String,
+        profiles: [ProductionProfile],
+        revision: ProductionKnowledgeRevisionV1
+    ) -> String {
+        guard revision.appliesEconomyDoctrine else {
+            return instructions(for: phase, profiles: profiles)
+        }
+        return profiles.compactMap { profile in
+            guard let body = economyGuidance(profile.id, phase: phase) ?? guidance(profile.id, phase: phase) else {
+                return nil
+            }
+            return "## Core production profile: \(profile.id.rawValue)\n\(body)"
+        }.joined(separator: "\n\n")
+    }
+
+    /// Economy-doctrine replacements (skill 3.6.0 rules 4, 6, 7 and 12f); every other phase keeps
+    /// its `guidance(_:phase:)` text.
+    private static func economyGuidance(_ id: ProductionProfileID, phase: String) -> String? {
+        guard id == .generativeFilm else { return nil }
+        switch phase {
+        case "production_design":
+            return """
+            Define the style layer before shots: visual vocabulary, mood, color language, lighting intent, and continuity requirements. Offer conventions (color script, genre defaults, recipes) as Crew choices marked ASSUMED until the director confirms them. Keep character sheets, location geometry, reverse views, and prop sheets in the later Bible phase.
+            """
+        case "shotlist":
+            return """
+            Give every generated or AI-enhanced shot a production_plan; imported shots omit it. Preserve the requested duration, visible entities, identity locks, reference jobs, mode, resolution, aspect ratio, and audio intent without reducing them to a lowest-common-denominator model. Plan those demands against the selected route's effective capability profile. Keep one primary action and one coherent camera plan. Every production_plan.blocking_anchors value must exactly name one of that shot's visible_zones or prop_refs entries. Keep visual_prompt to one present-tense sentence describing only the concrete frame-zero subject state: identity, pose, weight, gaze, hands, and impending movement vector. Camera, composition, blocking anchors, continuity, and action stay in their structured fields. Rate renderability green/yellow/red; explicitly assess readable in-frame text, mirrors/reflections, fine hand actions, close eating/drinking, dense face crowds, continuous fights, physics showcases, vehicle mechanics, identity drift, lip sync, duration, camera movement, and complex interactions. Add a rescue cut for every yellow/red shot and record continuity locks; record a match-action cue where a cut depends on it, since match cuts are made in the edit. These fields are approved plan truth, not prompt text: a video prompt states the action, its end state, the scene and each reference's job, and carries camera, continuity locks, match-action cue or rescue cut only through a recorded steering reason.
+            """
+        case "render":
+            return """
+            Render from the approved shot plan and anchors. The compiled prompt states the beat once: the approved action in order, its end state, the scene and the job of each reference. Camera, continuity locks, match-action cue and rescue cut enter it only through compile_prompt steering with a recorded reason: the canon says it, a deliberate look needs exactly that control, or a failed batch of this take showed the model failing on that axis. Use the planned rescue cut rather than improvising when a risky shot fails.
+            """
+        default:
+            return nil
+        }
+    }
+
     private static func guidance(_ id: ProductionProfileID, phase: String) -> String? {
         if id == .generativeFilm {
             switch phase {

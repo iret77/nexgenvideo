@@ -301,8 +301,9 @@ enum ToolDefinitions {
                             "treatment_path",
                             "storyboard_mode",
                             "storyboard_input",
+                            "production_technique",
                         ],
-                        "description": "Declares a phase-owned bounded decision. Required for Audio Analysis decisions, the initial Treatment path choice, the initial Storyboard creation-mode choice, and the single Storyboard text intake after user_supplied.",
+                        "description": "Declares a phase-owned bounded decision. Required for Audio Analysis decisions, the initial Treatment path choice, the initial Storyboard creation-mode choice, the single Storyboard text intake after user_supplied, and the prompting technique choice when the phase context asks for it.",
                     ],
                     "textField": [
                         "type": "object",
@@ -453,6 +454,21 @@ enum ToolDefinitions {
                     "style": ["type": "string", "description": "Optional English visual-style context for shotId=\"none\"; ignored for a planned shot."],
                     "model": ["type": "string", "description": "Target model id from list_models — limits and dialect are model-specific."],
                     "shotId": ["type": "string", "description": "REQUIRED. The shotlist shot being rendered (e.g. 's003'), or \"none\" when this prompt belongs to no shot. A shot id projects the shot's structured camera + framing into the prompt from the spec and runs the compliance drift linter; \"none\" does neither."],
+                    "steering": [
+                        "type": "array",
+                        "maxItems": PromptSteeringAxisV1.allCases.count,
+                        "description": "Planned video shots in projects on production knowledge 3.6.0 only. The prompt states the approved action, scene, blocking and end state; camera, continuity locks, match-action cue and rescue cut are model-owned axes, stated only when listed here with a recorded reason. One entry per axis. Rejected for older projects, which state every plan directive.",
+                        "items": [
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": [
+                                "axis": ["type": "string", "enum": PromptSteeringAxisV1.allCases.map(\.rawValue)],
+                                "reason": ["type": "string", "enum": PromptSteeringReasonV1.allCases.map(\.rawValue), "description": "canon: the canon says it in so many words; deliberate_look: the look needs exactly that control; failed_batch: a failed batch of this take showed the model doing that one thing against the canon."],
+                                "basis": ["type": "string", "description": "The canon line, the look decision or the failed batch the reason rests on."],
+                            ],
+                            "required": ["axis", "reason", "basis"],
+                        ],
+                    ],
                 ],
                 required: ["intent", "model", "shotId"]
             )

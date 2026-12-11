@@ -845,6 +845,9 @@ final class PipelineAgentHarness {
             declaredBinding: editor.declaredPluginBinding,
             declaredProductionContract: editor.declaredProductionContract
         )
+        if dialog.workflowDecision == .productionTechnique, prepared.contract == nil {
+            throw ToolError("The prompting technique belongs to a production workflow.")
+        }
         guard let contract = prepared.contract, let manifest = prepared.manifest else { return }
         if let running = editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: dataRoot) {
             throw ToolError("Wait for \(PhaseDisplay.label(running)) to finish before presenting a workflow decision.")
@@ -868,7 +871,14 @@ final class PipelineAgentHarness {
                 "Complete the host-owned \(step.title) card before presenting another decision."
             )
         }
+        if dialog.workflowDecision == .productionTechnique {
+            try PipelineTechniqueDecision.guardPresentation(dialog, phase: phase, dataRoot: dataRoot)
+            return
+        }
         guard prepared.packName == "musicvideo" || contract.manifest.contractID == "core.production.v2" else { return }
+        if phase == "treatment", dialog.workflowDecision == .treatmentPath {
+            try PipelineTechniqueDecision.requireRecordedBeforeTreatment(dataRoot: dataRoot)
+        }
         switch phase {
         case "project_init":
             throw ToolError(
