@@ -1,0 +1,422 @@
+{
+  "schema": "lint-prompt-conformance/v1",
+  "script": "docs/production-knowledge/ai-film-production-3.6/scripts/lint_prompt.py.source.txt",
+  "scriptSHA256": "4bd1699348891b0d5247f6c77d199bc8f44f2667bcc123f4a587d232b01fb265",
+  "cases": [
+    {
+      "name": "worked-example-3b-caption-spine",
+      "covers": "technique A, fences, title-sentence duration, @tag numerals, closing negation, 6-gram double mention",
+      "prompt": "```\nCreate a 10-second stylized 3D animated short inside the dark lamp room of a lighthouse on a rainy night.\nSTYLE: matte rendered materials, soft global illumination, cold window light, wet reflective floorboards, shallow depth of field, hushed mood, slow deliberate motion, room-tone sound.\n@cat is a small grey tabby cat with wet clumped fur, a white chest patch, green eyes and a notch in its left ear. Keep the cat visually consistent throughout.\n@anchor_1A is the exact background and the opening composition: the brass lever on the right wall, the half-open hatch on the left wall, rain-streaked windows and the unlit lamp above. @anchor_1B is the exact framing of the lever insert.\nCamera: low, at the height of the cat's shoulders, looking across the floorboards toward the lever; the camera holds still.\n0–4 s, medium-wide: the cat drops from the hatch onto the floorboards, shakes the rain off and looks up at the lamp; the lever stays down; rain drums on the glass.\n4–7 s, close-up on the lever: the cat rears into frame and pushes the lever with its forepaws and its whole body until the lever tips up with a heavy clunk, and a warm glow blooms from above.\n7–10 s, medium-wide: the cat settles onto its haunches and looks up at the lamp; its ears rise and it goes still; a low hum joins the rain.\nEnd with the cat seated and still beneath the lamp, the room warm amber.\nNo dialogue, no subtitles, no text, no music. Maintain the same look throughout.\n```\n",
+      "music_bleed": false,
+      "expected": {
+        "technique": "A",
+        "words": 256,
+        "negations": 1,
+        "music_bleed": false,
+        "music_statements": 0,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 1,
+        "timeline": "consecutive, 3 beats, 10 s",
+        "duration": 10,
+        "fails": [],
+        "findings": [
+          [
+            "negation",
+            "No dialogue, no subtitles, no text, no music."
+          ],
+          [
+            "CHECK double mention ('and looks up at the lamp' also in: 0–4 s, medium-wide: the cat drops from the hatch onto the floorboards, shakes the rain off and looks up at the lamp; the lever stays down; rain drums on the glass.; the End with / ENDING STATE sentence restates the last frame by contract)",
+            "7–10 s, medium-wide: the cat settles onto its haunches and looks up at the lamp; its ears rise and it goes still; a low hum joins the rain."
+          ]
+        ],
+        "lint_row": "words 256 · negations 1/1 · numerals outside TC 0/0 · absolute measures 0/0 · double mentions <CHECK 1> · contradictions <read: 12h checks 1, 5, 6> · beats complete"
+      }
+    },
+    {
+      "name": "worked-example-4-extension",
+      "covers": "technique A extension: '@Video 1' and '10 seconds' are not numbers",
+      "prompt": "Extend @Video 1 forward for 10 seconds, directly continued from its last frame: the seated cat beneath the lit lamp, the lever up, the room warm amber, rain on the glass.\nSTYLE: matte rendered materials, soft global illumination, warm lamp light, wet reflective floorboards, shallow depth of field, hushed mood, slow deliberate motion, room-tone sound.\n@cat is the same small grey tabby cat with wet clumped fur, a white chest patch and green eyes. Keep the cat visually consistent throughout.\n@loc_lamproom_rev is the exact background of the second shot, the room seen from the lamp side.\n0–4 s, medium: the cat blinks slowly in the warm light and breathes out; its tail settles; the low hum and the rain continue.\n4–10 s, wide from the lamp side, low: the beam begins a slow rotation overhead and its sweep passes across the cat's face; the cat's ears lift and it follows the beam with its eyes; a slow mechanical turning joins the hum.\nEnd with the cat watching the turning beam and a slow fade to black.\nNo dialogue, no subtitles, no text, no music. Maintain the same look throughout.\n",
+      "music_bleed": false,
+      "expected": {
+        "technique": "A",
+        "words": 189,
+        "negations": 1,
+        "music_bleed": false,
+        "music_statements": 0,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "consecutive, 2 beats, 10 s",
+        "duration": 10,
+        "fails": [],
+        "findings": [
+          [
+            "negation",
+            "No dialogue, no subtitles, no text, no music."
+          ]
+        ],
+        "lint_row": "words 189 · negations 1/1 · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats complete"
+      }
+    },
+    {
+      "name": "worked-example-3-block-structure",
+      "covers": "technique B: one ban per governing block, ACTIVE REFERENCES, FORMAT MODE duration, SHOT labels, TC points, look-control numerals, restated shot ranges",
+      "prompt": "SCENE CONTEXT: Night, rain, lamp room of a lighthouse. @cat has just slipped in through the hatch and will push the brass lever to relight the dark lamp above.\nACTIVE REFERENCES: @anchor_1A is the opening composition of SHOT 1 (0.0–4.0 s) and of SHOT 3 (7.0–10.0 s); the take opens already in motion. @anchor_1B is the opening composition of SHOT 2, from the HARD CUT at 4.0 s onward. @cat controls only the cat — small grey tabby, wet clumped fur, white chest patch, green eyes, one notch in the left ear. 100% matches the reference. @loc_lamproom controls only the set. 100% matches the reference. @prop_lever controls only the lever — shape, state: down. 100% matches the reference.\nLOCATION MAP: foreground wet floorboards; midground the brass lever on the right wall, the hatch on the left wall; background rain-streaked windows, the dark lamp above centre. Camera in the rear-left corner of the room.\nFIRST FRAME/BLOCKING: the cat mid-squeeze through the half-open hatch, body toward frame centre, gaze up at the lamp.\nFORMAT MODE: sequential cuts, three shots, 10 s total — Shot 1 0.0–4.0 s, Shot 2 4.0–7.0 s, Shot 3 7.0–10.0 s.\nOPTICS: Shots 1 and 3 medium-wide at 63°; Shot 2 close-up at 47°; soft rounded rendering.\nCAMERA: Shots 1 and 3 static, lens at the height of the cat's shoulders; Shot 2 static, lens level with the lever and close enough that the lever fills the frame's height.\nACTION: SHOT 1 (0.0–4.0 s): the cat lands on the floorboards, shakes rain off in two shakes — droplets catch the window light — then looks up at the lamp. HARD CUT; the cat's pose at the end of Shot 1 exactly matches its start in Shot 2. SHOT 2 (4.0–7.0 s): the cat rears up and pushes the brass lever with both forepaws and its whole body weight; the lever tips up with one heavy clunk; only then a warm glow blooms from above. HARD CUT. SHOT 3 (7.0–10.0 s): the cat settles onto its haunches in the amber light, eyes widening, ears rising, and goes still.\nLIGHTING: Shot 1 one cold key from the windows screen-right, 8500K, low exposure, the cat's far side in shadow; from the ignition in Shot 2 a warm 3200K top light, brighter than the window key, contact shadows under the cat.\nAUDIO: <rain on glass, continuous> <two wet shakes> <one heavy metallic clunk at 6.0 s> <low warm hum from the lamp from 6.0 s> No music, no BGM — room tone and effects only.\nENDING STATE: cat seated on its haunches facing the lit lamp, lever up, room in warm amber, rain continuing on the glass.\nSTYLE: stylized 3D animated-feature look, matte rendered materials, soft global illumination; clean, grain-free image.\nPOSITIVE LOCKS: exactly one cat in every frame.\n",
+      "music_bleed": false,
+      "expected": {
+        "technique": "B",
+        "words": 461,
+        "negations": 1,
+        "music_bleed": false,
+        "music_statements": 0,
+        "numerals_outside_tc": 4,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "consecutive, 3 beats, 10 s",
+        "duration": 10,
+        "fails": [],
+        "findings": [
+          [
+            "negation",
+            "<rain on glass, continuous> <two wet shakes> <one heavy metallic clunk at 6.0 s> <low warm hum from the lamp from 6.0 s> No music, no BGM — room tone and effects only."
+          ],
+          [
+            "CHECK numeral 63 — a look control named in Crew choices, or a fault",
+            "OPTICS:   medium-wide at 63°;   close-up at 47°; soft rounded rendering."
+          ],
+          [
+            "CHECK numeral 47 — a look control named in Crew choices, or a fault",
+            "OPTICS:   medium-wide at 63°;   close-up at 47°; soft rounded rendering."
+          ],
+          [
+            "CHECK numeral 8500 — a look control named in Crew choices, or a fault",
+            "LIGHTING:   one cold key from the windows screen-right, 8500K, low exposure, the cat's far side in shadow; from the ignition in   a warm 3200K top light, brighter than the window key, contact shadows under the cat."
+          ],
+          [
+            "CHECK numeral 3200 — a look control named in Crew choices, or a fault",
+            "LIGHTING:   one cold key from the windows screen-right, 8500K, low exposure, the cat's far side in shadow; from the ignition in   a warm 3200K top light, brighter than the window key, contact shadows under the cat."
+          ]
+        ],
+        "lint_row": "words 461 · negations 1/1 · numerals outside TC 4/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats complete"
+      }
+    },
+    {
+      "name": "technique-c-list-and-prior-ban",
+      "covers": "technique C: the MUST NOT APPEAR list counts once, a ban before it counts on its own",
+      "prompt": "MASTER STYLE: hand-painted gouache storybook look, visible brush texture, warm paper grain.\nA small fox trots across a snowy clearing toward a lit cabin. Never show the fox's teeth.\n0–3 s: the fox steps out of the pines and pauses, ears up.\n3–6 s: the fox trots to the cabin door and sits.\nEnd with the fox seated at the door in the warm window light.\nMUST NOT APPEAR: photoreal fur, text, logos, extra animals.\n",
+      "music_bleed": false,
+      "expected": {
+        "technique": "C",
+        "words": 75,
+        "negations": 2,
+        "music_bleed": false,
+        "music_statements": 0,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "consecutive, 2 beats, 6 s",
+        "duration": null,
+        "fails": [
+          "negations 2/1"
+        ],
+        "findings": [
+          [
+            "negation",
+            "Never show the fox's teeth."
+          ],
+          [
+            "negation",
+            "MUST NOT APPEAR: photoreal fur, text, logos, extra animals."
+          ]
+        ],
+        "lint_row": "words 75 · negations 2/1 · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats complete"
+      }
+    },
+    {
+      "name": "music-bleed-escalation",
+      "covers": "--music-bleed: every music statement counts as one negation together",
+      "prompt": "Create an 8-second stylized 3D short in a quiet workshop at dusk.\n0–4 s, medium: the clockmaker sets the last gear into the clock; the clock stays silent; a soft tick begins.\n4–8 s, close-up: the hands begin to turn and the pendulum swings; the tick steadies, no music.\nEnd with the clock running in the amber lamp light.\nNo dialogue, no subtitles, no music. No score, room tone only.\n",
+      "music_bleed": true,
+      "expected": {
+        "technique": "A",
+        "words": 70,
+        "negations": 1,
+        "music_bleed": true,
+        "music_statements": 3,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "consecutive, 2 beats, 8 s",
+        "duration": 8,
+        "fails": [],
+        "findings": [
+          [
+            "music exclusion (--music-bleed: all statements count as one negation)",
+            "4–8 s, close-up: the hands begin to turn and the pendulum swings; the tick steadies, no music."
+          ],
+          [
+            "music exclusion (--music-bleed: all statements count as one negation)",
+            "No dialogue, no subtitles, no music."
+          ],
+          [
+            "music exclusion (--music-bleed: all statements count as one negation)",
+            "No score, room tone only."
+          ]
+        ],
+        "lint_row": "words 70 · negations 1/1 (music-bleed escalation: the music exclusion stated 3×, counted once) · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats complete"
+      }
+    },
+    {
+      "name": "music-restated-without-flag",
+      "covers": "without --music-bleed a restated music exclusion fails",
+      "prompt": "Create an 8-second stylized 3D short in a quiet workshop at dusk.\n0–4 s, medium: the clockmaker sets the last gear into the clock; the clock stays silent; a soft tick begins.\n4–8 s, close-up: the hands begin to turn and the pendulum swings; the tick steadies, no music.\nEnd with the clock running in the amber lamp light.\nNo dialogue, no subtitles, no music. No score, room tone only.\n",
+      "music_bleed": false,
+      "expected": {
+        "technique": "A",
+        "words": 70,
+        "negations": 3,
+        "music_bleed": false,
+        "music_statements": 0,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "consecutive, 2 beats, 8 s",
+        "duration": 8,
+        "fails": [
+          "negations 3/1"
+        ],
+        "findings": [
+          [
+            "negation",
+            "4–8 s, close-up: the hands begin to turn and the pendulum swings; the tick steadies, no music."
+          ],
+          [
+            "negation",
+            "No dialogue, no subtitles, no music."
+          ],
+          [
+            "negation",
+            "No score, room tone only."
+          ]
+        ],
+        "lint_row": "words 70 · negations 3/1 · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats complete"
+      }
+    },
+    {
+      "name": "absolute-measures-and-false-friends",
+      "covers": "digit and number-word measures fail; 'steps back' and '3 min' are false friends; numerals are CHECK",
+      "prompt": "Create a 6-second shot on a pier at dawn.\n0–6 s, wide: the fisherman walks 20 m along the pier, takes two steps back from the edge and stops five metres from the lamp post; the gull lifts off after 3 min.\nEnd with the fisherman standing still beside the lamp post.\n",
+      "music_bleed": false,
+      "expected": {
+        "technique": "A",
+        "words": 52,
+        "negations": 0,
+        "music_bleed": false,
+        "music_statements": 0,
+        "numerals_outside_tc": 2,
+        "absolute_measures": 2,
+        "double_mention_candidates": 0,
+        "timeline": "consecutive, 1 beats, 6 s",
+        "duration": 6,
+        "fails": [
+          "absolute measures 2/0"
+        ],
+        "findings": [
+          [
+            "CHECK numeral 20 — a look control named in Crew choices, or a fault",
+            ", wide: the fisherman walks 20 m along the pier, takes two steps back from the edge and stops five metres from the lamp post; the gull lifts off after 3 min."
+          ],
+          [
+            "CHECK numeral 3 — a look control named in Crew choices, or a fault",
+            ", wide: the fisherman walks 20 m along the pier, takes two steps back from the edge and stops five metres from the lamp post; the gull lifts off after 3 min."
+          ],
+          [
+            "absolute measure '20 m' — write a visible relation between two things in the frame (SKILL rule 7)",
+            "0–6 s, wide: the fisherman walks 20 m along the pier, takes two steps back from the edge and stops five metres from the lamp post; the gull lifts off after 3 min."
+          ],
+          [
+            "absolute measure 'five metres' — write a visible relation between two things in the frame (SKILL rule 7)",
+            "0–6 s, wide: the fisherman walks 20 m along the pier, takes two steps back from the edge and stops five metres from the lamp post; the gull lifts off after 3 min."
+          ]
+        ],
+        "lint_row": "words 52 · negations 0/1 · numerals outside TC 2/0 · absolute measures 2/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats complete"
+      }
+    },
+    {
+      "name": "timeline-gap",
+      "covers": "a gap breaks the chain before the take's duration",
+      "prompt": "Create a 10-second shot in a greenhouse at noon.\n0–3 s, medium: the gardener lifts the watering can.\n4–7 s, close-up: water beads on the leaves.\n7–10 s, wide: the gardener steps away from the bench.\nEnd with the gardener at the door.\n",
+      "music_bleed": false,
+      "expected": {
+        "technique": "A",
+        "words": 43,
+        "negations": 0,
+        "music_bleed": false,
+        "music_statements": 0,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "the beats run consecutively to 3 s, the take is 10 s — a gap, or a beat missing",
+        "duration": 10,
+        "fails": [
+          "beats: the beats run consecutively to 3 s, the take is 10 s — a gap, or a beat missing"
+        ],
+        "findings": [],
+        "lint_row": "words 43 · negations 0/1 · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK: the beats run consecutively to 3 s, the take is 10 s — a gap, or a beat missing>"
+      }
+    },
+    {
+      "name": "timeline-reversed-without-zero",
+      "covers": "a beat ending before it starts and no beat at 0 s; FORMAT MODE duration",
+      "prompt": "FORMAT MODE: single shot, 6 s total.\nACTION: 2–4 s the lantern swings; 5–3 s the flame gutters.\nENDING STATE: the lantern hangs still.\n",
+      "music_bleed": false,
+      "expected": {
+        "technique": "B",
+        "words": 24,
+        "negations": 0,
+        "music_bleed": false,
+        "music_statements": 0,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "beat 5–3 ends before it starts; no beat starts at 0 s (first range found: 2–4)",
+        "duration": 6,
+        "fails": [
+          "beats: beat 5–3 ends before it starts; no beat starts at 0 s (first range found: 2–4)"
+        ],
+        "findings": [],
+        "lint_row": "words 24 · negations 0/1 · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK: beat 5–3 ends before it starts; no beat starts at 0 s (first range found: 2–4)>"
+      }
+    },
+    {
+      "name": "block-structure-music-bleed-shared-block",
+      "covers": "technique B with --music-bleed: a block already counted for another ban carries the music exclusion without a second count",
+      "prompt": "SCENE CONTEXT: A rooftop garden at night, light rain.\nFIRST FRAME/BLOCKING: the cellist sits under the awning, bow raised.\nACTION: 0–5 s the cellist draws one long note; the rain thickens.\nAUDIO: <rain on the awning> <one long cello note> No music bed, no score. Never any voices.\nENDING STATE: the bow rests on the strings.\n",
+      "music_bleed": true,
+      "expected": {
+        "technique": "B",
+        "words": 56,
+        "negations": 1,
+        "music_bleed": true,
+        "music_statements": 1,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "consecutive, 1 beats, 5 s",
+        "duration": null,
+        "fails": [],
+        "findings": [
+          [
+            "negation",
+            "Never any voices."
+          ],
+          [
+            "music exclusion (--music-bleed: all statements count as one negation)",
+            "<rain on the awning> <one long cello note> No music bed, no score."
+          ]
+        ],
+        "lint_row": "words 56 · negations 1/1 (music-bleed escalation: the music exclusion stated 1×, counted once) · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats complete"
+      }
+    },
+    {
+      "name": "block-structure-bans-per-block",
+      "covers": "technique B counts governing blocks, not sentences",
+      "prompt": "SCENE CONTEXT: A ferry deck at dawn, no other passengers.\nACTION: 0–4 s the woman walks to the rail. She does not look back. She never stops walking.\nAUDIO: gulls and engine hum. No music.\nENDING STATE: the woman at the rail, the coast behind her.\nPOSITIVE LOCKS: exactly one woman on deck, never a second figure.\n",
+      "music_bleed": false,
+      "expected": {
+        "technique": "B",
+        "words": 57,
+        "negations": 4,
+        "music_bleed": false,
+        "music_statements": 0,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "consecutive, 1 beats, 4 s",
+        "duration": null,
+        "fails": [
+          "negations 4/1"
+        ],
+        "findings": [
+          [
+            "negation",
+            "A ferry deck at dawn, no other passengers."
+          ],
+          [
+            "negation",
+            "She does not look back."
+          ],
+          [
+            "negation",
+            "She never stops walking."
+          ],
+          [
+            "negation",
+            "No music."
+          ],
+          [
+            "negation",
+            "exactly one woman on deck, never a second figure."
+          ]
+        ],
+        "lint_row": "words 57 · negations 4/1 · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats complete"
+      }
+    },
+    {
+      "name": "crlf-quotes-reference-line-exceptions",
+      "covers": "CRLF lines and a language-tagged fence; quoted dialogue is never a ban; a reference-line clause is CHECK; 2D, @tags, @Image n, the vendor lock string and 'at 4 s' are not numbers; a repeated sentence",
+      "prompt": "```text\r\nCreate a 5-second 2D animated shot of @hero_2 in the library.\r\n@hero_2 is the girl from the reference sheet; keep her face only, do not reuse its background.\r\n@Image 3 is the library set. 100% matches the reference.\r\n0–5 s, medium: the girl whispers \"No, not yet\" and closes the book, then looks up at 4 s; the lamp burns at 3200K.\r\nThe girl closes the old book and looks up at the lamp.\r\nThe girl closes the old book and looks up at the lamp.\r\nEnd with the girl looking up at the lamp.\r\n```\r\n",
+      "music_bleed": false,
+      "expected": {
+        "technique": "A",
+        "words": 95,
+        "negations": 0,
+        "music_bleed": false,
+        "music_statements": 0,
+        "numerals_outside_tc": 1,
+        "absolute_measures": 0,
+        "double_mention_candidates": 1,
+        "timeline": "consecutive, 1 beats, 5 s",
+        "duration": 5,
+        "fails": [],
+        "findings": [
+          [
+            "CHECK reference-line clause (scoping = not counted; exclusion after a non-transfer = counts once)",
+            "@hero_2 is the girl from the reference sheet; keep her face only, do not reuse its background."
+          ],
+          [
+            "CHECK numeral 3200 — a look control named in Crew choices, or a fault",
+            ", medium: the girl whispers \"No, not yet\" and closes the book, then looks up  ; the lamp burns at 3200K."
+          ],
+          [
+            "CHECK double mention (sentence repeated; the End with / ENDING STATE sentence restates the last frame by contract)",
+            "The girl closes the old book and looks up at the lamp."
+          ]
+        ],
+        "lint_row": "words 95 · negations 0/1 · numerals outside TC 1/0 · absolute measures 0/0 · double mentions <CHECK 1> · contradictions <read: 12h checks 1, 5, 6> · beats complete"
+      }
+    },
+    {
+      "name": "no-timecodes",
+      "covers": "a prompt without timecodes passes with the beats left to reading",
+      "prompt": "A lone kite drifts over the dunes in the late afternoon wind.\nThe string goes slack and the kite settles on the sand.\n",
+      "music_bleed": false,
+      "expected": {
+        "technique": "A",
+        "words": 23,
+        "negations": 0,
+        "music_bleed": false,
+        "music_statements": 0,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "no timecode beats found",
+        "duration": null,
+        "fails": [],
+        "findings": [],
+        "lint_row": "words 23 · negations 0/1 · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK: no timecodes>"
+      }
+    }
+  ]
+}
