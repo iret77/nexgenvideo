@@ -5,13 +5,8 @@ name: Client metadata document
 # client_id to authorization servers that advertise client_id_metadata_document_supported, so it
 # must be live before a release that signs in with it. GitHub Pages serves it as application/json;
 # raw.githubusercontent.com would serve text/plain. Needs Settings > Pages > Source: GitHub Actions.
+# Dispatched manually (repo policy: only source checks start automatically).
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - 'pages/**'
-      - '.github/workflows/pages.yml'
   workflow_dispatch:
 
 permissions:
