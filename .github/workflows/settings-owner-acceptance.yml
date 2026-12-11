@@ -123,9 +123,10 @@ jobs:
                    dict(id="packresume172100", scale=1, family="packresume172"),
                    dict(id="packresume172125", scale=1.25, family="packresume172"),
                    dict(id="packresume172150", scale=1.5, family="packresume172")]
-          # Minutes: the inner native limit plus teardown, a retained 1.68 GB runtime restore (max 873 s observed on macrunner) and setup.
+          # Minutes: the inner native limit plus teardown, setup and the restore. The restore fetches the 1.68 GB runtime and
+          # the 1.94 GB bpy corresponding source; it took up to 1200 s on macrunner (Build 173), so its limit only catches a hang.
           native_minutes = dict(settings=8, packrecovery=8, packresume172=14)
-          restore_minutes, setup_minutes = 20, 8
+          restore_minutes, setup_minutes = 45, 8
           for case in cases:
               resume = case["family"] == "packresume172"
               case["baseline_profile"] = "known-preview172-approved-resume" if resume else "stable-compatible"
