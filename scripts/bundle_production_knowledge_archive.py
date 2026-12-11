@@ -40,7 +40,8 @@ def folded(text):
     return [token for token in re.split(r"[^0-9a-z]+", text.lower()) if token]
 
 
-def bundle(version):
+def build(version):
+    """The archive file name and its exact bytes for one corpus version; writes nothing."""
     src = CORPORA[version]
     read = lambda name: json.loads((src / name).read_text())
     inventory = read("inventory.json")
@@ -265,8 +266,12 @@ def bundle(version):
         readPlans=read_plans,
         locators=[dict(citation=c, recordID=locators[c]) for c in sorted(locators)])
     data = (json.dumps(archive, ensure_ascii=False, indent=1) + "\n").encode()
+    return "ai-film-production-%s.json" % version, data, archive["inventory"]
+
+
+def bundle(version):
+    name, data, inventory = build(version)
     DESTINATION.mkdir(parents=True, exist_ok=True)
-    name = "ai-film-production-%s.json" % version
     (DESTINATION / name).write_bytes(data)
     manifest_path = DESTINATION / "manifest.json"
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else dict(
@@ -276,7 +281,7 @@ def bundle(version):
     entries.append(dict(sourceVersion=version, path=name, sha256=hashlib.sha256(data).hexdigest()))
     manifest["archives"] = sorted(entries, key=lambda a: a["sourceVersion"])
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
-    print("Bundled %s: %d records %s" % (version, len(records), json.dumps(archive["inventory"], sort_keys=True)))
+    print("Bundled %s: %d records %s" % (version, sum(inventory.values()), json.dumps(inventory, sort_keys=True)))
 
 
 if __name__ == "__main__":
