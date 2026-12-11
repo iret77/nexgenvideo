@@ -1,8 +1,7 @@
 import Foundation
 import NexGenEngine
 
-/// The prompting technique in the phase context: the offer while it is open, and the session constant
-/// read at every session open once it is recorded (W9).
+/// The technique offer while it is open, then the session constant read at every session open (W9).
 enum ProductionTechniqueContext {
     static func prompt(dataRoot: URL, phase: String) throws -> String? {
         let revision = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot)

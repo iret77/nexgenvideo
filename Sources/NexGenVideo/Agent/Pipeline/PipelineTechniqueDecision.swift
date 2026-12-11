@@ -16,8 +16,7 @@ enum PipelineTechniqueDecision {
         let answer: ProductionTechniqueDecisionV1.Answer
     }
 
-    /// The menu line: one single-select section with A, B and C, the recommended technique first, its
-    /// reason as the intro, and optionally the unsure director's test toggle. Returns the recommendation.
+    /// The SKILL rule-4 menu line; returns the recommended technique, which comes first.
     @discardableResult
     static func validate(_ dialog: AgentDialog) throws -> ProductionTechniqueV1 {
         let menu = Set(ProductionTechniqueV1.allCases.map(\.rawValue))

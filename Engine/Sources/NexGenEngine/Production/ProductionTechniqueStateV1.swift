@@ -64,8 +64,7 @@ public struct ProductionTechniqueDecisionV1: Codable, Sendable, Equatable {
     public let changesTechnique: Bool
 }
 
-/// The project's prompting technique (production bible B1): one per project, never switched per prompt,
-/// changed only by a recorded decision. Only projects pinned to a knowledge revision with the menu have one.
+/// The project's prompting technique (bible B1), changed only by a recorded decision.
 public struct ProductionTechniqueStateV1: Codable, Sendable, Equatable {
     public static let schemaVersion = "production-technique/v1"
     public static let filename = "production-technique.json"
@@ -160,8 +159,7 @@ public enum ProductionTechniqueStoreV1 {
         try load(dataRoot: dataRoot)?.current?.technique
     }
 
-    /// The technique a video prompt is compiled in: nil for a project whose revision has no menu; a project
-    /// with the menu must have recorded one.
+    /// Nil for a revision without the menu; a project with the menu must have recorded a technique.
     public static func requireForCompile(dataRoot: URL) throws -> ProductionTechniqueV1? {
         guard try offersMenu(dataRoot: dataRoot) else { return nil }
         guard let technique = try technique(dataRoot: dataRoot) else {
@@ -177,9 +175,7 @@ public enum ProductionTechniqueStoreV1 {
         try load(dataRoot: dataRoot)?.compilerFingerprint
     }
 
-    /// Records the director's answer. Repeating the decision in force records nothing; confirming an
-    /// ASSUMED technique appends a confirmation; any other technique is a change that needs the
-    /// director's confirmed answer and a reason, and makes earlier compiled prompts stale.
+    /// A repeat records nothing; only the director's confirmed answer may change the technique.
     @discardableResult
     public static func record(
         technique: ProductionTechniqueV1,
