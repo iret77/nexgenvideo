@@ -195,7 +195,7 @@ struct ProductionKnowledgeColdTestTests {
         |---|---|
         | Intent | Mara gives Bram the order; he climbs to the lamp — medium two-shot |
         | Crew choices | Left to the model: framing inside the two-shot, Bram's climb. Decided by the crew: one spoken line with the count lock |
-        | Run in | Higgsfield → MCP → generate_video → Seedance 2.5 · t2v — from reference HF-MCP@2026-12-10 (checked 2026-12-10), not live-checked this session |
+        | Run in | HF-MCP@2026-12-10 · Higgsfield → MCP → generate_video → Seedance 2.5 · t2v · from reference HF-MCP@2026-12-10 (checked 2026-12-10), not live-checked this session; confirm model and mode before running |
         | Lint | words 105 · negations 1/1 · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats complete |
         | Inputs | 1. @mara = character sheet — identity only · 2. @bram = character sheet — identity only |
 

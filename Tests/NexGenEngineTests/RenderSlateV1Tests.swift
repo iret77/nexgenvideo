@@ -12,6 +12,9 @@ struct RenderSlateV1Tests {
         return fixture.prompt
     }
 
+    /// A not-live-checked route in the RECEIPT form `GenerationRouteDeclaration` writes.
+    static let runIn = "HF-MCP@2026-12-10 · Higgsfield → MCP → generate_video → Seedance 2.5 · t2v · from reference HF-MCP@2026-12-10 (checked 2026-12-10), not live-checked this session; confirm model and mode before running"
+
     static func slate(
         prompt: String, authorship: RenderSlateV1.Authorship = .agent,
         settings: [RenderSlateV1.Setting] = [.init(kind: .ratio, value: "16:9"), .init(kind: .resolution, value: "720p"),
@@ -27,7 +30,7 @@ struct RenderSlateV1Tests {
                 leftToModel: ["camera composition inside the named shot sizes", "the cut timing around the insert"],
                 decidedByCrew: ["shot-size words per beat", "one camera line"]
             ),
-            runIn: "Higgsfield → API → Seedance 2.5 → t2v",
+            runIn: runIn,
             settings: settings,
             inputs: [
                 .init(handle: "@cat", what: "cat sheet, wet state", job: "identity only"),
@@ -102,6 +105,8 @@ struct RenderSlateV1Tests {
         #expect(slate.inputsRow.hasPrefix("1. @cat = cat sheet, wet state — identity only · 2. @anchor_1A = "))
         #expect(slate.crewChoices?.row == "Left to the model: camera composition inside the named shot sizes, the cut timing around the insert. Decided by the crew: shot-size words per beat; one camera line.")
         #expect(slate.markdown.contains("| Render ID | `LIGHTCAT_1A__HF-SD25__T2V__P01` |"))
+        #expect(slate.runIn == Self.runIn)
+        #expect(slate.markdown.contains("| Run in | \(Self.runIn) |"))
         #expect(slate.markdown.contains("| Lint | \(expectedRow) |"))
         try slate.validate(prompt: prompt)
     }

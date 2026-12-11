@@ -26,7 +26,10 @@ struct GenerationRenderSlateTests {
     )
 
     /// A video payload for shot `s001` built on the fixture package's route and binding.
-    static func videoPayload(prompt: String, shotID: String = "s001") async throws -> (GenerationPackageV1.Payload, BackendGenerationParams) {
+    /// `routeChecks` replaces the fixture route's catalog checks, so a test fixes the receipt state.
+    static func videoPayload(
+        prompt: String, shotID: String = "s001", routeChecks: [GenerationRouteReceipt.Check]? = nil
+    ) async throws -> (GenerationPackageV1.Payload, BackendGenerationParams) {
         let editor = EditorViewModel()
         let (_, imagePackage) = try await GenerationPackageFixture.prepare(editor: editor)
         #expect(imagePackage.payload.renderSlate == nil)
@@ -61,7 +64,10 @@ struct GenerationRenderSlateTests {
             referenceRoles: [],
             requestParametersJSON: GenerationPackageV1.requestJSON(parameters: parameters, references: []),
             routing: imagePackage.payload.routing,
-            routeReceipt: imagePackage.payload.routeReceipt,
+            routeReceipt: routeChecks.map {
+                GenerationRouteReceipt(target: imagePackage.payload.target, checks: $0,
+                                       capabilitySnapshot: imagePackage.payload.routing?.route.capabilitySnapshot)
+            } ?? imagePackage.payload.routeReceipt,
             estimate: imagePackage.payload.estimate,
             pricingFailure: nil
         )

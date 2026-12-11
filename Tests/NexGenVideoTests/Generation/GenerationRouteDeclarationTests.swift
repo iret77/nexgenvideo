@@ -47,15 +47,17 @@ struct GenerationRouteDeclarationTests {
                                                          operation: "generate_video", knowledge: knowledge())
         #expect(declaration.key == "HF-MCP@2026-12-10")
         #expect(declaration.checks.isEmpty)
-        #expect(declaration.receiptLine.hasSuffix(
-            "· from reference HF-MCP@2026-12-10 (checked 2026-12-10), not live-checked this session; confirm model and mode before running"))
-        #expect(!declaration.receiptLine.contains("live-checked 2026"))
+        #expect(declaration.receiptLine == "HF-MCP@2026-12-10 · Higgsfield → MCP → generate_video → Seedance 2.5 · generate_video"
+            + " · from reference HF-MCP@2026-12-10 (checked 2026-12-10), not live-checked this session;"
+            + " confirm model and mode before running")
 
         // Without the pinned knowledge there is nothing to cite.
         let bare = try GenerationRouteDeclaration(receipt: receipt, modelName: "Seedance 2.5",
                                                   operation: "generate_video", knowledge: nil)
         #expect(bare.state == .unverified)
         #expect(bare.key == nil)
+        #expect(bare.receiptLine == "Higgsfield → MCP → generate_video → Seedance 2.5 · generate_video"
+            + " · not live-checked and no stored receipt for HF-MCP; confirm model and mode before running")
     }
 
     @Test("a route without a ledger receipt in the source is declared unverified, never from reference")
@@ -85,7 +87,10 @@ struct GenerationRouteDeclarationTests {
 
     @Test("the Render Slate's Run in row is the package's route declaration")
     func slateRunInIsTheDeclaration() async throws {
-        let (payload, params) = try await GenerationRenderSlateTests.videoPayload(prompt: GenerationRenderSlateTests.prompt)
+        // The fixture's fal API route without a live check: the skill stores no FAL-API receipt.
+        let (payload, params) = try await GenerationRenderSlateTests.videoPayload(
+            prompt: GenerationRenderSlateTests.prompt, routeChecks: [])
+        #expect(payload.routeReceipt.state == .fromReference)
         let slate = try #require(try GenerationPackageV1.renderSlate(
             payload: payload, parameters: params, projectTitle: "Lightcat", modelName: "Seedance 2.5",
             facts: GenerationRenderSlateTests.facts, canonDraft: false, authorship: .agent
@@ -93,8 +98,23 @@ struct GenerationRouteDeclarationTests {
         let declaration = try GenerationRouteDeclaration(receipt: payload.routeReceipt, modelName: "Seedance 2.5",
                                                          operation: payload.operation, knowledge: knowledge())
         #expect(slate.runIn == declaration.receiptLine)
-        #expect(slate.runIn?.contains("fal.ai → API → \(payload.target.endpoint) → Seedance 2.5 · generate_video") == true)
-        let state = payload.routeReceipt.state == .liveChecked ? "· live-checked " : "no stored receipt for FAL-API"
-        #expect(slate.runIn?.contains(state) == true)
+        #expect(slate.runIn == "fal.ai → API → \(payload.target.endpoint) → Seedance 2.5 · generate_video"
+            + " · not live-checked and no stored receipt for FAL-API; confirm model and mode before running")
+
+        // A catalog check of exactly this route makes the row live-checked on the check's day.
+        let target = payload.target
+        let check = GenerationRouteReceipt.Check(
+            modelID: target.modelId, provider: target.provider, transport: target.transport, endpoint: target.endpoint,
+            modelParam: target.binding?.modelParam, scope: .modelCatalog, source: "fixture://catalog",
+            observedAt: "2026-12-11T01:02:03Z", evidenceSHA256: String(repeating: "a", count: 64))
+        let (checked, checkedParams) = try await GenerationRenderSlateTests.videoPayload(
+            prompt: GenerationRenderSlateTests.prompt, routeChecks: [check])
+        #expect(checked.routeReceipt.state == .liveChecked)
+        let live = try #require(try GenerationPackageV1.renderSlate(
+            payload: checked, parameters: checkedParams, projectTitle: "Lightcat", modelName: "Seedance 2.5",
+            facts: GenerationRenderSlateTests.facts, canonDraft: false, authorship: .agent
+        ))
+        #expect(live.runIn == "FAL-API@2026-12-11 · fal.ai → API → \(target.endpoint) → Seedance 2.5 · generate_video"
+            + " → model_catalog fixture://catalog @ 2026-12-11T01:02:03Z · live-checked 2026-12-11")
     }
 }
