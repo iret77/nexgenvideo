@@ -31,8 +31,8 @@ enum PipelineProductionTakeGate {
             guard !routing.offeringCapabilities.inputPolicy.requiresSourceVideo else { return }
             let capabilities = routing.offeringCapabilities
             if case .automatic? = input.videoDuration, routing.requirement.duration?.allowsAutomatic == true { return }
-            let planned = routing.requirement.duration?.preferredSeconds.map { planned in
-                capabilities.durationCapabilities.maximumSeconds.map { min(planned, Double($0)) } ?? planned
+            let planned = routing.requirement.duration?.preferredSeconds.map { preferred in
+                capabilities.durationCapabilities.maximumSeconds.map { min(preferred, Double($0)) } ?? preferred
             }
             let requested: Double?
             if let duration = input.videoDuration { requested = duration.seconds.map { Double($0) } } else { requested = Double(input.duration) }
