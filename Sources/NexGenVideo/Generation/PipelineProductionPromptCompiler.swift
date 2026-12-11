@@ -300,7 +300,8 @@ enum PipelineProductionPromptCompiler {
         return .init(modeID: inputs.modeID, dialect: inputs.dialect, references: inputs.references,
             startState: shot.startState.summary, endState: shot.endState.summary,
             blocking: shot.blocking.map { [$0.entityID, $0.relation, $0.performance ?? ""].filter { !$0.isEmpty }.joined(separator: ": ") },
-            timedActionBeats: shot.timedActionBeats, continuityLocks: shot.continuityLocks + performance, transitionIntent: shot.transitionIntent)
+            timedActionBeats: shot.timedActionBeats, continuityLocks: shot.continuityLocks, transitionIntent: shot.transitionIntent,
+            packDirectives: performance)
     }
 
     private static func modality(_ value: AssetPhysicalModalityV1) -> VideoPromptReferenceModalityV1 {

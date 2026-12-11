@@ -6,8 +6,8 @@ extension ToolExecutor {
         "capabilities", "tier", "provider", "min_duration_seconds", "min_resolution", "status", "kind", "knowledge",
     ]
 
-    /// Setups per use case; with `task` that setup in order, with tag filters a search for the task.
-    /// A usable project preference comes first and is the default.
+    /// Setups per use case; with `task` that setup's pool, with tag filters a search for the task, ranked by `needs`.
+    /// A usable project preference comes first and is binding.
     func listModels(_ args: [String: Any], preferences: ProjectModelPreferences = ProjectModelPreferences()) -> ToolResult {
         let typeFilter = args.string("type")
         let taskValue = args.string("task")
@@ -19,15 +19,22 @@ extension ToolExecutor {
         if filter != nil, task == nil {
             return .error("Tag filters search one use case. Call list_models with task and the filters.")
         }
+        let needs = Set(args.stringArray("needs"))
+        if !needs.isEmpty, task == nil {
+            return .error("needs ranks one use case. Call list_models with task and needs.")
+        }
         let activation = providerActivation()
         let index = ModelCatalogOverview.index(catalog: modelCatalog, activation: activation)
         let state = ModelSetupState(index: index, choices: modelSetupChoices(), protectedIDs: [])
-        let usable = { (id: String) -> Bool in index.isRunnable(id) && self.isModelEnabled(id) }
         func matchesType(_ id: String) -> Bool {
             typeFilter.map { index.listing(id)?.kind.rawValue == $0 } ?? true
         }
         func projectRoute(_ task: GenerationTask) -> ProjectModelRoute {
             ProjectModelRouting.route(for: task, preferences: preferences, state: state, isEnabled: { self.isModelEnabled($0) })
+        }
+        /// The project's choice counts as enabled for the project.
+        func usable(_ id: String, _ route: ProjectModelRoute?) -> Bool {
+            index.isRunnable(id) && (isModelEnabled(id) || (route?.source == .project && route?.preferredID == id))
         }
         func ordered(_ setupIDs: [String], _ route: ProjectModelRoute) -> [String] {
             guard route.source == .project, let preferred = route.preferredID else { return setupIDs }
@@ -37,66 +44,75 @@ extension ToolExecutor {
         var body: [String: Any] = ["loaded": modelCatalog.isLoaded]
         let listedIDs: [String]
         if let task, let filter {
-            listedIDs = searchIDs(task: task, filter: filter, state: state).filter(matchesType)
+            let route = projectRoute(task)
+            listedIDs = searchIDs(task: task, filter: filter, needs: needs, state: state).filter(matchesType)
             body["task"] = task.rawValue
             body["models"] = listedIDs.map { id -> [String: Any] in
-                var info = modelInfo(id, index: index, detailed: true, activation: activation)
+                var info = modelInfo(id, index: index, detailed: true, activation: activation, needs: needs)
                 info["inSetup"] = state.setup(for: task)?.modelIDs.contains(id) ?? false
-                info["usable"] = usable(id)
+                info["usable"] = usable(id, route)
                 return info
             }
-            body["note"] = "Models with usable false are outside the user's setups. Name the capability the setup "
-                + "lacks and ask the user to add the model to \(task.sectionTitle) in Settings → Models."
+            body["note"] = "Models with usable false are outside the user's setup for \(task.sectionTitle). To use one, "
+                + "call propose_model with the capability the setup lacks; the user chooses it for this generation or "
+                + "for this project."
         } else if let task {
             let setup = state.setup(for: task)
             let route = projectRoute(task)
-            listedIDs = ordered(setup?.effectiveIDs ?? [], route).filter { usable($0) && matchesType($0) }
+            let pool = ordered(Self.fitOrder(setup?.effectiveIDs ?? [], task: task, needs: needs, index: index), route)
+            listedIDs = pool.filter { usable($0, route) && matchesType($0) }
             body["task"] = task.rawValue
             if let setup {
                 body["setup"] = Self.setupInfo(setup)
                 let skipped = setup.modelIDs.filter { !setup.runnableIDs.contains($0) }
                 if !skipped.isEmpty { body["skipped"] = skipped.map(ModelCatalog.deriveLogicalId) }
             }
-            body["models"] = listedIDs.enumerated().map { item -> [String: Any] in
-                var info = modelInfo(item.element, index: index, detailed: true, activation: activation)
-                if item.offset == 0 { info["default"] = true }
-                if route.source == .project, item.element == route.preferredID { info["projectPreference"] = true }
+            body["models"] = listedIDs.map { id -> [String: Any] in
+                var info = modelInfo(id, index: index, detailed: true, activation: activation, needs: needs)
+                if route.source == .project, id == route.preferredID { info["projectPreference"] = true }
                 return info
             }
-            if let first = listedIDs.first {
-                body["default_source"] = route.source == .project && first == route.preferredID ? "project" : "setup"
-            }
+            let binding = route.source == .project && listedIDs.first == route.preferredID
+            body["choice"] = binding ? "project" : "fit"
             if let preference = Self.projectPreferenceInfo(route, preferences: preferences) {
                 body["project_preference"] = preference
             }
-            body["pick"] = "Use models[0]: the project's preferred model when default_source is project, otherwise the "
-                + "setup default. Choose another model only when the brief needs a capability models[0] lacks; then call "
-                + "list_models with task and tag filters, and say which capability made you choose it. To change the "
-                + "model this project uses for the task, call propose_model; the user decides."
+            body["pick"] = binding
+                ? "The project prefers \(route.preferredID.map(ModelCatalog.deriveLogicalId) ?? "") for this use case: "
+                    + "use it. Choose another model only when the request "
+                    + "needs a capability it lacks, and say which. To change the project's model, call propose_model; "
+                    + "the user decides."
+                : "Pick by fit: drop models that lack a capability the request needs (duration, aspect ratio, frames, "
+                    + "references, voice, asset type), then choose the one whose tier and knowledge card fit the request "
+                    + "best, and state the reason in one sentence. Pass needs to rank these models by the knowledge tags "
+                    + "the request depends on. Price is never a reason. When no card says enough to decide, call "
+                    + "propose_model and let the user choose."
         } else {
             let setupRoutes = state.setups.map { projectRoute($0.task) }
-            listedIDs = Self.unique(zip(state.setups, setupRoutes).flatMap { ordered($0.effectiveIDs, $1) })
-                .filter { usable($0) && matchesType($0) }
+            listedIDs = Self.unique(zip(state.setups, setupRoutes).flatMap { setup, route in
+                ordered(setup.effectiveIDs, route).filter { usable($0, route) }
+            }).filter(matchesType)
             body["setups"] = zip(state.setups, setupRoutes).map { setup, route -> [String: Any] in
                 var info = Self.setupInfo(setup)
                 info["task"] = setup.task.rawValue
-                let models = ordered(setup.effectiveIDs, route).filter(usable)
+                let models = ordered(setup.effectiveIDs, route).filter { usable($0, route) }
                 info["models"] = models.map(ModelCatalog.deriveLogicalId)
-                if let first = models.first {
-                    info["default_source"] = route.source == .project && first == route.preferredID ? "project" : "setup"
-                }
+                info["choice"] = route.source == .project && models.first == route.preferredID ? "project" : "fit"
                 if let preference = Self.projectPreferenceInfo(route, preferences: preferences) {
                     info["project_preference"] = preference
                 }
                 return info
             }
-            body["models"] = listedIDs.map { modelInfo($0, index: index, detailed: typeFilter != nil, activation: activation) }
+            body["models"] = listedIDs.map {
+                modelInfo($0, index: index, detailed: typeFilter != nil, activation: activation, needs: [])
+            }
             body["hint"] = "Summary only. Call list_models with task for that setup's models and capabilities."
         }
 
         let scopedIDs: Set<String>? = task == nil && typeFilter == nil ? nil : Set(listedIDs)
         let routes = productionRouteCandidates(activation).filter {
-            $0.candidate.providerActivated && $0.candidate.liveAvailable && isModelEnabled($0.modelID)
+            $0.candidate.providerActivated && $0.candidate.liveAvailable
+                && (isModelEnabled($0.modelID) || listedIDs.contains($0.modelID))
                 && (scopedIDs?.contains($0.modelID) ?? true)
         }.map(\.candidate)
         if let data = try? JSONEncoder().encode(routes),
@@ -149,15 +165,20 @@ extension ToolExecutor {
         return filter
     }
 
-    /// Runnable matches for the task: setup members first, then shortlist order.
-    private func searchIDs(task: GenerationTask, filter: ModelTagFilter, state: ModelSetupState) -> [String] {
+    /// Runnable matches for the task: setup members first, then shortlist order by `needs`.
+    private func searchIDs(
+        task: GenerationTask,
+        filter: ModelTagFilter,
+        needs: Set<String>,
+        state: ModelSetupState
+    ) -> [String] {
         let index = state.index
         let matches = index.listings(serving: task).filter { listing in
             index.isRunnable(listing.id) && (index.tags[listing.id].map(filter.matches) ?? false)
         }
         let ranked = ModelShortlist.rank(
             task: task,
-            requirements: ModelRequirements(),
+            requirements: ModelRequirements(tags: needs),
             candidates: matches.map { $0.candidate(for: task) },
             profileTier: nil
         ).rankedIDs
@@ -166,17 +187,29 @@ extension ToolExecutor {
         return Array(ordered.prefix(Self.searchLimit))
     }
 
-    /// What the project prefers for the task and, when it can't run, why the setup default applies instead.
+    /// The pool ranked by the knowledge tags a request needs; without needs, the setup's own order.
+    static func fitOrder(_ ids: [String], task: GenerationTask, needs: Set<String>, index: ModelCatalogIndex) -> [String] {
+        guard !needs.isEmpty else { return ids }
+        let ranked = ModelShortlist.rank(
+            task: task,
+            requirements: ModelRequirements(tags: needs),
+            candidates: ids.compactMap { index.listing($0)?.candidate(for: task) },
+            profileTier: nil
+        ).rankedIDs
+        return ranked + ids.filter { !ranked.contains($0) }
+    }
+
+    /// What the project prefers for the task and, when it can't run, why the agent picks from the setup instead.
     private static func projectPreferenceInfo(_ route: ProjectModelRoute, preferences: ProjectModelPreferences) -> [String: Any]? {
         if preferences.isUnreadable {
             return ["usable": false, "reason": "unreadable",
-                    "note": "This project's preferred models can't be read, so the setup default applies."]
+                    "note": "This project's preferred models can't be read, so pick from the setup by fit."]
         }
         guard let preferred = route.preferredID else { return nil }
         var info: [String: Any] = ["model": ModelCatalog.deriveLogicalId(preferred), "usable": route.problem == nil]
         if let problem = route.problem {
             info["reason"] = problem.rawValue
-            info["note"] = "The project's preferred model can't be used, so the setup default applies. Tell the user "
+            info["note"] = "The project's preferred model can't be used, so pick from the setup by fit. Tell the user "
                 + "once; they can choose another preferred model in Project Settings."
         }
         return info
@@ -186,8 +219,8 @@ extension ToolExecutor {
         let reason: String
         switch setup.mode {
         case .automatic:
-            reason = "Automatic: the newest runnable models of known families, one per tier with production first; "
-                + "verified knowledge first, price breaks ties."
+            reason = "Automatic: the best newest runnable model of each known family first, then a missing tier; "
+                + "ranked by evidenced knowledge, then fit; price only breaks ties."
         case .manual where setup.usesAutomaticFallback:
             reason = "The user's setup has no model that can run, so this is the automatic choice."
         case .manual:
@@ -200,7 +233,8 @@ extension ToolExecutor {
         _ id: String,
         index: ModelCatalogIndex,
         detailed: Bool,
-        activation: ProviderActivation
+        activation: ProviderActivation,
+        needs: Set<String>
     ) -> [String: Any] {
         var info: [String: Any] = detailed ? capabilityInfo(id, activation: activation) ?? [:] : [:]
         info["id"] = ModelCatalog.deriveLogicalId(id)
@@ -227,7 +261,10 @@ extension ToolExecutor {
         }
         if let retiresAt = listing.metadata.retiresAt { info["retiresAt"] = ISO8601DateFormatter().string(from: retiresAt) }
         guard detailed else { return info }
-        if let card = listing.card, card.hasClaims { info["knowledgeCard"] = Self.knowledgeCardInfo(card) }
+        if let card = listing.card, card.hasClaims {
+            info["knowledgeCard"] = Self.knowledgeCardInfo(card)
+            if !needs.isEmpty { info["fit"] = card.tags.filter(needs.contains) }
+        }
         if let card = modelCatalog.cardsById[id] {
             var hosted: [String: Any] = [:]
             if let value = card.strengths { hosted["strengths"] = value }
@@ -262,6 +299,7 @@ extension ToolExecutor {
         if let bestFor = card.bestFor { info["bestFor"] = bestFor }
         if !card.tags.isEmpty { info["tags"] = card.tags }
         if let source = card.source { info["source"] = source }
+        if let generation = card.inheritedFromGeneration { info["inheritedFrom"] = generation }
         return info
     }
 

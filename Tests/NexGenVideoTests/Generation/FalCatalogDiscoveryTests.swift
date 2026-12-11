@@ -385,6 +385,41 @@ struct FalCatalogDiscoveryTests {
         #expect(Set(discovery.liveEndpoints.keys) == ["fal-ai/listed"])
     }
 
+    @Test("A control that answered an endpoint lookup still proves an all-404 schema batch")
+    func lookupControlStillProvesSchemaBatch() async throws {
+        let schema = try FalEndpointSchemaFixtures.data("fal-ai_veo3.1")
+        let contract = try FalEndpointSchemaFixtures.contract("fal-ai_veo3.1")
+        let updatedAt = try #require(contract.metadata.updatedAt)
+        DiscoveryURLProtocol.install { components in
+            let ids = falQueryValues("endpoint_id", in: components)
+            if ids.isEmpty {
+                return (200, falListingPage([
+                    falListedItem("fal-ai/veo3.1", updatedAt: updatedAt),
+                    falListedItem("fal-ai/zz-withdrawn"),
+                ]))
+            }
+            guard ids == ["fal-ai/veo3.1"] else { return falNotFound() }
+            if falQueryValues("expand", in: components).isEmpty {
+                return (200, falListingPage([falListedItem("fal-ai/veo3.1", updatedAt: updatedAt)]))
+            }
+            return (200, Data("{\"models\":[".utf8) + schema + Data("],\"has_more\":false}".utf8))
+        }
+
+        let discovery = try await discoveryClient().discoverCatalog(
+            knownEndpointIDs: ["fal-ai/zz-gone"],
+            cachedContracts: ["fal-ai/veo3.1": contract],
+            categories: ["text-to-video"]
+        )
+
+        #expect(!discovery.isPartial)
+        #expect(discovery.missingEndpointIDs == ["fal-ai/zz-gone", "fal-ai/zz-withdrawn"])
+        #expect(Set(discovery.liveEndpoints.keys) == ["fal-ai/veo3.1"])
+        let controlLookups = DiscoveryURLProtocol.requests()
+            .filter { falQueryValues("endpoint_id", in: $0) == ["fal-ai/veo3.1"] }
+            .map { falQueryValues("expand", in: $0) }
+        #expect(controlLookups == [[], ["openapi-3.0"]])
+    }
+
     @Test("A pass that finds no live endpoint fails transiently and keeps the last-known-good catalog")
     func passWithoutLiveEndpointsKeepsLastKnownGood() async throws {
         let store = FalRuntimeCatalog(storeURL: nil)

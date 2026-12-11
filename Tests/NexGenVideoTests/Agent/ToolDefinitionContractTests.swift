@@ -143,7 +143,7 @@ struct ToolDefinitionContractTests {
         ])
         #expect(
             ToolHarness.textOf(badWorkflowDecision)
-                .contains("expected one of analysis_tempo, analysis_interpretation_review, analysis_track_replacement, treatment_path, storyboard_mode, storyboard_input")
+                .contains("expected one of analysis_tempo, analysis_interpretation_review, analysis_track_replacement, treatment_path, treatment_variant, storyboard_mode, storyboard_input, production_technique")
         )
 
         let longChoiceLabel = String(
@@ -545,7 +545,7 @@ struct ToolDefinitionContractTests {
             .writeAnalysisInterpretation, .writeBrief, .writeProductionDesign,
             .writeTreatment, .writeStoryboard, .writeBible, .writeShotlist,
             .writePhaseExtension, .nextRenderShot,
-            .cropToAspect, .assembleTimeline, .runSanity,
+            .cropToAspect, .assembleTimeline, .runSanity, .recordStoryVariants,
         ]
 
         #expect(Set(ToolName.allCases.filter(\.isDurableWrite)) == expected)

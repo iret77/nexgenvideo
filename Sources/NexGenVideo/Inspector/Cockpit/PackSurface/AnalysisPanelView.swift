@@ -574,7 +574,8 @@ struct DeclarativePackSurfaceView: View {
                     )
                     .progressViewStyle(.linear)
                     .tint(AppTheme.Accent.timecodeColor)
-                    Text("\(progress.completedUnitCount) of \(progress.totalUnitCount)")
+                    Text(AgentStageProgress(completed: progress.completedUnitCount,
+                        total: progress.totalUnitCount)?.label ?? "")
                         .interfaceFont(size: AppTheme.Typography.metadata).monospacedDigit()
                         .foregroundStyle(AppTheme.Text.tertiaryColor)
                 } else {

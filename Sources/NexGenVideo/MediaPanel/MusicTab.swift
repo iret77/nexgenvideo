@@ -70,10 +70,8 @@ struct MusicTab: View {
 
     private var offersProjectScope: Bool {
         guard let model else { return false }
-        let preferences = services.preferences
         return ProjectModelRouting.canPrefer(
-            model.id, for: .music, preferences: editor.projectModelPreferences, state: preferences.state,
-            isEnabled: { preferences.isEnabled($0) }
+            model.id, for: .music, preferences: editor.projectModelPreferences, state: services.preferences.state
         )
     }
 

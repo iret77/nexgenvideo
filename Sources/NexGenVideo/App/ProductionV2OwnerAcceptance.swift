@@ -59,7 +59,8 @@ enum ProductionV2OwnerAcceptance {
                 throw GateBlocked("The actual owner workflow differs from the independent V2 phase sequence.")
             }
             if kind == .musicvideo {
-                try await seedMusicvideoScript(context: context, driver: driver, directorStyle: "director-wes-anderson-symmetry-deadpan")
+                try await seedMusicvideoScript(context: context, driver: driver, directorStyle: "director-wes-anderson-symmetry-deadpan",
+                    storyVariants: true)
             } else { let priorCoreTurns = coreRuntime.phases.count
                 guard editor.agentService.send(text: "Acceptance transport: retain the current Core phase context.", mentions: [], hidden: true) else {
                     throw GateBlocked("The real Core recording runtime could not start its document session.")
@@ -286,8 +287,10 @@ enum ProductionV2OwnerAcceptance {
         let song = output.appendingPathComponent("owner-song.wav")
         try writeSong(to: song, duration: 8)
         let flow = try await MusicvideoHostFlowAcceptance.start(track: song, lyrics: nil, binding: binding,
-            evidenceURL: output.appendingPathComponent("startup"), nativeCreation: true)
+            evidenceURL: output.appendingPathComponent("startup"), nativeCreation: true, startResolution: .hd720)
         try await flow.runAnalysis { $0.registerAudioDecoder(AVFoundationAudioDecoder()) }
+        try await PackSurfaceStatRowAcceptance.run(editor: flow.editor,
+            projectWindow: flow.document.windowControllers.first?.window, output: output.appendingPathComponent("stat-row"))
         guard let url = AudioProjectLayout.expectedAnalysisArtifactURL(dataRoot: flow.dataRoot),
               let object = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any],
               let sections = object["sections"] as? [[String: Any]], !sections.isEmpty else { throw GateBlocked("The actual song analysis contains no measured sections.") }
@@ -299,7 +302,8 @@ enum ProductionV2OwnerAcceptance {
     }
 
     static func seedMusicvideoScript(context: ProductionPlanningAcceptanceFixture.Context,
-                                            driver: ProductionVisualSourcesDriver, directorStyle: String? = nil) async throws {
+                                            driver: ProductionVisualSourcesDriver, directorStyle: String? = nil,
+                                            storyVariants: Bool = false) async throws {
         let root = context.dataRoot
         let path = "production_design/refs/lighting.png"
         _ = try ProjectLocalFile.ensureDirectory("production_design/refs", dataRoot: root)
@@ -312,6 +316,7 @@ enum ProductionV2OwnerAcceptance {
         try await ProductionPlanningAcceptanceFixture.run("write_production_design", args: design, in: context)
         try await ProductionV2PlanningAcceptance.approve("production_design", artifact: PipelineLayout.productionDesignFile,
             next: "treatment", context: context, driver: driver)
+        if storyVariants { try await TreatmentVariantAcceptance.run(context: context, driver: driver) }
         try await ProductionPlanningAcceptanceFixture.writeTreatment(in: context)
         try await ProductionV2PlanningAcceptance.approve("treatment", artifact: PipelineLayout.treatmentCurrentFile,
             next: "script", context: context, driver: driver)

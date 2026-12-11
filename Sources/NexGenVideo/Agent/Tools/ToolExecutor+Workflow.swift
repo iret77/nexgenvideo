@@ -2167,6 +2167,7 @@ extension ToolExecutor {
         shot: Shot,
         dataRoot: URL
     ) -> Bool {
+        guard let revision = try? ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot) else { return false }
         guard let entry,
               let proof,
               let routingProof,
@@ -2191,12 +2192,13 @@ extension ToolExecutor {
               ).isEmpty,
               ComplianceLinter.lintLockedDirectives(
                 proof.providerPrompt,
-                lockedDirectives: shot.videoProductionPromptRequirements
+                lockedDirectives: shot.requiredVideoPromptDirectives(revision: revision)
               ).isEmpty,
               ProductionPromptPolicy.videoPromptViolations(
                 proof.providerPrompt,
                 expectedMovement: shot.productionPlan?.cameraMovement,
-                expectedMovementDetail: shot.productionPlan?.cameraMovementDetail
+                expectedMovementDetail: shot.productionPlan?.cameraMovementDetail,
+                revision: revision
               ).isEmpty,
               (try? FileDigest.sha256(of: url)) == proof.outputSha256 else {
             return false
@@ -2820,7 +2822,7 @@ extension ToolExecutor {
                 iterationDecisionErrors[shotID] = error.localizedDescription
             }
         }
-        return try jsonResult([
+        var payload: [String: Any] = [
             "project": manifest.project,
             "phase": phase,
             "entries": entries,
@@ -2834,7 +2836,10 @@ extension ToolExecutor {
                 "failed": failed,
                 "reported_phase_cost_eur": spent(manifest),
             ],
-        ])
+        ]
+        payload.merge(try PipelineProductionTakeGate.manifestReport(phase: phase, shotIDs: ordered,
+            takeShotIDs: Set(takes.compactMap { $0["shot_id"] as? String }), project: manifest.project, dataRoot: root)) { current, _ in current }
+        return try jsonResult(payload)
     }
 
     func getFramesManifestTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
@@ -4204,15 +4209,23 @@ extension ToolExecutor {
                 "The rendered video has no compiled provider prompt or generation model."
             )
         }
+        // The exact projection the prompt was compiled under: the project's knowledge revision plus
+        // the steering recorded with the generation (3.6.0); legacy projects project every directive.
+        let projection = try VideoPromptProjectionV1(
+            revision: ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot),
+            steering: gi.compileRecipe?.steering ?? []
+        )
         let requirements = useStillRequirements
             ? shot.stillProductionPromptRequirements
-            : shot.videoProductionPromptRequirements
+            : shot.videoProductionPromptRequirements(projection: projection)
         let policyViolations = useStillRequirements
             ? ProductionPromptPolicy.stillPromptViolations(providerPrompt)
             : ProductionPromptPolicy.videoPromptViolations(
                 providerPrompt,
                 expectedMovement: shot.productionPlan?.cameraMovement,
-                expectedMovementDetail: shot.productionPlan?.cameraMovementDetail
+                expectedMovementDetail: shot.productionPlan?.cameraMovementDetail,
+                revision: projection.revision,
+                projectsCamera: projection.projects(.camera)
             )
         guard policyViolations.isEmpty else {
             throw ToolError(

@@ -168,6 +168,7 @@ struct AgentPhaseRunCard: View {
                         .interfaceFont(size: AppTheme.FontSize.sm)
                         .foregroundStyle(AppTheme.Text.tertiaryColor)
                         .monospacedDigit()
+                        .reviewAcceptanceProbe("agent.live.stage", text: progress.label)
                 }
             }
             .accessibilityElement(children: .combine)
@@ -180,6 +181,7 @@ struct AgentPhaseRunCard: View {
         }
         .modifier(ActivityCardChrome(fill: AppTheme.Background.raisedColor,
             border: accent.opacity(AppTheme.ActivityPanel.liveBorderOpacity)))
+        .reviewAcceptanceProbe("agent.card.phase")
         .accessibilityElement(children: .contain)
         .accessibilityLabel(String(localized: "Running now"))
         .onChange(of: stageTitle) { _, title in
@@ -187,41 +189,47 @@ struct AgentPhaseRunCard: View {
         }
     }
 
+    // The stop button sits beside the title only while the title fits on one line; otherwise below it.
     private var header: some View {
-        HStack(spacing: AppTheme.Spacing.md) {
-            Image(systemName: AgentPhaseSymbol.name(for: phase))
-                .interfaceFont(size: AppTheme.ActivityPanel.phaseSymbolSize)
-                .foregroundStyle(accent)
-                .frame(width: AppTheme.ActivityPanel.phaseTileSize * interfaceScale,
-                       height: AppTheme.ActivityPanel.phaseTileSize * interfaceScale)
-                .background(RoundedRectangle(cornerRadius: AppTheme.ActivityPanel.phaseTileRadius, style: .continuous)
-                    .fill(accent.opacity(AppTheme.ActivityPanel.tintOpacity)))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-                Text(PhaseDisplay.label(phase))
-                    .interfaceFont(size: AppTheme.Typography.reading, weight: AppTheme.FontWeight.semibold)
-                    .foregroundStyle(AppTheme.Text.primaryColor)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .reviewAcceptanceProbe("agent.live.title", text: PhaseDisplay.label(phase))
-                HStack(spacing: AppTheme.Spacing.sm) {
-                    Group {
-                        if reduceMotion {
-                            Image(systemName: "circle.dotted.circle")
-                                .interfaceFont(size: AppTheme.FontSize.sm, weight: AppTheme.FontWeight.semibold)
-                        } else {
-                            ProgressView().controlSize(.mini)
-                        }
-                    }
+        WrapLayout(spacing: AppTheme.Spacing.md, trailingLastItem: true) {
+            HStack(spacing: AppTheme.Spacing.md) {
+                Image(systemName: AgentPhaseSymbol.name(for: phase))
+                    .interfaceFont(size: AppTheme.ActivityPanel.phaseSymbolSize)
+                    .foregroundStyle(accent)
+                    .frame(width: AppTheme.ActivityPanel.phaseTileSize * interfaceScale,
+                           height: AppTheme.ActivityPanel.phaseTileSize * interfaceScale)
+                    .background(RoundedRectangle(cornerRadius: AppTheme.ActivityPanel.phaseTileRadius, style: .continuous)
+                        .fill(accent.opacity(AppTheme.ActivityPanel.tintOpacity)))
                     .accessibilityHidden(true)
-                    Text("Running")
-                        .interfaceFont(size: AppTheme.FontSize.sm)
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+                    Text(PhaseDisplay.label(phase))
+                        .interfaceFont(size: AppTheme.Typography.reading, weight: AppTheme.FontWeight.semibold)
+                        .foregroundStyle(AppTheme.Text.primaryColor)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .reviewAcceptanceProbe("agent.live.title", text: PhaseDisplay.label(phase))
+                    HStack(spacing: AppTheme.Spacing.sm) {
+                        Group {
+                            if reduceMotion {
+                                Image(systemName: "circle.dotted.circle")
+                                    .interfaceFont(size: AppTheme.FontSize.sm, weight: AppTheme.FontWeight.semibold)
+                            } else {
+                                ProgressView().controlSize(.mini)
+                            }
+                        }
+                        .accessibilityHidden(true)
+                        Text("Running")
+                            .interfaceFont(size: AppTheme.FontSize.sm)
+                            .lineLimit(1)
+                            .reviewAcceptanceProbe("agent.live.running", text: String(localized: "Running"))
+                    }
+                    .foregroundStyle(accent)
                 }
-                .foregroundStyle(accent)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             if let stopLabel {
                 stopButton(stopLabel)
+                    .frame(minHeight: AppTheme.ActivityPanel.phaseTileSize * interfaceScale)
             }
         }
     }
@@ -284,6 +292,8 @@ struct AgentDecisionCard: View {
                     Text(prompt.detail)
                         .interfaceFont(size: AppTheme.FontSize.sm)
                         .foregroundStyle(AppTheme.Text.tertiaryColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .reviewAcceptanceProbe("agent.decision.detail", text: prompt.detail)
                 }
             }
             .accessibilityElement(children: .combine)
@@ -295,35 +305,44 @@ struct AgentDecisionCard: View {
         }
         .modifier(ActivityCardChrome(fill: AppTheme.Background.raisedColor,
             border: AppTheme.Status.warningColor.opacity(AppTheme.ActivityPanel.liveBorderOpacity)))
+        .reviewAcceptanceProbe("agent.card.decision")
         .accessibilityElement(children: .contain)
     }
 }
 
 /// The newest finished result: outcome, checked facts, the next phase, and the prose behind Full message.
 struct AgentLastResultCard: View {
+    @Environment(\.interfaceScale) private var interfaceScale
     let result: AgentLastResult
     let next: AgentNextPhase?
     let accent: Color
     let toolResults: [String: ToolRunResult]
+    @State private var width: CGFloat?
+
+    private var stacked: Bool {
+        width.map { AgentResultFactRow.stacks(width: $0, scale: interfaceScale) } ?? false
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.mdLg) {
-            HStack(spacing: AppTheme.Spacing.smMd) {
-                AgentResultOutcomeBadge(glyph: result.summary?.outcome.glyph ?? AgentResultGlyph(symbol: "text.bubble",
-                    color: AppTheme.Text.tertiaryColor, label: String(localized: "Message")))
-                Text(result.title)
-                    .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
-                    .foregroundStyle(AppTheme.Text.primaryColor)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityAddTraits(.isHeader)
-                Text("Last result")
-                    .interfaceFont(size: AppTheme.Typography.metadata)
-                    .foregroundStyle(AppTheme.Text.mutedColor)
+            if stacked {
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+                    eyebrow
+                    HStack(spacing: AppTheme.Spacing.smMd) {
+                        badge
+                        title
+                    }
+                }
+            } else {
+                HStack(spacing: AppTheme.Spacing.smMd) {
+                    badge
+                    title
+                    eyebrow
+                }
             }
             if let summary = result.summary {
-                ForEach(Array(summary.facts.enumerated()), id: \.offset) { _, fact in
-                    AgentResultFactRow(fact: fact)
+                ForEach(Array(summary.facts.enumerated()), id: \.offset) { index, fact in
+                    AgentResultFactRow(fact: fact, stacked: stacked, probe: "agent.result.fact.\(index)")
                 }
             }
             if let next {
@@ -335,11 +354,38 @@ struct AgentLastResultCard: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .modifier(ActivityCardChrome(fill: AppTheme.Background.surfaceColor, border: AppTheme.Border.subtleColor))
+        .reviewAcceptanceProbe("agent.card.result")
         .modifier(GenerationBatchRuntimeProbe(identifier: "agent.result.\(result.message.id.uuidString)",
             enabled: WorkspaceUIAcceptance.isRequested))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(String(localized: "Last result"))
+    }
+
+    private var badge: some View {
+        AgentResultOutcomeBadge(glyph: result.summary?.outcome.glyph ?? AgentResultGlyph(symbol: "text.bubble",
+            color: AppTheme.Text.tertiaryColor, label: String(localized: "Message")))
+    }
+
+    private var title: some View {
+        Text(result.title)
+            .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
+            .foregroundStyle(AppTheme.Text.primaryColor)
+            .fixedSize(horizontal: false, vertical: true)
+            .reviewAcceptanceProbe("agent.result.title", text: result.title)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var eyebrow: some View {
+        Text("Last result")
+            .interfaceFont(size: AppTheme.Typography.metadata)
+            .foregroundStyle(AppTheme.Text.mutedColor)
+            .lineLimit(1)
+            .fixedSize()
+            .reviewAcceptanceProbe("agent.result.eyebrow", text: String(localized: "Last result"))
     }
 
     private func nextRow(_ next: AgentNextPhase) -> some View {
@@ -347,27 +393,48 @@ struct AgentLastResultCard: View {
             Rectangle()
                 .fill(AppTheme.Border.subtleColor)
                 .frame(height: AppTheme.BorderWidth.hairline)
-            HStack(spacing: AppTheme.Spacing.smMd) {
-                Image(systemName: "arrow.right")
-                    .foregroundStyle(accent)
-                    .accessibilityHidden(true)
-                Text("Next")
-                    .foregroundStyle(AppTheme.Text.tertiaryColor)
-                Text(PhaseDisplay.label(next.phase))
-                    .fontWeight(AppTheme.FontWeight.semibold)
-                    .foregroundStyle(AppTheme.Text.primaryColor)
-                    .lineLimit(1)
-                Spacer(minLength: AppTheme.Spacing.sm)
-                if let state = next.state {
-                    Text(state.label)
-                        .interfaceFont(size: AppTheme.Typography.metadata)
-                        .foregroundStyle(color(for: state))
+            Group {
+                if stacked {
+                    VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+                        nextPhase(next)
+                        nextState(next)
+                    }
+                } else {
+                    HStack(spacing: AppTheme.Spacing.smMd) {
+                        nextPhase(next)
+                        Spacer(minLength: AppTheme.Spacing.sm)
+                        nextState(next)
+                    }
                 }
             }
             .interfaceFont(size: AppTheme.FontSize.sm)
             .accessibilityElement(children: .combine)
             .reviewAcceptanceProbe("agent.result.next", text: [PhaseDisplay.label(next.phase), next.state?.label]
                 .compactMap { $0 }.joined(separator: " · "))
+        }
+    }
+
+    private func nextPhase(_ next: AgentNextPhase) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.smMd) {
+            Image(systemName: "arrow.right")
+                .foregroundStyle(accent)
+                .accessibilityHidden(true)
+            Text("Next")
+                .foregroundStyle(AppTheme.Text.tertiaryColor)
+            Text(PhaseDisplay.label(next.phase))
+                .fontWeight(AppTheme.FontWeight.semibold)
+                .foregroundStyle(AppTheme.Text.primaryColor)
+                .lineLimit(stacked ? 2 : 1)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder private func nextState(_ next: AgentNextPhase) -> some View {
+        if let state = next.state {
+            Text(state.label)
+                .interfaceFont(size: AppTheme.Typography.metadata)
+                .foregroundStyle(color(for: state))
+                .lineLimit(1)
         }
     }
 

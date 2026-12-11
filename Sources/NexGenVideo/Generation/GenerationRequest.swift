@@ -525,6 +525,7 @@ enum GenerationController {
                 input.compileRecipe = recipe
                 input.referenceReceipts = referenceSnapshot?.receipts
                 repairPlanID = try await TakeRepairPlan.requireForGeneration(input: input, home: requestHome)
+                try await PipelineProductionTakeGate.requireForGeneration(input: input, home: requestHome)
             } else { repairPlanID = nil }
             guard editor.workingRoot == requestHome,
                   try await PromptCompiler.currentBinding(editor: editor, shotId: binding.shotId,

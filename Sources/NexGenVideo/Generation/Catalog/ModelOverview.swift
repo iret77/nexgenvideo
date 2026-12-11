@@ -136,7 +136,7 @@ struct ModelOverview: Sendable {
                 identity: identity,
                 metadata: metadata,
                 coverage: coverage,
-                card: store.card(for: identity),
+                card: store.card(for: identity, media: Set(tasks.map(\.medium))),
                 isRecognizedFamily: store.isRecognizedFamily(identity.familyKey),
                 promptInput: input.promptInput,
                 capabilities: ModelTagDeriver.capabilities(entry: entry, coverage: coverage),
@@ -335,8 +335,8 @@ final class ModelKnowledgeStore: Sendable {
         return parsed
     }
 
-    func card(for identity: ModelIdentity) -> ModelFamilyCard? {
-        knowledge.card(for: identity)
+    func card(for identity: ModelIdentity, media: Set<GenerationTask.Medium>) -> ModelFamilyCard? {
+        knowledge.card(for: identity, media: media)
     }
 
     func isRecognizedFamily(_ familyKey: String) -> Bool {

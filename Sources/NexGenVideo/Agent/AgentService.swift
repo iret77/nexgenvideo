@@ -467,7 +467,12 @@ final class AgentService {
     private var dialogActivities: [String: AgentTurnActivity] = [:]
 
     @ObservationIgnored
-    private(set) var oneTimeModelChoices: [OneTimeModelChoice] = []
+    private(set) var oneTimeModelChoices: [OneTimeModelChoice] = [] {
+        didSet {
+            guard Set(oldValue.map(\.modelID)) != Set(oneTimeModelChoices.map(\.modelID)) else { return }
+            NotificationCenter.default.post(name: .projectModelChoicesChanged, object: self)
+        }
+    }
 
     /// Per presented generation batch, the jobs of its entries that reserved a one-time choice, by batch item.
     @ObservationIgnored
@@ -770,10 +775,20 @@ final class AgentService {
             return
         }
         if dialog.purpose == .modelChoice {
-            guard let plan = dialog.modelChoice, let editor else { return }
+            guard let plan = dialog.modelChoice, let editor, let toolExecutor else { return }
             do {
-                let decision = try plan.decision(from: result.selectedOptionIDs)
-                plan.apply(decision, editor: editor)
+                guard toolExecutor.modelCatalog.isLoaded else {
+                    throw ToolError(String(localized: "Models are still loading. Try again in a moment."))
+                }
+                let index = ModelCatalogOverview.index(
+                    catalog: toolExecutor.modelCatalog, activation: toolExecutor.providerActivation()
+                )
+                let decision = try plan.decision(from: result.selectedOptionIDs, index: index)
+                guard plan.apply(decision, editor: editor) else {
+                    throw ToolError(String(
+                        localized: "Preferred models kept. Choose This Time Only to use the model without replacing them."
+                    ))
+                }
                 if let choice = plan.oneTimeChoice(
                     for: decision, sessionID: dialogOrigins[dialog.id]?.chatSessionID ?? currentSessionId
                 ) {
@@ -808,13 +823,16 @@ final class AgentService {
                     dialog,
                     editor: editor
                 )
+                let selectedOptionIDs = result.selectedOptionIDs.isEmpty ? dialogChoiceSelections : result.selectedOptionIDs
                 try editor.pipelineAgentHarness.recordAgentDecision(
                     dialog,
                     result: result,
-                    selectedOptionIDs: result.selectedOptionIDs.isEmpty
-                        ? dialogChoiceSelections
-                        : result.selectedOptionIDs
+                    selectedOptionIDs: selectedOptionIDs
                 )
+                var answered = result
+                answered.selectedOptionIDs = selectedOptionIDs
+                try editor.pipelineAgentHarness.recordPhaseAnswer(dialog, result: answered, editor: editor)
+                try editor.pipelineAgentHarness.recordTechniqueDecision(dialog, editor: editor)
             } catch {
                 dialogSubmissionError = error.localizedDescription
                 return
@@ -4043,7 +4061,10 @@ final class AgentService {
             return .hostOwned(interfaceLanguage: language, tools: toolExecutor == nil ? [] : ToolDefinitions.all)
         }
         let resolved: PipelineAgentHarness.RuntimeContext
+        var knowledgeRevision = ProductionKnowledgeRevisionV1.legacy
         if let dataRoot = DataRootResolver.dataRoot(of: workingRoot) {
+            do { knowledgeRevision = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot) }
+            catch { throw ToolError("The project's production knowledge pin is unreadable. Reopen the project before continuing.") }
             let timeline = editor.timeline
             let resolver = editor.mediaResolver.snapshot()
             let prepared: PipelineProductionRuntimeContext.Prepared?
@@ -4102,6 +4123,7 @@ final class AgentService {
         }
         return .hostOwned(
             interfaceLanguage: language,
+            knowledgeRevision: knowledgeRevision,
             pack: pack,
             phaseInstructions: resolved.instructions
         )

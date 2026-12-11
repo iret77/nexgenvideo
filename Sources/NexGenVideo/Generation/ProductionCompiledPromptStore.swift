@@ -11,7 +11,14 @@ enum ProductionCompiledPromptStore {
         let text: String
         let binding: PromptBinding
         let sourceIR: Data
+        /// Knowledge revision and steering of a video prompt compiled under the economy doctrine
+        /// (schema v2). Legacy records omit both and keep their v1 bytes.
+        var knowledgeRevision: ProductionKnowledgeRevisionV1? = nil
+        var steering: [PromptSteeringV1]? = nil
     }
+
+    static let legacySchema = "production-compiled-prompt/v1"
+    static let economySchema = "production-compiled-prompt/v2"
 
     static func imageIR(payload: PromptPayload) throws -> Data {
         var value: [String: Any] = ["schema": "image-prompt-ir/v1", "subject": payload.subject,
@@ -31,11 +38,20 @@ enum ProductionCompiledPromptStore {
 
     static func record(_ compiled: CompiledPrompt, modelID: String, modality: String,
                        projectID: String, dataRoot: URL) throws -> CanonicalArtifactReferenceV1 {
+        let projection = compiled.projection
         guard let ir = compiled.sourceIRData, FileDigest.sha256(of: ir) == compiled.binding.promptIRSHA256 else {
             throw GateBlocked("The production prompt has no exact compiler input record.")
         }
-        let value = Record(schema: "production-compiled-prompt/v1", projectID: projectID, shotID: compiled.binding.shotId,
-            modelID: modelID, modality: modality, text: compiled.text, binding: compiled.binding, sourceIR: ir)
+        let pinned = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot)
+        guard (modality == "video") == (projection != nil),
+              (projection?.revision ?? .legacy) == (modality == "video" ? pinned : .legacy) else {
+            throw GateBlocked("The production prompt was not compiled for this project's knowledge revision.")
+        }
+        let economy = projection?.appliesEconomy == true
+        let value = Record(schema: economy ? economySchema : legacySchema, projectID: projectID, shotID: compiled.binding.shotId,
+            modelID: modelID, modality: modality, text: compiled.text, binding: compiled.binding, sourceIR: ir,
+            knowledgeRevision: economy ? projection?.revision : nil,
+            steering: economy ? projection?.steering : nil)
         let bytes = try PlanningWriterIO.json(value)
         let relative = try path(binding: compiled.binding, modelID: modelID, text: compiled.text)
         let candidate = dataRoot.appendingPathComponent(relative)
@@ -63,7 +79,13 @@ enum ProductionCompiledPromptStore {
     static func load(_ reference: CanonicalArtifactReferenceV1, dataRoot: URL) throws -> Record {
         let bytes = try Data(contentsOf: ProjectLocalFile.requireHash(reference.sha256, at: reference.path, dataRoot: dataRoot))
         let record = try JSONDecoder().decode(Record.self, from: bytes)
-        guard record.schema == "production-compiled-prompt/v1", record.shotID == record.binding.shotId,
+        let economy = record.schema == economySchema
+        let pinned = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot)
+        guard economy || record.schema == legacySchema,
+              economy == (record.knowledgeRevision?.appliesEconomyDoctrine == true),
+              economy || record.steering == nil,
+              (record.knowledgeRevision ?? .legacy) == (record.modality == "video" ? pinned : .legacy),
+              record.shotID == record.binding.shotId,
               record.binding.promptIRSHA256 == FileDigest.sha256(of: record.sourceIR),
               try path(binding: record.binding, modelID: record.modelID, text: record.text) == reference.path,
               try PlanningWriterIO.json(record) == bytes else { throw GateBlocked("The production prompt record changed.") }
@@ -124,7 +146,9 @@ enum ProductionCompiledPromptStore {
             let dialect = try PromptDialectRegistry.requireVideoDialect(modelID: value.modelID, endpointID: endpoint, modeID: ir.modeID)
             guard dialect.id == value.binding.promptDialectID, dialect.version == value.binding.promptDialectVersion,
                   try VideoPromptCanonicalCodecV1.encode(ir) == value.sourceIR else { throw GateBlocked("The video compiler dialect or IR changed.") }
-            actual = try PromptGenerator.buildVideoPrompt(ir: ir, dialect: dialect)
+            let projection = try VideoPromptProjectionV1(revision: value.knowledgeRevision ?? .legacy,
+                                                         steering: value.steering ?? [])
+            actual = try PromptGenerator.buildVideoPrompt(ir: ir, dialect: dialect, projection: projection)
         } else { throw GateBlocked("The production prompt has no supported visual compiler.") }
         guard actual == value.text else { throw GateBlocked("The recorded prompt does not match its actual compiler inputs.") }
     }

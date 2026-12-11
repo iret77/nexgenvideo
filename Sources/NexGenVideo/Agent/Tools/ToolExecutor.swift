@@ -1039,6 +1039,7 @@ final class ToolExecutor {
         case .showDialog: return try showDialog(editor, args, origin: origin)
         case .showBlocks: return try showBlocks(args)
         case .showResultSummary: return try showResultSummary(args)
+        case .recordStoryVariants: return try await recordStoryVariantsTool(editor, args)
         case .compilePrompt: return try await compilePrompt(editor, args)
         case .compileStoryboardSketch: return try await compileStoryboardSketchTool(editor, args)
         case .assignStoryboardSketch: return try assignStoryboardSketchTool(editor, args)

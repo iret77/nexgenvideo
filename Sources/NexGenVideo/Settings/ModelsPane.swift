@@ -86,7 +86,7 @@ enum ModelsPaneProjection {
     static func modeText(_ setup: ModelSetup) -> String {
         switch setup.mode {
         case .automatic:
-            String(localized: "Automatic. NexGenVideo picks the newest models you can run and keeps them current.")
+            String(localized: "Automatic. NexGenVideo picks the newest models you can run by evidenced quality and fit, and keeps them current.")
         case .manual:
             String(localized: "Manual. NexGenVideo doesn't change your choice.")
         }
@@ -225,7 +225,7 @@ struct ModelsPane: View {
             discoveryStatusCard
             SettingsSection(
                 "Model setups",
-                subtitle: "Each use case offers up to four models; the first is the default. Generation tools and the agent use only these."
+                subtitle: "Each use case offers up to four models. The agent picks the one that fits each request; panels start with the first. Generation uses only these and a project's preferred models."
             ) {
                 searchBar
                 if visible.isEmpty {
@@ -507,7 +507,7 @@ struct ModelSetupAddSheet: View {
 
     private func resultRow(_ listing: ModelListing, index: ModelCatalogIndex, isMember: Bool, isFull: Bool) -> some View {
         let tags = index.tags[listing.id]
-        let knowledge = tags.map { Self.knowledgeName($0.knowledge) }
+        let knowledge = tags.map { Self.knowledgeName($0.knowledge, inheritedFrom: listing.card?.inheritedFromGeneration) }
         let subtitle = [ModelsPaneProjection.detail(listing, tags: tags), knowledge]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         return SettingsRow(title: listing.displayName, subtitle: subtitle) {
@@ -643,12 +643,15 @@ struct ModelSetupAddSheet: View {
         }
     }
 
-    static func knowledgeName(_ knowledge: ModelKnowledgeConfidence) -> String {
-        switch knowledge {
+    /// An inherited rating names the older generation it comes from.
+    static func knowledgeName(_ knowledge: ModelKnowledgeConfidence, inheritedFrom generation: String? = nil) -> String {
+        let name: String = switch knowledge {
         case .verified: String(localized: "Verified")
         case .researched: String(localized: "Researched")
         case .unrated: String(localized: "Unrated")
         }
+        guard let generation else { return name }
+        return String(localized: "\(name) (from \(generation))")
     }
 }
 

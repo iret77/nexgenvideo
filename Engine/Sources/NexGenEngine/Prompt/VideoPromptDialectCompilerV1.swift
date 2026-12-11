@@ -21,18 +21,30 @@ public enum VideoPromptDialectCompilerV1 {
         _ ir: VideoPromptIRV1,
         dialect: VideoPromptDialectV1
     ) throws -> String {
+        try compile(ir, dialect: dialect, projection: .legacy)
+    }
+
+    /// Compile for a knowledge revision. The legacy projection yields exactly the bytes of
+    /// `compile(_:dialect:)`; from 3.6.0 on the prose carries no `OUTPUT:` settings line, which the
+    /// Render Slate records instead. Which plan directives the IR carries is decided by the composer.
+    public static func compile(
+        _ ir: VideoPromptIRV1,
+        dialect: VideoPromptDialectV1,
+        projection: VideoPromptProjectionV1
+    ) throws -> String {
         try validate(ir, dialect: dialect)
+        let output: [Block] = projection.emitsOutputLine ? [.output] : []
         switch dialect.family {
         case .seedance:
-            return compileBlocks(ir, syntax: .seedance, order: [.references, .optics, .start, .action, .blocking, .setting, .light, .style, .ending, .locks, .exclusions, .output])
+            return compileBlocks(ir, syntax: .seedance, order: [.references, .optics, .start, .action, .blocking, .setting, .light, .style, .ending, .locks, .exclusions] + output)
         case .h3:
             return compileH3(ir)
         case .cameraFirst:
-            return compileBlocks(ir, syntax: .descriptive, order: [.references, .optics, .start, .action, .blocking, .setting, .light, .style, .ending, .locks, .exclusions, .output])
+            return compileBlocks(ir, syntax: .descriptive, order: [.references, .optics, .start, .action, .blocking, .setting, .light, .style, .ending, .locks, .exclusions] + output)
         case .styleFirst:
-            return compileBlocks(ir, syntax: .descriptive, order: [.style, .references, .optics, .start, .action, .blocking, .setting, .light, .ending, .locks, .exclusions, .output])
+            return compileBlocks(ir, syntax: .descriptive, order: [.style, .references, .optics, .start, .action, .blocking, .setting, .light, .ending, .locks, .exclusions] + output)
         case .generic:
-            return compileBlocks(ir, syntax: .descriptive, order: [.references, .start, .action, .blocking, .setting, .optics, .light, .style, .ending, .locks, .exclusions, .output])
+            return compileBlocks(ir, syntax: .descriptive, order: [.references, .start, .action, .blocking, .setting, .optics, .light, .style, .ending, .locks, .exclusions] + output)
         }
     }
 

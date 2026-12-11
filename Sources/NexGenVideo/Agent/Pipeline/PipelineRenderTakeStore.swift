@@ -133,6 +133,13 @@ enum PipelineRenderTakeStore {
         var takeID: String?
         if let completed {
             try requirePackage(input: completed.generationInput, dataRoot: dataRoot)
+            if completed.generationInput.draftTakeID != nil {
+                guard manifest.phase == "final" else {
+                    throw ToolError("A Draft→Final render is the shot's production take. Record it in the final phase.")
+                }
+                try PipelineProductionTakeGate.requireDraftToFinal(input: completed.generationInput, dataRoot: dataRoot,
+                    revision: ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot))
+            }
             guard !completed.eventID.isEmpty, let provenance, let proof = shotProof,
                   let entry = manifest.entries[shotID], entry.status == .rendered, let output = entry.output,
                   completed.generationInput.promptShotId == shotID,
