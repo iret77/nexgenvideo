@@ -469,6 +469,11 @@ enum ToolDefinitions {
                             "required": ["axis", "reason", "basis"],
                         ],
                     ],
+                    "techniqueCandidate": [
+                        "type": "string",
+                        "enum": ProductionTechniqueV1.allCases.map(\.rawValue),
+                        "description": "Video only, production knowledge 3.6.0, while the project's prompting technique is ASSUMED: compile this prompt in a candidate technique (A Caption Spine, B block structure, C Master Style Block) for the director's draft-batch test, one batch per candidate with the same references. The compile records its candidate origin and never counts as a production compile.",
+                    ],
                 ],
                 required: ["intent", "model", "shotId"]
             )

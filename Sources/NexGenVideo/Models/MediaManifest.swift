@@ -160,6 +160,8 @@ struct GenerationCompileRecipe: Codable, Sendable, Equatable {
     var medium: String? = nil
     /// Steered model-owned axes with their recorded reasons (knowledge 3.6.0); nil keeps older bytes.
     var steering: [PromptSteeringV1]? = nil
+    /// Set when the prompt was compiled as a technique candidate for the director's draft-batch test.
+    var techniqueCandidate: ProductionTechniqueV1? = nil
 }
 
 struct ProductionGenerationRoutingBindingV1: Codable, Sendable, Equatable {

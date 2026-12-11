@@ -8,6 +8,59 @@ public enum VideoPromptCompilationErrorV1: Error, Sendable, Equatable {
     case invalidReferenceRole
 }
 
+/// A 3.6.0 vendor container rule the IR violates (skill rule 4, video-prompting 12b and 12g).
+public enum VideoPromptContainerErrorV1: Error, Sendable, Equatable, LocalizedError {
+    /// Veo 3.1 renders one scene per clip; the cut is made in the edit between clips.
+    case veoOneScenePerClip(shotCount: Int)
+    /// Veo 3.1 writes its one camera line in every prompt; the approved camera is projected, never invented.
+    case veoCameraLineMissing
+    /// Kling 4.x admits one style exclusion beside the style statement.
+    case klingStyleExclusionLimit(count: Int)
+    /// A Seedance prompt writes its audio either as quoted prose or in the ByteDance symbols, never both.
+    case mixedAudioNotation
+
+    public var errorDescription: String? {
+        switch self {
+        case .veoOneScenePerClip(let count):
+            return "Veo renders one scene per clip, but this take plans \(count) internal shots. Split it into single-scene clips and cut in the edit."
+        case .veoCameraLineMissing:
+            return "Veo writes its one camera line in every prompt, but this shot has no approved camera. Approve the shot's camera before compiling for Veo."
+        case .klingStyleExclusionLimit(let count):
+            return "Kling 4.x admits one style exclusion beside the style statement, but this prompt carries \(count)."
+        case .mixedAudioNotation:
+            return "Write the Seedance audio in one notation: quoted prose, or the ByteDance symbols ({ } spoken line, ( ) music, < > sound, 【 】 subtitle). Never both in one prompt."
+        }
+    }
+}
+
+/// The audio notation of a Seedance-family prompt (video-prompting 12b): at most one per prompt.
+public enum SeedanceAudioNotationV1: String, Sendable, Equatable {
+    case none
+    /// Speaker and delivery, then the line in quotation marks; sounds as plain clauses.
+    case quotedProse = "quoted_prose"
+    /// `{ }` spoken line, `( )` music, `< >` one sound per cause, `【 】` on-screen subtitle.
+    case symbols
+
+    private static let symbolPattern = try! NSRegularExpression(pattern: #"\{[^{}]+\}|【[^】]+】|<[^<>]+>"#)
+    private static let quotedPattern = try! NSRegularExpression(pattern: #""[^"]+"|“[^”]+”"#)
+
+    /// The notation the IR's own text uses. Throws when it mixes both forms.
+    public static func detect(in ir: VideoPromptIRV1) throws -> SeedanceAudioNotationV1 {
+        let texts = [ir.subject, ir.startState, ir.endState, ir.setting, ir.temporalStructure]
+            + ir.blocking + ir.timedActionBeats.map(\.action) + ir.continuityLocks + ir.directives
+        let text = texts.joined(separator: "\n")
+        let range = NSRange(text.startIndex..., in: text)
+        let symbols = symbolPattern.firstMatch(in: text, range: range) != nil
+        let quoted = quotedPattern.firstMatch(in: text, range: range) != nil
+        switch (symbols, quoted) {
+        case (true, true): throw VideoPromptContainerErrorV1.mixedAudioNotation
+        case (true, false): return .symbols
+        case (false, true): return .quotedProse
+        case (false, false): return .none
+        }
+    }
+}
+
 public enum VideoPromptCanonicalCodecV1 {
     public static func encode(_ value: VideoPromptIRV1) throws -> Data {
         let encoder = JSONEncoder()
@@ -25,26 +78,34 @@ public enum VideoPromptDialectCompilerV1 {
     }
 
     /// Compile for a knowledge revision. The legacy projection yields exactly the bytes of
-    /// `compile(_:dialect:)`; from 3.6.0 on the prose carries no `OUTPUT:` settings line, which the
-    /// Render Slate records instead. Which plan directives the IR carries is decided by the composer.
+    /// `compile(_:dialect:)`. From 3.6.0 on the prose carries no `OUTPUT:` settings line (the Render
+    /// Slate records it), the project's technique sets the layout (A Caption Spine, B labelled blocks,
+    /// C Master Style Block + story; no technique compiles as B), and the vendor containers apply:
+    /// Kling 4.x and Gemini Omni with their single-take clause, Veo one scene per clip, Seedance audio
+    /// in one notation, one Kling 4.x style exclusion. Which plan directives the IR carries is decided
+    /// by the composer.
     public static func compile(
         _ ir: VideoPromptIRV1,
         dialect: VideoPromptDialectV1,
         projection: VideoPromptProjectionV1
     ) throws -> String {
         try validate(ir, dialect: dialect)
-        let output: [Block] = projection.emitsOutputLine ? [.output] : []
+        guard projection.appliesEconomy else { return compileLegacy(ir, dialect: dialect) }
+        return try compileEconomy(ir, dialect: dialect, technique: projection.technique)
+    }
+
+    private static func compileLegacy(_ ir: VideoPromptIRV1, dialect: VideoPromptDialectV1) -> String {
         switch dialect.family {
         case .seedance:
-            return compileBlocks(ir, syntax: .seedance, order: [.references, .optics, .start, .action, .blocking, .setting, .light, .style, .ending, .locks, .exclusions] + output)
+            return compileBlocks(ir, syntax: .seedance, order: [.references, .optics, .start, .action, .blocking, .setting, .light, .style, .ending, .locks, .exclusions, .output])
         case .h3:
             return compileH3(ir)
-        case .cameraFirst:
-            return compileBlocks(ir, syntax: .descriptive, order: [.references, .optics, .start, .action, .blocking, .setting, .light, .style, .ending, .locks, .exclusions] + output)
+        case .cameraFirst, .kling4:
+            return compileBlocks(ir, syntax: .descriptive, order: [.references, .optics, .start, .action, .blocking, .setting, .light, .style, .ending, .locks, .exclusions, .output])
         case .styleFirst:
-            return compileBlocks(ir, syntax: .descriptive, order: [.style, .references, .optics, .start, .action, .blocking, .setting, .light, .ending, .locks, .exclusions] + output)
-        case .generic:
-            return compileBlocks(ir, syntax: .descriptive, order: [.references, .start, .action, .blocking, .setting, .optics, .light, .style, .ending, .locks, .exclusions] + output)
+            return compileBlocks(ir, syntax: .descriptive, order: [.style, .references, .optics, .start, .action, .blocking, .setting, .light, .ending, .locks, .exclusions, .output])
+        case .generic, .geminiOmni:
+            return compileBlocks(ir, syntax: .descriptive, order: [.references, .start, .action, .blocking, .setting, .optics, .light, .style, .ending, .locks, .exclusions, .output])
         }
     }
 
@@ -88,6 +149,235 @@ public enum VideoPromptDialectCompilerV1 {
         ].joined(separator: "\n\n")
     }
 
+    // MARK: - Knowledge 3.6.0: technique layout and vendor containers
+
+    private static let klingSingleTake = "One continuous shot with no cuts, angle changes, or scene changes."
+    private static let omniSingleTake = "In a single continuous shot, no scene cuts."
+    private static let klingAudio = "No subtitles. No background music."
+
+    private static func compileEconomy(
+        _ ir: VideoPromptIRV1,
+        dialect: VideoPromptDialectV1,
+        technique: ProductionTechniqueV1?
+    ) throws -> String {
+        let notation: SeedanceAudioNotationV1 = dialect.family == .seedance
+            ? try SeedanceAudioNotationV1.detect(in: ir) : .none
+        if VideoPromptCameraDutyV1.requiresCameraLine(dialect: dialect) {
+            guard ir.shotCount <= 1 else {
+                throw VideoPromptContainerErrorV1.veoOneScenePerClip(shotCount: ir.shotCount)
+            }
+            guard !clean(ir.camera).isEmpty else { throw VideoPromptContainerErrorV1.veoCameraLineMissing }
+        }
+        if dialect.family == .kling4, ir.exclusions.count > 1 {
+            throw VideoPromptContainerErrorV1.klingStyleExclusionLimit(count: ir.exclusions.count)
+        }
+        let layout = EconomyLayout(
+            ir: ir,
+            family: dialect.family,
+            syntax: dialect.family == .seedance ? .seedance : .descriptive,
+            bracketsIdentity: notation != .symbols
+        )
+        switch dialect.family {
+        case .h3:
+            // H3's official field schema is the container in every technique.
+            return compileH3(ir)
+        case .kling4:
+            switch technique {
+            case .blockStructure?, nil: return layout.klingLongForm()
+            case .captionSpine?, .masterStyleBlock?: return layout.klingTemplate(technique: technique)
+            }
+        case .seedance, .cameraFirst, .styleFirst, .generic, .geminiOmni:
+            switch technique {
+            case .blockStructure?, nil: return layout.blocks()
+            case .captionSpine?: return layout.captionSpine()
+            case .masterStyleBlock?: return layout.masterStyleBlock()
+            }
+        }
+    }
+
+    /// One IR laid out for a 3.6.0 technique and container. Every layout states each IR value once.
+    private struct EconomyLayout {
+        let ir: VideoPromptIRV1
+        let family: VideoPromptDialectFamilyV1
+        let syntax: ReferenceSyntax
+        let bracketsIdentity: Bool
+
+        /// The take is meant as one shot; Kling 4.x and Gemini Omni cut by default without the clause.
+        var singleTake: String? {
+            guard ir.shotCount <= 1 else { return nil }
+            switch family {
+            case .kling4: return klingSingleTake
+            case .geminiOmni: return omniSingleTake
+            case .seedance, .h3, .cameraFirst, .styleFirst, .generic: return nil
+            }
+        }
+
+        var cameraFirst: Bool { family == .cameraFirst || family == .geminiOmni }
+
+        func labeledBlock(_ value: Block) -> String? {
+            block(ir, value, syntax: syntax, bracketsIdentity: bracketsIdentity)
+        }
+
+        /// The content of a block without its label.
+        func value(_ value: Block) -> String? {
+            guard let text = labeledBlock(value), let range = text.range(of: ": ") else { return nil }
+            return String(text[range.upperBound...])
+        }
+
+        var references: [String] {
+            referenceLines(ir.references, syntax: syntax, bracketsIdentity: bracketsIdentity)
+        }
+
+        /// The one style exclusion Kling 4.x admits, written beside the style statement.
+        var styleExclusion: String? {
+            guard family == .kling4, let exclusion = ir.exclusions.map(clean).first(where: { !$0.isEmpty }) else {
+                return nil
+            }
+            return "Not \(exclusion)"
+        }
+
+        var exclusions: [String] { ir.exclusions.map(clean).filter { !$0.isEmpty } }
+
+        var cameraLine: String? {
+            let values = [ir.composition, ir.camera].map(clean).filter { !$0.isEmpty }
+            return values.isEmpty ? nil : "Camera: " + values.joined(separator: ", ")
+        }
+
+        var endLine: String? { value(.ending).map { "End with \($0)" } }
+
+        var locksLine: String? {
+            let locks = ir.continuityLocks.map(clean).filter { !$0.isEmpty }
+            return locks.isEmpty ? nil : "Maintain " + locks.joined(separator: "; ") + " throughout"
+        }
+
+        /// The look of a prose technique: the style tokens, then the light.
+        var styleAndLight: String {
+            [clean(ir.style), clean(ir.light)].filter { !$0.isEmpty }.joined(separator: "; ")
+        }
+
+        var beats: [String] {
+            [value(.start), value(.action), value(.blocking)].compactMap { $0 }
+        }
+
+        /// Technique B: the labelled blocks, camera placed per model.
+        func blocks() -> String {
+            let order: [Block]
+            switch family {
+            case .seedance, .cameraFirst, .kling4, .h3:
+                order = [.references, .optics, .start, .action, .blocking, .setting, .light, .style, .ending, .locks, .exclusions]
+            case .styleFirst:
+                order = [.style, .references, .optics, .start, .action, .blocking, .setting, .light, .ending, .locks, .exclusions]
+            case .generic:
+                order = [.references, .start, .action, .blocking, .setting, .optics, .light, .style, .ending, .locks, .exclusions]
+            case .geminiOmni:
+                order = [.optics, .style, .light, .setting, .references, .start, .action, .blocking, .ending, .locks, .exclusions]
+            }
+            return BuilderSupport.joinClean(order.compactMap(labeledBlock) + ir.directives + [singleTake].compactMap { $0 })
+        }
+
+        /// Technique A: the Caption Spine (video-prompting 12h): STYLE line, character lines, location
+        /// line, the camera line (opening the prompt on Veo, Kling 3.x and Gemini Omni), the beats,
+        /// "End with …", then the one closing sentence with its "Maintain … throughout".
+        func captionSpine() -> String {
+            var parts: [String] = []
+            if cameraFirst, let cameraLine { parts.append(cameraLine) }
+            if let style = labeled("STYLE", styleAndLight) { parts.append(style) }
+            parts += references
+            if let setting = value(.setting) { parts.append(setting) }
+            if !cameraFirst, let cameraLine { parts.append(cameraLine) }
+            parts += beats
+            if let endLine { parts.append(endLine) }
+            parts += ir.directives
+            if let closing = closingSentence(exclusions: exclusions) { parts.append(closing) }
+            if let locksLine { parts.append(locksLine) }
+            return BuilderSupport.joinClean(parts)
+        }
+
+        /// Technique C: the Master Style Block, then the story in prose, then its one terminal list.
+        func masterStyleBlock() -> String {
+            var parts: [String] = []
+            if let styleBlock = labeled("MASTER STYLE BLOCK", styleAndLight) { parts.append(styleBlock) }
+            if cameraFirst, let cameraLine { parts.append(cameraLine) }
+            parts += references
+            if !cameraFirst, let cameraLine { parts.append(cameraLine) }
+            if let setting = value(.setting) { parts.append(setting) }
+            parts += beats
+            if let endLine { parts.append(endLine) }
+            parts += ir.directives
+            if let locksLine { parts.append(locksLine) }
+            if let singleTake { parts.append(singleTake) }
+            if !exclusions.isEmpty { parts.append("MUST NOT APPEAR: " + exclusions.joined(separator: "; ")) }
+            return BuilderSupport.joinClean(parts)
+        }
+
+        /// Kling 4.x long form: the ch. 12 block names, the camera mid-prompt (Kling 4.0 guide, 12g).
+        func klingLongForm() -> String {
+            var parts: [String] = []
+            parts += [labeledBlock(.references)].compactMap { $0 }
+            parts += [singleTake.map { "FORMAT MODE: \($0)" }].compactMap { $0 }
+            parts += [Block.start, .action, .blocking, .optics, .setting, .light].compactMap(labeledBlock)
+            parts += [styleWithExclusion(label: "STYLE")].compactMap { $0 }
+            parts.append("AUDIO: \(klingAudio)")
+            parts += [Block.ending, .locks].compactMap(labeledBlock)
+            return BuilderSupport.joinClean(parts + ir.directives)
+        }
+
+        /// Kling 4.x short template: [Asset Roles] → [Overall Settings] → [Sequence of Events] → [Audio].
+        func klingTemplate(technique: ProductionTechniqueV1?) -> String {
+            var lines: [String] = []
+            if !references.isEmpty {
+                lines.append("[Asset Roles] " + BuilderSupport.joinClean(references))
+            }
+            let style: String?
+            if technique == .masterStyleBlock {
+                style = labeled("MASTER STYLE BLOCK", styleAndLight)
+            } else {
+                style = styleWithExclusion(label: "STYLE")
+            }
+            let lighting = technique == .masterStyleBlock ? nil : value(.light)
+            let settings = [style, lighting, value(.setting), cameraLine].compactMap { $0 }
+            if !settings.isEmpty {
+                lines.append("[Overall Settings] " + BuilderSupport.joinClean(settings))
+            }
+            let events = beats + [endLine].compactMap { $0 } + ir.directives
+            if !events.isEmpty {
+                lines.append("[Sequence of Events] " + BuilderSupport.joinClean(events))
+            }
+            lines.append("[Audio] \(klingAudio)")
+            // The closing sentence: the single-take clause on a one-shot take, then the locks.
+            var closing = [singleTake].compactMap { $0 }
+            if technique == .masterStyleBlock, let exclusion = exclusions.first {
+                closing.append("MUST NOT APPEAR: \(exclusion)")
+            }
+            closing += [locksLine].compactMap { $0 }
+            if !closing.isEmpty { lines.append(BuilderSupport.joinClean(closing)) }
+            return lines.joined(separator: "\n")
+        }
+
+        func styleWithExclusion(label: String) -> String? {
+            let style = labeled(label, ir.style)
+            switch (style, styleExclusion) {
+            case let (style?, exclusion?): return BuilderSupport.joinClean([style, exclusion])
+            case let (style?, nil): return style
+            case let (nil, exclusion?): return exclusion
+            case (nil, nil): return nil
+            }
+        }
+
+        /// The one prohibition sentence of a Caption Spine, opened by the single-take clause.
+        func closingSentence(exclusions: [String]) -> String? {
+            var clauses = [singleTake].compactMap { $0 }
+            let bans = family == .kling4 ? [] : exclusions
+            if !bans.isEmpty {
+                clauses.append("No " + bans.joined(separator: ", no "))
+            }
+            if family == .kling4, let exclusion = styleExclusion {
+                clauses.insert(exclusion, at: 0)
+            }
+            return clauses.isEmpty ? nil : BuilderSupport.joinClean(clauses)
+        }
+    }
+
     private enum Block {
         case references, start, action, blocking, setting, optics, light, style
         case ending, locks, exclusions, output
@@ -109,11 +399,12 @@ public enum VideoPromptDialectCompilerV1 {
     private static func block(
         _ ir: VideoPromptIRV1,
         _ block: Block,
-        syntax: ReferenceSyntax
+        syntax: ReferenceSyntax,
+        bracketsIdentity: Bool = true
     ) -> String? {
         switch block {
         case .references:
-            let lines = referenceLines(ir.references, syntax: syntax)
+            let lines = referenceLines(ir.references, syntax: syntax, bracketsIdentity: bracketsIdentity)
             return lines.isEmpty ? nil : "ACTIVE REFERENCES: " + lines.joined(separator: " ")
         case .start:
             return labeled("FIRST FRAME", ir.startState)
@@ -162,21 +453,23 @@ public enum VideoPromptDialectCompilerV1 {
 
     private static func referenceLines(
         _ references: [VideoPromptReferenceV1],
-        syntax: ReferenceSyntax
+        syntax: ReferenceSyntax,
+        bracketsIdentity: Bool = true
     ) -> [String] {
         var lines = references.map { reference in
             let label = referenceLabel(reference, syntax: syntax)
-            let identity = reference.identityLabel
+            // With the ByteDance sound symbols in use a subject name never sits in angle brackets.
+            let identity = bracketsIdentity ? "<\(reference.identityLabel)>" : reference.identityLabel
             if reference.preservationScopeIDs.contains(PlanningSpatialAssetV1.geometryScopeID) {
                 return "\(label) defines geometry, pose, camera and blocking only. Ignore its neutral materials and shading; use the approved appearance, identity and style references for the final look."
             }
             switch reference.role {
             case .character:
-                return "\(label) defines <\(identity)> identity, wardrobe state, and visible design."
+                return "\(label) defines \(identity) identity, wardrobe state, and visible design."
             case .location:
-                return "\(label) defines <\(identity)> layout, materials, and spatial continuity."
+                return "\(label) defines \(identity) layout, materials, and spatial continuity."
             case .prop:
-                return "\(label) defines <\(identity)> appearance, scale, and ownership."
+                return "\(label) defines \(identity) appearance, scale, and ownership."
             case .style:
                 return "\(label) defines the approved visual treatment only."
             case .lighting:
@@ -186,7 +479,7 @@ public enum VideoPromptDialectCompilerV1 {
             case .audioTiming:
                 return "\(label) defines timing and rhythm only; preserve the project track."
             case .voice:
-                return "\(label) defines <\(identity)> voice timbre and delivery only; do not reuse its words."
+                return "\(label) defines \(identity) voice timbre and delivery only; do not reuse its words."
             case .startFrame:
                 return "\(label) is the exact first frame at t=0."
             case .endFrame:
@@ -194,7 +487,7 @@ public enum VideoPromptDialectCompilerV1 {
             case .sourceVideo:
                 return "\(label) is the exact source video for this operation."
             case .other:
-                return "\(label) performs the approved job <\(identity)> only."
+                return "\(label) performs the approved job \(identity) only."
             }
         }
         if references.filter({ $0.role == .character }).count > 1 {

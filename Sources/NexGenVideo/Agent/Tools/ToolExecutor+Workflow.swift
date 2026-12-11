@@ -2192,13 +2192,17 @@ extension ToolExecutor {
               ).isEmpty,
               ComplianceLinter.lintLockedDirectives(
                 proof.providerPrompt,
-                lockedDirectives: shot.requiredVideoPromptDirectives(revision: revision)
+                lockedDirectives: shot.requiredVideoPromptDirectives(
+                    revision: revision,
+                    cameraDuty: VideoPromptCameraDutyV1.requiresCameraLine(modelID: proof.generationModel)
+                )
               ).isEmpty,
               ProductionPromptPolicy.videoPromptViolations(
                 proof.providerPrompt,
                 expectedMovement: shot.productionPlan?.cameraMovement,
                 expectedMovementDetail: shot.productionPlan?.cameraMovementDetail,
-                revision: revision
+                revision: revision,
+                projectsCamera: VideoPromptCameraDutyV1.requiresCameraLine(modelID: proof.generationModel) ? true : nil
               ).isEmpty,
               (try? FileDigest.sha256(of: url)) == proof.outputSha256 else {
             return false
@@ -4208,9 +4212,16 @@ extension ToolExecutor {
         }
         // The exact projection the prompt was compiled under: the project's knowledge revision plus
         // the steering recorded with the generation (3.6.0); legacy projects project every directive.
+        // A technique-candidate compile is the director's draft-batch test, never a production render.
+        guard gi.compileRecipe?.techniqueCandidate == nil else {
+            throw ToolError(
+                "This take was compiled as a prompting-technique candidate for the director's test. Record the chosen technique, compile the shot again and render that prompt for production."
+            )
+        }
         let projection = try VideoPromptProjectionV1(
             revision: ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot),
-            steering: gi.compileRecipe?.steering ?? []
+            steering: gi.compileRecipe?.steering ?? [],
+            cameraDuty: VideoPromptCameraDutyV1.requiresCameraLine(modelID: generationModel)
         )
         let requirements = useStillRequirements
             ? shot.stillProductionPromptRequirements

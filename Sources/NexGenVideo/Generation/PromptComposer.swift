@@ -194,10 +194,17 @@ enum PromptComposer {
         videoContext: VideoContext? = nil,
         imageContext: ImageContext? = nil,
         capturesImageIR: Bool = false,
-        steering: [PromptSteeringV1] = []
+        steering: [PromptSteeringV1] = [],
+        techniqueCandidate: ProductionTechniqueV1? = nil
     ) async throws -> Composition {
         let trimmed = normalize(intent)
         guard !trimmed.isEmpty else { throw ComposeError.emptyIntent }
+        if techniqueCandidate != nil {
+            guard case .video = modality else {
+                throw ComposeError.lintBlocked(code: "TECHNIQUE_CANDIDATE_WITHOUT_VIDEO",
+                    message: "A technique candidate compiles only a video prompt.")
+            }
+        }
         if !steering.isEmpty {
             guard case .video = modality, shot != nil else {
                 throw ComposeError.lintBlocked(code: "STEERING_WITHOUT_PLANNED_VIDEO",
@@ -249,12 +256,18 @@ enum PromptComposer {
         }
         switch modality {
         case .video:
-            let videoContext = try videoContext ?? freeVideoContext(modelId: modelId)
+            let revision = try knowledgeRevision(projectDir: projectDir)
+            let videoContext = try videoContext ?? freeVideoContext(modelId: modelId, revision: revision)
+            let technique = try projectionTechnique(projectDir: projectDir, candidate: techniqueCandidate)
             let projection = try VideoPromptProjectionV1(
-                revision: knowledgeRevision(projectDir: projectDir), steering: steering,
-                technique: promptTechnique(projectDir: projectDir))
+                revision: revision, steering: steering, technique: technique,
+                cameraDuty: VideoPromptCameraDutyV1.requiresCameraLine(dialect: videoContext.dialect),
+                techniqueCandidate: techniqueCandidate != nil)
             videoProjection = projection
             let projectsCamera = projection.projects(.camera)
+            // Veo states its one camera line in every 3.6.0 prompt: the approved setup and movement,
+            // together in the camera line so the movement appears exactly once.
+            let cameraLineCarriesMovement = projection.appliesEconomy && projection.cameraDuty
             let continuityLocks = (projection.projects(.continuityLocks) ? videoContext.continuityLocks : [])
                 + videoContext.packDirectives
             let acceptsFreeContext = shot == nil
@@ -266,15 +279,24 @@ enum PromptComposer {
                 durationS: durationSeconds,
                 aspectRatio: aspectRatio,
                 directives: directives.all + (shot?.videoDirectives(projection: projection) ?? [])
-                    + [projectsCamera ? shot?.cameraMovement ?? "" : ""].filter { !$0.isEmpty }
+                    + [projectsCamera && !cameraLineCarriesMovement ? shot?.cameraMovement ?? "" : ""]
+                        .filter { !$0.isEmpty }
             )
             if let shot {
-                payload.camera = projectsCamera ? shot.camera : ""
+                payload.camera = !projectsCamera ? ""
+                    : cameraLineCarriesMovement
+                        ? [shot.camera, shot.cameraMovement].filter { !$0.isEmpty }.joined(separator: ", ")
+                        : shot.camera
                 payload.composition = shot.composition
                 payload.temporalStructure = shot.temporalStructure
             }
             try apply(productionStyle, to: &payload, plannedCamera: shot != nil, still: false)
             if acceptsFreeContext { applyMedium(medium, to: &payload) }
+            if cameraLineCarriesMovement,
+               payload.camera.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                throw ComposeError.lintBlocked(code: "VEO_CAMERA_NOT_APPROVED",
+                    message: "Veo writes its one camera line in every prompt, and this shot has no approved camera. Approve the shot's camera before compiling for Veo; none is invented.")
+            }
             try rejectDirectiveContradictions(payload, additional: videoContext.blocking + continuityLocks)
             let ir = VideoPromptIRV1(
                 payload: payload,
@@ -336,6 +358,8 @@ enum PromptComposer {
                let violation = ProductionPromptPolicy.stillPromptViolations(composed).first {
                 throw ComposeError.lintBlocked(code: "STILL_PROMPT_CAMERA_MOTION", message: violation)
             }
+            notes.append(contentsOf: PromptDialectRegistry.imageDialectNotes(
+                modelID: modelId, revision: try knowledgeRevision(projectDir: projectDir)))
             notes.append(contentsOf: try lint(composed, lockedDirectives: directives.locked))
         case .audio, .music:
             sourceIRSHA256 = nil
@@ -380,6 +404,22 @@ enum PromptComposer {
     static func promptTechnique(projectDir: URL?) throws -> ProductionTechniqueV1? {
         guard let projectDir, let root = DataRootResolver.dataRoot(of: projectDir) else { return nil }
         return try ProductionTechniqueStoreV1.requireForCompile(dataRoot: root)
+    }
+
+    /// The technique a video prompt compiles in: the recorded one, or a candidate for the director's
+    /// draft-batch test, which exists only while the recorded technique is ASSUMED.
+    static func projectionTechnique(
+        projectDir: URL?,
+        candidate: ProductionTechniqueV1?
+    ) throws -> ProductionTechniqueV1? {
+        let recorded = try promptTechnique(projectDir: projectDir)
+        guard let candidate else { return recorded }
+        guard let projectDir, let root = DataRootResolver.dataRoot(of: projectDir),
+              try ProductionTechniqueStoreV1.load(dataRoot: root)?.current?.status == .assumed else {
+            throw ComposeError.lintBlocked(code: "TECHNIQUE_CANDIDATE_NOT_ASSUMED",
+                message: "A technique candidate compiles only while the project's technique is ASSUMED, for the director's draft-batch test.")
+        }
+        return candidate
     }
 
     static func frameReferenceHints(
@@ -583,13 +623,17 @@ enum PromptComposer {
         return modelId.replacingCharacters(in: slash...slash, with: ":")
     }
 
-    private static func freeVideoContext(modelId: String) throws -> VideoContext {
+    private static func freeVideoContext(
+        modelId: String,
+        revision: ProductionKnowledgeRevisionV1
+    ) throws -> VideoContext {
         let modeID = PromptCompiler.inferredFreeVideoModeID(modelId)
         return VideoContext(
             modeID: modeID,
             dialect: try PromptDialectRegistry.requireVideoDialect(
                 modelID: modelId,
-                modeID: modeID
+                modeID: modeID,
+                revision: revision
             ),
             references: [],
             startState: "",

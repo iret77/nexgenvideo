@@ -160,6 +160,10 @@ public enum VideoPromptDialectFamilyV1: String, Codable, Sendable, Equatable {
     case cameraFirst = "camera_first"
     case styleFirst = "style_first"
     case generic
+    /// Kling 4.x vendor containers (knowledge 3.6.0); legacy projects compile it camera-first.
+    case kling4 = "kling_4"
+    /// Gemini Omni vendor container (knowledge 3.6.0); legacy projects compile it generic.
+    case geminiOmni = "gemini_omni"
 }
 
 public struct VideoPromptDialectV1: Codable, Sendable, Equatable {

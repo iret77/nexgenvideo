@@ -2796,6 +2796,15 @@ extension ToolExecutor {
         }
     }
 
+    /// Parses compile_prompt's `techniqueCandidate` (A, B or C); absent means the recorded technique.
+    static func techniqueCandidate(_ value: Any?) throws -> ProductionTechniqueV1? {
+        guard let value else { return nil }
+        guard let raw = value as? String, let technique = ProductionTechniqueV1(rawValue: raw) else {
+            throw ToolError("techniqueCandidate must be one of: A, B, C.")
+        }
+        return technique
+    }
+
     func compilePrompt(_ editor: EditorViewModel, _ args: [String: Any]) async throws -> ToolResult {
         let intent = try args.requireString("intent")
         let frameRole = args["frameRole"] == nil ? nil : try args.requireString("frameRole")
@@ -2826,13 +2835,17 @@ extension ToolExecutor {
             lighting: args.string("lighting") ?? "",
             style: args.string("style") ?? "",
             shotId: shotId, shot: projection, modelCatalog: isImage ? modelCatalog : .shared, frameRole: frameRole,
-            beforePublication: promptCompilationCheckpoint, steering: try Self.promptSteering(args["steering"]))
-        let body: [String: Any] = [
+            beforePublication: promptCompilationCheckpoint, steering: try Self.promptSteering(args["steering"]),
+            techniqueCandidate: try Self.techniqueCandidate(args["techniqueCandidate"]))
+        var body: [String: Any] = [
             "compiledPrompt": compiled.text,
             "compileToken": compiled.token,
             "shotId": compiled.binding.shotId,
             "notes": compiled.notes,
         ]
+        if compiled.projection?.techniqueCandidate == true, let technique = compiled.projection?.technique {
+            body["techniqueCandidate"] = technique.rawValue
+        }
         guard let json = Self.jsonString(body) else { return .error("Failed to encode compiled prompt") }
         return .ok(json)
     }
