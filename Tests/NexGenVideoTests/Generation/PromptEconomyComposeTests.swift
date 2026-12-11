@@ -76,7 +76,8 @@ struct PromptEconomyComposeTests {
         let binding = PromptBinding(
             projectKey: "economy-test", shotId: "none", shotFingerprint: "none",
             promptDialectID: "seedance", promptDialectVersion: 1,
-            promptIRSHA256: try #require(composition.sourceIRSHA256)
+            promptIRSHA256: try #require(composition.sourceIRSHA256),
+            projectionSHA256: try ProductionCompiledPromptStore.projectionSHA256(composition.projection)
         )
         let compiled = CompiledPrompt(
             text: composition.text, token: "economy-test", notes: [], binding: binding,
@@ -202,6 +203,54 @@ struct PromptEconomyComposeTests {
         } catch let PromptComposer.ComposeError.lintBlocked(code, _) {
             #expect(code == "TECHNIQUE_CANDIDATE_NOT_ASSUMED")
         }
+    }
+
+    @Test("a candidate compile of the assumed technique and the production compile after confirming it are two records")
+    func candidateThenConfirmedTechnique() async throws {
+        let shot = try Self.shot()
+        let home = try Self.project(pinned: true, technique: .blockStructure, status: .assumed)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let root = try #require(DataRootResolver.dataRoot(of: home))
+
+        // B is ASSUMED; the director's draft-batch test compiles B as the candidate.
+        let candidate = try await Self.compose(shot, home: home, techniqueCandidate: .blockStructure)
+        let candidateRecord = try Self.recordAndLoad(candidate, root: root)
+        #expect(candidateRecord.techniqueCandidate == true)
+
+        // The director confirms B; the production compile states the same text.
+        try ProductionTechniqueStoreV1.record(
+            technique: .blockStructure, status: .confirmed, recommended: .blockStructure,
+            reason: "One steered axis at most.", phase: "brief",
+            answer: .init(sectionID: "production_technique", question: "Which prompting technique?",
+                          optionIDs: ["A", "B", "C"], selectedOptionIDs: ["B"],
+                          answer: ProductionTechniqueV1.blockStructure.title),
+            dataRoot: root
+        )
+        let production = try await Self.compose(shot, home: home)
+        #expect(production.text == candidate.text)
+        let productionRecord = try Self.recordAndLoad(production, root: root)
+        #expect(productionRecord.techniqueCandidate == nil)
+        #expect(productionRecord.promptRevision == 1)
+        #expect(productionRecord.binding.projectionSHA256 != candidateRecord.binding.projectionSHA256)
+
+        // Address and token are bound to the projection: two files, two tokens, the candidate intact.
+        let candidatePath = try ProductionCompiledPromptStore.path(
+            binding: candidateRecord.binding, modelID: candidateRecord.modelID, text: candidateRecord.text)
+        let productionPath = try ProductionCompiledPromptStore.path(
+            binding: productionRecord.binding, modelID: productionRecord.modelID, text: productionRecord.text)
+        #expect(candidatePath != productionPath)
+        let candidateToken = PromptCompiler.token(for: candidate.text, modelId: "fal/seedance-2.0", binding: candidateRecord.binding)
+        let productionToken = PromptCompiler.token(for: production.text, modelId: "fal/seedance-2.0", binding: productionRecord.binding)
+        #expect(candidateToken != productionToken)
+        let reloaded = try ProductionCompiledPromptStore.recorded(
+            binding: candidateRecord.binding, modelID: candidateRecord.modelID, text: candidateRecord.text, dataRoot: root)
+        #expect(reloaded == candidateRecord)
+
+        // A legacy binding keeps its address and token bytes: no projection field.
+        let legacy = PromptBinding(projectKey: "economy-test", shotId: "none", shotFingerprint: "none")
+        let legacyData = try JSONEncoder().encode(legacy)
+        #expect(!String(decoding: legacyData, as: UTF8.self).contains("projectionSHA256"))
+        #expect(try ProductionCompiledPromptStore.projectionSHA256(VideoPromptProjectionV1.legacy) == nil)
     }
 
     @Test("Veo states the approved camera line in every 3.6.0 prompt and never invents one")
