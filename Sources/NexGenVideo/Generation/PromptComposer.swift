@@ -264,6 +264,7 @@ enum PromptComposer {
                 cameraDuty: VideoPromptCameraDutyV1.requiresCameraLine(dialect: videoContext.dialect),
                 techniqueCandidate: techniqueCandidate != nil)
             videoProjection = projection
+            let filmLight = try lightingFragment(projectDir: projectDir, revision: projection.revision)
             let projectsCamera = projection.projects(.camera)
             // Veo states its one camera line in every 3.6.0 prompt: the approved setup and movement,
             // together in the camera line so the movement appears exactly once.
@@ -290,7 +291,18 @@ enum PromptComposer {
                 payload.composition = shot.composition
                 payload.temporalStructure = shot.temporalStructure
             }
+            if let filmLight {
+                // Renderability §5b (3.6.0): the film has one lighting fragment, written once in the bible and
+                // pasted verbatim into every prompt; a free request may repeat it but never rephrase it.
+                guard payload.light.isEmpty || payload.light == filmLight else {
+                    throw ComposeError.lintBlocked(code: "LIGHTING_FRAGMENT_CONFLICT",
+                        message: "The requested lighting differs from the film's lighting fragment in the Bible. Every prompt "
+                            + "carries that fragment verbatim; change the Bible's lighting text to change the film's light.")
+                }
+                payload.light = ""
+            }
             try apply(productionStyle, to: &payload, plannedCamera: shot != nil, still: false)
+            if let filmLight { payload.light = filmLight }
             if acceptsFreeContext { applyMedium(medium, to: &payload) }
             if cameraLineCarriesMovement,
                payload.camera.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -317,6 +329,15 @@ enum PromptComposer {
                 dialect: videoContext.dialect,
                 projection: projection
             )
+            if let filmLight, !ProductionLightingFragmentV1.shotsMissingVerbatimFragment(
+                fragment: filmLight, promptsByShotID: [ir.modeID: composed], revision: projection.revision
+            ).isEmpty {
+                throw ComposeError.lintBlocked(code: "LIGHTING_FRAGMENT_NOT_VERBATIM",
+                    message: "The film's lighting fragment does not reach the compiled prompt word for word: the compiler "
+                        + "removes vague praise such as \"cinematic\", rewrites lens numbers such as \"35mm\" and turns "
+                        + "\"no ...\" phrases positive. Rewrite the Bible's lighting text in plain light-direction words; "
+                        + "it is pasted unchanged into every prompt.")
+            }
             if let shot,
                let violation = ProductionPromptPolicy.videoPromptViolations(
                    composed,
@@ -391,6 +412,18 @@ enum PromptComposer {
             sourceIRData: sourceIRData,
             projection: videoProjection
         )
+    }
+
+    /// The film's lighting fragment a 3.6.0 video prompt carries verbatim (renderability §5b): the Bible
+    /// look guide's lighting text with whitespace runs collapsed. It replaces any other lighting text in the
+    /// prompt's light block. Nil for 3.1.1 projects, without a project or Bible, or without a lighting text.
+    static func lightingFragment(projectDir: URL?, revision: ProductionKnowledgeRevisionV1) throws -> String? {
+        guard ProductionReferencePlanningRevisionV1.applies(revision), let projectDir,
+              let root = DataRootResolver.dataRoot(of: projectDir),
+              let bible = try loadBible(dataRoot: root),
+              let fragment = ProductionLightingFragmentV1.fragment(bible: bible) else { return nil }
+        let value = normalize(fragment)
+        return value.isEmpty ? nil : value
     }
 
     /// The production knowledge revision of the open project: its pin, or legacy without a project.
@@ -515,6 +548,11 @@ enum PromptComposer {
             }
             if let technique = try ProductionTechniqueStoreV1.compilerFingerprint(dataRoot: root) {
                 hashes[ProductionTechniqueStateV1.filename] = technique
+            }
+            // 3.6.0 only: a changed lighting fragment changes every video prompt, so it stales the compile.
+            if let fragment = try lightingFragment(projectDir: projectDir,
+                                                   revision: ProductionKnowledgePinStoreV1.revision(dataRoot: root)) {
+                hashes[PipelineLayout.bibleFile + "#look.lighting"] = FileDigest.sha256(of: Data(fragment.utf8))
             }
             let values = loadDirectives(
                 dataRoot: root,

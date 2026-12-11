@@ -1244,6 +1244,32 @@ extension ToolExecutor {
         return value
     }
 
+    /// The `voiceCharacterId` argument (post-audio-legal ch. 18, knowledge 3.6.0): the Bible character whose voice
+    /// profile (`bible/voice-profiles.v1.json`) carries the stability the director chose for that voice. A stated
+    /// `voiceStability` is recorded as the character's profile; without one, the recorded stability applies, and the
+    /// recorded voice when `voice` is omitted. Nil without the argument; projects on 3.1.1 keep no profiles and
+    /// reject it.
+    static func characterVoice(_ args: [String: Any], model: AudioModelConfig, dataRoot: URL?) throws -> CharacterVoiceChoiceV1? {
+        guard let characterID = args.string("voiceCharacterId") else { return nil }
+        guard let dataRoot, try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot) != .v3_1_1 else {
+            throw ToolError("voiceCharacterId needs a production project on knowledge 3.6.0, where character voice profiles are kept.")
+        }
+        guard model.category == .tts, (model.entry.offers ?? []).contains(where: { $0.provider == .elevenlabs }) else {
+            throw ToolError("voiceCharacterId applies only to ElevenLabs text-to-speech, where the character's voice profile keeps its stability. Leave it out for '\(model.id)'.")
+        }
+        guard let bible = try loadBible(dataRoot: dataRoot), bible.characters.contains(where: { $0.id == characterID }) else {
+            throw ToolError("voiceCharacterId '\(characterID)' is not a Bible character.")
+        }
+        let stated = try voiceStability(args, model: model)
+        let recorded = try CharacterVoiceProfileStoreV1.load(dataRoot: dataRoot).profile(for: characterID)
+        let choice = CharacterVoiceProfileStoreV1.choose(characterID: characterID, voice: args.string("voice"),
+                                                         stability: stated, recorded: recorded)
+        if let profile = choice.record {
+            try CharacterVoiceProfileStoreV1.record(profile, bible: bible, dataRoot: dataRoot)
+        }
+        return choice
+    }
+
     /// The `duration` argument: whole seconds or "auto", else `fallback`.
     static func requestedVideoDuration(_ args: [String: Any], default fallback: VideoDuration) throws -> VideoDuration {
         if let raw = args["duration"] as? String {
@@ -2957,10 +2983,14 @@ extension ToolExecutor {
 
         let instrumental = args.bool("instrumental") ?? false
         let durationSeconds = args.int("duration") ?? spanSeconds.map { max(1, Int($0.rounded())) }
-        let voice = model.voices != nil ? (args.string("voice") ?? model.defaultVoice) : nil
+        let characterVoice = try Self.characterVoice(args, model: model,
+            dataRoot: editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) })
+        let voice = model.voices != nil ? (args.string("voice") ?? characterVoice?.voice ?? model.defaultVoice) : nil
         let lyrics = model.supportsLyrics ? args.string("lyrics") : nil
         let styleInstructions = model.supportsStyleInstructions ? args.string("styleInstructions") : nil
-        let voiceStability = try Self.voiceStability(args, model: model)
+        let voiceStability: Double?
+        if let characterVoice { voiceStability = characterVoice.stability }
+        else { voiceStability = try Self.voiceStability(args, model: model) }
         let name = args.string("name")
         let folderId = try resolveFolderId(args, editor: editor)
         let (precompiled, raw) = try await Self.agentPrompt(
