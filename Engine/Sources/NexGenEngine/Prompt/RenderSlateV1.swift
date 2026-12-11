@@ -71,7 +71,7 @@ public struct RenderSlateV1: Codable, Sendable, Equatable {
         /// The Shot ID from the shot board, or an asset's @tag without `@` for asset prompts.
         public let subject: String
         /// A deliberate creative alternative (`_v<letter>`), never a rerun.
-        public let variant: Character?
+        public let variant: Swift.Character?
         public let platform: Platform
         /// The run goes through Higgsfield Cinema Studio (`HF-CS4-…`).
         public let cinemaStudio: Bool
@@ -88,7 +88,7 @@ public struct RenderSlateV1: Codable, Sendable, Equatable {
         static let revisionPattern = Rx.compile(#"^P([0-9]{2,})$"#)
 
         public init(
-            project: String, subject: String, variant: Character? = nil, platform: Platform,
+            project: String, subject: String, variant: Swift.Character? = nil, platform: Platform,
             cinemaStudio: Bool = false, model: String, operation: Operation, revision: Int
         ) throws {
             guard Rx.search(project, Self.projectPattern) else {
@@ -137,7 +137,7 @@ public struct RenderSlateV1: Codable, Sendable, Equatable {
             }
             let project = String(parts[0][..<head])
             var subject = String(parts[0][parts[0].index(after: head)...])
-            var variant: Character?
+            var variant: Swift.Character?
             if let match = variantSuffix.firstMatch(in: subject, range: Rx.fullRange(subject)),
                let base = Rx.group(match, 1, in: subject), let letter = Rx.group(match, 2, in: subject) {
                 subject = base
@@ -185,7 +185,7 @@ public struct RenderSlateV1: Codable, Sendable, Equatable {
             let folded = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
             return String(folded.uppercased().unicodeScalars.filter { scalar in
                 (65...90).contains(scalar.value) || (48...57).contains(scalar.value)
-            }.map(Character.init))
+            }.map(Swift.Character.init))
         }
 
         public init(from decoder: Decoder) throws {
