@@ -187,6 +187,11 @@ Packages run in parallel after WP1's interfaces are fixed (pin type, catalog-per
 
 ### WP3 Technique and canon state
 
+- Status: implemented. Interfaces for the other packages, in `Engine/Sources/NexGenEngine/Production/ProductionTechniqueStateV1.swift`:
+  - `ProductionTechniqueV1` (`A` Caption Spine, `B` block structure, `C` Master Style Block + story; `title`, `chapter`), `ProductionTechniqueStatusV1` (`ASSUMED`, `confirmed`), `ProductionTechniqueDecisionV1` (one lineage entry: technique, status, recommendation, reason, phase, the director's answer, `changesTechnique`) and `ProductionTechniqueStateV1` (`production-technique.json` in the data root: `knowledgeRevision`, `sourceCommit`, `decisions`, `current`, `compilerFingerprint`).
+  - `ProductionTechniqueStoreV1` (`load`, `technique(dataRoot:)`, `requireForCompile(dataRoot:)` — nil for 3.1.1, throws for a 3.6.0 project without a technique; WP4 compiles with it — `compilerFingerprint(dataRoot:)`, `record`).
+  - The choice is the bounded workflow decision `production_technique` (`PipelineTechniqueDecision`): offered from Brief on (Music Video after the approved analysis), required before the Treatment path; an unsure director's test toggle records it as ASSUMED. `ProductionTechniqueContext` puts the offer or the session constant (W9) into the phase context. `PromptComposer.inputFingerprint` includes the technique fingerprint only when one is recorded, so a change makes prepared and reviewed prompts stale and legacy fingerprints stay unchanged.
+  - The answer carries the `PhaseDecisionLedger.Answer` fields; on the delivery branch the same dialog is also recorded in the phase ledger.
 - Files: new technique state artifact (A/B/C, ASSUMED, lineage, source version) in Engine; `PipelineAgentHarness.swift` and phase instructions for when the choice is offered (Generic brief/treatment; Music Video after approved analysis); `PhaseDecisionLedger` answer recording; invalidation of compiled prompts on change; session open/close reads (W9).
 - Depends on: WP1 (pin), WP2 (technique reads).
 - Reuses from #547: `readTechnique`.
