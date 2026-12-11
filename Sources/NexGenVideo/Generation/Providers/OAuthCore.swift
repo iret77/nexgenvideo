@@ -214,6 +214,13 @@ enum OAuthCore {
             return expiresAt.timeIntervalSince(now) > 60
         }
 
+        /// Whether the access token must be refreshed before use: it is (about to be) expired, or the
+        /// resource server just rejected exactly this token with HTTP 401, whatever its expiry says.
+        func requiresRefresh(now: Date, rejectedAccessToken: String?) -> Bool {
+            if let rejectedAccessToken, rejectedAccessToken == accessToken { return true }
+            return !isFresh(now: now)
+        }
+
         func sessionState(now: Date) -> SessionState {
             if isFresh(now: now) { return .ready }
             if refreshToken?.isEmpty == false { return .refreshable }

@@ -41,10 +41,16 @@ enum ProviderOAuthStore {
     private actor RefreshCoordinator {
         private var active: [GenerationProvider: (UUID, Task<String?, Never>)] = [:]
 
-        func token(_ provider: GenerationProvider, now: Date) async -> String? {
-            if let current = active[provider] { return await current.1.value }
+        func token(_ provider: GenerationProvider, now: Date, rejected: String? = nil) async -> String? {
+            if let current = active[provider] {
+                let shared = await current.1.value
+                // A check that began before the rejection can hand back the rejected token itself;
+                // then this caller refreshes, unless another refresh started meanwhile.
+                guard let rejected, shared == rejected else { return shared }
+                if let next = active[provider], next.0 != current.0 { return await next.1.value }
+            }
             let id = UUID()
-            let task = Task { await ProviderOAuthStore.refreshAccessToken(provider, now: now) }
+            let task = Task { await ProviderOAuthStore.refreshAccessToken(provider, now: now, rejected: rejected) }
             active[provider] = (id, task)
             let result = await task.value
             if active[provider]?.0 == id { active[provider] = nil }
@@ -75,9 +81,21 @@ enum ProviderOAuthStore {
         await refreshCoordinator.token(provider, now: now)
     }
 
-    private static func refreshAccessToken(_ provider: GenerationProvider, now: Date) async -> String? {
+    /// A new access token after the provider's MCP server rejected `rejected` with HTTP 401: the
+    /// sign-in is refreshed even though the token looked fresh, unless it already holds a different
+    /// one. A refresh the server rejects for good (`invalid_client`, `invalid_grant`, …) removes the
+    /// sign-in, so the user is asked to sign in again; nil then and on any other failure.
+    static func accessToken(
+        afterRejecting rejected: String, for provider: GenerationProvider, now: Date = Date()
+    ) async -> String? {
+        Log.generation.notice("OAuth access token for \(provider.rawValue) was rejected; refreshing the sign-in once")
+        let token = await refreshCoordinator.token(provider, now: now, rejected: rejected)
+        return token == rejected ? nil : token
+    }
+
+    private static func refreshAccessToken(_ provider: GenerationProvider, now: Date, rejected: String?) async -> String? {
         guard let original = loadUsable(provider) else { return nil }
-        if original.isFresh(now: now) { return original.accessToken }
+        if !original.requiresRefresh(now: now, rejectedAccessToken: rejected) { return original.accessToken }
         guard let refresh = original.refreshToken, !refresh.isEmpty else { return nil }
         do {
             let tokens = try await refreshed(original, refreshToken: refresh, now: now) { url, body in
