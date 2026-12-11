@@ -593,7 +593,8 @@ class CIWorkflowTests(unittest.TestCase):
                                          if family == "packresume172" else "stable-compatible")
                         limit = (pack_limits[case["baseline_profile"]] if family != "settings" else settings_limit)
                         self.assertGreaterEqual(case["native_minutes"] * 60, limit + 60)
-                        self.assertGreater(case["restore_minutes"] * 60, 873)
+                        # The slowest finished restore (runtime plus bpy corresponding source) took 1200 s on macrunner.
+                        self.assertGreaterEqual(case["restore_minutes"] * 60, 2 * 1200)
                         self.assertGreater(case["timeout_minutes"], case["restore_minutes"] + case["native_minutes"])
             for scope in ("packresume", "packrecovery172100", "packresume172200", "unknown"):
                 output.write_text("")

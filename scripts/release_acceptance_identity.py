@@ -185,6 +185,11 @@ def bind(binding, source_run, destination):
     return record
 
 
+def phase(name):
+    # The job log stamps every line, so the slow restore phase shows without extra timing code.
+    print('Settings restore phase: ' + name, flush=True)
+
+
 def restore(directory, expected_sha, destination):
     from consume_bpy_distributable_source import consume
     from retained_release_runtime import bind as bind_runtime, restore as restore_runtime
@@ -205,10 +210,12 @@ def restore(directory, expected_sha, destination):
                 and digest(directory / name) == expected, 'Settings source or producer evidence changed')
     source_composition(directory / 'source-proof', record['sourceProofSHA256'], record['sourceRunID'])
     binding = declared_binding(record['binding'])
+    phase('runtime download and pack validation')
     artifact, retained = bind_runtime(binding['runID'], binding['sourceSHA'], binding['runtimeArtifactID'],
                                       binding['runtimeArtifactSHA256'], verifier=verify_signed_settings,
                                       **({'packaging': binding['packaging']} if 'packaging' in binding else {}))
     require(retained == record['retainedRuntime'] and artifact == record['runtimeArtifact'], 'Original runtime or current harness changed')
+    phase('runtime restore')
     restore_runtime(artifact, retained, destination)
     if 'packVerificationReuse' in retained:
         record['packVerificationReuse'] = retained['packVerificationReuse']
@@ -217,6 +224,7 @@ def restore(directory, expected_sha, destination):
     require(digest(payload / 'workspace-ui-input.json') == record['producer']['runtimeInputSHA256']
             and digest(payload / 'bpy-source-receipt.json') == record['producer']['bpySourceReceiptSHA256'], 'Final runtime sidecar bytes changed')
     validate_producer(record['producer'], binding, receipt)
+    phase('bpy corresponding-source acquisition')
     from compiled_app_release import consume_packaging_source
     reused = consume_packaging_source(destination / 'qualified-source', binding['sourceSHA'],
         payload / 'bpy-source-receipt.json', retained.get('packaging'), context='settings-restore',
@@ -231,6 +239,7 @@ def restore(directory, expected_sha, destination):
     else:
         record['sourceReuse'] = reused['reuse']
         record['sourceReuseSHA256'] = reused['evidenceSHA256']
+    phase('app and pack snapshot')
     actual = snapshot(destination / 'NexGenVideo.app/Contents/MacOS/NexGenVideo', destination / 'plugins/musicvideo.ngvpack')
     validate_snapshot(actual, binding)
     require(gui_tools().metadata(destination / 'NexGenVideo.app', binding['sourceSHA']) == record['producer']['app'],
@@ -238,6 +247,7 @@ def restore(directory, expected_sha, destination):
     record['actualBefore'] = actual
     record['inputIdentitySHA256'] = expected_sha
     (destination / 'acceptance-input.json').write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
+    phase('done')
     return record
 
 

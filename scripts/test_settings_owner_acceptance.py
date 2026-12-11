@@ -1,7 +1,63 @@
 import copy
+from pathlib import Path
+import struct
+import tempfile
 import unittest
 
-from settings_owner_acceptance import catalog_publication_evidence
+from settings_owner_acceptance import catalog_publication_evidence, screenshot_evidence
+
+
+def png(width, height):
+    return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", width, height) + bytes(2048)
+
+
+class ScreenshotEvidenceTests(unittest.TestCase):
+    scale = 1.5
+    window = ["settings-owner-150-0-general.png", "settings-owner-150-1-keychain-refused.png",
+              "settings-owner-150-2-models-refreshing.png", "settings-owner-150-4-research-evidence.png",
+              "settings-owner-150-5-agent-and-mcp.png", "settings-owner-150-7-storage.png",
+              "settings-owner-150-8-reopened.png"]
+    panel = "settings-owner-150-6-file-panel.png"
+    project = "settings-owner-150-3-project-preferred-model.png"
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.output = Path(directory.name)
+
+    def check(self, project_pixels=(440, 650), backing=1, record=None, interactions=None, window_pixels=(960, 640)):
+        sizes = {name: window_pixels for name in self.window}
+        sizes[self.panel] = (520, 300)
+        sizes[self.project] = project_pixels
+        for name, (width, height) in sizes.items():
+            (self.output / name).write_bytes(png(width, height))
+        evidence = {"screenshot": self.project, "viewport": [440, 650], "backingScale": backing, "interfaceScale": self.scale}
+        evidence.update(record or {})
+        if interactions is None:
+            interactions = [{"kind": "verified-state", "label": "project settings capture", "evidence": evidence}]
+        screenshot_evidence(self.output, interactions, list(sizes), self.scale)
+
+    def test_project_settings_pass_at_the_inspector_viewport_and_backing_scale(self):
+        self.check()
+        self.check(project_pixels=(880, 1300), backing=2.0, window_pixels=(1920, 1280))
+
+    def test_project_settings_at_another_size_fail(self):
+        for pixels, backing in (((960, 640), 1), ((440, 650), 2), ((880, 1300), 1), ((441, 650), 1), ((440, 649), 1)):
+            with self.subTest(pixels=pixels, backing=backing), self.assertRaises(AssertionError):
+                self.check(project_pixels=pixels, backing=backing)
+
+    def test_project_settings_without_their_exact_record_fail(self):
+        for record in ({"viewport": [960, 640]}, {"interfaceScale": 1.0}, {"backingScale": 0}, {"backingScale": None},
+                       {"backingScale": float("nan")}, {"screenshot": self.window[0]}):
+            with self.subTest(record=record), self.assertRaises(AssertionError):
+                self.check(record=record)
+        with self.assertRaises(AssertionError):
+            self.check(interactions=[])
+
+    def test_settings_window_captures_keep_the_minimum_viewport(self):
+        for pixels in ((899, 640), (960, 599), (440, 650)):
+            with self.subTest(pixels=pixels), self.assertRaises(AssertionError):
+                self.check(window_pixels=pixels)
 
 
 class CatalogPublicationEvidenceTests(unittest.TestCase):
