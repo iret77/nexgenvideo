@@ -42,7 +42,7 @@ public struct MusicvideoPack: Pack, PackResourceRootProviding {
 
     static let productionKnowledgeDescriptor = ProductionKnowledgeConsumerDescriptorV1(
         id: "musicvideo-production-knowledge",
-        version: "1.3.0",
+        version: "1.4.0",
         packID: "musicvideo",
         profileResourceIDs: ["generative_film", "narrative_storytelling"],
         phaseSelections: [
@@ -224,7 +224,7 @@ public struct MusicvideoPack: Pack, PackResourceRootProviding {
                     "The approved Brief is missing. Repair or restore it before continuing."
                 )
             }
-            return ProductionKnowledgeActivationMetadataV1()
+            return ProductionKnowledgeActivationMetadataV1(values: evidentGenre)
         }
         let brief: Brief
         do {
@@ -255,10 +255,13 @@ public struct MusicvideoPack: Pack, PackResourceRootProviding {
             break
         }
         return ProductionKnowledgeActivationMetadataV1(
-            values: ["concept_type": brief.conceptType.rawValue],
+            values: evidentGenre.merging(["concept_type": brief.conceptType.rawValue]) { _, new in new },
             intentTags: tags
         )
     }
+
+    /// A music video's genre is evident to the skill's loading map: Music Film / Musical.
+    static let evidentGenre = [ProductionKnowledgeLoadingMapV1.genreValueKey: "music film"]
 
     private static func migrateToMeasuredStructure(_ projectURL: URL) throws {
         guard let dataRoot = DataRootResolver.dataRoot(of: projectURL) else {

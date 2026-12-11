@@ -15,6 +15,10 @@ enum ProductionCompiledPromptStore {
         /// (schema v2). Legacy records omit both and keep their v1 bytes.
         var knowledgeRevision: ProductionKnowledgeRevisionV1? = nil
         var steering: [PromptSteeringV1]? = nil
+        /// The technique the v2 prompt was laid out in, and `true` for a technique-candidate compile
+        /// (the director's draft-batch test), which never counts as a production compile.
+        var technique: ProductionTechniqueV1? = nil
+        var techniqueCandidate: Bool? = nil
         /// Schema v2 only: the prompt-package revision of the Render ID (`P<nn>`). 1 for the shot's
         /// first recorded prompt on this model, the next number for each further distinct prompt.
         var promptRevision: Int? = nil
@@ -54,7 +58,9 @@ enum ProductionCompiledPromptStore {
         var value = Record(schema: economy ? economySchema : legacySchema, projectID: projectID, shotID: compiled.binding.shotId,
             modelID: modelID, modality: modality, text: compiled.text, binding: compiled.binding, sourceIR: ir,
             knowledgeRevision: economy ? projection?.revision : nil,
-            steering: economy ? projection?.steering : nil)
+            steering: economy ? projection?.steering : nil,
+            technique: economy ? projection?.technique : nil,
+            techniqueCandidate: economy && projection?.techniqueCandidate == true ? true : nil)
         let relative = try path(binding: compiled.binding, modelID: modelID, text: compiled.text)
         let candidate = dataRoot.appendingPathComponent(relative)
         if economy {
@@ -95,7 +101,8 @@ enum ProductionCompiledPromptStore {
         let pinned = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot)
         guard economy || record.schema == legacySchema,
               economy == (record.knowledgeRevision?.appliesEconomyDoctrine == true),
-              economy || record.steering == nil,
+              economy || (record.steering == nil && record.technique == nil && record.techniqueCandidate == nil),
+              record.techniqueCandidate != false,
               economy ? (record.promptRevision ?? 0) >= 1 : record.promptRevision == nil,
               (record.knowledgeRevision ?? .legacy) == (record.modality == "video" ? pinned : .legacy),
               record.shotID == record.binding.shotId,
@@ -118,6 +125,8 @@ enum ProductionCompiledPromptStore {
             guard let other = try? JSONDecoder().decode(Record.self, from: bytes), other.schema == economySchema,
                   other.projectID == record.projectID, other.shotID == record.shotID,
                   other.modelID == record.modelID, other.modality == record.modality,
+                  // Technique-candidate compiles number apart: they never take a production P<nn>.
+                  other.techniqueCandidate == record.techniqueCandidate,
                   let revision = other.promptRevision else { continue }
             highest = max(highest, revision)
         }
@@ -185,11 +194,14 @@ enum ProductionCompiledPromptStore {
                 _ = try ProjectLocalFile.requireHash(reference.sha256, at: reference.path, dataRoot: dataRoot)
                 endpoint = route.offering.endpointID
             }
-            let dialect = try PromptDialectRegistry.requireVideoDialect(modelID: value.modelID, endpointID: endpoint, modeID: ir.modeID)
+            let dialect = try PromptDialectRegistry.requireVideoDialect(modelID: value.modelID, endpointID: endpoint, modeID: ir.modeID,
+                revision: value.knowledgeRevision ?? .legacy)
             guard dialect.id == value.binding.promptDialectID, dialect.version == value.binding.promptDialectVersion,
                   try VideoPromptCanonicalCodecV1.encode(ir) == value.sourceIR else { throw GateBlocked("The video compiler dialect or IR changed.") }
             let projection = try VideoPromptProjectionV1(revision: value.knowledgeRevision ?? .legacy,
-                                                         steering: value.steering ?? [])
+                                                         steering: value.steering ?? [],
+                                                         technique: value.technique,
+                                                         techniqueCandidate: value.techniqueCandidate == true)
             actual = try PromptGenerator.buildVideoPrompt(ir: ir, dialect: dialect, projection: projection)
         } else { throw GateBlocked("The production prompt has no supported visual compiler.") }
         guard actual == value.text else { throw GateBlocked("The recorded prompt does not match its actual compiler inputs.") }

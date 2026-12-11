@@ -6,6 +6,8 @@ Creative choices belong to the director: conventions (camera grammar, cut style,
 
 For Music Video: the original master track stays the only song and the score rule of SKILL rule 10 never replaces it. Generated takes carry no music of their own; when a take leaks music, the escalation of video-prompting 12b applies (house restatement first, then the vendor start-and-end audio policy). Spoken non-song lines use one Seedance audio notation per prompt (quoted prose or the `{ }` symbol form); per-word direction is avoided because it triggers subtitles on Seedance 2.5.
 
+Implementation: the 3.6.0 Render overlay carries this delta for projects pinned to 3.6.0.
+
 > Revision 3.4: The source is the provided archive, not a claimed GitHub commit. Historical issues #488–#490 are implemented/closed; the new runtime adaptation is a separate delta scope. Complete rules and exceptions: [Migration contract](../../ai-film-production-3.4/migration-3.4.spec.md), [Handbook](../../ai-film-production-3.4/README.md). This spec does not change any locked phase order.
 
 ### Shared 3.4 delta

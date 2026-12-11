@@ -58,6 +58,7 @@ public enum PromptEconomyErrorV1: Error, Sendable, Equatable, LocalizedError {
     case missingBasis(String)
     case steeringWithoutEconomy
     case techniqueWithoutEconomy
+    case candidateWithoutTechnique
 
     public var errorDescription: String? {
         switch self {
@@ -69,6 +70,8 @@ public enum PromptEconomyErrorV1: Error, Sendable, Equatable, LocalizedError {
             return "This project's production knowledge projects every plan directive; steering applies only to projects pinned to knowledge 3.6.0 or later."
         case .techniqueWithoutEconomy:
             return "A prompting technique applies only to projects pinned to knowledge 3.6.0 or later."
+        case .candidateWithoutTechnique:
+            return "A technique candidate compile names the candidate technique."
         }
     }
 }
@@ -80,21 +83,34 @@ public struct VideoPromptProjectionV1: Sendable, Equatable {
     /// Canonical steering (axis order). Always empty for a revision without the economy doctrine.
     public let steering: [PromptSteeringV1]
     /// The project's recorded prompting technique (`ProductionTechniqueStoreV1.requireForCompile`);
-    /// nil for legacy projects and for gates that only check the projected directives. The compiled
-    /// layout does not vary by technique; the technique reaches the compile token through its fingerprint.
+    /// nil for legacy projects and for gates that only check the projected directives. It sets the
+    /// 3.6.0 layout (A Caption Spine, B labelled blocks, C Master Style Block; nil compiles as B).
     public let technique: ProductionTechniqueV1?
+    /// The model's container states the approved camera in every prompt (Veo); see `VideoPromptCameraDutyV1`.
+    public let cameraDuty: Bool
+    /// The prompt compiles a technique candidate for the director's draft-batch test while the
+    /// recorded technique is ASSUMED; such a compile never counts as a production compile.
+    public let techniqueCandidate: Bool
 
-    public static let legacy = VideoPromptProjectionV1(uncheckedRevision: .legacy, steering: [], technique: nil)
+    public static let legacy = VideoPromptProjectionV1(
+        uncheckedRevision: .legacy, steering: [], technique: nil, cameraDuty: false, techniqueCandidate: false)
 
-    /// The projection of `revision` with nothing steered: the core every compiled prompt states.
-    public static func unsteered(_ revision: ProductionKnowledgeRevisionV1) -> VideoPromptProjectionV1 {
-        VideoPromptProjectionV1(uncheckedRevision: revision, steering: [], technique: nil)
+    /// The projection of `revision` with nothing steered: the core every compiled prompt states,
+    /// plus the camera where the model's container states it in every prompt.
+    public static func unsteered(
+        _ revision: ProductionKnowledgeRevisionV1,
+        cameraDuty: Bool = false
+    ) -> VideoPromptProjectionV1 {
+        VideoPromptProjectionV1(uncheckedRevision: revision, steering: [], technique: nil,
+                                cameraDuty: cameraDuty && revision.appliesEconomyDoctrine, techniqueCandidate: false)
     }
 
     public init(
         revision: ProductionKnowledgeRevisionV1,
         steering: [PromptSteeringV1] = [],
-        technique: ProductionTechniqueV1? = nil
+        technique: ProductionTechniqueV1? = nil,
+        cameraDuty: Bool = false,
+        techniqueCandidate: Bool = false
     ) throws {
         guard revision.appliesEconomyDoctrine || technique == nil else {
             throw PromptEconomyErrorV1.techniqueWithoutEconomy
@@ -102,26 +118,47 @@ public struct VideoPromptProjectionV1: Sendable, Equatable {
         guard revision.appliesEconomyDoctrine || steering.isEmpty else {
             throw PromptEconomyErrorV1.steeringWithoutEconomy
         }
+        guard !techniqueCandidate || technique != nil else {
+            throw PromptEconomyErrorV1.candidateWithoutTechnique
+        }
         self.init(uncheckedRevision: revision, steering: try PromptSteeringV1.canonical(steering),
-                  technique: technique)
+                  technique: technique, cameraDuty: cameraDuty && revision.appliesEconomyDoctrine,
+                  techniqueCandidate: techniqueCandidate)
     }
 
     private init(uncheckedRevision revision: ProductionKnowledgeRevisionV1,
-                 steering: [PromptSteeringV1], technique: ProductionTechniqueV1?) {
+                 steering: [PromptSteeringV1], technique: ProductionTechniqueV1?,
+                 cameraDuty: Bool, techniqueCandidate: Bool) {
         self.revision = revision
         self.steering = steering
         self.technique = technique
+        self.cameraDuty = cameraDuty
+        self.techniqueCandidate = techniqueCandidate
     }
 
     public var appliesEconomy: Bool { revision.appliesEconomyDoctrine }
 
-    /// True when the prompt states this axis: always for legacy, otherwise only when steered.
+    /// True when the prompt states this axis: always for legacy; otherwise when steered, and the
+    /// camera also where the model's container requires its camera line.
     public func projects(_ axis: PromptSteeringAxisV1) -> Bool {
-        !appliesEconomy || steering.contains { $0.axis == axis }
+        !appliesEconomy || (axis == .camera && cameraDuty) || steering.contains { $0.axis == axis }
     }
 
     /// Settings (duration, aspect, mode) belong to the Render Slate from 3.6.0 on, not the prose.
     public var emitsOutputLine: Bool { !appliesEconomy }
 
     public var steeredAxes: Set<PromptSteeringAxisV1> { Set(steering.map(\.axis)) }
+}
+
+/// The dialect duty to state the approved camera (skill rule 4, video-prompting 12g): Veo 3.1 writes
+/// its one camera line in every prompt, in every technique. It is a container rule, not a steering
+/// reason, and it never invents a camera: a shot without an approved camera is blocked before compile.
+public enum VideoPromptCameraDutyV1 {
+    public static func requiresCameraLine(modelID: String) -> Bool {
+        modelID.lowercased().contains("veo")
+    }
+
+    public static func requiresCameraLine(dialect: VideoPromptDialectV1) -> Bool {
+        dialect.id.lowercased().hasPrefix("veo")
+    }
 }

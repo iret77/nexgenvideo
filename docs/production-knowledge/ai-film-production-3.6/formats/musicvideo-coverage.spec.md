@@ -6,6 +6,8 @@ Creative choices belong to the director: conventions (camera grammar, cut style,
 
 For Music Video: shot length follows the musical beat it covers, not a fixed range; coverage conventions are offered, never imposed; the locked startup order (Track → optional Lyrics → Init → approved Analysis) and story development from the approved analysis stay unchanged.
 
+Implementation: descriptor `musicvideo-production-knowledge` 1.4.0 marks the genre as evident (Music Film / Musical), so its genre baselines load at project start and the agent never asks for a genre. 3.6.0 overlays for Project Init, Brief, Treatment, Storyboard and Shot List carry this delta.
+
 > Revision 3.4: The source is the provided archive, not a claimed GitHub commit. Historical issues #488–#490 are implemented/closed; the new runtime adaptation is a separate delta scope. Complete rules and exceptions: [Migration contract](../../ai-film-production-3.4/migration-3.4.spec.md), [Handbook](../../ai-film-production-3.4/README.md). This spec does not change any locked phase order.
 
 ### Shared 3.4 delta

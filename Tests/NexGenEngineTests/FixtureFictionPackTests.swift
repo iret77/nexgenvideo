@@ -23,10 +23,13 @@ struct FixtureFictionEngineTests {
         let consumers = try ProductionKnowledgeConsumerRegistryV1(
             registrations: registry.engine.productionKnowledgeConsumers
         )
-        try consumers.validateResources(in: EngineProductionKnowledgeResourcesV1.loadCatalog())
+        for revision in ProductionKnowledgeRevisionV1.allCases {
+            try consumers.validateResources(in: EngineProductionKnowledgeResourcesV1.loadCatalog(revision: revision))
+        }
         let descriptor = try #require(
             consumers.registration(for: "fixture-fiction")?.descriptor
         )
+        #expect(descriptor.version == "1.0.0")
         #expect(descriptor.phaseSelections.map(\.phase) == [
             "project_init", "screenplay", "scene_plan", "production_design", "bible",
             "shotlist", "sanity", "frames", "render",

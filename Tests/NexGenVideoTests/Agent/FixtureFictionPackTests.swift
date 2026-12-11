@@ -440,6 +440,51 @@ struct FixtureFictionPackTests {
         }
     }
 
+    @Test("pack-neutral 3.6.0 knowledge reaches the fixture pack without knowledge code of its own")
+    func packNeutralKnowledgeReachesThePack() throws {
+        PackCatalog.register(FixtureFictionPack())
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        func project(_ name: String, pinned: Bool) throws -> URL {
+            let dataRoot = try ProjectScaffold.initProject(home: root.appendingPathComponent(name), name: name,
+                extraDirs: ["extensions", "import"])
+            if pinned { try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: dataRoot) }
+            return dataRoot
+        }
+        let current = try project("current", pinned: true)
+        let legacy = try project("legacy", pinned: false)
+        func context(_ dataRoot: URL, _ phase: String) throws -> String {
+            try PipelineProductionKnowledgeContext.append(to: "", dataRoot: dataRoot, phase: phase,
+                packName: "fixture-fiction")
+        }
+
+        for phase in ["project_init", "screenplay"] {
+            let start = try context(current, phase)
+            #expect(start.contains("(W1, sha256 "), "\(phase)")
+            #expect(start.contains("(story-structures-c495ceb9495d, sha256 "), "\(phase)")
+            #expect(start.contains("(renderability-6790d7e0229e, sha256 "), "\(phase)")
+            #expect(!start.contains("(W7, sha256 "), "\(phase)")
+            #expect(!start.contains("(genre-baselines-c1ea9b0b61cc, sha256 "), "\(phase)")
+            #expect(!start.contains("Follow this selected core production knowledge"), "\(phase)")
+        }
+        let legacyStart = try context(legacy, "project_init")
+        #expect(legacyStart.contains("Follow this selected core production knowledge"))
+        #expect(!legacyStart.contains("New-project loading map"))
+
+        for (phase, rule) in [("scene_plan", "there is no fixed shot-length range"),
+                              ("production_design", "Reuse one lighting fragment across the film"),
+                              ("bible", "Order sheets only for elements that recur"),
+                              ("shotlist", "there is no fixed shot-length range"),
+                              ("frames", "as a tagged reference, not as a start or end frame"),
+                              ("render", "belong to the Render Slate, never inside the prompt")] {
+            let pinned = try context(current, phase)
+            #expect(pinned.contains("# Production knowledge 3.6.0 rules for this phase"), "\(phase)")
+            #expect(pinned.contains(rule), "\(phase)")
+            let unpinned = try context(legacy, phase)
+            #expect(!unpinned.contains("Production knowledge 3.6.0"), "\(phase)")
+        }
+    }
+
     @Test("unknown pipeline schema fails closed")
     func unknownSchemaFailsClosed() throws {
         let root = try #require(FixtureFictionPack.resourceRootURL())

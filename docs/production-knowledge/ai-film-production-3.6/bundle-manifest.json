@@ -107,15 +107,15 @@
     },
     {
       "path": "formats/future-packs.spec.md",
-      "sha256": "3cb3fb5081f1d98493ae62bf9fbb5ea5a7daa43d7a40700b62e41ad795b82de9"
+      "sha256": "4c443bde2c01aab139ec0a27c88c3739e97179591ee05358a262c396a0fc5846"
     },
     {
       "path": "formats/musicvideo-coverage.spec.md",
-      "sha256": "26466121e325c9405fa40e5888b987015891f072989152560296de18505bfc32"
+      "sha256": "6ef9779baf443bf9ad74766615a24651f2b1b49a8c958ea3a2715cc0fe2ada42"
     },
     {
       "path": "formats/musicvideo-performance-sync.spec.md",
-      "sha256": "f9e0f93b3b7f35d9b909f29bcc588aa2ad60e066fb41970e7792720f07ad23d5"
+      "sha256": "39eebcba735e9c0f1f1ec8ebfd9bd12601bfbb3fe204998d115eda92a4ffdaf4"
     },
     {
       "path": "formats/musicvideo-visual-arc.spec.md",
@@ -215,7 +215,7 @@
     },
     {
       "path": "migration-3.6.spec.md",
-      "sha256": "e07f685e70c70048d5af9be1e920724eeb278b44091690bd0ec2d0af27b61d94"
+      "sha256": "23dd9520b32f2b4b7b49340f6268920d219858961f177b83e33f79d078fce6f0"
     },
     {
       "path": "precedence.json",

@@ -261,7 +261,8 @@ final class PipelineAgentHarness {
             )
             var prompt = includeStarter ? pack.starters(for: progress).first?.prompt : nil
             guard let phase = snapshot.nextPhase else { return prompt }
-            let phaseDocument = try contract.instructions(for: phase)
+            let phaseDocument = try contract.instructions(for: phase,
+                revision: ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot))
             let instructions = phaseDocument.trimmingCharacters(in: .whitespacesAndNewlines)
             if let existing = prompt {
                 if !instructions.isEmpty, !existing.contains(instructions) {

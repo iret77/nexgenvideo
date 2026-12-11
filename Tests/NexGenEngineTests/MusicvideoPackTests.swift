@@ -38,16 +38,18 @@ struct MusicvideoPackTests {
         let consumers = try ProductionKnowledgeConsumerRegistryV1(
             registrations: reg.engine.productionKnowledgeConsumers
         )
-        try consumers.validateResources(
-            in: EngineProductionKnowledgeResourcesV1.loadCatalog()
-        )
+        for revision in ProductionKnowledgeRevisionV1.allCases {
+            try consumers.validateResources(
+                in: EngineProductionKnowledgeResourcesV1.loadCatalog(revision: revision)
+            )
+        }
         let registration = try #require(consumers.registration(for: "musicvideo"))
         let descriptor = registration.descriptor
 
         #expect(descriptor.profileResourceIDs == [
             "generative_film", "narrative_storytelling",
         ])
-        #expect(descriptor.version == "1.3.0")
+        #expect(descriptor.version == "1.4.0")
         #expect(descriptor.phaseSelections.map(\.phase) == [
             "project_init", "analysis", "brief", "production_design", "treatment", "script",
             "storyboard", "shot_planning", "bible", "shotlist", "sanity", "frames",

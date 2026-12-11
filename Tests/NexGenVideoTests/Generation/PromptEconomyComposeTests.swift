@@ -20,7 +20,11 @@ struct PromptEconomyComposeTests {
         return try PromptComposerShotTests.shot(height: .eyeLevel, framing: .full, productionPlan: plan)
     }
 
-    private static func project(pinned: Bool, technique: ProductionTechniqueV1?) throws -> URL {
+    private static func project(
+        pinned: Bool,
+        technique: ProductionTechniqueV1?,
+        status: ProductionTechniqueStatusV1 = .confirmed
+    ) throws -> URL {
         let home = FileManager.default.temporaryDirectory
             .appendingPathComponent("prompt-economy-\(UUID().uuidString)", isDirectory: true)
         let root = try ProjectScaffold.initProject(home: home, name: "economy-test")
@@ -30,7 +34,7 @@ struct PromptEconomyComposeTests {
         if let technique {
             try ProductionTechniqueStoreV1.record(
                 technique: technique,
-                status: .confirmed,
+                status: status,
                 recommended: technique,
                 reason: "One steered axis at most.",
                 phase: "brief",
@@ -50,16 +54,38 @@ struct PromptEconomyComposeTests {
     private static func compose(
         _ shot: Shot,
         home: URL,
-        steering: [PromptSteeringV1] = []
+        modelId: String = "fal/seedance-2.0",
+        steering: [PromptSteeringV1] = [],
+        techniqueCandidate: ProductionTechniqueV1? = nil
     ) async throws -> PromptComposer.Composition {
         try await PromptComposer.compose(
             intent: "the performer runs away while the camera pans right",
             modality: .video,
-            modelId: "fal/seedance-2.0",
+            modelId: modelId,
             projectDir: home,
             shot: PromptComposer.ShotProjection(shot),
-            steering: steering
+            steering: steering,
+            techniqueCandidate: techniqueCandidate
         )
+    }
+
+    private static func recordAndLoad(
+        _ composition: PromptComposer.Composition,
+        root: URL
+    ) throws -> ProductionCompiledPromptStore.Record {
+        let binding = PromptBinding(
+            projectKey: "economy-test", shotId: "none", shotFingerprint: "none",
+            promptDialectID: "seedance", promptDialectVersion: 1,
+            promptIRSHA256: try #require(composition.sourceIRSHA256)
+        )
+        let compiled = CompiledPrompt(
+            text: composition.text, token: "economy-test", notes: [], binding: binding,
+            sourceIRData: composition.sourceIRData, projection: composition.projection
+        )
+        let reference = try ProductionCompiledPromptStore.record(
+            compiled, modelID: "fal/seedance-2.0", modality: "video", projectID: "economy-test", dataRoot: root
+        )
+        return try ProductionCompiledPromptStore.load(reference, dataRoot: root)
     }
 
     @Test("an unsteered 3.6.0 prompt states the action and leaves the model-owned axes out")
@@ -136,6 +162,84 @@ struct PromptEconomyComposeTests {
 
         await #expect(throws: GateBlocked.self) {
             _ = try await Self.compose(shot, home: undecided)
+        }
+    }
+
+    @Test("a technique candidate compiles only while the technique is ASSUMED and never counts as a production compile")
+    func techniqueCandidate() async throws {
+        let shot = try Self.shot()
+        let home = try Self.project(pinned: true, technique: .blockStructure, status: .assumed)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let root = try #require(DataRootResolver.dataRoot(of: home))
+
+        let production = try await Self.compose(shot, home: home)
+        let candidate = try await Self.compose(shot, home: home, techniqueCandidate: .captionSpine)
+        let productionProjection = try #require(production.projection)
+        let candidateProjection = try #require(candidate.projection)
+        #expect(productionProjection.technique == ProductionTechniqueV1.blockStructure)
+        #expect(!productionProjection.techniqueCandidate)
+        #expect(candidateProjection.technique == ProductionTechniqueV1.captionSpine)
+        #expect(candidateProjection.techniqueCandidate)
+        #expect(production.text.contains("ACTION: "))
+        #expect(!candidate.text.contains("ACTION: "))
+        #expect(candidate.text.contains("Single approved subject action: the performer raises one hand"))
+
+        // The candidate is recorded first; it carries its origin and takes no production P number.
+        let candidateRecord = try Self.recordAndLoad(candidate, root: root)
+        let productionRecord = try Self.recordAndLoad(production, root: root)
+        #expect(candidateRecord.techniqueCandidate == true)
+        #expect(candidateRecord.technique == ProductionTechniqueV1.captionSpine)
+        #expect(productionRecord.techniqueCandidate == nil)
+        #expect(productionRecord.technique == ProductionTechniqueV1.blockStructure)
+        #expect(productionRecord.promptRevision == 1)
+
+        // A confirmed technique admits no candidate.
+        let confirmed = try Self.project(pinned: true, technique: .blockStructure)
+        defer { try? FileManager.default.removeItem(at: confirmed) }
+        do {
+            _ = try await Self.compose(shot, home: confirmed, techniqueCandidate: .captionSpine)
+            Issue.record("a candidate compiled against a confirmed technique")
+        } catch let PromptComposer.ComposeError.lintBlocked(code, _) {
+            #expect(code == "TECHNIQUE_CANDIDATE_NOT_ASSUMED")
+        }
+    }
+
+    @Test("Veo states the approved camera line in every 3.6.0 prompt and never invents one")
+    func veoCameraLine() async throws {
+        let shot = try Self.shot()
+        let home = try Self.project(pinned: true, technique: .blockStructure)
+        defer { try? FileManager.default.removeItem(at: home) }
+
+        let veo = try await Self.compose(shot, home: home, modelId: "fal-ai/veo3.1/fast")
+        let projection = try #require(veo.projection)
+        #expect(projection.cameraDuty)
+        #expect(projection.steering.isEmpty)
+        #expect(veo.text.hasPrefix("OPTICS / CAMERA: "))
+        #expect(veo.text.components(separatedBy: "single controlled dolly-in").count == 2)
+        let required = shot.requiredVideoPromptDirectives(revision: .v3_6_0, cameraDuty: true)
+        #expect(required.contains("single controlled dolly-in"))
+        #expect(ComplianceLinter.lintLockedDirectives(veo.text, lockedDirectives: required).isEmpty)
+        #expect(ProductionPromptPolicy.videoPromptViolations(
+            veo.text, expectedMovement: .dollyIn, expectedMovementDetail: nil,
+            revision: .v3_6_0, projectsCamera: true
+        ).isEmpty)
+        // The same prompt without its camera line fails the gate's camera-duty check.
+        let withoutCamera = veo.text.components(separatedBy: "\n").dropFirst().joined(separator: "\n")
+        #expect(!ComplianceLinter.lintLockedDirectives(withoutCamera, lockedDirectives: required).isEmpty)
+
+        // Seedance under the same project leaves the camera to the model.
+        let seedance = try await Self.compose(shot, home: home)
+        #expect(!seedance.text.contains("single controlled dolly-in"))
+
+        // A free Veo compile has no approved camera: blocked before compile.
+        do {
+            _ = try await PromptComposer.compose(
+                intent: "the performer raises one hand", modality: .video,
+                modelId: "fal-ai/veo3.1/fast", projectDir: home
+            )
+            Issue.record("a free Veo compile ran without an approved camera")
+        } catch let PromptComposer.ComposeError.lintBlocked(code, _) {
+            #expect(code == "VEO_CAMERA_NOT_APPROVED")
         }
     }
 }

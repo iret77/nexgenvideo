@@ -124,7 +124,8 @@ struct CompiledPromptRenderSlateTests {
         #expect(secondRecord.steering == [camera])
 
         let facts = RenderSlateCompileFactsV1.compiledVideo(
-            intent: "the performer lowers one hand\nwith a second line", steering: secondRecord.steering, record: secondRecord
+            intent: "the performer lowers one hand\nwith a second line", steering: secondRecord.steering, record: secondRecord,
+            musicBleed: false
         )
         #expect(facts.promptRevision == 2)
         #expect(facts.intent == "the performer lowers one hand")
@@ -133,7 +134,7 @@ struct CompiledPromptRenderSlateTests {
             decidedByCrew: ["the camera line (deliberate look: The push-in carries the reveal.)"]
         ))
 
-        let raw = RenderSlateCompileFactsV1.compiledVideo(intent: "raw", steering: nil, record: nil)
+        let raw = RenderSlateCompileFactsV1.compiledVideo(intent: "raw", steering: nil, record: nil, musicBleed: false)
         #expect(raw.crewChoices == nil)
         #expect(raw.promptRevision == nil)
     }

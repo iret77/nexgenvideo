@@ -6,6 +6,8 @@ Creative choices belong to the director: conventions (camera grammar, cut style,
 
 For future packs: every pack-neutral 3.6.0 rule reaches a pack through host and engine contracts without pack knowledge code; the fixture pack proves this (migration WP9). Pack code only selects phases and adds pack policy. Generic projects pinned to 3.6.0 receive phase knowledge as well.
 
+How it reaches a pack: for projects pinned to 3.6.0 the host appends the revision's pack-neutral rules per knowledge phase (`ProductionKnowledgePhaseRulesV1`, only rules that the system prompt, the render runtime and the tool contracts do not already state) and, at the knowledge phases `init` and `brief`, the archive's new-project loading map instead of the library selection. A pack may ship pack policy as overlays at `revisions/<revision>/<phase instructions path>`; the host appends an overlay to the phase document only for projects pinned to that revision. Generic V2 projects use the host descriptor `core-production-knowledge` 1.0.0. Projects pinned to 3.1.1 receive unchanged context.
+
 > Revision 3.4: The source is the provided archive, not a claimed GitHub commit. Historical issues #488–#490 are implemented/closed; the new runtime adaptation is a separate delta scope. Complete rules and exceptions: [Migration contract](../../ai-film-production-3.4/migration-3.4.spec.md), [Handbook](../../ai-film-production-3.4/README.md). This spec does not change any locked phase order.
 
 ### Shared 3.4 delta
