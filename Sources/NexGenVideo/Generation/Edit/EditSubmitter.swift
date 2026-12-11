@@ -411,7 +411,8 @@ enum EditSubmitter {
                 styleInstructions: gen.styleInstructions,
                 instrumental: gen.instrumental ?? false,
                 durationSeconds: (audioModel.durations != nil || expectsVideoSource) && gen.duration > 0 ? gen.duration : nil,
-                videoURL: nil
+                videoURL: nil,
+                voiceStability: gen.voiceStability
             )
             if let err = audioModel.validate(params: params) {
                 throw RerunError.invalid(err)

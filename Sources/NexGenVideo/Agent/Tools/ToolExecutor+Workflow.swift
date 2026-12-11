@@ -3005,6 +3005,16 @@ extension ToolExecutor {
                 observed: observed,
                 note: note)
         }
+        // From knowledge 3.6.0 a failed recipe Verify check is flagged off-recipe for the director
+        // (keep as a logged deviation or ask for a new render); it never drives the automatic re-render.
+        if style != nil, try ProductionKnowledgePinStoreV1.revision(dataRoot: root) != .legacy {
+            let offRecipe = styleCriteria.map(\.auditKey).filter { checks[$0]?.status == .blocking }.sorted()
+            guard offRecipe.isEmpty else {
+                throw ToolError("A failed recipe Verify check is flagged off-recipe for the director, never an automatic re-render. Record "
+                    + offRecipe.joined(separator: ", ")
+                    + " as minor with the observed deviation; the director keeps it as a deliberate deviation or asks for a new render.")
+            }
+        }
         let worst: AuditStatus = checks.values.contains { $0.status == .blocking } ? .blocking
             : (checks.values.contains { $0.status == .minor } ? .minor : .clean)
         guard overall == worst else {
@@ -3101,6 +3111,9 @@ extension ToolExecutor {
             if let style = try ProductionStyleStoreV1.load(dataRoot: root) {
                 for criterion in style.criteria where criterion.scope == .frame && criterion.evidenceKind == .image {
                     expected[criterion.auditKey] = criterion.expected
+                }
+                if try ProductionKnowledgePinStoreV1.revision(dataRoot: root) != .legacy {
+                    body["style_deviation_policy"] = "A failed style.* recipe check is off-recipe: record it as minor with the observed deviation, never blocking. The director keeps it as a logged deviation or asks for a new render."
                 }
             }
             body["current_expected"] = expected

@@ -136,6 +136,9 @@ struct GenerationInput: Codable, Sendable, Equatable {
     /// The approved draft take this generation renders as its final (Draft→Final, skill 3.6.0 rule 13).
     /// Nil for every other generation, and then absent from the encoded bytes.
     var draftTakeID: String? = nil
+    /// ElevenLabs text-to-speech only: the voice stability the director chose. Nil (never encoded) when the
+    /// voice's stored settings applied.
+    var voiceStability: Double? = nil
 }
 
 struct GenerationSourceRange: Codable, Sendable, Equatable {
