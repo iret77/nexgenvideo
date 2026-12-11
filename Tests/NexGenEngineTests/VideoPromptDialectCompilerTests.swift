@@ -105,6 +105,52 @@ struct VideoPromptDialectCompilerTests {
         }
     }
 
+    @Test("legacy and 3.6.0 compiled bytes match their fixtures")
+    func compiledByteFixtures() throws {
+        let legacySeedance = "OPTICS / CAMERA: medium two-shot static camera. FIRST FRAME: Ari faces away from Bea. "
+            + "ACTION: Ari turns toward Bea. LIGHTING / COLOR: soft window light. STYLE: restrained live action. "
+            + "ENDING STATE: Ari faces Bea. POSITIVE LOCKS: Wardrobe remains unchanged. "
+            + "OUTPUT: 5s, 16:9, mode reference-to-video."
+        let legacyGeneric = "FIRST FRAME: Ari faces away from Bea. ACTION: Ari turns toward Bea. "
+            + "OPTICS / CAMERA: medium two-shot static camera. LIGHTING / COLOR: soft window light. "
+            + "STYLE: restrained live action. ENDING STATE: Ari faces Bea. "
+            + "POSITIVE LOCKS: Wardrobe remains unchanged. OUTPUT: 5s, 16:9, mode reference-to-video."
+        let outputLine = " OUTPUT: 5s, 16:9, mode reference-to-video."
+        let economy = VideoPromptProjectionV1.unsteered(.v3_6_0)
+        let fixtures: [(VideoPromptDialectFamilyV1, String)] = [(.seedance, legacySeedance), (.generic, legacyGeneric)]
+        for (family, legacy) in fixtures {
+            let plain = try VideoPromptDialectCompilerV1.compile(ir(references: []), dialect: dialect(family))
+            let pinnedLegacy = try PromptGenerator.buildVideoPrompt(
+                ir: ir(references: []), dialect: dialect(family), projection: .legacy
+            )
+            let current = try PromptGenerator.buildVideoPrompt(
+                ir: ir(references: []), dialect: dialect(family), projection: economy
+            )
+            #expect(plain == legacy)
+            #expect(pinnedLegacy == legacy)
+            #expect(current == legacy.replacingOccurrences(of: outputLine, with: ""))
+        }
+    }
+
+    @Test("3.6.0 drops only the OUTPUT settings line in every dialect")
+    func economyDropsOnlyOutputLine() throws {
+        let economy = VideoPromptProjectionV1.unsteered(.v3_6_0)
+        let references = [reference(plan: 0, image: 1, asset: "ari", entity: "ari", view: "front")]
+        for family in [VideoPromptDialectFamilyV1.seedance, .h3, .cameraFirst, .styleFirst, .generic] {
+            let legacy = try VideoPromptDialectCompilerV1.compile(ir(references: references), dialect: dialect(family))
+            let current = try VideoPromptDialectCompilerV1.compile(
+                ir(references: references), dialect: dialect(family), projection: economy
+            )
+            #expect(!current.contains("OUTPUT:"))
+            #expect(current == legacy.replacingOccurrences(of: " OUTPUT: 5s, 16:9, mode reference-to-video.", with: ""))
+            if family == .h3 {
+                #expect(current == legacy)
+            } else {
+                #expect(current != legacy)
+            }
+        }
+    }
+
     private func ir(
         mode: String = "reference-to-video",
         references: [VideoPromptReferenceV1]

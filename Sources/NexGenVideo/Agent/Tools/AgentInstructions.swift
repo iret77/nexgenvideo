@@ -1,4 +1,5 @@
 import Foundation
+import NexGenEngine
 
 struct AgentInterfaceLanguage: Equatable, Sendable {
     let identifier: String
@@ -441,6 +442,62 @@ enum AgentInstructions {
           of guessing.
         """ + "\n\n" + presentationContract
     }
+
+    /// The operating manual for the open project's production knowledge revision. A project on
+    /// 3.1.1, or a session without a project, gets `serverInstructions(language:)` byte for byte. A
+    /// project pinned to a revision with the economy doctrine gets its prompt-craft rules instead of
+    /// the fixed word counts and the full plan projection.
+    static func serverInstructions(
+        language: AgentInterfaceLanguage,
+        knowledgeRevision: ProductionKnowledgeRevisionV1
+    ) -> String {
+        let legacy = serverInstructions(language: language)
+        guard knowledgeRevision.appliesEconomyDoctrine else { return legacy }
+        return legacy
+            .replacingOccurrences(of: legacyPromptCraft, with: economyPromptCraft)
+            .replacingOccurrences(of: legacyPlannedVideoProjection, with: economyPlannedVideoProjection)
+    }
+
+    /// The 3.1.1 prompt-craft bullets, exactly as `serverInstructions(language:)` states them.
+    static let legacyPromptCraft = """
+        - Images: 15–30 words. Formula: subject + setting + shot type + lighting/mood. \
+          Concrete nouns beat adjectives.
+        - Videos: 8–20 words. Formula: camera movement + subject action. When a \
+          startFrameMediaRef is set, don't re-describe what's in the frame — the model sees \
+          it; spend the words on motion and sound.
+        - State dialogue, VO, SFX, and music explicitly in video prompts (tone, volume, pitch \
+          when persistent). Silent video is usually a bug, not a feature.
+        """
+
+    /// Prompt craft under the economy doctrine (skill 3.6.0 rules 4, 6, 7 and 10).
+    static let economyPromptCraft = """
+        - Prompt length is not a target and has no word range: a prompt states what belongs in it, \
+          once.
+        - A video prompt states the beat: what is in the scene, what happens in which order, the \
+          state each beat ends in, and which reference carries which single job. Composition inside \
+          the shot size, cut timing, body mechanics, materials, light behaviour and transitions are \
+          left to the model.
+        - The camera line (movement, lens, FOV), continuity locks, the match-action cue and the \
+          rescue cut enter a prompt only with a recorded reason: the canon says it in so many words, \
+          a deliberate look needs exactly that control, or a failed batch of this take showed the \
+          model failing on that axis. Pass each as a compile_prompt steering entry: axis camera, \
+          continuity_locks, match_action_cue or rescue_cut; reason canon, deliberate_look or \
+          failed_batch; basis with the canon line, the look decision or the failed batch. Other \
+          numeric look controls (Kelvin, percentages) come only from the approved Production Design \
+          look. Distrust of the model is not a reason.
+        - Audio in a video prompt is diegetic only: dialogue, voice-over and the sound the scene \
+          makes. The score is built in post and stays the director's choice.
+        - Offer conventions (camera grammar, cut style, genre defaults, recipes, color script, \
+          score) as Crew choices marked ASSUMED until the director confirms them. A recorded \
+          director choice is never corrected into a convention.
+        """
+
+    static let legacyPlannedVideoProjection =
+        "projects the current production plan, structured camera/blocking, continuity, and"
+
+    static let economyPlannedVideoProjection =
+        "projects the current production plan's action, states and blocking (camera, continuity "
+            + "locks, match-action cue and rescue cut only through its recorded steering entries), and"
 
     /// The rich-output contract (#135), kept separate so the embedded runtime can receive it
     /// via --append-system-prompt even when the full manual arrives another way.

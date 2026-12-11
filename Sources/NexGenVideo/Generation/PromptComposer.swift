@@ -17,6 +17,8 @@ enum PromptComposer {
         let notes: [String]
         let sourceIRSHA256: String?
         let sourceIRData: Data?
+        /// The knowledge projection a video prompt was compiled under; nil for other modalities.
+        var projection: VideoPromptProjectionV1? = nil
     }
 
     struct VideoContext: Sendable {
@@ -27,8 +29,11 @@ enum PromptComposer {
         let endState: String
         let blocking: [String]
         let timedActionBeats: [TimedActionBeatV1]
+        /// The approved plan's continuity locks, a model-owned axis from knowledge 3.6.0 on.
         let continuityLocks: [String]
         let transitionIntent: String?
+        /// Pack policy lines (performance, lip sync, audio timing) that every revision states after the locks.
+        var packDirectives: [String] = []
     }
 
     struct ImageContext: Sendable {
@@ -84,6 +89,17 @@ enum PromptComposer {
         /// The deterministic cut-handle timing for this shot (#213), empty when it carries no handle.
         /// `forceHandles` is the project-wide override (brief.cut_handles_mode == with_overlap).
         let temporalStructure: String
+        /// Legacy shot-list plan, kept to project its directives per knowledge revision.
+        let legacyShot: Shot?
+
+        /// The plan directives this shot's video prompt states under `projection`. Legacy returns
+        /// exactly `videoDirectives`; V2 plans carry locks and cues through the video context.
+        func videoDirectives(projection: VideoPromptProjectionV1) -> [String] {
+            guard projection.appliesEconomy, let legacyShot, let plan = legacyShot.productionPlan else {
+                return videoDirectives
+            }
+            return plan.providerDirectives(projection: projection) + legacyShot.productionBlockingDirectives
+        }
 
         init(_ shot: Shot, forceHandles: Bool = false) {
             let productionPlan = shot.productionPlan
@@ -113,6 +129,7 @@ enum PromptComposer {
                 blockingGazes: shot.characterBlocking.map(\.gaze),
                 notes: shot.notes ?? "")
             temporalStructure = CutHandles.temporalStructure(for: shot, forceAll: forceHandles) ?? ""
+            legacyShot = shot
         }
         init(execution: ExecutionShotV1, intent: ShotPlanningDraftV1.ShotIntent, bible: Bible,
              entityIDs: [String] = [], boundaryRole: String? = nil, visualDirectives: [String] = [],
@@ -151,6 +168,7 @@ enum PromptComposer {
             spec = .init(framing: boundary?.framing ?? intent.camera.framing.scale, cameraHeight: boundary?.cameraHeight,
                 blockingGazes: boundary.map { $0.gaze.isEmpty ? [] : [$0.gaze] } ?? [], notes: boundary?.cameraAngle ?? intent.camera.framing.cameraView)
             temporalStructure = ""
+            legacyShot = nil
         }
     }
 
@@ -175,10 +193,17 @@ enum PromptComposer {
         preserveComposition: Bool = false,
         videoContext: VideoContext? = nil,
         imageContext: ImageContext? = nil,
-        capturesImageIR: Bool = false
+        capturesImageIR: Bool = false,
+        steering: [PromptSteeringV1] = []
     ) async throws -> Composition {
         let trimmed = normalize(intent)
         guard !trimmed.isEmpty else { throw ComposeError.emptyIntent }
+        if !steering.isEmpty {
+            guard case .video = modality, shot != nil else {
+                throw ComposeError.lintBlocked(code: "STEERING_WITHOUT_PLANNED_VIDEO",
+                    message: "Steering applies only to a planned video shot.")
+            }
+        }
 
         // #223: a composition-preserving pass (video-to-video restyle) is the OPPOSITE of a generation
         // — it must invent nothing. Refuse an intent that asks it to before any money is spent; the
@@ -204,6 +229,7 @@ enum PromptComposer {
         var sourceIRSHA256: String?
         var sourceIRData: Data?
         var notes: [String] = []
+        var videoProjection: VideoPromptProjectionV1?
         let productionStyle = try projectDir.flatMap { project -> ResolvedProductionStyleV1? in
             guard modality.usesVisualStyle else { return nil }
             guard let root = DataRootResolver.dataRoot(of: project) else { return nil }
@@ -224,6 +250,12 @@ enum PromptComposer {
         switch modality {
         case .video:
             let videoContext = try videoContext ?? freeVideoContext(modelId: modelId)
+            let projection = try VideoPromptProjectionV1(
+                revision: knowledgeRevision(projectDir: projectDir), steering: steering)
+            videoProjection = projection
+            let projectsCamera = projection.projects(.camera)
+            let continuityLocks = (projection.projects(.continuityLocks) ? videoContext.continuityLocks : [])
+                + videoContext.packDirectives
             let acceptsFreeContext = shot == nil
             var payload = PromptPayload(
                 subject: shot?.videoSubject ?? trimmed,
@@ -232,17 +264,17 @@ enum PromptComposer {
                 light: acceptsFreeContext ? normalize(lighting) : "",
                 durationS: durationSeconds,
                 aspectRatio: aspectRatio,
-                directives: directives.all + (shot?.videoDirectives ?? [])
-                    + [shot?.cameraMovement ?? ""].filter { !$0.isEmpty }
+                directives: directives.all + (shot?.videoDirectives(projection: projection) ?? [])
+                    + [projectsCamera ? shot?.cameraMovement ?? "" : ""].filter { !$0.isEmpty }
             )
             if let shot {
-                payload.camera = shot.camera
+                payload.camera = projectsCamera ? shot.camera : ""
                 payload.composition = shot.composition
                 payload.temporalStructure = shot.temporalStructure
             }
             try apply(productionStyle, to: &payload, plannedCamera: shot != nil, still: false)
             if acceptsFreeContext { applyMedium(medium, to: &payload) }
-            try rejectDirectiveContradictions(payload, additional: videoContext.blocking + videoContext.continuityLocks)
+            try rejectDirectiveContradictions(payload, additional: videoContext.blocking + continuityLocks)
             let ir = VideoPromptIRV1(
                 payload: payload,
                 modeID: videoContext.modeID,
@@ -251,7 +283,7 @@ enum PromptComposer {
                 endState: videoContext.endState,
                 blocking: videoContext.blocking,
                 timedActionBeats: videoContext.timedActionBeats,
-                continuityLocks: videoContext.continuityLocks,
+                continuityLocks: continuityLocks,
                 transitionIntent: videoContext.transitionIntent
             )
             let irBytes = try VideoPromptCanonicalCodecV1.encode(ir)
@@ -259,13 +291,16 @@ enum PromptComposer {
             sourceIRSHA256 = FileDigest.sha256(of: irBytes)
             composed = try PromptGenerator.buildVideoPrompt(
                 ir: ir,
-                dialect: videoContext.dialect
+                dialect: videoContext.dialect,
+                projection: projection
             )
             if let shot,
                let violation = ProductionPromptPolicy.videoPromptViolations(
                    composed,
                    expectedMovement: shot.cameraMovementKind,
-                   expectedMovementDetail: shot.cameraMovementDetail
+                   expectedMovementDetail: shot.cameraMovementDetail,
+                   revision: projection.revision,
+                   projectsCamera: projectsCamera
                ).first {
                 throw ComposeError.lintBlocked(code: "PRODUCTION_PLAN_CAMERA_CONFLICT", message: violation)
             }
@@ -328,8 +363,15 @@ enum PromptComposer {
             text: composed,
             notes: notes,
             sourceIRSHA256: sourceIRSHA256,
-            sourceIRData: sourceIRData
+            sourceIRData: sourceIRData,
+            projection: videoProjection
         )
+    }
+
+    /// The production knowledge revision of the open project: its pin, or legacy without a project.
+    static func knowledgeRevision(projectDir: URL?) throws -> ProductionKnowledgeRevisionV1 {
+        guard let projectDir, let root = DataRootResolver.dataRoot(of: projectDir) else { return .legacy }
+        return try ProductionKnowledgePinStoreV1.revision(dataRoot: root)
     }
 
     static func frameReferenceHints(

@@ -89,6 +89,31 @@ generation preserves all three binding values in media provenance, `record_rende
 shot, or plan reassignment, and the Frames/Render gates independently require the current plan's
 deterministic directives in the stored provider prompt.
 
+The two paragraphs above hold for projects pinned to production knowledge 3.1.1, which includes
+every project without a knowledge pin. Projects pinned to 3.6.0 follow the skill's economy doctrine
+for video prompts:
+
+- The plan stays complete and approved: primary action, camera movement, blocking anchors,
+  continuity locks, match-action cue and rescue cut are still planned, validated and approved.
+- `compile_prompt(shotId:)` projects the approved action, its timed beats and end state, the
+  scene, blocking, the job of each reference and the approved Production Design look. Camera
+  (movement and camera setup), continuity locks, the match-action cue and the rescue cut are
+  model-owned axes: they enter the prompt only through a `steering` entry with a recorded reason,
+  namely that the canon states it, a deliberate look needs exactly that control, or a failed batch
+  of this take showed the model failing on that axis. Numeric look controls (lens, FOV, Kelvin)
+  reach the prompt only through the steered camera setup or the approved Production Design, which
+  is the recorded deliberate look. Pack policy lines such as performance and lip-sync timing stay
+  in every prompt.
+- Settings (duration, aspect ratio, mode) leave the prose; the compiled video prompt has no
+  `OUTPUT:` line. The compiled-prompt record stores the knowledge revision and the steering, and
+  the generation recipe carries the steering into media provenance for the Render Slate's
+  Crew choices.
+- The Render gates require the projected set: the unsteered core always, a steered directive
+  verbatim from the plan, and camera movement either exactly as approved (steered) or not at all.
+  `record_render` checks the exact set recorded with the generation.
+- Still prompts keep the projection described above: the t=0 subject, structured camera, blocking
+  anchors and continuity locks.
+
 ## Pack composition
 
 | Pack | Core profiles | Pack-owned doctrine |
