@@ -13,7 +13,7 @@ enum PipelineProductionKnowledgeContext {
         }
         let productionKnowledgeCatalog: ProductionKnowledgeCatalogV1
         do {
-            productionKnowledgeCatalog = try EngineProductionKnowledgeResourcesV1.loadCatalog()
+            productionKnowledgeCatalog = try EngineProductionKnowledgeResourcesV1.loadCatalog(dataRoot: dataRoot)
             try consumers.validateResources(in: productionKnowledgeCatalog)
         } catch {
             Log.agent.error(

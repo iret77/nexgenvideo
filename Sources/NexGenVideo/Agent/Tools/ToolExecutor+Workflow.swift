@@ -587,6 +587,8 @@ extension ToolExecutor {
             let dataRoot = try ProjectScaffold.initProject(
                 home: home, name: name, mode: mode, budgetEur: budget, extraDirs: extraDirs
             )
+            // A new pipeline pins the current production knowledge; existing projects keep theirs.
+            try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: dataRoot)
             // Refresh engine state now (not just at turn end) so the cockpit sees the pipeline
             // immediately — the "Start production" affordances disable at once, no double-start window.
             Task { await editor.refreshEngineState() }

@@ -2,7 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
-from production_style_verification import bindings
+from production_style_verification import bindings, bindings_360, verify_without_edit_markers
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -233,5 +233,144 @@ def materialize():
     bundle_manifest_path.write_bytes(encoded(bundle_manifest))
 
 
+# ---------------------------------------------------------------------------
+# ai-film-production 3.6.0: a separate, versioned resource set. The 3.1.1 output above stays
+# byte-identical; projects without a knowledge pin keep it. This path only reads the corpus.
+# ---------------------------------------------------------------------------
+
+SOURCE_360 = ROOT / "docs/production-knowledge/ai-film-production-3.6"
+DESTINATION_360 = DESTINATION / "versions/3.6.0"
+VERSION_360 = "3.6.0"
+# All 22 files of the supplied archive (SHA256 in SOURCE_360/inventory.json) have the same Git blob
+# IDs as tag v3.6.0 of the public source repository, which points at this commit.
+UPSTREAM_COMMIT_360 = "46a02f2038df1944ff58ff435fb406010f76b3e8"
+RUNBOOK_PHASES_BY_NUMBER = {
+    "W1": PHASES,
+    "W2": ["production_design", "bible", "frames", "generic"],
+    "W3": ["frames", "render", "review", "generic"],
+    "W4": ["storyboard", "shotlist", "render", "review", "assembly", "generic"],
+    "W5": ["render", "review", "generic"],
+    "W6": ["storyboard", "shotlist", "render", "review", "generic"],
+    "W7": ["brief", "production_design", "sanity", "review", "generic"],
+    "W8": ["frames", "render", "review", "generic"],
+    "W9": PHASES,
+    "W10": ["storyboard", "shotlist", "frames", "render", "review", "assembly", "generic"],
+}
+SELECTION_SECTIONS_360 = ["director-recipes-81e938d026df", "director-recipes-fa864b103760",
+                          "director-recipes-8a360cf04e4a"]
+HARMONY_SECTION_360 = "director-recipes-20d7579eed5a"
+# agent-models.md (added in 3.4) is dated evaluation evidence: retrievable, never phase-injected.
+CONTRACT_PHASES_360 = dict(CONTRACT_PHASES, **{"agent-evaluation": ["generic"]})
+VERIFICATION_BINDING_360 = ("Scope each clause to frame/shot/sequence/project in blueprint-bindings.md before "
+                            "gating; [edit] clauses are assembly-only and never trigger a generation reroll; a failing "
+                            "clause is flagged and the director decides whether the take stays as a logged deviation.")
+
+
+def runbook_phases_360(section, contract_id):
+    if section["applicationContract"] == "runbooks" and len(section["ancestry"]) == 2:
+        number = section["title"].split(" ", 1)[0]
+        if number in RUNBOOK_PHASES_BY_NUMBER:
+            return RUNBOOK_PHASES_BY_NUMBER[number]
+    return CONTRACT_PHASES_360[contract_id]
+
+
+def materialize_360():
+    inventory = json.loads((SOURCE_360 / "inventory.json").read_text())
+    if inventory["sourceVersion"] != VERSION_360:
+        raise ValueError("Unexpected corpus version: " + inventory["sourceVersion"])
+    contracts = {item["id"]: item for item in json.loads((SOURCE_360 / "application-contracts.json").read_text())}
+    precedence = json.loads((SOURCE_360 / "precedence.json").read_text())
+    adaptation = "\n".join(item["id"] + ": " + item["ngvApplication"] for item in precedence["overrides"])
+    chapters = {Path(item["output"]).stem: json.loads((SOURCE_360 / item["output"]).read_text())
+                for item in inventory["files"]}
+    entry_locations = {section["id"]: "film-production-" + chapter + "/" + section["id"]
+                       for chapter, sections in chapters.items() for section in sections}
+    provenance_base = {"sourceURL": "https://github.com/iret77/ai-film-production",
+                       "sourceCommit": UPSTREAM_COMMIT_360}
+    license_value = {"spdxIdentifier": "MIT", "copyrightNotice": "Copyright (c) 2026 iret77",
+                     "sourceURL": "https://github.com/iret77/ai-film-production/blob/" + UPSTREAM_COMMIT_360 + "/LICENSE"}
+    (DESTINATION_360 / "libraries").mkdir(parents=True, exist_ok=True)
+    resources = []
+    for source_file in inventory["files"]:
+        chapter = Path(source_file["output"]).stem
+        library_id = "film-production-" + chapter
+        entries = []
+        for section in chapters[chapter]:
+            contract = contracts[section["applicationContract"]]
+            phases = runbook_phases_360(section, contract["id"])
+            ancestors = [candidate for candidate in chapters[chapter]
+                         if len(candidate["ancestry"]) < len(section["ancestry"])
+                         and section["ancestry"][:len(candidate["ancestry"])] == candidate["ancestry"]]
+            links = sorted({entry_locations[reference] for link in section.get("localReferences", [])
+                            for reference in link["entryIDs"]})
+            entries.append({
+                "id": section["id"], "title": section["title"],
+                "applicability": {"packIDs": [], "phases": phases, "intentTags": ordered_unique([chapter, contract["id"]]), "activeProfileIDs": []},
+                "inputs": [], "outputIntent": "Source knowledge for " + contract["consumer"],
+                "guidance": [section["contentMarkdown"]]
+                            + ["Required ancestor context: " + ancestor["contentMarkdown"] for ancestor in ancestors]
+                            + (["Read applicable linked procedures and exceptions by exact entryID: " + ", ".join(links)] if links else []),
+                "verifyCriteria": contract["checks"],
+                "incompatibilities": ["Source examples are not project canon. Provider and platform claims retain their source date and require current route evidence."],
+            })
+        contract_ids = sorted({section["applicationContract"] for section in chapters[chapter]})
+        library = {
+            "schemaVersion": "creative-library.v1", "id": library_id, "version": VERSION_360,
+            "applicability": {"packIDs": [], "phases": sorted({phase for entry in entries for phase in entry["applicability"]["phases"]}), "intentTags": ordered_unique([chapter] + contract_ids), "activeProfileIDs": []},
+            "entries": entries,
+            "provenance": dict(provenance_base, sourceSections=[source_file["sourcePath"]],
+                               adaptation="Complete source sections. Apply these NGV adaptations before source imperatives:\n" + adaptation),
+            "license": license_value,
+        }
+        resources.append(write_library_360(library))
+    recipes = json.loads((SOURCE_360 / "blueprints.json").read_text())
+    director_sections = {section["id"]: section for section in chapters["director-recipes"]}
+    selection_procedure = "".join(director_sections[item]["contentMarkdown"] for item in SELECTION_SECTIONS_360).rstrip()
+    harmony = director_sections[HARMONY_SECTION_360]["contentMarkdown"].rstrip()
+    blueprint_entries = []
+    for recipe in recipes:
+        dimensions = dict(recipe["dimensions"])
+        dimensions["Verify"] = verify_without_edit_markers(dimensions["Verify"])
+        blueprint_entries.append({
+            "id": recipe["id"], "title": recipe["name"],
+            "applicability": {"packIDs": [], "phases": CONTRACT_PHASES["blueprints"], "intentTags": ordered_unique(["style", "blueprints", recipe["kind"]]), "activeProfileIDs": []},
+            "inputs": [], "outputIntent": "Offer the selected style dimensions as a proposal with explicit overrides and scoped observation criteria.",
+            "guidance": [recipe["completeRecipeMarkdown"],
+                         "Selection and synthesis procedure:\n" + selection_procedure,
+                         "Pairing procedure:\n" + harmony]
+                        + ["Blueprint dimension " + key + ": " + value for key, value in dimensions.items()]
+                        + ["Blueprint verification: " + json.dumps(binding, ensure_ascii=False, sort_keys=True) for binding in bindings_360(recipe)],
+            "verifyCriteria": [dimensions["Verify"], VERIFICATION_BINDING_360],
+            "incompatibilities": ["Do not claim sequence criteria from a still or replace the Musicvideo master song with the recipe's score suggestions."],
+        })
+    blueprint_library = {
+        "schemaVersion": "creative-library.v1", "id": "film-production-blueprints", "version": VERSION_360,
+        "applicability": {"packIDs": [], "phases": CONTRACT_PHASES["blueprints"], "intentTags": ["style", "director", "cinematography", "blueprints"], "activeProfileIDs": []},
+        "entries": blueprint_entries,
+        "provenance": dict(provenance_base,
+                           sourceSections=[recipe["id"] + ":" + recipe["source"]["path"] + ":" + str(recipe["source"]["startLine"]) for recipe in recipes],
+                           adaptation="Complete named recipes with separately retrieved governing selection and synthesis rules.\n" + adaptation),
+        "license": license_value,
+    }
+    resources.append(write_library_360(blueprint_library))
+    manifest = {"schemaVersion": "production-knowledge-manifest.v1",
+                "resources": sorted(resources, key=lambda item: item["id"])}
+    (DESTINATION_360 / "manifest.json").write_bytes(encoded(manifest))
+
+
+def write_library_360(library):
+    relative = "libraries/" + library["id"] + ".json"
+    data = encoded(library)
+    (DESTINATION_360 / relative).write_bytes(data)
+    return {"kind": "library", "id": library["id"], "version": library["version"],
+            "path": relative, "sha256": hashlib.sha256(data).hexdigest()}
+
+
 if __name__ == "__main__":
-    materialize()
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", choices=["3.1.1", VERSION_360], default="3.1.1")
+    if parser.parse_args().version == VERSION_360:
+        materialize_360()
+    else:
+        materialize()
