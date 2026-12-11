@@ -251,7 +251,8 @@ enum PromptComposer {
         case .video:
             let videoContext = try videoContext ?? freeVideoContext(modelId: modelId)
             let projection = try VideoPromptProjectionV1(
-                revision: knowledgeRevision(projectDir: projectDir), steering: steering)
+                revision: knowledgeRevision(projectDir: projectDir), steering: steering,
+                technique: promptTechnique(projectDir: projectDir))
             videoProjection = projection
             let projectsCamera = projection.projects(.camera)
             let continuityLocks = (projection.projects(.continuityLocks) ? videoContext.continuityLocks : [])
@@ -372,6 +373,13 @@ enum PromptComposer {
     static func knowledgeRevision(projectDir: URL?) throws -> ProductionKnowledgeRevisionV1 {
         guard let projectDir, let root = DataRootResolver.dataRoot(of: projectDir) else { return .legacy }
         return try ProductionKnowledgePinStoreV1.revision(dataRoot: root)
+    }
+
+    /// The recorded prompting technique a video prompt is compiled in: nil for a legacy project or
+    /// without a project; a 3.6.0 project that has not decided its technique cannot compile one.
+    static func promptTechnique(projectDir: URL?) throws -> ProductionTechniqueV1? {
+        guard let projectDir, let root = DataRootResolver.dataRoot(of: projectDir) else { return nil }
+        return try ProductionTechniqueStoreV1.requireForCompile(dataRoot: root)
     }
 
     static func frameReferenceHints(

@@ -28,9 +28,10 @@ struct PromptEconomyTests {
         #expect(throws: PromptEconomyErrorV1.steeringWithoutEconomy) {
             _ = try VideoPromptProjectionV1(revision: .v3_1_1, steering: [camera])
         }
-        #expect(throws: PromptEconomyErrorV1.unknownTechnique("D")) {
-            _ = try VideoPromptProjectionV1(revision: .v3_6_0, techniqueID: "D")
+        #expect(throws: PromptEconomyErrorV1.techniqueWithoutEconomy) {
+            _ = try VideoPromptProjectionV1(revision: .v3_1_1, technique: .captionSpine)
         }
+        #expect(try VideoPromptProjectionV1(revision: .v3_6_0, technique: .blockStructure).technique == .blockStructure)
 
         let legacy = try VideoPromptProjectionV1(revision: .v3_1_1)
         #expect(legacy == VideoPromptProjectionV1.legacy)

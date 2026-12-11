@@ -95,6 +95,9 @@ for video prompts:
 
 - The plan stays complete and approved: primary action, camera movement, blocking anchors,
   continuity locks, match-action cue and rescue cut are still planned, validated and approved.
+- A video prompt compiles only after the project has recorded its prompting technique (Caption
+  Spine, block structure or Master Style Block); the technique's fingerprint is part of the
+  compiler inputs, so changing it invalidates earlier compiled prompts.
 - `compile_prompt(shotId:)` projects the approved action, its timed beats and end state, the
   scene, blocking, the job of each reference and the approved Production Design look. Camera
   (movement and camera setup), continuity locks, the match-action cue and the rescue cut are

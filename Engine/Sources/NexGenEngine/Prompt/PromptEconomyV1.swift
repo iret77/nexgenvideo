@@ -57,7 +57,7 @@ public enum PromptEconomyErrorV1: Error, Sendable, Equatable, LocalizedError {
     case duplicateAxis(String)
     case missingBasis(String)
     case steeringWithoutEconomy
-    case unknownTechnique(String)
+    case techniqueWithoutEconomy
 
     public var errorDescription: String? {
         switch self {
@@ -67,8 +67,8 @@ public enum PromptEconomyErrorV1: Error, Sendable, Equatable, LocalizedError {
             return "Steering the \(axis) axis needs its basis: the canon line, the look decision or the failed batch."
         case .steeringWithoutEconomy:
             return "This project's production knowledge projects every plan directive; steering applies only to projects pinned to knowledge 3.6.0 or later."
-        case .unknownTechnique(let value):
-            return "Unknown prompting technique '\(value)'; expected A, B or C."
+        case .techniqueWithoutEconomy:
+            return "A prompting technique applies only to projects pinned to knowledge 3.6.0 or later."
         }
     }
 }
@@ -79,37 +79,38 @@ public struct VideoPromptProjectionV1: Sendable, Equatable {
     public let revision: ProductionKnowledgeRevisionV1
     /// Canonical steering (axis order). Always empty for a revision without the economy doctrine.
     public let steering: [PromptSteeringV1]
-    /// The project's prompting technique (A, B or C). Until the technique state lands (WP3), every
-    /// 3.6.0 project compiles as technique A; the compiled layout does not vary by technique yet.
-    public let techniqueID: String
+    /// The project's recorded prompting technique (`ProductionTechniqueStoreV1.requireForCompile`);
+    /// nil for legacy projects and for gates that only check the projected directives. The compiled
+    /// layout does not vary by technique; the technique reaches the compile token through its fingerprint.
+    public let technique: ProductionTechniqueV1?
 
-    public static let legacy = VideoPromptProjectionV1(uncheckedRevision: .legacy, steering: [], techniqueID: "A")
+    public static let legacy = VideoPromptProjectionV1(uncheckedRevision: .legacy, steering: [], technique: nil)
 
     /// The projection of `revision` with nothing steered: the core every compiled prompt states.
     public static func unsteered(_ revision: ProductionKnowledgeRevisionV1) -> VideoPromptProjectionV1 {
-        VideoPromptProjectionV1(uncheckedRevision: revision, steering: [], techniqueID: "A")
+        VideoPromptProjectionV1(uncheckedRevision: revision, steering: [], technique: nil)
     }
 
     public init(
         revision: ProductionKnowledgeRevisionV1,
         steering: [PromptSteeringV1] = [],
-        techniqueID: String = "A"
+        technique: ProductionTechniqueV1? = nil
     ) throws {
-        guard ["A", "B", "C"].contains(techniqueID) else {
-            throw PromptEconomyErrorV1.unknownTechnique(techniqueID)
+        guard revision.appliesEconomyDoctrine || technique == nil else {
+            throw PromptEconomyErrorV1.techniqueWithoutEconomy
         }
         guard revision.appliesEconomyDoctrine || steering.isEmpty else {
             throw PromptEconomyErrorV1.steeringWithoutEconomy
         }
         self.init(uncheckedRevision: revision, steering: try PromptSteeringV1.canonical(steering),
-                  techniqueID: techniqueID)
+                  technique: technique)
     }
 
     private init(uncheckedRevision revision: ProductionKnowledgeRevisionV1,
-                 steering: [PromptSteeringV1], techniqueID: String) {
+                 steering: [PromptSteeringV1], technique: ProductionTechniqueV1?) {
         self.revision = revision
         self.steering = steering
-        self.techniqueID = techniqueID
+        self.technique = technique
     }
 
     public var appliesEconomy: Bool { revision.appliesEconomyDoctrine }
