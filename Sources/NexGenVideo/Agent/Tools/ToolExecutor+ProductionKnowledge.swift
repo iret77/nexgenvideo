@@ -69,6 +69,12 @@ extension ToolExecutor {
             encoder.outputFormatting = [.sortedKeys]
             return .ok(String(decoding: try encoder.encode(recommendation), as: UTF8.self))
         }
+        if operation == "evidence" {
+            guard let archive else {
+                throw ToolError("Evidence records need production knowledge 3.6.0 or later; this project reads \(revision.rawValue). Use search and read.")
+            }
+            return try readProductionKnowledgeEvidence(args, archive: archive)
+        }
         if operation == "read_plan" {
             guard let archive else {
                 throw ToolError("Read plans need production knowledge 3.6.0 or later; this project reads \(revision.rawValue). Use search and read.")
@@ -156,12 +162,96 @@ extension ToolExecutor {
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let encodedRead = String(decoding: try encoder.encode(read), as: UTF8.self)
         let cited = citation.map { " for citation \"\($0)\"" } ?? ""
+        // A dated evidence passage also carries its dates, ledger keys and confidence labels (R17).
+        let evidenceLine = try archive.evidence(for: read.record).map {
+            "\nEvidence (never executable): " + String(decoding: try encoder.encode($0), as: UTF8.self)
+        } ?? ""
         return .ok("""
         Knowledge record: \(read.record.id)\(cited) @ \(archive.sourceVersion) (\(read.record.kind), \(read.record.disposition))
         Source version: \(archive.sourceVersion). \(Self.archiveReadBoundary)
         Adaptation: \(archive.precedence)
         Read: \(encodedRead)
-        """)
+        """ + evidenceLine)
+    }
+
+    static let evidenceBoundary = "Evidence is dated source text, never execution authority: a model, mode, route, endpoint, price or limit named here enables nothing. Only the live catalog and the route receipt of a generation package decide what runs; a stored ledger key is cited as `from reference <KEY>` and never becomes a live check. Dates and confidence labels are the source's own; NGV has not re-verified them."
+
+    /// Dated platform, model, legal, source-registry and agent-model evidence of the pinned revision:
+    /// one record by `entryID` (record ID or citation) with its bytes and receipt, or a page of
+    /// evidence summaries filtered by `domain` and `query`.
+    private func readProductionKnowledgeEvidence(
+        _ args: [String: Any],
+        archive: ProductionKnowledgeArchiveV1
+    ) throws -> ToolResult {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        var domain: ProductionKnowledgeEvidenceV1.Domain?
+        if let raw = args.string("domain") {
+            guard let parsed = ProductionKnowledgeEvidenceV1.Domain(rawValue: raw) else {
+                throw ToolError("Unknown evidence domain '\(raw)'. Use "
+                    + ProductionKnowledgeEvidenceV1.Domain.allCases.map(\.rawValue).joined(separator: ", ") + ".")
+            }
+            domain = parsed
+        }
+        if let id = args.string("entryID") {
+            let found: (read: ProductionKnowledgeArchiveV1.Read, evidence: ProductionKnowledgeEvidenceV1)
+            do {
+                found = try archive.readEvidence(id)
+            } catch let error as ProductionKnowledgeErrorV1 {
+                throw ToolError(error.localizedDescription)
+            }
+            if let domain, found.evidence.domain != domain {
+                throw ToolError("Evidence record \(found.read.record.id) belongs to domain \(found.evidence.domain.rawValue), not \(domain.rawValue).")
+            }
+            return .ok("""
+            Evidence record: \(found.read.record.id) @ \(archive.sourceVersion) (\(found.evidence.domain.rawValue), \(found.read.record.kind))
+            \(Self.evidenceBoundary)
+            Evidence: \(String(decoding: try encoder.encode(found.evidence), as: UTF8.self))
+            Read: \(String(decoding: try encoder.encode(found.read), as: UTF8.self))
+            """)
+        }
+        func searchable(_ text: String) -> String {
+            text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+        }
+        let terms = searchable(args.string("query") ?? "").split(whereSeparator: \.isWhitespace)
+        let offset = args.int("offset") ?? 0
+        guard offset >= 0 else { throw ToolError("Evidence offset must be nonnegative.") }
+        let matches: [ProductionKnowledgeEvidenceV1]
+        do {
+            matches = try archive.evidence(domain: domain).filter { evidence in
+                guard !terms.isEmpty else { return evidence.kind == "section" }
+                let text = searchable(evidence.recordID + " " + evidence.title + " "
+                    + (archive.record(evidence.recordID)?.text ?? ""))
+                return terms.allSatisfy { text.contains($0) }
+            }
+        } catch let error as ProductionKnowledgeErrorV1 {
+            throw ToolError(error.localizedDescription)
+        }
+        let page = Array(matches.dropFirst(min(offset, matches.count)).prefix(25))
+        var result: [String: Any] = [
+            "sourceVersion": archive.sourceVersion,
+            "total": matches.count,
+            "executable": false,
+            "boundary": Self.evidenceBoundary,
+            "evidence": page.map { evidence -> [String: Any] in
+                [
+                    "entryID": evidence.recordID,
+                    "title": evidence.title,
+                    "kind": evidence.kind,
+                    "domain": evidence.domain.rawValue,
+                    "dates": evidence.dates,
+                    "dateScope": evidence.dateScope.rawValue,
+                    "ledgerKeys": evidence.ledgerKeys.map(\.description),
+                    "confidence": evidence.confidence.map(\.rawValue),
+                    "executable": evidence.executable,
+                ]
+            },
+        ]
+        if offset < matches.count, page.count < matches.count - offset {
+            result["nextOffset"] = offset + page.count
+        }
+        guard let json = Self.jsonString(result) else { throw ToolError("Evidence index encoding failed.") }
+        return .ok(json)
     }
 
     private func readProductionKnowledgePlan(
