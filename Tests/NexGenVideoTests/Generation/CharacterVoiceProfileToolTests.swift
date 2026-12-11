@@ -48,8 +48,8 @@ struct CharacterVoiceProfileToolTests {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         if pinned { try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: root, revision: .v3_6_0) }
         let bible = try Bible(project: "fixture", generated: "2026-12-11", generator: "test",
-            characters: [try NexGenEngine.Character(id: "anna", name: "Anna", visualPrompt: "A woman in a grey coat.",
-                                                    referenceImages: ["bible/anna.png"])])
+            characters: [try Character(id: "anna", name: "Anna", visualPrompt: "A woman in a grey coat.",
+                                       referenceImages: ["bible/anna.png"])])
         try YAMLArtifactStore(dataRoot: root).save(bible, to: PipelineLayout.bibleFile)
         return root
     }
