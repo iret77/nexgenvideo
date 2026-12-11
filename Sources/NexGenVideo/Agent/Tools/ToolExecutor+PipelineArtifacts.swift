@@ -498,6 +498,7 @@ extension ToolExecutor {
         let declaration = try mutationPackDeclaration(editor, dataRoot: root)
         let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: declaration.binding,
             expectedProductionContract: declaration.productionContract)
+        try PipelineSheetOrderGate.require(bible, variants: variants, productionV2: workflow?.isProductionV2 == true, dataRoot: root)
         if workflow?.isProductionV2 == true {
             let home = editor.workingRoot, key = editor.openWorkingCopyKey
             let publication = try await Task.detached(priority: .userInitiated) {
