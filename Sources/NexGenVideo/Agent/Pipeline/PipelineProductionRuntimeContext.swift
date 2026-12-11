@@ -61,6 +61,7 @@ enum PipelineProductionRuntimeContext {
             prompt += "\n\n" + repair
         }
         if let style = try ProductionStyleContext.prompt(dataRoot: dataRoot, phase: phase) { prompt += "\n\n" + style }
+        if let technique = try ProductionTechniqueContext.prompt(dataRoot: dataRoot, phase: phase) { prompt += "\n\n" + technique }
         if let packName = workflow.packID {
             if let lyrics = try PipelineRecognizedLyricsContext.prompt(dataRoot: dataRoot, phase: phase, packName: packName) {
                 prompt += "\n\n" + lyrics
@@ -82,7 +83,7 @@ enum PipelineProductionRuntimeContext {
                    PipelineLayout.lineageFile, PipelineLayout.productionDesignFile, ResolvedProductionStyleV1.relativePath,
                    StorySourceV1.currentPath, ScriptV1.currentPath, StoryboardTimingV1.currentPath,
                    ShotPlanningDraftV1.currentPath, RenderReviewV1.currentPath, ProductionSequenceReviewV2.relativePath,
-                   PlaybackRangeV1.currentPath, "shotlist"].map { root.appendingPathComponent($0) }
+                   PlaybackRangeV1.currentPath, "shotlist", ProductionTechniqueStateV1.filename].map { root.appendingPathComponent($0) }
             paths += try PipelineRecognizedLyricsContext.sourceURLs(dataRoot: root)
             if let bytes = try? Data(contentsOf: root.appendingPathComponent(ProductionSequenceReviewV2.relativePath)),
                let review = try? JSONDecoder().decode(ProductionSequenceReviewV2.self, from: bytes) {

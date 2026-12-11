@@ -160,6 +160,18 @@ public enum ProductionTechniqueStoreV1 {
         try load(dataRoot: dataRoot)?.current?.technique
     }
 
+    /// The technique a video prompt is compiled in: nil for a project whose revision has no menu; a project
+    /// with the menu must have recorded one.
+    public static func requireForCompile(dataRoot: URL) throws -> ProductionTechniqueV1? {
+        guard try offersMenu(dataRoot: dataRoot) else { return nil }
+        guard let technique = try technique(dataRoot: dataRoot) else {
+            throw GateBlocked(
+                "This project has no prompting technique yet. Offer it with show_dialog workflowDecision=production_technique before compiling a video prompt."
+            )
+        }
+        return technique
+    }
+
     /// The compiler-input fingerprint of the technique, or nil when none is recorded.
     public static func compilerFingerprint(dataRoot: URL) throws -> String? {
         try load(dataRoot: dataRoot)?.compilerFingerprint

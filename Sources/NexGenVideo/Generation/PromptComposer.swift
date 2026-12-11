@@ -423,6 +423,9 @@ enum PromptComposer {
                     hashes[path] = try FileDigest.sha256(of: ProjectLocalFile.resolve(path, dataRoot: root))
                 } else { hashes[path] = "absent" }
             }
+            if let technique = try ProductionTechniqueStoreV1.compilerFingerprint(dataRoot: root) {
+                hashes[ProductionTechniqueStateV1.filename] = technique
+            }
             let values = loadDirectives(
                 dataRoot: root,
                 references: LedgerDirectives.ShotRefs(

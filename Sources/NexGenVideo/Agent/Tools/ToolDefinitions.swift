@@ -301,8 +301,9 @@ enum ToolDefinitions {
                             "treatment_path",
                             "storyboard_mode",
                             "storyboard_input",
+                            "production_technique",
                         ],
-                        "description": "Declares a phase-owned bounded decision. Required for Audio Analysis decisions, the initial Treatment path choice, the initial Storyboard creation-mode choice, and the single Storyboard text intake after user_supplied.",
+                        "description": "Declares a phase-owned bounded decision. Required for Audio Analysis decisions, the initial Treatment path choice, the initial Storyboard creation-mode choice, the single Storyboard text intake after user_supplied, and the prompting technique choice when the phase context asks for it.",
                     ],
                     "textField": [
                         "type": "object",
