@@ -158,9 +158,9 @@ enum PipelineProductionTakeGate {
             for shotID in shotIDs {
                 switch try productionTake(shotID: shotID, project: project, dataRoot: dataRoot) {
                 case .draftToFinal(let draftTakeID)?:
-                    production[shotID] = ["path": "draft_to_final", "draft_take_id": draftTakeID, "requires_own_approval": false] as [String: Any]
+                    production[shotID] = ["path": "draft_to_final", "draft_take_id": draftTakeID, "approval": "carried_from_draft"] as [String: Any]
                 case .newGeneration?:
-                    production[shotID] = ["path": "new_generation", "requires_own_approval": true] as [String: Any]
+                    production[shotID] = ["path": "new_generation", "approval": "own"] as [String: Any]
                 case nil:
                     break
                 }

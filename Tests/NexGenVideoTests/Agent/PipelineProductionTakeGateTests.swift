@@ -63,7 +63,8 @@ struct PipelineProductionTakeGateTests {
         #expect(!offering.offersDraftToFinal)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        #expect(!String(decoding: try encoder.encode(offering), as: UTF8.self).contains("draftToFinal"))
+        let encoded = String(decoding: try encoder.encode(offering), as: UTF8.self)
+        #expect(!encoded.contains("draftToFinal"))
         let declared = try JSONDecoder().decode(VideoCaps.self, from: Data((base
             + #","draftToFinal":{"draftResolutions":["480p"],"finalResolutions":["1080p","4k"]}}"#).utf8))
         let draftOffering = ResolvedVideoOfferingCapabilitiesV1(videoCapabilities: declared, supportsNativeAudio: true)
