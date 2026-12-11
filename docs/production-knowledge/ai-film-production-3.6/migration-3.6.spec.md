@@ -2,7 +2,7 @@
 
 Tracking: [skill 3.6.0 integration #1067](https://github.com/iret77/nexgenvideo/issues/1067). This contract supersedes [migration-3.4.spec.md](../ai-film-production-3.4/migration-3.4.spec.md) (#547). Every 3.4 requirement is carried below with its 3.6.0 status and the work package that implements it; nothing from 3.4 is dropped silently.
 
-Status: WP1 (versioned resources, catalog per revision, project pin) is implemented on the integration branch; everything else is specification. Statements about NGV code were read at the corpus base commit `83ce9232` and re-checked on the Build 172 delivery branch (`ae840a8f`); where the delivery branch differs, both are named.
+Status: WP1–WP10 are implemented on the integration branch; [the runtime status page](../ai-film-production-3.6-runtime-status.md) states what runs, what is catalog-gated and what is not yet verified. The baseline and the requirement tables below describe the state before the migration. Statements about NGV code were read at the corpus base commit `83ce9232` and re-checked on the Build 172 delivery branch (`ae840a8f`); where the delivery branch differs, both are named.
 
 ## Source identity and coverage
 
@@ -153,13 +153,13 @@ Reusable (branch `codex/issue-547` at `20d6b143`; `git merge-tree` against the b
 Hazards to fix while reusing:
 
 1. The overfull-revision error reaches the generation gate: `TakeRepairPlan.requireForGeneration` assesses first, so a history with more rolls than a lowered limit blocks generation. WP6 must keep generation possible and report the condition instead.
-2. Native test inventories pin test IDs and counts: `scripts/fixtures/compiled-app-native-inventory.json`, `scripts/fixtures/app-cohort-native-inventory.json`, and the expected counts in `scripts/compiled_app_release.py` (lines 827, 1067 and 1231). Every WP that adds or renames tests updates them in the same PR.
+2. Native test inventories: `scripts/fixtures/compiled-app-native-inventory.json` and `scripts/fixtures/app-cohort-native-inventory.json` pin test IDs and counts of fixed historical app sources (`APP_SOURCE` `87b9a048` in `scripts/native_current_cohort.py`; the build 140 cohort `4a32eeaf` in `scripts/fixtures/app-cohort.json`), and `scripts/compiled_app_release.py` reads them only for a compiled-product continuation (`compiled_app_targets_json`). New or renamed tests do not change them; the work packages leave them alone.
 3. `readTechnique` hard-codes five §6c unit IDs and a "sumi" title rule. They still resolve in 3.6.0 because §6c is unchanged, but WP2 derives them from `retrieval-plans.json` instead of literals. The shared lint unit IDs did change and come from the data.
 4. The archive and tool pin "3.4"; 3.4 never shipped, so no 3.4 archive is bundled.
 
 ## Findings outside the knowledge migration
 
-- **Higgsfield MCP authentication (time-critical).** The skill's dated evidence (`HF-MCP@2026-12-09`, platform-ui-workflows) says Higgsfield switches off Dynamic Client Registration on 2027-01-01 and requires a Client ID Metadata Document; reconnecting a DCR client does not migrate it. NGV's `ProviderOAuth.register` supports DCR only. This is not independently verified against Higgsfield's own documentation; it needs its own issue and a fix before 2027-01-01, independent of this migration.
+- **Higgsfield MCP authentication (time-critical).** The skill's dated evidence (`HF-MCP@2026-12-09`, platform-ui-workflows) says Higgsfield switches off Dynamic Client Registration on 2027-01-01 and requires a Client ID Metadata Document; reconnecting a DCR client does not migrate it. At the baseline NGV's `ProviderOAuth.register` supported DCR only. Fixed outside this migration: NGV identifies itself by a Client ID Metadata Document wherever the server advertises `client_id_metadata_document_supported` and registers dynamically only otherwise (`OAuthCore.clientIdentification`).
 - **Dead advisor data.** The Gilligan → Greig Fraser cross pair in `ProductionStyleAdvisorV1` is unreachable (house signatures are checked first). WP8 removes it.
 
 ## Implementation plan
@@ -172,7 +172,7 @@ Packages run in parallel after WP1's interfaces are fixed (pin type, catalog-per
   - `ProductionKnowledgeRevisionV1` (`v3_1_1`, `v3_6_0`; `legacy`, `current`; `sourceCommit`, `sourceArchiveSHA256`; `appliesEconomyDoctrine`, true from 3.6.0, for WP4 and WP5 gating).
   - `ProductionKnowledgePinV1` and `ProductionKnowledgePinStoreV1` (`load`, `revision(dataRoot:)`, `pinNewProject(dataRoot:revision:)`).
   - `EngineProductionKnowledgeResourcesV1.loadCatalog(revision:)` and `loadCatalog(dataRoot:)`; `loadCatalog()` stays the 3.1.1 catalog.
-- Files: `scripts/materialize_production_knowledge.py --version 3.6.0`; `Resources/ProductionKnowledge/versions/3.6.0/`; the pin calls in `ToolExecutor+Workflow.swift` (`init_project`) and `EditorViewModel.startProduction`; the pinned catalog in `ProductionStyleStoreV1`, `ProductionStyleContext`, `ProductionStyleReviewView` and `PipelineProductionKnowledgeContext`. `ToolExecutor+ProductionKnowledge.swift` still reads the 3.1.1 catalog until WP2 gives it the project's data root.
+- Files: `scripts/materialize_production_knowledge.py --version 3.6.0`; `Resources/ProductionKnowledge/versions/3.6.0/`; the pin calls in `ToolExecutor+Workflow.swift` (`init_project`) and `EditorViewModel.startProduction`; the pinned catalog in `ProductionStyleStoreV1`, `ProductionStyleContext`, `ProductionStyleReviewView` and `PipelineProductionKnowledgeContext`. `ToolExecutor+ProductionKnowledge.swift` reads the catalog and archive of the project's pin (WP2).
 - Blueprint criteria: since 3.4 the Verify text marks assembly-only clauses with `[edit]` (the 3.1.1 runtime has none). The marker is removed from the `Blueprint dimension Verify` line, so `ResolvedProductionStyleV1` splits it unchanged, and the criterion carries `assemblyOnly: true` (an additive key the V1 decoder ignores; WP8 reads it).
 - Tests: `ProductionKnowledgePinTests` (Engine) and `scripts/test_production_knowledge_materialization.py`.
 - Estimate: 10 h.
@@ -214,6 +214,7 @@ Packages run in parallel after WP1's interfaces are fixed (pin type, catalog-per
 
 ### WP5 Native lint and Render Slate
 
+- Status: implemented. `VideoPromptLintV1` (seven measures, the conserved script's counting) and `StillPromptLintV1` (24i) in `Engine/Sources/NexGenEngine/Prompt/`, checked against `Tests/NexGenEngineTests/Fixtures/lint-prompt-3.6/conformance.json`, which `scripts/test_lint_prompt_conformance.py` compares with the conserved script. `RenderSlateV1` (rows, 22e Render ID, Lint row recomputed from the prompt bytes) is attached to the generation package by `GenerationPackageV1.renderSlate` (`GenerationRenderSlate.swift`) for 3.6.0 projects; its `Run in` row is the route declaration of WP10 (`GenerationRouteDeclaration`, the skill's RECEIPT form).
 - Files: new video lint and still lint in `Engine/Sources/NexGenEngine/Prompt/`; conformance fixtures generated from the conserved `lint_prompt.py` (Python test under `scripts/`, never executed by the app); new Render Slate record attached to the generation package (`Sources/NexGenVideo/Generation/GenerationPackageV1.swift` neighborhood) including Render ID tokens of 22e; worked-example fixtures.
 - Depends on: none for the lint; WP4 output for slate wiring.
 - Reuses from #547: none.
@@ -222,7 +223,7 @@ Packages run in parallel after WP1's interfaces are fixed (pin type, catalog-per
 
 ### WP6 Iteration, drafts and production take
 
-- Files: `TakeIterationPolicyV1.swift`, `TakeRepairPlan.swift` (hazard 1), `PipelineRenderTakeStore.swift` (draft length, Draft→Final reference to the approved draft roll), catalog capability for a Draft→Final operation where the route exposes it, asset-swap invalidation (W8 step 1b); `TakeIterationPolicyTests`; native inventory fixtures (hazard 2).
+- Files: `TakeIterationPolicyV1.swift`, `TakeRepairPlan.swift` (hazard 1), `PipelineRenderTakeStore.swift` (draft length, Draft→Final reference to the approved draft roll), catalog capability for a Draft→Final operation where the route exposes it, asset-swap invalidation (W8 step 1b); `TakeIterationPolicyTests`.
 - Depends on: WP1 (version gating of Draft→Final policy).
 - Reuses from #547: iteration policy change, repair text, tests.
 - Order: parallel.
@@ -256,8 +257,8 @@ Packages run in parallel after WP1's interfaces are fixed (pin type, catalog-per
   - `ProductionKnowledgePhaseRulesV1.rules(revision:knowledgePhase:)`: pack-neutral rules the host appends per knowledge phase for every pinned workflow, limited to rules that the system prompt, the render runtime and the tool contracts do not already state.
   - `ResolvedPhaseContract.instructions(for:revision:)`: the phase document plus the pack's overlay at `revisions/<revision>/<instructions path>`, for pinned projects only; Music Video ships overlays for project_init, brief, treatment, storyboard, shotlist and render.
   - `CoreProductionKnowledge` (host descriptor `core-production-knowledge` 1.0.0) and `PipelineProductionKnowledgeContext.appendCore`: Generic V2 phase knowledge for pinned projects.
-  - Music Video descriptor 1.4.0 declares the genre evident (`music film`). The pack version stays 0.6.0 for now: the locked harness tuple and `HostWorkflowKey` name it, so a bump needs a decision.
-- Files: `PipelineProductionRuntimeContext.swift` (phase knowledge for core V2 when pinned to 3.6.0; legacy Generic projects unchanged), Music Video descriptor 1.4.0 and pack version bump with `GateChecks.swift` calling the version-aware requirement functions, Music Video phase documents, fixture pack acceptance test (pack-neutral rules reach it without knowledge code), `formats/` specs and the future-pack spec (#491) delta; `MusicvideoPackTests`, `FixtureFictionPackTests`.
+  - Music Video descriptor 1.4.0 declares the genre evident (`music film`). The pack version stays 0.6.0: the locked `docs/PIPELINE_AGENT_HARNESS.md` tuple fixes it, and 3.6.0 behavior keys on the project pin, not on the pack version.
+- Files: `PipelineProductionRuntimeContext.swift` (phase knowledge for core V2 when pinned to 3.6.0; legacy Generic projects unchanged), Music Video descriptor 1.4.0 (pack version unchanged) with `GateChecks.swift` calling the version-aware requirement functions, Music Video phase documents, fixture pack acceptance test (pack-neutral rules reach it without knowledge code), `formats/` specs and the future-pack spec (#491) delta; `MusicvideoPackTests`, `FixtureFictionPackTests`.
 - Depends on: WP1, WP4 (requirement API), WP8 (selection content).
 - Reuses from #547: none.
 - Order: after WP1 and WP4 interfaces; final integration package.
