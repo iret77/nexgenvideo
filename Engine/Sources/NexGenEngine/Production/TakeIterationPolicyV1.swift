@@ -23,6 +23,15 @@ public struct TakeIterationPolicyV1: Codable, Sendable, Equatable {
             throw TakeIterationError.invalid("Iteration limits must be positive. A model-limit claim needs at least two clean failures across two control channels.")
         }
     }
+
+    /// How many rolls of one complete batch must fail on the same axis for the batch to count as a
+    /// failed iteration. Knowledge 3.1.1: every roll ("four bad rolls"). From 3.6.0 (SKILL rule 15):
+    /// three or four bad rolls of four fail the iteration, one or two are roll variance; other batch
+    /// sizes keep the same three-quarter share, rounded up.
+    public func failedRollThreshold(revision: ProductionKnowledgeRevisionV1) -> Int {
+        guard revision != .v3_1_1 else { return rollsPerPrompt }
+        return max(1, (rollsPerPrompt * 3 + 3) / 4)
+    }
 }
 
 public enum TakeIterationError: Error, LocalizedError, Sendable {
@@ -68,8 +77,25 @@ public struct TakeIterationAssessmentV1: Codable, Sendable, Equatable {
     public let axis: String?
     public let completedFailedIterations: Int
 
+    /// Assessment under the 3.1.1 counting rule, the rule of every project without a knowledge pin.
     public static func assess(rolls: [TakeIterationRollV1], currentPromptRevisionID: String,
                               policy: TakeIterationPolicyV1) throws -> Self {
+        try assess(rolls: rolls, currentPromptRevisionID: currentPromptRevisionID, policy: policy, revision: .legacy)
+    }
+
+    /// Prompt revisions that hold more rolls than one batch of `policy`, with the number of extra
+    /// rolls. This happens when the roll limit was lowered after rolls were recorded. It is reported,
+    /// never an error: from 3.6.0 the assessment judges the first batch of such a revision, and new
+    /// generations stay possible.
+    public static func excessRolls(rolls: [TakeIterationRollV1], policy: TakeIterationPolicyV1) -> [String: Int] {
+        var counts: [String: Int] = [:]
+        for roll in rolls { counts[roll.promptRevisionID, default: 0] += 1 }
+        return counts.filter { $0.value > policy.rollsPerPrompt }.mapValues { $0 - policy.rollsPerPrompt }
+    }
+
+    /// Assessment under the counting rule of the project's knowledge revision.
+    public static func assess(rolls: [TakeIterationRollV1], currentPromptRevisionID: String,
+                              policy: TakeIterationPolicyV1, revision: ProductionKnowledgeRevisionV1) throws -> Self {
         try policy.validate()
         guard Set(rolls.map(\.eventID)).count == rolls.count,
               rolls.allSatisfy({ !$0.eventID.isEmpty && !$0.promptRevisionID.isEmpty
@@ -84,15 +110,27 @@ public struct TakeIterationAssessmentV1: Codable, Sendable, Equatable {
             if groups[roll.promptRevisionID] == nil { order.append(roll.promptRevisionID) }
             groups[roll.promptRevisionID, default: []].append(roll)
         }
+        let threshold = policy.failedRollThreshold(revision: revision)
         let iterations: [Iteration] = order.map { id in
             let group = groups[id] ?? []
             let pending = group.filter { !$0.reviewed }.count
             let accepted = group.contains { $0.reviewed && $0.rejectedAxis == nil }
-            let axes = Set(group.compactMap(\.rejectedAxis))
-            let failed = group.count >= policy.rollsPerPrompt && pending == 0 && !accepted && axes.count == 1
+            let failedAxis: String?
+            if revision == .v3_1_1 {
+                let axes = Set(group.compactMap(\.rejectedAxis))
+                let failed = group.count >= policy.rollsPerPrompt && pending == 0 && !accepted && axes.count == 1
+                failedAxis = failed ? axes.first : nil
+            } else {
+                // The batch is the first `rollsPerPrompt` rolls in recorded order; extra rolls from a
+                // lowered limit are reported by `excessRolls` and do not change the verdict.
+                let batch = group.prefix(policy.rollsPerPrompt)
+                let counts = Dictionary(grouping: batch.compactMap(\.rejectedAxis), by: { $0 }).mapValues(\.count)
+                failedAxis = batch.count == policy.rollsPerPrompt && !batch.contains(where: { !$0.reviewed })
+                    ? counts.keys.sorted().first(where: { counts[$0, default: 0] >= threshold }) : nil
+            }
             let channels = Set(group.compactMap(\.controlChannel))
             return Iteration(promptRevisionID: id, rolls: group.count, pendingReviews: pending,
-                hasAcceptedCandidate: accepted, failedAxis: failed ? axes.first : nil,
+                hasAcceptedCandidate: accepted, failedAxis: failedAxis,
                 cleanRewrite: group.allSatisfy(\.cleanRewrite) && channels.count == 1,
                 controlChannel: channels.count == 1 ? channels.first : nil)
         }
@@ -102,7 +140,7 @@ public struct TakeIterationAssessmentV1: Codable, Sendable, Equatable {
         let clean = failures.filter(\.cleanRewrite)
         let cleanChannels = Set(clean.compactMap(\.controlChannel))
         let recommendation: Recommendation
-        if current?.hasAcceptedCandidate == true { recommendation = .chooseCandidate }
+        if current?.hasAcceptedCandidate == true && current?.failedAxis == nil { recommendation = .chooseCandidate }
         else if (current?.pendingReviews ?? 0) > 0 { recommendation = .reviewPending }
         else if iterations.count >= policy.iterationsBeforeSimplification { recommendation = .simplifyShot }
         else if clean.count >= policy.cleanFailuresBeforeModelLimit && cleanChannels.count >= policy.channelsBeforeModelLimit {

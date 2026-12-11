@@ -25,13 +25,15 @@ struct ProjectModelPreferences: Sendable, Equatable {
 
     func modelID(for task: GenerationTask) -> String? { entries[task.rawValue] }
 
-    /// Setting or clearing any task replaces unreadable saved preferences.
+    /// Unreadable saved preferences stay; only `replacingUnreadable()` drops them, after the user agreed.
     mutating func setModelID(_ id: String?, for task: GenerationTask) {
-        if unreadable != nil {
-            unreadable = nil
-            entries = [:]
-        }
+        guard unreadable == nil else { return }
         entries[task.rawValue] = id.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// Empty preferences in place of unreadable ones; readable ones unchanged.
+    func replacingUnreadable() -> ProjectModelPreferences {
+        isUnreadable ? ProjectModelPreferences() : self
     }
 
     static func decode(_ data: Data) -> ProjectModelPreferences {

@@ -6,7 +6,7 @@ An open-source, AI-native video editor for macOS. You and your agent work on the
 
 **Is it free?**
 
-The editor is free and open source (GPLv3). Generative features use your own provider API keys (fal.ai, Runway, ElevenLabs, Marble) — you pay those providers directly, only for what you generate. The in-app agent normally runs through Claude Code on your Claude subscription; direct use with your own Anthropic API key is also supported.
+The editor is free and open source (GPLv3). Generative features use your own provider accounts, by API key (fal.ai, Runway, ElevenLabs, Marble) or by sign-in (Higgsfield, OpenArt) — you pay those providers directly, only for what you generate. The in-app agent normally runs through Claude Code on your Claude subscription; direct use with your own Anthropic API key is also supported.
 
 **How does the AI integration work?**
 
@@ -20,9 +20,13 @@ Three surfaces:
 
 The catalog covers image, video, audio, upscaling, and 3D-world models. It shows only models available through providers you activated in Settings → Providers, whether by API key, sign-in, or MCP.
 
+**How does the Higgsfield sign-in work?**
+
+In Settings → Providers, choose **Sign in** for Higgsfield and sign in to your Higgsfield account in the browser; there is no API key or URL to enter. NexGenVideo identifies itself to the provider's sign-in with its [Client ID Metadata Document](pages/oauth/client-metadata.json) wherever the provider advertises support for it, and uses Dynamic Client Registration only with a provider that does not. OpenArt signs in the same way. A sign-in from an earlier version keeps working until the provider rejects it; then sign in again in Settings → Providers.
+
 **Do I need an account?**
 
-No. There is no login and no hosted service. Keys live in your macOS Keychain; projects are local `.ngv` packages.
+No NexGenVideo account: there is no NexGenVideo login and no hosted service. Provider keys and sign-ins live in your macOS Keychain; projects are local `.ngv` packages.
 
 **What platforms does it support?**
 

@@ -149,7 +149,8 @@ enum PipelineProductionPromptCompiler {
         if modes.count == 1, let selected = modes.first { mode = selected }
         else if modes.isEmpty, requirement.modeIDs.count == 1, let selected = requirement.modeIDs.first { mode = selected }
         else { throw GateBlocked("Choose one executable production mode for this shot.") }
-        let dialect = try PromptDialectRegistry.requireVideoDialect(modelID: candidate.modelID, endpointID: target.endpoint, modeID: mode)
+        let dialect = try PromptDialectRegistry.requireVideoDialect(modelID: candidate.modelID, endpointID: target.endpoint, modeID: mode,
+            revision: ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot))
         let routeRef = materialized?.receipt.route ?? plannedRouteRef
         let plan: ReferencePlanV2?
         let conditioning: [CanonicalArtifactReferenceV1]
@@ -300,7 +301,8 @@ enum PipelineProductionPromptCompiler {
         return .init(modeID: inputs.modeID, dialect: inputs.dialect, references: inputs.references,
             startState: shot.startState.summary, endState: shot.endState.summary,
             blocking: shot.blocking.map { [$0.entityID, $0.relation, $0.performance ?? ""].filter { !$0.isEmpty }.joined(separator: ": ") },
-            timedActionBeats: shot.timedActionBeats, continuityLocks: shot.continuityLocks + performance, transitionIntent: shot.transitionIntent)
+            timedActionBeats: shot.timedActionBeats, continuityLocks: shot.continuityLocks, transitionIntent: shot.transitionIntent,
+            packDirectives: performance)
     }
 
     private static func modality(_ value: AssetPhysicalModalityV1) -> VideoPromptReferenceModalityV1 {

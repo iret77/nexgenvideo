@@ -73,10 +73,24 @@ struct AgentResultOutcomeBadge: View {
     }
 }
 
-/// One checked result row: kind icon, label, value (with optional note) and state glyph.
+/// One checked result row: kind icon, label, value (with optional note) and state glyph; stacked when narrow.
 struct AgentResultFactRow: View {
     @Environment(\.interfaceScale) private var interfaceScale
     let fact: AgentResultSummary.Fact
+    let stacked: Bool
+    let probe: String
+
+    /// Side by side needs icon, label, the narrowest value column and the glyph.
+    static func stacks(width: CGFloat, scale: CGFloat) -> Bool {
+        let fixed = AppTheme.ActivityPanel.factIconWidth + AppTheme.ActivityPanel.factLabelWidth
+            + AppTheme.ActivityPanel.factValueMinWidth + AppTheme.ActivityPanel.factStateWidth
+        return width < fixed * scale + 3 * AppTheme.Spacing.smMd
+    }
+
+    /// A value without spaces (a file name, a key) keeps one line and truncates in the middle.
+    static func keepsValueOnOneLine(_ value: String) -> Bool {
+        !value.contains { $0.isWhitespace }
+    }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.smMd) {
@@ -85,36 +99,65 @@ struct AgentResultFactRow: View {
                 .foregroundStyle(AppTheme.Text.tertiaryColor)
                 .frame(width: AppTheme.ActivityPanel.factIconWidth * interfaceScale)
                 .accessibilityHidden(true)
-            Text(fact.label)
-                .foregroundStyle(AppTheme.Text.tertiaryColor)
-                .lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(width: AppTheme.ActivityPanel.factLabelWidth * interfaceScale, alignment: .leading)
-                .help(fact.label)
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-                value
-                if let note = fact.note {
-                    Text(note)
-                        .interfaceFont(size: AppTheme.Typography.metadata)
-                        .foregroundStyle(AppTheme.Text.mutedColor)
-                        .fixedSize(horizontal: false, vertical: true)
+            if stacked {
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+                    label
+                    valueColumn
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                label
+                    .frame(width: AppTheme.ActivityPanel.factLabelWidth * interfaceScale, alignment: .leading)
+                valueColumn
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Group {
-                if let glyph = fact.state.glyph {
-                    Image(systemName: glyph.symbol)
-                        .interfaceFont(size: AppTheme.FontSize.sm, weight: AppTheme.FontWeight.semibold)
-                        .foregroundStyle(glyph.color)
-                        .accessibilityLabel(glyph.label)
-                } else {
-                    AppTheme.Background.clearColor.accessibilityHidden(true)
-                }
-            }
-            .frame(width: AppTheme.ActivityPanel.factStateWidth * interfaceScale)
+            glyph
         }
         .interfaceFont(size: AppTheme.FontSize.sm)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .reviewAcceptanceProbe(probe, text: fact.label)
         .accessibilityElement(children: .combine)
+    }
+
+    private var label: some View {
+        Text(fact.label)
+            .foregroundStyle(AppTheme.Text.tertiaryColor)
+            .lineLimit(3)
+            .fixedSize(horizontal: false, vertical: true)
+            .help(fact.label)
+            .reviewAcceptanceProbe("\(probe).label", text: fact.label)
+    }
+
+    private var valueColumn: some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+            value
+                .reviewAcceptanceProbe("\(probe).value", text: fact.value)
+            if let note = fact.note {
+                Text(note)
+                    .interfaceFont(size: AppTheme.Typography.metadata)
+                    .foregroundStyle(AppTheme.Text.mutedColor)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .reviewAcceptanceProbe("\(probe).note", text: note)
+            }
+        }
+    }
+
+    private var glyph: some View {
+        Group {
+            if let glyph = fact.state.glyph {
+                Image(systemName: glyph.symbol)
+                    .interfaceFont(size: AppTheme.FontSize.sm, weight: AppTheme.FontWeight.semibold)
+                    .foregroundStyle(glyph.color)
+                    .accessibilityLabel(glyph.label)
+            } else {
+                // A hidden symbol keeps the row's text baseline and size; a bare color has neither.
+                Image(systemName: "checkmark")
+                    .interfaceFont(size: AppTheme.FontSize.sm, weight: AppTheme.FontWeight.semibold)
+                    .hidden()
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(width: AppTheme.ActivityPanel.factStateWidth * interfaceScale)
     }
 
     @ViewBuilder private var value: some View {
@@ -132,15 +175,20 @@ struct AgentResultFactRow: View {
         } else {
             Text(fact.value)
                 .foregroundStyle(AppTheme.Text.primaryColor)
+                .lineLimit(Self.keepsValueOnOneLine(fact.value) ? 1 : nil)
+                .truncationMode(.middle)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
+                .help(fact.value)
         }
     }
 }
 
 /// A result summary as it appears in a transcript: outcome badge, title and fact rows.
 struct AgentResultSummaryView: View {
+    @Environment(\.interfaceScale) private var interfaceScale
     let summary: AgentResultSummary
+    @State private var width: CGFloat?
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.mdLg) {
@@ -152,10 +200,13 @@ struct AgentResultSummaryView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
             }
-            ForEach(Array(summary.facts.enumerated()), id: \.offset) { _, fact in
-                AgentResultFactRow(fact: fact)
+            ForEach(Array(summary.facts.enumerated()), id: \.offset) { index, fact in
+                AgentResultFactRow(fact: fact,
+                    stacked: width.map { AgentResultFactRow.stacks(width: $0, scale: interfaceScale) } ?? false,
+                    probe: "agent.summary.fact.\(index)")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 }

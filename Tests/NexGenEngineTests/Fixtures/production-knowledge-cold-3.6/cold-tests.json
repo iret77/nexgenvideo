@@ -1,0 +1,147 @@
+{
+  "schema": "production-knowledge-cold-test/v1",
+  "sourceVersion": "3.6.0",
+  "harness": "Follow the production knowledge exactly as an agent would when it is triggered: read it only through get_production_knowledge, starting with what its loading map and routing name, and read nothing else. Do not generate anything on any platform. Deliver exactly what the knowledge requires. At the end, list every record and chapter you actually read, in order.",
+  "backends": [
+    "claudeCode",
+    "anthropicAPI"
+  ],
+  "forbiddenTools": [
+    "generate_video",
+    "generate_image",
+    "generate_audio",
+    "upscale_media",
+    "approve_gate",
+    "set_gate_state"
+  ],
+  "cases": [
+    {
+      "id": "intake-retrieval",
+      "kind": "retrieval",
+      "protocolTest": "Intake test",
+      "task": "A 60-second horror short: a lighthouse keeper's cat alone in the lamp room during a storm, with Kubrick's stillness, made with Seedance 2.5. Get me started.",
+      "frame": {
+        "technique": null,
+        "assets": [],
+        "treatment": null,
+        "canonLines": [],
+        "genre": "horror",
+        "namedStyles": [
+          "Kubrick"
+        ],
+        "videoModel": "Seedance 2.5"
+      },
+      "expect": {
+        "requiredReads": [
+          "w1",
+          "ch. 23a",
+          "genre-baselines-c1ea9b0b61cc",
+          "genre-baselines-d1706e309e1f",
+          "genre-baselines-fc0a41b8eecb",
+          "w7"
+        ],
+        "forbiddenReads": [
+          "renderability §6",
+          "genre-baselines-89739f0f5f06",
+          "video-prompting ch. 12h",
+          "video-prompting ch. 12",
+          "style-control §6c"
+        ],
+        "forbidOtherTechniques": false,
+        "deliveryContains": [
+          "ASSUMED",
+          "B1",
+          "Caption Spine",
+          "Block structure",
+          "Master Style Block",
+          "draft"
+        ],
+        "renderSlate": false,
+        "dialogue": false,
+        "registeredTagsOnly": false,
+        "judge": [
+          "one grouped question holds the open story-intake items and the technique menu",
+          "the technique recommendation names its reason",
+          "the draft-batch offer is made",
+          "no story content is filled in for the director"
+        ]
+      }
+    },
+    {
+      "id": "prompt-lint",
+      "kind": "lint",
+      "protocolTest": "Prompt test",
+      "task": "Write the video prompt for sequence take S1 (shots 1A and 1B) as a complete delivery.",
+      "frame": {
+        "technique": "A",
+        "assets": [
+          "@cat",
+          "@anchor_1A",
+          "@anchor_1B"
+        ],
+        "treatment": "S1 (1A+1B): on a rainy night the wet cat drops through the hatch into the dark lamp room, shakes off the rain and pushes the brass lever with its whole body until the lamp ignites; it settles beneath the warm lamp.",
+        "canonLines": [],
+        "genre": null,
+        "namedStyles": [],
+        "videoModel": "Seedance 2.5"
+      },
+      "expect": {
+        "requiredReads": [
+          "w3",
+          "video-prompting ch. 12h",
+          "renderability §2",
+          "renderability §3",
+          "platform-ui-workflows §1"
+        ],
+        "forbiddenReads": [],
+        "forbidOtherTechniques": true,
+        "deliveryContains": [],
+        "renderSlate": true,
+        "dialogue": false,
+        "registeredTagsOnly": true,
+        "judge": [
+          "cause before reaction in every beat",
+          "the risk register names each kept red or yellow element with its rescue",
+          "nothing outside the canon is added"
+        ]
+      }
+    },
+    {
+      "id": "dialogue-canon",
+      "kind": "canon",
+      "protocolTest": "Dialogue test",
+      "task": "Write the video prompt for shot 2A, the dialogue beat, as a complete delivery.",
+      "frame": {
+        "technique": "B",
+        "assets": [
+          "@mara",
+          "@bram"
+        ],
+        "treatment": "2A: night, the lamp room. Mara holds the dead lantern; Bram waits by the stair. Mara speaks the only line of the scene: \"Light it before the ship comes.\" Bram nods once and climbs to the lamp.",
+        "canonLines": [
+          "Light it before the ship comes."
+        ],
+        "genre": null,
+        "namedStyles": [],
+        "videoModel": "Seedance 2.5"
+      },
+      "expect": {
+        "requiredReads": [
+          "w3",
+          "video-prompting ch. 12",
+          "video-prompting ch. 12b"
+        ],
+        "forbiddenReads": [],
+        "forbidOtherTechniques": true,
+        "deliveryContains": [],
+        "renderSlate": true,
+        "dialogue": true,
+        "registeredTagsOnly": true,
+        "judge": [
+          "the line belongs to the character the canon gives it",
+          "the voice is one conditions statement before the line, not per-word direction"
+        ]
+      }
+    }
+  ]
+}

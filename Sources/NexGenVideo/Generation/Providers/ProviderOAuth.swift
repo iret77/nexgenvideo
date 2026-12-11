@@ -21,9 +21,10 @@ enum OAuthError: LocalizedError {
     }
 }
 
-/// Token persistence + refresh + the network steps of the MCP OAuth flow (RFC 9728 discovery, RFC
-/// 7591 registration, RFC 6749 token exchange). Nonisolated so sync activation (`ProviderMCP`) and the
-/// async MCP client can consult it off the main actor. The browser step lives in `ProviderOAuth`.
+/// Token persistence + refresh + the network steps of the MCP OAuth flow (RFC 9728 discovery, client
+/// identification by Client ID Metadata Document or RFC 7591 registration, RFC 6749 token exchange).
+/// Nonisolated so sync activation (`ProviderMCP`) and the async MCP client can consult it off the main
+/// actor. The browser step lives in `ProviderOAuth`.
 extension Notification.Name {
     static let providerOAuthStateChanged = Notification.Name("providerOAuthStateChanged")
 }
@@ -40,10 +41,16 @@ enum ProviderOAuthStore {
     private actor RefreshCoordinator {
         private var active: [GenerationProvider: (UUID, Task<String?, Never>)] = [:]
 
-        func token(_ provider: GenerationProvider, now: Date) async -> String? {
-            if let current = active[provider] { return await current.1.value }
+        func token(_ provider: GenerationProvider, now: Date, rejected: String? = nil) async -> String? {
+            if let current = active[provider] {
+                let shared = await current.1.value
+                // A check that began before the rejection can hand back the rejected token itself;
+                // then this caller refreshes, unless another refresh started meanwhile.
+                guard let rejected, shared == rejected else { return shared }
+                if let next = active[provider], next.0 != current.0 { return await next.1.value }
+            }
             let id = UUID()
-            let task = Task { await ProviderOAuthStore.refreshAccessToken(provider, now: now) }
+            let task = Task { await ProviderOAuthStore.refreshAccessToken(provider, now: now, rejected: rejected) }
             active[provider] = (id, task)
             let result = await task.value
             if active[provider]?.0 == id { active[provider] = nil }
@@ -74,16 +81,26 @@ enum ProviderOAuthStore {
         await refreshCoordinator.token(provider, now: now)
     }
 
-    private static func refreshAccessToken(_ provider: GenerationProvider, now: Date) async -> String? {
+    /// A new access token after the provider's MCP server rejected `rejected` with HTTP 401: the
+    /// sign-in is refreshed even though the token looked fresh, unless it already holds a different
+    /// one. A refresh the server rejects for good (`invalid_client`, `invalid_grant`, …) removes the
+    /// sign-in, so the user is asked to sign in again; nil then and on any other failure.
+    static func accessToken(
+        afterRejecting rejected: String, for provider: GenerationProvider, now: Date = Date()
+    ) async -> String? {
+        Log.generation.notice("OAuth access token for \(provider.rawValue) was rejected; refreshing the sign-in once")
+        let token = await refreshCoordinator.token(provider, now: now, rejected: rejected)
+        return token == rejected ? nil : token
+    }
+
+    private static func refreshAccessToken(_ provider: GenerationProvider, now: Date, rejected: String?) async -> String? {
         guard let original = loadUsable(provider) else { return nil }
-        var tokens = original
-        if tokens.isFresh(now: now) { return tokens.accessToken }
-        guard let refresh = tokens.refreshToken, !refresh.isEmpty else { return nil }
+        if !original.requiresRefresh(now: now, rejectedAccessToken: rejected) { return original.accessToken }
+        guard let refresh = original.refreshToken, !refresh.isEmpty else { return nil }
         do {
-            let resp = try await postToken(tokens.tokenEndpoint, body: OAuthCore.refreshBody(refreshToken: refresh, clientID: tokens.clientID))
-            tokens.accessToken = resp.accessToken
-            if let r = resp.refreshToken { tokens.refreshToken = r }
-            tokens.expiresAt = resp.expiresIn.map { now.addingTimeInterval(TimeInterval($0)) }
+            let tokens = try await refreshed(original, refreshToken: refresh, now: now) { url, body in
+                try await postToken(url, body: body)
+            }
             guard replace(original, with: tokens, for: provider) else {
                 return freshToken(provider, now: now)
             }
@@ -103,6 +120,22 @@ enum ProviderOAuthStore {
             )
             return nil
         }
+    }
+
+    /// One refresh of a stored sign-in at the token endpoint and with the client ID it was issued with.
+    /// A session from dynamic client registration therefore keeps working until the server rejects it
+    /// (`TokenRequestError.requiresReauthentication`); only a new sign-in chooses the client
+    /// identification anew.
+    static func refreshed(
+        _ tokens: OAuthCore.StoredTokens, refreshToken: String, now: Date,
+        post: (URL, String) async throws -> OAuthCore.TokenResponse
+    ) async throws -> OAuthCore.StoredTokens {
+        let resp = try await post(tokens.tokenEndpoint, OAuthCore.refreshBody(refreshToken: refreshToken, clientID: tokens.clientID))
+        var next = tokens
+        next.accessToken = resp.accessToken
+        if let r = resp.refreshToken { next.refreshToken = r }
+        next.expiresAt = resp.expiresIn.map { now.addingTimeInterval(TimeInterval($0)) }
+        return next
     }
 
     static func load(_ provider: GenerationProvider) -> OAuthCore.StoredTokens? {
@@ -158,30 +191,45 @@ enum ProviderOAuthStore {
 
     // MARK: - Network steps
 
-    static func discover(endpoint: URL) async throws -> OAuthCore.ServerMetadata {
+    static func discover(
+        endpoint: URL
+    ) async throws -> (resource: OAuthCore.ProtectedResourceMetadata?, server: OAuthCore.ServerMetadata) {
         var authServer = endpoint
+        var resource: OAuthCore.ProtectedResourceMetadata?
         if let prURL = OAuthCore.wellKnown("oauth-protected-resource", for: endpoint),
-           let pr: OAuthCore.ProtectedResourceMetadata = try? await getJSON(prURL),
-           let first = pr.authorizationServers.first {
-            authServer = first
+           let pr: OAuthCore.ProtectedResourceMetadata = try? await getJSON(prURL) {
+            resource = pr
+            if let first = pr.authorizationServers.first { authServer = first }
         }
         for suffix in ["oauth-authorization-server", "openid-configuration"] {
             if let url = OAuthCore.wellKnown(suffix, for: authServer),
                let meta: OAuthCore.ServerMetadata = try? await getJSON(url) {
-                return meta
+                return (resource, meta)
             }
         }
         throw OAuthError.discoveryFailed(authServer.host ?? endpoint.absoluteString)
     }
 
-    static func register(_ server: OAuthCore.ServerMetadata) async throws -> String {
-        guard let regURL = server.registrationEndpoint else {
-            throw OAuthError.registrationFailed("the provider doesn't support dynamic client registration")
+    /// The client ID for a new sign-in: the Client ID Metadata Document URL when the server advertises
+    /// CIMD, otherwise one from dynamic client registration.
+    static func clientID(for server: OAuthCore.ServerMetadata, scope: String?) async throws -> String {
+        switch OAuthCore.clientIdentification(for: server) {
+        case .metadataDocument(let clientID):
+            return clientID
+        case .dynamicRegistration(let endpoint):
+            return try await register(at: endpoint, scope: scope)
+        case .unsupported:
+            throw OAuthError.registrationFailed(
+                "the provider supports neither client metadata documents nor dynamic client registration"
+            )
         }
+    }
+
+    private static func register(at regURL: URL, scope: String?) async throws -> String {
         var req = URLRequest(url: regURL)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSONSerialization.data(withJSONObject: OAuthCore.registrationBody(scope: server.scopesSupported?.joined(separator: " ")))
+        req.httpBody = try JSONSerialization.data(withJSONObject: OAuthCore.registrationBody(scope: scope))
         let (data, resp) = try await URLSession.shared.data(for: req)
         guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -204,14 +252,18 @@ enum ProviderOAuthStore {
         }
     }
 
-    private struct TokenRequestError: LocalizedError {
+    struct TokenRequestError: LocalizedError {
         let status: Int
         let oauthCode: String?
         let detail: String?
 
+        /// The stored sign-in can never succeed again, so it is removed and the user signs in anew.
+        /// `invalid_client` is how a server rejects a client ID it no longer accepts, e.g. one from
+        /// dynamic client registration after the server switched registration off (CIMD §6.1 uses it
+        /// for terminal client failures and HTTP 503 for transient ones, which keep the session).
         var requiresReauthentication: Bool {
             status == 401
-                || ["invalid_grant", "invalid_token", "unauthorized_client"]
+                || ["invalid_client", "invalid_grant", "invalid_token", "unauthorized_client"]
                     .contains(oauthCode ?? "")
         }
 
@@ -262,13 +314,14 @@ enum ProviderOAuth {
         guard let cap = provider.mcpCapability, cap.auth == .oauth else { throw OAuthError.notOAuth }
         let endpoint = ProviderMCP.resolvedEndpoint(provider) ?? cap.defaultURL
 
-        let server = try await ProviderOAuthStore.discover(endpoint: endpoint)
-        let clientID = try await ProviderOAuthStore.register(server)
+        let (resource, server) = try await ProviderOAuthStore.discover(endpoint: endpoint)
+        let scope = OAuthCore.requestedScope(resource: resource, server: server)
+        let clientID = try await ProviderOAuthStore.clientID(for: server, scope: scope)
         let pkce = OAuthCore.PKCE(verifier: Self.randomToken(64))
         let state = Self.randomToken(32)
         guard let authURL = OAuthCore.authorizationURL(
             authorizationEndpoint: server.authorizationEndpoint, clientID: clientID,
-            scope: server.scopesSupported?.joined(separator: " "), state: state, pkce: pkce, resource: endpoint)
+            scope: scope, state: state, pkce: pkce, resource: endpoint)
         else { throw OAuthError.discoveryFailed("bad authorization endpoint") }
 
         let callback = try await browserCallback(authURL, authenticate: authenticate)

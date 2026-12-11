@@ -687,6 +687,9 @@ enum PipelineRenderReviewWriter {
         for shot in value.shots {
             if let ref = shot.review.compiledPrompt {
                 let record = try ProductionCompiledPromptStore.load(ref, dataRoot: root)
+                guard record.techniqueCandidate != true else {
+                    throw GateBlocked("A prompting-technique candidate compile is the director's test, not a production compile.")
+                }
                 guard record.projectID == value.projection.header.projectID, record.shotID == shot.shotID,
                       record.binding.projectKey == value.projectKey, record.modelID == shot.modelID,
                       record.text == shot.compiledPrompt, record.binding.promptIRSHA256 == shot.review.promptIRSHA256 else {

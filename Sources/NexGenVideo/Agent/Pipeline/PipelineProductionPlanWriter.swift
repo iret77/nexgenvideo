@@ -127,6 +127,11 @@ enum PipelineProductionPlanWriter {
               proposal.shots.map(\.execution.id) == draft.shots.map(\.shotID) else { throw changed() }
         let graph = try PlanningWriterIO.read(AssetGraphV1.self, at: preparation.graph.path, dataRoot: root)
         try AssetGraphValidatorV1.validateProjectFiles(graph, dataRoot: root)
+        let knowledgeRevision = try ProductionKnowledgePinStoreV1.revision(dataRoot: root)
+        let identitySubjects: Set<String>
+        if ProductionReferencePlanningRevisionV1.applies(knowledgeRevision), let bible = try loadBible(dataRoot: root) {
+            identitySubjects = ProductionReferenceIdentityPolicyV1.subjectEntityIDs(bible: bible)
+        } else { identitySubjects = [] }
         let resolutions = try PipelineShotPlanningPromotionStore.resolutions(preparation: preparation,
             workflowID: access.workflow.contractID, dataRoot: root)
         let revision = try PlanningWriterIO.nextRevision(directory: "shotlist", suffix: ".v5.yaml", dataRoot: root)
@@ -166,12 +171,15 @@ enum PipelineProductionPlanWriter {
                   proposed.sourceAssetID == nil || proposed.sourceAssetID == source?.id else {
                 throw GateBlocked("Production details must preserve the exact draft source, camera and Storyboard action.")
             }
+            // 3.6.0: a generated or AI-enhanced shot's declared risks are catalog IDs the renderability audit reads.
+            let risks = try mode == .imported ? proposed.risks
+                : ProductionFailureClassCatalogV1.declaredRiskIDs(proposed.risks, shotID: intent.shotID, revision: knowledgeRevision)
             let shot = ExecutionShotV1(id: intent.shotID, sourceMode: mode, sourceAssetID: source?.id,
                 startState: proposed.startState, endState: proposed.endState, primaryAction: action,
                 camera: .init(movementID: intent.camera.movement.rawValue, movementDetail: intent.camera.movementDetail,
                               framingID: intent.camera.framing.scale, placement: proposed.camera.placement, endpoint: proposed.camera.endpoint),
                 blocking: proposed.blocking, timedActionBeats: proposed.timedActionBeats, continuityLocks: proposed.continuityLocks,
-                transitionIntent: proposed.transitionIntent, renderability: proposed.renderability, risks: proposed.risks,
+                transitionIntent: proposed.transitionIntent, renderability: proposed.renderability, risks: risks,
                 rescue: proposed.rescue, acceptance: proposed.acceptance, generationRequirement: proposed.generationRequirement)
             let selectedRange: SourceFootageRangeV1?
             if let range = intent.sourceInputRange { selectedRange = range }
@@ -258,6 +266,8 @@ enum PipelineProductionPlanWriter {
                     guard requirement.sourceVideoAssetID == source?.id else { throw changed() }
                 } else if requirement.sourceVideoAssetID != nil { throw changed() }
                 try validateRealDemands(input.referenceDemands, requirement: requirement, graph: graph)
+                try ProductionReferenceIdentityPolicyV1.requireIdentityReferences(demands: input.referenceDemands,
+                    requirement: requirement, graph: graph, subjects: identitySubjects, revision: knowledgeRevision)
                 let demand = ReferenceDemandSetV1(id: "planned-demands-" + shot.id, projectID: draft.header.projectID,
                     shotID: shot.id, assetGraph: graphRef, demands: input.referenceDemands)
                 try AssetGraphValidatorV1.validate(demand, against: graph, assetGraphPath: graphPath)

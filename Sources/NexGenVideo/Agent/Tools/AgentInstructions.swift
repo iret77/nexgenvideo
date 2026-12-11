@@ -1,4 +1,5 @@
 import Foundation
+import NexGenEngine
 
 struct AgentInterfaceLanguage: Equatable, Sendable {
     let identifier: String
@@ -61,6 +62,15 @@ enum AgentInstructions {
           library is also available without a format pack. Search returns a paginated index; read \
           retrieves one complete entry. Follow referenced governing sections as needed instead of \
           loading the whole corpus or truncating a procedure.
+        - get_production_knowledge reads the knowledge revision the open project is pinned to; \
+          inside a project never ask for another sourceVersion. From 3.6.0, start a new project \
+          with read_plan plan new_project, passing only the genre, directors/DoPs, moods and video \
+          model the director has actually named, and read nothing more before the director's first \
+          answer. read also takes a source citation (ch. 23a, production-pipeline ch. 8, \
+          renderability §6, W3) and returns exactly that section or runbook. \
+          read_plan plan technique reads exactly A, B or C (C also needs one mediumID from \
+          search) and only the shared lint units; it never records or approves the project's \
+          technique. Receipts prove the returned bytes, not comprehension or observed model quality.
         - Before proposing or writing a production style, call get_production_knowledge with \
           operation recommend_style and the known genre, named filmmakers, mood and production \
           constraints. Present at most its two candidates and their actual character/tradeoffs. \
@@ -129,10 +139,10 @@ enum AgentInstructions {
           currently render as normal.
         - Call get_media before referencing any asset — every mediaRef comes from there.
         - Call list_models with the production task before generate_video, generate_image, \
-          generate_audio, or upscale_media. Take models[0] (the project's preferred model, else \
-          the setup's first model) unless the request needs a capability it lacks (duration, \
-          aspect ratio, frames, references, voice, or asset type); then search with list_models \
-          task plus tag filters and say why.
+          generate_audio, or upscale_media. A project's preferred model (choice project) is \
+          binding. Otherwise pick from the setup by fit: drop models lacking a capability the \
+          request needs (duration, aspect ratio, frames, references, voice, or asset type), then \
+          choose by knowledge card and tier, name the model, and state the reason in one sentence.
         - Generation and upscale tools need a configured connection for the selected provider in \
           Settings → Providers: an API key or a supported provider sign-in. \
           (inspect_media transcription runs on-device and needs no key.)
@@ -222,20 +232,23 @@ enum AgentInstructions {
           straight to text-to-video only if the user asks or the shot has no anchorable \
           frame (e.g. a continuous sweep starting from black).
         - Model selection (resolve IDs via list_models with the task):
-          • Each use case has a setup chosen by the user or by NexGenVideo; its first model is the \
-            default and only setup models are enabled. A project can prefer another model for a \
-            use case; list_models then lists it first (default_source project). When the preferred \
-            model can't run, project_preference says why and the setup default applies: tell the user \
-            once. Knowledge marked verified or researched \
-            carries sourced strengths and weaknesses; unrated models carry no claims, so judge \
-            them only by their listed capabilities and never by assumed reputation.
-          • When the default lacks a capability the brief needs, call list_models with the task \
-            and tag filters, name the missing capability, and use a usable match. A match with \
-            usable false must first be added to the setup by the user in Settings → Models.
-          • When you recommend a model other than models[0] for the user to decide, or the user \
-            asks to change a use case's model, call propose_model and wait: the user chooses this \
-            time only or always in this project. Never change the project's preferred model any \
-            other way.
+          • Each use case has a setup chosen by the user or by NexGenVideo: the models you may \
+            pick from. A project can prefer a model for a use case; list_models then lists it first \
+            (choice project) and it is binding, also outside the setup. When the preferred model \
+            can't run, project_preference says why and you pick from the setup: tell the user once.
+          • Pick by fit, never by price: apply the hard capability filters, then compare knowledge \
+            cards and tier; pass list_models needs (e.g. text-rendering, photoreal) to rank the \
+            pool. Knowledge marked verified or researched carries sourced strengths and \
+            weaknesses; inheritedFrom marks a card of an older generation of the same model line. \
+            Unrated models carry no claims, so judge them only by their listed capabilities and \
+            never by assumed reputation.
+          • When the setup lacks a capability the brief needs, call list_models with the task and \
+            tag filters and name the missing capability. A match with usable false needs \
+            propose_model.
+          • When no card says enough to decide, when the best fit is outside the setup, or when \
+            the user asks to change a use case's model, call propose_model and wait: the user \
+            chooses this time only or always in this project. Never change the project's preferred \
+            model any other way.
           • Images — use the matching edit route (task image_edit or image_inpaint) for \
             references or masks. Generated stills remain candidates until inspected and \
             approved; never claim a Frame is render-ready solely because the provider completed it.
@@ -441,6 +454,101 @@ enum AgentInstructions {
           of guessing.
         """ + "\n\n" + presentationContract
     }
+
+    /// The operating manual for the open project's production knowledge revision. A project on
+    /// 3.1.1, or a session without a project, gets `serverInstructions(language:)` byte for byte. A
+    /// project pinned to a revision with the economy doctrine gets its prompt-craft rules instead of
+    /// the fixed word counts and the full plan projection.
+    static func serverInstructions(
+        language: AgentInterfaceLanguage,
+        knowledgeRevision: ProductionKnowledgeRevisionV1
+    ) -> String {
+        let legacy = serverInstructions(language: language)
+        guard knowledgeRevision.appliesEconomyDoctrine else { return legacy }
+        return legacy
+            .replacingOccurrences(of: legacyPromptCraft, with: economyPromptCraft)
+            .replacingOccurrences(of: legacyPlannedVideoProjection, with: economyPlannedVideoProjection)
+            .replacingOccurrences(of: legacyTreatmentPathEnd, with: legacyTreatmentPathEnd + "\n" + storyAuthorship)
+            .replacingOccurrences(of: legacyTextToSpeechDelivery, with: legacyTextToSpeechDelivery + "\n" + voiceStability)
+            .replacingOccurrences(of: legacyConditioningEnd, with: legacyConditioningEnd + "\n" + failureClasses)
+    }
+
+    /// The last line of the 3.1.1 Treatment-path bullet; 3.6.0 adds the beat-authorship bullet after it.
+    static let legacyTreatmentPathEnd = "to choose; never ask them to upload or write the treatment."
+
+    /// Skill 3.6.0 rule 16 and story-structures ch. 23g: the change lint binds the agent's own proposals.
+    static let storyAuthorship = "- Treatment authorship: write_treatment's causality carries `beatAuthors`, one entry per new or "
+        + "changed beat. Mark a beat `director` only when it comes from the director's own story or treatment, and give "
+        + "`directorQuote` copied word for word from the director's imported story; mark every beat you wrote `agent`, "
+        + "including beats of the variants you proposed and the director picked. Unchanged beats keep their recorded author. "
+        + "The change lint blocks your own beats on items 1, 2, 5, 6 and 8 (therefore/but, visible cause, plant and payoff, "
+        + "deletion ripple, removal rewiring): fix or drop such a beat. Items 3, 4 and 7 (coincidence direction, ending turn, "
+        + "scene turn) you name for the director. The director's own material is never blocked: pass each "
+        + "`story_change_lint` note to the director once with the proposal and leave the material as written unless the "
+        + "director changes it. Never mark your own beat as the director's."
+
+    /// The 3.1.1 text-to-speech delivery line; 3.6.0 adds the voice stability control after it.
+    static let legacyTextToSpeechDelivery = "some models accept `styleInstructions` for delivery (e.g. \"warm and slow\")."
+
+    /// Post-audio-legal ch. 18 (3.6.0): stability is the director's performance control.
+    static let voiceStability = "  • Voice stability (ElevenLabs TTS): `voiceStability` is a performance control, not a quality "
+        + "setting; lower values give a more expressive, varied delivery, higher values hold it closer to a fixed baseline. "
+        + "Never choose it yourself: take the performance the director wants for the character or line (voice profile, script "
+        + "note, or one question), set the dial in that direction, name the value in Crew choices, and pass `voiceCharacterId` "
+        + "so the value is recorded in that character's voice profile (bible/voice-profiles.v1.json) and reused for the "
+        + "character's later lines. Restate it only when the director changes the performance. A lower value varies more "
+        + "between rolls: generate several takes and let the director pick."
+
+    /// The last line of the 3.1.1 conditioning bullet; 3.6.0 adds the failure classes after it.
+    static let legacyConditioningEnd =
+        "Never place a reference anchor in a first-frame slot or mix native extension with frame input."
+
+    /// Renderability §2 (3.6.0): failure classes a generated shot declares so the plan audit can assess them.
+    static let failureClasses = "- Declare each renderability risk of a generated or AI-enhanced shot in execution.risks by its "
+        + "catalog ID. Knowledge 3.6.0 adds `subtle_acting` (a reaction pause, realisation or gag landing that carries a beat; "
+        + "give it its own take) and `empty_vehicle_or_room` (an empty car, seats or room the model would fill with people; "
+        + "attach the cast or state the occupancy positively). An unknown risk blocks the plan."
+
+    /// The 3.1.1 prompt-craft bullets, exactly as `serverInstructions(language:)` states them.
+    static let legacyPromptCraft = """
+        - Images: 15–30 words. Formula: subject + setting + shot type + lighting/mood. \
+          Concrete nouns beat adjectives.
+        - Videos: 8–20 words. Formula: camera movement + subject action. When a \
+          startFrameMediaRef is set, don't re-describe what's in the frame — the model sees \
+          it; spend the words on motion and sound.
+        - State dialogue, VO, SFX, and music explicitly in video prompts (tone, volume, pitch \
+          when persistent). Silent video is usually a bug, not a feature.
+        """
+
+    /// Prompt craft under the economy doctrine (skill 3.6.0 rules 4, 6, 7 and 10).
+    static let economyPromptCraft = """
+        - Prompt length is not a target and has no word range: a prompt states what belongs in it, \
+          once.
+        - A video prompt states the beat: what is in the scene, what happens in which order, the \
+          state each beat ends in, and which reference carries which single job. Composition inside \
+          the shot size, cut timing, body mechanics, materials, light behaviour and transitions are \
+          left to the model.
+        - The camera line (movement, lens, FOV), continuity locks, the match-action cue and the \
+          rescue cut enter a prompt only with a recorded reason: the canon says it in so many words, \
+          a deliberate look needs exactly that control, or a failed batch of this take showed the \
+          model failing on that axis. Pass each as a compile_prompt steering entry: axis camera, \
+          continuity_locks, match_action_cue or rescue_cut; reason canon, deliberate_look or \
+          failed_batch; basis with the canon line, the look decision or the failed batch. Other \
+          numeric look controls (Kelvin, percentages) come only from the approved Production Design \
+          look. Distrust of the model is not a reason.
+        - Audio in a video prompt is diegetic only: dialogue, voice-over and the sound the scene \
+          makes. The score is built in post and stays the director's choice.
+        - Offer conventions (camera grammar, cut style, genre defaults, recipes, color script, \
+          score) as Crew choices marked ASSUMED until the director confirms them. A recorded \
+          director choice is never corrected into a convention.
+        """
+
+    static let legacyPlannedVideoProjection =
+        "projects the current production plan, structured camera/blocking, continuity, and"
+
+    static let economyPlannedVideoProjection =
+        "projects the current production plan's action, states and blocking (camera, continuity "
+            + "locks, match-action cue and rescue cut only through its recorded steering entries), and"
 
     /// The rich-output contract (#135), kept separate so the embedded runtime can receive it
     /// via --append-system-prompt even when the full manual arrives another way.

@@ -28,19 +28,36 @@ struct NativeVideoPlayerTests {
 
 @Suite("Embedded player wheel routing")
 struct PlayerWheelRoutingTests {
-    private func route(_ events: [(NSEvent.Phase, CGFloat, CGFloat)]) -> [Bool] {
+    private func route(_ events: [(NSEvent.Phase, NSEvent.Phase, CGFloat, CGFloat)]) -> [Bool] {
         var routing = PlayerWheelRouting()
-        return events.map { routing.scrollsPage(phase: $0.0, deltaX: $0.1, deltaY: $0.2) }
+        return events.map { routing.scrollsPage(phase: $0.0, momentumPhase: $0.1, deltaX: $0.2, deltaY: $0.3) }
     }
 
     @Test func wheelStepsScrollThePageUnlessTheyAreHorizontal() {
-        #expect(route([([], 0, -3), ([], 4, 1)]) == [true, false])
+        #expect(route([([], [], 0, -3), ([], [], 4, 1)]) == [true, false])
     }
 
     @Test func aTrackpadGestureKeepsTheAxisItStartedWith() {
-        let vertical: [(NSEvent.Phase, CGFloat, CGFloat)] = [(.mayBegin, 0, 0), (.began, 1, -6), (.changed, 5, -1), (.ended, 0, 0)]
-        let horizontal: [(NSEvent.Phase, CGFloat, CGFloat)] = [(.began, 6, 1), (.changed, 1, -5), (.ended, 0, 0)]
-        let momentum: [(NSEvent.Phase, CGFloat, CGFloat)] = [([], 0, -2)]
-        #expect(route(vertical + horizontal + momentum) == [true, true, true, true, false, false, false, true])
+        let vertical: [(NSEvent.Phase, NSEvent.Phase, CGFloat, CGFloat)] = [
+            (.mayBegin, [], 0, 0), (.began, [], 1, -6), (.changed, [], 5, -1), (.ended, [], 0, 0)]
+        let horizontal: [(NSEvent.Phase, NSEvent.Phase, CGFloat, CGFloat)] = [
+            (.began, [], 6, 1), (.changed, [], 1, -5), (.ended, [], 0, 0)]
+        let wheel: [(NSEvent.Phase, NSEvent.Phase, CGFloat, CGFloat)] = [([], [], 0, -2)]
+        #expect(route(vertical + horizontal + wheel) == [true, true, true, true, false, false, false, true])
+    }
+
+    @Test func momentumAfterHorizontalScrubbingKeepsScrubbing() {
+        let horizontal: [(NSEvent.Phase, NSEvent.Phase, CGFloat, CGFloat)] = [
+            (.began, [], 6, 1), (.changed, [], 4, -1), (.ended, [], 0, 0)]
+        let momentum: [(NSEvent.Phase, NSEvent.Phase, CGFloat, CGFloat)] = [
+            ([], .began, 1, -3), ([], .changed, 0, -2), ([], .ended, 0, 0)]
+        let wheel: [(NSEvent.Phase, NSEvent.Phase, CGFloat, CGFloat)] = [([], [], 0, -2)]
+        #expect(route(horizontal + momentum + wheel) == [false, false, false, false, false, false, true])
+    }
+
+    @Test func momentumAfterVerticalScrollingKeepsScrollingThePage() {
+        let vertical: [(NSEvent.Phase, NSEvent.Phase, CGFloat, CGFloat)] = [
+            (.began, [], 0, -6), (.ended, [], 0, 0), ([], .began, 3, -1), ([], .ended, 0, 0)]
+        #expect(route(vertical) == [true, true, true, true])
     }
 }

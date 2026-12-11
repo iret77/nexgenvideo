@@ -1,0 +1,48 @@
+name: Client metadata document
+
+# Publishes `pages/` to GitHub Pages at https://iret77.github.io/nexgenvideo/. It holds the OAuth
+# Client ID Metadata Document (`pages/oauth/client-metadata.json`) whose URL the app sends as its
+# client_id to authorization servers that advertise client_id_metadata_document_supported, so it
+# must be live before a release that signs in with it. GitHub Pages serves it as application/json;
+# raw.githubusercontent.com would serve text/plain. Needs Settings > Pages > Source: GitHub Actions.
+# Dispatched manually (repo policy: only source checks start automatically).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    name: Upload client metadata document
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Reject a document that is not valid JSON
+        run: python3 -I -m json.tool pages/oauth/client-metadata.json > /dev/null
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: pages
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: upload
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

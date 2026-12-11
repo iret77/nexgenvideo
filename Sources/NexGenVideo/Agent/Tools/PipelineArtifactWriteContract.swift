@@ -127,6 +127,16 @@ enum PipelineArtifactWriteContract {
             "firstBeatID": nonEmptyString, "secondBeatID": nonEmptyString,
             "kind": enumeration(["before", "parallel", "unknown"]), "reason": nonEmptyString,
         ], required: ["firstBeatID", "secondBeatID", "kind", "reason"]))
+        // Skill 3.6.0 rule 16: projects pinned to 3.6.0 record who wrote each new or changed beat.
+        // Omitted beats belong to the author of the change (agent_* origins: the agent).
+        var beatAuthors = array(object([
+            "beatID": nonEmptyString, "author": enumeration(["director", "agent"]), "directorQuote": nonEmptyString,
+        ], required: ["beatID", "author"]))
+        beatAuthors["description"] = "Projects on production knowledge 3.6.0: who wrote each new or changed beat. "
+            + "Omitted beats belong to the author of the change. author director needs directorQuote, verbatim from the "
+            + "director's imported story; beats the agent writes, including beats built on its own story variants, are agent beats. "
+            + "The causal change lint blocks only the agent's own beats; the director's material gets one note."
+        properties["beatAuthors"] = beatAuthors
         schema["properties"] = properties
         schema["required"] = ((schema["required"] as? [String]) ?? []).filter { $0 != "chronology" } + ["temporalRelations"]
         return schema

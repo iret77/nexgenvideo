@@ -3104,6 +3104,10 @@ extension WorkspaceUIAcceptance {
             let activityImages = try await AgentActivityAcceptance.run(evidenceURL: evidenceURL, scale: scale)
             emit("agent-activity", scale: scale, fields: ["screenshots": activityImages])
         } catch { fail("native agent activity acceptance failed: \(error.localizedDescription)", scale: scale) }
+        do {
+            let columnImages = try await AgentActivityColumnAcceptance.run(evidenceURL: evidenceURL, scale: scale)
+            emit("agent-activity-column", scale: scale, fields: ["screenshots": columnImages])
+        } catch { fail("native agent activity column acceptance failed: \(error.localizedDescription)", scale: scale) }
         emit("storyboard-review", scale: scale, fields: [
             "cardDestination": cardDestination, "pipelineDestination": pipelineDestination,
             "productionContract": editor.declaredProductionContract?.id ?? "",

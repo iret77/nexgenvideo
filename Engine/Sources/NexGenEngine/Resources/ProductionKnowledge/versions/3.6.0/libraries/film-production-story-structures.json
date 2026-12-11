@@ -1,0 +1,378 @@
+{
+  "schemaVersion": "creative-library.v1",
+  "id": "film-production-story-structures",
+  "version": "3.6.0",
+  "applicability": {
+    "packIDs": [],
+    "phases": [
+      "brief",
+      "generic",
+      "storyboard",
+      "treatment"
+    ],
+    "intentTags": [
+      "story-structures",
+      "story"
+    ],
+    "activeProfileIDs": []
+  },
+  "entries": [
+    {
+      "id": "story-structures-aad78a9d801f",
+      "title": "Story Structures: Dramaturgical Containers (Ch. 23)",
+      "applicability": {
+        "packIDs": [],
+        "phases": [
+          "brief",
+          "treatment",
+          "storyboard",
+          "generic"
+        ],
+        "intentTags": [
+          "story-structures",
+          "story"
+        ],
+        "activeProfileIDs": []
+      },
+      "inputs": [],
+      "outputIntent": "Source knowledge for narrative profile + format-specific story planner",
+      "guidance": [
+        "# Story Structures: Dramaturgical Containers (Ch. 23)\n\n**Contents — read only the part the spine, checklist or routing row names:** 23a story intake gate (run first) · 23b classic containers · 23c alternative containers · 23d format-specific containers · 23e masters' rules (applied as lints) · 23f choosing and mixing · 23g the causal chain and the change lint on the agent's own proposals.\n\nTags and confidence labels: legend in sources.md. The story comes from the USER — this file never replaces it (candidate-synopsis ideation only when asked, production-pipeline ch. 2). It exists for the moment after intake: the user has a story seed, and it needs a dramaturgical container before treatment work starts (production-pipeline ch. 2). Same seed, different container, different film: a Simpsons episode, a Python film, Star Wars, and a Tarantino picture could all start from \"someone loses everything over a small lie\" and land in four different worlds. Offer containers like recipes: max 2 candidates, one line each, the user picks. Everything here is offered, never imposed: the lints of 23e and 23g bind the agent's own proposals (SKILL rule 16); on the director's own material they report a gap once as a note.\n\n",
+        "Read applicable linked procedures and exceptions by exact entryID: film-production-sources/sources-1599c8413d5d"
+      ],
+      "verifyCriteria": [
+        "Apply narrative causality where the selected container requires it; do not force a plot onto a music concept.",
+        "Greenfield musicvideo develops from approved analysis and optional lyrics.",
+        "Real documentary testimony must not be invented.",
+        "3.6.0 23a: seven intake items, always all seven; an item counts as answered only by the user's own words, an implied answer is asked as ASSUMED.",
+        "3.6.0 23g: the change lint binds the agent's own proposals only. Items 1, 2, 5, 6, 8 block a proposal; items 3, 4, 7 are named in it; on the director's material a gap is reported once as a note, never rewritten."
+      ],
+      "incompatibilities": [
+        "Source examples are not project canon. Provider and platform claims retain their source date and require current route evidence."
+      ]
+    },
+    {
+      "id": "story-structures-c495ceb9495d",
+      "title": "23a. Story intake gate (run BEFORE offering structures)",
+      "applicability": {
+        "packIDs": [],
+        "phases": [
+          "brief",
+          "treatment",
+          "storyboard",
+          "generic"
+        ],
+        "intentTags": [
+          "story-structures",
+          "story"
+        ],
+        "activeProfileIDs": []
+      },
+      "inputs": [],
+      "outputIntent": "Source knowledge for narrative profile + format-specific story planner",
+      "guidance": [
+        "## 23a. Story intake gate (run BEFORE offering structures)\n\nCheck the user's story for filmable completeness — a lint, not a writing seminar. Seven items, always all seven:\n1. Protagonist and concrete want?\n2. Engine: the conflict, question or tension that pulls forward?\n3. Turn: what changes irreversibly?\n4. Ending, even only a direction?\n5. Whose POV?\n6. Does it fit the target length?\n7. Premise: one sentence \"X leads to Y\" that the ending proves (23e Egri; bible section B2)?\n\nAn item counts as answered only when the user's own words answer it; an implied answer is asked as an assumption to confirm and marked `ASSUMED`. Gaps → targeted questions in the 23a order, grouped into the single intake message (W1 step 3 message shape). A gap the director leaves open, or a \"just do it\" / batch run: deliver 1–2 options labeled `PROPOSAL A/B — not canon` inside the deliverable (SKILL rule 14) — never fill a gap silently, never more than two options. A complete-enough story proceeds to container choice; structure gaps found later are paid in rendered takes, not in rewritten pages — catch them here.\n\n",
+        "Required ancestor context: # Story Structures: Dramaturgical Containers (Ch. 23)\n\n**Contents — read only the part the spine, checklist or routing row names:** 23a story intake gate (run first) · 23b classic containers · 23c alternative containers · 23d format-specific containers · 23e masters' rules (applied as lints) · 23f choosing and mixing · 23g the causal chain and the change lint on the agent's own proposals.\n\nTags and confidence labels: legend in sources.md. The story comes from the USER — this file never replaces it (candidate-synopsis ideation only when asked, production-pipeline ch. 2). It exists for the moment after intake: the user has a story seed, and it needs a dramaturgical container before treatment work starts (production-pipeline ch. 2). Same seed, different container, different film: a Simpsons episode, a Python film, Star Wars, and a Tarantino picture could all start from \"someone loses everything over a small lie\" and land in four different worlds. Offer containers like recipes: max 2 candidates, one line each, the user picks. Everything here is offered, never imposed: the lints of 23e and 23g bind the agent's own proposals (SKILL rule 16); on the director's own material they report a gap once as a note.\n\n"
+      ],
+      "verifyCriteria": [
+        "Apply narrative causality where the selected container requires it; do not force a plot onto a music concept.",
+        "Greenfield musicvideo develops from approved analysis and optional lyrics.",
+        "Real documentary testimony must not be invented.",
+        "3.6.0 23a: seven intake items, always all seven; an item counts as answered only by the user's own words, an implied answer is asked as ASSUMED.",
+        "3.6.0 23g: the change lint binds the agent's own proposals only. Items 1, 2, 5, 6, 8 block a proposal; items 3, 4, 7 are named in it; on the director's material a gap is reported once as a note, never rewritten."
+      ],
+      "incompatibilities": [
+        "Source examples are not project canon. Provider and platform claims retain their source date and require current route evidence."
+      ]
+    },
+    {
+      "id": "story-structures-a0bfaa4836fe",
+      "title": "23b. Classic containers",
+      "applicability": {
+        "packIDs": [],
+        "phases": [
+          "brief",
+          "treatment",
+          "storyboard",
+          "generic"
+        ],
+        "intentTags": [
+          "story-structures",
+          "story"
+        ],
+        "activeProfileIDs": []
+      },
+      "inputs": [],
+      "outputIntent": "Source knowledge for narrative profile + format-specific story planner",
+      "guidance": [
+        "## 23b. Classic containers\n\n**Hollywood three-act (Syd Field's paradigm)** — Shape: setup (world + want, inciting incident ~10–15%) → **Plot Point I** (the event that flings into act 2) → confrontation (rising obstacles, midpoint reversal, all-is-lost) → **Plot Point II** (triggers the ending — Wilder's second-act curtain) → resolution (climax, new equilibrium). Beat-sheet refinements (Save-the-Cat-style percentages) are optional scaffolding on top. Fits: the default for narrative 5 min+; audiences parse it without effort. Signals: clear goal, clear opposition. AI note: act structure maps 1:1 onto sequence planning; the midpoint reversal is the natural place for a look/palette shift (film-craft color arc).\n\n**Hero's journey (monomyth)** — Shape: departure (ordinary world, call, refusal, mentor, threshold) → initiation (trials, ordeal, reward) → return (transformed, elixir). Star Wars is the canonical execution. Fits: myth, adventure, fantasy, transformation arcs, family animation (want-vs-need maps onto it). Signals: a world to cross into; a protagonist who must change. AI note: the threshold crossings are your biggest set-piece/look changes — budget new location assets per world, not per scene.\n\n**Five-act (Freytag/Shakespeare)** — Shape: exposition → rising action → climax at the CENTER → falling action → catastrophe/denouement. Fits: tragedies, rise-AND-fall arcs (Scorsese pairing), prestige-drama episodes. Signals: the fall is the point; the peak belongs in the middle. AI note: the long back half needs its own visual escalation plan — decay dramaturgy (grade, light) carries what plot repetition would bore.\n\n",
+        "Required ancestor context: # Story Structures: Dramaturgical Containers (Ch. 23)\n\n**Contents — read only the part the spine, checklist or routing row names:** 23a story intake gate (run first) · 23b classic containers · 23c alternative containers · 23d format-specific containers · 23e masters' rules (applied as lints) · 23f choosing and mixing · 23g the causal chain and the change lint on the agent's own proposals.\n\nTags and confidence labels: legend in sources.md. The story comes from the USER — this file never replaces it (candidate-synopsis ideation only when asked, production-pipeline ch. 2). It exists for the moment after intake: the user has a story seed, and it needs a dramaturgical container before treatment work starts (production-pipeline ch. 2). Same seed, different container, different film: a Simpsons episode, a Python film, Star Wars, and a Tarantino picture could all start from \"someone loses everything over a small lie\" and land in four different worlds. Offer containers like recipes: max 2 candidates, one line each, the user picks. Everything here is offered, never imposed: the lints of 23e and 23g bind the agent's own proposals (SKILL rule 16); on the director's own material they report a gap once as a note.\n\n"
+      ],
+      "verifyCriteria": [
+        "Apply narrative causality where the selected container requires it; do not force a plot onto a music concept.",
+        "Greenfield musicvideo develops from approved analysis and optional lyrics.",
+        "Real documentary testimony must not be invented.",
+        "3.6.0 23a: seven intake items, always all seven; an item counts as answered only by the user's own words, an implied answer is asked as ASSUMED.",
+        "3.6.0 23g: the change lint binds the agent's own proposals only. Items 1, 2, 5, 6, 8 block a proposal; items 3, 4, 7 are named in it; on the director's material a gap is reported once as a note, never rewritten."
+      ],
+      "incompatibilities": [
+        "Source examples are not project canon. Provider and platform claims retain their source date and require current route evidence."
+      ]
+    },
+    {
+      "id": "story-structures-400effcf2786",
+      "title": "23c. Alternative containers",
+      "applicability": {
+        "packIDs": [],
+        "phases": [
+          "brief",
+          "treatment",
+          "storyboard",
+          "generic"
+        ],
+        "intentTags": [
+          "story-structures",
+          "story"
+        ],
+        "activeProfileIDs": []
+      },
+      "inputs": [],
+      "outputIntent": "Source knowledge for narrative profile + format-specific story planner",
+      "guidance": [
+        "## 23c. Alternative containers\n\n**Kishōtenketsu (ki–shō–ten–ketsu)** — Shape: introduction → development (deepening, no escalating conflict) → TWIST (a recontextualizing element, not an antagonist) → reconciliation. The East Asian four-act; Ghibli's slice-of-life films live here (Kiki: vignettes of settling in, then the crisis-twist, then quiet resolution). Fits: quiet wonder, slice-of-life, family, essay-adjacent fiction. Signals: no villain, no race — the story wants to breathe. AI note: a gift for generation — calm held shots, \"ma\" beats, no action chains; pair with Miyazaki/Ozu recipes.\n\n**Nonlinear / chapter structure** — Shape: story order ≠ plot order; chapters or interleaved timelines whose MEANING assembles at the end (Tarantino: shuffled chapters; Nolan: parallel lines converging). Fits: crime, puzzles, ensemble webs. Signals: the reveal of HOW pieces connect is the payoff. AI note: generation order is free anyway — the risk is continuity per timeline (ledger mandatory, post-audio-legal ch. 19); label every shot with its timeline; the audience needs one identifying cue per timeline (palette, ratio or grain — style-control era looks).\n\n**Mosaic / fragment (associative)** — Shape: moments, not scenes, linked by emotional association and voice-over; time dissolves (Malick). Fits: memory, grief, love-and-loss, poetic essay. Signals: the user's material is feelings and images more than events. AI note: the most generation-friendly container of all — short independent clips, no continuity chains, VO carries coherence (no lip-sync).\n\n**Circular / bookend** — Shape: ending returns to the opening image/scene with transformed meaning. Cheap to build, strong closure; combines with any container above. AI note: generate opening and closing from the SAME anchor still with changed light/grade — a controlled, prompt-friendly rhyme.\n\n**Vignette / anthology** — Shape: self-contained segments under one theme, world, or object; optional frame story; runners/callbacks stitch. Fits: omnibus shorts, sketch features, anthology horror. AI note: resets continuity per segment — ideal when asset drift risk is high; each segment can even own a different recipe (declare it, don't drift into it).\n\n**A24 / elevated-genre dramaturgy** 🟡 — critic-distilled, not an official studio doc; the studio's actual \"concept\" is business-side (director-driven, low budget, creative control, strangeness preserved — never sand it down). The narrative pattern across its catalog: a GENRE CONTAINER carries a psychological core as metaphor (possession film = inheritance of family trauma; folk horror = grief seeking a container); slow-burn pacing with anticipatory dread instead of jump-beats; tone/vibe as the organizing principle over plot mechanics; exposition near zero — interiority externalized in images and behavior (show-don't-tell as doctrine); tonal blends licensed (comedy inside horror, dread inside romance); endings resolve the EMOTION, not necessarily the plot — ambiguity is allowed to stand. Fits: psychological horror/drama, festival-style shorts, auteur pieces. Signals: the user names a feeling or wound first and a genre second. AI note: slow-burn = long held shots (extension chains, reroll budget); the metaphor layer lives in production design and recurring motifs — put the motif objects into the asset order from day one; pair with Kubrick/Lynch/Villeneuve structures + Young/Fraser light.\n\n",
+        "Required ancestor context: # Story Structures: Dramaturgical Containers (Ch. 23)\n\n**Contents — read only the part the spine, checklist or routing row names:** 23a story intake gate (run first) · 23b classic containers · 23c alternative containers · 23d format-specific containers · 23e masters' rules (applied as lints) · 23f choosing and mixing · 23g the causal chain and the change lint on the agent's own proposals.\n\nTags and confidence labels: legend in sources.md. The story comes from the USER — this file never replaces it (candidate-synopsis ideation only when asked, production-pipeline ch. 2). It exists for the moment after intake: the user has a story seed, and it needs a dramaturgical container before treatment work starts (production-pipeline ch. 2). Same seed, different container, different film: a Simpsons episode, a Python film, Star Wars, and a Tarantino picture could all start from \"someone loses everything over a small lie\" and land in four different worlds. Offer containers like recipes: max 2 candidates, one line each, the user picks. Everything here is offered, never imposed: the lints of 23e and 23g bind the agent's own proposals (SKILL rule 16); on the director's own material they report a gap once as a note.\n\n"
+      ],
+      "verifyCriteria": [
+        "Apply narrative causality where the selected container requires it; do not force a plot onto a music concept.",
+        "Greenfield musicvideo develops from approved analysis and optional lyrics.",
+        "Real documentary testimony must not be invented.",
+        "3.6.0 23a: seven intake items, always all seven; an item counts as answered only by the user's own words, an implied answer is asked as ASSUMED.",
+        "3.6.0 23g: the change lint binds the agent's own proposals only. Items 1, 2, 5, 6, 8 block a proposal; items 3, 4, 7 are named in it; on the director's material a gap is reported once as a note, never rewritten."
+      ],
+      "incompatibilities": [
+        "Source examples are not project canon. Provider and platform claims retain their source date and require current route evidence."
+      ]
+    },
+    {
+      "id": "story-structures-9c8cae9b7a28",
+      "title": "23d. Format-specific containers",
+      "applicability": {
+        "packIDs": [],
+        "phases": [
+          "brief",
+          "treatment",
+          "storyboard",
+          "generic"
+        ],
+        "intentTags": [
+          "story-structures",
+          "story"
+        ],
+        "activeProfileIDs": []
+      },
+      "inputs": [],
+      "outputIntent": "Source knowledge for narrative profile + format-specific story planner",
+      "guidance": [
+        "## 23d. Format-specific containers\n\n**Sitcom episode (Simpsons shape)** — Shape: cold-open gag (often unrelated) → act 1 establishes a premise that PIVOTS into the real story (the famous misdirect: the episode is never about how it starts) → A-plot braided with B-plot (C optional) → escalation → resolution that RESETS the status quo. ~22 min native, scales down. Fits: episodic comedy, animated series. AI note: the reset is an asset strategy — recurring sets/cast amortize across episodes (production bible ch. 22a rule 6); the act-1 pivot licenses a mid-episode location/look change.\n\n**Series formats (TV & YouTube): episodic universe vs. serialized film** — decide the pole FIRST; it is the most consequential format decision a series makes:\n- **Episodic (stable universe):** every episode self-contained; the status quo resets; the universe changes at most at SEASON boundaries. Each episode carries its own complete container (sitcom shape, case-of-the-week three-act); viewers can enter anywhere. AI note: the economically ideal series form — cast sheets, sets, and trained identities amortize across episodes while the continuity risk RESETS per episode; universe changes are season-boundary decisions, recorded in the project bible (ch. 22a rule 6).\n- **Serialized (the overlong film):** one continuous arc chopped into episodes — plan it AS a film first (any 23b/23c container), then cut episode boundaries at reveal/reversal points; each episode still needs its own micro-shape: entry hook (or recap device), internal rise, an OUT (cliffhanger or resonance beat). Viewers must enter at episode 1. AI note: the hardest continuity class — wardrobe, props, injuries, time-of-day carry ACROSS episodes; shot board and continuity ledger span the whole season (one bible, no per-episode reset). Generation order stays free — placement is fixed in the paper plan, exactly like scattered soundbites.\n- **The hybrid (standard TV pattern):** episodic A-plot + a serialized B-arc that surfaces in a few beats per episode and takes over in finales; the B-arc is a season-level container (usually a reveal ladder) — track its beats in the bible or they drift.\n- **Anthology series (the third pole):** every episode its own story, cast, even look — the universe is a THEME, tone, or frame device (the brand is the continuity). Each episode picks its own container and may pick its own recipe; only the frame device, title grammar, and one tonal contract persist. AI note: zero cross-episode continuity burden AND full per-episode asset freedom — the format where AI series production is cheapest per minute; the bible shrinks to the tonal contract + frame device. A **limited series** is simply the serialized pole with a fixed ending — plan it strictly as one film, never leave the arc open.\n- **YouTube series:** the episode is a retention object — hook inside the first 15–30 seconds (no slow cold open unless the channel brand carries it), typical 8–15-min bodies, an out that hands off to the next episode (end-screen logic). Branding — intro, framing, palette, the channel's style anchor — IS the universe marker. Episodic entries win discovery (the platform serves single episodes to new viewers); serialized needs a recap device for enter-anywhere viewers. Title/thumbnail promise is decided at SCRIPT stage, and the episode must pay it — an unpaid thumbnail is a broken contract, not marketing.\n\n**Sketch logic (Python shape)** — Shape: one absurd premise escalated relentlessly; NO resolution owed — exit at the peak, interrupt, or break the form itself (abrupt endings, intertitles, animation inserts). A sketch FILM is anthology + runners/callbacks wearing a loose quest frame. Fits: absurdist comedy, sketch features. Signals: the joke is the engine; a plot would slow it down. AI note: form-breaks legitimize model discontinuity (the ZAZ/Brooks recipe's Python variant is the visual grammar); every sketch is a fresh generation context — cheap.\n\n**Short-film dramaturgy** — Shape: ONE situation, ONE turn; enter at the latest possible moment, leave at the earliest; ending lands as sting, reversal, or image-answer. Under ~3 min there is usually room for one reversal, and a compressed three-act tends to read as a feature synopsis; how much story fits is the director's call, with its runtime cost named. Fits: social clips, festival shorts, spec pieces. AI note: the turn shot deserves the reroll budget; everything else is economy.\n\n**Documentary spines** (argument structure — interview production mechanics in production-pipeline ch. 7b, look defaults in genre-baselines) — Pick ONE: essay/thesis (claim unfolded in chapters — Wenders/Malick tone), chronological/biographical (era grammar as chapters), investigative reveal ladder (staged revelations, true-crime pacing — withhold like a thriller), observational arc (vérité: a situation ripens on its own clock), portrait mosaic (facets, not timeline). AI note: the spine decides the edit BEFORE generation — B-roll is generated to prove the narration, so lock narration first (audio-first, ch. 18 logic); disclosure rules ch. 20 apply throughout.\n\n**Interview dramaturgy** (the layer between spine and staging — production mechanics in production-pipeline ch. 7b) — Five working rules: **(1) Paper edit first:** in AI production the transcript IS the script — every soundbite is written before anything is generated (audio-first), so the film's argument is built at transcript level, not discovered in the edit bay; write answers AS soundbites (one thought each, cuttable at both ends). **Cut order ≠ interview order:** a good interview is never obliged to run chronologically as conducted — soundbites are placement-free building blocks, scattered across acts wherever the argument needs them (the \"last\" answer may open the film), and the emotional arc (composed → cracking → silence) is AUTHORED from bites, not inherited from a conversation. Two crafts make that work: phrase every bite self-contained (the question folded into the answer, no \"as I said before\", no dangling referents), and assign each bite its film position in the paper edit BEFORE generation. **(2) Voice functions:** cast interviewees like characters — witness (was there), expert (explains), adversary (holds the counter-position), heart (the emotional center); every voice earns its screen time through its function; one function per voice per act keeps the argument legible (a convention to offer). **(3) The conflict engine:** contradiction editing — opposing answers cut against each other CREATE the debate (opposing look sides, production-pipeline ch. 7b, make it spatial); conflicting accounts of one event are the doc's Rashomon container. **(4) Hook and reveal placement:** cold-open on the strongest soundbite as the film's promise; withhold the key witness or the decisive answer the way a thriller withholds the monster (reveal ladder); Mamet's three questions apply to interview segments too — a segment no one needs RIGHT NOW is B-roll fodder, not an act beat. **(5) The held silence:** the emotional peak of an interview is the pause, the swallow, the look away — offer holding the face there instead of cutting to B-roll, and name its cost: the held face is the shot that needs the reroll budget (production-pipeline ch. 7b); the director decides.\n\n**Online-native short formats** (where AI generation is used heaviest) — four working shapes, usually built on retention dramaturgy, the platform convention to offer the director: a hook inside 0–3 s (a visual question or mid-action entry rather than an establishing shot), a re-hook every 20–30 s (new open loop before the last one closes), a payoff that answers the opening promise, a loop-friendly ending where the platform rewards rewatches.\n- **Vertical micro-drama serial** (ReelShort-class: 60–90-s episodes, 50–100 per season, 9:16): the genre's usual cadence is melodrama escalation with a cliffhanger at every episode end and a reversal every 3–5 episodes, with paywall/subscribe gates right after the biggest cliffhangers, so dramaturgy and monetization act as one system there. Staging for 9:16: tight singles, faces huge, one action per frame, verticals in production design; wides barely read. AI note: the highest-volume AI series format — plan like the serialized pole (paper plan for the season, boundaries at cliffs), produce in batches per location; the tight-single grammar plays directly into identity-lock strengths.\n- **Faceless VO formats** (explainer, listicle, story-time, doc-style channels): the biggest AI channel class — VO spine + generated B-roll, no on-camera human, no lip-sync anywhere. Structure: hook → promise → segmented payoffs (each segment its own mini-loop) → final payoff + handoff. Production is the doc path (production-pipeline ch. 7b B-roll logic + 23d paper edit) minus interviews.\n- **Skit / POV character series:** a recurring character or POV premise in 20–60-s episodic bites — the episodic pole in micro form: character sheet + voice profile amortize, every skit self-contained, the character IS the brand. Formats: recurring-situation escalation, POV-of-X, character-reacts.\n- **Part-series (Part 1/2/3):** one short story chopped at its strongest withhold — a serialized micro-arc riding discovery: part 1 must work as pure hook alone, each part re-establishes in one shot (no recap text), the final part pays everything. AI note: generate all parts as ONE production (one continuity context), release chopped.\n\n**Music video / commercial** — concept-repetition-escalation, beat-locked; full defaults live in the Music film and Commercial/Ad baselines (genre-baselines.md) — this file only reminds: these formats may skip narrative entirely; ONE committed visual concept outperforms a compressed plot.\n\n",
+        "Required ancestor context: # Story Structures: Dramaturgical Containers (Ch. 23)\n\n**Contents — read only the part the spine, checklist or routing row names:** 23a story intake gate (run first) · 23b classic containers · 23c alternative containers · 23d format-specific containers · 23e masters' rules (applied as lints) · 23f choosing and mixing · 23g the causal chain and the change lint on the agent's own proposals.\n\nTags and confidence labels: legend in sources.md. The story comes from the USER — this file never replaces it (candidate-synopsis ideation only when asked, production-pipeline ch. 2). It exists for the moment after intake: the user has a story seed, and it needs a dramaturgical container before treatment work starts (production-pipeline ch. 2). Same seed, different container, different film: a Simpsons episode, a Python film, Star Wars, and a Tarantino picture could all start from \"someone loses everything over a small lie\" and land in four different worlds. Offer containers like recipes: max 2 candidates, one line each, the user picks. Everything here is offered, never imposed: the lints of 23e and 23g bind the agent's own proposals (SKILL rule 16); on the director's own material they report a gap once as a note.\n\n",
+        "Read applicable linked procedures and exceptions by exact entryID: film-production-genre-baselines/genre-baselines-09791a4ddb97, film-production-genre-baselines/genre-baselines-16e2ed4970e6, film-production-genre-baselines/genre-baselines-257b9e00feb2, film-production-genre-baselines/genre-baselines-2e86fb41eb39, film-production-genre-baselines/genre-baselines-5d2aca0e4d2a, film-production-genre-baselines/genre-baselines-631110cd5c2f, film-production-genre-baselines/genre-baselines-69e8e2add9cd, film-production-genre-baselines/genre-baselines-89739f0f5f06, film-production-genre-baselines/genre-baselines-a3b630716318, film-production-genre-baselines/genre-baselines-bedce636bafd, film-production-genre-baselines/genre-baselines-c1ea9b0b61cc, film-production-genre-baselines/genre-baselines-d1706e309e1f, film-production-genre-baselines/genre-baselines-d1d7fee175c6, film-production-genre-baselines/genre-baselines-fba7c684d7d0, film-production-genre-baselines/genre-baselines-fc0a41b8eecb"
+      ],
+      "verifyCriteria": [
+        "Apply narrative causality where the selected container requires it; do not force a plot onto a music concept.",
+        "Greenfield musicvideo develops from approved analysis and optional lyrics.",
+        "Real documentary testimony must not be invented.",
+        "3.6.0 23a: seven intake items, always all seven; an item counts as answered only by the user's own words, an implied answer is asked as ASSUMED.",
+        "3.6.0 23g: the change lint binds the agent's own proposals only. Items 1, 2, 5, 6, 8 block a proposal; items 3, 4, 7 are named in it; on the director's material a gap is reported once as a note, never rewritten."
+      ],
+      "incompatibilities": [
+        "Source examples are not project canon. Provider and platform claims retain their source date and require current route evidence."
+      ]
+    },
+    {
+      "id": "story-structures-394928d59d35",
+      "title": "23e. Masters' rules (sourced pearls: offer as lints, don't recite)",
+      "applicability": {
+        "packIDs": [],
+        "phases": [
+          "brief",
+          "treatment",
+          "storyboard",
+          "generic"
+        ],
+        "intentTags": [
+          "story-structures",
+          "story"
+        ],
+        "activeProfileIDs": []
+      },
+      "inputs": [],
+      "outputIntent": "Source knowledge for narrative profile + format-specific story planner",
+      "guidance": [
+        "## 23e. Masters' rules (sourced pearls: offer as lints, don't recite)\n\n🟢 **The causation test (Parker/Stone, NYU writing seminar 2014):** take the outline beats — if \"and then\" fits between two beats, \"you're fucked; you've got something pretty boring.\" Between every pair of beats must fit **\"therefore\"** or **\"but\"** (consequence or reversal). Run it over every outline and treatment the agent writes or changes at the script stage (production-pipeline ch. 2; SKILL rule 16); on the director's own outline an \"and then\" seam is reported once as a possible cut or missing turn. Full causal doctrine and the change lint: ch. 23g.\n\n🟢 **The three scene questions (Mamet, memo to The Unit writers):** every scene must answer — **who wants what? · what happens if they don't get it? · why now?** A scene that answers none is information, not drama — and \"the audience tunes in for drama, not information\": move exposition into conflict or cut it. Use as the scene-level lint after the causation test passes at beat level.\n\n🟢 **Wilder's rules (via Cameron Crowe, Conversations with Wilder) — the five with teeth here:** a clean line of action for the protagonist (one traceable want through the whole film) · **a third-act problem is really a first-act problem** (fix setup, not climax) · the Lubitsch 2+2: let the audience add it up — never show the four (elegance = hidden plot mechanics; ellipsis is also the AI rescue tool, so this pearl pays twice) · the second-act curtain triggers the ending (plant the trigger consciously) · act three builds, then STOPS — don't hang around after the last event. **Plus the VO law:** voice-over that ADDS to the image instead of describing what the audience already sees; the crew's default for every VO-driven container (mosaic, Scorsese momentum, doc spines), a describing VO only by the director's choice.\n\n🟢 **Non-submersible units (Kubrick):** design the film as ~6–8 indestructible sequence blocks — each one so strong it survives on its own — and keep the connective tissue between them minimal. For AI production this is doctrine, not metaphor: it IS sequence-first planning (film-craft §8 sequence approach; production-pipeline ch. 2 stages) — invest story and reroll budget in the units, bridge between them with ellipsis.\n\n🟢 **The value turn (McKee, Story):** a scene earns its place only if a value charge FLIPS across it (safe→threatened, hope→despair, together→alone); no flip, no scene. The cutting corollary to Mamet's three questions — run both, they catch different failures.\n\n🟢 **The premise (Egri, The Art of Dramatic Writing):** one sentence — \"X leads to Y\" — that the ENDING proves. Settle it at intake; every container above is only the delivery mechanism for a proven premise, and an unprovable premise is the earliest, cheapest rewrite you will ever get.\n\n(The cutting-room counterpart — Murch's Rule of Six, emotion above all — lives in film-craft §4.)\n\n",
+        "Required ancestor context: # Story Structures: Dramaturgical Containers (Ch. 23)\n\n**Contents — read only the part the spine, checklist or routing row names:** 23a story intake gate (run first) · 23b classic containers · 23c alternative containers · 23d format-specific containers · 23e masters' rules (applied as lints) · 23f choosing and mixing · 23g the causal chain and the change lint on the agent's own proposals.\n\nTags and confidence labels: legend in sources.md. The story comes from the USER — this file never replaces it (candidate-synopsis ideation only when asked, production-pipeline ch. 2). It exists for the moment after intake: the user has a story seed, and it needs a dramaturgical container before treatment work starts (production-pipeline ch. 2). Same seed, different container, different film: a Simpsons episode, a Python film, Star Wars, and a Tarantino picture could all start from \"someone loses everything over a small lie\" and land in four different worlds. Offer containers like recipes: max 2 candidates, one line each, the user picks. Everything here is offered, never imposed: the lints of 23e and 23g bind the agent's own proposals (SKILL rule 16); on the director's own material they report a gap once as a note.\n\n"
+      ],
+      "verifyCriteria": [
+        "Apply narrative causality where the selected container requires it; do not force a plot onto a music concept.",
+        "Greenfield musicvideo develops from approved analysis and optional lyrics.",
+        "Real documentary testimony must not be invented.",
+        "3.6.0 23a: seven intake items, always all seven; an item counts as answered only by the user's own words, an implied answer is asked as ASSUMED.",
+        "3.6.0 23g: the change lint binds the agent's own proposals only. Items 1, 2, 5, 6, 8 block a proposal; items 3, 4, 7 are named in it; on the director's material a gap is reported once as a note, never rewritten."
+      ],
+      "incompatibilities": [
+        "Source examples are not project canon. Provider and platform claims retain their source date and require current route evidence."
+      ]
+    },
+    {
+      "id": "story-structures-2c3896843feb",
+      "title": "23f. Choosing (and mixing)",
+      "applicability": {
+        "packIDs": [],
+        "phases": [
+          "brief",
+          "treatment",
+          "storyboard",
+          "generic"
+        ],
+        "intentTags": [
+          "story-structures",
+          "story"
+        ],
+        "activeProfileIDs": []
+      },
+      "inputs": [],
+      "outputIntent": "Source knowledge for narrative profile + format-specific story planner",
+      "guidance": [
+        "## 23f. Choosing (and mixing)\n\n1. Intake gate first (23a) — an incomplete story fits no container.\n2. Format + genre narrow the field (a 30-s spot has no room for a hero's journey; a series usually takes the sitcom/series shape): list what fits.\n3. Offer max 2 containers with one-line rationale; the user picks — exactly like recipe choice, and usually BEFORE it (structure shapes the shot list more than the look does).\n4. Containers mix like recipes: one dominant + one device (three-act + bookend; kishōtenketsu twist inside a sitcom B-plot). More than two tends to blur; a director who asks for it gets it.\n5. Record the choice in the production bible (style contract section) — structure is canon once approved.\n\n",
+        "Required ancestor context: # Story Structures: Dramaturgical Containers (Ch. 23)\n\n**Contents — read only the part the spine, checklist or routing row names:** 23a story intake gate (run first) · 23b classic containers · 23c alternative containers · 23d format-specific containers · 23e masters' rules (applied as lints) · 23f choosing and mixing · 23g the causal chain and the change lint on the agent's own proposals.\n\nTags and confidence labels: legend in sources.md. The story comes from the USER — this file never replaces it (candidate-synopsis ideation only when asked, production-pipeline ch. 2). It exists for the moment after intake: the user has a story seed, and it needs a dramaturgical container before treatment work starts (production-pipeline ch. 2). Same seed, different container, different film: a Simpsons episode, a Python film, Star Wars, and a Tarantino picture could all start from \"someone loses everything over a small lie\" and land in four different worlds. Offer containers like recipes: max 2 candidates, one line each, the user picks. Everything here is offered, never imposed: the lints of 23e and 23g bind the agent's own proposals (SKILL rule 16); on the director's own material they report a gap once as a note.\n\n"
+      ],
+      "verifyCriteria": [
+        "Apply narrative causality where the selected container requires it; do not force a plot onto a music concept.",
+        "Greenfield musicvideo develops from approved analysis and optional lyrics.",
+        "Real documentary testimony must not be invented.",
+        "3.6.0 23a: seven intake items, always all seven; an item counts as answered only by the user's own words, an implied answer is asked as ASSUMED.",
+        "3.6.0 23g: the change lint binds the agent's own proposals only. Items 1, 2, 5, 6, 8 block a proposal; items 3, 4, 7 are named in it; on the director's material a gap is reported once as a note, never rewritten."
+      ],
+      "incompatibilities": [
+        "Source examples are not project canon. Provider and platform claims retain their source date and require current route evidence."
+      ]
+    },
+    {
+      "id": "story-structures-50c5cfef8b6b",
+      "title": "23g. The causal chain: doctrine and the change lint on the agent's own proposals",
+      "applicability": {
+        "packIDs": [],
+        "phases": [
+          "brief",
+          "treatment",
+          "storyboard",
+          "generic"
+        ],
+        "intentTags": [
+          "story-structures",
+          "story"
+        ],
+        "activeProfileIDs": []
+      },
+      "inputs": [],
+      "outputIntent": "Source knowledge for narrative profile + format-specific story planner",
+      "guidance": [
+        "## 23g. The causal chain: doctrine and the change lint on the agent's own proposals\n\nWhy the lint binds the agent's own proposals: episodic, causally disconnected plotting is the DOCUMENTED native failure mode of LLM writing (documented in the LLM-story-generation literature — sources.md; scaffolding systems exist precisely because raw LLM output adds events instead of causing them). Addition is cheaper than consequence for the model — so the lint below is not optional craft polish, it is the guard against the writer itself (SKILL rule 16). In the agent's own proposal an event without cause is story slop exactly as a guessed beat is prompt slop (SKILL rule 14). It does not bind the director: an episodic, associative or coincidence-driven shape they chose (mosaic 23c, sketch logic 23d, a deliberate deus ex machina) is their call; on their material the lint reports a gap once as a note, never rewrites it.\n\n",
+        "Required ancestor context: # Story Structures: Dramaturgical Containers (Ch. 23)\n\n**Contents — read only the part the spine, checklist or routing row names:** 23a story intake gate (run first) · 23b classic containers · 23c alternative containers · 23d format-specific containers · 23e masters' rules (applied as lints) · 23f choosing and mixing · 23g the causal chain and the change lint on the agent's own proposals.\n\nTags and confidence labels: legend in sources.md. The story comes from the USER — this file never replaces it (candidate-synopsis ideation only when asked, production-pipeline ch. 2). It exists for the moment after intake: the user has a story seed, and it needs a dramaturgical container before treatment work starts (production-pipeline ch. 2). Same seed, different container, different film: a Simpsons episode, a Python film, Star Wars, and a Tarantino picture could all start from \"someone loses everything over a small lie\" and land in four different worlds. Offer containers like recipes: max 2 candidates, one line each, the user picks. Everything here is offered, never imposed: the lints of 23e and 23g bind the agent's own proposals (SKILL rule 16); on the director's own material they report a gap once as a note.\n\n",
+        "Read applicable linked procedures and exceptions by exact entryID: film-production-sources/sources-1599c8413d5d"
+      ],
+      "verifyCriteria": [
+        "Apply narrative causality where the selected container requires it; do not force a plot onto a music concept.",
+        "Greenfield musicvideo develops from approved analysis and optional lyrics.",
+        "Real documentary testimony must not be invented.",
+        "3.6.0 23a: seven intake items, always all seven; an item counts as answered only by the user's own words, an implied answer is asked as ASSUMED.",
+        "3.6.0 23g: the change lint binds the agent's own proposals only. Items 1, 2, 5, 6, 8 block a proposal; items 3, 4, 7 are named in it; on the director's material a gap is reported once as a note, never rewritten."
+      ],
+      "incompatibilities": [
+        "Source examples are not project canon. Provider and platform claims retain their source date and require current route evidence."
+      ]
+    },
+    {
+      "id": "story-structures-f538a0f25a38",
+      "title": "The doctrine (sourced)",
+      "applicability": {
+        "packIDs": [],
+        "phases": [
+          "brief",
+          "treatment",
+          "storyboard",
+          "generic"
+        ],
+        "intentTags": [
+          "story-structures",
+          "story"
+        ],
+        "activeProfileIDs": []
+      },
+      "inputs": [],
+      "outputIntent": "Source knowledge for narrative profile + format-specific story planner",
+      "guidance": [
+        "### The doctrine (sourced)\n🟢 **Plot IS causality** (Forster, Aspects of the Novel): \"The king died and then the queen died\" is a story; \"the king died, and then the queen died of grief\" is a plot — the difference is the whole craft.\n🟢 **Propter hoc, not post hoc** (Aristotle, *Poetics*, §§9–10 of the treatise — an external citation, not a skill chapter): events must be \"the consequence, necessary or probable, of the antecedents\"; plots \"in which the episodes succeed one another without probable or necessary sequence\" are \"the worst.\"\n🟢 **The chain reaction** (McKee, Story): \"motivated actions cause effects that in turn become the causes of yet other effects\" — the inciting incident is \"the primary cause for all that follows,\" rippling causally to the climax.\n🟢 **Coincidence has a direction** (Coats/Pixar #19; McKee): \"Coincidences to get characters into trouble are great; coincidences to get them out of it are cheating.\" McKee: bring coincidence in early so meaning can build from it, and \"never use it to turn an ending. This is deus ex machina, the writer's greatest sin.\"\n🟢 **Deus ex machina** (Aristotle ch. 15): the unraveling \"must arise out of the plot itself.\" A rescue from outside the causal chain erases meaning and emotion. Narrow exception: deliberate, signaled comedy/parody (Life of Brian's spaceship) — the audience must be meant to SEE the device.\n🟢 **Plant and payoff, both directions** (Chekhov, letter 1889): \"One must never place a loaded rifle on the stage if it isn't going to go off. It's wrong to make promises you don't mean to keep.\" Every payoff was planted; every prominent plant pays off (payoff economics: film-craft §7).\n🟢 **Consequence carries** (Swain, scene/sequel): a scene's outcome becomes a later scene's motivation (goal→conflict→disaster → reaction→dilemma→decision). An outcome nothing reacts to is a dead end.\n\n",
+        "Required ancestor context: # Story Structures: Dramaturgical Containers (Ch. 23)\n\n**Contents — read only the part the spine, checklist or routing row names:** 23a story intake gate (run first) · 23b classic containers · 23c alternative containers · 23d format-specific containers · 23e masters' rules (applied as lints) · 23f choosing and mixing · 23g the causal chain and the change lint on the agent's own proposals.\n\nTags and confidence labels: legend in sources.md. The story comes from the USER — this file never replaces it (candidate-synopsis ideation only when asked, production-pipeline ch. 2). It exists for the moment after intake: the user has a story seed, and it needs a dramaturgical container before treatment work starts (production-pipeline ch. 2). Same seed, different container, different film: a Simpsons episode, a Python film, Star Wars, and a Tarantino picture could all start from \"someone loses everything over a small lie\" and land in four different worlds. Offer containers like recipes: max 2 candidates, one line each, the user picks. Everything here is offered, never imposed: the lints of 23e and 23g bind the agent's own proposals (SKILL rule 16); on the director's own material they report a gap once as a note.\n\n",
+        "Required ancestor context: ## 23g. The causal chain: doctrine and the change lint on the agent's own proposals\n\nWhy the lint binds the agent's own proposals: episodic, causally disconnected plotting is the DOCUMENTED native failure mode of LLM writing (documented in the LLM-story-generation literature — sources.md; scaffolding systems exist precisely because raw LLM output adds events instead of causing them). Addition is cheaper than consequence for the model — so the lint below is not optional craft polish, it is the guard against the writer itself (SKILL rule 16). In the agent's own proposal an event without cause is story slop exactly as a guessed beat is prompt slop (SKILL rule 14). It does not bind the director: an episodic, associative or coincidence-driven shape they chose (mosaic 23c, sketch logic 23d, a deliberate deus ex machina) is their call; on their material the lint reports a gap once as a note, never rewrites it.\n\n"
+      ],
+      "verifyCriteria": [
+        "Apply narrative causality where the selected container requires it; do not force a plot onto a music concept.",
+        "Greenfield musicvideo develops from approved analysis and optional lyrics.",
+        "Real documentary testimony must not be invented.",
+        "3.6.0 23a: seven intake items, always all seven; an item counts as answered only by the user's own words, an implied answer is asked as ASSUMED.",
+        "3.6.0 23g: the change lint binds the agent's own proposals only. Items 1, 2, 5, 6, 8 block a proposal; items 3, 4, 7 are named in it; on the director's material a gap is reported once as a note, never rewritten."
+      ],
+      "incompatibilities": [
+        "Source examples are not project canon. Provider and platform claims retain their source date and require current route evidence."
+      ]
+    },
+    {
+      "id": "story-structures-cf85ef2d4de7",
+      "title": "The change lint: run on every script/treatment/beat change the agent proposes, before it is offered",
+      "applicability": {
+        "packIDs": [],
+        "phases": [
+          "brief",
+          "treatment",
+          "storyboard",
+          "generic"
+        ],
+        "intentTags": [
+          "story-structures",
+          "story"
+        ],
+        "activeProfileIDs": []
+      },
+      "inputs": [],
+      "outputIntent": "Source knowledge for narrative profile + format-specific story planner",
+      "guidance": [
+        "### The change lint: run on every script/treatment/beat change the agent proposes, before it is offered\nA session that proposes a story change answers these eight in its own head first. Items 1, 2, 5, 6 and 8 guard against episodic drift: a change that fails one is fixed or dropped, not offered. Items 3, 4 and 7 are craft conventions: a failure is named in the proposal for the director, not a block, and a shape the director has chosen is followed. When offering the change, NAME its upstream cause and downstream consequence explicitly — a proposal that cannot state both is not ready.\n1. **Therefore/but:** does the new/changed beat connect to its neighbors with \"therefore\" or \"but\" — or only \"and then\"?\n2. **Propter hoc:** which prior ON-SCREEN event causes this one? None in the script = episodic addition.\n3. **Coincidence direction:** does any coincidence create trouble (the convention allows it, first half) or resolve it (the convention calls it cheating: name it to the director)?\n4. **Ending turn:** is the climax produced by the protagonist's prior choices and ESTABLISHED capabilities — no new character, object, ability, or luck after the midpoint?\n5. **Plant/payoff ledger:** everything the change uses was planted; everything it plants will pay off. Flag orphans both ways.\n6. **Deletion ripple:** if this beat were deleted, would a later beat stop making sense? No = causally disconnected — justify or cut.\n7. **Scene turn + Mamet:** does the scene flip a value AND both advance the plot and stand alone (who wants what · what if they don't · why now)?\n8. **Removal rewiring:** when the change REMOVES or alters a beat, every beat that was caused by it is re-wired or flagged — never left orphaned.\n",
+        "Required ancestor context: # Story Structures: Dramaturgical Containers (Ch. 23)\n\n**Contents — read only the part the spine, checklist or routing row names:** 23a story intake gate (run first) · 23b classic containers · 23c alternative containers · 23d format-specific containers · 23e masters' rules (applied as lints) · 23f choosing and mixing · 23g the causal chain and the change lint on the agent's own proposals.\n\nTags and confidence labels: legend in sources.md. The story comes from the USER — this file never replaces it (candidate-synopsis ideation only when asked, production-pipeline ch. 2). It exists for the moment after intake: the user has a story seed, and it needs a dramaturgical container before treatment work starts (production-pipeline ch. 2). Same seed, different container, different film: a Simpsons episode, a Python film, Star Wars, and a Tarantino picture could all start from \"someone loses everything over a small lie\" and land in four different worlds. Offer containers like recipes: max 2 candidates, one line each, the user picks. Everything here is offered, never imposed: the lints of 23e and 23g bind the agent's own proposals (SKILL rule 16); on the director's own material they report a gap once as a note.\n\n",
+        "Required ancestor context: ## 23g. The causal chain: doctrine and the change lint on the agent's own proposals\n\nWhy the lint binds the agent's own proposals: episodic, causally disconnected plotting is the DOCUMENTED native failure mode of LLM writing (documented in the LLM-story-generation literature — sources.md; scaffolding systems exist precisely because raw LLM output adds events instead of causing them). Addition is cheaper than consequence for the model — so the lint below is not optional craft polish, it is the guard against the writer itself (SKILL rule 16). In the agent's own proposal an event without cause is story slop exactly as a guessed beat is prompt slop (SKILL rule 14). It does not bind the director: an episodic, associative or coincidence-driven shape they chose (mosaic 23c, sketch logic 23d, a deliberate deus ex machina) is their call; on their material the lint reports a gap once as a note, never rewrites it.\n\n"
+      ],
+      "verifyCriteria": [
+        "Apply narrative causality where the selected container requires it; do not force a plot onto a music concept.",
+        "Greenfield musicvideo develops from approved analysis and optional lyrics.",
+        "Real documentary testimony must not be invented.",
+        "3.6.0 23a: seven intake items, always all seven; an item counts as answered only by the user's own words, an implied answer is asked as ASSUMED.",
+        "3.6.0 23g: the change lint binds the agent's own proposals only. Items 1, 2, 5, 6, 8 block a proposal; items 3, 4, 7 are named in it; on the director's material a gap is reported once as a note, never rewritten."
+      ],
+      "incompatibilities": [
+        "Source examples are not project canon. Provider and platform claims retain their source date and require current route evidence."
+      ]
+    }
+  ],
+  "provenance": {
+    "sourceURL": "https://github.com/iret77/ai-film-production",
+    "sourceCommit": "46a02f2038df1944ff58ff435fb406010f76b3e8",
+    "sourceSections": [
+      "references/story-structures.md"
+    ],
+    "adaptation": "Complete source sections. Apply these NGV adaptations before source imperatives:\nngv-phase-order: The active pack owns phase order. Musicvideo remains Track → optional Lyrics → Init → approved Analysis → optional existing material → story. Use W10 knowledge inside the relevant existing phases; a replacement phase graph requires an explicit decision.\nngv-canon: Map bible roles to NGV canonical writers/artifacts and cumulative exact-byte lineage. Do not create an independent markdown authority. Draft/proposal and approval remain different states; phase edits require explicit rewind.\nngv-greenfield: Musicvideo may be greenfield: propose story or nonnarrative concept from approved audio analysis and optional lyrics. Missing existing story files never block development. Execution prompts cannot silently invent unapproved beats.\nngv-language: App interaction follows explicit app localization or an explicit language request. Generated model prompts remain English with literal dialogue in the declared dialogue language. Preserve user-supplied text as input/provenance; the normal route still precompiles it, never bypasses the prompt engine.\nngv-hybrid: Reusable craft, coverage, structure, review and finishing also apply to imported/live_action/ai_enhanced shots. Generation-only anchors, paid routes and draft renders are conditional on source mode. Retain zero-generation musicvideo/film workflows.\nngv-anchor-modes: Current locked NGV contract supports explicit frame continuation OR verified native video extension. Frame continuation binds the exact predecessor last frame; native extension binds exact approved predecessor video plus executable mode. Never combine mechanisms or substitute a reference image. Source clean-boundary trimming requires a new immutable derived source and exact timestamp/frame lineage.\nngv-provider-evidence: These are dated source claims, not live verified capabilities. Keep original date/confidence/route. Executability comes from enabled providers intersected with actual route support. Never transplant a UI field into an API or enable a provider from this corpus.\nngv-spend: 3.6.0 keeps the 3.4 iteration semantics: one batch of four is an iteration; three or four failures on one axis fail it, one or two odd rolls do not. One failed run permits one steer or first exclusion; two justify the scoped restatement. Remove → change → add, non-growing word count, protected working lines, clean rewrite plus stronger channel after three failed iterations. Where the route has Seedance 2.5 Draft mode, the production take is the Draft→Final render of the approved roll; paid batches, finals and tests still need the existing per-phase approval; no automatic spend.\nngv-style-scope: Preserve [edit] tags as assembly-only criteria that never trigger a generation reroll. Other Verify clauses need frame/clip evidence; status stays not_observed without it. 3.6.0: a failed Verify clause is flagged and the director decides whether the take stays as a logged deliberate deviation. Style controls compile through the project technique only where deliberately steered.\nngv-performance-audio: Musicvideo master audio is the original track. Referenced segments can drive performance/lip sync without becoming replacement soundtrack. Singing, spoken dialogue, VO, ambience and score are separate roles with explicit mouth ownership; keep scope of music-bleed exception.\nngv-documentary: For actual documentary, paper edit selects attributed, consented source transcript ranges; no invented witness quote or synthetic footage passed off as evidence. Authored or reenacted interviews are a separately declared synthetic mode, preserving source/disclosure provenance.\nngv-abi-and-pins: Use versioned resources and new extension artifacts under the existing registration and loader. Do not add stored fields to compatible public V1 value types or move EngineRegistry properties. New projects pin knowledge 3.6.0; existing projects keep their pinned pack/profile/knowledge versions; nothing rewrites a pin on open; moving an existing project to 3.6.0 would be an explicit, transactional recovery-copy upgrade, which is not part of this integration.\nngv-style-risk: A deliberate style may accept a named aesthetic imperfection; it does not excuse wrong identity, anatomy, unapproved canon changes or provenance gaps. Distinguish intentional camera following from accidental floating camera.\nngv-examples: Keep example and template content available in full, but instantiate only from actual project data and verified route. Never promote example light/weather/plot, prices, IDs or account names into canon.\nngv-legal: Preserve attribution, consent, rights and disclosure procedures and the source date. Do not compile jurisdiction-specific legal conclusions into an automatic green gate. No additional legal research or advice is asserted by this extraction.\nngv-knowledge-scope: Conserve the full archive, but select task/phase/technique sections or required units. Do not load large source files wholesale or a second technique chapter. Shared 12h Lint paragraph is available to B/C without loading A; source registry is loaded when evidence is disputed. Context traces prove actual retrieval.\nngv-readable-overlays: Exact text goes to post by default. Preserve the renderability section 2 exceptions separately: master-plate-locked short text, the official H3 quoted-text channel, a dedicated template/motion-design route, (d) exact text supplied as an image reference as a repair, and (e) short static text on Kling 4.0 and Gemini Omni, after which the prohibition sentence drops 'no text' and keeps 'no subtitles'. Timed or changing text stays in post. Each needs actual route support and observed stability.\nngv-project-technique: Choose and persist one technique per project with the director at the applicable creative intake after approved music analysis; no additional pre-analysis step. Unanswered choices remain explicitly ASSUMED with the menu and rationale. One-off W3 assumed A is a scoped exception, not a global default. Technique changes require an explicit versioned decision and downstream invalidation.\nngv-economy: Settled for 3.6.0 by the owner decision of 2026-12-11: projects pinned to 3.6.0 compile under the economy doctrine. The agent retains canon, scene, beat order and end states, reference jobs and required continuity; a control on a model-owned axis needs explicit canon, a deliberate look or a failed batch on this take, recorded in Crew choices. Projects pinned to an older knowledge version keep the mandatory projection of docs/PRODUCTION_PROFILES.md; no silent rewrite on open. Deterministic provenance and canonical approval gates still apply.\nngv-agent-measurements: Store named model/harness/skill versions, sample count and unmeasured cells as historical evidence, not a current ranking or success rate. Adapt fixtures to local NGV context. Never infer permission for agent delegation, model switching, spending, approvals or PROPOSAL picks from this source.\nngv-creative-authority: Technical rules (failure classes, platform/delivery/cost, legal/content policy, cross-take consistency) bind. Craft conventions from film-craft, genre-baselines, story-structures, director-recipes and pixar-look are offered; when left to the crew they become craft-fillable choices recorded in Crew choices or canon with veto. The host never auto-corrects a recorded director choice into a convention.\nngv-lint-script: NGV never executes the script. A native, versioned port counts the machine measures over the actual compiled prompt bytes; numerals, double mentions and contradictions remain reading checks that need an observed review, never a fabricated PASS.\nngv-draft-mode: Only where the live catalog proves a Draft→Final operation for the enabled provider. The final binds the exact approved draft job, prompt bytes, references and seed in lineage; otherwise the production take is a new generation approved again. Never modelled as video extension; raw draft pixels never reach final delivery.\nngv-veo-one-scene: Shot List planning for a Veo route plans one scene per take and places cuts in assembly; continuity rides on an image input. In-clip multi-shot on a Google model routes to Gemini Omni only if the catalog offers it."
+  },
+  "license": {
+    "spdxIdentifier": "MIT",
+    "copyrightNotice": "Copyright (c) 2026 iret77",
+    "sourceURL": "https://github.com/iret77/ai-film-production/blob/46a02f2038df1944ff58ff435fb406010f76b3e8/LICENSE"
+  }
+}

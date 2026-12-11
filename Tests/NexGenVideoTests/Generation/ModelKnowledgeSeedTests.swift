@@ -37,9 +37,10 @@ struct ModelKnowledgeSeedTests {
     func bundledSeed() throws {
         let seed = try BundledModelKnowledge.load()
         #expect(seed.schema == "model-knowledge/v1")
-        #expect(seed.observedAt == "2026-12-03")
+        #expect(seed.observedAt == "2026-12-10")
         #expect(seed.identity.families.count == 41)
         #expect(seed.cards.filter { $0.confidence == .verified }.count == 3)
+        #expect(seed.cards.filter { $0.confidence == .researched }.count == 26)
     }
 
     @Test("unlisted endpoints are exactly the active ids the fal listing omits")
@@ -61,7 +62,9 @@ struct ModelKnowledgeSeedTests {
     func familyWideCards() throws {
         let seed = try BundledModelKnowledge.load()
         for family in seed.identity.families {
-            let wide = seed.cards.filter { $0.familyKey == family.key && $0.generation == nil && $0.allVariants }
+            let wide = seed.cards.filter {
+                $0.familyKey == family.key && $0.generation == nil && $0.allVariants && $0.modality == nil
+            }
             #expect(wide.count == 1, "\(family.key)")
         }
     }
@@ -69,12 +72,7 @@ struct ModelKnowledgeSeedTests {
     @Test("the tag vocabulary is exactly the tags the shortlist derives and cards use")
     func tagVocabulary() throws {
         let seed = try BundledModelKnowledge.load()
-        #expect(Set(seed.tagVocabulary) == [
-            ModelKnowledgeTag.nativeAudio, ModelKnowledgeTag.references, ModelKnowledgeTag.firstLastFrame,
-            ModelKnowledgeTag.longDuration, ModelKnowledgeTag.highResolution, ModelKnowledgeTag.transparency,
-            ModelKnowledgeTag.maskEdit, ModelKnowledgeTag.identity, ModelKnowledgeTag.precision,
-            ModelKnowledgeTag.fastIteration,
-        ])
+        #expect(seed.tagVocabulary == ModelKnowledgeTag.all)
         let used = Set(seed.cards.flatMap(\.tags))
         #expect(used.isSubset(of: Set(seed.tagVocabulary)))
     }
@@ -83,7 +81,8 @@ struct ModelKnowledgeSeedTests {
     func cardScopes() throws {
         let knowledge = try ModelKnowledge.bundled()
         func card(_ endpointID: String) -> ModelFamilyCard? {
-            knowledge.card(for: knowledge.identity(endpointID: endpointID))
+            let identity = knowledge.identity(endpointID: endpointID)
+            return knowledge.card(for: identity, media: endpointID.contains("video") ? [.video] : [.image])
         }
 
         let sunburst = card("openai/gpt-image-2.5/sunburst/edit")
@@ -95,9 +94,9 @@ struct ModelKnowledgeSeedTests {
         #expect(card("openai/gpt-image-2.5/flare/text-to-image")?.tags.contains(ModelKnowledgeTag.fastIteration) == true)
 
         let newerSunburst = card("openai/gpt-image-2.6/sunburst/edit")
-        #expect(newerSunburst?.familyKey == "gpt-image")
-        #expect(newerSunburst?.confidence == .unrated)
-        #expect(newerSunburst?.hasClaims == false)
+        #expect(newerSunburst?.familyKey == "gpt-image" && newerSunburst?.variant == "Sunburst")
+        #expect(newerSunburst?.confidence == .verified && newerSunburst?.inheritedFromGeneration == "2.5",
+                "vendor research of 2.6 does not displace the owner-verified 2.5 rating")
 
         let seedance = card("bytedance/seedance-2.5/text-to-video")
         #expect(seedance?.confidence == .verified)

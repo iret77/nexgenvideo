@@ -67,18 +67,23 @@ enum ProviderMCP {
 
     /// An NGV-as-client for this provider's MCP, or nil when there's no endpoint. Resolves the bearer
     /// just-in-time (OAuth access token refreshed as needed / forwarded API key), so a long editing
-    /// session never sends a stale token.
+    /// session never sends a stale token. An OAuth access token the server rejects with HTTP 401 is
+    /// refreshed once (`ProviderOAuthStore.accessToken(afterRejecting:for:)`).
     static func client(for p: GenerationProvider) async -> MCPProviderClient? {
         guard let endpoint = resolvedEndpoint(p) else { return nil }
         let bearer = await bearer(for: p)
-        if p.mcpCapability?.auth == .oauth {
-            guard let bearer, !bearer.isEmpty else {
-                Log.generation.notice(
-                    "MCP client blocked for \(p.rawValue): no valid OAuth bearer token"
-                )
-                return nil
-            }
+        guard p.mcpCapability?.auth == .oauth else {
+            return MCPProviderClient(config: .init(endpoint: endpoint, bearerToken: bearer))
         }
-        return MCPProviderClient(config: .init(endpoint: endpoint, bearerToken: bearer))
+        guard let bearer, !bearer.isEmpty else {
+            Log.generation.notice(
+                "MCP client blocked for \(p.rawValue): no valid OAuth bearer token"
+            )
+            return nil
+        }
+        return MCPProviderClient(
+            config: .init(endpoint: endpoint, bearerToken: bearer),
+            renewBearer: { rejected in await ProviderOAuthStore.accessToken(afterRejecting: rejected, for: p) }
+        )
     }
 }

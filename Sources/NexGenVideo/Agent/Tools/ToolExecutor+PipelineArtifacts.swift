@@ -304,6 +304,7 @@ extension ToolExecutor {
         }
         let treatment = Treatment(meta: meta, bodyMarkdown: body)
         let url: URL
+        var storyLint: [String] = []
         do {
             guard let payload = args["causality_plan"] as? [String: Any] else {
                 throw ToolError("write_treatment requires causality_plan with exact treatment excerpts and a change review.")
@@ -316,6 +317,10 @@ extension ToolExecutor {
                     from: JSONSerialization.data(withJSONObject: payload))
                 _ = try PipelineTreatmentWriterV2.write(treatment: treatment, proposal: draft, access: access)
                 url = root.appendingPathComponent(PipelineLayout.treatmentVersionFile(version))
+                if let authorship = try StoryCausalityAuthorshipStoreV1.loadCurrentIfPresent(dataRoot: root),
+                   authorship.revision == version {
+                    storyLint = authorship.lint.directorMessage
+                }
             } else {
                 let draft = try JSONDecoder().decode(StoryCausalityDraftV1.self, from: JSONSerialization.data(withJSONObject: payload))
                 url = try StoryCausalityStoreV1.write(treatment: treatment, draft: draft, dataRoot: root)
@@ -323,12 +328,17 @@ extension ToolExecutor {
         } catch {
             throw ToolError("Couldn't write treatment: \(error)")
         }
-        return try jsonResult([
+        var result: [String: Any] = [
             "written": true,
             "version": version,
             "path": relativePath(url, dataRoot: root),
             "current": PipelineLayout.treatmentCurrentFile,
-        ])
+        ]
+        if !storyLint.isEmpty {
+            result["story_change_lint"] = storyLint
+            result["story_change_lint_instruction"] = "Tell the director these points with the proposal, once. They are not blocks: the director decides."
+        }
+        return try jsonResult(result)
     }
 
     func writeStoryboardTool(
@@ -488,6 +498,7 @@ extension ToolExecutor {
         let declaration = try mutationPackDeclaration(editor, dataRoot: root)
         let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: declaration.binding,
             expectedProductionContract: declaration.productionContract)
+        try PipelineSheetOrderGate.require(bible, variants: variants, productionV2: workflow?.isProductionV2 == true, dataRoot: root)
         if workflow?.isProductionV2 == true {
             let home = editor.workingRoot, key = editor.openWorkingCopyKey
             let publication = try await Task.detached(priority: .userInitiated) {

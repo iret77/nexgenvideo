@@ -1,4 +1,5 @@
 import Foundation
+import NexGenEngine
 
 struct AgentBackendID: RawRepresentable, Hashable, Sendable {
     let rawValue: String
@@ -144,13 +145,17 @@ struct AgentRuntimeHostContext: Sendable {
 
     static func hostOwned(
         interfaceLanguage: AgentInterfaceLanguage = .current,
+        knowledgeRevision: ProductionKnowledgeRevisionV1 = .legacy,
         pack: AgentRuntimePackContext? = nil,
         phaseInstructions: String? = nil,
         tools: [AgentTool] = ToolDefinitions.all
     ) -> AgentRuntimeHostContext {
         AgentRuntimeHostContext(
             interfaceLanguage: interfaceLanguage,
-            baseInstructions: AgentInstructions.serverInstructions(language: interfaceLanguage),
+            baseInstructions: AgentInstructions.serverInstructions(
+                language: interfaceLanguage,
+                knowledgeRevision: knowledgeRevision
+            ),
             pack: pack,
             phaseInstructions: phaseInstructions,
             toolSchemas: tools.filter { $0.name != .writeRenderReview }.map {

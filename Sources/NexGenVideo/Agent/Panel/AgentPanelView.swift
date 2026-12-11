@@ -266,9 +266,8 @@ struct AgentPanelView: View {
             let presentation = PipelinePhaseProgressPresentation(
                 stageID: snapshot.stageID
             )
-            let count = snapshot.totalUnitCount > 0
-                ? " · \(snapshot.completedUnitCount) of \(snapshot.totalUnitCount)"
-                : ""
+            let count = AgentStageProgress(completed: snapshot.completedUnitCount, total: snapshot.totalUnitCount)
+                .map { " · \($0.label)" } ?? ""
             let stopping = service.isStreaming ? " · The phase operation continues if you stop the agent." : ""
             return AgentLiveStatus(
                 state: .working,
@@ -462,7 +461,7 @@ struct AgentPanelView: View {
             // The activity panel's stage stepper already shows the count.
             AgentActivityProgressView(timing: .init(startedAt: run.startedAt, lastEventAt: run.lastEventAt),
                 completed: run.completedUnitCount, total: presentation == .activity ? 0 : run.totalUnitCount,
-                scope: "stages in this phase",
+                countLabel: AgentStageProgress(completed: run.completedUnitCount, total: run.totalUnitCount)?.label,
                 events: [AgentActivityEvent(at: run.startedAt, label: "\(PhaseDisplay.label(run.phase)) started")]
                     + run.stageEvents.map { AgentActivityEvent(at: $0.at, label: PipelinePhaseProgressPresentation(stageID: $0.stageID).title) })
         } else if surfaceState.statusOwner == .stream,

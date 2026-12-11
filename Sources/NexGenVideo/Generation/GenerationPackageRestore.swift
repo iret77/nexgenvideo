@@ -69,6 +69,7 @@ extension GenerationPackageV1 {
             let instrumental: Bool?
             let durationSeconds: Int?
             let videoURL: String?
+            let voiceStability: Double?
             let sourceURL: String?
             let targetResolution: String?
             let scaleFactor: Int?
@@ -108,7 +109,8 @@ extension GenerationPackageV1 {
             }
             parameters = .audio(.init(prompt: prompt, voice: saved.voice, lyrics: saved.lyrics,
                 styleInstructions: saved.styleInstructions, instrumental: instrumental,
-                durationSeconds: saved.durationSeconds, videoURL: saved.videoURL))
+                durationSeconds: saved.durationSeconds, videoURL: saved.videoURL,
+                voiceStability: saved.voiceStability))
         case "upscale":
             guard ["image", "video"].contains(payload.modality), payload.outputCount == 1,
                   let sourceURL = saved.sourceURL, let duration = saved.durationSeconds, duration > 0 else {

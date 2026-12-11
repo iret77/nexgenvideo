@@ -2776,6 +2776,7 @@ enum MusicvideoGateChecks {
 
     /// `render`: terminal gate — every generated shot is bound to its exact executable delivery.
     static func requireRealRender(dataRoot: URL) throws {
+        let knowledgeRevision = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot)
         guard let shotlist = try? loadShotlist(dataRoot: dataRoot) else {
             throw GateBlocked("Can't approve \"render\": no shotlist to render against.")
         }
@@ -2899,12 +2900,17 @@ enum MusicvideoGateChecks {
             case .providerVideo:
                 guard promptContains(
                     providerPrompt,
-                    requirements: shot.videoProductionPromptRequirements
+                    requirements: shot.requiredVideoPromptDirectives(
+                        revision: knowledgeRevision,
+                        cameraDuty: VideoPromptCameraDutyV1.requiresCameraLine(modelID: generationModel)
+                    )
                 ),
                       ProductionPromptPolicy.videoPromptViolations(
                         providerPrompt,
                         expectedMovement: shot.productionPlan?.cameraMovement,
-                        expectedMovementDetail: shot.productionPlan?.cameraMovementDetail
+                        expectedMovementDetail: shot.productionPlan?.cameraMovementDetail,
+                        revision: knowledgeRevision,
+                        projectsCamera: VideoPromptCameraDutyV1.requiresCameraLine(modelID: generationModel) ? true : nil
                       ).isEmpty,
                       renderConditioningMatches(
                         shot: shot,

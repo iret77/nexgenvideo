@@ -134,7 +134,7 @@ struct ModelSetupHeuristicTests {
             == ["seedance/2.5", "kling/v4-pro", "seedance/2.5-lite"])
     }
 
-    @Test("after one model per tier, further known families come before a second model of a family")
+    @Test("every known family gets a place before a second model of a family or a missing tier")
     func familyDiversity() {
         let listing = { (id: String, family: String, tier: ModelTier) in
             ModelSetupFixture.listing(id, family: family, generation: "1", tier: tier)
@@ -143,7 +143,9 @@ struct ModelSetupHeuristicTests {
             listing("d/m1", "d", .production), listing("a/m1-fast", "a", .draft), listing("c/m1", "c", .production),
             listing("a/m1", "a", .production), listing("b/m1", "b", .production),
         ]
-        #expect(ModelSetupFixture.automaticIDs(listings) == ["a/m1", "a/m1-fast", "b/m1", "c/m1"])
+        #expect(ModelSetupFixture.automaticIDs(listings) == ["a/m1", "b/m1", "c/m1", "d/m1"])
+        #expect(ModelSetupFixture.automaticIDs(Array(listings.prefix(4))) == ["a/m1", "a/m1-fast", "c/m1", "d/m1"],
+                "a free place covers the missing draft tier")
     }
 
     @Test("verified knowledge outranks unrated, and price only breaks ties")
@@ -432,6 +434,34 @@ struct ModelPreferencesPolicyTests {
             NotificationCenter.default.post(name: .projectDocumentSetChanged, object: nil)
             #expect(prefs.isEnabled("seedance/2.0"))
             #expect(prefs.setup(for: task)?.modelIDs == ModelSetupFixture.automatic, "protection never edits a setup")
+        }
+    }
+
+    @Test("a project's preferred and one-time models count as enabled while it holds them")
+    func chosenModelsAreProtected() throws {
+        try ModelSetupFixture.withDefaults { defaults in
+            let editor = EditorViewModel()
+            let prefs = ModelPreferences(
+                defaults: defaults,
+                setupSource: { ModelSetupFixture.index() },
+                routeProtection: { ModelRouteProtection.chosenModelIDs(editor: editor) }
+            )
+            #expect(!prefs.isEnabled("seedance/2.0"))
+            editor.setPreferredModel("seedance/2.0", for: .videoFromText)
+            #expect(prefs.isEnabled("seedance/2.0"), "a preferred model outside the setup is usable in the project")
+            #expect(prefs.setup(for: task)?.modelIDs == ModelSetupFixture.automatic, "protection never edits a setup")
+            editor.setPreferredModel(nil, for: .videoFromText)
+            #expect(!prefs.isEnabled("seedance/2.0"))
+
+            let session = UUID()
+            let service = editor.agentService
+            service.rememberOneTimeModelChoice(
+                OneTimeModelChoice(sessionID: session, task: .videoFromText, modelID: "kling/v2-std"))
+            #expect(prefs.isEnabled("kling/v2-std"), "a This Time Only choice is usable for its job")
+            let job = UUID()
+            #expect(service.reserveOneTimeModelChoice(for: .videoFromText, sessionID: session, job: job) == "kling/v2-std")
+            service.finishOneTimeModelJob(job, succeeded: true)
+            #expect(!prefs.isEnabled("kling/v2-std"))
         }
     }
 

@@ -41,8 +41,41 @@ struct ProjectModelPreferencesTests {
         #expect(preferences.modelID(for: .videoFromText) == nil)
         #expect(try preferences.encoded() == bytes)
         preferences.setModelID("fal-ai/veo3", for: .videoFromText)
-        #expect(!preferences.isUnreadable)
-        #expect(preferences == ProjectModelPreferences([.videoFromText: "fal-ai/veo3"]))
+        preferences.setModelID(nil, for: .imageConcept)
+        #expect(preferences.isUnreadable, "a single choice doesn't drop them")
+        #expect(try preferences.encoded() == bytes)
+
+        var replaced = preferences.replacingUnreadable()
+        replaced.setModelID("fal-ai/veo3", for: .videoFromText)
+        #expect(!replaced.isUnreadable)
+        #expect(replaced == ProjectModelPreferences([.videoFromText: "fal-ai/veo3"]))
+        #expect(replaced.replacingUnreadable() == replaced, "readable preferences stay as they are")
+    }
+
+    @Test @MainActor func replacingUnreadablePreferencesNeedsTheUsersConsent() throws {
+        let newer = Data(#"{"schema":2,"preferred":{"video_from_text":{"id":"fal-ai/veo3"}}}"#.utf8)
+        let editor = EditorViewModel()
+        let undo = UndoManager(); undo.groupsByEvent = false; editor.undoManager = undo
+        editor.projectModelPreferences = ProjectModelPreferences.decode(newer)
+        var asked = 0
+        editor.confirmReplacingUnreadableModelPreferences = { asked += 1; return false }
+        #expect(!editor.setPreferredModel("fal-ai/kling-video/v2.5-turbo/pro/text-to-video", for: .videoFromText))
+        #expect(asked == 1)
+        #expect(try editor.projectModelPreferences.encoded() == newer, "kept when the user declines")
+        #expect(!undo.canUndo)
+
+        editor.confirmReplacingUnreadableModelPreferences = { asked += 1; return true }
+        #expect(editor.setPreferredModel("fal-ai/kling-video/v2.5-turbo/pro/text-to-video", for: .videoFromText))
+        #expect(asked == 2)
+        #expect(editor.projectModelPreferences
+            == ProjectModelPreferences([.videoFromText: "fal-ai/kling-video/v2.5-turbo/pro/text-to-video"]))
+        undo.undo()
+        #expect(try editor.projectModelPreferences.encoded() == newer, "undo restores the unreadable file")
+
+        editor.projectModelPreferences = ProjectModelPreferences()
+        editor.confirmReplacingUnreadableModelPreferences = { asked += 1; return false }
+        #expect(editor.setPreferredModel("fal-ai/veo3", for: .videoFromText))
+        #expect(asked == 2, "readable preferences change without asking")
     }
 
     @Test @MainActor func changesAreOneUndoableProjectEdit() {

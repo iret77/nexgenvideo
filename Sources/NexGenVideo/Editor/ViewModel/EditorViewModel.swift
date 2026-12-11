@@ -41,7 +41,12 @@ final class EditorViewModel {
     }
     var mediaManifest = MediaManifest()
     var generationLog = GenerationLog()
-    var projectModelPreferences = ProjectModelPreferences()
+    var projectModelPreferences = ProjectModelPreferences() {
+        didSet {
+            guard oldValue.entries != projectModelPreferences.entries else { return }
+            NotificationCenter.default.post(name: .projectModelChoicesChanged, object: self)
+        }
+    }
 
     // MARK: - Panel focus
 
@@ -914,8 +919,10 @@ final class EditorViewModel {
                         try Task.checkCancellation()
                         let stagingHome = FrameInventory.projectHome(of: staging)
                         do {
-                            try ProjectScaffold.initProject(home: stagingHome, name: name,
+                            let created = try ProjectScaffold.initProject(home: stagingHome, name: name,
                                 mode: declaration.productionContract == .current ? .generic : .beat, extraDirs: extraDirs)
+                            // A new pipeline pins the current production knowledge; an existing one keeps its pin.
+                            try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: created)
                         } catch ProjectScaffold.ScaffoldError.alreadyAProject {}
                         try Task.checkCancellation()
                         guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: staging,
@@ -2015,6 +2022,9 @@ final class EditorViewModel {
     var requestedLUTClipID: String?
 
     @ObservationIgnored var captionTranscriptionClient = CaptionTranscriptionClient.live
+    @ObservationIgnored var confirmReplacingUnreadableModelPreferences: @MainActor () -> Bool = {
+        EditorViewModel.confirmReplacingUnreadableModelPreferencesWithAlert()
+    }
     var generationPanelServicesOverride: GenerationPanelServices?
     @ObservationIgnored var mediaPanelSelectionAnchor: String?
 

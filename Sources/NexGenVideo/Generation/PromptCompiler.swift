@@ -19,6 +19,12 @@ struct PromptBinding: Codable, Sendable, Equatable {
     let frameReferencePlanSHA256: String
     let promptIRSHA256: String
     let frameRole: String?
+    /// Schema v2 compile identity: the digest of the 3.6.0 projection a video prompt was compiled
+    /// under (revision, steering, technique and technique-candidate status;
+    /// `ProductionCompiledPromptStore.projectionSHA256`). It binds the compile token and the compiled
+    /// record's address, so a candidate and a production compile of the same text stay apart. Nil,
+    /// and absent from the encoded bytes, for every legacy compile.
+    let projectionSHA256: String?
 
     private enum CodingKeys: String, CodingKey {
         case projectKey, shotId, shotFingerprint, routeArtifactSHA256
@@ -26,7 +32,7 @@ struct PromptBinding: Codable, Sendable, Equatable {
         case referencePlanSHA256, orderedBindingsSHA256, styleFingerprint
         case compilerInputsSHA256, promptDialectID, promptDialectVersion
         case frameReferencePlanSHA256
-        case promptIRSHA256, frameRole
+        case promptIRSHA256, frameRole, projectionSHA256
     }
 
     init(
@@ -45,7 +51,8 @@ struct PromptBinding: Codable, Sendable, Equatable {
         promptDialectVersion: Int = 0,
         frameReferencePlanSHA256: String = "none",
         promptIRSHA256: String = "none",
-        frameRole: String? = nil
+        frameRole: String? = nil,
+        projectionSHA256: String? = nil
     ) {
         self.projectKey = projectKey
         self.shotId = shotId
@@ -63,6 +70,7 @@ struct PromptBinding: Codable, Sendable, Equatable {
         self.frameReferencePlanSHA256 = frameReferencePlanSHA256
         self.promptIRSHA256 = promptIRSHA256
         self.frameRole = frameRole
+        self.projectionSHA256 = projectionSHA256
     }
 
     init(from decoder: Decoder) throws {
@@ -89,7 +97,8 @@ struct PromptBinding: Codable, Sendable, Equatable {
                 String.self,
                 forKey: .promptIRSHA256
             ) ?? "none",
-            frameRole: try values.decodeIfPresent(String.self, forKey: .frameRole)
+            frameRole: try values.decodeIfPresent(String.self, forKey: .frameRole),
+            projectionSHA256: try values.decodeIfPresent(String.self, forKey: .projectionSHA256)
         )
     }
 
@@ -115,13 +124,17 @@ struct CompiledPrompt: Sendable {
     let notes: [String]
     let binding: PromptBinding
     let sourceIRData: Data?
+    /// The knowledge projection of a compiled video prompt; nil for other modalities.
+    let projection: VideoPromptProjectionV1?
 
-    init(text: String, token: String, notes: [String], binding: PromptBinding, sourceIRData: Data? = nil) {
+    init(text: String, token: String, notes: [String], binding: PromptBinding, sourceIRData: Data? = nil,
+         projection: VideoPromptProjectionV1? = nil) {
         self.text = text
         self.token = token
         self.notes = notes
         self.binding = binding
         self.sourceIRData = sourceIRData
+        self.projection = projection
     }
 }
 
@@ -138,6 +151,8 @@ enum PromptCompiler {
         let medium: String
         let preserveComposition: Bool
         let binding: PromptBinding
+        var steering: [PromptSteeringV1] = []
+        var techniqueCandidate: ProductionTechniqueV1? = nil
     }
 
     /// Settings → Providers "Raw prompts (pro)". Off by default — the gate is the default path.
@@ -182,7 +197,9 @@ enum PromptCompiler {
         modelCatalog: ModelCatalog = .shared,
         revalidate: (@MainActor @Sendable () throws -> Void)? = nil,
         frameRole requestedFrameRole: String? = nil,
-        beforePublication: (@MainActor @Sendable () async throws -> Void)? = nil
+        beforePublication: (@MainActor @Sendable () async throws -> Void)? = nil,
+        steering: [PromptSteeringV1] = [],
+        techniqueCandidate: ProductionTechniqueV1? = nil
     ) async throws -> CompiledPrompt {
         try Task.checkCancellation()
         try revalidate?()
@@ -285,7 +302,9 @@ enum PromptCompiler {
             preserveComposition: preserveComposition,
             videoContext: videoContext,
             imageContext: imageContext,
-            capturesImageIR: workflowBefore?.isProductionV2 == true
+            capturesImageIR: workflowBefore?.isProductionV2 == true,
+            steering: steering,
+            techniqueCandidate: techniqueCandidate
         )
         try await beforePublication?()
         try Task.checkCancellation()
@@ -304,9 +323,10 @@ enum PromptCompiler {
         }
         try Task.checkCancellation()
         try revalidate?()
+        let projectionSHA256 = try ProductionCompiledPromptStore.projectionSHA256(composed.projection)
         let compiledBinding = binding.withPromptIRSHA256(
             composed.sourceIRSHA256 ?? "none"
-        )
+        ).withProjectionSHA256(projectionSHA256)
         let compiled = CompiledPrompt(
             text: composed.text,
             token: token(
@@ -315,7 +335,7 @@ enum PromptCompiler {
                 binding: compiledBinding
             ),
             notes: composed.notes,
-            binding: compiledBinding, sourceIRData: composed.sourceIRData)
+            binding: compiledBinding, sourceIRData: composed.sourceIRData, projection: composed.projection)
         if let root = editor?.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
            workflowBefore?.isProductionV2 == true, modality.usesVisualStyle {
             let project = try YAMLArtifactStore(dataRoot: root).load(ProjectMeta.self, at: PipelineLayout.projectFile)
@@ -339,7 +359,9 @@ enum PromptCompiler {
                 style: style,
                 medium: medium,
                 preserveComposition: preserveComposition,
-                binding: compiledBinding
+                binding: compiledBinding,
+                steering: steering,
+                techniqueCandidate: techniqueCandidate
             )
         )
         return compiled
@@ -391,7 +413,8 @@ enum PromptCompiler {
             shotId: recipe.binding.shotId,
             shot: try currentShotProjection(editor: editor, shotId: recipe.binding.shotId),
             preserveCompositionOverride: preserveCompositionOverride,
-            modelCatalog: modelCatalog, frameRole: recipe.binding.frameRole
+            modelCatalog: modelCatalog, frameRole: recipe.binding.frameRole,
+            steering: recipe.steering, techniqueCandidate: recipe.techniqueCandidate
         )
     }
 
@@ -401,7 +424,9 @@ enum PromptCompiler {
               validate(token: token, text: text, modelId: modelId, binding: recipe.binding) else { return nil }
         return GenerationCompileRecipe(intent: recipe.intent, setting: recipe.setting, lighting: recipe.lighting,
             style: recipe.style, preserveComposition: recipe.preserveComposition, styleFingerprint: recipe.binding.styleFingerprint,
-            medium: recipe.medium.isEmpty ? nil : recipe.medium)
+            medium: recipe.medium.isEmpty ? nil : recipe.medium,
+            steering: recipe.steering.isEmpty ? nil : recipe.steering,
+            techniqueCandidate: recipe.techniqueCandidate)
     }
 
     @MainActor
@@ -490,6 +515,7 @@ enum PromptCompiler {
             + "\(binding.orderedBindingsSHA256)|\(binding.styleFingerprint)|\(binding.compilerInputsSHA256 ?? "none")|"
             + "\(binding.promptDialectID)|\(binding.promptDialectVersion)|"
             + "\(binding.frameReferencePlanSHA256)|\(binding.promptIRSHA256)|\(binding.frameRole ?? "none")|"
+            + (binding.projectionSHA256.map { "projection=\($0)|" } ?? "")
             + "\(modelId)|\(text)"
         let digest = SHA256.hash(data: Data(material.utf8))
         return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
@@ -578,7 +604,8 @@ enum PromptCompiler {
                 let modeID = inferredFreeVideoModeID(modelId)
                 dialect = try PromptDialectRegistry.requireVideoDialect(
                     modelID: modelId,
-                    modeID: modeID
+                    modeID: modeID,
+                    revision: PromptComposer.knowledgeRevision(projectDir: editor?.workingRoot)
                 )
             } else {
                 dialect = nil
@@ -621,7 +648,8 @@ enum PromptCompiler {
             let dialect = try PromptDialectRegistry.requireVideoDialect(
                 modelID: routing.modelID,
                 endpointID: routing.target.endpoint,
-                modeID: modeID
+                modeID: modeID,
+                revision: ProductionKnowledgePinStoreV1.revision(dataRoot: root)
             )
             return PromptBinding(
                 projectKey: projectKey,
@@ -742,7 +770,8 @@ enum PromptCompiler {
                 modeID: modeID,
                 dialect: try PromptDialectRegistry.requireVideoDialect(
                     modelID: modelId,
-                    modeID: modeID
+                    modeID: modeID,
+                    revision: PromptComposer.knowledgeRevision(projectDir: editor?.workingRoot)
                 ),
                 references: [],
                 startState: "",
@@ -776,7 +805,8 @@ enum PromptCompiler {
         let dialect = try PromptDialectRegistry.requireVideoDialect(
             modelID: routing.modelID,
             endpointID: routing.target.endpoint,
-            modeID: modeID
+            modeID: modeID,
+            revision: ProductionKnowledgePinStoreV1.revision(dataRoot: root)
         )
         guard routing.routeArtifactSHA256 == expectedBinding.routeArtifactSHA256,
               routing.route.requirementSHA256 == expectedBinding.requirementSHA256,
@@ -849,8 +879,9 @@ enum PromptCompiler {
             endState: execution.endState.summary,
             blocking: blocking,
             timedActionBeats: execution.timedActionBeats,
-            continuityLocks: execution.continuityLocks + musicvideoDirectives,
-            transitionIntent: execution.transitionIntent
+            continuityLocks: execution.continuityLocks,
+            transitionIntent: execution.transitionIntent,
+            packDirectives: musicvideoDirectives
         )
     }
 
@@ -1048,12 +1079,38 @@ extension PromptBinding {
             promptDialectVersion: promptDialectVersion,
             frameReferencePlanSHA256: frameReferencePlanSHA256,
             promptIRSHA256: value,
-            frameRole: frameRole
+            frameRole: frameRole,
+            projectionSHA256: projectionSHA256
         )
     }
 
+    func withProjectionSHA256(_ value: String?) -> PromptBinding {
+        PromptBinding(
+            projectKey: projectKey,
+            shotId: shotId,
+            shotFingerprint: shotFingerprint,
+            routeArtifactSHA256: routeArtifactSHA256,
+            requirementSHA256: requirementSHA256,
+            capabilitiesSHA256: capabilitiesSHA256,
+            routeSHA256: routeSHA256,
+            referencePlanSHA256: referencePlanSHA256,
+            orderedBindingsSHA256: orderedBindingsSHA256,
+            styleFingerprint: styleFingerprint,
+            compilerInputsSHA256: compilerInputsSHA256,
+            promptDialectID: promptDialectID,
+            promptDialectVersion: promptDialectVersion,
+            frameReferencePlanSHA256: frameReferencePlanSHA256,
+            promptIRSHA256: promptIRSHA256,
+            frameRole: frameRole,
+            projectionSHA256: value
+        )
+    }
+
+    /// The project state a compile was bound to: everything but the compile's own output identity
+    /// (its IR and its projection).
     func matchesCurrentState(of compiled: PromptBinding) -> Bool {
-        withPromptIRSHA256("none") == compiled.withPromptIRSHA256("none")
+        withPromptIRSHA256("none").withProjectionSHA256(nil)
+            == compiled.withPromptIRSHA256("none").withProjectionSHA256(nil)
     }
 
     func hasSameShotPlan(as other: PromptBinding) -> Bool {

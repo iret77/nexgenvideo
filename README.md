@@ -59,6 +59,15 @@ and retain a newer usable installed version; existing project pins stay unchange
 Learn how packs plug in — and how to add your own — in the
 **[format pack standard](docs/PLUGIN_STANDARD.md)**.
 
+## Production knowledge
+
+The production workflows follow the ai-film-production knowledge. A production started now
+pins revision 3.6.0 to its project; a project without a pin stays on 3.1.1 with unchanged
+behavior and prompts, and opening a project never changes its pin. In a 3.6.0 project the
+director chooses the prompting technique before the Treatment, video prompts carry camera and
+continuity directions only with a recorded reason, and every video and image prompt run in the
+project carries a Render Slate. Details: **[production knowledge revisions](docs/production-knowledge/README.md)**.
+
 ## MCP server
 
 When the app is open, it exposes an MCP server at `http://127.0.0.1:19789/mcp` via HTTP. The endpoint supports the sessionless MCP 2026-07-28 request format and the earlier initialize-based format used by existing clients. To connect:
@@ -96,13 +105,13 @@ We bundle a [mcpb](https://github.com/modelcontextprotocol/mcpb) with the app th
 
 **Is NexGenVideo fully open source?**
 
-Yes — the whole app is open source: editor, MCP server, and agent chat. Generation runs through third-party providers (fal.ai, Runway, …) that you connect with your own API keys; only those providers' models are external.
+Yes — the whole app is open source: editor, MCP server, and agent chat. Generation runs through third-party providers (fal.ai, Runway, Higgsfield, …) that you connect with your own API keys or a sign-in to your provider account; only those providers' models are external.
 
 **Is it free?**
 
 The editor is free. You can download it with no login required, and use it as a video editor like CapCut or Adobe Premiere. You can also use the MCP server for free, and start experimenting using Claude Code/Desktop or Cursor to interact with your timeline editor.
 
-Generative AI features use your own provider API keys — no account or login.
+Generative AI features use your own provider API keys or provider sign-in — no NexGenVideo account or login.
 
 **What platforms does it support?**
 

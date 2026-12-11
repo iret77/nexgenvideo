@@ -24,16 +24,26 @@ enum WorkbenchActivityState: Equatable {
 
     static func hasUsableDecision(_ input: AgentSurfaceState.Input) -> Bool {
         switch AgentSurfaceState.resolve(input).dockOwner {
-        case .dialog: true
-        case .spendApproval: !input.spendApprovalIsRunning
-        case .gateApproval: !input.gateApprovalBlocked && !input.gateApprovalIsWriting
+        case .dialog: input.hasDialog
+        case .spendApproval: spendApprovalIsUsable(input)
+        case .gateApproval: gateApprovalIsUsable(input)
         default: false
         }
     }
 
-    /// Decisions waiting for the user: a question, a paid run and a phase approval count once each.
+    /// Decisions waiting for the user: a question, a paid run and a phase approval count once each,
+    /// and only while the decision card offers them; a saving or phase-locked approval is not waiting.
     static func pendingDecisionCount(_ input: AgentSurfaceState.Input) -> Int {
-        [input.hasDialog, input.hasSpendApproval, input.hasGateApproval].filter { $0 }.count
+        guard hasUsableDecision(input) else { return 0 }
+        return [input.hasDialog, spendApprovalIsUsable(input), gateApprovalIsUsable(input)].filter { $0 }.count
+    }
+
+    private static func spendApprovalIsUsable(_ input: AgentSurfaceState.Input) -> Bool {
+        input.hasSpendApproval && !input.spendApprovalIsRunning
+    }
+
+    private static func gateApprovalIsUsable(_ input: AgentSurfaceState.Input) -> Bool {
+        input.hasGateApproval && !input.gateApprovalBlocked && !input.gateApprovalIsWriting
     }
 
     static func pendingDecisionLabel(_ count: Int) -> String {

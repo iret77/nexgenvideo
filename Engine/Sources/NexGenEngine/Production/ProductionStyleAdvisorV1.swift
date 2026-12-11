@@ -98,7 +98,6 @@ public enum ProductionStyleAdvisorV1 {
         "director-david-lynch-dream-logic": ["dop-bradford-young"],
         "director-andrei-tarkovsky-sculpting-in-time": ["dop-greig-fraser"],
         "director-paul-greengrass-chaos-verit": ["dop-janusz-kami-ski"],
-        "director-vince-gilligan-procedural-corrosion": ["dop-greig-fraser"],
         "director-akira-kurosawa-motion-and-weather": ["dop-janusz-kami-ski"],
         "director-wes-anderson-symmetry-deadpan": ["dop-vittorio-storaro"],
     ]

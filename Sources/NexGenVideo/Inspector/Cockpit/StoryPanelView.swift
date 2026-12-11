@@ -40,6 +40,7 @@ struct StoryPanelView: View {
     }
 
     @State private var treatment: TreatmentState = .idle
+    @State private var storyVariants: TreatmentVariants?
     @State private var loadToken = 0
 
     // Inline-editable structured Brief fields — seeded from `editor.brief` and diffed against it
@@ -80,6 +81,7 @@ struct StoryPanelView: View {
         .onChange(of: editor.engineStateRevision) { _, _ in
             Task { await loadTreatment() }
         }
+        .onChange(of: editor.agentService.pendingDialog?.id) { _, _ in loadStoryVariants() }
         .onChange(of: editor.brief, initial: true) { _, brief in seedBriefEdits(brief) }
     }
 
@@ -402,6 +404,9 @@ struct StoryPanelView: View {
         case .loaded(nil):
             if let work = editor.phaseWork(for: "treatment") {
                 PhaseWorkingView(work: work)
+            } else if let storyVariants {
+                storyVariantCards(storyVariants)
+                treatmentDraftRow
             } else {
                 Text("No treatment yet.")
                     .interfaceFont(size: AppTheme.Typography.ui)
@@ -453,6 +458,67 @@ struct StoryPanelView: View {
             RoundedRectangle(cornerRadius: AppTheme.Radius.md)
                 .strokeBorder(AppTheme.Border.subtleColor, lineWidth: AppTheme.BorderWidth.hairline)
         )
+    }
+
+    private func storyVariantCards(_ variants: TreatmentVariants) -> some View {
+        let dialog = editor.agentService.pendingDialog.flatMap { $0.workflowDecision == .treatmentVariant ? $0 : nil }
+        return HStack(alignment: .top, spacing: AppTheme.Spacing.md) {
+            ForEach(variants.variants) { variant in
+                storyVariantCard(variant, choice: dialog)
+            }
+        }
+    }
+
+    private func storyVariantCard(_ variant: TreatmentVariants.Variant, choice dialog: AgentDialog?) -> some View {
+        let choosable = dialog != nil && editor.agentService.submittingDialogID == nil
+        return VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+            Text(variant.title)
+                .interfaceFont(size: AppTheme.Typography.reading, weight: AppTheme.FontWeight.semibold)
+                .foregroundStyle(AppTheme.Text.primaryColor)
+            variantField("Logline", variant.logline)
+            variantField("Approach", variant.approach)
+            variantField("Song and lyrics", variant.songUse)
+            variantField("Key images", variant.keyImages.map { "• " + $0 }.joined(separator: "\n"))
+            Spacer(minLength: AppTheme.Spacing.none)
+            if let dialog {
+                Button("Choose") { choose(variant, in: dialog) }
+                    .buttonStyle(.capsule(.secondary, size: .regular))
+                    .disabled(!choosable)
+                    .reviewAcceptanceProbe("treatment.variant.choose." + variant.id, state: choosable)
+            }
+        }
+        .padding(AppTheme.Spacing.mdLg)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: AppTheme.Radius.md).fill(AppTheme.Background.raisedColor))
+        .overlay(
+            RoundedRectangle(cornerRadius: AppTheme.Radius.md)
+                .strokeBorder(AppTheme.Border.subtleColor, lineWidth: AppTheme.BorderWidth.hairline)
+        )
+        .reviewAcceptanceProbe("treatment.variant." + variant.id,
+                               text: [variant.title, variant.logline, variant.approach].joined(separator: "\n"))
+    }
+
+    private func variantField(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+            Text(label.uppercased())
+                .interfaceFont(size: AppTheme.Typography.metadata, weight: AppTheme.FontWeight.semibold)
+                .tracking(AppTheme.Tracking.wide)
+                .foregroundStyle(AppTheme.Text.mutedColor)
+            Text(value)
+                .interfaceFont(size: AppTheme.Typography.ui)
+                .foregroundStyle(AppTheme.Text.secondaryColor)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+    }
+
+    private func choose(_ variant: TreatmentVariants.Variant, in dialog: AgentDialog) {
+        editor.agentService.submitDialog(dialog, result: AgentDialogResult(
+            selectedLabels: [TreatmentVariants.sectionID: [variant.title]],
+            toggles: [:],
+            direction: editor.agentService.dialogDraft.direction,
+            selectedOptionIDs: [TreatmentVariants.sectionID: [variant.id]]
+        ))
     }
 
     // MARK: - Shared bits
@@ -548,6 +614,11 @@ struct StoryPanelView: View {
         )
     }
 
+    private func loadStoryVariants() {
+        storyVariants = editor.workingRoot.flatMap { NativeCockpitReader.dataRoot(of: $0) }
+            .flatMap { try? TreatmentVariants.load(dataRoot: $0) }
+    }
+
     private func loadTreatment() async {
         guard let dir = editor.workingRoot else {
             treatment = .failed(.noProject)
@@ -560,6 +631,7 @@ struct StoryPanelView: View {
         if case .loaded = treatment {} else { treatment = .loading }
         let result = await CockpitDataService.treatment(projectDir: dir)
         guard token == loadToken else { return }
+        loadStoryVariants()
         switch result {
         case .success(let data): treatment = .loaded(data)
         case .failure(let error): treatment = .failed(error)

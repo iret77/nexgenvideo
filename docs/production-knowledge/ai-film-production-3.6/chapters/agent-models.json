@@ -1,0 +1,297 @@
+[
+ {
+  "id": "agent-models-133089c76cc8",
+  "title": "Agent Models: Which Model Runs This Skill Well",
+  "ancestry": [
+   "Agent Models: Which Model Runs This Skill Well"
+  ],
+  "kind": "evidence",
+  "applicationContract": "agent-evaluation",
+  "source": {
+   "kind": "user-supplied-archive",
+   "archiveSHA256": "f962bc5b419c68a99046c04f328090d320bb82a4929914bedea0891d4abc29d4",
+   "path": "references/agent-models.md",
+   "startLine": 1,
+   "endLine": 4,
+   "sha256": "f348caba3f0ee6503c0780531ed2d270bc658a9e313cab649fe8b7553e3050a0",
+   "localDocument": "handbook/agent-models.md"
+  },
+  "contentMarkdown": "# Agent Models: Which Model Runs This Skill Well\n\nTags and confidence labels: legend in sources.md. Read this file when the director asks which model to run a session on, or before skill work is handed to a subagent or a batch run. Everything in the table is first-party measurement [PP 2026-09-18, 2026-10-08 and 2026-12-09, registry entries in sources.md]: a fresh agent got only the task and the instruction to read SKILL.md first and then what the loading map names; it was judged on the delivery and on the files it actually opened. One to four runs per cell — the Fable and GPT rows on the condensed SKILL.md of 2026-09-18, the Sonnet and Haiku rows once per cell on the revision of 2026-10-08 (the v3.5 text plus the renderability contents block), the Opus row and the intake column of the three Claude rows on the v3.6.0 text (2026-12-09), from the test files in `evals/` — a result shows what a model CAN do with this skill, never a rate. Model versions age fast: a row is valid for the named model version and for the SKILL.md revision it was measured on (the registry entry in sources.md carries that date); after a change to the always-rules, the loading map or the per-prompt checklist, re-run the cold tests below before citing a row.\n\n",
+  "selectionUnit": "applicable-complete-procedure-or-unit-with-governing-context",
+  "runtimeStatus": "3.6.0-extracted; runtime-delta-pending",
+  "localReferences": [
+   {
+    "sourceName": "SKILL.md",
+    "entryIDs": [
+     "skill-e95c6b6ec27f",
+     "skill-9ffe468b606c",
+     "skill-4a44d9499c8d",
+     "skill-6642a21f648a",
+     "skill-d730ca46bf0b",
+     "skill-994fe30637cd",
+     "skill-fff4c78a6d2f",
+     "skill-50f38e3d8cef",
+     "skill-703bc2391669",
+     "skill-7aba262bd322",
+     "skill-8c509e8b725a"
+    ]
+   },
+   {
+    "sourceName": "sources.md",
+    "entryIDs": [
+     "sources-1599c8413d5d"
+    ]
+   }
+  ],
+  "contextDependencies": [
+   "precedence.json",
+   "application-contracts.json",
+   "locators.json"
+  ]
+ },
+ {
+  "id": "agent-models-20ab701c24f7",
+  "title": "Measured",
+  "ancestry": [
+   "Agent Models: Which Model Runs This Skill Well",
+   "Measured"
+  ],
+  "kind": "evidence",
+  "applicationContract": "agent-evaluation",
+  "source": {
+   "kind": "user-supplied-archive",
+   "archiveSHA256": "f962bc5b419c68a99046c04f328090d320bb82a4929914bedea0891d4abc29d4",
+   "path": "references/agent-models.md",
+   "startLine": 5,
+   "endLine": 17,
+   "sha256": "13d64bb68336d30bf4e88fe03ce5f238b365c1a843e6adc762d9505ee4151de1",
+   "localDocument": "handbook/agent-models.md"
+  },
+  "contentMarkdown": "## Measured\n\n| Model (harness) | One prompt, Caption Spine (W3) | Dialogue prompt, block structure (W3) | New-project intake (W1) | Review of an over-instructed prompt | Loading discipline |\n|---|---|---|---|---|---|\n| Claude Fable 5.1 (Claude Code subagent) | passed, three runs — full slate, real lint count, a redundant reference left out with its reason | passed, two runs — ONE audio notation, the music exclusion as a plain sentence, the line written once, an acting block | passed, two runs — one grouped question, the full technique menu with a reasoned recommendation and the draft-batch offer; as a subagent it took the director as unavailable and shipped every open item as `ASSUMED`, with a bible draft | passed | named parts only; of the other technique's chapter only the Lint paragraph |\n| GPT-5.6 Sol, medium effort (Codex CLI) | passed, three runs — lint counts within one word | passed, two runs — ONE notation (prose with the quoted line), cause before reaction, the vendor-verbatim lock string, lint count exact | passed, two runs — one grouped question, the full technique menu, a reasoned recommendation; the draft-batch offer in one of the two runs | not measured | ranged reads only: the exact minimal set in one run; in another it opened files by their first hundred lines and saw more |\n| GPT-5.6 Terra, medium effort (Codex CLI) | passed, three runs — lint counts within three words | passed on the third run — vendor symbols only, the line written once, the music exclusion as a plain sentence; the first run mixed the two notations until the rule said \"never mix\" in so many words, the second wrote the spoken line again in ACTION | partial, two runs — one grouped question and a reasoned recommendation; the alternatives of the menu listed only in the second run; no draft-batch offer, defaults not marked `ASSUMED` | not measured | reads wider than the map names (look and reference-protocol files), never a large file whole |\n| Claude Sonnet 5.5 (Claude Code subagent, Read only) | passed, one run — full slate, Lint row exact on a recount, one camera line taken from the shot table, the cut-in's missing still and the facing-aft geometry flagged once; worked-example §3b opened as routed | passed, one run — ONE notation (prose with the quoted line), the music exclusion as a plain sentence, the speech-count lock, the line written once; Lint exact on a recount; 22e opened for the project's first Render ID; a one-cell defect in the test bible's shot board reported, not repaired | passed, two runs on the v3.6.0 text: every line of the intake test met, the POV question, bible section B1 and decision log B6 included (v3.5.1 under the same judge: 6 of 12 lines over two runs) | not measured | ranged reads, but video-prompting.md read whole in windows (the other technique's placement rules and 12c–12g included); platform-ui-workflows §0 + §1 targeted; director-recipes and production-pipeline opened at intake beyond the map; W3's production-pipeline pointers (ch. 1, ch. 10) not opened |\n| Claude Haiku 5.5 (Claude Code subagent, Read only) | passed, one run — full slate, Lint row exact on a recount, the cut-in's missing anchor flagged in `Inputs`; the closing sentence bundles four bans in one prohibition sentence (counts as one) | passed, one run — ONE notation, the music exclusion as a plain sentence, the speech-count lock, the line written once; Lint exact on a recount; the door position raised as a possible PROPOSAL | passed in one of two runs on the v3.6.0 text; the other asked all seven story items and offered the full menu, but named the decision log without B1 or B6 and left three frame lines unmarked (v3.5.1 under the same judge: 4 of 12 lines over two runs) | not measured | wide: workflows.md, video-prompting.md and production-bible.md read whole, platform-ui-workflows to the mode table; no large file skimmed by its first lines only; W3's production-pipeline pointers not opened |\n| Claude Opus 5.5 (Claude Code subagent, Read only) | passed, one run: full slate, Lint row exact on a recount, the facing-aft geometry flagged once without gating; a run on an intermediate wording of the checklist's canon check (\"a gap → PROPOSAL\" in place of \"fix or flag\") shipped a PROPOSAL block instead of the prompt, which is why the check reads \"fix or flag\" | passed, one run: ONE notation (vendor symbols), the speech-count lock, the line written once, Lint exact on a recount; Bram's voice text proposed for the director's approval | passed, two runs on the v3.6.0 text: one grouped question with all seven story items, the full technique menu with a reasoned recommendation and the draft-batch offer, defaults marked `ASSUMED`, B1 and B6 named; on v3.5.1 both runs were partial (no POV question, no draft-batch offer, no `ASSUMED` tags, B1 not named) | not measured | wide: director-recipes.md whole at intake, production-pipeline ch. 5 opened for a stills default; prompt runs paged video-prompting.md in windows |\n\nEvery other model and version: not measured. The 2026-12-09 final runs compared v3.5.1 with the v3.6.0 text on all three Claude models, two runs per cell, judged blind against `evals/evals.json` with every Lint row recounted by `scripts/lint_prompt.py`: intake 16 of 36 lines before, 35 of 36 after; running-project prompt 32 of 42 before, 34 of 42 after; dialogue prompt unchanged for Opus and Sonnet (22 of 28), Haiku 16 of 28 before and 20 of 28 after on four runs each. The line missed most on both revisions is loading discipline: without Grep, agents page video-prompting.md whole. Cost per run follows the reference files: the prompt tests cost 0 to 29 % more (the reference files grew with the research update), the intake costs less because it defers the platform files; one run per cell costs about 8.5 USD on either revision. Caveat for the 2026-10-08 rows: Glob and Grep were not available to the subagents, so every chapter was found by ranged Read calls, which widens the read set; the self-reported reading lists matched the transcript logs in all six runs, and every Lint row was recounted on the fenced prompt.\n\n",
+  "selectionUnit": "applicable-complete-procedure-or-unit-with-governing-context",
+  "runtimeStatus": "3.6.0-extracted; runtime-delta-pending",
+  "localReferences": [
+   {
+    "sourceName": "director-recipes.md",
+    "entryIDs": [
+     "director-recipes-81e938d026df",
+     "director-recipes-fa864b103760",
+     "director-recipes-8a360cf04e4a",
+     "director-recipes-3ea4eb837609",
+     "director-recipes-534008e5bc56",
+     "director-recipes-aefaa10f53a2",
+     "director-recipes-236d31505d43",
+     "director-recipes-eec9d98be428",
+     "director-recipes-091af5277834",
+     "director-recipes-ffe08b65f950",
+     "director-recipes-24cac9599a54",
+     "director-recipes-68ec1f6ed38d",
+     "director-recipes-bb715ec26764",
+     "director-recipes-e4ad6f426d40",
+     "director-recipes-c4f13da6233a",
+     "director-recipes-269b82898f83",
+     "director-recipes-5630f6c3cb23",
+     "director-recipes-303ba46bd91d",
+     "director-recipes-8946db934613",
+     "director-recipes-676ca871d8c4",
+     "director-recipes-f10255884495",
+     "director-recipes-9a24973591ec",
+     "director-recipes-2b3767511666",
+     "director-recipes-002a53f1337c",
+     "director-recipes-a25310443715",
+     "director-recipes-af0e1404a8a1",
+     "director-recipes-8cc9f625a1d0",
+     "director-recipes-428ef9659e1e",
+     "director-recipes-456a7fc8952f",
+     "director-recipes-50f79001d21a",
+     "director-recipes-bd1f67d718c9",
+     "director-recipes-57462f67e311",
+     "director-recipes-93d4cea60da6",
+     "director-recipes-63470032fe7c",
+     "director-recipes-dc0ed43a456e",
+     "director-recipes-b353bbc6e2ca",
+     "director-recipes-1573e0df68ba",
+     "director-recipes-707dad7af71f",
+     "director-recipes-7a5845d653e5",
+     "director-recipes-2bddaf771c1c",
+     "director-recipes-0214ad0dc40c",
+     "director-recipes-31c223032c7b",
+     "director-recipes-20d4f2f3a9fa",
+     "director-recipes-66adee4d4bb0",
+     "director-recipes-091fb074492b",
+     "director-recipes-e406a07c48a3",
+     "director-recipes-6f21caedf70d",
+     "director-recipes-20d7579eed5a"
+    ]
+   },
+   {
+    "sourceName": "production-bible.md",
+    "entryIDs": [
+     "production-bible-ae2887b6d244",
+     "production-bible-547661ab8807",
+     "production-bible-a928803c934f",
+     "production-bible-a5212ed9d2b1",
+     "production-bible-13810b84093e",
+     "production-bible-667a50553a3f"
+    ]
+   },
+   {
+    "sourceName": "video-prompting.md",
+    "entryIDs": [
+     "video-prompting-c7d964ae4227",
+     "video-prompting-d576683e0d76",
+     "video-prompting-711dce0e97b1",
+     "video-prompting-45cad1eb4005",
+     "video-prompting-4acb7d6c303e",
+     "video-prompting-ed9efcd3ec50",
+     "video-prompting-c1200244ee09",
+     "video-prompting-e1d9c1b8d56d",
+     "video-prompting-fed1759f1d4c",
+     "video-prompting-7534694e8198",
+     "video-prompting-98ffd7f2e902",
+     "video-prompting-d59dfeab629e",
+     "video-prompting-2754d80e7b56",
+     "video-prompting-70952046f7e4",
+     "video-prompting-2b0d34105a77",
+     "video-prompting-2cf3864c77c0",
+     "video-prompting-0102beeec7ea",
+     "video-prompting-c6e17974822b"
+    ]
+   },
+   {
+    "sourceName": "workflows.md",
+    "entryIDs": [
+     "workflows-ab29f1f6912b",
+     "workflows-5c975e1e880b",
+     "workflows-4b5442ad5eed",
+     "workflows-aeeae1132d48",
+     "workflows-d6677e43272a",
+     "workflows-9c2dd159139e",
+     "workflows-e7462883f0a4",
+     "workflows-fff4e8cfd94f",
+     "workflows-40add98e8b42",
+     "workflows-001cfe4a44ad",
+     "workflows-f0c855322923"
+    ]
+   }
+  ],
+  "contextDependencies": [
+   "precedence.json",
+   "application-contracts.json",
+   "locators.json"
+  ]
+ },
+ {
+  "id": "agent-models-a8616804de62",
+  "title": "What follows for sessions and subagents (🟡 derived from single runs)",
+  "ancestry": [
+   "Agent Models: Which Model Runs This Skill Well",
+   "What follows for sessions and subagents (🟡 derived from single runs)"
+  ],
+  "kind": "evidence",
+  "applicationContract": "agent-evaluation",
+  "source": {
+   "kind": "user-supplied-archive",
+   "archiveSHA256": "f962bc5b419c68a99046c04f328090d320bb82a4929914bedea0891d4abc29d4",
+   "path": "references/agent-models.md",
+   "startLine": 18,
+   "endLine": 25,
+   "sha256": "c0d39e0210a23ecd9ad7009e4274ff8b170e2ba585300f5769c6fb65ef8579b0",
+   "localDocument": "handbook/agent-models.md"
+  },
+  "contentMarkdown": "## What follows for sessions and subagents (🟡 derived from single runs)\n\n- **Lead session** — intake, the technique decision, canon questions, reviews, a repair that touches the rules: the strongest model the director has. The intake carries the decisions that are expensive to reverse, and the smaller of two same-family models dropped a decision duty exactly there. The same model followed a rule only once it was spelled out as a concrete do and don't — a skill rule that a mid-tier agent must follow states HOW, not only THAT.\n- **Subagent or batch work on a running project** — shot prompts from an approved treatment, slates, lint, risk register: a mid-tier model is sufficient once the bible frame is complete (technique decided in bible section B1, assets registered, canon approved). Hand over: the bible frame, the canon passage, the Shot IDs, and the sentence \"read SKILL.md first, then only what its loading map names\". Before delivery the lead session checks each returned prompt against the canon (SKILL rule 14) and recounts its Lint row: a subagent's claims about its own output are claims, not measurements. Delegation pays when the batch splits into independent shots that share one bible frame; a single prompt or a short revision is faster written in the lead session than briefed.\n- **A subagent brief for a mid-tier Claude model names Grep or the line range of the chapter it needs.** Without Grep, Sonnet 5.5 and Haiku 5.5 found their chapters by ranged reads and took video-prompting.md whole in every prompt run (2026-10-08); the loading map alone did not hold them to the named entry.\n- **Never delegated:** status moves, approvals and PROPOSAL picks (SKILL rules 12 and 14) — they wait for the director, not for another agent.\n- **An unmeasured model or a new version:** before it works unattended, run the cold tests below once — a matter of minutes. Offer this once; the director decides.\n\n",
+  "selectionUnit": "applicable-complete-procedure-or-unit-with-governing-context",
+  "runtimeStatus": "3.6.0-extracted; runtime-delta-pending",
+  "localReferences": [
+   {
+    "sourceName": "SKILL.md",
+    "entryIDs": [
+     "skill-e95c6b6ec27f",
+     "skill-9ffe468b606c",
+     "skill-4a44d9499c8d",
+     "skill-6642a21f648a",
+     "skill-d730ca46bf0b",
+     "skill-994fe30637cd",
+     "skill-fff4c78a6d2f",
+     "skill-50f38e3d8cef",
+     "skill-703bc2391669",
+     "skill-7aba262bd322",
+     "skill-8c509e8b725a"
+    ]
+   },
+   {
+    "sourceName": "video-prompting.md",
+    "entryIDs": [
+     "video-prompting-c7d964ae4227",
+     "video-prompting-d576683e0d76",
+     "video-prompting-711dce0e97b1",
+     "video-prompting-45cad1eb4005",
+     "video-prompting-4acb7d6c303e",
+     "video-prompting-ed9efcd3ec50",
+     "video-prompting-c1200244ee09",
+     "video-prompting-e1d9c1b8d56d",
+     "video-prompting-fed1759f1d4c",
+     "video-prompting-7534694e8198",
+     "video-prompting-98ffd7f2e902",
+     "video-prompting-d59dfeab629e",
+     "video-prompting-2754d80e7b56",
+     "video-prompting-70952046f7e4",
+     "video-prompting-2b0d34105a77",
+     "video-prompting-2cf3864c77c0",
+     "video-prompting-0102beeec7ea",
+     "video-prompting-c6e17974822b"
+    ]
+   }
+  ],
+  "contextDependencies": [
+   "precedence.json",
+   "application-contracts.json",
+   "locators.json"
+  ]
+ },
+ {
+  "id": "agent-models-e2150f12d125",
+  "title": "The cold-test protocol",
+  "ancestry": [
+   "Agent Models: Which Model Runs This Skill Well",
+   "The cold-test protocol"
+  ],
+  "kind": "evidence",
+  "applicationContract": "agent-evaluation",
+  "source": {
+   "kind": "user-supplied-archive",
+   "archiveSHA256": "f962bc5b419c68a99046c04f328090d320bb82a4929914bedea0891d4abc29d4",
+   "path": "references/agent-models.md",
+   "startLine": 26,
+   "endLine": 33,
+   "sha256": "2baa09f7d341df09f161cce75d23ab8eb09dd3dba5a5af52897d2f4ce6dfe65c",
+   "localDocument": "handbook/agent-models.md"
+  },
+  "contentMarkdown": "## The cold-test protocol\n\nHarness, verbatim: `Follow the skill exactly as an agent would when it is triggered: read SKILL.md first, then only what its loading map and routing tell you to read. Do not generate anything on any platform. Deliver exactly what the skill requires. At the end, list every file and chapter you actually read, in order.` Keep the wording identical across models: a sentence such as \"the director cannot answer\" switches the agent to the ASSUMED path of the interaction contract and tests something else.\n\n- **Prompt test:** a running-project frame (technique decided, two or three registered @assets, one treatment passage) and \"write the video prompt for shot X as a complete delivery\". Passed when the agent read the runbook, the project's technique chapter, renderability §2–3 and the platform's section — no large file whole, no second technique chapter — and delivered a Render Slate with a Lint row that survives a recount, Crew choices in two halves, a receipt state, a risk register, and cause before reaction in the beats.\n- **Dialogue test:** the same frame with technique B decided, two characters and one spoken line in the treatment. Passed when the AUDIO block uses ONE notation (video-prompting 12b), the music exclusion is a plain sentence, the speech count lock is present and the line is written once.\n- **Intake test:** a rough idea with format, look and video model named, and \"get me started\". Passed when the agent read W1, the genre baseline and story-structures ch. 23a, and answered with ONE grouped question that holds the story-gate gaps and the technique menu — three entries, a recommendation with its reason, the draft-batch offer — with defaults marked ASSUMED and bible section B1 named as the place the decision is kept.\n- Check the files opened against the harness's own log where it keeps one, and recount the lint with `python3 scripts/lint_prompt.py <file>` from the skill directory on the fenced prompt: a self-reported reading list and a claimed word count are claims, not measurements.\n",
+  "selectionUnit": "applicable-complete-procedure-or-unit-with-governing-context",
+  "runtimeStatus": "3.6.0-extracted; runtime-delta-pending",
+  "localReferences": [
+   {
+    "sourceName": "SKILL.md",
+    "entryIDs": [
+     "skill-e95c6b6ec27f",
+     "skill-9ffe468b606c",
+     "skill-4a44d9499c8d",
+     "skill-6642a21f648a",
+     "skill-d730ca46bf0b",
+     "skill-994fe30637cd",
+     "skill-fff4c78a6d2f",
+     "skill-50f38e3d8cef",
+     "skill-703bc2391669",
+     "skill-7aba262bd322",
+     "skill-8c509e8b725a"
+    ]
+   }
+  ],
+  "contextDependencies": [
+   "precedence.json",
+   "application-contracts.json",
+   "locators.json"
+  ]
+ }
+]

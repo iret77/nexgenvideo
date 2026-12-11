@@ -8,14 +8,18 @@ struct AudioGenerationParams: Encodable, Sendable {
     let instrumental: Bool
     let durationSeconds: Int?
     var videoURL: String? = nil
+    /// ElevenLabs text-to-speech only: the voice stability the director chose for this performance.
+    /// Nil sends no voice settings, so the voice's stored settings apply and the encoded request is unchanged.
+    var voiceStability: Double? = nil
 
     func replacingPrompt(_ prompt: String) -> Self {
         Self(prompt: prompt, voice: voice, lyrics: lyrics, styleInstructions: styleInstructions,
-            instrumental: instrumental, durationSeconds: durationSeconds, videoURL: videoURL)
+            instrumental: instrumental, durationSeconds: durationSeconds, videoURL: videoURL,
+            voiceStability: voiceStability)
     }
 
     enum CodingKeys: String, CodingKey {
-        case kind, prompt, voice, lyrics, styleInstructions, instrumental, durationSeconds, videoURL
+        case kind, prompt, voice, lyrics, styleInstructions, instrumental, durationSeconds, videoURL, voiceStability
     }
 
     func encode(to encoder: Encoder) throws {
@@ -28,6 +32,7 @@ struct AudioGenerationParams: Encodable, Sendable {
         try c.encode(instrumental, forKey: .instrumental)
         try c.encodeIfPresent(durationSeconds, forKey: .durationSeconds)
         try c.encodeIfPresent(videoURL, forKey: .videoURL)
+        try c.encodeIfPresent(voiceStability, forKey: .voiceStability)
     }
 }
 

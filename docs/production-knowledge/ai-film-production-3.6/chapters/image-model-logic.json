@@ -1,0 +1,305 @@
+[
+ {
+  "id": "image-model-logic-b0518f4b1dae",
+  "title": "Image-Model Logic: How Generators Read Prompts — Position, Scale, Count, Negation (ch. 24)",
+  "ancestry": [
+   "Image-Model Logic: How Generators Read Prompts — Position, Scale, Count, Negation (ch. 24)"
+  ],
+  "kind": "knowledge",
+  "applicationContract": "image",
+  "source": {
+   "kind": "user-supplied-archive",
+   "archiveSHA256": "f962bc5b419c68a99046c04f328090d320bb82a4929914bedea0891d4abc29d4",
+   "path": "references/image-model-logic.md",
+   "startLine": 1,
+   "endLine": 6,
+   "sha256": "8601ef2e6d7a9fd6223ba380b104a42f3a08cc21035dfde8d3f63c90e86406c0",
+   "localDocument": "handbook/image-model-logic.md"
+  },
+  "contentMarkdown": "# Image-Model Logic: How Generators Read Prompts — Position, Scale, Count, Negation (ch. 24)\n\n**Contents — read only the part the spine, checklist or routing row names:** 24a mechanism · 24b writing contract (budget, ratchet) · 24c position ladder · 24d scale ladder · 24e count · 24f negation channels + Avoid budget · 24g edits and masks · 24h quick reference · 24i still-prompt lint (eight checks).\n\nWhy this file exists: the agent writing prompts is a text-to-text LLM — trained on argumentative text, writing for readers who reason. The model receiving the prompt is a **caption-conditioned generator** — trained on image-description pairs, where every token is evidence for visible content. These are different machines, and prompts written in reader-logic (rhetoric, emphasis, redundancy, numeric precision, meta commentary) fail on a generator. This chapter is (a) the mechanism, (b) a binding writing contract, (c) exact recipes for the recurring control problems. Tags and confidence labels: legend in sources.md; deep sources cited inline (papers/vendor docs, researched 2026-08).\n\n",
+  "selectionUnit": "applicable-complete-procedure-or-unit-with-governing-context",
+  "runtimeStatus": "3.6.0-extracted; runtime-delta-pending",
+  "localReferences": [
+   {
+    "sourceName": "sources.md",
+    "entryIDs": [
+     "sources-1599c8413d5d"
+    ]
+   }
+  ],
+  "contextDependencies": [
+   "precedence.json",
+   "application-contracts.json",
+   "locators.json"
+  ]
+ },
+ {
+  "id": "image-model-logic-e0ef0d2a47b5",
+  "title": "24a. What a prompt actually is to an image model",
+  "ancestry": [
+   "Image-Model Logic: How Generators Read Prompts — Position, Scale, Count, Negation (ch. 24)",
+   "24a. What a prompt actually is to an image model"
+  ],
+  "kind": "knowledge",
+  "applicationContract": "image",
+  "source": {
+   "kind": "user-supplied-archive",
+   "archiveSHA256": "f962bc5b419c68a99046c04f328090d320bb82a4929914bedea0891d4abc29d4",
+   "path": "references/image-model-logic.md",
+   "startLine": 7,
+   "endLine": 24,
+   "sha256": "6b93ae33df06e83ec5500d7916bf65f73ce75cc8f7aeb55d2dfd59359425a3b5",
+   "localDocument": "handbook/image-model-logic.md"
+  },
+  "contentMarkdown": "## 24a. What a prompt actually is to an image model\n\n🟢 **Two model families, one shared conditioning problem.** (1) Latent diffusion/flow transformers (FLUX, SD3.5, Seedream DiT, Imagen): text steers iterative denoising of a latent grid via attention. (2) Autoregressive/unified multimodal (GPT Image lineage, officially autoregressive per OpenAI's system card; Nano Banana = Gemini-based, AR token stream + decoder): the LLM *is* the conditioning, and since 2026 these run an explicit planning phase before rendering (the GPT Image lineage's \"agentic reasoning\", current models `gpt-image-2.6-flare` / `gpt-image-2.6-sunburst` since 2026-11-04, with a `complexity` parameter that sets how much the model plans [OAI-off]; Nano Banana 3 `thinking_level` minimal/medium/high [G-off]; NB Pro thinking phase + low-res draft). AR models therefore follow zone/grid/instruction language far better, but **no family executes numeric geometry written in prose** (SpatialGenEval ICLR 2026, 21 SOTA models: spatial precision is the universal bottleneck). Coordinates bind only where a model has a trained parameter or annotation channel for them (24c rung 5).\n\n🟢 **A prompt is a scene description, not a spec.** Training captions assert what IS in an image. The model has no execution engine — it renders the statistically plausible scene your tokens describe. Consequences: (a) unmentioned = improvised; (b) metric layout language (\"1% of image width\", pixels, percent, exact margins) has **no learned mapping** — captions never contain it; an entire research line (GLIGEN, ControlNet, layout-to-image) exists precisely because coordinates must be injected through separate trained channels, not prose; (c) size and position are INFERRED from object class, scene context, and relations.\n\n🟢 **The counterweight sentence — name the DEFAULT state of a class before describing its exceptions [PP].** \"Unmentioned = improvised\" has one specific, expensive form: describe N exceptional members of an object class and say nothing about the ordinary ones, and the model builds a world made ONLY of exceptions — the exception silently becomes the class. Production evidence (figure-less exterior location anchor, `gpt-image-2` generation): \"three slabs are tipped up, canted, broken\" with no sentence about the rest returned a field of nothing but shards — not one level square metre for a figure to stand, lie or walk on, which was the whole purpose of the plate. The identical prompt with one leading sentence about the slabs lying flat delivered the ground AND the exceptions. Rule: **state the normal state positively, and state it FIRST; only then the deviations.** This is the class-level twin of 24b item 3 — the positive statement carries everything, and \"the rest is ordinary\" is the positive statement nobody thinks to write. It costs one sentence; omitting it costs a run. Lint item 5 in 24i.\n\n🟢 **In diffusion models, the noise seed largely pre-decides layout.** Measured: specific patches in the initial noise determine where objects appear; text mostly decides *which* objects occupy pre-set locations (arXiv 2510.11117: count compliance jumps 3%→96% by editing the noise, not the text). Practical: **rerolling the seed is a legitimate spatial-control lever; rewording against a hostile seed is not.** AR models don't share this mechanism — another reason they layout better.\n\n🟢 **Detail budget:** a small object spans few latent cells/tokens and physically cannot carry described fine structure (SOEBench: cross-attention can't align text tokens with few-cell objects; garbled small faces are the canonical symptom). 🟡 **Detail demand inflates size [PP]:** demanding visible detail (facets, engraving) on a small object pushes the model to enlarge it — practitioner canon (\"beautiful detailed face\" turns compositions into close-ups) + our production evidence; mechanism plausible, not formally measured. Fix: describe detail AS IT READS at target size, or go through a mask (24g).\n\n🟢 **First-mention bias is real and measurable:** the first-named object is rendered far more reliably, and earlier tokens win conflicts (VISOR; ComCO; M3T2IBench). Token order is a control channel: must-have object first.\n\n🟢 **A shape simile renders as the object it names [H-off, P70].** \"Unmentioned = improvised\" has a mirror image: a comparison is not read as a comparison. The vendor's effects sheet asked for a \"mushroom-shaped explosion\" and got a mushroom with smoke; the fix was the thing's own name (\"nuclear mushroom cloud\", described by its parts: cap, rolled rim, stem, ring-shaped skirt). Name the object by its own class and describe its form in its own parts; a simile only where the compared object may appear.\n\n🟢 **Most \"spatial failure\" is omission, not misplacement:** when both objects actually render, the stated relation is right much more often (VISOR: ~60% vs ~19%). Before blaming position wording, check whether the second object exists at all — the fix is then presence (first position, simpler scene), not placement language.\n\n",
+  "selectionUnit": "applicable-complete-procedure-or-unit-with-governing-context",
+  "runtimeStatus": "3.6.0-extracted; runtime-delta-pending",
+  "localReferences": [],
+  "contextDependencies": [
+   "precedence.json",
+   "application-contracts.json",
+   "locators.json"
+  ]
+ },
+ {
+  "id": "image-model-logic-d5d42a161955",
+  "title": "24b. The generator contract — binding for every prompt-writing agent",
+  "ancestry": [
+   "Image-Model Logic: How Generators Read Prompts — Position, Scale, Count, Negation (ch. 24)",
+   "24b. The generator contract — binding for every prompt-writing agent"
+  ],
+  "kind": "knowledge",
+  "applicationContract": "image",
+  "source": {
+   "kind": "user-supplied-archive",
+   "archiveSHA256": "f962bc5b419c68a99046c04f328090d320bb82a4929914bedea0891d4abc29d4",
+   "path": "references/image-model-logic.md",
+   "startLine": 25,
+   "endLine": 37,
+   "sha256": "ae14702b9f55ba958be2c39626d4d16a7ba1976b491bb3f25c3d38c8fea6c596",
+   "localDocument": "handbook/image-model-logic.md"
+  },
+  "contentMarkdown": "## 24b. The generator contract — binding for every prompt-writing agent\n\nBefore ANY image/video prompt leaves the agent, it conforms to all eight. This is the T2T→generator translation layer; violating it produces exactly the failures ch. 24c–g repair.\n\n1. **Describe, don't argue.** No rhetoric, no meta commentary (\"this is how you set its size\"), no addressing the model, no emphasis-by-repetition. Every token must pull toward visible content; a token that doesn't is noise at best, new content at worst.\n2. **Zero contradictions — and nobody will warn you.** Generators do not detect conflicts; there is no error, only blending in embedding space or a silent win by the training-entrenched concept (CVPR 2026, arXiv 2506.01929). Lint every prompt for: size vs. detail demand, two styles/materials on one surface, positive claim vs. negation of the same attribute, mood vs. stated lighting. Resolve BEFORE generating — the agent is the only contradiction detector in the pipeline.\n3. **The positive statement carries everything.** Negation is a channel decision per model class (24f), never the load-bearing description.\n4. **One instruction per axis.** Compliance degrades near-linearly with constraint count (ConceptMix: <25% at 3 bound concepts; M3T2IBench: linear decline with relations; T2ICountBench: prompt decomposition *reduced* counting accuracy 42%→26%). Stacked restatements of one goal dilute it — redundancy is not emphasis, it is interference.\n5. **Numbers only into numeric channels, with two prose exemptions.** BANNED in free prose: layout, size and geometry metrics (percent/fraction of frame, pixels, margins, cm/m of an object, coordinates, angles of placement), as in \"15% of frame width\", \"2 cm tall\", \"30px from the edge\". These go into a channel instead: coordinates/boxes in Seedream's annotation mode or the FLUX 3.x `bounding_boxes` parameter (numeric channels only, never prose; 24c rung 5), size and distance via mask or ONE relational anchor (24d, SKILL rule 7); speed/FOV/Kelvin/percent in video prompts are deliberate look controls, never defaults (ch. 12c/12d, SKILL rule 7, economy doctrine); beyond timecodes and duration a video prompt carries no number that is not such a control. ALLOWED in prose because captions contain them and they map: (a) an exact small object count (24e: \"three cups\", never \"several\"); the canvas/aspect/grid line and sheet grid counts (style-control §2 layout-before-subject) are composition language, not measures, and allowed; (b) caption-native camera and light values in STILL prompts as a LOOK: focal length in mm, f-stop, ISO, film gauge, Kelvin (\"24mm wide-angle\", \"f/1.8\", \"3200K tungsten\"), the scoped exception to SKILL rule 7, named here: a look word, never a size or a distance (\"24mm\" says perspective; \"3 m from the subject\" says nothing the frame can show). Stills use mm; video uses degrees as the house unit (12d; a project may record mm after one A/B in the bible), never both units in one prompt. (c) A measured exception: on GPT Image 2.5 and 2.6, percent-of-frame size and position for a mid-size object hold (style-control §2, issue #9 T10).\n6. **Order by importance.** First-mention bias (24a): the must-have object opens the scene description.\n7. **Three failed ITERATIONS (batches of 4) on one axis = wrong channel, not wrong words** (SKILL rule 15, \"prompt first, model last\"; iteration = one prompt revision judged on one batch of 4, production-pipeline ch. 10). Escalate to a different control channel — reference image, sketch, mask, seed reroll, other model — instead of a fourth vocabulary variant.\n8. **Budget the prompt, and never let it grow.** Every model AND version has its own usable prompt length, and it is a measured property of that model, not a house preference: past the budget, early instructions are dropped SILENTLY, although they are present, correct and well worded. An over-budget instruction and a missing instruction produce the identical output, which is why over-budget prompts get misread as \"the model can't do this\" (SKILL rule 15). So: know the number for the routed model+version, write inside it, re-measure when the version changes. Documented budgets in this skill, each scoped to its model: GPT Image lineage 100–300 words, degradation documented from ~500 and measured at 1259 on `gpt-image-2` (style-control §2; re-measure on 2.6) · MiniMax H3 Ref2VA 350–500 words, the vendor's own target [MM-off] (platforms-models ch. 21) · otherwise video prompts carry no house word ceiling: they state what belongs, once, and stop when complete (ch. 12h, the eight checks); a platform's own prompt cap is a technical limit (Dreamina: 5,000 characters). **The refinement ratchet [PP], the agent-specific failure mode and the reason this is a contract item:** a text-to-text LLM refines after every failed run, so the prompt grows monotonically, and the growth is what breaks it; each added fix pushes an earlier fix out of the budget, so the prompt gets longer, more precise, and less effective at once. Counter-rule: **after a failed run you REPLACE, never append: the word count stays constant or falls.** Measured (`gpt-image-2` generation): a 1259-word prompt carried the flat-ground instruction and the uneven-tower instruction in full and BOTH were ignored; the same content cut to ~300 words landed both on the next run. Every still prompt is linted against 24i before it is delivered.\n\n",
+  "selectionUnit": "applicable-complete-procedure-or-unit-with-governing-context",
+  "runtimeStatus": "3.6.0-extracted; runtime-delta-pending",
+  "localReferences": [],
+  "contextDependencies": [
+   "precedence.json",
+   "application-contracts.json",
+   "locators.json"
+  ]
+ },
+ {
+  "id": "image-model-logic-cdadc4ce6e1a",
+  "title": "24c. Position control — the ladder",
+  "ancestry": [
+   "Image-Model Logic: How Generators Read Prompts — Position, Scale, Count, Negation (ch. 24)",
+   "24c. Position control — the ladder"
+  ],
+  "kind": "knowledge",
+  "applicationContract": "image",
+  "source": {
+   "kind": "user-supplied-archive",
+   "archiveSHA256": "f962bc5b419c68a99046c04f328090d320bb82a4929914bedea0891d4abc29d4",
+   "path": "references/image-model-logic.md",
+   "startLine": 38,
+   "endLine": 50,
+   "sha256": "b32fa1e5e0d47ebe06642d449f6770ea5395f184fdf8dc3f5f17af232b5e5a0b",
+   "localDocument": "handbook/image-model-logic.md"
+  },
+  "contentMarkdown": "## 24c. Position control — the ladder\n\nBenchmark reality first: coarse position words (left/right/top/bottom) hit ~75% on AR/LLM-conditioned models (GPT Image, Qwen-class) but only ~22–47% on FLUX.1-dev/SD3.5/Seedream 3 (GenEval position); *precise* placement (thirds, quadrants, margins) sits near random for ALL models (SpatialGenEval: spatial comparison/proximity 25–34% vs 20% chance). Climb only as high as the shot requires:\n\n1. **Model choice:** layout-critical stills go to the AR/reasoning class (GPT Image, Nano Banana): 2–3× the position compliance of prose-conditioned diffusion (benchmarks measured on earlier versions; OpenAI's 2.6 guide routes \"detail, layout and edit accuracy\" to Sunburst [OAI-off]).\n2. **Zone language, layout first** (official across vendors): \"logo top-right\", \"subject centered with negative space on left\", \"positioned in the bottom-right of the frame\". Declare empty zones explicitly (\"significant negative space left for text\") — declared emptiness holds, implied emptiness doesn't. Canvas/grid/panels before subjects (style-control §2 layout-before-subject).\n3. **Named scene geometry, never coordinates:** place relative to what exists — \"just under the painting, in the corner\", \"at the lip of the crevice\". This is the placement twin of relational sizing: the model thinks in object relations, so address it in them.\n4. **Layout sketch as reference** (official OpenAI/Seedream pattern): a crude blocked sketch + \"Preserve the exact layout, proportions, and perspective. Do not add new elements.\" Right tool whenever WHERE matters more than WHAT — the model keeps geometry and invents surface. (Complements the 3D-blockout path, production-pipeline ch. 8.)\n5. **Structure/annotation channels:** FLUX Depth/Canny freeze composition entirely (content/style changes, layout locked); Seedream 5.0 Pro accepts boxes, points, arrows, coordinates, and sketches as edit targets (assumed to carry to 5.5, not re-read); FLUX 3.1 takes a `bounding_boxes` parameter (1–32 boxes, normalized `[y_min, x_min, y_max, x_max]`) to place, move, resize, replace or remove elements, which guides placement without a pixel lock (FLUX 3: a box list at the end of the prompt) 🟢 [P88]; GPT Image 2.5/2.6 take a `markup` layer (a transparent PNG of circles and sketches, same size as the first input image, never combined with `mask`) [OAI-off]; Nano Banana 3 reads sketches, arrows and boxes drawn on the image as a soft mask [G-off]. LAYOUT numbers (coordinates, boxes) are legitimate ONLY in such a trained parameter or annotation channel, never as prose in the prompt (numeric channel, 24b item 5).\n6. **Pixel-exact = composite in post:** generate background + element layers or cut out and place manually. Layer sources: Seedream (up to 20 transparent PNG layers), native transparent output (GPT Image 2.6 `background: \"transparent\"` as PNG/WebP [OAI-off]; Nano Banana 3 `background=\"transparent\"` [G-off]; Seedream 5.5 RGBA with partial alpha [BD-off]), and Nano Banana 3 layer decomposition (a flat image split into a background layer plus RGBA foreground layers; `thinking_level` high keeps layers on their canvas coordinates [G-off]; untested on film plates). No prompt reaches pixel precision; stop trying at this rung.\n\nDiffusion-only bonus lever: **reroll the seed** — layout is partly pre-decided by noise (24a); a new seed is a new layout lottery, cheaper than prompt surgery.\n\n",
+  "selectionUnit": "applicable-complete-procedure-or-unit-with-governing-context",
+  "runtimeStatus": "3.6.0-extracted; runtime-delta-pending",
+  "localReferences": [],
+  "contextDependencies": [
+   "precedence.json",
+   "application-contracts.json",
+   "locators.json"
+  ]
+ },
+ {
+  "id": "image-model-logic-adf2c8799be6",
+  "title": "24d. Scale control — the ladder",
+  "ancestry": [
+   "Image-Model Logic: How Generators Read Prompts — Position, Scale, Count, Negation (ch. 24)",
+   "24d. Scale control — the ladder"
+  ],
+  "kind": "knowledge",
+  "applicationContract": "image",
+  "source": {
+   "kind": "user-supplied-archive",
+   "archiveSHA256": "f962bc5b419c68a99046c04f328090d320bb82a4929914bedea0891d4abc29d4",
+   "path": "references/image-model-logic.md",
+   "startLine": 51,
+   "endLine": 61,
+   "sha256": "151934b4f6d5a0cc05a37239f0e89162df88fcc30a7e6aab5bd84236a305acab",
+   "localDocument": "handbook/image-model-logic.md"
+  },
+  "contentMarkdown": "## 24d. Scale control — the ladder\n\n1. **The object word IS the size spec.** \"Pebble\" vs. \"rock\" vs. \"boulder\" moves size more reliably than any modifier — canonical size priors are the model's native size system (probing-verified: LMs encode relative object-size knowledge). Pick the noun whose canonical size matches the target.\n2. **Shot type and lens are the official size dial** (OpenAI + Google + Seedream guides converge): the shot-size vocabulary — insert / extreme close-up (ECU) · close-up (CU) · medium close-up (MCU) · medium (MS) · medium-wide (MWS) · wide (WS) · extreme wide (EWS) — sets subject-in-frame scale; \"macro lens\" renders tiny things detail-rich, \"wide-angle\" renders vast scale. For a small prop in a big frame: wide shot vocabulary, not smallness adjectives.\n3. **ONE relational anchor** to an in-frame object of known size (\"no larger than the pebbles beside it\") — style-control §2 rule and the only admissible form of a size or distance in ANY prompt class (SKILL rule 7); one anchor, never a stack. For two CHARACTERS of different scale, the anchor can be a drawn one: a two-outline height sketch (small figure's head at the large figure's mid-thigh) attached as a reference held a giant's size across batches where \"three times taller\" in prose did not [H-off, P69] — the video-prompting ch. 12 height ruler as an image.\n4. **Don't fight canonical size.** Counter-canonical scaling (\"a fly bigger than an elephant\") succeeds ~10–30% even with optimized prompts — if the concept requires it, build it via compositing or forced-perspective staging, not insistence.\n5. **Hard size constraint → change channel:** mask drawn AT the intended object size (the mask is the size control — but check mask strictness per platform, 24g), Seedream sketch-at-size / bounding box, or layered compositing. For a small object that also needs detail: crop-zoom-inpaint-paste-back (24g).\n6. **Compositing/insertion:** demand \"matching lighting, perspective, scale, and shadows\" verbatim (official OpenAI compositing recipe) + the ground-contact positive lock (style-control §2).\n\nNever numeric SIZE or DISTANCE in prose (24b item 5, SKILL rule 7) — no vendor guide uses it, no benchmark shows it working, and it displaces tokens that could carry a working lever.\n\n",
+  "selectionUnit": "applicable-complete-procedure-or-unit-with-governing-context",
+  "runtimeStatus": "3.6.0-extracted; runtime-delta-pending",
+  "localReferences": [],
+  "contextDependencies": [
+   "precedence.json",
+   "application-contracts.json",
+   "locators.json"
+  ]
+ },
+ {
+  "id": "image-model-logic-c676e5243934",
+  "title": "24e. Count & multi-object",
+  "ancestry": [
+   "Image-Model Logic: How Generators Read Prompts — Position, Scale, Count, Negation (ch. 24)",
+   "24e. Count & multi-object"
+  ],
+  "kind": "knowledge",
+  "applicationContract": "image",
+  "source": {
+   "kind": "user-supplied-archive",
+   "archiveSHA256": "f962bc5b419c68a99046c04f328090d320bb82a4929914bedea0891d4abc29d4",
+   "path": "references/image-model-logic.md",
+   "startLine": 62,
+   "endLine": 69,
+   "sha256": "8624a340a01353bef3da5bd1a5d69afab44766e72a2eebeb8dd4705bb3a9c3ad",
+   "localDocument": "handbook/image-model-logic.md"
+  },
+  "contentMarkdown": "## 24e. Count & multi-object\n\n🟢 Current-gen reliability: counts ≤4 ≈ 85–90% (GenEval); 6–10 → 10–30%; ≥11 → <10% (T2ICountBench). Quantifiers (\"a few\", \"several\") and zero (\"no X\") score WORST of all numeric language — pick an exact small number or control by construction.\n🟢 **Do not decompose counts in the prompt** (\"two on the left, three on the right\") — measured to *reduce* accuracy (42%→26%). One plain count, or build the number via multi-panel/grid generation, scaffolded adds (style-control §3), or the crowd-sheet path (production-pipeline ch. 3).\n🟢 **Replace a quantifier with an exact number ≤4 — or with a NOUN that carries the disorder itself [PP].** The ban on \"a few / several / some\" leaves the gap the writer then falls into: the reason a quantifier got written is usually that the intent was *irregularity*, not a count (\"several broken slabs\" means unordered, not five). Naming a number there over-specifies an axis the model is weakest at anyway. The cheaper move is to change word CLASS and let a mass or collective noun carry the unorderedness — \"rubble\", \"a scatter of shards\", \"debris\", \"a drift of snow\", \"scree\" — the model then renders unordered plurality without ever counting. Decide per instance: an exact number ≤4 when the count is load-bearing for the beat, a mass/collective noun when only the impression is. Never the quantifier. (Lint item 4 in 24i.)\n🟢 Scene complexity roughly halves counting accuracy — count-critical shots get simple backgrounds.\n🟢 **Attribute binding:** color/material leakage between objects is systematic (GenEval binding 0.45–0.8). Prompt-side mitigation: unambiguous adjective-directly-before-noun syntax, one attribute set per object in its own short clause, distinctive objects; beyond ~3 attributed objects, scaffold (generate, lock, add) instead of describing everything at once.\n\n",
+  "selectionUnit": "applicable-complete-procedure-or-unit-with-governing-context",
+  "runtimeStatus": "3.6.0-extracted; runtime-delta-pending",
+  "localReferences": [],
+  "contextDependencies": [
+   "precedence.json",
+   "application-contracts.json",
+   "locators.json"
+  ]
+ },
+ {
+  "id": "image-model-logic-d080fd556539",
+  "title": "24f. Negation & exclusion — a channel decision, not a wording choice",
+  "ancestry": [
+   "Image-Model Logic: How Generators Read Prompts — Position, Scale, Count, Negation (ch. 24)",
+   "24f. Negation & exclusion — a channel decision, not a wording choice"
+  ],
+  "kind": "knowledge",
+  "applicationContract": "image",
+  "source": {
+   "kind": "user-supplied-archive",
+   "archiveSHA256": "f962bc5b419c68a99046c04f328090d320bb82a4929914bedea0891d4abc29d4",
+   "path": "references/image-model-logic.md",
+   "startLine": 70,
+   "endLine": 89,
+   "sha256": "14e1cab183f254624c18fe7b861abcddd97fe7495137466682d0eae190bc7ee6",
+   "localDocument": "handbook/image-model-logic.md"
+  },
+  "contentMarkdown": "## 24f. Negation & exclusion — a channel decision, not a wording choice\n\n🟢 **Mechanism:** captions describe presence, essentially never absence — negation is out-of-distribution for caption-trained conditioning (NegBench, CVPR 2025: CLIP-class encoders ≈3% negation accuracy, chance level). In-prompt \"without X\" on diffusion models makes X MORE likely — measured 75.5% inversion (\"pink elephant\", CVPRW 2024). An LLM text encoder does NOT fix this: FLUX/SD3.5 (T5-conditioned) still fail in-prompt negation. The real divide: **caption-trained conditioning (any encoder) vs. genuinely instruction-tuned AR models.**\n🟢 **The channel table:**\n\n| Model class | Exclusion channel that works |\n|---|---|\n| Diffusion stills with a negative channel (SD3.5, Midjourney `--no`; Imagen not re-checked since 2026-08) | Dedicated negative field / `--no` only: bare atomic nouns (\"people\", \"wall\"), one concept per entry (compounds get split and over-exclude), NEVER \"don't/no X\" in the prompt body |\n| FLUX 3.x (3, 3.1) | No negative field at all: \"FLUX 3 Image has no negative prompt field\"; name what fills the space instead (the positive replacement below); in an edit, removal is an instruction (\"remove the sign\"), \"not a negation\" 🟢 [P89]. Older FLUX tooling: use a negative field only where the surface actually exposes one |\n| AR/reasoning stills (GPT Image, Nano Banana) | Short in-prompt exclusions are vendor-endorsed (\"no watermark, no extra text\") and legitimate — but the positive description still carries the composition; Google's own rule: positive framing first (\"empty street\", not \"no cars\") |\n| Video models | Ch. 14 negative rule governs (it's consistent with this research): Seedance takes in-prompt negations for subtitles, on-screen text and audio (official: \"Use positive descriptions whenever possible. Negative constraints are supported for subtitles and audio control\" [BD-off]), every other exclusion positive first; Veo (where the surface has one) and Kling 3.x use their negative fields with bare keywords, most critical first; Kling 4.x and Gemini Omni have no negative field and take short in-prompt negations instead (platforms-models ch. 21); other models without a dedicated negative field: rewrite prohibitions as the desired state (\"the boy waves his hands\", not \"can't stay still\") |\n\n🟢 **Best in-prompt substitute for any negation: a positive replacement occupying the same slot** — name what fills the space instead of banning what shouldn't (+23.5pp measured). \"Matte powdery surface\" beats \"no gloss\"; \"empty street\" beats \"no cars\"; both together (style-control §2 material rule) is the belt-and-suspenders form for critical surfaces on AR models.\n🟢 **Leakage is a training-distribution problem, not a phrasing problem:** concepts overrepresented in training data (Veo's subtitle habit is the canonical case) leak through EVERY channel. Plan the fallback (reroll, crop, post) instead of stacking more prohibitions — stacked prohibitions are instruction dilution (24b.4) plus pink-elephant risk.\n🟢 **The Avoid list has a budget, and it is small [PP].** An exclusion list is not free space at the end of a prompt — it competes for the same attention as the scene description and lives inside the same word budget (24b item 8). Working ceiling: **~10 atomic entries, one concept each**, and an entry earns its place either as a world rule of the style contract (the Protected subset below, written from the first run) or after the error it names has actually occurred — a prophylactic ban is ballast plus pink-elephant risk (24b item 4). Production evidence: across eight consecutive runs on one location anchor (`gpt-image-2` generation) the Avoid lists grew to ~35 entries and pushed the scene description out of the working budget — the list that was meant to protect the image was the thing degrading it.\n⚠️ **Trimming a grown list goes wrong by default [PP] — so split it before you ever cut.** When a long list is shortened, the entries that look redundant are dropped first, and those are exactly the load-bearing WORLD RULES: in one run \"sky gradient\" was dropped from the list and the banned twilight gradient came back immediately (measured: sky median 12 at the top against 35 above the horizon). Keep two subsets and treat them differently:\n- **Protected** — the world rules that define the scene's physics, light state and palette (the banned light phase, the banned material, the banned geography, the realism traps of a style-forced still, pixar-look §9 item 5). Never shortened, never \"obviously covered by\" something else.\n- **Volatile** — run-specific fixes for errors that appeared once. Every cut is taken here, and an entry whose error has not recurred in two runs is the next to go.\n🟡 The style repulsion anchor (\"NOT photorealistic…\", style-control §2) remains legitimate on the AR/reasoning class — vendor-consistent but never formally benchmarked; keep the positive style description primary and the anchor as its closer.\n\n",
+  "selectionUnit": "applicable-complete-procedure-or-unit-with-governing-context",
+  "runtimeStatus": "3.6.0-extracted; runtime-delta-pending",
+  "localReferences": [],
+  "contextDependencies": [
+   "precedence.json",
+   "application-contracts.json",
+   "locators.json"
+  ]
+ },
+ {
+  "id": "image-model-logic-d6342d5baea9",
+  "title": "24g. Edits & locality",
+  "ancestry": [
+   "Image-Model Logic: How Generators Read Prompts — Position, Scale, Count, Negation (ch. 24)",
+   "24g. Edits & locality"
+  ],
+  "kind": "knowledge",
+  "applicationContract": "image",
+  "source": {
+   "kind": "user-supplied-archive",
+   "archiveSHA256": "f962bc5b419c68a99046c04f328090d320bb82a4929914bedea0891d4abc29d4",
+   "path": "references/image-model-logic.md",
+   "startLine": 90,
+   "endLine": 110,
+   "sha256": "e5441faaf54f6317859930b44e638c9cd19e48cf6d969dcba88e490258a32225",
+   "localDocument": "handbook/image-model-logic.md"
+  },
+  "contentMarkdown": "## 24g. Edits & locality\n\n🟢 **Instruction edits regenerate the whole image** — unedited content is *reconstructed*, never copied, so drift is the native behavior, not a malfunction (BFL engineered Kontext specifically to minimize it). Measured (EdiVal, 16 models): GPT-Image is top-tier at FOLLOWING instructions but near-bottom at PRESERVING content — \"GPT Image repaints everything\" is benchmarked fact, not folklore (measured on the `gpt-image-2` generation); Nano Banana and FLUX Kontext preserve best; Seedream 4+ has the best balance.\n🔴 **GPT Image 2.5 and 2.6 claim to close this gap** [OAI-off, announcements 2026-09-08 and 2026-11-04]: the 2.5 announcement says it is \"better at editing only what you've asked for, while keeping the rest of the details the same\", \"even with more complex subjects and backgrounds\", and that across a multi-turn conversation each edit \"builds on the work you've already done without degrading image quality over time\"; 2.6 Sunburst is pitched for detail and edit consistency. Higgsfield's Head of Product corroborated the 2.5 claim (\"understands what not to change… across film, UGC and advertising\"), a vendor testimonial, not independent evidence. If a production A/B confirms it, the locality-critical film edits (derived empty plates, figure removal, reverse angles: production-pipeline ch. 1/ch. 16, worked-example) get far cheaper and the max-3 chain may loosen. Until then: route locality-critical edits to `gpt-image-2.6-sunburst` (Flare for speed) but keep the preserve-list discipline and max-3 ceiling below; verify, do not assume the EdiVal benchmark is beaten.\n🟢 **GPT Image 2.6 local edits: set `complexity` to `low` [OAI-off].** `complexity` (low/medium/high, default high, no extra fee) sets how much the model plans before rendering; OpenAI: lower complexity \"can suit focused edits, such as changing a background or a sign\", and higher complexity \"can increase latency and introduce unwanted changes\". A plate edit, figure removal or prop swap runs at low; a new dense layout runs at high. Quality is a separate setting.\n🟢 **Multi-turn collapse:** by turn 3, instruction-following roughly halves for every model tested; research puts hard degradation at ~5 chained edits (VAE re-encode noise); our stricter max-3 rule (style-control §2) stands, except on Seedream 5.5 (measured, next entry). Branch from the best intermediate or restart from the original with ONE combined instruction; never chain serially toward a deadline. Google's Nano Banana 3 guide prescribes the same shape: branch from an approved master in 1–2 hops and upscale last [G-off]. (Video edit chains: the same 3-round ceiling by analogy, video-prompting ch. 14b edit-round ceiling.)\n🟢 **Long edit chains, measured [PP 2026-12-10, issue #9 T21; Higgsfield MCP, one plate, five edits, 2 serial chains against 4 one-step branches from the master per model, the untouched region measured by SSIM]:** Seedream 5.5 kept the untouched region at 0.996 to 0.997 through edit 5, equal to the branch arm (0.996), so a serial chain of at least five rounds holds on it (its 100-round claim [BD-off] stays 🔴 beyond that). Nano Banana 3 drifted (0.94 to 0.95 against 0.99) and GPT Image 2.6 at quality low drifted every step (0.75 against 0.89, the colour shift rising); every edit landed in every arm. Max-3 and branching from the master stay the rule for Nano Banana 3 and GPT Image 2.6, whose long-session claims [G-off, OAI-off] stay 🔴.\n🟢 **The preserve list is official practice, not a guarantee:** \"change only X, keep everything else exactly the same\" + repeating the preserve list on EVERY iteration is what OpenAI/Google/BFL all prescribe: necessary, but unmeasured; model choice moves locality more than phrasing. Google's form for Nano Banana 3: end every edit with a keep clause (\"Change nothing else\") and target one element per turn by position, image number or a coloured mark [G-off]. Where a region must stay pixel-identical, OpenAI's guide is explicit: \"composite the approved edit into the original\" [OAI-off] (production-pipeline ch. 5 composite rule).\n🟢 **Mask strictness differs per platform — know which kind you hold:**\n\n| Mask type | Platforms | Behavior |\n|---|---|---|\n| **Hard** (algorithmic clamp: outside-mask content mathematically preserved) | FLUX Fill (binary b/w mask); FLUX 3.1 painted `mask` (black is composited verbatim from the first image, white may change, grey alpha-blends; up to 9 references beside it) [P88]; Imagen/Vertex inpaint (`maskDilation` ~0.01; not re-checked since 2026-08) | Content cannot escape; the mask truly defines region AND size |\n| **Semi-hard** (vendor-documented strong preservation, boundary blended) | Nano Banana 3 binary mask (white = edit; lossless PNG at the base image's exact size; opaque base image at 2K or less, upscale afterwards; one mask + one base image per turn): the rest is \"strongly preserved\", but \"adjacent pixels along the mask boundary may still be intentionally adjusted\" for blending, light and shadow [G-off] | Put every secondary change inside the mask; composite in post where a pixel must stay identical |\n| **Soft** (guidance only) | GPT Image `mask` param, unchanged on 2.6; official: \"entirely prompt-based… may not follow its exact shape\"; may repaint globally · GPT Image 2.5/2.6 `markup` overlay (24c rung 5) · Nano Banana 3 sketch/arrow/box soft-mask editing [OAI-off, G-off] | Always pair with the full prompt-level preserve list; expect overflow |\n| **No pixel mask** | Nano Banana Pro API (semantic masking by prompt only; Nano Banana 2.1 claims better mask- and ink-based editing, mechanics not read 🟡); Seedream (annotation channel: boxes/arrows/coordinates/sketch instead; Seedream 5.5 claims pixel-level preservation without a mask, 🔴 above); Higgsfield mask-brush UI over NB Pro (rough mask OK; expand slightly when replacing, widen + regenerate when an edit misses) | Use the platform's native channel; don't assume mask semantics that aren't there |\n\n🟡 Not yet classified: Ideogram 4.5 Precise Edit and Ideogram 4.6 on Higgsfield (area-only edits at the original resolution, \"designed to change only what you ask\" [H-off changelog 2026-10-30, 2026-11-19]); the strictness is not documented, so treat them as soft until a test plate shows otherwise.\n\n🟢 **Inserting a small NEW object (the hard case):** inpainting fills the whole masked region → draw the mask AT the intended object size, slightly generous at the edges. Small target that needs detail: **crop-zoom-inpaint-paste-back** (crop around an enlarged edit area, inpaint at full resolution, scale back — the standard fix for the detail-budget problem, 24a). Anchor position to named scene geometry, apply the ground-contact positive lock + \"cast a soft shadow, match original shadows\" (style-control §2).\n\n",
+  "selectionUnit": "applicable-complete-procedure-or-unit-with-governing-context",
+  "runtimeStatus": "3.6.0-extracted; runtime-delta-pending",
+  "localReferences": [],
+  "contextDependencies": [
+   "precedence.json",
+   "application-contracts.json",
+   "locators.json"
+  ]
+ },
+ {
+  "id": "image-model-logic-55d5a6fa238c",
+  "title": "24h. Quick reference — problem → first move → hard fix",
+  "ancestry": [
+   "Image-Model Logic: How Generators Read Prompts — Position, Scale, Count, Negation (ch. 24)",
+   "24h. Quick reference — problem → first move → hard fix"
+  ],
+  "kind": "knowledge",
+  "applicationContract": "image",
+  "source": {
+   "kind": "user-supplied-archive",
+   "archiveSHA256": "f962bc5b419c68a99046c04f328090d320bb82a4929914bedea0891d4abc29d4",
+   "path": "references/image-model-logic.md",
+   "startLine": 111,
+   "endLine": 127,
+   "sha256": "74f7ce4d6b713208b8c21af76caef23307f2150d556d8e165a38974861274b4f",
+   "localDocument": "handbook/image-model-logic.md"
+  },
+  "contentMarkdown": "## 24h. Quick reference — problem → first move → hard fix\n\n| Problem | First move (prompt-level) | Hard fix (channel change) |\n|---|---|---|\n| Place an element | Zone language early + named scene geometry | Layout sketch → structure map/annotation (Seedream annotations, FLUX `bounding_boxes`, GPT Image `markup`) → composite layers |\n| Set an element's size | Object-class word + shot type/lens + ONE relational anchor | Mask drawn at size (hard-mask platform) / sketch-at-size / composite |\n| Small object with detail | Detail described at target scale | Crop-zoom-inpaint-paste-back |\n| Exact count | One plain number ≤4, simple background | Multi-panel / scaffolded adds / crowd sheet |\n| Exclude something | Positive replacement in the same slot | Negative field (diffusion with a field) / short exclusion (AR) / replacement only (FLUX 3.x) / accept-and-post fallback |\n| Local edit, keep the rest | \"Change only X\" + repeated preserve list + keep clause, ≤3 iterations; GPT Image 2.6 at `complexity` low | Hard mask (FLUX Fill / FLUX 3.1 painted mask / Imagen), semi-hard mask (Nano Banana 3), or restart from original with combined instruction; composite for pixel identity |\n| Keep composition, change content | Reference + role line (\"layout and light only\") | FLUX Depth/Canny structure lock |\n| Layout fights you twice | Reroll seed (diffusion) or switch to AR-class model | Any of the above — but change CHANNEL, not vocabulary (24b item 7) |\n| Prompt grew across runs; correct instructions stop landing | Cut back inside the model+version word budget; replace, never append (24b item 8) | Rewrite short from scratch (SKILL rule 15), then change channel |\n| Only the exceptions of an object class render | Name the class's default state positively, and first (counterweight sentence, 24a) | Scaffold: generate the ordinary field, add the exceptions as an edit |\n| A banned element returns right after you shortened the Avoid list | Restore it from the protected world-rule subset; cut only volatile entries (24f) | Positive replacement in the same slot instead of the ban |\n| An object renders at the wrong size or distance despite a stated measure | Replace the measure with ONE relation to a named in-frame object (24d rung 3, SKILL rule 7) | Mask / box / sketch at size — numeric channel, never prose |\n\n",
+  "selectionUnit": "applicable-complete-procedure-or-unit-with-governing-context",
+  "runtimeStatus": "3.6.0-extracted; runtime-delta-pending",
+  "localReferences": [],
+  "contextDependencies": [
+   "precedence.json",
+   "application-contracts.json",
+   "locators.json"
+  ]
+ },
+ {
+  "id": "image-model-logic-f9fdbc9a3911",
+  "title": "24i. The still-prompt lint — eight checks before any still prompt is delivered",
+  "ancestry": [
+   "Image-Model Logic: How Generators Read Prompts — Position, Scale, Count, Negation (ch. 24)",
+   "24i. The still-prompt lint — eight checks before any still prompt is delivered"
+  ],
+  "kind": "knowledge",
+  "applicationContract": "image",
+  "source": {
+   "kind": "user-supplied-archive",
+   "archiveSHA256": "f962bc5b419c68a99046c04f328090d320bb82a4929914bedea0891d4abc29d4",
+   "path": "references/image-model-logic.md",
+   "startLine": 128,
+   "endLine": 141,
+   "sha256": "53038a1540cd5f7607f56c472af71131a03ef2153fae8c1e352be8411c374d11",
+   "localDocument": "handbook/image-model-logic.md"
+  },
+  "contentMarkdown": "## 24i. The still-prompt lint — eight checks before any still prompt is delivered\n\n🟢 Run this on the FINISHED text of every still prompt (plate, sheet, anchor, edit), after the 24b contract and before delivery — it is what the per-prompt checklist's LINT step (SKILL.md step 5) runs for stills, alongside the contradiction, renderability and canon passes. Each check is here because skipping it cost a paid run [PP]. A failed check is repaired by REPLACING text, never by appending (24b item 8).\n\n1. **Budget** — is the word count inside the routed model+version's measured budget (24b item 8)? Over budget, cut; never keep text on the grounds that \"it is all needed\" — everything past the budget is not in the prompt anyway.\n2. **One statement per axis** — is each axis (size, position, count, material, light state, style) stated exactly ONCE? A second, clarifying mention dilutes instead of reinforcing (24b item 4).\n3. **First mention** — does the prompt's scene description OPEN with the object the image exists for (24a first-mention bias)? If the must-have subject appears in sentence four, move it, don't repeat it.\n4. **Quantifiers** — zero \"a few / several / some / multiple\": an exact number ≤4 where the count is load-bearing, otherwise a mass or collective noun that carries the disorder itself (24e).\n5. **Default state** — for every object class whose exceptions are described, is the NORMAL state positively named, and named first (counterweight sentence, 24a)?\n6. **Avoid budget** — ≤ ~10 atomic entries, each entry a protected world rule or an error that actually occurred, protected world-rule subset intact (24f).\n7. **Reference roles** — one line per reference, ONE sentence each, and every handle written as its literal `@token` in the prompt text (style-control §7 Rules 0/0b and 1/1b). No tag without a job, no job without a tag, no paragraph-length role block in a still prompt.\n8. **Measures** — zero absolute sizes or distances (metres, centimetres, body-lengths, canvas fractions; the measured GPT Image 2.5/2.6 exception of 24b item 5c stays); every scale or distance is ONE relation to a named in-frame object (24d rung 3, SKILL rule 7). A caption-native lens/f-stop/Kelvin word stays as a look (24b item 5b). The canvas/aspect/grid line and sheet grid counts (style-control §2 layout-before-subject) are composition language, not measures — allowed.\n\n🟢 Three or more checks failing at once is not a text to repair: rewrite the prompt short from scratch, contradiction-free, and move the failing aspect to a stronger channel (SKILL rule 15, 24b item 7).\n",
+  "selectionUnit": "applicable-complete-procedure-or-unit-with-governing-context",
+  "runtimeStatus": "3.6.0-extracted; runtime-delta-pending",
+  "localReferences": [
+   {
+    "sourceName": "SKILL.md",
+    "entryIDs": [
+     "skill-e95c6b6ec27f",
+     "skill-9ffe468b606c",
+     "skill-4a44d9499c8d",
+     "skill-6642a21f648a",
+     "skill-d730ca46bf0b",
+     "skill-994fe30637cd",
+     "skill-fff4c78a6d2f",
+     "skill-50f38e3d8cef",
+     "skill-703bc2391669",
+     "skill-7aba262bd322",
+     "skill-8c509e8b725a"
+    ]
+   }
+  ],
+  "contextDependencies": [
+   "precedence.json",
+   "application-contracts.json",
+   "locators.json"
+  ]
+ }
+]

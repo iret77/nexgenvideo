@@ -1231,6 +1231,45 @@ extension ToolExecutor {
         return (compiled.text, compiled.token, compiled.binding)
     }
 
+    /// The `voiceStability` argument (post-audio-legal ch. 18): a performance control the director owns, accepted
+    /// only for a text-to-speech model ElevenLabs serves. Nil when the argument is absent.
+    static func voiceStability(_ args: [String: Any], model: AudioModelConfig) throws -> Double? {
+        guard args["voiceStability"] != nil else { return nil }
+        guard let value = args.double("voiceStability") else {
+            throw ToolError("voiceStability must be a finite number.")
+        }
+        guard model.category == .tts, (model.entry.offers ?? []).contains(where: { $0.provider == .elevenlabs }) else {
+            throw ToolError("voiceStability applies only to ElevenLabs text-to-speech models. Leave it out for '\(model.id)'.")
+        }
+        return value
+    }
+
+    /// The `voiceCharacterId` argument (post-audio-legal ch. 18, knowledge 3.6.0): the Bible character whose voice
+    /// profile (`bible/voice-profiles.v1.json`) carries the stability the director chose for that voice. A stated
+    /// `voiceStability` is recorded as the character's profile; without one, the recorded stability applies, and the
+    /// recorded voice when `voice` is omitted. Nil without the argument; projects on 3.1.1 keep no profiles and
+    /// reject it.
+    static func characterVoice(_ args: [String: Any], model: AudioModelConfig, dataRoot: URL?) throws -> CharacterVoiceChoiceV1? {
+        guard let characterID = args.string("voiceCharacterId") else { return nil }
+        guard let dataRoot, try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot) != .v3_1_1 else {
+            throw ToolError("voiceCharacterId needs a production project on knowledge 3.6.0, where character voice profiles are kept.")
+        }
+        guard model.category == .tts, (model.entry.offers ?? []).contains(where: { $0.provider == .elevenlabs }) else {
+            throw ToolError("voiceCharacterId applies only to ElevenLabs text-to-speech, where the character's voice profile keeps its stability. Leave it out for '\(model.id)'.")
+        }
+        guard let bible = try loadBible(dataRoot: dataRoot), bible.characters.contains(where: { $0.id == characterID }) else {
+            throw ToolError("voiceCharacterId '\(characterID)' is not a Bible character.")
+        }
+        let stated = try voiceStability(args, model: model)
+        let recorded = try CharacterVoiceProfileStoreV1.load(dataRoot: dataRoot).profile(for: characterID)
+        let choice = CharacterVoiceProfileStoreV1.choose(characterID: characterID, voice: args.string("voice"),
+                                                         stability: stated, recorded: recorded)
+        if let profile = choice.record {
+            try CharacterVoiceProfileStoreV1.record(profile, bible: bible, dataRoot: dataRoot)
+        }
+        return choice
+    }
+
     /// The `duration` argument: whole seconds or "auto", else `fallback`.
     static func requestedVideoDuration(_ args: [String: Any], default fallback: VideoDuration) throws -> VideoDuration {
         if let raw = args["duration"] as? String {
@@ -1266,6 +1305,9 @@ extension ToolExecutor {
         origin: ToolCallOrigin
     ) async throws -> ToolResult {
         let model = modelIn
+        guard args.string("draftTakeId") == nil else {
+            throw ToolError("Draft→Final is never an edit or extension of the draft. Omit sourceVideoMediaRef and use a route that offers Draft→Final.")
+        }
         guard let sourceRef = args.string("sourceVideoMediaRef") else {
             throw ToolError("Model '\(model.id)' requires 'sourceVideoMediaRef' pointing to a video asset.")
         }
@@ -1537,6 +1579,10 @@ extension ToolExecutor {
         origin: ToolCallOrigin
     ) async throws -> ToolResult {
         guard !prompt.isEmpty else { throw ToolError("Empty prompt") }
+        let draftTakeID = args.string("draftTakeId")
+        guard draftTakeID == nil || productionRouting != nil else {
+            throw ToolError("Draft→Final renders the approved draft of a planned shot on its production route.")
+        }
 
         let model = modelIn
         let duration = try Self.requestedVideoDuration(
@@ -1788,6 +1834,7 @@ extension ToolExecutor {
                         genInput.promptProjectKey = approvedPrompt?.binding.projectKey
                         genInput.promptShotFingerprint = approvedPrompt?.binding.shotFingerprint
                         genInput.productionRouting = selectedInputs?.routingProof
+                        genInput.draftTakeID = draftTakeID
                         return VideoGenerationSubmission.make(
                             genInput: genInput, model: finalModel,
                             offeringCapabilities: finalCapabilities,
@@ -2772,6 +2819,47 @@ extension ToolExecutor {
         return .ok("Rendered the result card natively in AI activity. Keep your closing reply to one short sentence and don't repeat its facts.")
     }
 
+    /// Parses compile_prompt's `steering`: model-owned axes a 3.6.0 video prompt states, each with its
+    /// recorded reason. Absent means nothing is steered.
+    static func promptSteering(_ value: Any?) throws -> [PromptSteeringV1] {
+        guard let value else { return [] }
+        guard let items = value as? [[String: Any]] else {
+            throw ToolError("steering must be an array of {axis, reason, basis[, camera]} objects.")
+        }
+        return try items.map { item -> PromptSteeringV1 in
+            let axes = PromptSteeringAxisV1.allCases.map(\.rawValue)
+            let reasons = PromptSteeringReasonV1.allCases.map(\.rawValue)
+            guard let axisValue = item["axis"] as? String, let axis = PromptSteeringAxisV1(rawValue: axisValue) else {
+                throw ToolError("steering.axis must be one of: \(axes.joined(separator: ", ")).")
+            }
+            guard let reasonValue = item["reason"] as? String, let reason = PromptSteeringReasonV1(rawValue: reasonValue) else {
+                throw ToolError("steering.reason must be one of: \(reasons.joined(separator: ", ")).")
+            }
+            guard let basis = item["basis"] as? String,
+                  !basis.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw ToolError("steering.basis must name the canon line, the look decision or the failed batch.")
+            }
+            var camera: String?
+            if let value = item["camera"] {
+                guard axis == .camera, let line = value as? String,
+                      !line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    throw ToolError("steering.camera is the camera line of a free compile, on the camera axis only.")
+                }
+                camera = line
+            }
+            return PromptSteeringV1(axis: axis, reason: reason, basis: basis, camera: camera)
+        }
+    }
+
+    /// Parses compile_prompt's `techniqueCandidate` (A, B or C); absent means the recorded technique.
+    static func techniqueCandidate(_ value: Any?) throws -> ProductionTechniqueV1? {
+        guard let value else { return nil }
+        guard let raw = value as? String, let technique = ProductionTechniqueV1(rawValue: raw) else {
+            throw ToolError("techniqueCandidate must be one of: A, B, C.")
+        }
+        return technique
+    }
+
     func compilePrompt(_ editor: EditorViewModel, _ args: [String: Any]) async throws -> ToolResult {
         let intent = try args.requireString("intent")
         let frameRole = args["frameRole"] == nil ? nil : try args.requireString("frameRole")
@@ -2802,13 +2890,17 @@ extension ToolExecutor {
             lighting: args.string("lighting") ?? "",
             style: args.string("style") ?? "",
             shotId: shotId, shot: projection, modelCatalog: isImage ? modelCatalog : .shared, frameRole: frameRole,
-            beforePublication: promptCompilationCheckpoint)
-        let body: [String: Any] = [
+            beforePublication: promptCompilationCheckpoint, steering: try Self.promptSteering(args["steering"]),
+            techniqueCandidate: try Self.techniqueCandidate(args["techniqueCandidate"]))
+        var body: [String: Any] = [
             "compiledPrompt": compiled.text,
             "compileToken": compiled.token,
             "shotId": compiled.binding.shotId,
             "notes": compiled.notes,
         ]
+        if compiled.projection?.techniqueCandidate == true, let technique = compiled.projection?.technique {
+            body["techniqueCandidate"] = technique.rawValue
+        }
         guard let json = Self.jsonString(body) else { return .error("Failed to encode compiled prompt") }
         return .ok(json)
     }
@@ -2899,9 +2991,14 @@ extension ToolExecutor {
 
         let instrumental = args.bool("instrumental") ?? false
         let durationSeconds = args.int("duration") ?? spanSeconds.map { max(1, Int($0.rounded())) }
-        let voice = model.voices != nil ? (args.string("voice") ?? model.defaultVoice) : nil
+        let characterVoice = try Self.characterVoice(args, model: model,
+            dataRoot: editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) })
+        let voice = model.voices != nil ? (args.string("voice") ?? characterVoice?.voice ?? model.defaultVoice) : nil
         let lyrics = model.supportsLyrics ? args.string("lyrics") : nil
         let styleInstructions = model.supportsStyleInstructions ? args.string("styleInstructions") : nil
+        let voiceStability: Double?
+        if let characterVoice { voiceStability = characterVoice.stability }
+        else { voiceStability = try Self.voiceStability(args, model: model) }
         let name = args.string("name")
         let folderId = try resolveFolderId(args, editor: editor)
         let (precompiled, raw) = try await Self.agentPrompt(
@@ -2919,7 +3016,7 @@ extension ToolExecutor {
                 prompt: compiled, voice: voice, lyrics: lyrics,
                 styleInstructions: styleInstructions,
                 instrumental: model.supportsInstrumental ? instrumental : false,
-                durationSeconds: durationSeconds)
+                durationSeconds: durationSeconds, voiceStability: voiceStability)
             var genInput = GenerationInput(
                 prompt: compiled, model: model.id, duration: durationSeconds ?? 0,
                 aspectRatio: "", resolution: nil, voice: params.voice, lyrics: params.lyrics,
@@ -2929,6 +3026,7 @@ extension ToolExecutor {
             genInput.promptProjectKey = precompiled?.binding.projectKey
             genInput.promptShotFingerprint = precompiled?.binding.shotFingerprint
             genInput.referenceVideoAssetIds = persistedVideoReferenceID.map { [$0] }
+            genInput.voiceStability = voiceStability
             return AudioGenerationSubmission.make(
                 genInput: genInput,
                 model: model,

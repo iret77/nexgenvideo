@@ -133,6 +133,12 @@ struct GenerationInput: Codable, Sendable, Equatable {
     var imageMaskURL: String? = nil
     /// Source range an edit consumed. Nil on records written before ranges were recorded.
     var sourceRange: GenerationSourceRange? = nil
+    /// The approved draft take this generation renders as its final (Draft→Final, skill 3.6.0 rule 13).
+    /// Nil for every other generation, and then absent from the encoded bytes.
+    var draftTakeID: String? = nil
+    /// ElevenLabs text-to-speech only: the voice stability the director chose. Nil (never encoded) when the
+    /// voice's stored settings applied.
+    var voiceStability: Double? = nil
 }
 
 struct GenerationSourceRange: Codable, Sendable, Equatable {
@@ -158,6 +164,10 @@ struct GenerationCompileRecipe: Codable, Sendable, Equatable {
     let styleFingerprint: String
     // Optional so recipes without a host medium keep their encoded bytes.
     var medium: String? = nil
+    /// Steered model-owned axes with their recorded reasons (knowledge 3.6.0); nil keeps older bytes.
+    var steering: [PromptSteeringV1]? = nil
+    /// Set when the prompt was compiled as a technique candidate for the director's draft-batch test.
+    var techniqueCandidate: ProductionTechniqueV1? = nil
 }
 
 struct ProductionGenerationRoutingBindingV1: Codable, Sendable, Equatable {

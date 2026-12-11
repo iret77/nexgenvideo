@@ -70,11 +70,19 @@ struct TimelineStyleReviewView: View {
             .reviewAcceptanceProbe("style.begin", state: !busy)
             .disabled(busy)
             if let snapshot, snapshot.home == editor.workingRoot {
+                if snapshot.logsDeviations {
+                    Text("A failed check is off-recipe. You decide: keep it as a deliberate deviation (logged with your reason) or replace the media.")
+                        .foregroundStyle(AppTheme.Text.secondaryColor)
+                }
                 ForEach(snapshot.style.criteria, id: \.auditKey) { criterion in
                     VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
                         Text(criterion.expected).fontWeight(AppTheme.FontWeight.semibold)
                         Text("Evidence: \(criterion.scope.rawValue) · \(criterion.evidenceKind.rawValue)")
                             .foregroundStyle(AppTheme.Text.secondaryColor)
+                        if snapshot.assemblyOnlyKeys.contains(criterion.auditKey) {
+                            Text("Assembly check: reviewed on the cut, never a reason to re-render a take.")
+                                .foregroundStyle(AppTheme.Text.secondaryColor)
+                        }
                         LabeledContent("Finding") {
                             Picker("Finding", selection: Binding<String>(
                                 get: { choices[criterion.auditKey]?.rawValue ?? "unreviewed" },

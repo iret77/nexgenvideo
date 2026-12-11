@@ -1,0 +1,907 @@
+{
+ "schemaVersion": 2,
+ "newVersion": "3.6.0",
+ "newArchiveFilename": "ai-film-production-4.skill",
+ "newArchiveSHA256": "f962bc5b419c68a99046c04f328090d320bb82a4929914bedea0891d4abc29d4",
+ "previousVersion": "3.4",
+ "previousArchiveSHA256": "4827d6da3df7654434bceac3e143ec7172f18833a7a45c693fcf55c68a2cd012",
+ "baselineVersion": "3.1.1-en",
+ "baselineCommit": "0333751214c7af17977dd33f0ba88ba9c352421e",
+ "sectionIdentity": "Entry IDs are sha256(path, heading text, occurrence) prefixes, so an unchanged heading keeps its 3.4 ID; a renamed heading gets a new ID and is paired in `renamed`.",
+ "sectionTotals": {
+  "unchanged": 138,
+  "changed": 143,
+  "renamed": 16,
+  "added": 9,
+  "removed": 0
+ },
+ "files": [
+  {
+   "path": "LICENSE",
+   "statusVs34": "unchanged",
+   "sha256_34": "f303d9dd21d9d85d46b01095001baf21ea4eeb2d5662593e4044859acb4dda94",
+   "bytes_34": 1063,
+   "sha256_360": "f303d9dd21d9d85d46b01095001baf21ea4eeb2d5662593e4044859acb4dda94",
+   "bytes_360": 1063,
+   "statusVs311": "not inventoried in 3.1.1 (license recorded as MIT)",
+   "sha256_311": null
+  },
+  {
+   "path": "SKILL.md",
+   "statusVs34": "changed",
+   "sha256_34": "07a442712a06f86a8e75a619da5aadcaf44eca14dc2cde8eba5cbbf53160deec",
+   "bytes_34": 36417,
+   "sha256_360": "79d343beaa635dde8761e1f1f24735f410ec2869017db9c0d83912e316a53aaa",
+   "bytes_360": 40347,
+   "statusVs311": "changed",
+   "sha256_311": "7254e1852ad65d4f7d9e052abe47b0b00d3e0d66704473d2be56aa66909553a9",
+   "sections": {
+    "count34": 11,
+    "count360": 11,
+    "unchanged": [],
+    "changed": [
+     "skill-e95c6b6ec27f",
+     "skill-9ffe468b606c",
+     "skill-4a44d9499c8d",
+     "skill-6642a21f648a",
+     "skill-d730ca46bf0b",
+     "skill-994fe30637cd",
+     "skill-fff4c78a6d2f",
+     "skill-703bc2391669",
+     "skill-7aba262bd322",
+     "skill-8c509e8b725a"
+    ],
+    "renamed": [
+     {
+      "oldID": "skill-4fac30be2012",
+      "oldTitle": "The per-prompt checklist — every new still or video prompt, edit or extension, in this order",
+      "newID": "skill-50f38e3d8cef",
+      "newTitle": "The per-prompt checklist — every new still or video prompt, edit or extension",
+      "contentChanged": true
+     }
+    ],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/agent-models.md",
+   "statusVs34": "changed",
+   "sha256_34": "a75235da01f5cbfb7f203d3050c27189b127e962e65d50a1884989916ea276f2",
+   "bytes_34": 6138,
+   "sha256_360": "869817f6109fe2d3fae40b720ececf981d35150c0c1717bbfd16553cc288f1be",
+   "bytes_360": 11385,
+   "statusVs311": "added after 3.1.1 (first in 3.4)",
+   "sha256_311": null,
+   "sections": {
+    "count34": 4,
+    "count360": 4,
+    "unchanged": [],
+    "changed": [
+     "agent-models-133089c76cc8",
+     "agent-models-20ab701c24f7",
+     "agent-models-a8616804de62",
+     "agent-models-e2150f12d125"
+    ],
+    "renamed": [],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/director-recipes.md",
+   "statusVs34": "changed",
+   "sha256_34": "4f3e596d2660bcd541b054622ce1d9b363a8070aec1fd99718eabf6bc33a5b9c",
+   "bytes_34": 52492,
+   "sha256_360": "f2917d7ead948826ed8e2dce3fbd26212c80826d22e133504a13dc6af9b187a5",
+   "bytes_360": 52735,
+   "statusVs311": "changed",
+   "sha256_311": "00953335ceb1a57516cc0f49834cea0d792033d46161aca02915aedfc0f939db",
+   "sections": {
+    "count34": 48,
+    "count360": 48,
+    "unchanged": [
+     "director-recipes-fa864b103760",
+     "director-recipes-8a360cf04e4a",
+     "director-recipes-3ea4eb837609",
+     "director-recipes-534008e5bc56",
+     "director-recipes-aefaa10f53a2",
+     "director-recipes-236d31505d43",
+     "director-recipes-eec9d98be428",
+     "director-recipes-091af5277834",
+     "director-recipes-ffe08b65f950",
+     "director-recipes-24cac9599a54",
+     "director-recipes-68ec1f6ed38d",
+     "director-recipes-bb715ec26764",
+     "director-recipes-e4ad6f426d40",
+     "director-recipes-c4f13da6233a",
+     "director-recipes-269b82898f83",
+     "director-recipes-5630f6c3cb23",
+     "director-recipes-303ba46bd91d",
+     "director-recipes-8946db934613",
+     "director-recipes-676ca871d8c4",
+     "director-recipes-f10255884495",
+     "director-recipes-9a24973591ec",
+     "director-recipes-2b3767511666",
+     "director-recipes-002a53f1337c",
+     "director-recipes-a25310443715",
+     "director-recipes-af0e1404a8a1",
+     "director-recipes-8cc9f625a1d0",
+     "director-recipes-428ef9659e1e",
+     "director-recipes-456a7fc8952f",
+     "director-recipes-50f79001d21a",
+     "director-recipes-bd1f67d718c9",
+     "director-recipes-57462f67e311",
+     "director-recipes-93d4cea60da6",
+     "director-recipes-63470032fe7c",
+     "director-recipes-dc0ed43a456e",
+     "director-recipes-b353bbc6e2ca",
+     "director-recipes-1573e0df68ba",
+     "director-recipes-707dad7af71f",
+     "director-recipes-7a5845d653e5",
+     "director-recipes-2bddaf771c1c",
+     "director-recipes-0214ad0dc40c",
+     "director-recipes-31c223032c7b",
+     "director-recipes-20d4f2f3a9fa",
+     "director-recipes-66adee4d4bb0",
+     "director-recipes-091fb074492b",
+     "director-recipes-e406a07c48a3",
+     "director-recipes-6f21caedf70d"
+    ],
+    "changed": [
+     "director-recipes-81e938d026df",
+     "director-recipes-20d7579eed5a"
+    ],
+    "renamed": [],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/film-craft.md",
+   "statusVs34": "changed",
+   "sha256_34": "de48aa3c92403670f5cd1b51837c206183c0bc9a7c9287b2c2bef9636dcdcf48",
+   "bytes_34": 13770,
+   "sha256_360": "204cd6864a83451a50910fbaa211bb2447b11e9be7619d973aac4b8ccb053fd9",
+   "bytes_360": 15008,
+   "statusVs311": "changed",
+   "sha256_311": "060a4c95bf5a96c1a2dd192cef24347863758da883c8d95b7b5ef02eace1080e",
+   "sections": {
+    "count34": 10,
+    "count360": 10,
+    "unchanged": [],
+    "changed": [
+     "film-craft-75a9ed8ed8d0",
+     "film-craft-34e3ba884125",
+     "film-craft-4b45699903a8",
+     "film-craft-34906478034d",
+     "film-craft-be14c68f83c1",
+     "film-craft-2fe59608cae9",
+     "film-craft-1941e7dbc0a7",
+     "film-craft-5690118f43cb",
+     "film-craft-a0b4813c7816",
+     "film-craft-46f09b3b77df"
+    ],
+    "renamed": [],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/genre-baselines.md",
+   "statusVs34": "changed",
+   "sha256_34": "5e3a1c95e4e7f55b463c4ad0b5b6a987d99625c051bd6f6655e2508cdd6a9159",
+   "bytes_34": 19759,
+   "sha256_360": "624ef56458aee1c3909aa72081c5d13929a955a0c4a9ca19b6418d419cbf64e8",
+   "bytes_360": 20525,
+   "statusVs311": "changed",
+   "sha256_311": "142c1c78fc483bf134a6345b078df3e5f40442336024cf75576beb0f8a5fa54d",
+   "sections": {
+    "count34": 15,
+    "count360": 15,
+    "unchanged": [
+     "genre-baselines-d1d7fee175c6",
+     "genre-baselines-5d2aca0e4d2a",
+     "genre-baselines-16e2ed4970e6",
+     "genre-baselines-257b9e00feb2",
+     "genre-baselines-bedce636bafd",
+     "genre-baselines-89739f0f5f06",
+     "genre-baselines-631110cd5c2f",
+     "genre-baselines-fba7c684d7d0",
+     "genre-baselines-09791a4ddb97",
+     "genre-baselines-2e86fb41eb39"
+    ],
+    "changed": [
+     "genre-baselines-c1ea9b0b61cc",
+     "genre-baselines-fc0a41b8eecb",
+     "genre-baselines-a3b630716318",
+     "genre-baselines-69e8e2add9cd",
+     "genre-baselines-d1706e309e1f"
+    ],
+    "renamed": [],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/glossary.md",
+   "statusVs34": "changed",
+   "sha256_34": "d6858648e9f04b870b61de687690c13166d9d3875c14a56ea0cfb1c4d4d3f73c",
+   "bytes_34": 7934,
+   "sha256_360": "9a9bf4963f67556826b0707a182b36fb5b7a8e4cc67d620b519511f8399f0dbf",
+   "bytes_360": 8110,
+   "statusVs311": "changed",
+   "sha256_311": "988dd45dc630ed47b2be3a2fc9116415388e36d1d5e2bb42d958fe3226687e3d",
+   "sections": {
+    "count34": 1,
+    "count360": 1,
+    "unchanged": [],
+    "changed": [],
+    "renamed": [
+     {
+      "oldID": "glossary-61f08278b894",
+      "oldTitle": "Glossary — the terms every rule uses (one meaning each)",
+      "newID": "glossary-4c315e1a3c16",
+      "newTitle": "Glossary: the terms every rule uses (one meaning each)",
+      "contentChanged": true
+     }
+    ],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/image-model-logic.md",
+   "statusVs34": "changed",
+   "sha256_34": "655f67f99945397d63d70232189b072e8a2b9fd5152dc635acb319488939c8b1",
+   "bytes_34": 30376,
+   "sha256_360": "3a6d99976066525ff37c2f092ff59b615c8c79250597061e82575d8a1064da89",
+   "bytes_360": 36120,
+   "statusVs311": "changed",
+   "sha256_311": "8739d5194549d6e87255f4c0168431b094c94111fa2fbe69edd34eec4e5f6f2b",
+   "sections": {
+    "count34": 10,
+    "count360": 10,
+    "unchanged": [
+     "image-model-logic-b0518f4b1dae",
+     "image-model-logic-adf2c8799be6",
+     "image-model-logic-c676e5243934"
+    ],
+    "changed": [
+     "image-model-logic-e0ef0d2a47b5",
+     "image-model-logic-d5d42a161955",
+     "image-model-logic-cdadc4ce6e1a",
+     "image-model-logic-d080fd556539",
+     "image-model-logic-d6342d5baea9",
+     "image-model-logic-55d5a6fa238c",
+     "image-model-logic-f9fdbc9a3911"
+    ],
+    "renamed": [],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/pixar-look.md",
+   "statusVs34": "changed",
+   "sha256_34": "ed3921dfd3b1c5a91d5c66b84658192d914191410d71e93cf85a3f2041bc5eaa",
+   "bytes_34": 25395,
+   "sha256_360": "85625f661ca96115cd98f181c7167511806325495afad48c05a9dd1dc0912ed2",
+   "bytes_360": 28872,
+   "statusVs311": "changed",
+   "sha256_311": "dd76e01fd9b52495cba4b7a4da0f4a72ce830477cc4036707cac50302cf357e0",
+   "sections": {
+    "count34": 14,
+    "count360": 14,
+    "unchanged": [
+     "pixar-look-4e12a0564475",
+     "pixar-look-70fc2dc072af",
+     "pixar-look-8d77a7371d87",
+     "pixar-look-dbab5966991e",
+     "pixar-look-b200d5eaccc4",
+     "pixar-look-14f8ed06620b",
+     "pixar-look-96f0389f0642"
+    ],
+    "changed": [
+     "pixar-look-3dfb4e2f19e1",
+     "pixar-look-61bf03e96e25",
+     "pixar-look-d866f797cf8b",
+     "pixar-look-8df617736836",
+     "pixar-look-7fe4492e5b13"
+    ],
+    "renamed": [
+     {
+      "oldID": "pixar-look-8a6443c51889",
+      "oldTitle": "9. Style-forced environment stills WITHOUT a figure (GPT Image 2.5, prompt-only) [PP] — for figure-less GPT Image 2.5 environment stills this template is the single source; style-control §2 holds only the selector and the figure-in-frame structure (image-model rule; never port the Avoid block into a video prompt — ch. 14 third class)",
+      "newID": "pixar-look-832fd3c1466b",
+      "newTitle": "9. Style-forced environment stills WITHOUT a figure (GPT Image, prompt-only) [PP]: for figure-less GPT Image environment stills this template is the single source; style-control §2 holds only the selector and the figure-in-frame structure (image-model rule; never port the Avoid block into a video prompt, ch. 14 third class)",
+      "contentChanged": true
+     },
+     {
+      "oldID": "pixar-look-aa1deace90d1",
+      "oldTitle": "10. Case study: \"Passport Rush\" — Higgsfield's own hybrid previs-to-AI stylized short (Sep 2026) [H-off, P23]",
+      "newID": "pixar-look-2a3e72a3d1b6",
+      "newTitle": "10. Case study: \"Passport Rush\", Higgsfield's own hybrid previs-to-AI stylized short (Sep 2026) [H-off, P23, P70]",
+      "contentChanged": true
+     }
+    ],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/platform-ui-workflows.md",
+   "statusVs34": "changed",
+   "sha256_34": "bec412ccd48645682b39e3b5a6acb2a3ce53a80c655408cc2c34e1d06f8cbba8",
+   "bytes_34": 113006,
+   "sha256_360": "8c81456b153c700c4de05f1d6e4aa61392a97cb744794bf1605e8a6b779cebce",
+   "bytes_360": 163241,
+   "statusVs311": "changed",
+   "sha256_311": "ef865b21ced2acae1be978ce34266260466b8b5f0fba8d74c36a2c5d1b113dd6",
+   "sections": {
+    "count34": 63,
+    "count360": 70,
+    "unchanged": [
+     "platform-ui-workflows-088f56e69ea5",
+     "platform-ui-workflows-e05bd36f731b",
+     "platform-ui-workflows-f08b43869cb6",
+     "platform-ui-workflows-4f332aba3a08",
+     "platform-ui-workflows-7a81d406d07f",
+     "platform-ui-workflows-209503b96ad6",
+     "platform-ui-workflows-343c7a542ef9",
+     "platform-ui-workflows-9713d23643bf",
+     "platform-ui-workflows-9beba4432320",
+     "platform-ui-workflows-515512abfea1",
+     "platform-ui-workflows-4f75cc59b2fd",
+     "platform-ui-workflows-198c6011cbc4",
+     "platform-ui-workflows-a7a01fe7ff2d",
+     "platform-ui-workflows-6d1c8543fe7f",
+     "platform-ui-workflows-bdd9f99a65c1",
+     "platform-ui-workflows-c78c55416084",
+     "platform-ui-workflows-a6aa712b0f76",
+     "platform-ui-workflows-6c53ac7b9a95",
+     "platform-ui-workflows-73ddb8ad512a",
+     "platform-ui-workflows-6d145549a58f",
+     "platform-ui-workflows-844033a310a6",
+     "platform-ui-workflows-195f387f06b0",
+     "platform-ui-workflows-24d0681b06f7",
+     "platform-ui-workflows-fb93dc3c2816",
+     "platform-ui-workflows-66bc7f65e157",
+     "platform-ui-workflows-8eb2851253d7",
+     "platform-ui-workflows-f9a52af0a5b2",
+     "platform-ui-workflows-52f30b7ebbc2",
+     "platform-ui-workflows-c4c6119621b5",
+     "platform-ui-workflows-ddbf62f5ff79",
+     "platform-ui-workflows-3448d298cce3",
+     "platform-ui-workflows-f8fc0cf41f13",
+     "platform-ui-workflows-0ac7dc788cb3",
+     "platform-ui-workflows-2c0734e232e1"
+    ],
+    "changed": [
+     "platform-ui-workflows-2f383afe514d",
+     "platform-ui-workflows-0e80a0108535",
+     "platform-ui-workflows-8ab18c72dcb8",
+     "platform-ui-workflows-34e493e41f4e",
+     "platform-ui-workflows-8a74056524f9",
+     "platform-ui-workflows-3bb5486988c8",
+     "platform-ui-workflows-400efdd7af3d",
+     "platform-ui-workflows-2ad7b9dfa672",
+     "platform-ui-workflows-d9807171d8f5",
+     "platform-ui-workflows-cd8e026d2b43",
+     "platform-ui-workflows-5f31ed5f0a1c",
+     "platform-ui-workflows-bdcf7e38ec4e",
+     "platform-ui-workflows-e02fde049235",
+     "platform-ui-workflows-f5e2173a44a8",
+     "platform-ui-workflows-034df0858abb",
+     "platform-ui-workflows-7f31238fb6a2",
+     "platform-ui-workflows-74dda66fcff8",
+     "platform-ui-workflows-003d4c408cc7",
+     "platform-ui-workflows-c439a214678b",
+     "platform-ui-workflows-985528f70363",
+     "platform-ui-workflows-d6b96025fe1a",
+     "platform-ui-workflows-6280fbb95126",
+     "platform-ui-workflows-4915248649a6",
+     "platform-ui-workflows-0f58e75ff55c",
+     "platform-ui-workflows-4704610b2152"
+    ],
+    "renamed": [
+     {
+      "oldID": "platform-ui-workflows-e30f0350bb1f",
+      "oldTitle": "Current UI & User-Workflow Reference — Higgsfield, fal.ai, Runway, OpenArt, Arcads, ChatGPT",
+      "newID": "platform-ui-workflows-c5979d8ca667",
+      "newTitle": "Current UI & User-Workflow Reference: Higgsfield, fal.ai, Runway, OpenArt, Arcads, ChatGPT, Google, Kling, Dreamina",
+      "contentChanged": true
+     },
+     {
+      "oldID": "platform-ui-workflows-1077e071da97",
+      "oldTitle": "ChatGPT native image generation: ChatGPT Images 2.5",
+      "newID": "platform-ui-workflows-95bb228ede16",
+      "newTitle": "ChatGPT native image generation: ChatGPT Images 2.6",
+      "contentChanged": true
+     },
+     {
+      "oldID": "platform-ui-workflows-253fb6a7aea2",
+      "oldTitle": "Higgsfield MCP tool inventory (`HF-MCP@2026-09-12`)",
+      "newID": "platform-ui-workflows-a1fd6a9c928d",
+      "newTitle": "Higgsfield MCP tool inventory (`HF-MCP@2026-12-09`)",
+      "contentChanged": true
+     },
+     {
+      "oldID": "platform-ui-workflows-ba93278dc53f",
+      "oldTitle": "Higgsfield API (`HF-API@2026-09-18`)",
+      "newID": "platform-ui-workflows-165259a0259d",
+      "newTitle": "Higgsfield API (`HF-API@2026-12-09`; launch facts `HF-API@2026-09-18`)",
+      "contentChanged": true
+     }
+    ],
+    "added": [
+     {
+      "id": "platform-ui-workflows-9c41ded60ef5",
+      "title": "Seedance 2.5 Draft Mode and Flash: the draft tier"
+     },
+     {
+      "id": "platform-ui-workflows-91eaf6c266f6",
+      "title": "Current endpoint families relevant to this skill (`FAL-WEB@2026-12-09`)"
+     },
+     {
+      "id": "platform-ui-workflows-e355d8a827f0",
+      "title": "Third-party models and finishing tools (`RW-WEB@2026-12-09`)"
+     },
+     {
+      "id": "platform-ui-workflows-edf6e4d4cae6",
+      "title": "5b. Google: Flow, Gemini app, Gemini API and Gemini Enterprise Agent Platform"
+     },
+     {
+      "id": "platform-ui-workflows-8d2348f0a307",
+      "title": "Flow (web): modes, edit, credits, regions"
+     },
+     {
+      "id": "platform-ui-workflows-90abaade61a6",
+      "title": "5c. Kling: own web app and API"
+     },
+     {
+      "id": "platform-ui-workflows-434388a80134",
+      "title": "5d. ByteDance first-party Seedance surfaces: Dreamina / CapCut and BytePlus ModelArk"
+     }
+    ],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/platforms-models.md",
+   "statusVs34": "changed",
+   "sha256_34": "9a61d55f350d43e7673b0e49b2ba544dd8a2d239a9edccd89468aeaec48c9257",
+   "bytes_34": 34974,
+   "sha256_360": "65d17bcd73e9e8387c5f6d6361622df5657997797a911422e20f006f64427d8a",
+   "bytes_360": 50264,
+   "statusVs311": "changed",
+   "sha256_311": "2b5dc4b28eb0b51d71bde8c03fe75272627cf8b02abd0e1d3ffbe85c0af5dce2",
+   "sections": {
+    "count34": 12,
+    "count360": 14,
+    "unchanged": [
+     "platforms-models-3e97f30bf3c3",
+     "platforms-models-d2e5478fc807",
+     "platforms-models-1a6e68fa0889",
+     "platforms-models-04a703163e08"
+    ],
+    "changed": [
+     "platforms-models-52171036397f",
+     "platforms-models-3f14b21bc487",
+     "platforms-models-24b428f14d81",
+     "platforms-models-757ed59a159a",
+     "platforms-models-ff88f44fc40a",
+     "platforms-models-0f3e7a60ced5"
+    ],
+    "renamed": [
+     {
+      "oldID": "platforms-models-f509be36cc64",
+      "oldTitle": "Platforms & Cross-Model Profiles: Higgsfield CS, H3, Kling, Veo, Grok (ch. 13, 13b, 21)",
+      "newID": "platforms-models-12cb4c7c8264",
+      "newTitle": "Platforms & Cross-Model Profiles: Higgsfield CS, H3, Kling, Veo, Gemini Omni, Grok (ch. 13, 13b, 21)",
+      "contentChanged": true
+     },
+     {
+      "oldID": "platforms-models-cc21b60dc844",
+      "oldTitle": "21. Cross-model syntax profiles: MiniMax H3, Kling 3.0, Veo 3.1, Grok Imagine",
+      "newID": "platforms-models-3b03db86eb91",
+      "newTitle": "21. Cross-model syntax profiles: MiniMax H3, Kling 3.0, Kling 4.0, Veo 3.1, Gemini Omni, Grok Imagine",
+      "contentChanged": true
+     }
+    ],
+    "added": [
+     {
+      "id": "platforms-models-6dd36106e42f",
+      "title": "Kling 4.0: compact profile"
+     },
+     {
+      "id": "platforms-models-9c3456e3404f",
+      "title": "Gemini Omni 1.2 Flash: compact profile"
+     }
+    ],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/post-audio-legal.md",
+   "statusVs34": "changed",
+   "sha256_34": "8af2fbf9c9c230286c7ecacff7ada1ab975cd969c7be16b6383566d2394291a0",
+   "bytes_34": 24191,
+   "sha256_360": "35d60ac78b3f41d617c6ebca10e5356e13ae3b2abde120e6f397667f42c9197b",
+   "bytes_360": 38813,
+   "statusVs311": "changed",
+   "sha256_311": "52ded38a36da1e34a9c0bb61e99811cd7c20f9f8e79040b0442621ed9b4d2aa5",
+   "sections": {
+    "count34": 5,
+    "count360": 5,
+    "unchanged": [],
+    "changed": [
+     "post-audio-legal-5f341753096a",
+     "post-audio-legal-8c72f9e07ed6",
+     "post-audio-legal-a502592e3e20",
+     "post-audio-legal-94e3696388e5",
+     "post-audio-legal-60a38c77eb53"
+    ],
+    "renamed": [],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/production-bible.md",
+   "statusVs34": "changed",
+   "sha256_34": "de4f3be40e77ccafe19137826225fba259fbfe3ced672b3e85a50ce4d9a7c8c6",
+   "bytes_34": 21686,
+   "sha256_360": "08e3f8a0d9522ad9340bc94cb2fb5ca429415224cf3e9996560dbc56470a2961",
+   "bytes_360": 21767,
+   "statusVs311": "changed",
+   "sha256_311": "c0d54bf5c952cd4c43503d96f839cd1c879026cdcfe0da678bf8155a5adcddfa",
+   "sections": {
+    "count34": 6,
+    "count360": 6,
+    "unchanged": [
+     "production-bible-ae2887b6d244",
+     "production-bible-547661ab8807",
+     "production-bible-a928803c934f",
+     "production-bible-a5212ed9d2b1",
+     "production-bible-13810b84093e"
+    ],
+    "changed": [
+     "production-bible-667a50553a3f"
+    ],
+    "renamed": [],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/production-pipeline.md",
+   "statusVs34": "changed",
+   "sha256_34": "ec7bc5326b754edf4bb0fae3fa3e5adb29c7f09f64c846725f9507a941b95aaf",
+   "bytes_34": 81773,
+   "sha256_360": "cc965825ad1cd12376762e2bb0eae13387be7e36ac313d73c21407bf6f6108f7",
+   "bytes_360": 98577,
+   "statusVs311": "changed",
+   "sha256_311": "da33025559434fb6ed2432fd81a56fa654fb818eaac37bb3e7dd6c85f6d9fcc6",
+   "sections": {
+    "count34": 18,
+    "count360": 18,
+    "unchanged": [
+     "production-pipeline-af56cbd1d022",
+     "production-pipeline-aaebc7a864b0"
+    ],
+    "changed": [
+     "production-pipeline-801a747611f6",
+     "production-pipeline-977f2cc9b7a8",
+     "production-pipeline-c9dcaf2e440c",
+     "production-pipeline-82691d259b22",
+     "production-pipeline-927f8cce6c0d",
+     "production-pipeline-71f613ef5f3a",
+     "production-pipeline-41d34a736db8",
+     "production-pipeline-f3c9e25a0e6d",
+     "production-pipeline-cedd6cbc4d11",
+     "production-pipeline-0aef1e6e09c2",
+     "production-pipeline-12e434d8e915",
+     "production-pipeline-73771d7763ea",
+     "production-pipeline-ecbf8f1a4a66",
+     "production-pipeline-23a605f3d8d5",
+     "production-pipeline-a86c95843964",
+     "production-pipeline-28e3e538328e"
+    ],
+    "renamed": [],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/renderability.md",
+   "statusVs34": "changed",
+   "sha256_34": "8b20e7bd717598f4ec97e6f9f9a6d64dac88f51b32bebb83be8d32d814d17818",
+   "bytes_34": 18418,
+   "sha256_360": "2e25d7931fdbd7417c5948840ed9387a5b2cd88fe40aaf04fb7efb0457d2ee71",
+   "bytes_360": 30489,
+   "statusVs311": "changed",
+   "sha256_311": "66454be45861e1d1959a715b1d276ab885423d5bbde170e770815734b8854bd5",
+   "sections": {
+    "count34": 8,
+    "count360": 8,
+    "unchanged": [
+     "renderability-bc106fd1a218",
+     "renderability-dd52d42341f8",
+     "renderability-2e28105ca370"
+    ],
+    "changed": [
+     "renderability-fd4bc8d94664",
+     "renderability-81bec1d2ecf4",
+     "renderability-b79d484df322",
+     "renderability-32486f234644",
+     "renderability-6790d7e0229e"
+    ],
+    "renamed": [],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/sources.md",
+   "statusVs34": "changed",
+   "sha256_34": "26bc6497f32d81a77e025d37737ea97d7bd450f0771d3adbaf46af7972bc024c",
+   "bytes_34": 34231,
+   "sha256_360": "7261553240a17cacbcebddc56f4c5f8be03368a951189cab29d42f70b2b6d332",
+   "bytes_360": 80736,
+   "statusVs311": "changed",
+   "sha256_311": "d02893227474798cd6251b67c4f8468c9a294383b369b6638bf9f779db76e8cf",
+   "sections": {
+    "count34": 1,
+    "count360": 1,
+    "unchanged": [],
+    "changed": [
+     "sources-1599c8413d5d"
+    ],
+    "renamed": [],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/story-structures.md",
+   "statusVs34": "changed",
+   "sha256_34": "592422144b4d02ef1562b9293f0eb65803f05eb7794a48dceb1be9270c7a4293",
+   "bytes_34": 24258,
+   "sha256_360": "f7da5e14f6e114c3540a3d4346a756391f461bef0b08ebe6787c5dfea093db45",
+   "bytes_360": 25657,
+   "statusVs311": "changed",
+   "sha256_311": "a1c99ee2dc1defd604312f711aaedbdd01072fdc9672d574802d27697b26a131",
+   "sections": {
+    "count34": 10,
+    "count360": 10,
+    "unchanged": [
+     "story-structures-a0bfaa4836fe",
+     "story-structures-400effcf2786",
+     "story-structures-f538a0f25a38"
+    ],
+    "changed": [
+     "story-structures-aad78a9d801f",
+     "story-structures-c495ceb9495d",
+     "story-structures-9c8cae9b7a28",
+     "story-structures-2c3896843feb"
+    ],
+    "renamed": [
+     {
+      "oldID": "story-structures-51392f2ada9b",
+      "oldTitle": "23e. Masters' rules (sourced pearls — apply as lints, don't recite)",
+      "newID": "story-structures-394928d59d35",
+      "newTitle": "23e. Masters' rules (sourced pearls: offer as lints, don't recite)",
+      "contentChanged": true
+     },
+     {
+      "oldID": "story-structures-e9aec4ad463c",
+      "oldTitle": "23g. The causal chain — doctrine and the mandatory change lint",
+      "newID": "story-structures-50c5cfef8b6b",
+      "newTitle": "23g. The causal chain: doctrine and the change lint on the agent's own proposals",
+      "contentChanged": true
+     },
+     {
+      "oldID": "story-structures-eddf65524977",
+      "oldTitle": "The change lint — run on EVERY proposed script/treatment/beat change, before the proposal is offered",
+      "newID": "story-structures-cf85ef2d4de7",
+      "newTitle": "The change lint: run on every script/treatment/beat change the agent proposes, before it is offered",
+      "contentChanged": true
+     }
+    ],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/style-control.md",
+   "statusVs34": "changed",
+   "sha256_34": "ad253f19b4047f6269298a910a96eca1156d9bab18b3a449bbbc300821e4be84",
+   "bytes_34": 69694,
+   "sha256_360": "f8a2497218a47951e728de5bf273c8e034b3df43a854cf8f35ba0f260b25a0ef",
+   "bytes_360": 77075,
+   "statusVs311": "changed",
+   "sha256_311": "afb05c11b660bf5612c66d3a3076efadb9ae73fcf08a74978a1f620a3229191a",
+   "sections": {
+    "count34": 23,
+    "count360": 23,
+    "unchanged": [
+     "style-control-0aee458e2e36",
+     "style-control-70d9cde3e1c7",
+     "style-control-b1dafd2b75fa",
+     "style-control-5b13b96c6d26",
+     "style-control-dfb02b42ce1b",
+     "style-control-c5de6643d8f9",
+     "style-control-229b9a58a150"
+    ],
+    "changed": [
+     "style-control-6122735217c5",
+     "style-control-356057ed3ad4",
+     "style-control-2d50fb8a3092",
+     "style-control-a85d052276bb",
+     "style-control-517ab4a6a872",
+     "style-control-ecd6d33ddf3f",
+     "style-control-6697ad16ff1f",
+     "style-control-db32f7c1cf4b",
+     "style-control-48ca78c38391",
+     "style-control-52ed3c5b1375",
+     "style-control-ec0ab67d7578",
+     "style-control-3e2b00738eb7",
+     "style-control-e171f0256b13"
+    ],
+    "renamed": [
+     {
+      "oldID": "style-control-4efb3f3c48bd",
+      "oldTitle": "2. GPT Image 2.5 — style mechanics",
+      "newID": "style-control-c606f936093c",
+      "newTitle": "2. GPT Image 2.6/2.5: style mechanics",
+      "contentChanged": true
+     },
+     {
+      "oldID": "style-control-74cde42afbb5",
+      "oldTitle": "Which GPT Image 2.5 structure to use (selector — read before writing any stylized still)",
+      "newID": "style-control-c4df41ac5a1c",
+      "newTitle": "Which GPT Image structure to use (selector: read before writing any stylized still)",
+      "contentChanged": false
+     },
+     {
+      "oldID": "style-control-3dad3c905b8d",
+      "oldTitle": "3. Nano Banana Pro — style mechanics",
+      "newID": "style-control-8bb93c0ce714",
+      "newTitle": "3. Nano Banana (Pro, 2.1, 3): style mechanics",
+      "contentChanged": true
+     }
+    ],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/video-prompting.md",
+   "statusVs34": "changed",
+   "sha256_34": "aa7bb73f99ddec883f2064f7efc4ffefe31eebbb2861cdd5c69d4a475e6a09f4",
+   "bytes_34": 102112,
+   "sha256_360": "69864a28fc48ea058adf1f7054b316160327645149c2c9122750d4f046f1bc8c",
+   "bytes_360": 132143,
+   "statusVs311": "changed",
+   "sha256_311": "02a64c20d28f15d0509d03067c049696469fbefd022324eed56dc56f42d26c0e",
+   "sections": {
+    "count34": 18,
+    "count360": 18,
+    "unchanged": [
+     "video-prompting-c7d964ae4227",
+     "video-prompting-4acb7d6c303e",
+     "video-prompting-fed1759f1d4c",
+     "video-prompting-2cf3864c77c0"
+    ],
+    "changed": [
+     "video-prompting-d576683e0d76",
+     "video-prompting-711dce0e97b1",
+     "video-prompting-45cad1eb4005",
+     "video-prompting-ed9efcd3ec50",
+     "video-prompting-c1200244ee09",
+     "video-prompting-e1d9c1b8d56d",
+     "video-prompting-7534694e8198",
+     "video-prompting-98ffd7f2e902",
+     "video-prompting-d59dfeab629e",
+     "video-prompting-2754d80e7b56",
+     "video-prompting-70952046f7e4",
+     "video-prompting-2b0d34105a77",
+     "video-prompting-0102beeec7ea",
+     "video-prompting-c6e17974822b"
+    ],
+    "renamed": [],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/worked-example.md",
+   "statusVs34": "changed",
+   "sha256_34": "e78a35807ba68381cb637daa81a00489432d411eaa6dfbbbbbc17cb9938cd2fa",
+   "bytes_34": 26613,
+   "sha256_360": "7622b8e082b7fbddb7e04422795a64e4623328ddb2ad3c3f4d5e9eb8f2fd93e8",
+   "bytes_360": 27022,
+   "statusVs311": "changed",
+   "sha256_311": "913eab60c320941f3dc62731bb747b1d7ca9027c37ceef5151fea0b7fa9d8212",
+   "sections": {
+    "count34": 9,
+    "count360": 9,
+    "unchanged": [
+     "worked-example-9e28c5f64d74",
+     "worked-example-43df1c5b22dd",
+     "worked-example-b99dd77170c4",
+     "worked-example-4b2bca7e1540",
+     "worked-example-dcf17273fe29",
+     "worked-example-64ac593792ca",
+     "worked-example-4cd81227c749"
+    ],
+    "changed": [
+     "worked-example-bc1a9a0ed650",
+     "worked-example-469ea2191fac"
+    ],
+    "renamed": [],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/workflows.md",
+   "statusVs34": "changed",
+   "sha256_34": "d23496bff663c149b8165067301fad7ce2fe66faab6216b3390463312f89cee8",
+   "bytes_34": 32276,
+   "sha256_360": "533208d6e6299a538ea7bc0712899bbd5e83034cecafaf87788217ef0ea5c57f",
+   "bytes_360": 38810,
+   "statusVs311": "changed",
+   "sha256_311": "4bc4176ed8ff355414d72398014fa937bbd7ab51353da301848fd1fea4b22122",
+   "sections": {
+    "count34": 11,
+    "count360": 11,
+    "unchanged": [
+     "workflows-ab29f1f6912b",
+     "workflows-fff4e8cfd94f",
+     "workflows-001cfe4a44ad"
+    ],
+    "changed": [
+     "workflows-5c975e1e880b",
+     "workflows-4b5442ad5eed",
+     "workflows-aeeae1132d48",
+     "workflows-d6677e43272a",
+     "workflows-9c2dd159139e",
+     "workflows-e7462883f0a4",
+     "workflows-40add98e8b42",
+     "workflows-f0c855322923"
+    ],
+    "renamed": [],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "scripts/lint_prompt.py",
+   "statusVs34": "added",
+   "sha256_34": null,
+   "bytes_34": null,
+   "sha256_360": "4bd1699348891b0d5247f6c77d199bc8f44f2667bcc123f4a587d232b01fb265",
+   "bytes_360": 17859,
+   "statusVs311": "added",
+   "sha256_311": null
+  },
+  {
+   "path": "README.md",
+   "statusVs34": "absent from both the 3.4 and the 3.6.0 archive",
+   "sha256_34": null,
+   "bytes_34": null,
+   "sha256_360": null,
+   "bytes_360": null,
+   "statusVs311": "present only in the 3.1.1 repository snapshot",
+   "sha256_311": "9e11b4dd5ced60a235f8ee49037960f7487b6e7ac797edc92f851ec7c792b781"
+  }
+ ],
+ "notes": [
+  "All 20 Markdown files changed between 3.4 and 3.6.0; LICENSE is byte-identical; scripts/lint_prompt.py is new.",
+  "The archive filename ends in -4; the version is taken from SKILL.md (v3.6.0 · 2026-12).",
+  "README.md is absent from both supplied archives and is not reconstructed.",
+  "3.1.1 hashes come from the 3.1.1 snapshot inventory (repository commit recorded there); 3.1.1 entry IDs use a different ID scheme and are not comparable."
+ ]
+}

@@ -191,6 +191,7 @@ enum ModelCapabilityResearchSourceAuthority {
     ]
 
     static let modelOwnerHosts: [String: Set<String>] = [
+        "bria-fibo": ["bria.ai"],
         "eleven-music": ["elevenlabs.io"],
         "elevenlabs": ["elevenlabs.io"],
         "flux": ["bfl.ai"],
