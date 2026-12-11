@@ -74,7 +74,8 @@ struct PhaseWorkActivity: Equatable {
         let total: Int
 
         var fraction: Double { Double(completed) / Double(total) }
-        var text: String { String(localized: "\(completed) of \(total)") }
+        /// Counted like the activity card: the stage in progress, e.g. "Stage 3 of 8".
+        var text: String { AgentStageProgress(completed: completed, total: total)?.label ?? "" }
 
         /// A determinate count only when the runner reports a total; the completed count stays within it.
         static func reported(completed: Int, total: Int) -> Self? {

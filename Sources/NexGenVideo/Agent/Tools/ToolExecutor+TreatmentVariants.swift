@@ -1,0 +1,15 @@
+import Foundation
+
+extension ToolExecutor {
+    func recordStoryVariantsTool(_ editor: EditorViewModel, _ args: [String: Any]) async throws -> ToolResult {
+        let variants = try TreatmentVariants.parse(args)
+        let root = try resolveDataRoot(args, editor: editor)
+        try editor.pipelineAgentHarness.guardStoryVariants(editor: editor, dataRoot: root)
+        try variants.save(dataRoot: root)
+        await editor.refreshEngineState()
+        let options = variants.variants.map { "\($0.id) “\($0.title)”" }.joined(separator: ", ")
+        return .ok("Recorded \(variants.variants.count) story variants; the Treatment workspace shows them as cards. "
+            + "Now call show_dialog with workflowDecision=treatment_variant: one single-select treatment_variant section "
+            + "with allowsCustom true and exactly these options in order: \(options). Then STOP and wait for the choice.")
+    }
+}

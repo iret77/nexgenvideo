@@ -74,6 +74,8 @@ actor MCPProviderClient {
     private var modernToolsExpireAt: Date?
     private var toolSchemaChecks: [ProviderToolSchemaCheck] = []
     private let legacyTransportFactory: (@Sendable (URL, String?) -> HTTPClientTransport)?
+    /// Present for an OAuth-backed bearer that can be renewed after the server rejects it.
+    private let bearerCredential: MCPBearerCredential?
     private var connectingLegacyClient: Client?
     private var connectionGeneration = UUID()
 
@@ -84,11 +86,19 @@ actor MCPProviderClient {
 
     private struct ModernFallback: Error {}
 
+    /// `renewBearer` answers a bearer the server rejected with HTTP 401 with a new one, or nil when
+    /// none is available; see `MCPBearerCredential` for the once-per-request limit.
     init(config: Config, urlSession: URLSession = .shared,
-         legacyTransportFactory: (@Sendable (URL, String?) -> HTTPClientTransport)? = nil) {
+         legacyTransportFactory: (@Sendable (URL, String?) -> HTTPClientTransport)? = nil,
+         renewBearer: (@Sendable (_ rejected: String) async -> String?)? = nil) {
         self.config = config
         self.urlSession = urlSession
         self.legacyTransportFactory = legacyTransportFactory
+        if let renewBearer, let token = config.bearerToken, !token.isEmpty {
+            bearerCredential = MCPBearerCredential(token: token, renew: renewBearer)
+        } else {
+            bearerCredential = nil
+        }
     }
 
     private func connectedLegacyClient() async throws -> Client {
@@ -98,7 +108,9 @@ actor MCPProviderClient {
         let client = Client(name: "nexgen", version: "1.0.0")
         let transport: HTTPClientTransport
         if let legacyTransportFactory {
-            transport = legacyTransportFactory(config.endpoint, config.bearerToken)
+            transport = legacyTransportFactory(config.endpoint, bearerCredential?.currentToken ?? config.bearerToken)
+        } else if let bearerCredential {
+            transport = HTTPClientTransport(endpoint: config.endpoint, authorizer: bearerCredential)
         } else if let token = config.bearerToken, !token.isEmpty {
             transport = HTTPClientTransport(endpoint: config.endpoint, requestModifier: { request in
                 var request = request
@@ -714,30 +726,20 @@ actor MCPProviderClient {
         ) {
             request.setValue(value, forHTTPHeaderField: header)
         }
-        if let token = config.bearerToken, !token.isEmpty {
-            request.setValue(
-                "Bearer \(token)",
-                forHTTPHeaderField: "Authorization"
-            )
-        }
-        let data: Data
-        let response: HTTPURLResponse
-        do {
-            let result = try await performHTTPRequest(
+        let sentToken = bearerCredential?.currentToken ?? config.bearerToken
+        var exchange = try await performModernHTTP(request, bearer: sentToken, onDispatched: onDispatched)
+        // A rejected bearer is renewed once and the same request sent once more; its dispatch was
+        // already reported for the first attempt.
+        if exchange.response.statusCode == 401, let bearerCredential, let sentToken, !sentToken.isEmpty,
+           await bearerCredential.renewAfterRejection(of: sentToken) {
+            try Task.checkCancellation()
+            exchange = try await performModernHTTP(
                 request,
-                onDispatched: onDispatched
+                bearer: bearerCredential.currentToken,
+                onDispatched: nil
             )
-            data = result.0
-            guard let httpResponse = result.1 as? HTTPURLResponse else {
-                throw ClientError.toolFailed(
-                    "The provider MCP returned a non-HTTP response."
-                )
-            }
-            response = httpResponse
-        } catch {
-            if Task.isCancelled { throw CancellationError() }
-            throw error
         }
+        let (data, response) = exchange
 
         do {
             let result = try MCP20260728.decodeResponse(
@@ -760,6 +762,35 @@ actor MCPProviderClient {
                Self.shouldFallbackToLegacy(after: error) {
                 throw ModernFallback()
             }
+            throw error
+        }
+    }
+
+    private func performModernHTTP(
+        _ request: URLRequest,
+        bearer: String?,
+        onDispatched: (@MainActor @Sendable () -> Void)?
+    ) async throws -> (data: Data, response: HTTPURLResponse) {
+        var request = request
+        if let bearer, !bearer.isEmpty {
+            request.setValue(
+                "Bearer \(bearer)",
+                forHTTPHeaderField: "Authorization"
+            )
+        }
+        do {
+            let result = try await performHTTPRequest(
+                request,
+                onDispatched: onDispatched
+            )
+            guard let httpResponse = result.1 as? HTTPURLResponse else {
+                throw ClientError.toolFailed(
+                    "The provider MCP returned a non-HTTP response."
+                )
+            }
+            return (result.0, httpResponse)
+        } catch {
+            if Task.isCancelled { throw CancellationError() }
             throw error
         }
     }

@@ -41,20 +41,35 @@ actor ElevenLabsClient {
 
     // MARK: - Generation
 
-    /// POST /v1/text-to-speech/{voice_id} — body { text, model_id }, returns audio bytes.
+    /// POST /v1/text-to-speech/{voice_id} — body { text, model_id, voice_settings? }, returns audio bytes.
+    /// `stability` is the director's performance choice; nil sends no voice settings, so the voice's stored
+    /// settings apply. The client never sets a value of its own.
     func textToSpeech(
         text: String,
         voiceName: String,
-        modelID: String = ElevenLabsClient.curatedTTSModelID
+        modelID: String = ElevenLabsClient.curatedTTSModelID,
+        stability: Double? = nil
     ) async throws -> Audio {
         let voiceId: String
+        let body: [String: Any]
         // No generation request has been sent yet, so nothing can still run at ElevenLabs.
-        do { voiceId = try await resolveVoiceId(named: voiceName) }
-        catch { throw ProviderRunEndedError(message: error.localizedDescription) }
-        return try await post(
-            path: "text-to-speech/\(voiceId)",
-            body: ["text": text, "model_id": modelID]
-        )
+        do {
+            body = try Self.textToSpeechBody(text: text, modelID: modelID, stability: stability)
+            voiceId = try await resolveVoiceId(named: voiceName)
+        } catch { throw ProviderRunEndedError(message: error.localizedDescription) }
+        return try await post(path: "text-to-speech/\(voiceId)", body: body)
+    }
+
+    /// The text-to-speech request body. `voice_settings.stability` is present only when the director chose a value.
+    static func textToSpeechBody(text: String, modelID: String, stability: Double?) throws -> [String: Any] {
+        var body: [String: Any] = ["text": text, "model_id": modelID]
+        if let stability {
+            guard stability.isFinite else {
+                throw GenerationBackendError.transport("The voice stability must be a finite number.")
+            }
+            body["voice_settings"] = ["stability": stability]
+        }
+        return body
     }
 
     /// POST /v1/sound-generation — body { text, duration_seconds? (0.5–30, nil = auto) }.

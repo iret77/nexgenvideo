@@ -35,7 +35,8 @@ final class PageScrollingPlayerView: AVPlayerView {
 
     override func scrollWheel(with event: NSEvent) {
         guard let page = enclosingScrollView,
-              wheelRouting.scrollsPage(phase: event.phase, deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY)
+              wheelRouting.scrollsPage(phase: event.phase, momentumPhase: event.momentumPhase,
+                  deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY)
         else {
             super.scrollWheel(with: event)
             return
@@ -44,17 +45,23 @@ final class PageScrollingPlayerView: AVPlayerView {
     }
 }
 
-/// Vertical wheel input scrolls the page; a trackpad gesture keeps the axis it started with.
+/// Vertical wheel input scrolls the page; a trackpad gesture and its momentum keep the axis the gesture started with.
 struct PlayerWheelRouting {
     private var gestureScrollsPage: Bool?
 
-    mutating func scrollsPage(phase: NSEvent.Phase, deltaX: CGFloat, deltaY: CGFloat) -> Bool {
+    mutating func scrollsPage(phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, deltaX: CGFloat, deltaY: CGFloat) -> Bool {
         let vertical = abs(deltaY) >= abs(deltaX)
+        if !momentumPhase.isEmpty {
+            let scrollsPage = gestureScrollsPage ?? vertical
+            if momentumPhase.contains(.ended) || momentumPhase.contains(.cancelled) { gestureScrollsPage = nil }
+            return scrollsPage
+        }
         guard !phase.isEmpty else { return vertical }
         if phase.contains(.mayBegin) || phase.contains(.began) { gestureScrollsPage = nil }
         if gestureScrollsPage == nil, deltaX != 0 || deltaY != 0 { gestureScrollsPage = vertical }
         let scrollsPage = gestureScrollsPage ?? true
-        if phase.contains(.ended) || phase.contains(.cancelled) { gestureScrollsPage = nil }
+        // An ended gesture keeps its axis for the momentum events that follow lift-off.
+        if phase.contains(.cancelled) { gestureScrollsPage = nil }
         return scrollsPage
     }
 }

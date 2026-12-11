@@ -17,15 +17,14 @@ extension ToolExecutor {
 
         let index = ModelCatalogOverview.index(catalog: modelCatalog, activation: providerActivation())
         let state = ModelSetupState(index: index, choices: modelSetupChoices(), protectedIDs: [])
-        let choices = ProjectModelRouting.choices(for: task, state: state, isEnabled: { self.isModelEnabled($0) })
+        let choices = ProjectModelRouting.choices(for: task, state: state)
         let modelID = modelCatalog.internalId(forLogical: requested)
         guard choices.contains(modelID) else {
             if choices.isEmpty {
                 throw ToolError("No usable model serves \(task.rawValue). Ask the user to activate a provider in Settings → Providers.")
             }
-            throw ToolError("Model '\(requested)' can't be used for \(task.rawValue). Usable models: "
-                + choices.map(ModelCatalog.deriveLogicalId).joined(separator: ", ")
-                + ". A model outside the user's setups must first be added in Settings → Models.")
+            throw ToolError("Model '\(requested)' can't run \(task.rawValue) with the connected providers. Runnable models: "
+                + choices.map(ModelCatalog.deriveLogicalId).joined(separator: ", ") + ".")
         }
         let route = ProjectModelRouting.route(
             for: task, preferences: editor.projectModelPreferences, state: state, isEnabled: { self.isModelEnabled($0) }

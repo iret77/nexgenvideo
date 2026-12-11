@@ -22,7 +22,7 @@ enum GenerationTask: String, Codable, Sendable, CaseIterable, Identifiable {
     case voiceChange = "voice_change"
     case stemSeparation = "stem_separation"
 
-    enum Medium: String, Sendable {
+    enum Medium: String, Codable, Sendable {
         case image
         case video
         case audio

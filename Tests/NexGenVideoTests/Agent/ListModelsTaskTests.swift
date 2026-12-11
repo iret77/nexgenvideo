@@ -66,12 +66,13 @@ struct ListModelsTaskTests {
         ids.map(ModelCatalog.deriveLogicalId)
     }
 
-    @Test("a task lists its automatic setup in order, the first model as default, with mode and reason")
+    @Test("a task lists its automatic setup as the pool to pick from by fit, with mode and reason")
     func automaticSetup() async throws {
         let response = try await body(try harness(), ["task": "video_from_text"])
         #expect(response["task"] as? String == "video_from_text")
         #expect(ids(response) == Self.logical(Self.automatic))
-        #expect(models(response).map { $0["default"] as? Bool == true } == [true, false, false, false])
+        #expect(models(response).allSatisfy { $0["default"] == nil })
+        #expect(response["choice"] as? String == "fit")
         let setup = try #require(response["setup"] as? [String: Any])
         #expect(setup["mode"] as? String == "automatic")
         #expect((setup["reason"] as? String)?.isEmpty == false)
@@ -82,7 +83,8 @@ struct ListModelsTaskTests {
         #expect(seedance["kind"] as? String == "model")
         #expect(seedance["capabilityTags"] as? [String] == ["native_audio"])
         #expect(seedance["offerings"] is [Any], "a task answer carries each model's capabilities")
-        #expect((response["pick"] as? String)?.contains("models[0]") == true)
+        let pick = try #require(response["pick"] as? String)
+        #expect(pick.contains("Pick by fit") && pick.contains("propose_model") && !pick.contains("models[0]"))
     }
 
     @Test("while discovery runs, every call answers at once from the current catalog and names unfinished providers")
@@ -117,7 +119,32 @@ struct ListModelsTaskTests {
         #expect(setup["mode"] as? String == "manual")
         #expect(response["skipped"] as? [String] == ["runway-gone"])
         #expect(ids(response) == ["veo3", "bytedance/seedance-2.0/text-to-video"])
-        #expect(models(response).first?["default"] as? Bool == true)
+        #expect(response["choice"] as? String == "fit")
+    }
+
+    @Test("needs ranks the setup by the knowledge tags a request depends on and reports each model's fit")
+    func needsRankTheSetup() async throws {
+        let order = ["fal-ai/veo3", "fal-ai/kling-video/v2.5-turbo/pro/text-to-video", "bytedance/seedance-2.5/text-to-video"]
+        let tools = try harness(choices: ModelSetupChoices(manual: [.videoFromText: order]), enabled: Set(order))
+        let plain = try await body(tools, ["task": "video_from_text"])
+        #expect(ids(plain) == Self.logical(order), "without needs the setup keeps its order")
+        let ranked = try await body(tools, ["task": "video_from_text", "needs": ["native-audio"]])
+        #expect(ids(ranked).first == "bytedance/seedance-2.5/text-to-video",
+                "the model whose card covers the need leads")
+        #expect(models(ranked).first?["fit"] as? [String] == ["native-audio"])
+        let wide = await tools.runRaw("list_models", args: ["needs": ["native-audio"]])
+        #expect(wide.isError, "needs ranks one use case")
+    }
+
+    @Test("agent instructions and tool descriptions pick by fit and never default to models[0]")
+    func instructionsPickByFit() throws {
+        let instructions = AgentInstructions.serverInstructions
+        #expect(!instructions.contains("models[0]"))
+        #expect(instructions.contains("pick from the setup by fit") && instructions.contains("never by price"))
+        for name in [ToolName.listModels, .proposeModel] {
+            let definition = try #require(ToolDefinitions.all.first { $0.name == name })
+            #expect(!definition.description.contains("models[0]"), "\(name)")
+        }
     }
 
     @Test("a manual setup without a runnable model answers with the automatic choice and says so")
@@ -138,7 +165,8 @@ struct ListModelsTaskTests {
         #expect(models(audio).map { $0["inSetup"] as? Bool } == [true, true, false])
         #expect(models(audio).map { $0["usable"] as? Bool } == [true, true, false])
         #expect(models(audio).allSatisfy { ($0["capabilityTags"] as? [String])?.contains("native_audio") == true })
-        #expect((audio["note"] as? String)?.contains("Settings → Models") == true)
+        #expect((audio["note"] as? String)?.contains("propose_model") == true,
+                "a model outside the setup is proposed to the user, who chooses it for this generation or project")
 
         let premium = try await body(tools, ["task": "video_from_text", "tier": "premium"])
         #expect(ids(premium) == ["kling-video/v2.5-turbo/pro/text-to-video", "bytedance/seedance/v1/pro/text-to-video"])

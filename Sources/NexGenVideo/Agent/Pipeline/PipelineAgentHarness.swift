@@ -278,7 +278,7 @@ final class PipelineAgentHarness {
             if let lyrics = try PipelineRecognizedLyricsContext.prompt(dataRoot: dataRoot, phase: phase, packName: packName) {
                 prompt += "\n\n" + lyrics
             }
-            if let iteration = TakeRepairPlan.runtimeInstructions(phase: phase) {
+            if let iteration = try TakeRepairPlan.runtimeInstructions(phase: phase, dataRoot: dataRoot) {
                 prompt += "\n\n" + iteration
             }
             if let sequenceRepair = PipelineSequenceReviewStore.repairInstructions(
@@ -829,7 +829,7 @@ final class PipelineAgentHarness {
         let phase = coreGatePhases.first { !gates.get($0).approved } ?? "finish"
         let parts = [try ProductionStyleContext.prompt(dataRoot: dataRoot, phase: phase),
                      StoryCausalityContext.prompt(dataRoot: dataRoot, phase: phase),
-                     TakeRepairPlan.runtimeInstructions(phase: phase)].compactMap { $0 }
+                     try TakeRepairPlan.runtimeInstructions(phase: phase, dataRoot: dataRoot)].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
     }
 
@@ -873,10 +873,19 @@ final class PipelineAgentHarness {
             )
         }
         if dialog.workflowDecision == .productionTechnique {
+            guard prepared.packName == "musicvideo" || contract.manifest.contractID == "core.production.v2" else {
+                throw ToolError("The prompting technique belongs to a production workflow that records phase decisions.")
+            }
             try PipelineTechniqueDecision.guardPresentation(dialog, phase: phase, dataRoot: dataRoot)
             return
         }
         guard prepared.packName == "musicvideo" || contract.manifest.contractID == "core.production.v2" else { return }
+        if phase == "brief", dialog.purpose == .chatClarification, dialog.workflowDecision == nil,
+           let answered = PhaseDecisionLedger.repeated(dialog, in: try PhaseDecisionLedger.current(phase: phase, dataRoot: dataRoot)) {
+            throw ToolError(
+                "Already answered in \(PhaseDisplay.label(phase)): “\(answered.question)” = \(answered.answer). Use this answer and do not ask it again; when the user asks to change it, take the new value from their message."
+            )
+        }
         if phase == "treatment", dialog.workflowDecision == .treatmentPath {
             try PipelineTechniqueDecision.requireRecordedBeforeTreatment(dataRoot: dataRoot)
         }
@@ -910,6 +919,15 @@ final class PipelineAgentHarness {
                     "Wait for \(PhaseDisplay.label(running)) to finish before presenting the analysis decision."
                 )
             }
+        case "brief":
+            if dialog.purpose == .chatClarification, BriefResolutionBinding.asksForResolution(dialog) {
+                throw ToolError(
+                    "The Brief's final_resolution is bound to the project resolution set in Project Settings. Do not ask for a resolution or offer resolution options; a change goes through Project Settings."
+                )
+            }
+            if dialog.workflowDecision != nil {
+                throw ToolError("The declared workflow decision is not valid during \(PhaseDisplay.label(phase)).")
+            }
         case "treatment":
             let hasTreatment = !TreatmentStore.versions(dataRoot: dataRoot).isEmpty
             if hasTreatment {
@@ -926,7 +944,9 @@ final class PipelineAgentHarness {
                 treatmentCreationPath = nil
                 return
             }
-            if treatmentCreationPath == nil {
+            let variants = try TreatmentVariants.load(dataRoot: dataRoot)
+            let creationPath = try effectiveTreatmentCreationPath(variants: variants, dataRoot: dataRoot)
+            if creationPath == nil {
                 guard dialog.workflowDecision == .treatmentPath else {
                     throw ToolError(
                         "Before requesting any treatment text, present the Treatment path choice: agent_proposal first (recommended), then user_supplied, with workflowDecision=treatment_path. The user is never required to upload a treatment."
@@ -940,15 +960,32 @@ final class PipelineAgentHarness {
                     "The Treatment path is already chosen. Continue with that path instead of asking again."
                 )
             }
+            if dialog.workflowDecision == .treatmentVariant {
+                guard let variants else {
+                    throw ToolError(
+                        "Record the story variants with record_story_variants first. The user picks between cards visible in the Treatment workspace, never between bare labels."
+                    )
+                }
+                try variants.validateSelectionDialog(dialog)
+                return
+            }
             if dialog.workflowDecision != nil {
                 throw ToolError(
                     "The declared workflow decision is not valid during Treatment."
                 )
             }
-            if treatmentCreationPath == .agentProposal,
+            if creationPath == .agentProposal,
                (dialog.fileIntake != nil || dialog.textField?.multiline == true) {
                 throw ToolError(
                     "The user chose an agent-proposed treatment. Create 2–3 variants from the approved analysis, lyrics, Brief, and Production Design; do not request a treatment upload or long-form treatment text."
+                )
+            }
+            if creationPath == .agentProposal, dialog.sections.contains(where: {
+                if case .choices = $0.kind { return true }
+                return false
+            }) {
+                throw ToolError(
+                    "Choices between story candidates belong in the Treatment workspace. Record them with record_story_variants, then ask with workflowDecision=treatment_variant; do not offer story content as bare labels."
                 )
             }
         case "storyboard":
@@ -980,6 +1017,67 @@ final class PipelineAgentHarness {
                     "The declared workflow decision is not valid during \(PhaseDisplay.label(phase))."
                 )
             }
+        }
+    }
+
+    /// The answered path or recorded variants survive a relaunch, so the path is not asked again.
+    private func effectiveTreatmentCreationPath(variants: TreatmentVariants?, dataRoot: URL) throws -> TreatmentCreationPath? {
+        if let treatmentCreationPath { return treatmentCreationPath }
+        if let answer = try PhaseDecisionLedger.current(phase: "treatment", dataRoot: dataRoot)
+            .first(where: { $0.sectionID == "treatment_path" }) {
+            switch answer.selectedOptionIDs {
+            case ["agent_proposal"]: return .agentProposal
+            case ["user_supplied"]: return .userSupplied
+            case []: return .custom
+            default: break
+            }
+        }
+        return variants == nil ? nil : .agentProposal
+    }
+
+    /// Keeps a clarification answer with its open production phase.
+    func recordPhaseAnswer(_ dialog: AgentDialog, result: AgentDialogResult, editor: EditorViewModel) throws {
+        guard dialog.purpose == .chatClarification,
+              let dataRoot = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return }
+        let prepared = try PipelinePhaseAccess.prepare(
+            dataRoot: dataRoot,
+            declaredPack: editor.declaredPluginName,
+            declaredBinding: editor.declaredPluginBinding,
+            declaredProductionContract: editor.declaredProductionContract
+        )
+        guard let contract = prepared.contract,
+              prepared.packName == "musicvideo" || contract.manifest.contractID == "core.production.v2",
+              let phase = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: prepared.order).nextPhase else { return }
+        if let key = editor.openWorkingCopyKey { try ProjectWorkingCopy.markDirty(key: key) }
+        try PhaseDecisionLedger.record(dialog, result: result, phase: phase, dataRoot: dataRoot)
+        editor.onPipelineChanged?()
+    }
+
+    func guardStoryVariants(editor: EditorViewModel, dataRoot: URL) throws {
+        let prepared = try PipelinePhaseAccess.prepare(
+            dataRoot: dataRoot,
+            declaredPack: editor.declaredPluginName,
+            declaredBinding: editor.declaredPluginBinding,
+            declaredProductionContract: editor.declaredProductionContract
+        )
+        guard let contract = prepared.contract,
+              prepared.packName == "musicvideo" || contract.manifest.contractID == "core.production.v2" else {
+            throw ToolError("Story variants belong to the Treatment phase of a production workflow.")
+        }
+        if let running = editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: dataRoot) {
+            throw ToolError("Wait for \(PhaseDisplay.label(running)) to finish before recording story variants.")
+        }
+        let snapshot = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: prepared.order)
+        guard snapshot.nextPhase == "treatment" else {
+            throw ToolError("Story variants can be recorded only during Treatment.")
+        }
+        guard TreatmentStore.versions(dataRoot: dataRoot).isEmpty else {
+            throw ToolError("A treatment already exists. Offer continue, revise, or restart instead of new variants.")
+        }
+        switch try effectiveTreatmentCreationPath(variants: try TreatmentVariants.load(dataRoot: dataRoot), dataRoot: dataRoot) {
+        case .agentProposal, .custom: return
+        case .userSupplied: throw ToolError("The user supplies this treatment; do not propose variants.")
+        case nil: throw ToolError("Present the Treatment path choice with workflowDecision=treatment_path before recording variants.")
         }
     }
 

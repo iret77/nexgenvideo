@@ -508,3 +508,32 @@ extension ProductionPlanConsumerV1Tests {
         #expect(plan.source(for: shotID) == nil)
     }
 }
+
+extension ProductionPlanConsumerV1Tests {
+    @Test func renderabilityFindingsJoinTheAuditOnlyForKnowledge360() throws {
+        let base = projection(), imported = base.shots[0]
+        let shot = ExecutionShotV1(id: shotID, sourceMode: .generated, startState: imported.startState,
+            endState: imported.endState, primaryAction: imported.primaryAction, camera: .init(movementID: "static"),
+            renderability: .yellow, risks: ["empty_vehicle_or_room"], rescue: "Cut to the driver's reaction.",
+            acceptance: imported.acceptance,
+            generationRequirement: .init(modalityID: "image", modeIDs: [ShotDeliveryModeResolverV1.timelineAnimatedStillModeID],
+                                         visibleEntityCount: 0))
+        let plan = ProductionPlanProjectionV1(header: base.header, timebase: base.timebase, mode: base.mode,
+            executionPlan: .init(id: "plan", projectID: "fixture", creativeContext: base.executionPlan.creativeContext, shots: [shot]),
+            timings: base.timings, sourceBindings: [], draftReference: base.draftReference,
+            storyboardReference: base.storyboardReference, editorialBindings: base.editorialBindings)
+        let unpinned = try ProductionPlanAuditV1.run(projection: plan, timing: timing(),
+            profileIDs: [.generativeFilm], routes: .init(routesByShotID: [:]))
+        let legacy = try ProductionPlanAuditV1.run(projection: plan, timing: timing(),
+            profileIDs: [.generativeFilm], routes: .init(routesByShotID: [:]),
+            renderability: .init(revision: .v3_1_1, lightingFragment: "bright and fully lit"))
+        #expect(legacy == unpinned)
+        let current = try ProductionPlanAuditV1.run(projection: plan, timing: timing(),
+            profileIDs: [.generativeFilm], routes: .init(routesByShotID: [:]),
+            renderability: .init(revision: .v3_6_0, lightingFragment: "bright and fully lit"))
+        #expect(Array(current.findings.prefix(unpinned.findings.count)) == unpinned.findings)
+        #expect(current.findings.dropFirst(unpinned.findings.count).map(\.code)
+            == ["EMPTY_SPACE_OCCUPANCY", "LIGHTING_FRAGMENT_LINT", "LIGHTING_FRAGMENT_LINT", "LIGHTING_FRAGMENT_LINT"])
+        #expect(current.errors == unpinned.errors)
+    }
+}

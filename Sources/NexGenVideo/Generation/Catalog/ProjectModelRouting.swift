@@ -1,6 +1,7 @@
 import Foundation
 
-/// Which model a task uses in one project: a usable project preference wins over the setup default.
+/// Which model a task uses in one project: a usable project preference is binding; otherwise the agent picks from
+/// the setup by fit, and a call without a model, like a panel, starts with the setup default.
 struct ProjectModelRoute: Sendable, Equatable {
     enum Source: String, Sendable {
         case project
@@ -11,7 +12,6 @@ struct ProjectModelRoute: Sendable, Equatable {
         case notInCatalog = "not_in_catalog"
         case taskUnsupported = "task_unsupported"
         case notRunnable = "not_runnable"
-        case notEnabled = "not_enabled"
     }
 
     let task: GenerationTask
@@ -38,7 +38,7 @@ enum ProjectModelRouting {
         return ProjectModelRoute(
             task: task,
             preferredID: preferredID,
-            problem: preferredID.flatMap { problem(with: $0, for: task, index: index, isEnabled: isEnabled) },
+            problem: preferredID.flatMap { problem(with: $0, for: task, index: index) },
             setupDefaultID: state.setup(for: task)?.effectiveIDs.first {
                 index.isRunnable($0) && isEnabled($0)
             }
@@ -83,16 +83,15 @@ enum ProjectModelRouting {
         return false
     }
 
+    /// A project's choice counts as enabled for it, so only the catalog, the use case and a provider can rule it out.
     static func problem(
         with id: String,
         for task: GenerationTask,
-        index: ModelCatalogIndex,
-        isEnabled: (String) -> Bool
+        index: ModelCatalogIndex
     ) -> ProjectModelRoute.Problem? {
         guard let listing = index.listing(id) else { return .notInCatalog }
         guard listing.tasks.contains(task) else { return .taskUnsupported }
         guard index.isRunnable(id) else { return .notRunnable }
-        guard isEnabled(id) else { return .notEnabled }
         return nil
     }
 
@@ -101,24 +100,29 @@ enum ProjectModelRouting {
         _ id: String,
         for task: GenerationTask,
         preferences: ProjectModelPreferences,
-        state: ModelSetupState,
-        isEnabled: (String) -> Bool
+        state: ModelSetupState
     ) -> Bool {
-        preferences.modelID(for: task) != id && problem(with: id, for: task, index: state.index, isEnabled: isEnabled) == nil
+        preferences.modelID(for: task) != id && problem(with: id, for: task, index: state.index) == nil
     }
 
-    /// Models a project can prefer for the task: the setup's usable models in order, then other usable ones.
-    static func choices(
-        for task: GenerationTask,
-        state: ModelSetupState,
-        isEnabled: (String) -> Bool
-    ) -> [String] {
+    /// Models a project can choose for the task: the setup's models in order, then every other runnable model.
+    static func choices(for task: GenerationTask, state: ModelSetupState) -> [String] {
         let index = state.index
         let setupIDs = state.setup(for: task)?.effectiveIDs ?? []
-        let ordered = setupIDs + index.listings(serving: task).map(\.id).filter { !setupIDs.contains($0) }
+        let others = index.listings(serving: task).filter { listing in
+            !setupIDs.contains(listing.id) && index.tags[listing.id]?.kind != .tool
+                && index.tags[listing.id]?.status != .deprecated
+        }
+        let ordered = setupIDs + ModelShortlist.rank(
+            task: task,
+            requirements: ModelRequirements(tags: ModelSetupHeuristic.fitTags),
+            candidates: others.map { $0.candidate(for: task) },
+            profileTier: nil,
+            order: .evidenceFirst
+        ).rankedIDs
         var seen = Set<String>()
         return ordered.filter { id in
-            seen.insert(id).inserted && problem(with: id, for: task, index: index, isEnabled: isEnabled) == nil
+            seen.insert(id).inserted && problem(with: id, for: task, index: index) == nil
         }
     }
 
@@ -131,7 +135,6 @@ enum ProjectModelRouting {
         case .notInCatalog: String(localized: "It's no longer in the model catalog.")
         case .taskUnsupported: String(localized: "It no longer supports \(task.sectionTitle).")
         case .notRunnable: String(localized: "None of your connected providers can run it.")
-        case .notEnabled: String(localized: "It isn't in your setups in Settings → Models.")
         }
     }
 }

@@ -804,7 +804,8 @@ extension FalClient {
         var waited: TimeInterval = 0
         var consecutiveRateLimits = 0
         var rateLimitExhausted = false
-        var usedControls: Set<String> = []
+        /// Controls that did not answer, keyed by schema expansion; each mode skips only its own.
+        var silentControls: [Bool: Set<String>] = [:]
         /// A control that answered, keyed by schema expansion, proves later all-404 batches of that mode.
         var answeringControls: [Bool: String] = [:]
     }
@@ -1078,18 +1079,17 @@ extension FalClient {
         guard proceed, !notFound.isEmpty else { return proceed }
         if notFound.count == batch.count {
             let requested = Set(batch)
-            let used = run.usedControls
+            let silent = run.silentControls[expandSchema, default: []]
             let live = run.discovery.liveEndpoints
             var control = run.answeringControls[expandSchema]
             if let remembered = control, requested.contains(remembered) || live[remembered] == nil {
                 control = nil
             }
             if control == nil {
-                control = live.keys.sorted().first { !requested.contains($0) && !used.contains($0) }
+                control = live.keys.sorted().first { !requested.contains($0) && !silent.contains($0) }
             }
             var answered = false
             if let control {
-                run.usedControls.insert(control)
                 var query = [URLQueryItem(name: "endpoint_id", value: control)]
                 if expandSchema { query.append(URLQueryItem(name: "expand", value: "openapi-3.0")) }
                 switch try await discoveryGET(query, run: &run) {
@@ -1112,6 +1112,7 @@ extension FalClient {
                 }
             }
             run.answeringControls[expandSchema] = answered ? control : nil
+            if let control, !answered { run.silentControls[expandSchema, default: []].insert(control) }
             guard answered else {
                 run.discovery.markPartial("fal.ai answered 404 for every endpoint of a lookup.")
                 return true

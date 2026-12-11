@@ -71,6 +71,9 @@ struct GenerationPackageV1: Codable, Sendable, Equatable {
         let routeReceipt: GenerationRouteReceipt
         let estimate: GenerationMoney?
         let pricingFailure: GenerationPricingFailure?
+        /// The Render Slate of a prompt executed in a 3.6.0 project (skill rule 11). Absent for
+        /// legacy projects, so their package bytes and identities stay unchanged.
+        var renderSlate: RenderSlateV1? = nil
     }
     let schema: String
     let id: String
@@ -122,6 +125,16 @@ struct GenerationPackageV1: Codable, Sendable, Equatable {
                 }
             }
         }
+        if let slate = payload.renderSlate {
+            guard (slate.medium == .video) == (payload.modality == "video") else {
+                throw GenerationRequestError.optionsInvalid("The Render Slate does not match the package's medium.")
+            }
+            do {
+                try slate.validate(prompt: payload.prompt)
+            } catch {
+                throw GenerationRequestError.optionsInvalid(error.localizedDescription)
+            }
+        }
         if let estimate = payload.estimate {
             guard estimate.eurAmount.isFinite, estimate.eurAmount >= 0, estimate.nativeAmount.isFinite,
                   estimate.nativeAmount >= 0, estimate.eurPerNativeUnit.isFinite, estimate.eurPerNativeUnit > 0,
@@ -167,7 +180,8 @@ struct GenerationPackageV1: Codable, Sendable, Equatable {
             routing: payload.routing,
             routeReceipt: payload.routeReceipt,
             estimate: estimate,
-            pricingFailure: failure
+            pricingFailure: failure,
+            renderSlate: payload.renderSlate
         ))
     }
 

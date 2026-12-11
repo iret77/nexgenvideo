@@ -90,4 +90,75 @@ struct CatalogPublicationTests {
         #expect(progress.pendingProviders == [.runway])
         #expect(progress.awaitsFirstCatalog(in: catalog))
     }
+
+    @MainActor final class PassLog {
+        var events: [String] = []
+        var checking: Set<GenerationProvider> = []
+        var queued = false
+    }
+
+    @Test("a pass names its pending providers before the request returns, a queued pass before it runs")
+    func passNamesPendingProvidersWhenItStarts() async {
+        let catalog = ModelCatalog()
+        let log = PassLog()
+        CatalogDiscovery.runPasses(
+            begin: { () -> Int in
+                log.queued = false
+                log.events.append("begin")
+                log.checking = [.runway]
+                return log.events.count
+            },
+            run: { (_: Int) in
+                log.events.append("run")
+                if log.events.count == 2 { log.queued = true }
+                await Task.yield()
+                log.checking = []
+            },
+            isQueued: { log.queued },
+            ended: { log.events.append("ended") }
+        )
+        #expect(log.events == ["begin"], "the pass starts before the request returns")
+        #expect(CatalogDiscovery.progress(isRunning: true, checking: log.checking).awaitsFirstCatalog(in: catalog),
+            "a call that checks the catalog at once waits for the provider the pass is about to publish")
+        for _ in 0..<10_000 where log.events.last != "ended" { await Task.yield() }
+        #expect(log.events == ["begin", "run", "begin", "run", "ended"])
+    }
+
+    @Test("a starting pass names every set-up provider pending, also one that keeps a verified empty catalog")
+    func passStartNamesSetUpProviders() {
+        let catalog = ModelCatalog()
+        catalog.setProviderDiscoveryState(.ready(modelCount: 0), for: .runway)
+        let now = Date()
+        let keys: Set<GenerationProvider> = [.fal, .runway, .elevenlabs]
+        let access = CatalogDiscovery.ProviderAccess(
+            hasMCPConfig: { $0 == .higgsfield },
+            hasOAuthSignIn: { $0 == .higgsfield },
+            hasKey: { keys.contains($0) }
+        )
+        let start = CatalogDiscovery.passStart(
+            credentialGeneration: 7,
+            forced: false,
+            runtimeListingPasses: [.elevenlabs: .init(credentialGeneration: 7, completedAt: now)],
+            now: now,
+            catalog: catalog,
+            access: access
+        )
+
+        #expect(start.pending == [.fal, .runway, .higgsfield])
+        #expect(!start.providers.contains(.elevenlabs), "a fresh listing is reused")
+        #expect(start.configuredOAuthProviders == [.higgsfield])
+        #expect(start.providerStates[.runway] == .ready(modelCount: 0))
+        #expect(start.providerStates[.google] == .inactive)
+        #expect(start.providerStates[.higgsfield] == .checking)
+        #expect(start.providerStates[.openart] == .inactive)
+        #expect(start.directDiscoveries == [.fal, .runway])
+        #expect(start.refreshingListings == [.fal])
+        #expect(CatalogDiscovery.progress(isRunning: true, checking: start.pending).awaitsFirstCatalog(in: catalog))
+
+        CatalogDiscovery.showChecking(start, in: catalog)
+        #expect(catalog.providerDiscovery[.runway] == .ready(modelCount: 0))
+        #expect(catalog.providerDiscovery[.higgsfield] == .checking)
+        #expect(catalog.runtimeCatalogDiscovery[.fal]?.phase == .refreshing)
+        #expect(catalog.runtimeCatalogDiscovery[.elevenlabs] == nil)
+    }
 }

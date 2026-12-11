@@ -28,6 +28,7 @@ enum ToolName: String, CaseIterable, Sendable {
     case showDialog = "show_dialog"
     case showBlocks = "show_blocks"
     case showResultSummary = "show_result_summary"
+    case recordStoryVariants = "record_story_variants"
     case compilePrompt = "compile_prompt"
     case compileStoryboardSketch = "compile_storyboard_sketch"
     case assignStoryboardSketch = "assign_storyboard_sketch"
@@ -121,7 +122,8 @@ enum ToolName: String, CaseIterable, Sendable {
              .writeAnalysisInterpretation,
              .writeProductionDesign, .writeTreatment, .writeStoryboard, .writeBible,
              .writeScript, .writeStoryboardBundle, .writeShotPlanningDraft, .writeRenderReview,
-             .writeShotlist, .writePhaseExtension, .cropToAspect, .assembleTimeline, .runSanity:
+             .writeShotlist, .writePhaseExtension, .cropToAspect, .assembleTimeline, .runSanity,
+             .recordStoryVariants:
             return true
         case .nextRenderShot:
             return true
@@ -289,7 +291,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .showDialog,
-            description: "Present a native structured dialog in the current task interaction dock for an enumerable user decision instead of asking with an option list in prose. It is the one input surface while open. Keep it focused: at most 3 sections; split larger decisions. Write every option from the user's point of view: first person always means the user, different actors must be named, and each outcome must be clear without its icon (for example, 'Create sequences for me' versus 'I'll provide sequences'). Use allowsCustom for a non-exhaustive choice set, textField only for focused typed notes, and costHint when confirmation spends money. When the decision is between concrete image assets, call get_media and give every option its exact mediaRef plus a descriptive shortLabel; the card shows clickable thumbnails and the library filename, so never use bare labels such as v1/v2. Format-pack inputs such as the track, lyrics, scripts, prepared identities, and style references are host-owned hard steps: never ask for, combine, replace, or duplicate them with this tool. During Audio Analysis, workflowDecision is mandatory and the host accepts only its three bounded decisions; story, identity, style, and later-phase questions are rejected. At the start of Treatment, workflowDecision=treatment_path is mandatory and must offer agent_proposal before user_supplied; never require the user to bring a treatment. Use fileIntake only for ad-hoc media-library input the workflow did not declare. The sole recovery exception is replacing a track after run_phase(\"analysis\") proved it undecodable: collect one audio file as ordinary media, then call attach_song(media, replace:true). Only one decision may be pending; after calling, STOP and wait for the user's answer. Use projection.timelineRanges for visible timeline spans and projection.reviewShot for generated-frame choices.",
+            description: "Present a native structured dialog in the current task interaction dock for an enumerable user decision instead of asking with an option list in prose. It is the one input surface while open. Keep it focused: at most 3 sections; split larger decisions. Write every option from the user's point of view: first person always means the user, different actors must be named, and each outcome must be clear without its icon (for example, 'Create sequences for me' versus 'I'll provide sequences'). Use allowsCustom for a non-exhaustive choice set, textField only for focused typed notes, and costHint when confirmation spends money. When the decision is between concrete image assets, call get_media and give every option its exact mediaRef plus a descriptive shortLabel; the card shows clickable thumbnails and the library filename, so never use bare labels such as v1/v2. Format-pack inputs such as the track, lyrics, scripts, prepared identities, and style references are host-owned hard steps: never ask for, combine, replace, or duplicate them with this tool. During Audio Analysis, workflowDecision is mandatory and the host accepts only its three bounded decisions; story, identity, style, and later-phase questions are rejected. At the start of Treatment, workflowDecision=treatment_path is mandatory and must offer agent_proposal before user_supplied; never require the user to bring a treatment. To let the user pick between story variants, first record them with record_story_variants so they appear as cards in the Treatment workspace, then ask with workflowDecision=treatment_variant whose options are exactly those variants; never offer content candidates as bare labels. Use fileIntake only for ad-hoc media-library input the workflow did not declare. The sole recovery exception is replacing a track after run_phase(\"analysis\") proved it undecodable: collect one audio file as ordinary media, then call attach_song(media, replace:true). Only one decision may be pending; after calling, STOP and wait for the user's answer. Use projection.timelineRanges for visible timeline spans and projection.reviewShot for generated-frame choices.",
             inputSchema: objectSchema(
                 properties: [
                     "title": ["type": "string", "description": "Short imperative title, e.g. 'Shape the B-roll'."],
@@ -304,11 +306,12 @@ enum ToolDefinitions {
                             "analysis_interpretation_review",
                             "analysis_track_replacement",
                             "treatment_path",
+                            "treatment_variant",
                             "storyboard_mode",
                             "storyboard_input",
                             "production_technique",
                         ],
-                        "description": "Declares a phase-owned bounded decision. Required for Audio Analysis decisions, the initial Treatment path choice, the initial Storyboard creation-mode choice, the single Storyboard text intake after user_supplied, and the prompting technique choice when the phase context asks for it.",
+                        "description": "Declares a phase-owned bounded decision. Required for Audio Analysis decisions, the initial Treatment path choice, the Treatment story-variant choice after record_story_variants, the initial Storyboard creation-mode choice, the single Storyboard text intake after user_supplied, and the prompting technique choice when the phase context asks for it.",
                     ],
                     "textField": [
                         "type": "object",
@@ -445,6 +448,34 @@ enum ToolDefinitions {
                     ],
                 ],
                 required: ["title", "outcome", "facts"]
+            )
+        ),
+        AgentTool(
+            name: .recordStoryVariants,
+            description: "Treatment only, before the first Treatment exists and after the user chose agent_proposal: record 2–3 materially different story variants as the phase's candidate set. The host shows them side by side as cards in the Treatment workspace and keeps them across resume. Each variant: id (lowercase letters, digits, underscores), title (short card and option label), logline (one sentence), approach (story/performance/abstract approach and look), song_use (how it uses the measured song sections and the lyrics, by section label), key_images (1–4 concrete images). Write in the conversation language. Then ask with show_dialog workflowDecision=treatment_variant: one single-select treatment_variant section with Other enabled whose options are exactly these ids and titles, in order. Recording again replaces the set. Unknown fields and out-of-range values are rejected with the exact violation; fix and re-call.",
+            inputSchema: objectSchema(
+                properties: [
+                    "variants": [
+                        "type": "array",
+                        "minItems": TreatmentVariants.minVariants,
+                        "maxItems": TreatmentVariants.maxVariants,
+                        "items": objectSchema(
+                            properties: [
+                                "id": ["type": "string", "minLength": 1, "maxLength": TreatmentVariants.maxIDLength, "pattern": "^[a-z0-9_]+$"],
+                                "title": ["type": "string", "minLength": 1, "maxLength": TreatmentVariants.maxTitleLength],
+                                "logline": ["type": "string", "minLength": 1, "maxLength": TreatmentVariants.maxLoglineLength],
+                                "approach": ["type": "string", "minLength": 1, "maxLength": TreatmentVariants.maxApproachLength],
+                                "song_use": ["type": "string", "minLength": 1, "maxLength": TreatmentVariants.maxSongUseLength],
+                                "key_images": [
+                                    "type": "array", "minItems": 1, "maxItems": TreatmentVariants.maxKeyImages,
+                                    "items": ["type": "string", "minLength": 1, "maxLength": TreatmentVariants.maxKeyImageLength],
+                                ],
+                            ],
+                            required: ["id", "title", "logline", "approach", "song_use", "key_images"]
+                        ),
+                    ],
+                ],
+                required: ["variants"]
             )
         ),
         AgentTool(
@@ -934,7 +965,7 @@ enum ToolDefinitions {
                     "prompt": ["type": "string", "description": "Text description of the video to generate"],
                     "shotId": ["type": "string", "description": "The exact shotId returned by compile_prompt, including the literal 'none' for free generation."],
                     "name": ["type": "string", "description": "Display name for the asset in the media library. Defaults to first 30 chars of prompt."],
-                    "model": ["type": "string", "description": "Model ID (e.g. 'veo3.1-fast'). Use list_models to see options. Defaults to the user's This Time Only choice for the request's use case in this chat, else the project's preferred model for it, then the first model of that setup. The inputs name the use case (text, start frame, first and last frame, references, source video); whether a source video is edited or extended follows the model the prompt was compiled for."],
+                    "model": ["type": "string", "description": "Model ID (e.g. 'veo3.1-fast'). Use list_models to see options. Defaults to the user's This Time Only choice for the request's use case in this chat, else the project's preferred model for it, then the first model of that setup; name the model you picked by fit from list_models. The inputs name the use case (text, start frame, first and last frame, references, source video); whether a source video is edited or extended follows the model the prompt was compiled for."],
                     "duration": [
                         "anyOf": [
                             ["type": "integer", "minimum": 1, "maximum": ToolIntegerArgument.maximumFrame] as [String: Any],
@@ -952,6 +983,7 @@ enum ToolDefinitions {
                     "referenceVideoMediaRefs": ["type": "array", "items": ["type": "string"], "description": "Media asset IDs of video references. See the selected runnable offering in list_models for its exact maximum and combined-duration limit."],
                     "referenceAudioMediaRefs": ["type": "array", "items": ["type": "string"], "description": "Media asset IDs of audio references. See the selected runnable offering in list_models for its exact maximum and combined-duration limit."],
                     "folderId": ["type": "string", "description": "Optional. Folder id (from list_folders or create_folder) to place the result in. Omit for the project root."],
+                    "draftTakeId": ["type": "string", "description": "Optional, final phase of a project on knowledge 3.6.0 only. The draft_take_id that get_render_manifest reports under production_take draft_to_final: renders that approved draft roll as its final (Draft→Final) at a final resolution. Prompt, references, duration and aspect ratio must equal the draft's. Omit for every other generation."],
                 ],
                 required: ["prompt", "shotId"]
             )
@@ -966,7 +998,7 @@ enum ToolDefinitions {
                     "prompt": ["type": "string", "description": "Unchanged compiledPrompt returned by compile_prompt or compile_storyboard_sketch."],
                     "shotId": ["type": "string", "description": "The exact shotId returned by compile_prompt or compile_storyboard_sketch, including the literal 'none' for free generation and Storyboard v2 sketches."],
                     "name": ["type": "string", "description": "Display name for the asset in the media library. Defaults to first 30 chars of prompt."],
-                    "model": ["type": "string", "description": "Model ID (e.g. 'nano-banana-pro'). Use list_models to see options. Defaults to the user's This Time Only choice for the request's use case (generation, editing with references or inpainting with a mask) in this chat, else the project's preferred model for it, then the first model of that setup."],
+                    "model": ["type": "string", "description": "Model ID (e.g. 'nano-banana-pro'). Use list_models to see options. Defaults to the user's This Time Only choice for the request's use case (generation, editing with references or inpainting with a mask) in this chat, else the project's preferred model for it, then the first model of that setup; name the model you picked by fit from list_models."],
                     "aspectRatio": ["type": "string", "description": "Aspect ratio (e.g. '16:9', '9:16')"],
                     "resolution": ["type": "string", "description": "Resolution (e.g. '2K', '4K')"],
                     "quality": ["type": "string", "description": "Image quality (e.g. 'low', 'medium', 'high'). Only supported by some models — see list_models."],
@@ -993,10 +1025,11 @@ enum ToolDefinitions {
                     "prompt": ["type": "string", "description": "Required for TTS (the text to speak) and text-to-music (style/mood/genre; MiniMax needs ≥10 chars). For Lyria 3 Pro, include lyrics, tempo, language, and vocal style directly in the prompt. Optional style guide for video-to-music models."],
                     "shotId": ["type": "string", "description": "The exact shotId returned by compile_prompt; use the literal 'none' for audio that belongs to no pipeline shot."],
                     "name": ["type": "string", "description": "Display name for the asset in the media library. Defaults to first 30 chars of prompt."],
-                    "model": ["type": "string", "description": "Model ID. Use list_models with type='audio' to see options and their 'inputs'. The use case is speech with voice, music with lyrics or instrumental, otherwise that of the model the prompt was compiled for. Defaults to the user's This Time Only choice for it in this chat, else the project's preferred model, then the first model of that setup; without a use case to the first audio model, so name the model."],
+                    "model": ["type": "string", "description": "Model ID. Use list_models with type='audio' to see options and their 'inputs'. The use case is speech with voice, music with lyrics or instrumental, otherwise that of the model the prompt was compiled for. Defaults to the user's This Time Only choice for it in this chat, else the project's preferred model, then the first model of that setup (name the model you picked by fit from list_models); without a use case to the first audio model, so name the model."],
                     "voice": ["type": "string", "description": "TTS only. Voice preset name. list_models shows voicesSample (first 3) + voiceCount; any voice supported by the model is accepted. Defaults to the model's defaultVoice. Ignored by music models."],
                     "lyrics": ["type": "string", "description": "MiniMax Music only. Lyrics with optional [Verse]/[Chorus] section tags. If omitted and instrumental=false, MiniMax auto-writes lyrics from the prompt."],
                     "styleInstructions": ["type": "string", "description": "Gemini TTS only. Optional delivery instructions (e.g. 'warm and slow', 'British accent')."],
+                    "voiceStability": ["type": "number", "description": "ElevenLabs TTS only, on the ElevenLabs API. A performance control, not a quality setting: lower values give a more expressive, varied delivery, higher values keep it closer to a fixed baseline. The value is the director's: set it in the direction of the performance the director wants for this character or line (voice profile, script note, or one question), name it in your crew choices and reuse it for that voice across scenes. Omit it to keep the voice's stored settings."],
                     "instrumental": ["type": "boolean", "description": "Music models only. true = no vocals when the selected model supports it. Defaults to false."],
                     "duration": ["type": "integer", "minimum": 1, "maximum": ToolIntegerArgument.maximumFrame, "description": "Length in seconds. ElevenLabs Music: 3–600. Sonilo text-to-music: up to 600. For a video source, defaults to the span/clip length. Ignored by TTS, MiniMax, and Lyria 3 Pro."],
                     "videoSourceStartFrame": ["type": "integer", "minimum": 0, "maximum": ToolIntegerArgument.maximumFrame, "description": "Video-to-audio models only. Start frame (timeline) of a span to render and score — pair with videoSourceEndFrame. Use get_timeline for frame numbers; for the whole timeline use 0 to the timeline's end frame."],
@@ -1209,7 +1242,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .listModels,
-            description: "Lists the user's model setups. Each use case (task) has a setup of up to four models in order; the first is the default unless the project prefers another model for the task, and only setup models are enabled for generation. Always call it with the production task before generate_video, generate_image, generate_audio, or upscale_media. With task: that setup's runnable models in order, led by the project's preferred model when it can run (default_source project; project_preference explains a preferred model that can't run and the setup default applies), with their capabilities (durations, aspect ratios, resolutions, first/last frame and reference support, voices/category for audio, upscaler speed), the setup's mode (automatic or manual) and reason; take models[0] unless the brief needs a capability it lacks. Then call again with task plus tag filters (capabilities, tier, provider, min_duration_seconds, min_resolution, status, kind, knowledge) to search every runnable model for that task; results carry inSetup and usable, and a model with usable false needs the user to add it to the setup in Settings → Models first. Say which capability made you leave the default. To change the model the project uses for a task, call propose_model. Without task: a compact list of all setups. Every model reports family, generation, tier, variant, status, kind and knowledge (verified, researched, unrated); unrated models carry no claims, so judge them by their capabilities. An empty models list comes with a 'note': usually no provider is activated yet — recommend the user activate one in Settings → Providers rather than guessing a model. It answers at once: discovery.running true means model discovery is still running and discovery.pendingProviders may add models later; work with what is listed and do not call again just to wait. NGV proposes the cheapest active provider; the user can change provider and model in spend approval.",
+            description: "Lists the user's model setups. Each use case (task) has a setup of up to four models: the pool the agent picks from. A project can prefer a model for a task; that preference is binding and counts as enabled in the project even outside the setup. Always call it with the production task before generate_video, generate_image, generate_audio, or upscale_media. With task: that setup's runnable models, led by the project's preferred model when it can run (choice project; project_preference explains a preferred model that can't run), with their capabilities (durations, aspect ratios, resolutions, first/last frame and reference support, voices/category for audio, upscaler speed), knowledge cards, the setup's mode (automatic or manual) and reason, and pick. With choice fit, pick by fit: drop models lacking a capability the request needs, then choose the one whose tier and knowledge card fit best and state the reason in one sentence; pass needs (knowledge tags the request depends on, e.g. text-rendering) to rank the pool and get each model's matched fit. Price is never a reason. When no card says enough to decide, call propose_model. Call again with task plus tag filters (capabilities, tier, provider, min_duration_seconds, min_resolution, status, kind, knowledge) to search every runnable model for that task; results carry inSetup and usable, and a model with usable false needs propose_model so the user can choose it. Without task: a compact list of all setups. Every model reports family, generation, tier, variant, status, kind and knowledge (verified, researched, unrated); a knowledge card with inheritedFrom comes from that older generation of the same model line. Unrated models carry no claims, so judge them by their capabilities. An empty models list comes with a 'note': usually no provider is activated yet — recommend the user activate one in Settings → Providers rather than guessing a model. It answers at once: discovery.running true means model discovery is still running and discovery.pendingProviders may add models later; work with what is listed and do not call again just to wait. NGV proposes the cheapest active provider; the user can change provider and model in spend approval.",
             inputSchema: objectSchema(
                 properties: [
                     "type": ["type": "string", "enum": ["video", "image", "audio", "upscale"], "description": "Filter by type. Omit to list all models."],
@@ -1222,12 +1255,13 @@ enum ToolDefinitions {
                     "status": ["type": "string", "enum": ModelTags.Status.allCases.map(\.rawValue), "description": "Tag filter: generation status. Omitted, deprecated models are left out."],
                     "kind": ["type": "string", "enum": ModelTags.Kind.allCases.map(\.rawValue), "description": "Tag filter: model (takes a prompt) or tool (a prompt-less utility)."],
                     "knowledge": ["type": "string", "enum": ModelKnowledgeConfidence.allCases.map(\.rawValue), "description": "Tag filter: how well NexGenVideo knows the model."],
+                    "needs": ["type": "array", "minItems": 1, "items": ["type": "string", "enum": ModelKnowledgeTag.all], "description": "Knowledge tags the request depends on; ranks the task's models by them and reports each model's matched fit. Requires task."],
                 ]
             )
         ),
         AgentTool(
             name: .proposeModel,
-            description: "Ask the user which model this project uses for one production task. The host shows the task's usable models with yours preselected and two scopes: This Time Only (use it for the next generation; the project is unchanged) or Always in This Project (it becomes the project's preferred model for the task, and list_models returns it first). Call it when you recommend a model other than list_models' models[0], or when the user asks to change the model for a task. model is a logical id that list_models lists for the task as usable. Nothing is generated or spent. Stop after calling and wait; the answer names the model to use. The project's preferred model changes only through this choice or the user's Project Settings.",
+            description: "Ask the user which model this project uses for one production task. The host shows the task's usable models with yours preselected and two scopes: This Time Only (use it for the next generation; the project is unchanged) or Always in This Project (it becomes the project's preferred model for the task, and list_models returns it first). Call it when no knowledge card says enough to pick by fit, when the best fit is outside the setup (usable false), or when the user asks to change the model for a task. model is a logical id that list_models lists for the task. Nothing is generated or spent. Stop after calling and wait; the answer names the model to use. The project's preferred model changes only through this choice or the user's Project Settings.",
             inputSchema: objectSchema(
                 properties: [
                     "task": ["type": "string", "enum": GenerationTask.allCases.map(\.rawValue), "description": "Use case the model is for."],

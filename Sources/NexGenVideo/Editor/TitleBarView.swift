@@ -54,7 +54,10 @@ struct TitleBarView: View {
             }
             .contentShape(Rectangle())
             .onTapGesture(count: 2) { NSApp.keyWindow?.zoom(nil) }
+            .gesture(WindowDragGesture())
+            .allowsWindowActivationEvents(true)
         )
+        .reviewAcceptanceProbe("editor.titlebar")
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(AppTheme.Border.primaryColor)
@@ -69,7 +72,10 @@ struct TitleBarView: View {
             .foregroundStyle(AppTheme.Text.primaryColor)
             .lineLimit(1)
             .truncationMode(.middle)
+            .reviewAcceptanceProbe("editor.titlebar.name")
             .frame(maxWidth: AppTheme.Layout.titleBarProjectNameMaxWidth, alignment: .leading)
+            // A drag on the name moves the window like the empty bar around it.
+            .allowsHitTesting(false)
             .accessibilityLabel("Project \(editor.projectURL?.deletingPathExtension().lastPathComponent ?? "Untitled")")
     }
 
@@ -147,6 +153,7 @@ struct TitleBarView: View {
                                      : editor.projectPalette.accent)
             }
         }
+        .reviewAcceptanceProbe("editor.titlebar.format")
         .frame(maxWidth: AppTheme.Layout.titleBarFormatStatusMaxWidth, alignment: .trailing)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Format \(activePluginLabel)")

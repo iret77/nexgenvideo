@@ -1231,6 +1231,19 @@ extension ToolExecutor {
         return (compiled.text, compiled.token, compiled.binding)
     }
 
+    /// The `voiceStability` argument (post-audio-legal ch. 18): a performance control the director owns, accepted
+    /// only for a text-to-speech model ElevenLabs serves. Nil when the argument is absent.
+    static func voiceStability(_ args: [String: Any], model: AudioModelConfig) throws -> Double? {
+        guard args["voiceStability"] != nil else { return nil }
+        guard let value = args.double("voiceStability") else {
+            throw ToolError("voiceStability must be a finite number.")
+        }
+        guard model.category == .tts, (model.entry.offers ?? []).contains(where: { $0.provider == .elevenlabs }) else {
+            throw ToolError("voiceStability applies only to ElevenLabs text-to-speech models. Leave it out for '\(model.id)'.")
+        }
+        return value
+    }
+
     /// The `duration` argument: whole seconds or "auto", else `fallback`.
     static func requestedVideoDuration(_ args: [String: Any], default fallback: VideoDuration) throws -> VideoDuration {
         if let raw = args["duration"] as? String {
@@ -1266,6 +1279,9 @@ extension ToolExecutor {
         origin: ToolCallOrigin
     ) async throws -> ToolResult {
         let model = modelIn
+        guard args.string("draftTakeId") == nil else {
+            throw ToolError("Draft→Final is never an edit or extension of the draft. Omit sourceVideoMediaRef and use a route that offers Draft→Final.")
+        }
         guard let sourceRef = args.string("sourceVideoMediaRef") else {
             throw ToolError("Model '\(model.id)' requires 'sourceVideoMediaRef' pointing to a video asset.")
         }
@@ -1537,6 +1553,10 @@ extension ToolExecutor {
         origin: ToolCallOrigin
     ) async throws -> ToolResult {
         guard !prompt.isEmpty else { throw ToolError("Empty prompt") }
+        let draftTakeID = args.string("draftTakeId")
+        guard draftTakeID == nil || productionRouting != nil else {
+            throw ToolError("Draft→Final renders the approved draft of a planned shot on its production route.")
+        }
 
         let model = modelIn
         let duration = try Self.requestedVideoDuration(
@@ -1788,6 +1808,7 @@ extension ToolExecutor {
                         genInput.promptProjectKey = approvedPrompt?.binding.projectKey
                         genInput.promptShotFingerprint = approvedPrompt?.binding.shotFingerprint
                         genInput.productionRouting = selectedInputs?.routingProof
+                        genInput.draftTakeID = draftTakeID
                         return VideoGenerationSubmission.make(
                             genInput: genInput, model: finalModel,
                             offeringCapabilities: finalCapabilities,
@@ -2926,6 +2947,7 @@ extension ToolExecutor {
         let voice = model.voices != nil ? (args.string("voice") ?? model.defaultVoice) : nil
         let lyrics = model.supportsLyrics ? args.string("lyrics") : nil
         let styleInstructions = model.supportsStyleInstructions ? args.string("styleInstructions") : nil
+        let voiceStability = try Self.voiceStability(args, model: model)
         let name = args.string("name")
         let folderId = try resolveFolderId(args, editor: editor)
         let (precompiled, raw) = try await Self.agentPrompt(
@@ -2943,7 +2965,7 @@ extension ToolExecutor {
                 prompt: compiled, voice: voice, lyrics: lyrics,
                 styleInstructions: styleInstructions,
                 instrumental: model.supportsInstrumental ? instrumental : false,
-                durationSeconds: durationSeconds)
+                durationSeconds: durationSeconds, voiceStability: voiceStability)
             var genInput = GenerationInput(
                 prompt: compiled, model: model.id, duration: durationSeconds ?? 0,
                 aspectRatio: "", resolution: nil, voice: params.voice, lyrics: params.lyrics,
@@ -2953,6 +2975,7 @@ extension ToolExecutor {
             genInput.promptProjectKey = precompiled?.binding.projectKey
             genInput.promptShotFingerprint = precompiled?.binding.shotFingerprint
             genInput.referenceVideoAssetIds = persistedVideoReferenceID.map { [$0] }
+            genInput.voiceStability = voiceStability
             return AudioGenerationSubmission.make(
                 genInput: genInput,
                 model: model,
