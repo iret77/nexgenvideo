@@ -106,6 +106,16 @@ struct ModelFamilyAlias: Codable, Sendable, Equatable {
     }
 }
 
+/// A provider id for a model that another family names, such as Google's Gemini ids for Nano Banana models.
+struct ModelEndpointAlias: Codable, Sendable, Equatable {
+    /// Lowercase endpoint id; it also covers its sub-routes ("…/edit").
+    let endpoint: String
+    let family: String
+    let generation: String?
+    let tier: ModelTier
+    let variant: String?
+}
+
 struct ModelIdentityAliasTable: Codable, Sendable, Equatable {
     let hostingSegments: [String]
     let vendorSegments: [String]
@@ -113,6 +123,7 @@ struct ModelIdentityAliasTable: Codable, Sendable, Equatable {
     let variantTokens: [String]
     let labels: [ModelVariantLabel]
     let families: [ModelFamilyAlias]
+    var endpointAliases: [ModelEndpointAlias]? = nil
 }
 
 /// Endpoint path first; display name and group key only fill gaps, since providers label them inconsistently.
@@ -170,6 +181,13 @@ struct ModelIdentityParser: Sendable {
 
     func identity(endpointID: String, displayName: String? = nil, groupKey: String? = nil) -> ModelIdentity {
         let id = endpointID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let alias = table.endpointAliases?.first(where: { id == $0.endpoint || id.hasPrefix($0.endpoint + "/") }),
+           let family = table.families.first(where: { $0.key == alias.family }) {
+            return ModelIdentity(
+                familyKey: family.key, familyName: family.name, generation: alias.generation, tier: alias.tier,
+                variantLabel: alias.variant
+            )
+        }
         let resolution = matchFamily(id) ?? fallback(id)
         let family = resolution.family.map { table.families[$0] }
 

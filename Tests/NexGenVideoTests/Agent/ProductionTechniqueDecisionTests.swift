@@ -13,6 +13,8 @@ struct ProductionTechniqueDecisionTests {
         let locked: [String]
     }
 
+    private static let labels = ["A": "A — Caption Spine", "B": "B — Block structure", "C": "C — Master Style Block + story"]
+
     private func project(pinned: Bool) throws -> (home: URL, root: URL) {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("technique-\(UUID().uuidString)")
         let root = try ProjectScaffold.initProject(home: home, name: "technique-test")
@@ -49,14 +51,13 @@ struct ProductionTechniqueDecisionTests {
                                   "type": "toggle"],
         textField: Bool = false
     ) throws -> AgentDialog {
-        let labels = ["A": "A — Caption Spine", "B": "B — Block structure", "C": "C — Master Style Block + story"]
         var sections: [[String: Any]] = [[
             "id": "production_technique",
             "label": "Which prompting technique should the film use?",
             "type": "choices",
             "allowsCustom": allowsCustom,
             "multiSelect": multiSelect,
-            "options": ids.map { ["id": $0, "label": labels[$0] ?? $0] },
+            "options": ids.map { ["id": $0, "label": Self.labels[$0] ?? $0] },
         ]]
         if let second { sections.append(second) }
         var args: [String: Any] = ["title": "Prompting technique", "workflowDecision": "production_technique",
@@ -66,9 +67,26 @@ struct ProductionTechniqueDecisionTests {
         return try AgentDialog.parse(args)
     }
 
-    private func result(_ selected: [String], test: Bool = false) -> (AgentDialogResult, [String: Set<String>]) {
-        (AgentDialogResult(selectedLabels: [:], toggles: ["technique_test": test], direction: ""),
-         ["production_technique": Set(selected)])
+    private func result(_ selected: [String], test: Bool = false) -> AgentDialogResult {
+        var result = AgentDialogResult(selectedLabels: ["production_technique": selected.compactMap { Self.labels[$0] }],
+                                       toggles: ["technique_test": test], direction: "")
+        result.selectedOptionIDs = ["production_technique": Set(selected)]
+        return result
+    }
+
+    private func answer(_ selected: [String], _ text: String) -> PhaseDecisionLedger.Answer {
+        PhaseDecisionLedger.Answer(sectionID: "production_technique", question: "Which prompting technique should the film use?",
+                                   optionIDs: ["A", "B", "C"], selectedOptionIDs: selected, answer: text)
+    }
+
+    private func testToggle(_ on: Bool) -> PhaseDecisionLedger.Answer {
+        PhaseDecisionLedger.Answer(sectionID: "technique_test", question: "I'm unsure: test the candidates on one beat",
+                                   optionIDs: [], selectedOptionIDs: [], answer: on ? "on" : "off")
+    }
+
+    private func record(_ dialog: AgentDialog, _ answered: AgentDialogResult, phase: String, dataRoot: URL) throws {
+        try PhaseDecisionLedger.record(dialog, result: answered, phase: phase, dataRoot: dataRoot)
+        try PipelineTechniqueDecision.record(dialog, phase: phase, dataRoot: dataRoot)
     }
 
     private func expectedCompilerInputs(technique: String?) throws -> String {
@@ -103,25 +121,26 @@ struct ProductionTechniqueDecisionTests {
 
     @Test func theAnswerCarriesStatusRecommendationAndReason() throws {
         let dialog = try menu()
-        let (unsure, unsureIDs) = result(["C"], test: true)
-        let assumed = try PipelineTechniqueDecision.resolve(dialog, result: unsure, selectedOptionIDs: unsureIDs)
+        let assumed = try PipelineTechniqueDecision.resolve(dialog,
+            answers: [answer(["C"], "C — Master Style Block + story"), testToggle(true)])
         #expect(assumed.technique == .masterStyleBlock)
         #expect(assumed.status == .assumed)
         #expect(assumed.recommended == .blockStructure)
         #expect(assumed.reason == "Several axes are steered at once, so explicit blocks fit.")
-        #expect(assumed.answer.optionIDs == ["B", "A", "C"])
+        #expect(assumed.answer.optionIDs == ["A", "B", "C"])
         #expect(assumed.answer.selectedOptionIDs == ["C"])
+        #expect(assumed.answer.answer == "C — Master Style Block + story · I'm unsure: test the candidates on one beat")
 
-        let (sure, sureIDs) = result(["B"])
-        #expect(try PipelineTechniqueDecision.resolve(dialog, result: sure, selectedOptionIDs: sureIDs).status == .confirmed)
+        #expect(try PipelineTechniqueDecision.resolve(dialog,
+            answers: [answer(["B"], "B — Block structure"), testToggle(false)]).status == .confirmed)
+        #expect(try PipelineTechniqueDecision.resolve(menu(second: nil),
+            answers: [answer(["B"], "B — Block structure"), testToggle(true)]).status == .confirmed)
+        #expect(try PipelineTechniqueDecision.resolve(dialog,
+            answers: [answer([], "A — Caption Spine")]).technique == .captionSpine)
 
-        let byLabel = AgentDialogResult(selectedLabels: ["production_technique": ["A — Caption Spine"]],
-                                        toggles: [:], direction: "")
-        #expect(try PipelineTechniqueDecision.resolve(dialog, result: byLabel, selectedOptionIDs: [:]).technique == .captionSpine)
-
-        let (none, noneIDs) = result([])
+        #expect(throws: ToolError.self) { try PipelineTechniqueDecision.resolve(dialog, answers: []) }
         #expect(throws: ToolError.self) {
-            try PipelineTechniqueDecision.resolve(dialog, result: none, selectedOptionIDs: noneIDs)
+            try PipelineTechniqueDecision.resolve(dialog, answers: [answer(["A", "B"], "A — Caption Spine, B — Block structure")])
         }
     }
 
@@ -152,26 +171,28 @@ struct ProductionTechniqueDecisionTests {
     @Test func theRecordedTechniqueIsTheSessionConstant() throws {
         let current = try project(pinned: true)
         let dialog = try menu()
-        let (unsure, unsureIDs) = result(["B"], test: true)
-        try PipelineTechniqueDecision.record(dialog, result: unsure, selectedOptionIDs: unsureIDs,
-            phase: "brief", dataRoot: current.root)
+        #expect(throws: ToolError.self) {
+            try PipelineTechniqueDecision.record(dialog, phase: "brief", dataRoot: current.root)
+        }
+        try record(dialog, result(["B"], test: true), phase: "brief", dataRoot: current.root)
         try PipelineTechniqueDecision.requireRecordedBeforeTreatment(dataRoot: current.root)
         let assumed = try #require(try ProductionTechniqueContext.prompt(dataRoot: current.root, phase: "shotlist"))
         #expect(assumed.contains("Technique B, Block structure: ASSUMED"))
         #expect(!assumed.contains("Not decided yet"))
 
-        let (sure, sureIDs) = result(["B"])
-        try PipelineTechniqueDecision.record(dialog, result: sure, selectedOptionIDs: sureIDs,
-            phase: "treatment", dataRoot: current.root)
+        try record(dialog, result(["B"]), phase: "treatment", dataRoot: current.root)
         let confirmed = try #require(try ProductionTechniqueContext.prompt(dataRoot: current.root, phase: "render"))
         #expect(confirmed.contains("Technique B, Block structure: confirmed by the director"))
-        #expect(confirmed.contains("video-prompting ch. 12:"))
+        #expect(confirmed.contains("video-prompting ch. 12."))
+        #expect(confirmed.contains("get_production_knowledge operation=read_plan plan=technique technique=B"))
+        #expect(confirmed.contains("video-prompting-711dce0e97b1 ("))
+        #expect(confirmed.contains("video-prompting-2754d80e7b56-u14442 ("))
+        #expect(!confirmed.contains("video-prompting-2754d80e7b56 ("))
         #expect(!confirmed.contains("ASSUMED"))
 
-        let (change, changeIDs) = result(["A"], test: true)
+        try PhaseDecisionLedger.record(dialog, result: result(["A"], test: true), phase: "render", dataRoot: current.root)
         #expect(throws: ToolError.self) {
-            try PipelineTechniqueDecision.record(dialog, result: change, selectedOptionIDs: changeIDs,
-                phase: "render", dataRoot: current.root)
+            try PipelineTechniqueDecision.record(dialog, phase: "render", dataRoot: current.root)
         }
         #expect(try ProductionTechniqueStoreV1.technique(dataRoot: current.root) == .blockStructure)
     }
@@ -182,12 +203,13 @@ struct ProductionTechniqueDecisionTests {
         let dialog = try menu()
         let harness = current.editor.pipelineAgentHarness
         try harness.guardAgentDecision(dialog, editor: current.editor)
-        let (sure, sureIDs) = result(["A"])
-        try harness.recordTechniqueDecision(dialog, result: sure, selectedOptionIDs: sureIDs, editor: current.editor)
+        try harness.recordPhaseAnswer(dialog, result: result(["A"]), editor: current.editor)
+        try harness.recordTechniqueDecision(dialog, editor: current.editor)
         let state = try #require(try ProductionTechniqueStoreV1.load(dataRoot: current.root))
         #expect(state.current?.technique == .captionSpine)
         #expect(state.current?.phase == "brief")
         #expect(state.current?.recommended == .blockStructure)
+        #expect(state.current?.answer.answer == "A — Caption Spine")
         let context = try PipelineProductionRuntimeContext.instructions(dataRoot: current.root,
             workflow: HostWorkflowKey.core(.current), phase: "brief")
         #expect(context.contains("Technique A, Caption Spine: confirmed by the director"))
@@ -212,20 +234,14 @@ struct ProductionTechniqueDecisionTests {
             == expectedCompilerInputs(technique: nil))
 
         let dialog = try menu()
-        let (unsure, unsureIDs) = result(["B"], test: true)
-        try PipelineTechniqueDecision.record(dialog, result: unsure, selectedOptionIDs: unsureIDs,
-            phase: "brief", dataRoot: current.root)
+        try record(dialog, result(["B"], test: true), phase: "brief", dataRoot: current.root)
         let assumed = try await PromptComposer.inputFingerprint(projectDir: current.home)
         #expect(try assumed == expectedCompilerInputs(technique: "B"))
 
-        let (sure, sureIDs) = result(["B"])
-        try PipelineTechniqueDecision.record(dialog, result: sure, selectedOptionIDs: sureIDs,
-            phase: "treatment", dataRoot: current.root)
+        try record(dialog, result(["B"]), phase: "treatment", dataRoot: current.root)
         #expect(try await PromptComposer.inputFingerprint(projectDir: current.home) == assumed)
 
-        let (change, changeIDs) = result(["C"])
-        try PipelineTechniqueDecision.record(dialog, result: change, selectedOptionIDs: changeIDs,
-            phase: "shotlist", dataRoot: current.root)
+        try record(dialog, result(["C"]), phase: "shotlist", dataRoot: current.root)
         let changed = try await PromptComposer.inputFingerprint(projectDir: current.home)
         #expect(changed != assumed)
         #expect(try changed == expectedCompilerInputs(technique: "C"))

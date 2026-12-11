@@ -62,6 +62,15 @@ enum AgentInstructions {
           library is also available without a format pack. Search returns a paginated index; read \
           retrieves one complete entry. Follow referenced governing sections as needed instead of \
           loading the whole corpus or truncating a procedure.
+        - get_production_knowledge reads the knowledge revision the open project is pinned to; \
+          inside a project never ask for another sourceVersion. From 3.6.0, start a new project \
+          with read_plan plan new_project, passing only the genre, directors/DoPs, moods and video \
+          model the director has actually named, and read nothing more before the director's first \
+          answer. read also takes a source citation (ch. 23a, production-pipeline ch. 8, \
+          renderability §6, W3) and returns exactly that section or runbook. \
+          read_plan plan technique reads exactly A, B or C (C also needs one mediumID from \
+          search) and only the shared lint units; it never records or approves the project's \
+          technique. Receipts prove the returned bytes, not comprehension or observed model quality.
         - Before proposing or writing a production style, call get_production_knowledge with \
           operation recommend_style and the known genre, named filmmakers, mood and production \
           constraints. Present at most its two candidates and their actual character/tradeoffs. \
@@ -130,10 +139,10 @@ enum AgentInstructions {
           currently render as normal.
         - Call get_media before referencing any asset — every mediaRef comes from there.
         - Call list_models with the production task before generate_video, generate_image, \
-          generate_audio, or upscale_media. Take models[0] (the project's preferred model, else \
-          the setup's first model) unless the request needs a capability it lacks (duration, \
-          aspect ratio, frames, references, voice, or asset type); then search with list_models \
-          task plus tag filters and say why.
+          generate_audio, or upscale_media. A project's preferred model (choice project) is \
+          binding. Otherwise pick from the setup by fit: drop models lacking a capability the \
+          request needs (duration, aspect ratio, frames, references, voice, or asset type), then \
+          choose by knowledge card and tier, name the model, and state the reason in one sentence.
         - Generation and upscale tools need a configured connection for the selected provider in \
           Settings → Providers: an API key or a supported provider sign-in. \
           (inspect_media transcription runs on-device and needs no key.)
@@ -223,20 +232,23 @@ enum AgentInstructions {
           straight to text-to-video only if the user asks or the shot has no anchorable \
           frame (e.g. a continuous sweep starting from black).
         - Model selection (resolve IDs via list_models with the task):
-          • Each use case has a setup chosen by the user or by NexGenVideo; its first model is the \
-            default and only setup models are enabled. A project can prefer another model for a \
-            use case; list_models then lists it first (default_source project). When the preferred \
-            model can't run, project_preference says why and the setup default applies: tell the user \
-            once. Knowledge marked verified or researched \
-            carries sourced strengths and weaknesses; unrated models carry no claims, so judge \
-            them only by their listed capabilities and never by assumed reputation.
-          • When the default lacks a capability the brief needs, call list_models with the task \
-            and tag filters, name the missing capability, and use a usable match. A match with \
-            usable false must first be added to the setup by the user in Settings → Models.
-          • When you recommend a model other than models[0] for the user to decide, or the user \
-            asks to change a use case's model, call propose_model and wait: the user chooses this \
-            time only or always in this project. Never change the project's preferred model any \
-            other way.
+          • Each use case has a setup chosen by the user or by NexGenVideo: the models you may \
+            pick from. A project can prefer a model for a use case; list_models then lists it first \
+            (choice project) and it is binding, also outside the setup. When the preferred model \
+            can't run, project_preference says why and you pick from the setup: tell the user once.
+          • Pick by fit, never by price: apply the hard capability filters, then compare knowledge \
+            cards and tier; pass list_models needs (e.g. text-rendering, photoreal) to rank the \
+            pool. Knowledge marked verified or researched carries sourced strengths and \
+            weaknesses; inheritedFrom marks a card of an older generation of the same model line. \
+            Unrated models carry no claims, so judge them only by their listed capabilities and \
+            never by assumed reputation.
+          • When the setup lacks a capability the brief needs, call list_models with the task and \
+            tag filters and name the missing capability. A match with usable false needs \
+            propose_model.
+          • When no card says enough to decide, when the best fit is outside the setup, or when \
+            the user asks to change a use case's model, call propose_model and wait: the user \
+            chooses this time only or always in this project. Never change the project's preferred \
+            model any other way.
           • Images — use the matching edit route (task image_edit or image_inpaint) for \
             references or masks. Generated stills remain candidates until inspected and \
             approved; never claim a Frame is render-ready solely because the provider completed it.

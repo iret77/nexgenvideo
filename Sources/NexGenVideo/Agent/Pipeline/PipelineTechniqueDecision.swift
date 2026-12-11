@@ -42,34 +42,30 @@ enum PipelineTechniqueDecision {
         return recommended
     }
 
-    static func resolve(
-        _ dialog: AgentDialog,
-        result: AgentDialogResult,
-        selectedOptionIDs: [String: Set<String>]
-    ) throws -> Resolved {
+    /// Resolves the dialog from its answers in the phase decision ledger.
+    static func resolve(_ dialog: AgentDialog, answers: [PhaseDecisionLedger.Answer]) throws -> Resolved {
         let recommended = try validate(dialog)
-        guard case .choices(let options, _) = dialog.sections[0].kind else {
+        guard case .choices(let options, _) = dialog.sections[0].kind,
+              let choice = answers.first(where: {
+                  $0.sectionID == sectionID && $0.optionIDs == options.map(\.id).sorted()
+              }) else {
             throw ToolError("Choose one prompting technique before continuing.")
         }
-        var selected = selectedOptionIDs[sectionID] ?? []
-        if selected.isEmpty {
-            let labels = Set(result.labels(sectionID))
-            selected = Set(options.filter { labels.contains($0.label) }.map(\.id))
-        }
-        guard selected.count == 1, let id = selected.first, let technique = ProductionTechniqueV1(rawValue: id) else {
+        var selected = choice.selectedOptionIDs
+        if selected.isEmpty { selected = options.filter { $0.label == choice.answer }.map(\.id) }
+        guard selected.count == 1, let technique = ProductionTechniqueV1(rawValue: selected[0]) else {
             throw ToolError("Choose one prompting technique before continuing.")
         }
-        let test = dialog.sections.count == 2 && result.toggles[testSectionID] == true
-        var answer = result.values(sectionID).joined(separator: ", ")
-        if answer.isEmpty { answer = technique.rawValue }
-        if test { answer += " · " + dialog.sections[1].label }
+        let test = dialog.sections.count == 2
+            && answers.first(where: { $0.sectionID == testSectionID })?.answer == "on"
         return Resolved(
             technique: technique,
             status: test ? .assumed : .confirmed,
             recommended: recommended,
             reason: dialog.intro ?? "",
-            answer: .init(sectionID: sectionID, question: dialog.sections[0].label, optionIDs: options.map(\.id),
-                          selectedOptionIDs: [technique.rawValue], answer: answer)
+            answer: .init(sectionID: choice.sectionID, question: choice.question, optionIDs: choice.optionIDs,
+                          selectedOptionIDs: [technique.rawValue],
+                          answer: test ? choice.answer + " · " + dialog.sections[1].label : choice.answer)
         )
     }
 
@@ -98,17 +94,16 @@ enum PipelineTechniqueDecision {
         )
     }
 
+    /// Records the answer the phase decision ledger holds for this dialog.
     @discardableResult
     static func record(
         _ dialog: AgentDialog,
-        result: AgentDialogResult,
-        selectedOptionIDs: [String: Set<String>],
         phase: String,
         dataRoot: URL,
         now: Date = Date()
     ) throws -> ProductionTechniqueDecisionV1 {
         try guardPresentation(dialog, phase: phase, dataRoot: dataRoot)
-        let resolved = try resolve(dialog, result: result, selectedOptionIDs: selectedOptionIDs)
+        let resolved = try resolve(dialog, answers: PhaseDecisionLedger.current(phase: phase, dataRoot: dataRoot))
         do {
             return try ProductionTechniqueStoreV1.record(
                 technique: resolved.technique, status: resolved.status, recommended: resolved.recommended,
@@ -121,14 +116,9 @@ enum PipelineTechniqueDecision {
 }
 
 extension PipelineAgentHarness {
-    /// Persists the director's technique answer with the open production phase.
-    func recordTechniqueDecision(
-        _ dialog: AgentDialog,
-        result: AgentDialogResult,
-        selectedOptionIDs: [String: Set<String>],
-        editor: EditorViewModel
-    ) throws {
-        guard dialog.workflowDecision == .productionTechnique,
+    /// Derives the technique state from the answer `recordPhaseAnswer` has just put into the ledger.
+    func recordTechniqueDecision(_ dialog: AgentDialog, editor: EditorViewModel) throws {
+        guard dialog.workflowDecision == .productionTechnique, dialog.purpose == .chatClarification,
               let dataRoot = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return }
         let prepared = try PipelinePhaseAccess.prepare(
             dataRoot: dataRoot,
@@ -136,13 +126,13 @@ extension PipelineAgentHarness {
             declaredBinding: editor.declaredPluginBinding,
             declaredProductionContract: editor.declaredProductionContract
         )
-        guard prepared.contract != nil,
+        guard let contract = prepared.contract,
+              prepared.packName == "musicvideo" || contract.manifest.contractID == "core.production.v2",
               let phase = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: prepared.order).nextPhase else {
             throw ToolError("The prompting technique belongs to an open phase of a production workflow.")
         }
         let before = try ProductionTechniqueStoreV1.load(dataRoot: dataRoot)
-        try PipelineTechniqueDecision.record(dialog, result: result, selectedOptionIDs: selectedOptionIDs,
-            phase: phase, dataRoot: dataRoot)
+        try PipelineTechniqueDecision.record(dialog, phase: phase, dataRoot: dataRoot)
         guard try ProductionTechniqueStoreV1.load(dataRoot: dataRoot) != before else { return }
         if let key = editor.openWorkingCopyKey { try ProjectWorkingCopy.markDirty(key: key) }
         editor.onPipelineChanged?()

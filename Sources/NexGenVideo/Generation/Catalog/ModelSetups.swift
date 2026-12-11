@@ -5,7 +5,7 @@ enum ModelSetupMode: String, Sendable {
     case manual
 }
 
-/// The models one use case offers, first = default.
+/// The models one use case allows; the agent picks among them by fit, panels start with the first.
 struct ModelSetup: Sendable, Equatable, Identifiable {
     static let capacity = 4
 
@@ -46,7 +46,13 @@ enum ModelSetupHeuristic {
     /// Tier representatives in default order.
     static let tierOrder: [ModelTier] = [.production, .premium, .draft]
 
-    /// Newest runnable generation per family; known families first, one per tier, unknown families fill gaps.
+    /// Evidenced strengths that widen what a model fits without a request; speed is the draft tier's job, not fit.
+    static let fitTags = Set(ModelKnowledgeTag.all).subtracting([ModelKnowledgeTag.fastIteration])
+
+    /// Newest runnable generation per family, ranked by evidenced knowledge, then fit; price only breaks ties.
+    /// Every known family first gets one place for its best model, so a second model of one family never crowds out
+    /// another family's top model; free places then cover a missing tier, then further models, and unknown families
+    /// fill what is left. The result lists the tier representatives in default order, then the rest.
     static func automaticIDs(
         for task: GenerationTask,
         index: ModelCatalogIndex,
@@ -59,9 +65,10 @@ enum ModelSetupHeuristic {
         }
         let newest = ModelShortlist.rank(
             task: task,
-            requirements: ModelRequirements(),
+            requirements: ModelRequirements(tags: fitTags),
             candidates: pool.map { $0.candidate(for: task) },
-            profileTier: nil
+            profileTier: nil,
+            order: .evidenceFirst
         ).entries.filter { $0.isNewestGeneration }
         func isKnown(_ entry: ModelShortlist.Entry) -> Bool {
             index.listing(entry.candidate.id)?.isRecognizedFamily ?? false
@@ -76,16 +83,19 @@ enum ModelSetupHeuristic {
                   !picked.contains(where: { $0.candidate.id == entry.candidate.id }) else { return }
             picked.append(entry)
         }
-        for tier in tierOrder {
-            if let entry = leaders.first(where: { $0.candidate.identity.tier == tier }) { take(entry) }
-        }
+        func covers(_ tier: ModelTier) -> Bool { picked.contains { $0.candidate.identity.tier == tier } }
         for entry in leaders where !picked.contains(where: {
             $0.candidate.identity.familyKey == entry.candidate.identity.familyKey
         }) {
             take(entry)
         }
+        for tier in tierOrder where !covers(tier) {
+            if let entry = leaders.first(where: { $0.candidate.identity.tier == tier }) { take(entry) }
+        }
         for entry in ordered { take(entry) }
-        return picked.map(\.candidate.id)
+        let representatives = tierOrder.compactMap { tier in picked.first { $0.candidate.identity.tier == tier } }
+        let rest = picked.filter { entry in !representatives.contains { $0.candidate.id == entry.candidate.id } }
+        return (representatives + rest).map(\.candidate.id)
     }
 }
 
@@ -95,7 +105,7 @@ struct ModelSetupState: Sendable {
     let setups: [ModelSetup]
     /// Union of every setup's members and effective models.
     let enabledIDs: Set<String>
-    /// Models an open project's approved route uses.
+    /// Models an open project's approved route uses or its user chose, preferred or for one generation.
     let protectedIDs: Set<String>
     let excludedIDs: Set<String>
     private let restrictedTasks: Set<GenerationTask>

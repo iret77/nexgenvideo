@@ -42,6 +42,15 @@ enum VideoSourceOperationV1: String, Codable, Sendable {
     case extendBackward = "extend_backward"
 }
 
+/// A route's Draft mode (skill 3.6.0 rule 13; Seedance 2.5): a draft roll rendered at one of
+/// `draftResolutions` can be rendered again as its final at one of `finalResolutions`. The final reuses
+/// the draft's prompt, references, duration and seed; none of them can change. The live catalog declares
+/// it per offering; without it the route has no Draft→Final operation.
+struct VideoDraftToFinalCapabilityV1: Codable, Sendable, Hashable {
+    let draftResolutions: [String]
+    let finalResolutions: [String]
+}
+
 struct ProviderProductionInputPolicyV1: Codable, Sendable, Hashable {
     let requiresSourceVideo: Bool
     let framesCountTowardImageReferenceLimit: Bool
@@ -99,6 +108,12 @@ struct ResolvedVideoOfferingCapabilitiesV1: Codable, Sendable, Hashable {
     let framesAndReferencesExclusive: Bool
     let requiresReferenceImage: Bool
     let maxReferenceImagesWhenVideoPresent: Int?
+    /// Draft→Final operation of the offering. Nil (and absent from the encoded bytes, so existing
+    /// offering hashes stay valid) unless the catalog declares Draft mode for it.
+    var draftToFinal: VideoDraftToFinalCapabilityV1? = nil
+
+    /// True only where the catalog exposes a valid Draft→Final operation for this offering.
+    var offersDraftToFinal: Bool { draftToFinal != nil && contractViolation == nil }
 
     var durationCapabilities: VideoDurationCapabilities {
         VideoDurationCapabilities(
@@ -145,6 +160,13 @@ struct ResolvedVideoOfferingCapabilitiesV1: Codable, Sendable, Hashable {
         }
         guard !supportsLastFrame || supportsFirstFrame else {
             return "last_frame_without_first_frame"
+        }
+        if let draftToFinal {
+            guard !inputPolicy.requiresSourceVideo, !draftToFinal.draftResolutions.isEmpty,
+                  !draftToFinal.finalResolutions.isEmpty,
+                  Set(draftToFinal.draftResolutions).isDisjoint(with: draftToFinal.finalResolutions) else {
+                return "draft_to_final"
+            }
         }
         if requiresReferenceImage {
             let totalAllowsOne = maxTotalReferences.map { $0 >= 1 } ?? true
@@ -252,7 +274,8 @@ extension ResolvedVideoOfferingCapabilitiesV1 {
                 videoCapabilities.framesAndReferencesExclusive,
             requiresReferenceImage: videoCapabilities.requiresReferenceImage,
             maxReferenceImagesWhenVideoPresent:
-                videoCapabilities.maxReferenceImagesWhenVideoPresent
+                videoCapabilities.maxReferenceImagesWhenVideoPresent,
+            draftToFinal: videoCapabilities.draftToFinal
         )
     }
 }

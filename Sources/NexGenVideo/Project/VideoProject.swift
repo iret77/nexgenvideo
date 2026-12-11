@@ -847,8 +847,7 @@ final class VideoProject: NSDocument {
                 window.center()
             }
             window.appearance = NSAppearance(named: .darkAqua)
-            // Background-drag fought the timeline: dragging a clip also dragged the whole window (both
-            // moved at once). The window still drags by its transparent titlebar row.
+            // Background-drag also moved the window under clip drags; TitleBarView owns window dragging.
             window.isMovableByWindowBackground = false
             window.backgroundColor = NSColor(AppTheme.Background.surfaceColor)
 

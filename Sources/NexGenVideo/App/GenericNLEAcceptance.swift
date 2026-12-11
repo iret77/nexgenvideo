@@ -40,6 +40,7 @@ enum GenericNLEAcceptance {
                 return abs(host.bounds.width - 960) < 1 && abs(host.bounds.height - 640) < 1
                     && AppTheme.Typography.validatedScale(UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey)) == scale
             }
+            let titleBar = try await titleBarChrome(editor: editor, window: window, driver: driver)
             try await workspace(.media, editor: editor, window: window, driver: driver)
             try await driver.chooseFile(source, in: window, trigger: "media.action.Import")
             try await driver.wait("actual media import", seconds: 30) {
@@ -102,6 +103,7 @@ enum GenericNLEAcceptance {
             try await driver.wait("restore edited cut") { editor.timeline == split }
             let clipboardUndoRedo = pastedClipCount > 2 && pasteUndone && pasteRedone && editor.timeline == split
             try driver.capture("edit-undo-clipboard", target: window)
+            try await clipDragKeepsWindow(editor: editor, restoring: split, window: window, driver: driver)
             // Selection and playhead are kept per workspace, so the finishing target is chosen in Postproduction.
             try await workspace(.postproduction, editor: editor, window: window, driver: driver)
             try await settledTimeline(in: window, driver: driver)
@@ -245,7 +247,7 @@ enum GenericNLEAcceptance {
             for (key, value) in claims { result[key] = value }
             result.merge(["scale": scale, "requestedViewport": [requestedViewport.width, requestedViewport.height],
                 "viewport": [observedViewport.width, observedViewport.height], "finishingControls": finishing,
-                "nativeLUT": lut, "colorReference": colorReference, "renderedPostproduction": renderedPostproduction,
+                "nativeLUT": lut, "titleBar": titleBar, "colorReference": colorReference, "renderedPostproduction": renderedPostproduction,
                 "decodedFrames": decoded.frames, "durationSeconds": decoded.duration, "motionPixels": decoded.motionPixels,
                 "timelineSHA256": finishedSHA, "outputSHA256": receipt.outputSHA256 ?? "", "posterSHA256": poster.pngSHA256]) { _, new in new }
             return result
@@ -269,6 +271,162 @@ enum GenericNLEAcceptance {
         try await driver.wait("workspace " + focus.rawValue) {
             editor.workspaceFocus == focus && driver.state(id, in: window) == true
         }
+    }
+
+    // Window moves happen in the window server, so only HID input proves title-bar dragging.
+    static func titleBarChrome(editor: EditorViewModel, window: NSWindow,
+                               driver: ProductionVisualSourcesDriver) async throws -> [String: Any] {
+        try await driver.waitForPresentation(of: window)
+        let original = window.frame
+        guard let viewport = window.contentView?.bounds.size else { throw GateBlocked("The plain editing window has no content.") }
+        var point = try titleBarDragPoint(in: window)
+        if point == nil, let visible = window.screen?.visibleFrame {
+            var wide = original
+            wide.size.width = min(visible.width, original.width + titleBarDragWidening)
+            wide.origin.x = max(visible.minX, min(original.minX, visible.maxX - wide.width))
+            window.setFrame(wide, display: true)
+            try await driver.waitForPresentation(of: window) { window.frame == wide }
+            point = try titleBarDragPoint(in: window)
+        }
+        guard let point else { throw GateBlocked("The title bar shows no empty area to drag at this scale.") }
+        let before = window.frame
+        let delta = CGSize(width: 60, height: 40)
+        try await hidDrag(from: point, by: delta, window: window, driver: driver)
+        // Quartz y grows downward, Cocoa y upward; the gesture may start after a few points of travel.
+        try await driver.wait("title bar drag moves the window") {
+            let moved = CGSize(width: window.frame.minX - before.minX, height: before.minY - window.frame.minY)
+            return window.frame.size == before.size
+                && (delta.width - titleBarDragSlop...delta.width + 2).contains(moved.width)
+                && (delta.height - titleBarDragSlop...delta.height + 2).contains(moved.height)
+        }
+        let dragged = window.frame
+        window.setFrame(before, display: true)
+        try await driver.waitForPresentation(of: window) { window.frame == before }
+        try await hidDoubleClick(at: point, window: window, driver: driver)
+        try await driver.waitForPresentation(of: window) { window.frame.size != before.size }
+        let zoomed = window.frame
+        window.setFrame(original, display: true)
+        try await driver.waitForPresentation(of: window, requiredViewport: viewport) { window.frame == original }
+        var panels: [String: Bool] = [:]
+        for id in ["editor.panel.inspector", "editor.panel.sidebar"] {
+            let shown = { id == "editor.panel.inspector" ? editor.isInspectorPresented : editor.isSidebarPresented }
+            let initial = shown()
+            for expected in [!initial, initial] {
+                try await driver.click(id, in: window, enabled: false)
+                try await driver.wait("title bar \(id) shown \(expected)") {
+                    shown() == expected && driver.state(id, in: window) == expected
+                }
+            }
+            panels[id] = initial
+        }
+        try await driver.waitForPresentation(of: window, requiredViewport: viewport)
+        let fields: [String: Any] = ["point": [point.x, point.y], "before": NSStringFromRect(before),
+            "dragged": NSStringFromRect(dragged), "zoomed": NSStringFromRect(zoomed), "original": NSStringFromRect(original),
+            "panelsToggledAndRestored": panels]
+        try driver.record("title bar drag, zoom and panel buttons", fields: fields)
+        return fields
+    }
+
+    static let titleBarDragWidening: CGFloat = 480
+    static let titleBarDragMinGap: CGFloat = 40
+    static let titleBarDragSlop: CGFloat = 12
+
+    /// Quartz point in the widest empty title-bar gap beside the workspace switch, nil when no gap is wide enough.
+    static func titleBarDragPoint(in window: NSWindow) throws -> CGPoint? {
+        guard let root = window.contentView, let screen = NSScreen.screens.first,
+              let bar = WorkspaceUIAcceptance.probeFrame(identifier: "editor.titlebar", in: window),
+              let name = WorkspaceUIAcceptance.probeFrame(identifier: "editor.titlebar.name", in: window),
+              let format = WorkspaceUIAcceptance.probeFrame(identifier: "editor.titlebar.format", in: window) else {
+            throw GateBlocked("The title bar probes are unavailable.")
+        }
+        let switches = EditorViewModel.WorkspaceFocus.allCases.compactMap {
+            WorkspaceUIAcceptance.probeFrame(identifier: "editor.workspace." + $0.rawValue, in: window)
+        }
+        guard let first = switches.map(\.minX).min(), let last = switches.map(\.maxX).max() else {
+            throw GateBlocked("The title bar workspace switch is unavailable.")
+        }
+        let gaps = [(name.maxX, first), (last, format.minX)].map { (start: $0.0, width: $0.1 - $0.0) }
+        guard let gap = gaps.max(by: { $0.width < $1.width }), gap.width >= titleBarDragMinGap else { return nil }
+        let local = NSPoint(x: gap.start + gap.width / 2, y: bar.midY)
+        let global = window.convertPoint(toScreen: root.convert(local, to: nil))
+        return CGPoint(x: global.x, y: screen.frame.maxY - global.y)
+    }
+
+    static func hidDrag(from location: CGPoint, by delta: CGSize, window: NSWindow,
+                        driver: ProductionVisualSourcesDriver) async throws {
+        let transaction = try NativeAcceptancePointer.claim()
+        defer { NativeAcceptancePointer.release(transaction) }
+        try await ProductionNativeReadingAcceptance.movePointer(to: location, window: window, driver: driver, transaction: transaction)
+        guard let source = CGEventSource(stateID: .combinedSessionState) else { throw GateBlocked("No native event source for the drag.") }
+        let steps = 12
+        var pressed = false
+        do {
+            for step in 0...(steps + 1) {
+                let fraction = CGFloat(min(step, steps)) / CGFloat(steps)
+                let point = CGPoint(x: location.x + delta.width * fraction, y: location.y + delta.height * fraction)
+                let type: CGEventType = step == 0 ? .leftMouseDown : step == steps + 1 ? .leftMouseUp : .leftMouseDragged
+                guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point,
+                                          mouseButton: .left) else { throw GateBlocked("The native drag event is unavailable.") }
+                event.setIntegerValueField(.mouseEventClickState, value: 1)
+                event.post(tap: .cghidEventTap)
+                pressed = type != .leftMouseUp
+                try await Task.sleep(for: .milliseconds(30))
+            }
+        } catch {
+            if pressed, let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp,
+                                         mouseCursorPosition: location, mouseButton: .left) {
+                up.post(tap: .cghidEventTap)
+            }
+            throw error
+        }
+        try driver.record("native HID drag", fields: ["from": [location.x, location.y],
+            "delta": [delta.width, delta.height], "window": window.windowNumber])
+    }
+
+    static func hidDoubleClick(at location: CGPoint, window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
+        let transaction = try NativeAcceptancePointer.claim()
+        defer { NativeAcceptancePointer.release(transaction) }
+        try await ProductionNativeReadingAcceptance.movePointer(to: location, window: window, driver: driver, transaction: transaction)
+        guard let source = CGEventSource(stateID: .combinedSessionState) else { throw GateBlocked("No native event source for the double-click.") }
+        for click in 1...2 {
+            for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+                guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: location,
+                                          mouseButton: .left) else { throw GateBlocked("The native click event is unavailable.") }
+                event.setIntegerValueField(.mouseEventClickState, value: Int64(click))
+                event.post(tap: .cghidEventTap)
+                try await Task.sleep(for: .milliseconds(40))
+            }
+        }
+        try driver.record("native HID double-click", fields: ["at": [location.x, location.y], "window": window.windowNumber])
+    }
+
+    // A real clip drag must move the clip, never the window (background dragging stays off).
+    static func clipDragKeepsWindow(editor: EditorViewModel, restoring cut: Timeline, window: NSWindow,
+                                    driver: ProductionVisualSourcesDriver) async throws {
+        guard let clip = cut.tracks.flatMap(\.clips).max(by: { $0.startFrame < $1.startFrame }),
+              let screen = NSScreen.screens.first else { throw GateBlocked("The edited cut has no clip to drag.") }
+        try await settledTimeline(in: window, driver: driver)
+        let (view, point) = try await revealPointerTarget("drag clip " + clip.id, lane: true, window: window, driver: driver) { view in
+            guard let index = editor.timeline.tracks.firstIndex(where: { $0.clips.contains(where: { $0.id == clip.id }) }) else {
+                throw GateBlocked("The native drag clip is missing.")
+            }
+            return view.geometry.clipRect(for: clip, trackIndex: index)
+        }
+        let global = window.convertPoint(toScreen: view.convert(point, to: nil))
+        let location = CGPoint(x: global.x, y: screen.frame.maxY - global.y)
+        let before = window.frame
+        try await hidDrag(from: location, by: CGSize(width: 40, height: 0), window: window, driver: driver)
+        try await driver.wait("native clip drag moves the clip") {
+            (editor.timeline.tracks.flatMap(\.clips).first(where: { $0.id == clip.id })?.startFrame ?? clip.startFrame) > clip.startFrame
+        }
+        let moved = editor.timeline.tracks.flatMap(\.clips).first(where: { $0.id == clip.id })?.startFrame ?? clip.startFrame
+        guard window.frame == before else {
+            throw GateBlocked("Dragging a timeline clip also moved the window: " + NSStringFromRect(window.frame))
+        }
+        try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
+        try await driver.wait("clip drag undo") { editor.timeline == cut }
+        try driver.record("native clip drag keeps the window in place", fields: ["clip": clip.id,
+            "startFrame": [clip.startFrame, moved], "window": NSStringFromRect(before)])
     }
 
     // The Edit layout and its divider positions are built after the workspace focus changes.

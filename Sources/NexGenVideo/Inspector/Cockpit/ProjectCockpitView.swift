@@ -68,6 +68,7 @@ struct ProjectCockpitView: View {
             hostDecisionPending: editor.agentService.isComposerBlocked || editor.generationBatchCoordinator.pending != nil,
             // Paid runs and generation batches keep their progress in the dock.
             shownPhaseWorking: editor.phaseWork(for: shownPhase) != nil
+                && ProductionCenterContent.showsWorkingState(tab: editor.cockpitTab, showsPackSurface: selectedSurface != nil)
                 && editor.agentService.currentSpendRun == nil && editor.generationBatchCoordinator.activeBatchID == nil)
         let headerPhase = center == .startProduction ? nil : shownPhase
 
@@ -197,16 +198,7 @@ struct ProjectCockpitView: View {
         .onChange(of: editor.engineStateRevision) { _, _ in Task { await resolvePackSurface() } }
     }
 
-    /// The selected phase while its own surface is shown; a tab opened from elsewhere names itself.
-    private var shownPhase: String? {
-        guard let phase = editor.productionSelectedPhase else { return nil }
-        switch PipelineSurfaceRouting.route(for: phase, contract: editor.uiContract,
-            availablePackSurfaces: editor.availableCockpitPackSurfaces)?.destination {
-        case .tab(let tab): return editor.cockpitPackSurfaceID == nil && editor.cockpitTab == tab ? phase : nil
-        case .pack(let id, _): return editor.cockpitPackSurfaceID == id ? phase : nil
-        case nil: return editor.cockpitPackSurfaceID == nil && editor.cockpitTab == .pipeline ? phase : nil
-        }
-    }
+    private var shownPhase: String? { editor.shownProductionPhase }
 
     private func headerStatus(_ phase: String) -> PipelinePhasePresentation? {
         guard let state = editor.projectState, let entry = state.phases.first(where: { $0.phase == phase }) else { return nil }
@@ -279,7 +271,34 @@ struct ProjectCockpitView: View {
     }
 }
 
+extension ProductionCenterContent {
+    /// Whether the center surface itself shows a running phase's progress and Stop; the others leave both to the dock.
+    static func showsWorkingState(tab: CockpitTab, showsPackSurface: Bool) -> Bool {
+        guard !showsPackSurface else { return false }
+        return switch tab {
+        case .pipeline, .story, .productionDesign, .treatment, .script, .storyboard, .shotPlanning, .bible, .shotlist: true
+        case .renderReview, .review, .project: false
+        }
+    }
+}
+
 extension EditorViewModel {
+    /// The selected phase while its own surface is shown in Production; a tab opened from elsewhere names itself.
+    var shownProductionPhase: String? {
+        guard let phase = productionSelectedPhase else { return nil }
+        switch PipelineSurfaceRouting.route(for: phase, contract: uiContract,
+            availablePackSurfaces: availableCockpitPackSurfaces)?.destination {
+        case .tab(let tab): return cockpitPackSurfaceID == nil && cockpitTab == tab ? phase : nil
+        case .pack(let id, _): return cockpitPackSurfaceID == id ? phase : nil
+        case nil: return cockpitPackSurfaceID == nil && cockpitTab == .pipeline ? phase : nil
+        }
+    }
+
+    /// An approval offers to open its review surface unless that surface is the one shown.
+    func offersReviewSurface(for phase: String) -> Bool {
+        shownProductionPhase != phase
+    }
+
     func updateCockpitPackSurfaces(_ surfaces: [CockpitSurfaceData], production: Bool) {
         availableCockpitPackSurfaces = surfaces
         if production, let phase = productionSelectedPhase {

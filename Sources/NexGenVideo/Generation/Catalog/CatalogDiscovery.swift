@@ -192,6 +192,31 @@ enum CatalogDiscovery {
         let completedAt: Date
     }
 
+    struct ProviderAccess {
+        let hasMCPConfig: (GenerationProvider) -> Bool
+        let hasOAuthSignIn: (GenerationProvider) -> Bool
+        let hasKey: (GenerationProvider) -> Bool
+
+        static var live: Self {
+            .init(
+                hasMCPConfig: { ProviderMCP.hasConfig($0) },
+                hasOAuthSignIn: { ProviderOAuthStore.load($0) != nil },
+                hasKey: { ProviderKeychain.load($0) != nil }
+            )
+        }
+    }
+
+    /// What a pass checks and the states it shows, fixed when the pass starts.
+    struct PassStart: Sendable {
+        let credentialGeneration: UInt64
+        let providers: [GenerationProvider]
+        let configuredOAuthProviders: Set<GenerationProvider>
+        let pending: Set<GenerationProvider>
+        let providerStates: [GenerationProvider: ProviderDiscoveryState]
+        let directDiscoveries: [GenerationProvider]
+        let refreshingListings: [GenerationProvider]
+    }
+
     /// Observe activation changes and run an initial pass. Idempotent — safe to call once at launch.
     static func start() {
         if observer == nil {
@@ -244,18 +269,35 @@ enum CatalogDiscovery {
         if forcingRuntimeListings { forcesRuntimeListings = true }
         guard !running else { queued = true; return }
         running = true
+        runPasses(begin: beginPass, run: runPass, isQueued: { queued }, ended: endPasses)
+    }
+
+    /// Starts the first pass before returning, so a caller checking at once sees what it will publish.
+    static func runPasses<Pass: Sendable>(
+        begin: @escaping @MainActor () -> Pass,
+        run: @escaping @MainActor (Pass) async -> Void,
+        isQueued: @escaping @MainActor () -> Bool,
+        ended: @escaping @MainActor () -> Void
+    ) {
+        let first = begin()
         Task { @MainActor in
-            repeat {
-                queued = false
-                await runOnce()
-            } while queued
-            running = false
-            lastCompletedAt = Date()
-            let completedWaiters = waiters.values
-            waiters.removeAll()
-            for waiter in completedWaiters { waiter.resume(returning: true) }
-            ModelAvailabilityGate.shared.passEnded()
+            var pass = first
+            while true {
+                await run(pass)
+                guard isQueued() else { break }
+                pass = begin()
+            }
+            ended()
         }
+    }
+
+    private static func endPasses() {
+        running = false
+        lastCompletedAt = Date()
+        let completedWaiters = waiters.values
+        waiters.removeAll()
+        for waiter in completedWaiters { waiter.resume(returning: true) }
+        ModelAvailabilityGate.shared.passEnded()
     }
 
     /// Starts a background pass when the last one is older than `maxAge`; never waits.
@@ -351,27 +393,48 @@ enum CatalogDiscovery {
         }
     }
 
-    private static func runOnce() async {
-        let credentialGeneration = directCredentialGeneration
-        let reusesFreshListings = !forcesRuntimeListings
+    private static func beginPass() -> PassStart {
+        queued = false
+        let start = passStart(
+            credentialGeneration: directCredentialGeneration,
+            forced: forcesRuntimeListings,
+            runtimeListingPasses: runtimeListingPasses,
+            now: Date(),
+            catalog: .shared,
+            access: .live
+        )
         forcesRuntimeListings = false
-        let now = Date()
+        // Catalog changes below wake waiting calls, which must already see the whole pending set.
+        checkingProviders = start.pending
+        showChecking(start, in: .shared)
+        return start
+    }
+
+    /// Reads the catalog and the provider setup; changes nothing.
+    static func passStart(
+        credentialGeneration: UInt64,
+        forced: Bool,
+        runtimeListingPasses: [GenerationProvider: RuntimeListingPass],
+        now: Date,
+        catalog: ModelCatalog,
+        access: ProviderAccess
+    ) -> PassStart {
         let providers = GenerationProvider.allCases.filter { provider in
-            guard reusesFreshListings, provider == .fal || provider == .elevenlabs,
-                  !ProviderMCP.hasConfig(provider) else { return true }
+            guard !forced, provider == .fal || provider == .elevenlabs,
+                  !access.hasMCPConfig(provider) else { return true }
             return !runtimeListingIsFresh(
                 runtimeListingPasses[provider], credentialGeneration: credentialGeneration, now: now
             )
         }
         let configuredOAuthProviders = Set(providers.filter { provider in
             guard provider.mcpCapability?.auth == .oauth else { return false }
-            if ProviderMCP.hasConfig(provider) || ProviderOAuthStore.load(provider) != nil {
+            if access.hasMCPConfig(provider) || access.hasOAuthSignIn(provider) {
                 return true
             }
-            if ModelCatalog.shared.discoveredModelCount(for: provider) > 0 {
+            if catalog.discoveredModelCount(for: provider) > 0 {
                 return true
             }
-            switch ModelCatalog.shared.providerDiscovery[provider] {
+            switch catalog.providerDiscovery[provider] {
             case .checking, .ready, .stale, .actionRequired, .unavailable:
                 return true
             case .inactive, .none:
@@ -379,47 +442,68 @@ enum CatalogDiscovery {
             }
         })
         // A pass that is not forced by a sign-in or key change revalidates in the background.
-        let revalidating = reusesFreshListings
-        checkingProviders = []
+        let revalidating = !forced
+        var pending: Set<GenerationProvider> = []
+        var providerStates: [GenerationProvider: ProviderDiscoveryState] = [:]
+        var directDiscoveries: [GenerationProvider] = []
         for provider in providers where provider.mcpCapability?.auth == .oauth {
-            ModelCatalog.shared.setProviderDiscoveryState(
-                beginChecking(
-                    provider,
-                    current: ModelCatalog.shared.providerDiscovery[provider],
-                    isConfigured: ProviderMCP.hasConfig(provider),
-                    revalidating: revalidating,
-                    pending: &checkingProviders
-                ),
-                for: provider
+            providerStates[provider] = beginChecking(
+                provider,
+                current: catalog.providerDiscovery[provider],
+                isConfigured: access.hasMCPConfig(provider),
+                revalidating: revalidating,
+                pending: &pending
             )
         }
         for provider in providers where DirectImageDiscovery.providers.contains(provider) {
-            let hasKey = ProviderKeychain.load(provider) != nil
-            if hasKey {
-                ModelCatalog.shared.beginDirectDiscovery(for: provider)
-            }
-            ModelCatalog.shared.setProviderDiscoveryState(
-                beginChecking(
-                    provider,
-                    current: ModelCatalog.shared.providerDiscovery[provider],
-                    isConfigured: hasKey,
-                    revalidating: revalidating,
-                    pending: &checkingProviders
-                ),
-                for: provider
+            let hasKey = access.hasKey(provider)
+            if hasKey { directDiscoveries.append(provider) }
+            providerStates[provider] = beginChecking(
+                provider,
+                current: catalog.providerDiscovery[provider],
+                isConfigured: hasKey,
+                revalidating: revalidating,
+                pending: &pending
             )
         }
-        let listingProviders = [GenerationProvider.fal, .elevenlabs].filter { providers.contains($0) }
-        for provider in listingProviders where ProviderKeychain.load(provider) != nil {
-            checkingProviders.insert(provider)
-            ModelCatalog.shared.setRuntimeCatalogDiscoveryState(
+        let refreshingListings = [GenerationProvider.fal, .elevenlabs].filter {
+            providers.contains($0) && access.hasKey($0)
+        }
+        pending.formUnion(refreshingListings)
+        return PassStart(
+            credentialGeneration: credentialGeneration,
+            providers: providers,
+            configuredOAuthProviders: configuredOAuthProviders,
+            pending: pending,
+            providerStates: providerStates,
+            directDiscoveries: directDiscoveries,
+            refreshingListings: refreshingListings
+        )
+    }
+
+    static func showChecking(_ start: PassStart, in catalog: ModelCatalog) {
+        for provider in start.directDiscoveries {
+            catalog.beginDirectDiscovery(for: provider)
+        }
+        for provider in start.providers {
+            guard let state = start.providerStates[provider] else { continue }
+            catalog.setProviderDiscoveryState(state, for: provider)
+        }
+        for provider in start.refreshingListings {
+            catalog.setRuntimeCatalogDiscoveryState(
                 RuntimeCatalogDiscoveryState(
                     phase: .refreshing,
-                    lastUpdated: ModelCatalog.shared.runtimeCatalogDiscovery[provider]?.lastUpdated
+                    lastUpdated: catalog.runtimeCatalogDiscovery[provider]?.lastUpdated
                 ),
                 for: provider
             )
         }
+    }
+
+    private static func runPass(_ start: PassStart) async {
+        let credentialGeneration = start.credentialGeneration
+        let providers = start.providers
+        let configuredOAuthProviders = start.configuredOAuthProviders
         var modelCount = 0
         var providerCount = 0
         await forEachProviderResult(

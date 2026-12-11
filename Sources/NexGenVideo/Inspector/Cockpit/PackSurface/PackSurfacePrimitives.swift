@@ -41,18 +41,12 @@ struct StatTile: Identifiable, Equatable {
     var muted: Bool = false
 }
 
-/// A wrapping row of stat tiles (label + value).
+/// Stat tiles at their value's width, wrapping only when the row is full; only an over-wide value truncates.
 struct StatRow: View {
     let tiles: [StatTile]
-    private let columns = [
-        GridItem(
-            .adaptive(minimum: AppTheme.ComponentSize.packSurfaceStatTileMinWidth),
-            spacing: AppTheme.Spacing.sm
-        ),
-    ]
 
     var body: some View {
-        LazyVGrid(columns: columns, alignment: .leading, spacing: AppTheme.Spacing.sm) {
+        WrapLayout(spacing: AppTheme.Spacing.sm) {
             ForEach(tiles) { tile in
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
                     Text(tile.label.uppercased())
@@ -62,10 +56,13 @@ struct StatRow: View {
                     Text(tile.value)
                         .interfaceFont(size: AppTheme.Typography.section, weight: AppTheme.FontWeight.semibold)
                         .foregroundStyle(tile.muted ? AppTheme.Text.mutedColor : AppTheme.Text.primaryColor)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                         .monospacedDigit()
+                        .help(tile.value)
+                        .reviewAcceptanceProbe("pack.stat.value.\(tile.id)", text: tile.value)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: AppTheme.ComponentSize.packSurfaceStatTileMinWidth, alignment: .leading)
                 .padding(.horizontal, AppTheme.Spacing.md)
                 .padding(.vertical, AppTheme.Spacing.smMd)
                 .background(AppTheme.Background.surfaceColor)
@@ -74,8 +71,11 @@ struct StatRow: View {
                     RoundedRectangle(cornerRadius: AppTheme.Radius.sm)
                         .strokeBorder(AppTheme.Border.subtleColor, lineWidth: AppTheme.BorderWidth.hairline)
                 )
+                .reviewAcceptanceProbe("pack.stat.tile.\(tile.id)", text: tile.value)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .reviewAcceptanceProbe("pack.stat.row")
     }
 }
 

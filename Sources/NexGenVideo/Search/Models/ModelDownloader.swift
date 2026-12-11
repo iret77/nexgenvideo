@@ -62,7 +62,7 @@ final class ModelDownloader: @unchecked Sendable {
 
     static func migrateLegacyInstalls(model: String, from legacy: URL, to store: URL) {
         let fm = FileManager.default
-        for entry in legacyInstalls(model: model, in: legacy) {
+        for entry in installs(model: model, in: legacy) {
             let target = store.appendingPathComponent(entry.lastPathComponent, isDirectory: true)
             guard !fm.fileExists(atPath: target.path) else { continue }
             do {
@@ -74,12 +74,15 @@ final class ModelDownloader: @unchecked Sendable {
         }
     }
 
-    /// Deletes every search model install and leaves the rest of the legacy folder untouched.
+    /// Deletes every search model install and leaves everything else in both folders untouched.
     static func removeInstalls(model: String, store: URL, legacy: URL) throws {
-        do { try FileManager.default.removeItem(at: store) }
-        catch let error as CocoaError where error.code == .fileNoSuchFile { }
-        for entry in legacyInstalls(model: model, in: legacy) {
-            try FileManager.default.removeItem(at: entry)
+        let fm = FileManager.default
+        for entry in installs(model: model, in: store) + installs(model: model, in: legacy) {
+            try fm.removeItem(at: entry)
+        }
+        if let rest = try? fm.contentsOfDirectory(at: store, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]),
+           rest.isEmpty {
+            try fm.removeItem(at: store)
         }
     }
 
@@ -87,13 +90,30 @@ final class ModelDownloader: @unchecked Sendable {
         try removeInstalls(model: SearchIndexConfig.manifest.model, store: modelsDir, legacy: legacyModelsDir)
     }
 
-    private static func legacyInstalls(model: String, in legacy: URL) -> [URL] {
-        let entries = (try? FileManager.default.contentsOfDirectory(at: legacy, includingPropertiesForKeys: nil)) ?? []
-        return entries.filter { $0.lastPathComponent.hasPrefix("\(model)-v") }
+    private static func installs(model: String, in folder: URL) -> [URL] {
+        let entries = (try? FileManager.default.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]
+        )) ?? []
+        return entries.filter { entry in
+            guard isInstallName(entry.lastPathComponent, model: model),
+                  let values = try? entry.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else { return false }
+            return values.isDirectory == true && values.isSymbolicLink != true
+        }
+    }
+
+    /// Only the exact name `installDir` produces, so a backup such as `<model>-v1-backup` stays untouched.
+    static func isInstallName(_ name: String, model: String) -> Bool {
+        let prefix = "\(model)-v"
+        guard name.hasPrefix(prefix), let version = Int(name.dropFirst(prefix.count)) else { return false }
+        return name == installName(model: model, version: version)
+    }
+
+    private static func installName(model: String, version: Int) -> String {
+        "\(model)-v\(version)"
     }
 
     static func installDir(for manifest: Manifest) -> URL {
-        modelsDir.appendingPathComponent("\(manifest.model)-v\(manifest.version)")
+        modelsDir.appendingPathComponent(installName(model: manifest.model, version: manifest.version))
     }
 
     static func installed(for manifest: Manifest) -> InstalledModel? {

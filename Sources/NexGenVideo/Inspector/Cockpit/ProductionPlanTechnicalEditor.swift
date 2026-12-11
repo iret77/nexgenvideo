@@ -83,10 +83,9 @@ struct ProductionPlanTechnicalEditor: View {
     }
     private var offersProjectScope: Bool {
         guard let candidate, let task = preferenceTask else { return false }
-        let preferences = ModelPreferences.shared
         return ProjectModelRouting.canPrefer(
             candidate.modelID, for: task, preferences: editor.projectModelPreferences,
-            state: preferences.state, isEnabled: { preferences.isEnabled($0) }
+            state: ModelPreferences.shared.state
         )
     }
     private var remembersModel: Bool { modelScope == .always && offersProjectScope }

@@ -97,23 +97,23 @@ public enum VideoPromptDialectCompilerV1 {
     private static func compileLegacy(_ ir: VideoPromptIRV1, dialect: VideoPromptDialectV1) -> String {
         switch dialect.family {
         case .seedance:
-            return compileBlocks(ir, syntax: .seedance, order: [.references, .optics, .start, .action, .blocking, .setting, .light, .style, .ending, .locks, .exclusions, .output])
+            return compileBlocks(ir, syntax: .seedance, order: [.references, .optics, .start, .action, .blocking, .setting, .light, .style, .ending, .locks, .exclusions, .output], economy: false)
         case .h3:
-            return compileH3(ir)
+            return compileH3(ir, economy: false)
         case .cameraFirst, .kling4:
-            return compileBlocks(ir, syntax: .descriptive, order: [.references, .optics, .start, .action, .blocking, .setting, .light, .style, .ending, .locks, .exclusions, .output])
+            return compileBlocks(ir, syntax: .descriptive, order: [.references, .optics, .start, .action, .blocking, .setting, .light, .style, .ending, .locks, .exclusions, .output], economy: false)
         case .styleFirst:
-            return compileBlocks(ir, syntax: .descriptive, order: [.style, .references, .optics, .start, .action, .blocking, .setting, .light, .ending, .locks, .exclusions, .output])
+            return compileBlocks(ir, syntax: .descriptive, order: [.style, .references, .optics, .start, .action, .blocking, .setting, .light, .ending, .locks, .exclusions, .output], economy: false)
         case .generic, .geminiOmni:
-            return compileBlocks(ir, syntax: .descriptive, order: [.references, .start, .action, .blocking, .setting, .optics, .light, .style, .ending, .locks, .exclusions, .output])
+            return compileBlocks(ir, syntax: .descriptive, order: [.references, .start, .action, .blocking, .setting, .optics, .light, .style, .ending, .locks, .exclusions, .output], economy: false)
         }
     }
 
-    private static func compileH3(_ ir: VideoPromptIRV1) -> String {
+    private static func compileH3(_ ir: VideoPromptIRV1, economy: Bool) -> String {
         if ir.references.contains(where: {
             ![VideoPromptReferenceRoleV1.startFrame, .endFrame].contains($0.role)
         }) {
-            let definitions = referenceLines(ir.references, syntax: .h3).joined(separator: " ")
+            let definitions = referenceLines(ir.references, syntax: .h3, economy: economy).joined(separator: " ")
             let retention = ir.references.map { reference in
                 let marker: String
                 switch reference.role {
@@ -126,7 +126,8 @@ public enum VideoPromptDialectCompilerV1 {
             let detail = compileBlocks(
                 ir,
                 syntax: .h3,
-                order: [.style, .optics, .start, .action, .blocking, .setting, .light, .ending, .locks, .exclusions]
+                order: [.style, .optics, .start, .action, .blocking, .setting, .light, .ending, .locks, .exclusions],
+                economy: economy
             )
             return [
                 "subject_definitions: \(definitions)",
@@ -140,7 +141,8 @@ public enum VideoPromptDialectCompilerV1 {
         let detail = compileBlocks(
             ir,
             syntax: .h3,
-            order: [.references, .style, .optics, .start, .action, .blocking, .setting, .light, .ending, .locks, .exclusions]
+            order: [.references, .style, .optics, .start, .action, .blocking, .setting, .light, .ending, .locks, .exclusions],
+            economy: economy
         )
         return [
             "integrated_multimodal_description: [Shot 1] \(detail)",
@@ -151,9 +153,13 @@ public enum VideoPromptDialectCompilerV1 {
 
     // MARK: - Knowledge 3.6.0: technique layout and vendor containers
 
-    private static let klingSingleTake = "One continuous shot with no cuts, angle changes, or scene changes."
-    private static let omniSingleTake = "In a single continuous shot, no scene cuts."
-    private static let klingAudio = "No subtitles. No background music."
+    /// Kling 4.x cuts by default (Smart Storyboard is always on); a one-shot take says so once, in
+    /// Kling's own words (video-prompting 12g).
+    private static let klingSingleTake = "One continuous shot with no cuts, angle changes, or scene changes"
+    /// Gemini Omni renders several shots by default; a one-shot take carries Google's clause (12g).
+    private static let omniSingleTake = "In a single continuous shot, no scene cuts"
+    /// The two negatives Kling documents as necessary; 4.0 has no negative field, so they go in the body.
+    private static let klingAudioBans = ["no subtitles", "no background music"]
 
     private static func compileEconomy(
         _ ir: VideoPromptIRV1,
@@ -180,7 +186,7 @@ public enum VideoPromptDialectCompilerV1 {
         switch dialect.family {
         case .h3:
             // H3's official field schema is the container in every technique.
-            return compileH3(ir)
+            return compileH3(ir, economy: true)
         case .kling4:
             switch technique {
             case .blockStructure?, nil: return layout.klingLongForm()
@@ -195,14 +201,22 @@ public enum VideoPromptDialectCompilerV1 {
         }
     }
 
-    /// One IR laid out for a 3.6.0 technique and container. Every layout states each IR value once.
+    /// One part per line, each closed as a sentence. A 3.6.0 prompt is multi-line so that the
+    /// ACTIVE REFERENCES block ends at its own line: the lint (video-prompting 12h) reads a labelled
+    /// line as one block and counts the negations of every other line.
+    private static func lines(_ parts: [String]) -> String {
+        parts.map { BuilderSupport.joinClean([$0]) }.filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    /// One IR laid out for a 3.6.0 technique and container. Every layout states each IR value once
+    /// and keeps its prohibitions in one place (SKILL rule 4: one prohibition sentence).
     private struct EconomyLayout {
         let ir: VideoPromptIRV1
         let family: VideoPromptDialectFamilyV1
         let syntax: ReferenceSyntax
         let bracketsIdentity: Bool
 
-        /// The take is meant as one shot; Kling 4.x and Gemini Omni cut by default without the clause.
+        /// The single-take clause when the take is meant as one shot on a model that cuts by default.
         var singleTake: String? {
             guard ir.shotCount <= 1 else { return nil }
             switch family {
@@ -212,10 +226,31 @@ public enum VideoPromptDialectCompilerV1 {
             }
         }
 
+        /// The positive half of the single-take clause, for the technique-C story whose bans live in
+        /// the one terminal list.
+        var singleTakePositive: String? {
+            guard ir.shotCount <= 1 else { return nil }
+            switch family {
+            case .kling4: return "One continuous shot"
+            case .geminiOmni: return "In a single continuous shot"
+            case .seedance, .h3, .cameraFirst, .styleFirst, .generic: return nil
+            }
+        }
+
+        var singleTakeBans: [String] {
+            guard ir.shotCount <= 1 else { return [] }
+            switch family {
+            case .kling4: return ["cuts, angle changes or scene changes"]
+            case .geminiOmni: return ["scene cuts"]
+            case .seedance, .h3, .cameraFirst, .styleFirst, .generic: return []
+            }
+        }
+
+        /// Gemini Omni, Kling 3.x and Veo open on the camera (12g); Kling 4.x places it mid-prompt.
         var cameraFirst: Bool { family == .cameraFirst || family == .geminiOmni }
 
         func labeledBlock(_ value: Block) -> String? {
-            block(ir, value, syntax: syntax, bracketsIdentity: bracketsIdentity)
+            block(ir, value, syntax: syntax, economy: true, bracketsIdentity: bracketsIdentity)
         }
 
         /// The content of a block without its label.
@@ -225,18 +260,16 @@ public enum VideoPromptDialectCompilerV1 {
         }
 
         var references: [String] {
-            referenceLines(ir.references, syntax: syntax, bracketsIdentity: bracketsIdentity)
-        }
-
-        /// The one style exclusion Kling 4.x admits, written beside the style statement.
-        var styleExclusion: String? {
-            guard family == .kling4, let exclusion = ir.exclusions.map(clean).first(where: { !$0.isEmpty }) else {
-                return nil
-            }
-            return "Not \(exclusion)"
+            referenceLines(ir.references, syntax: syntax, economy: true, bracketsIdentity: bracketsIdentity)
         }
 
         var exclusions: [String] { ir.exclusions.map(clean).filter { !$0.isEmpty } }
+
+        /// The one style exclusion Kling 4.x admits, written beside the style statement (rule 6).
+        var styleExclusion: String? {
+            guard family == .kling4, let exclusion = exclusions.first else { return nil }
+            return "Not \(exclusion)"
+        }
 
         var cameraLine: String? {
             let values = [ir.composition, ir.camera].map(clean).filter { !$0.isEmpty }
@@ -259,7 +292,17 @@ public enum VideoPromptDialectCompilerV1 {
             [value(.start), value(.action), value(.blocking)].compactMap { $0 }
         }
 
-        /// Technique B: the labelled blocks, camera placed per model.
+        /// One prohibition sentence: the single-take clause opens it, the bans follow.
+        func prohibitionSentence(bans: [String]) -> String? {
+            var clauses = [singleTake].compactMap { $0 }
+            clauses += bans.map { $0.hasPrefix("no ") ? $0 : "no " + $0 }
+            guard let first = clauses.first else { return nil }
+            let sentence = clauses.joined(separator: ", ")
+            return first == singleTake ? sentence : sentence.prefix(1).uppercased() + sentence.dropFirst()
+        }
+
+        /// Technique B: the labelled blocks, one per line, camera placed per model; Gemini Omni adds
+        /// its single-take clause as the closing line.
         func blocks() -> String {
             let order: [Block]
             switch family {
@@ -272,12 +315,15 @@ public enum VideoPromptDialectCompilerV1 {
             case .geminiOmni:
                 order = [.optics, .style, .light, .setting, .references, .start, .action, .blocking, .ending, .locks, .exclusions]
             }
-            return BuilderSupport.joinClean(order.compactMap(labeledBlock) + ir.directives + [singleTake].compactMap { $0 })
+            var parts: [String] = order.compactMap(labeledBlock)
+            parts += ir.directives
+            if let singleTake { parts.append(singleTake) }
+            return lines(parts)
         }
 
         /// Technique A: the Caption Spine (video-prompting 12h): STYLE line, character lines, location
         /// line, the camera line (opening the prompt on Veo, Kling 3.x and Gemini Omni), the beats,
-        /// "End with …", then the one closing sentence with its "Maintain … throughout".
+        /// "End with …", then the one prohibition sentence and its "Maintain … throughout".
         func captionSpine() -> String {
             var parts: [String] = []
             if cameraFirst, let cameraLine { parts.append(cameraLine) }
@@ -288,12 +334,13 @@ public enum VideoPromptDialectCompilerV1 {
             parts += beats
             if let endLine { parts.append(endLine) }
             parts += ir.directives
-            if let closing = closingSentence(exclusions: exclusions) { parts.append(closing) }
+            if let closing = prohibitionSentence(bans: exclusions) { parts.append(closing) }
             if let locksLine { parts.append(locksLine) }
-            return BuilderSupport.joinClean(parts)
+            return lines(parts)
         }
 
-        /// Technique C: the Master Style Block, then the story in prose, then its one terminal list.
+        /// Technique C: the Master Style Block, then the story in prose, then its one terminal list,
+        /// which also carries the bans of the single-take clause.
         func masterStyleBlock() -> String {
             var parts: [String] = []
             if let styleBlock = labeled("MASTER STYLE BLOCK", styleAndLight) { parts.append(styleBlock) }
@@ -304,77 +351,65 @@ public enum VideoPromptDialectCompilerV1 {
             parts += beats
             if let endLine { parts.append(endLine) }
             parts += ir.directives
+            if let singleTakePositive { parts.append(singleTakePositive) }
             if let locksLine { parts.append(locksLine) }
-            if let singleTake { parts.append(singleTake) }
-            if !exclusions.isEmpty { parts.append("MUST NOT APPEAR: " + exclusions.joined(separator: "; ")) }
-            return BuilderSupport.joinClean(parts)
+            let terminal = singleTakeBans + exclusions
+            if !terminal.isEmpty { parts.append("MUST NOT APPEAR: " + terminal.joined(separator: "; ")) }
+            return lines(parts)
         }
 
         /// Kling 4.x long form: the ch. 12 block names, the camera mid-prompt (Kling 4.0 guide, 12g).
+        /// The single-take clause and Kling's two necessary negatives share one block.
         func klingLongForm() -> String {
-            var parts: [String] = []
-            parts += [labeledBlock(.references)].compactMap { $0 }
-            parts += [singleTake.map { "FORMAT MODE: \($0)" }].compactMap { $0 }
+            var parts: [String] = [labeledBlock(.references)].compactMap { $0 }
+            let bans = prohibitionSentence(bans: klingAudioBans)
+            if singleTake != nil, let bans { parts.append("FORMAT MODE: \(bans)") }
             parts += [Block.start, .action, .blocking, .optics, .setting, .light].compactMap(labeledBlock)
-            parts += [styleWithExclusion(label: "STYLE")].compactMap { $0 }
-            parts.append("AUDIO: \(klingAudio)")
+            if let style = styleWithExclusion(label: "STYLE") { parts.append(style) }
+            if singleTake == nil, let bans { parts.append("AUDIO: \(bans)") }
             parts += [Block.ending, .locks].compactMap(labeledBlock)
-            return BuilderSupport.joinClean(parts + ir.directives)
+            parts += ir.directives
+            return lines(parts)
         }
 
-        /// Kling 4.x short template: [Asset Roles] → [Overall Settings] → [Sequence of Events] → [Audio].
+        /// Kling 4.x short template: [Asset Roles] → [Overall Settings] → [Sequence of Events], then
+        /// the closing sentence (12h per-model placement). The IR carries no sound, so no [Audio] line
+        /// is invented.
         func klingTemplate(technique: ProductionTechniqueV1?) -> String {
-            var lines: [String] = []
+            var result: [String] = []
             if !references.isEmpty {
-                lines.append("[Asset Roles] " + BuilderSupport.joinClean(references))
+                result.append("[Asset Roles] " + BuilderSupport.joinClean(references))
             }
-            let style: String?
+            var settings: [String] = []
             if technique == .masterStyleBlock {
-                style = labeled("MASTER STYLE BLOCK", styleAndLight)
+                if let style = labeled("MASTER STYLE BLOCK", styleAndLight) { settings.append(style) }
             } else {
-                style = styleWithExclusion(label: "STYLE")
+                if let style = styleWithExclusion(label: "STYLE") { settings.append(style) }
+                if let light = value(.light) { settings.append(light) }
             }
-            let lighting = technique == .masterStyleBlock ? nil : value(.light)
-            let settings = [style, lighting, value(.setting), cameraLine].compactMap { $0 }
+            settings += [value(.setting), cameraLine].compactMap { $0 }
             if !settings.isEmpty {
-                lines.append("[Overall Settings] " + BuilderSupport.joinClean(settings))
+                result.append("[Overall Settings] " + BuilderSupport.joinClean(settings))
             }
             let events = beats + [endLine].compactMap { $0 } + ir.directives
             if !events.isEmpty {
-                lines.append("[Sequence of Events] " + BuilderSupport.joinClean(events))
+                result.append("[Sequence of Events] " + BuilderSupport.joinClean(events))
             }
-            lines.append("[Audio] \(klingAudio)")
-            // The closing sentence: the single-take clause on a one-shot take, then the locks.
-            var closing = [singleTake].compactMap { $0 }
-            if technique == .masterStyleBlock, let exclusion = exclusions.first {
-                closing.append("MUST NOT APPEAR: \(exclusion)")
+            if technique == .masterStyleBlock {
+                var closing = [singleTakePositive, locksLine].compactMap { $0 }
+                let terminal = singleTakeBans + klingAudioBans.map { String($0.dropFirst(3)) } + exclusions
+                closing.append("MUST NOT APPEAR: " + terminal.joined(separator: "; "))
+                result.append(BuilderSupport.joinClean(closing))
+            } else {
+                let closing = [prohibitionSentence(bans: klingAudioBans), locksLine].compactMap { $0 }
+                result.append(BuilderSupport.joinClean(closing))
             }
-            closing += [locksLine].compactMap { $0 }
-            if !closing.isEmpty { lines.append(BuilderSupport.joinClean(closing)) }
-            return lines.joined(separator: "\n")
+            return result.joined(separator: "\n")
         }
 
         func styleWithExclusion(label: String) -> String? {
-            let style = labeled(label, ir.style)
-            switch (style, styleExclusion) {
-            case let (style?, exclusion?): return BuilderSupport.joinClean([style, exclusion])
-            case let (style?, nil): return style
-            case let (nil, exclusion?): return exclusion
-            case (nil, nil): return nil
-            }
-        }
-
-        /// The one prohibition sentence of a Caption Spine, opened by the single-take clause.
-        func closingSentence(exclusions: [String]) -> String? {
-            var clauses = [singleTake].compactMap { $0 }
-            let bans = family == .kling4 ? [] : exclusions
-            if !bans.isEmpty {
-                clauses.append("No " + bans.joined(separator: ", no "))
-            }
-            if family == .kling4, let exclusion = styleExclusion {
-                clauses.insert(exclusion, at: 0)
-            }
-            return clauses.isEmpty ? nil : BuilderSupport.joinClean(clauses)
+            let parts = [labeled(label, ir.style), styleExclusion].compactMap { $0 }
+            return parts.isEmpty ? nil : BuilderSupport.joinClean(parts)
         }
     }
 
@@ -390,9 +425,10 @@ public enum VideoPromptDialectCompilerV1 {
     private static func compileBlocks(
         _ ir: VideoPromptIRV1,
         syntax: ReferenceSyntax,
-        order: [Block]
+        order: [Block],
+        economy: Bool
     ) -> String {
-        let blocks = order.compactMap { block(ir, $0, syntax: syntax) }
+        let blocks = order.compactMap { block(ir, $0, syntax: syntax, economy: economy) }
         return BuilderSupport.joinClean(blocks + ir.directives)
     }
 
@@ -400,11 +436,12 @@ public enum VideoPromptDialectCompilerV1 {
         _ ir: VideoPromptIRV1,
         _ block: Block,
         syntax: ReferenceSyntax,
+        economy: Bool,
         bracketsIdentity: Bool = true
     ) -> String? {
         switch block {
         case .references:
-            let lines = referenceLines(ir.references, syntax: syntax, bracketsIdentity: bracketsIdentity)
+            let lines = referenceLines(ir.references, syntax: syntax, economy: economy, bracketsIdentity: bracketsIdentity)
             return lines.isEmpty ? nil : "ACTIVE REFERENCES: " + lines.joined(separator: " ")
         case .start:
             return labeled("FIRST FRAME", ir.startState)
@@ -451,9 +488,13 @@ public enum VideoPromptDialectCompilerV1 {
         }
     }
 
+    /// One line per reference. From knowledge 3.6.0 on (`economy`) a scoped reference states its scope
+    /// positively ("only"), without a second prohibition: SKILL rule 4 allows one prohibition sentence,
+    /// and a reference line outside an ACTIVE REFERENCES block counts in the lint.
     private static func referenceLines(
         _ references: [VideoPromptReferenceV1],
         syntax: ReferenceSyntax,
+        economy: Bool,
         bracketsIdentity: Bool = true
     ) -> [String] {
         var lines = references.map { reference in
@@ -475,11 +516,12 @@ public enum VideoPromptDialectCompilerV1 {
             case .lighting:
                 return "\(label) defines lighting direction, color, and material response."
             case .motion:
-                return "\(label) defines motion and pacing only, not identity."
+                return economy ? "\(label) defines motion and pacing only." : "\(label) defines motion and pacing only, not identity."
             case .audioTiming:
                 return "\(label) defines timing and rhythm only; preserve the project track."
             case .voice:
-                return "\(label) defines \(identity) voice timbre and delivery only; do not reuse its words."
+                return economy ? "\(label) defines \(identity) voice timbre and delivery only."
+                    : "\(label) defines \(identity) voice timbre and delivery only; do not reuse its words."
             case .startFrame:
                 return "\(label) is the exact first frame at t=0."
             case .endFrame:
@@ -491,7 +533,8 @@ public enum VideoPromptDialectCompilerV1 {
             }
         }
         if references.filter({ $0.role == .character }).count > 1 {
-            lines.append("Keep every named character bound to its own reference; do not interchange appearances.")
+            lines.append(economy ? "Keep every named character bound to its own reference."
+                : "Keep every named character bound to its own reference; do not interchange appearances.")
         }
         return lines
     }

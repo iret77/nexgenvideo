@@ -18,6 +18,20 @@ enum ProductionPlanningAcceptanceFixture {
         diagnosticTestName = nil
     }
 
+    private final class ModalSighting: @unchecked Sendable { var title: String? }
+
+    /// Starting a workflow only lists project paths; a project-hash modal here would hold the main queue.
+    private static func startWorkflowWithoutVerificationModal(dataRoot: URL) throws {
+        let sighting = ModalSighting()
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), RunLoop.Mode.modalPanel.rawValue as CFString) {
+            MainActor.assumeIsolated { sighting.title = sighting.title ?? NSApp.modalWindow?.title }
+        }
+        try PhaseContractRuntime.initializeWorkflowState(dataRoot: dataRoot, workflow: HostWorkflowKey.core(.current))
+        guard sighting.title == nil else {
+            throw GateBlocked("Starting the production workflow ran a modal on the main queue: \(sighting.title ?? "")")
+        }
+    }
+
     static func diagnosticStage(_ stage: String, error: (any Swift.Error)? = nil) {
         guard let test = diagnosticTestName else { return }
         var fields: [String: Any] = ["test": test, "stage": stage,
@@ -80,7 +94,7 @@ enum ProductionPlanningAcceptanceFixture {
             try ProjectPluginSettings.setProductionContract(.current, projectURL: home)
             diagnosticStage("startup.production-contract.after")
             diagnosticStage("startup.workflow-state.before")
-            try PhaseContractRuntime.initializeWorkflowState(dataRoot: root, workflow: HostWorkflowKey.core(.current))
+            try startWorkflowWithoutVerificationModal(dataRoot: root)
             diagnosticStage("startup.workflow-state.after")
         } catch {
             diagnosticStage("startup.failed", error: error)

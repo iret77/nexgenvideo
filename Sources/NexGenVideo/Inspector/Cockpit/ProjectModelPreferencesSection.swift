@@ -38,7 +38,7 @@ struct ProjectModelPreferencesProjection: Equatable {
     ) {
         let index = state.index
         func choices(_ task: GenerationTask) -> [Choice] {
-            ProjectModelRouting.choices(for: task, state: state, isEnabled: isEnabled)
+            ProjectModelRouting.choices(for: task, state: state)
                 .map { Choice(id: $0, name: ProjectModelRouting.displayName($0, index: index)) }
         }
         rows = GenerationTask.allCases.compactMap { task -> Row? in
@@ -68,14 +68,21 @@ struct ProjectModelPreferencesProjection: Equatable {
 /// Lists, changes and clears the project's preferred model per task.
 struct ProjectModelPreferencesSection: View {
     @Environment(EditorViewModel.self) private var editor
+    private let modelPreferences: ModelPreferences
+    private let catalog: ModelCatalog
+
+    init(modelPreferences: ModelPreferences? = nil, catalog: ModelCatalog? = nil) {
+        self.modelPreferences = modelPreferences ?? .shared
+        self.catalog = catalog ?? .shared
+    }
 
     var body: some View {
-        let catalogLoaded = ModelCatalog.shared.isLoaded
+        let catalogLoaded = catalog.isLoaded
         let projection = ProjectModelPreferencesProjection(
             preferences: editor.projectModelPreferences,
-            state: ModelPreferences.shared.state,
+            state: modelPreferences.state,
             catalogLoaded: catalogLoaded,
-            isEnabled: { ModelPreferences.shared.isEnabled($0) }
+            isEnabled: { modelPreferences.isEnabled($0) }
         )
         return VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
             Text("PREFERRED MODELS")
@@ -83,8 +90,8 @@ struct ProjectModelPreferencesSection: View {
                 .tracking(AppTheme.Tracking.wide)
                 .foregroundStyle(AppTheme.Text.mutedColor)
             Text(projection.rows.isEmpty
-                 ? "No preferred models. The agent uses the first model of each setup in Settings → Models."
-                 : "The agent uses these models first in this project. Other use cases use the first model of their setup in Settings → Models.")
+                 ? "No preferred models. The agent picks the model that fits each request from the setups in Settings → Models."
+                 : "The agent uses these models in this project. For other use cases it picks the model that fits each request from its setup in Settings → Models.")
                 .interfaceFont(size: AppTheme.Typography.ui)
                 .foregroundStyle(AppTheme.Text.tertiaryColor)
                 .fixedSize(horizontal: false, vertical: true)

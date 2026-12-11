@@ -4,7 +4,8 @@ import NexGenEngine
 
 @MainActor
 enum NativeNewMusicvideoAcceptance {
-    static func create(service: AgentService, binding: ProjectPackBinding, output: URL) async throws -> (VideoProject, URL) {
+    static func create(service: AgentService, binding: ProjectPackBinding, output: URL,
+                       resolution: QualityPreset? = nil) async throws -> (VideoProject, URL) {
         guard WorkspaceUIAcceptance.isRequested, let packPath = ProcessInfo.processInfo.environment["NGV_WORKSPACE_UI_PACK"],
               let info = PluginBundleInfo(bundleURL: URL(fileURLWithPath: packPath)),
               info.id == binding.id, info.version == binding.version, info.projectSchema == binding.projectSchema,
@@ -144,7 +145,19 @@ enum NativeNewMusicvideoAcceptance {
             try await driver.click("editor.workspace.production", in: window, enabled: false)
             try await driver.reveal(PipelinePanelView.startProductionProbeID, in: window)
             try driver.capture("native-musicvideo-before-start", target: window)
-            try await driver.click(PipelinePanelView.startProductionProbeID, in: window)
+            if let resolution {
+                let editor = document.editorViewModel
+                try await driver.click("project.settings.open", in: window)
+                try await driver.menu("project.settings.Resolution", title: resolution.label, in: window)
+                try await driver.wait("start screen resolution set to \(resolution.label)") {
+                    resolution.matches(width: editor.timeline.width, height: editor.timeline.height)
+                }
+                try driver.capture("native-musicvideo-start-resolution", target: window)
+                try await driver.reveal("project.settings.startProduction", in: window)
+                try await driver.click("project.settings.startProduction", in: window)
+            } else {
+                try await driver.click(PipelinePanelView.startProductionProbeID, in: window)
+            }
             try await driver.wait("native production setup reached Track", seconds: 60) {
                 document.editorViewModel.hasProductionPipeline && service.pendingDialog?.title == "Track"
                     && !document.editorViewModel.productionStarting

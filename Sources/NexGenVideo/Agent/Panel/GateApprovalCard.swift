@@ -91,8 +91,8 @@ struct GateApprovalCard: View {
                 .accessibilityIdentifier("agent.gate.review.open")
                 .background { acceptanceProbe("review.open", enabled: true) }
         } secondary: {
-            // Open only leads somewhere while another phase is shown.
-            if editor.productionSelectedPhase != approval.phase { openButton }
+            // Open only leads somewhere while another surface is shown.
+            if editor.offersReviewSurface(for: approval.phase) { openButton }
             declineButton
         } primary: {
             approveButton

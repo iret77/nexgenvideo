@@ -15,6 +15,17 @@ struct WorkbenchActivityStateTests {
         #expect(WorkbenchActivityState.pendingDecisionLabel(2) == "2 decisions waiting")
     }
 
+    @Test func theStatusBadgeDoesNotCountALockedDecision() {
+        #expect(WorkbenchActivityState.pendingDecisionCount(.init(hasGateApproval: true, gateApprovalIsWriting: true)) == 0)
+        #expect(WorkbenchActivityState.pendingDecisionCount(.init(hasGateApproval: true, gateApprovalBlocked: true,
+            phaseIsRunning: true)) == 0)
+        #expect(WorkbenchActivityState.pendingDecisionCount(.init(hasSpendApproval: true, spendApprovalIsRunning: true)) == 0)
+        #expect(WorkbenchActivityState.pendingDecisionCount(.init(hasGateApproval: true, gateApprovalIsWriting: true,
+            hasDialog: true)) == 0)
+        #expect(WorkbenchActivityState.pendingDecisionCount(.init(hasSpendApproval: true, hasGateApproval: true,
+            gateApprovalBlocked: true)) == 1)
+    }
+
     @Test func waitingDecisionRemainsVisibleWhileTheAgentTurnIsOpen() {
         let waiting = AgentSurfaceState.Input(hasGateApproval: true, isStreaming: true)
         #expect(WorkbenchActivityState.agent(waiting, batchPaused: false, batchError: false) == .needsAttention)
