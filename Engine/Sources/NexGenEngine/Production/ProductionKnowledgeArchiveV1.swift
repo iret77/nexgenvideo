@@ -339,7 +339,7 @@ public struct ProductionKnowledgeArchiveV1: Codable, Sendable {
                     "the archive does not match the bundled \(revision.rawValue) knowledge")
         try require(!license.isEmpty && !precedence.isEmpty, "missing license or adaptation")
         try require(Set(records.map(\.id)).count == records.count, "duplicate record IDs")
-        let counted = Dictionary(grouping: records, by: \.kind).mapValues(\.count)
+        let counted = Dictionary(grouping: records, by: \.kind).mapValues { $0.count }
         try require(counted == inventory, "the record inventory is incomplete")
         for kind in ["section", "unit", "blueprint", "runbook", "table", "template", "medium-row", "lint-reference"] {
             try require((inventory[kind] ?? 0) > 0, "no \(kind) records")

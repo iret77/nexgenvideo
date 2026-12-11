@@ -69,10 +69,10 @@ struct ProductionKnowledgeArchiveTests {
             #expect(!text.contains(other.text))
         }
         let claymation = try #require(media.first { $0.title == "Claymation" })
-        let other = try archive.readTechnique("C", mediumID: claymation.id)
-        #expect(other.filter { $0.record.kind == "medium-row" }.map(\.record.id) == [claymation.id])
-        #expect(other.map(\.record.text).joined().contains("MUST NOT APPEAR"))
-        #expect(!other.map(\.record.text).joined().contains("Filled example"))
+        let clay = try archive.readTechnique("C", mediumID: claymation.id)
+        #expect(clay.filter { $0.record.kind == "medium-row" }.map(\.record.id) == [claymation.id])
+        #expect(clay.map(\.record.text).joined().contains("MUST NOT APPEAR"))
+        #expect(!clay.map(\.record.text).joined().contains("Filled example"))
         #expect(throws: ProductionKnowledgeErrorV1.self) { try archive.readTechnique("C") }
         #expect(throws: ProductionKnowledgeErrorV1.self) { try archive.readTechnique("C", mediumID: "W1") }
         #expect(throws: ProductionKnowledgeErrorV1.self) { try archive.readTechnique("A", mediumID: sumi.id) }
