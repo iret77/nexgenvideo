@@ -1158,8 +1158,13 @@ extension Shot {
     /// directive for legacy projects; from 3.6.0 on the unsteered core (approved action and blocking).
     /// A steered directive is admissible only verbatim from the plan, which the camera policy and
     /// the compile token enforce.
-    public func requiredVideoPromptDirectives(revision: ProductionKnowledgeRevisionV1) -> [String] {
+    /// `cameraDuty` is the model container's camera duty (`VideoPromptCameraDutyV1`, Veo): its
+    /// approved camera line is required in every 3.6.0 prompt.
+    public func requiredVideoPromptDirectives(
+        revision: ProductionKnowledgeRevisionV1,
+        cameraDuty: Bool = false
+    ) -> [String] {
         guard revision.appliesEconomyDoctrine else { return videoProductionPromptRequirements }
-        return videoProductionPromptRequirements(projection: .unsteered(revision))
+        return videoProductionPromptRequirements(projection: .unsteered(revision, cameraDuty: cameraDuty))
     }
 }

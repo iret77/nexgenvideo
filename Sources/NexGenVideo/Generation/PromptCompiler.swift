@@ -143,6 +143,7 @@ enum PromptCompiler {
         let preserveComposition: Bool
         let binding: PromptBinding
         var steering: [PromptSteeringV1] = []
+        var techniqueCandidate: ProductionTechniqueV1? = nil
     }
 
     /// Settings → Providers "Raw prompts (pro)". Off by default — the gate is the default path.
@@ -188,7 +189,8 @@ enum PromptCompiler {
         revalidate: (@MainActor @Sendable () throws -> Void)? = nil,
         frameRole requestedFrameRole: String? = nil,
         beforePublication: (@MainActor @Sendable () async throws -> Void)? = nil,
-        steering: [PromptSteeringV1] = []
+        steering: [PromptSteeringV1] = [],
+        techniqueCandidate: ProductionTechniqueV1? = nil
     ) async throws -> CompiledPrompt {
         try Task.checkCancellation()
         try revalidate?()
@@ -292,7 +294,8 @@ enum PromptCompiler {
             videoContext: videoContext,
             imageContext: imageContext,
             capturesImageIR: workflowBefore?.isProductionV2 == true,
-            steering: steering
+            steering: steering,
+            techniqueCandidate: techniqueCandidate
         )
         try await beforePublication?()
         try Task.checkCancellation()
@@ -347,7 +350,8 @@ enum PromptCompiler {
                 medium: medium,
                 preserveComposition: preserveComposition,
                 binding: compiledBinding,
-                steering: steering
+                steering: steering,
+                techniqueCandidate: techniqueCandidate
             )
         )
         return compiled
@@ -400,7 +404,7 @@ enum PromptCompiler {
             shot: try currentShotProjection(editor: editor, shotId: recipe.binding.shotId),
             preserveCompositionOverride: preserveCompositionOverride,
             modelCatalog: modelCatalog, frameRole: recipe.binding.frameRole,
-            steering: recipe.steering
+            steering: recipe.steering, techniqueCandidate: recipe.techniqueCandidate
         )
     }
 
@@ -411,7 +415,8 @@ enum PromptCompiler {
         return GenerationCompileRecipe(intent: recipe.intent, setting: recipe.setting, lighting: recipe.lighting,
             style: recipe.style, preserveComposition: recipe.preserveComposition, styleFingerprint: recipe.binding.styleFingerprint,
             medium: recipe.medium.isEmpty ? nil : recipe.medium,
-            steering: recipe.steering.isEmpty ? nil : recipe.steering)
+            steering: recipe.steering.isEmpty ? nil : recipe.steering,
+            techniqueCandidate: recipe.techniqueCandidate)
     }
 
     @MainActor
@@ -588,7 +593,8 @@ enum PromptCompiler {
                 let modeID = inferredFreeVideoModeID(modelId)
                 dialect = try PromptDialectRegistry.requireVideoDialect(
                     modelID: modelId,
-                    modeID: modeID
+                    modeID: modeID,
+                    revision: PromptComposer.knowledgeRevision(projectDir: editor?.workingRoot)
                 )
             } else {
                 dialect = nil
@@ -631,7 +637,8 @@ enum PromptCompiler {
             let dialect = try PromptDialectRegistry.requireVideoDialect(
                 modelID: routing.modelID,
                 endpointID: routing.target.endpoint,
-                modeID: modeID
+                modeID: modeID,
+                revision: ProductionKnowledgePinStoreV1.revision(dataRoot: root)
             )
             return PromptBinding(
                 projectKey: projectKey,
@@ -752,7 +759,8 @@ enum PromptCompiler {
                 modeID: modeID,
                 dialect: try PromptDialectRegistry.requireVideoDialect(
                     modelID: modelId,
-                    modeID: modeID
+                    modeID: modeID,
+                    revision: PromptComposer.knowledgeRevision(projectDir: editor?.workingRoot)
                 ),
                 references: [],
                 startState: "",
@@ -786,7 +794,8 @@ enum PromptCompiler {
         let dialect = try PromptDialectRegistry.requireVideoDialect(
             modelID: routing.modelID,
             endpointID: routing.target.endpoint,
-            modeID: modeID
+            modeID: modeID,
+            revision: ProductionKnowledgePinStoreV1.revision(dataRoot: root)
         )
         guard routing.routeArtifactSHA256 == expectedBinding.routeArtifactSHA256,
               routing.route.requirementSHA256 == expectedBinding.requirementSHA256,

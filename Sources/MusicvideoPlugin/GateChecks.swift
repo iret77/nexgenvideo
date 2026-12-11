@@ -2900,13 +2900,17 @@ enum MusicvideoGateChecks {
             case .providerVideo:
                 guard promptContains(
                     providerPrompt,
-                    requirements: shot.requiredVideoPromptDirectives(revision: knowledgeRevision)
+                    requirements: shot.requiredVideoPromptDirectives(
+                        revision: knowledgeRevision,
+                        cameraDuty: VideoPromptCameraDutyV1.requiresCameraLine(modelID: generationModel)
+                    )
                 ),
                       ProductionPromptPolicy.videoPromptViolations(
                         providerPrompt,
                         expectedMovement: shot.productionPlan?.cameraMovement,
                         expectedMovementDetail: shot.productionPlan?.cameraMovementDetail,
-                        revision: knowledgeRevision
+                        revision: knowledgeRevision,
+                        projectsCamera: VideoPromptCameraDutyV1.requiresCameraLine(modelID: generationModel) ? true : nil
                       ).isEmpty,
                       renderConditioningMatches(
                         shot: shot,

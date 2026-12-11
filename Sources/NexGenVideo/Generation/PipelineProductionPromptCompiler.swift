@@ -149,7 +149,8 @@ enum PipelineProductionPromptCompiler {
         if modes.count == 1, let selected = modes.first { mode = selected }
         else if modes.isEmpty, requirement.modeIDs.count == 1, let selected = requirement.modeIDs.first { mode = selected }
         else { throw GateBlocked("Choose one executable production mode for this shot.") }
-        let dialect = try PromptDialectRegistry.requireVideoDialect(modelID: candidate.modelID, endpointID: target.endpoint, modeID: mode)
+        let dialect = try PromptDialectRegistry.requireVideoDialect(modelID: candidate.modelID, endpointID: target.endpoint, modeID: mode,
+            revision: ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot))
         let routeRef = materialized?.receipt.route ?? plannedRouteRef
         let plan: ReferencePlanV2?
         let conditioning: [CanonicalArtifactReferenceV1]
