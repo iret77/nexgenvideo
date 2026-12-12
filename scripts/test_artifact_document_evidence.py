@@ -10,7 +10,7 @@ from artifact_document_evidence import FINDINGS, MODELS, validate
 def fixture(directory, scale=1.5):
     directory.mkdir(parents=True, exist_ok=True)
     files = {
-        "treatment.md": b"---\nversion: 1\n---\n## Blue square\n\nThe square stays.\n\n1. Hold the full frame.\n\n> Keep the final image still.\n\n### Final note\n",
+        "treatment.md": b"---\nversion: 1\n---\n## Blue square\n\nThe square stays.\n\n1. Hold the full frame.\n\n> Keep the final image still.\n\n### Final note (0:12–0:16)\n\nLet the glow fade.\n",
         "brief.yaml": b"model_preference: other\nmodel_preference_other: Seedance 2.5\nframe_image_model: other\nframe_image_model_other: Nano Banana 3\n",
     }
     digest = lambda data: hashlib.sha256(data).hexdigest()
@@ -20,7 +20,8 @@ def fixture(directory, scale=1.5):
     files["review.json"] = json.dumps(review).encode()
     files["track.wav"] = b"isolated source audio"
     files["analysis.json"] = json.dumps({"song_sha256": digest(files["track.wav"]), "sections": [
-        {"label": "Red circle", "start": 0, "end": 6}, {"label": "Blue square", "start": 6, "end": 12}]}).encode()
+        {"label": "Red circle", "start": 0, "end": 6}, {"label": "Blue square", "start": 6, "end": 12},
+        {"label": "Final note", "start": 12, "end": 16}]}).encode()
     for name, data in files.items():
         (directory / name).write_bytes(data)
     interactions = [{"kind": "pointer", "id": control} for control in (

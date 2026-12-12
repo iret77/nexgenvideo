@@ -31,10 +31,13 @@ def validate(directory, expected_scale):
             and review["header"]["revision"] == 1, "Review is bound to another Treatment version")
     target = next(beat["excerpt"] for beat in review["beats"] if beat["id"] == "beat-blue")
     require(result["clickedPassage"] == target and target in body and "## Blue square" in body
-            and "### Final note" in body and "1. Hold the full frame." in body
+            and "### Final note (0:12–0:16)" in body and "1. Hold the full frame." in body
             and "> Keep the final image still." in body, "Full artifact or linked passage lost")
     require("model_preference: other" in brief and "Seedance 2.5" in brief
             and "frame_image_model: other" in brief and "Nano Banana 3" in brief, "Brief fixture lost its stored choices")
+    final_passage = body.split("### Final note (0:12–0:16)", 1)[1]
+    require(final_passage.strip() and not any(beat["excerpt"] in final_passage for beat in review["beats"]),
+            "The last timed passage must remain readable without a planned beat")
     interactions = result["native"]["interactions"]
     clicks = [row.get("id") for row in interactions if row.get("kind") == "pointer"]
     require(clicks == ["pipeline.overview.select.treatment", "treatment.finding.endingTurn.beat-blue",
@@ -46,7 +49,7 @@ def validate(directory, expected_scale):
     analysis = json.loads(read(directory, "analysis.json"))
     require(analysis["song_sha256"] == hashlib.sha256(read(directory, "track.wav")).hexdigest(), "Audio section source changed")
     require([(section["label"], section["start"], section["end"]) for section in analysis["sections"]]
-            == [("Red circle", 0, 6), ("Blue square", 6, 12)]
+            == [("Red circle", 0, 6), ("Blue square", 6, 12), ("Final note", 12, 16)]
             and result["shownTimes"] == {"4": "0:00–0:06 · Red circle", "7": "0:06–0:12 · Blue square"}
             and {"treatment.document.time.4", "treatment.document.time.7"} <= visible,
             "Unproven or missing song-section time chips")

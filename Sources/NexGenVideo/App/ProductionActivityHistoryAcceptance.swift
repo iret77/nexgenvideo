@@ -27,12 +27,26 @@ enum ProductionActivityHistoryAcceptance {
             dialogTitle: "Video setup", phase: "brief"), typedText: nil))
         let priorResult = AgentMessage(role: .user, blocks: [.toolResult(toolUseId: "recorded-analysis",
             content: [.text("Shown")], isError: false)])
-        let session = ChatSession(title: "Recorded production decisions", messages: [answer, prior, priorResult])
+        let initCall = AgentMessage(role: .assistant, blocks: [.toolUse(id: "recorded-init", name: "show_result_summary",
+            inputJSON: #"{"title":"Project Init ready","outcome":"done","facts":[{"kind":"format","label":"Layout","value":"Prepared","state":"ok"},{"kind":"count","label":"Tracks","value":"One","state":"ok"}]}"#)])
+        let initResult = AgentMessage(role: .user, blocks: [.toolResult(toolUseId: "recorded-init", content: [.text("Shown")], isError: false)])
+        let task = AgentChoiceRecord(selections: [.init(label: "Task", values: ["Continue Production Design"])], attachmentNames: [], confirmed: true)
+        let hiddenTask = AgentMessage(role: .user, blocks: [], userPresentation: .init(choiceRecord: task, typedText: nil))
+        let words = "Seedance oder Minimax H3?"
+        let direction = AgentMessage(role: .user, blocks: [], userPresentation: .init(choiceRecord: task, typedText: words))
+        let legacy = AgentMessage(role: .user, blocks: [], userPresentation: .init(choiceRecord: .init(
+            selections: [.init(label: "Reference", values: ["Synthetic-board.png"])], attachmentNames: ["Synthetic-board.png"],
+            confirmed: false), typedText: nil))
+        let material = AgentMessage(role: .user, blocks: [], userPresentation: .init(choiceRecord: nil, typedText: nil,
+            workflowRecord: .init(title: "Story material", symbol: "paperclip", detail: nil, attachmentNames: ["Synthetic-board.png"], outcome: .attached)))
+        let session = ChatSession(title: "Recorded production decisions", messages: [initCall, initResult, hiddenTask, direction,
+            legacy, material, answer, prior, priorResult])
         let sessionRoot = output.appendingPathComponent("recorded-session")
         let chat = sessionRoot.appendingPathComponent(ChatSessionStore.dirName)
         try FileManager.default.createDirectory(at: chat, withIntermediateDirectories: true)
         guard let bytes = ChatSessionStore.encodeSession(session) else { throw failed("The stored session could not be encoded.") }
         try bytes.write(to: chat.appendingPathComponent(session.id.uuidString + ".json"))
+        try bytes.write(to: output.appendingPathComponent("synthetic-session.json"))
         service.loadSessions(from: sessionRoot)
         guard editor.continueProductionPhase("treatment") else { throw failed("The real Treatment work order was refused.") }
         try await driver.wait("Treatment task streaming") { service.isStreaming && runtime.request != nil }
@@ -83,6 +97,18 @@ enum ProductionActivityHistoryAcceptance {
               WorkspaceUIAcceptance.probeFrame(identifier: "agent.toolrow.write_treatment", in: window) == nil else {
             throw failed("Technical transcript content is visible before expanding its disclosure.")
         }
+        let diagnostics = DiagnosticsProjection(messages: service.messages)
+        let expectedChecks = diagnostics.checks.filter { ["recorded-init", "recorded-analysis"].contains($0.id) }
+        guard expectedChecks.map(\.id) == ["recorded-init", "recorded-analysis"], expectedChecks.allSatisfy({ $0.summary.facts.count == 2 }),
+              let host = window.contentView else { throw failed("Both imported check groups must have exactly two passed facts.") }
+        let labels = WorkspaceUIAcceptance.renderedAccessibilityText(in: host)
+        guard labels.contains(where: { $0.contains("Project Init ready · 2 passed") }),
+              labels.contains(where: { $0.contains("Audio analysis interpreted · 2 passed") }),
+              let analysis = diagnostics.notes.first(where: { $0.id == "recorded-analysis" }),
+              analysis.summary.facts.map(\.state) == [.attention, .attention, .info],
+              analysis.summary.facts.first?.value == "1:51 found by alignment only" else {
+            throw failed("Diagnostics did not preserve the two check counts and the three recorded audio notes.")
+        }
         try driver.capture("focused-diagnostics-960", target: window)
         try await driver.reveal("agent.diagnostics.log", in: window)
         try await driver.click("agent.diagnostics.log", in: window)
@@ -102,6 +128,25 @@ enum ProductionActivityHistoryAcceptance {
             throw failed("Recorded decisions lost their question identity or value.")
         }
         try driver.capture("phase-decisions-960", target: window)
+        let earlier = DecisionHistoryProjection(messages: service.messages).answers.filter { $0.phase == nil }
+        guard earlier.map(\.id) == [direction.id.uuidString, legacy.id.uuidString, "materials|legacy"],
+              earlier[0].userText == words, earlier[1].value == "Reference: Attached material",
+              earlier[2].materials.flatMap(\.attachmentNames) == ["Synthetic-board.png"] else {
+            throw failed("Earlier decisions lost a record, leaked a filename into its row or displayed a task-only entry.")
+        }
+        let row = "agent.decision.answer." + legacy.id.uuidString + ".value"
+        try await driver.reveal(row, in: window)
+        guard driver.text(row, in: window) == "Reference: Attached material" else {
+            throw failed("The earlier decision row exposed its stored attachment name.")
+        }
+        let disclosure = "agent.decision.words." + direction.id.uuidString
+        try await driver.reveal(disclosure, in: window)
+        try await driver.click(disclosure, in: window)
+        try await driver.wait("typed direction is expanded") { driver.text(disclosure, in: window) == "expanded" }
+        guard WorkspaceUIAcceptance.renderedAccessibilityText(in: host).contains(words) else {
+            throw failed("Expanding the direction did not reveal the stored typed question.")
+        }
+        try driver.capture("earlier-session-words", target: window)
         try PlanningWriterIO.json(service.messages).write(to: output.appendingPathComponent("actual-transcript.json"))
         let events = service.activityEvents.map { ["label": $0.label, "detail": $0.detail ?? ""] }
         try JSONSerialization.data(withJSONObject: events, options: [.prettyPrinted, .sortedKeys])
