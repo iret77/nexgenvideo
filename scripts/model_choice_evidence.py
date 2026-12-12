@@ -86,4 +86,7 @@ def model_choice_evidence(rows, output, scale):
             or not all(delivered_pointer(entry) for _, entry in confirmations + selected_clicks + other + always)):
         return False, []
     images = recorded.get("screenshots", [])
-    return len(images) == 4, images
+    brief_image = recorded.get("briefQuestionScreenshot")
+    if brief_image != "brief-question-0-image-model-and-director-pattern.png":
+        return False, []
+    return len(images) == 4, images + [brief_image]

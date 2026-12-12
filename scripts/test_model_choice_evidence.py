@@ -31,6 +31,7 @@ class ModelChoiceEvidenceTests(unittest.TestCase):
             "currentTitleAfterSelection": titles[1], "oneTimeScope": "selected", "alwaysScope": "selected",
             "oneTimeIDs": [self.selected], "otherShortlistID": "flux", "progress": "driver.json",
             "screenshots": ["short.png", "all.png", "search.png", "scope.png"],
+            "briefQuestionScreenshot": "brief-question-0-image-model-and-director-pattern.png",
             "interactions": [{"kind": "text", "field": {"id": "agent.model.search", "expected": "Nano Banana Edit", "actual": "Nano Banana Edit"}},
                 pointer("agent.dialog.choice.model." + self.selected), pointer("agent.dialog.confirm"),
                 pointer("agent.dialog.choice.model.flux"), pointer("agent.dialog.choice.model." + self.selected),
