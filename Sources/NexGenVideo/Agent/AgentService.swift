@@ -1494,7 +1494,7 @@ final class AgentService {
             var semanticValues = result.labels(section.id)
             var presentedValues = semanticValues.map { section.transcriptValue(for: $0) }
             var selectedMediaDetails: [String] = []
-            if case .choices(let options, _) = section.kind {
+            if let options = section.kind.options {
                 let selectedIDs = result.selectedOptionIDs[section.id] ?? []
                 let selectedOptions = options.filter { selectedIDs.contains($0.id) }
                 let mediaValues = selectedOptions.compactMap { option -> String? in
@@ -1978,7 +1978,7 @@ final class AgentService {
     private static func intentLine(from dialog: AgentDialog, result: AgentDialogResult) -> String {
         var parts: [String] = []
         for section in dialog.sections {
-            if case .choices(let options, _) = section.kind, let ids = result.selectedOptionIDs[section.id] {
+            if let options = section.kind.options, let ids = result.selectedOptionIDs[section.id] {
                 parts += options.filter { ids.contains($0.id) }.map(\.label)
             } else { parts += result.labels(section.id) }
             if let custom = result.customValues[section.id]?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
