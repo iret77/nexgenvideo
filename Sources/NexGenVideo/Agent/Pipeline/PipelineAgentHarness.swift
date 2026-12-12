@@ -981,8 +981,7 @@ final class PipelineAgentHarness {
                 )
             }
             if creationPath == .agentProposal, dialog.sections.contains(where: {
-                if case .choices = $0.kind { return true }
-                return false
+                $0.kind.options != nil
             }) {
                 throw ToolError(
                     "Choices between story candidates belong in the Treatment workspace. Record them with record_story_variants, then ask with workflowDecision=treatment_variant; do not offer story content as bare labels."
