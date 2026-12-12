@@ -9,6 +9,7 @@
           "heading": "Production",
           "items": [
             "AI activity preserves ordered results, keeps recoverable write rejections out of the current status, groups decisions by phase and separates diagnostic problems, notes, checks and the technical log.",
+            "Model choices show a recommendation with its reason, strengths and unit price, up to three alternatives, and a searchable catalog grouped by family with distinct model names.",
             "Story development, visual Storyboard, Animatic, shot planning, References, Takes and film review have dedicated native workspaces. Phase decisions stay visible beside activity and generation requests.",
             "Shot sources, sketches, frames, takes and accepted ranges retain their project identities and recorded inputs. Changed inputs require a current review before approval.",
             "Shot List model routes explicitly distinguish planning from generation pricing and direct price review to the prepared request.",
