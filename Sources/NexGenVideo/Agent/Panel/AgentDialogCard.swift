@@ -46,6 +46,9 @@ struct AgentDialogCard: View {
     @State private var localChoiceSelections: [String: Set<String>] = [:]
     @State private var localDraft = AgentDialogDraft()
     @State private var isDropTargeted = false
+    @State private var allModelsExpanded = false
+    @State private var modelSearch = ""
+    @State private var collapsedModelFamilies: Set<String> = []
     @State private var sourceOperationID = UUID()
     @FocusState private var focusedControl: AgentDialogFocusTarget?
 
@@ -154,7 +157,7 @@ struct AgentDialogCard: View {
 
     private var decisionBody: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
-            if let intro = dialog.intro {
+            if let intro = dialog.intro, dialog.modelChoice == nil {
                 Text(intro)
                     .interfaceFont(size: AppTheme.Typography.ui)
                     .foregroundStyle(AppTheme.Text.tertiaryColor)
@@ -189,6 +192,53 @@ struct AgentDialogCard: View {
                 fileWell(intake)
             }
         }
+    }
+
+    private func modelChoiceSection(_ section: AgentDialog.Section, rows: [ModelChoiceRow], shortlistIDs: [String]) -> some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
+            if !allModelsExpanded {
+                ForEach(shortlistIDs.compactMap { id in rows.first { $0.id == id } }) { row in
+                    modelChoiceRow(row, sectionID: section.id)
+                }
+            }
+            DisclosureSection("Show all models", probe: "agent.model.all", isExpanded: $allModelsExpanded) {
+                ModelSearchField(prompt: "Search models", text: $modelSearch)
+                    .reviewAcceptanceProbe("agent.model.search", text: modelSearch)
+                let matching = rows.filter { $0.matches(modelSearch) }
+                let families = Array(Set(matching.map(\.family))).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+                if matching.isEmpty {
+                    Text("No matching models")
+                        .interfaceFont(size: AppTheme.Typography.ui)
+                        .foregroundStyle(AppTheme.Text.secondaryColor)
+                }
+                ForEach(families, id: \.self) { family in
+                    DisclosureSection(family, probe: "agent.model.family." + family, isExpanded: Binding(
+                        get: { !collapsedModelFamilies.contains(family) },
+                        set: { if $0 { collapsedModelFamilies.remove(family) } else { collapsedModelFamilies.insert(family) } }
+                    )) {
+                        ForEach(matching.filter { $0.family == family }) { row in
+                            modelChoiceRow(row, sectionID: section.id)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func modelChoiceRow(_ row: ModelChoiceRow, sectionID: String) -> some View {
+        let selected = choiceSelections[sectionID]?.contains(row.id) == true
+        return SettingsRow(title: row.title, subtitle: row.subtitle) {
+            Button(selected ? "Selected" : "Select") {
+                choiceSelections[sectionID] = [row.id]
+            }
+            .buttonStyle(CapsuleButtonStyle(isSelected: selected))
+            .focused($focusedControl, equals: .choice("\(sectionID):\(row.id)"))
+            .disabled(isSubmitting)
+            .accessibilityLabel(String(localized: "Select \(row.title)"))
+            .accessibilityValue(selected ? Text("Selected") : Text("Not selected"))
+            .reviewAcceptanceProbe("agent.dialog.choice.\(sectionID).\(row.id)", text: selected ? "selected" : "unselected")
+        }
+        .reviewAcceptanceProbe("agent.model.row." + row.id, text: row.title + "\n" + row.subtitle)
     }
 
     private func handleFileDrop(_ providers: [NSItemProvider]) -> Bool {
@@ -346,6 +396,8 @@ struct AgentDialogCard: View {
                     ), focus: .custom(section.id))
                 }
             }
+        case .modelChoice(_, let rows, let shortlistIDs):
+            modelChoiceSection(section, rows: rows, shortlistIDs: shortlistIDs)
         case .toggle:
             HStack(spacing: AppTheme.Spacing.sm) {
                 Text(section.label)
@@ -755,6 +807,8 @@ struct AgentDialogCard: View {
                 if let option = options.first {
                     return .choice("\(section.id):\(option.id)")
                 }
+            case .modelChoice(_, _, let shortlistIDs):
+                if let id = shortlistIDs.first { return .choice("\(section.id):\(id)") }
             case .toggle:
                 return .toggle(section.id)
             }
@@ -780,7 +834,7 @@ struct AgentDialogCard: View {
         var selectedLabels: [String: [String]] = [:]
         var selectedMediaFilenames: [String: [String: String]] = [:]
         for section in dialog.sections {
-            if case .choices(let options, _) = section.kind {
+            if let options = section.kind.options {
                 let picked = options.filter { (choiceSelections[section.id] ?? []).contains($0.id) }
                 if !picked.isEmpty { selectedLabels[section.id] = picked.map(\.label) }
                 let filenames = picked.reduce(into: [String: String]()) { names, option in

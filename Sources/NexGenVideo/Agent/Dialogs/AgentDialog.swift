@@ -335,6 +335,14 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
         enum Kind: Equatable, Sendable, Codable {
             case choices(options: [Choice], multiSelect: Bool)
             case toggle(defaultOn: Bool)
+            case modelChoice(options: [Choice], rows: [ModelChoiceRow], shortlistIDs: [String])
+
+            var options: [Choice]? {
+                switch self {
+                case .choices(let options, _), .modelChoice(let options, _, _): options
+                case .toggle: nil
+                }
+            }
         }
         let id: String
         let label: String
@@ -361,7 +369,7 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
         }
 
         func transcriptValue(for selectedLabel: String) -> String {
-            if case .choices(let options, _) = kind,
+            if let options = kind.options,
                let choice = options.first(where: { $0.label == selectedLabel }) {
                 return choice.shortLabel
             }

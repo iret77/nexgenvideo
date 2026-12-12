@@ -47,6 +47,10 @@ enum WorkspaceUIAcceptance {
         Task { @MainActor in
             if scenario != "workspace" {
                 switch scenario {
+                case "modelchoice":
+                    do {
+                        emit("model-choice-owner", scale: scale, fields: try await ModelChoiceOwnerAcceptance.run(output: evidenceURL, scale: scale))
+                    } catch { fail("Model choice acceptance: " + error.localizedDescription, scale: scale) }
                 case "cards": await captureProjectCards(evidenceURL: evidenceURL, scale: scale)
                 case "analysis": await captureAnalysis(evidenceURL: evidenceURL, scale: scale)
                 case "provenance": await captureAssetProvenance(evidenceURL: evidenceURL, scale: scale)

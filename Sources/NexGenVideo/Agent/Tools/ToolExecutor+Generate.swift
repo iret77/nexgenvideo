@@ -2790,7 +2790,7 @@ extension ToolExecutor {
     ) throws {
         let usableIDs = Set(editor.agentPickableMediaAssets.map(\.id))
         for section in dialog.sections {
-            guard case .choices(let options, _) = section.kind else { continue }
+            guard let options = section.kind.options else { continue }
             for option in options {
                 guard let mediaRef = option.mediaRef else { continue }
                 let media = try asset(mediaRef, editor: editor, label: "Image choice")
