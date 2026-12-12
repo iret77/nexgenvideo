@@ -198,7 +198,7 @@ struct GateApprovalTests {
         #expect(!service.gateApprovalIsWriting)
     }
 
-    @Test("an embedded gate keeps its resume owner")
+    @Test("Later releases the composer without queuing an embedded turn")
     func embeddedGateKeepsResumeOwner() async throws {
         let editor = EditorViewModel()
         let service = editor.agentService
@@ -216,12 +216,12 @@ struct GateApprovalTests {
         _ = await service.resolveGate(.declined, approvalID: service.pendingGateApproval?.id ?? "missing")
 
         #expect(service.pendingGateApproval == nil)
-        #expect(service.hasPendingHostFollowUp)
-        #expect(service.isComposerBlocked)
+        #expect(!service.hasPendingHostFollowUp)
+        #expect(!service.isComposerBlocked)
 
         service.isStreaming = false
         #expect(!service.resumePendingGateFollowUp())
-        #expect(service.hasPendingHostFollowUp)
+        #expect(!service.hasPendingHostFollowUp)
     }
 
     @Test("An external MCP approval does not start an unrelated in-app turn")
@@ -233,7 +233,8 @@ struct GateApprovalTests {
         _ = await service.resolveGate(.declined, approvalID: service.pendingGateApproval?.id ?? "missing")
         await Task.yield()
 
-        #expect(service.messages.isEmpty)
+        #expect(!service.messages.contains { $0.role == .user })
+        #expect(service.messages.flatMap(\.hostStateRecords).last?.state == .declined)
         #expect(service.streamError?.errorDescription == nil)
     }
 
@@ -252,7 +253,7 @@ struct GateApprovalTests {
         )
         #expect(service.pendingGateApproval?.sessionId == nil)
         _ = await service.resolveGate(.declined, approvalID: service.pendingGateApproval?.id ?? "missing")
-        #expect(service.messages.isEmpty)
+        #expect(!service.messages.contains { $0.role == .user })
 
         _ = try service.requestGateApproval(
             GateApproval(phase: "brief"),
@@ -647,7 +648,7 @@ struct GateApprovalTests {
         )
         _ = await h.editor.agentService.resolveGate(.declined, approvalID: h.editor.agentService.pendingGateApproval?.id ?? "missing")
         #expect(!h.editor.agentService.resumePendingGateFollowUp())
-        #expect(h.editor.agentService.hasPendingHostFollowUp)
+        #expect(!h.editor.agentService.hasPendingHostFollowUp)
 
         let stale = await h.executor.execute(
             name: "get_timeline",
@@ -702,7 +703,7 @@ struct GateApprovalTests {
         let editor = EditorViewModel()
         let service = editor.agentService
         let origin = ToolCallOrigin.externalMCP(sessionID: UUID())
-        let approval = GateApproval(phase: "storyboard",
+        let approval = GateApproval(phase: "storyboard", notes: "Change the story emphasis",
             action: .rewind(gatesSHA256: "unchanged", phases: ["storyboard", "bible"]),
             sourceToolName: ToolName.rewind.rawValue)
         let first = try service.requestGateApproval(approval, origin: origin)
@@ -759,6 +760,89 @@ struct GateApprovalTests {
 
         #expect(h.editor.agentService.pendingGateApproval == nil)
         #expect(try Data(contentsOf: gatesURL) == before)
+    }
+
+    @Test("External changes preserve the exact note, return once to the request owner, and never approve")
+    func externalChangesReturnOnce() async throws {
+        let (h, root, cleanup) = try scaffold(openProject: true)
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
+        let service = h.editor.agentService
+        let origin = ToolCallOrigin.externalMCP(sessionID: UUID())
+        let before = try Data(contentsOf: root.appendingPathComponent(PipelineLayout.gatesFile))
+        let result = await h.executor.execute(name: "approve_gate", args: ["project_dir": root.path, "phase": "project_init"], origin: origin)
+        #expect(!result.isError)
+        let approval = try #require(service.pendingGateApproval)
+        let note = "  Keep the project.\n\nChange only the next phase's direction.  "
+        let accepted = await service.resolveGate(.changesRequested(note: note), approvalID: approval.id)
+        #expect(accepted?.isError == false)
+        #expect(service.pendingGateApproval == nil)
+        #expect(!service.hasPendingHostFollowUp)
+        #expect(!service.isStreaming)
+        #expect(await service.resolveGate(.changesRequested(note: "duplicate"), approvalID: approval.id) == nil)
+        #expect(try Data(contentsOf: root.appendingPathComponent(PipelineLayout.gatesFile)) == before)
+        #expect(service.takeExternalGateDecisions(origin: .externalMCP(sessionID: UUID()), dataRoot: root).isEmpty)
+        let decisions = service.takeExternalGateDecisions(origin: origin, dataRoot: root)
+        #expect(decisions.count == 1)
+        #expect(decisions.first?.requestID == approval.id)
+        #expect(decisions.first?.note == note)
+        #expect(service.takeExternalGateDecisions(origin: origin, dataRoot: root).isEmpty)
+        let records = service.messages.flatMap(\.hostStateRecords)
+        #expect(records.filter { $0.state == .declined && $0.note == note }.count == 1)
+        #expect(!service.messages.contains { $0.role == .user })
+    }
+
+    @Test("Changed request refuses a note without consuming the request, then dismisses safely")
+    func changedRequestRetainsNoteAndDecision() async throws {
+        let (h, root, cleanup) = try scaffold(openProject: true)
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
+        let service = h.editor.agentService
+        _ = await h.runRaw("approve_gate", args: ["project_dir": root.path, "phase": "project_init"])
+        let approval = try #require(service.pendingGateApproval)
+        let file = root.appendingPathComponent(PipelineLayout.projectFile)
+        var bytes = try Data(contentsOf: file); bytes.append(Data("\n".utf8)); try bytes.write(to: file)
+        let draft = h.editor.decisionNoteDraft(phase: "project_init", action: .changes)
+        draft.text = "Preserve the project name."; draft.open(base: "original")
+        #expect(!h.editor.agentService.gateBindingIsCurrent(approval))
+        #expect(await h.editor.submitDecisionNote(draft, approvalID: approval.id) == false)
+        #expect(draft.text == "Preserve the project name.")
+        #expect(draft.error != nil)
+        #expect(service.pendingGateApproval?.id == approval.id)
+        #expect(!service.hasPendingHostFollowUp)
+        #expect(await service.resolveGate(.dismissed, approvalID: approval.id)?.isError == false)
+        #expect(service.pendingGateApproval == nil)
+    }
+
+    @Test("Unseeded Brief fields are not user edits and cannot create an empty revision")
+    func unseededBriefDoesNotBlockApproval() throws {
+        let original = try JSONDecoder().decode(BriefData.self, from: Data(#"{"mission":"single_release","target_platform":"Cinema","aspect_ratio":"16:9","project_mode":"generic"}"#.utf8))
+        let drafts = StoryPanelDrafts()
+        #expect(drafts.unappliedCommand(against: original) == nil)
+        drafts.isSeeded = true; drafts.discard(brief: original)
+        #expect(drafts.unappliedCommand(against: original) == nil)
+        drafts.editedMission = "Festival short"
+        #expect(drafts.unappliedCommand(against: original)?.contains("Festival short") == true)
+        drafts.discard(brief: original)
+        #expect(drafts.unappliedCommand(against: original) == nil)
+        var refreshed = original; refreshed.targetPlatform = "Theatre"
+        #expect(drafts.unappliedCommand(against: refreshed) == nil)
+    }
+
+    @Test("Direction drafts retain phase, action and original base across navigation")
+    func directionDraftIdentity() {
+        let editor = EditorViewModel()
+        let treatment = editor.decisionNoteDraft(phase: "treatment", action: .changes)
+        treatment.text = "Keep the scene."; treatment.open(base: "v1")
+        let other = editor.decisionNoteDraft(phase: "brief", action: .changes)
+        other.text = "Brief direction"
+        treatment.isOpen = false
+        treatment.open(base: "v2")
+        #expect(editor.decisionNoteDraft(phase: "treatment", action: .changes) === treatment)
+        #expect(treatment.base == "v1")
+        #expect(treatment.text == "Keep the scene.")
+        #expect(editor.decisionNoteDraft(phase: "treatment", action: .direction) !== treatment)
+        treatment.accepted()
+        #expect(treatment.text.isEmpty && !treatment.isOpen)
+        #expect(other.text == "Brief direction")
     }
 
     // MARK: - Tool outcome (approve writes, decline does not)

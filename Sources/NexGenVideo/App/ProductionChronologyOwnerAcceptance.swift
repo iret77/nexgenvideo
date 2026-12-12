@@ -164,8 +164,9 @@ enum ProductionChronologyOwnerAcceptance {
     private static func revise(_ text: String, context: ProductionPlanningAcceptanceFixture.Context,
                                driver: ProductionVisualSourcesDriver, revision: Int) async throws {
         let window = driver.window, root = context.dataRoot
-        try await driver.fill("story.prose.input.Revise treatment", value: text, in: window)
-        try await driver.click("story.prose.action.Revise treatment", in: window)
+        try await driver.click("production.changes", in: window)
+        try await driver.fill("production.note.field", value: text, in: window)
+        try await driver.click("production.note.send", in: window)
         try await driver.wait("actual agent Treatment write", seconds: 30) {
             !context.editor.agentService.isStreaming
                 && (try? TreatmentCausalityStoreV2.requireCurrent(dataRoot: root, approval: false).header.revision) == revision

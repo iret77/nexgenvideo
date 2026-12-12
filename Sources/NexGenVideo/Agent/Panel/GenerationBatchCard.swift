@@ -83,7 +83,10 @@ struct GenerationBatchCard: View {
             GenerationApprovalCard(
                 title: [GenerationApprovalPresentation.actionLabel(packages: batch.payload.items.map(\.package)),
                     batch.payload.phase.map(PhaseDisplay.label)].compactMap { $0 }.joined(separator: " · "),
-                fillsMaximumHeight: projection.itemCount > 1,
+                subtitle: compact ? (batch.totalEUR.map { "Estimated total: " + GenerationPackageReviewView.euro($0) }
+                    ?? "Cost unknown · Provider charges apply") : nil,
+                reviewLabel: "Show all \(projection.itemCount) requests",
+                fillsMaximumHeight: !compact && projection.itemCount > 1,
                 identifier: "generation-batch",
                 runtimeEvidenceEnabled: runtimeEvidenceEnabled
             ) {
@@ -130,14 +133,29 @@ struct GenerationBatchCard: View {
         return values.isEmpty ? nil : values.joined(separator: " · ")
     }
 
+    @ViewBuilder
     private func body(
         batch: GenerationBatch,
         projection: GenerationBatchReviewProjection,
         controls: GenerationBatchReviewControls
     ) -> some View {
-        ScrollView {
+        if compact {
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+                decisionMessages
+                ViewThatFits(in: .vertical) {
+                    requestRows(batch: batch, projection: projection, controls: controls, limit: 1)
+                    AppTheme.Background.clearColor.frame(height: AppTheme.Spacing.none)
+                }
+            }.clipped()
+        } else {
+            ScrollView { requestRows(batch: batch, projection: projection, controls: controls) }
+                .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    private func requestRows(batch: GenerationBatch, projection: GenerationBatchReviewProjection,
+                             controls: GenerationBatchReviewControls, limit: Int? = nil) -> some View {
             LazyVStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-                if compact { decisionMessages }
                 if let summary = requestSummary(projection) {
                     Text(summary)
                         .interfaceFont(size: AppTheme.FontSize.xxs)
@@ -150,9 +168,9 @@ struct GenerationBatchCard: View {
                         .foregroundStyle(AppTheme.Text.secondaryColor)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                ForEach(projection.sections) { section in
+                ForEach(Array(projection.sections.prefix(limit ?? projection.sections.count))) { section in
                     Section {
-                        ForEach(section.items) { item in
+                        ForEach(Array(section.items.prefix(limit ?? section.items.count))) { item in
                             if let source = batch.payload.items.first(where: { $0.id == item.id }) {
                                 GenerationBatchItemRow(
                                     item: item,
@@ -164,9 +182,7 @@ struct GenerationBatchCard: View {
                                     isRecovering: editor.generationBatchCoordinator.recoveringItemIDs.contains(item.id),
                                     routeOptions: editor.generationBatchCoordinator.routeOptions(itemID: item.id),
                                     canEdit: controls.canEdit,
-                                    runtimeEvidenceEnabled: runtimeEvidenceEnabled && (
-                                        item.manifestIndex == 0 || item.id == projection.sections.last?.items.last?.id
-                                    ),
+                                    runtimeEvidenceEnabled: runtimeEvidenceEnabled,
                                     focusedRemoveItemID: $focusedRemoveItemID,
                                     focusedDetailsItemID: $focusedDetailsItemID,
                                     onToggleDetails: { toggleDetails(item.id) },
@@ -204,8 +220,6 @@ struct GenerationBatchCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(GenerationBatchRuntimeProbe(identifier: "generation-batch.list", enabled: runtimeEvidenceEnabled))
-        }
-        .scrollBounceBehavior(.basedOnSize)
     }
 
     private func footer(
@@ -216,8 +230,10 @@ struct GenerationBatchCard: View {
         let coordinator = editor.generationBatchCoordinator
         return VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
             AppDivider()
-            priceSummary(batch: batch, projection: projection)
-                .modifier(GenerationBatchRuntimeProbe(identifier: "generation-batch.cost", enabled: runtimeEvidenceEnabled))
+            if !compact {
+                priceSummary(batch: batch, projection: projection)
+                    .modifier(GenerationBatchRuntimeProbe(identifier: "generation-batch.cost", enabled: runtimeEvidenceEnabled))
+            }
             if !compact { decisionMessages }
             GenerationApprovalActions(
                 actionLabel: GenerationApprovalPresentation.actionLabel(packages: batch.payload.items.map(\.package)),
@@ -418,7 +434,7 @@ private struct GenerationBatchItemRow: View {
             }
             WrapLayout(spacing: AppTheme.Spacing.sm) {
                 Button(isExpanded ? "Hide details" : "Details", action: onToggleDetails)
-                    .buttonStyle(InlineActionButtonStyle())
+                    .buttonStyle(.capsule(.secondary, size: .small))
                     .focused(focusedDetailsItemID, equals: item.id)
                     .accessibilityIdentifier("generation-batch.details.\(item.id)")
                     .modifier(GenerationBatchRuntimeProbe(
@@ -527,7 +543,7 @@ private struct GenerationBatchItemRow: View {
 
     private var removeButton: some View {
         Button("Remove", action: onRemove)
-            .buttonStyle(InlineActionButtonStyle())
+            .buttonStyle(.capsule(.secondary, size: .small))
             .disabled(!canEdit)
             .accessibilityLabel("Remove request \(item.manifestIndex + 1), \(item.purpose)")
             .accessibilityIdentifier("generation-batch.remove.\(item.id)")

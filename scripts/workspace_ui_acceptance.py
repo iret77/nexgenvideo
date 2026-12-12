@@ -47,8 +47,8 @@ from postproduction_rendered_evidence import validate as rendered_postproduction
 
 from model_choice_evidence import model_choice_evidence
 
-ALL_CASES = ("modelchoice", "filmflow", "ledger", "captionrevision", "exportformats", "exportrecovery", "workspace", "cards", "analysis", "provenance", "musicvideo", "hoststates", "storyboard", "filmreview", "planning", "genericnle", "corefilmreview", "medialibrary", "animationaudio", "manualgeneration", "performance", "performanceroles", "textcaptions", "generationrecovery", "appnle", "mediabrowser", "sourceoperations", "manualvideomodes", "frames", "chronologynegative", "sanitynegative", "animatedstill", "aienhanced", "framecontinuation", "nativeextension", "timelineediting", "layeredtimeline")
-ACCEPTANCE_SCOPES = {"modelchoice": ("modelchoice",), "filmflow": ("filmflow",), "ledger": ("ledger",), "captionrevision": ("captionrevision",), "exportformats": ("exportformats",), "exportrecovery": ("exportrecovery",), "layeredtimeline": ("layeredtimeline",), "aienhanced": ("aienhanced",), "framecontinuation": ("framecontinuation",), "nativeextension": ("nativeextension",), "all": ALL_CASES, "timelineediting": ("timelineediting",), "chronologynegative": ("chronologynegative",), "sanitynegative": ("sanitynegative",), "animatedstill": ("animatedstill",), "frames": ("frames",), "filmreview": ("filmreview",), "activity": ("storyboard",), "planning": ("planning",), "genericnle": ("genericnle",), "corefilmreview": ("corefilmreview",), "medialibrary": ("medialibrary",), "animationaudio": ("animationaudio",), "manualgeneration": ("manualgeneration",), "performance": ("performance",), "performanceroles": ("performanceroles",), "textcaptions": ("textcaptions",), "generationrecovery": ("generationrecovery",), "appnle": ("appnle",), "mediabrowser": ("mediabrowser",), "sourceoperations": ("sourceoperations",), "manualvideomodes": ("manualvideomodes",)}
+ALL_CASES = ("decisions", "modelchoice", "filmflow", "ledger", "captionrevision", "exportformats", "exportrecovery", "workspace", "cards", "analysis", "provenance", "musicvideo", "hoststates", "storyboard", "filmreview", "planning", "genericnle", "corefilmreview", "medialibrary", "animationaudio", "manualgeneration", "performance", "performanceroles", "textcaptions", "generationrecovery", "appnle", "mediabrowser", "sourceoperations", "manualvideomodes", "frames", "chronologynegative", "sanitynegative", "animatedstill", "aienhanced", "framecontinuation", "nativeextension", "timelineediting", "layeredtimeline")
+ACCEPTANCE_SCOPES = {"decisions": ("decisions",), "modelchoice": ("modelchoice",), "filmflow": ("filmflow",), "ledger": ("ledger",), "captionrevision": ("captionrevision",), "exportformats": ("exportformats",), "exportrecovery": ("exportrecovery",), "layeredtimeline": ("layeredtimeline",), "aienhanced": ("aienhanced",), "framecontinuation": ("framecontinuation",), "nativeextension": ("nativeextension",), "all": ALL_CASES, "timelineediting": ("timelineediting",), "chronologynegative": ("chronologynegative",), "sanitynegative": ("sanitynegative",), "animatedstill": ("animatedstill",), "frames": ("frames",), "filmreview": ("filmreview",), "activity": ("storyboard",), "planning": ("planning",), "genericnle": ("genericnle",), "corefilmreview": ("corefilmreview",), "medialibrary": ("medialibrary",), "animationaudio": ("animationaudio",), "manualgeneration": ("manualgeneration",), "performance": ("performance",), "performanceroles": ("performanceroles",), "textcaptions": ("textcaptions",), "generationrecovery": ("generationrecovery",), "appnle": ("appnle",), "mediabrowser": ("mediabrowser",), "sourceoperations": ("sourceoperations",), "manualvideomodes": ("manualvideomodes",)}
 MUSICVIDEO_PHASES = ["project_init", "analysis", "brief", "production_design", "treatment",
                     "storyboard", "bible", "shotlist", "sanity", "frames", "render"]
 MUSICVIDEO_ARTIFACTS = ["Project", "Analysis", "Project Brief", "Production Design", "Treatment",
@@ -1746,6 +1746,36 @@ def parse_events(text):
         if isinstance(row, dict) and "event" in row:
             rows.append(row)
     return rows
+
+
+def production_decisions_evidence(rows, output, scale):
+    cases = [row for row in rows if row.get("event") == "production-decisions-owner"]
+    if len(cases) != 1:
+        return False, []
+    row = cases[0]
+    folder = output / row["evidenceDirectory"]
+    messages = json.loads((folder / "messages.json").read_text())
+    later_messages = json.loads((folder / "later-messages.json").read_text())
+    external = json.loads((folder / "external-decisions.json").read_text())
+    requests = json.loads((folder / "runtime-requests.json").read_text())
+    records = [record for message in messages for record in message.get("hostStateRecords", [])]
+    later = external["first"]["gate_decisions"]
+    changes = external["changes"]["gate_decisions"]
+    images = [str(Path(row["evidenceDirectory"]) / name) for name in row.get("screenshots", [])]
+    batch_images = [str(Path(row["evidenceDirectory"]) / name) for name in row.get("batch", {}).get("screenshots", [])]
+    images += batch_images
+    valid = (row["viewport"]["width"] == 960
+        and len(row.get("batchItems", [])) == 7 and len(set(row["batchItems"])) == 7 and len(batch_images) == 2
+        and len(requests) == 1 and row["note"] in requests[0]
+        and len(later) == 1 and later[0]["request_id"] == row["laterRequestID"] and later[0]["decision"] == "later"
+        and len(changes) == 1 and changes[0]["decision"] == "changes_requested" and changes[0]["note"] == row["externalNote"]
+        and external["again"]["gate_decisions"] == []
+        and not any(message.get("role") == "user" for message in later_messages)
+        and any(record["state"] == "declined" and record.get("note") == row["externalNote"] for record in records)
+        and any(record["state"] == "approved" and record["phase"] == "treatment" and record.get("artifactPath") == "treatment/v3.md" for record in records)
+        and (folder / "treatment-v1.bin").read_bytes() != (folder / "treatment-v2.bin").read_bytes()
+        and len(images) >= 4)
+    return valid, images
 
 
 def run_scale(executable, output, scale, scope="all"):

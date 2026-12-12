@@ -79,6 +79,10 @@ struct PhaseDockCurrentPhaseView: View {
     var approve: () -> Void = {}
     var continuePhase: () -> Void = {}
     var retry: () -> Void = {}
+    var requestChanges: () -> Void = {}
+    var versionedLabel: String? = nil
+    var postponed = false
+    var sendBlockReason: String? = nil
     @Environment(\.projectPalette) private var palette
 
     static let workingMessage = "Approval is available when the AI finishes."
@@ -89,12 +93,16 @@ struct PhaseDockCurrentPhaseView: View {
     private var approves: Bool { layout.stable?.approves == true }
 
     var body: some View {
-        let text = activity ?? (showsActions ? layout.message : Self.workingMessage)
+        let text = activity ?? (showsActions && approves
+            ? postponed ? "Approval postponed. The AI will not ask again until you give new direction."
+                : "\(versionedLabel ?? label) is ready. Edit it yourself or approve it when you are done."
+            : showsActions ? layout.message : Self.workingMessage)
         DecisionBar(systemImage: !showsActions ? "sparkles" : approves ? "person.crop.circle.badge.checkmark" : "arrow.forward.circle",
                     tint: showsActions && approves ? AppTheme.Status.warningColor : palette.accent,
                     title: title, reservedTitles: showsActions && layout.stable == nil ? [approveTitle, continueTitle] : []) {
-            PhaseDockMessage(text: text, reserved: showsActions ? layout.reservedMessages(showing: text) : [])
+            PhaseDockMessage(text: text)
                 .background { PipelineAcceptanceProbe(part: "dock.reason", text: text) }
+            if let sendBlockReason { Text(sendBlockReason).foregroundStyle(AppTheme.Text.secondaryColor) }
         } details: {
             if showsActions { detailsButton }
         } secondary: {
@@ -109,7 +117,7 @@ struct PhaseDockCurrentPhaseView: View {
     private var title: String {
         guard showsActions else { return String(localized: "AI is working") }
         guard let stable = layout.stable else { return String(localized: "Checking…") }
-        return stable.approves ? approveTitle : continueTitle
+        return stable.approves ? "\(versionedLabel ?? label) is ready" : continueTitle
     }
 
     // Continue stays available to redo a revised result; Approve stays visibly disabled while blocked.
@@ -124,7 +132,9 @@ struct PhaseDockCurrentPhaseView: View {
                     .help("Check the phase controls again")
                     .background { PipelineAcceptanceProbe(part: "dock.retry", enabled: enabled) }
             }
-            if stable.approves { continueButton } else { approveButton(stable) }
+            Button("Request changes…", action: requestChanges)
+                .disabled(layout.settling || !controlsReady || sendBlockReason != nil)
+                .reviewAcceptanceProbe("production.changes", state: !layout.settling && controlsReady && sendBlockReason == nil)
         } else {
             // No result yet: keep the actions' space without offering one.
             PhaseApproveButton(phase: phase, enabled: false, probed: false, inDecision: true, action: {}).hidden()
@@ -146,7 +156,7 @@ struct PhaseDockCurrentPhaseView: View {
     }
 
     private var continueButton: some View {
-        let enabled = !layout.settling && controlsReady
+        let enabled = !layout.settling && controlsReady && sendBlockReason == nil
         return Button("Continue", action: continuePhase)
             .disabled(!enabled)
             .help("Continue \(label) with the AI")
