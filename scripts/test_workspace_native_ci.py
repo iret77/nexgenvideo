@@ -816,7 +816,25 @@ class LegacyCaseObservationTests(unittest.TestCase):
                  "phaseAfterApproval": "shot_planning",
                  "approvedPhases": ["project_init", "brief", "production_design", "treatment", "script", "storyboard"],
                  "generatedSketchesTested": False,
-                 "screenshots": [self.image(f"scale-150-planning-{name}.png") for name in names]}, self.completed("planning")]
+                 "screenshots": [self.image(f"scale-150-planning-{name}.png") for name in names]},
+                self.legacy_location_row(), self.completed("planning")]
+
+    def legacy_location_row(self):
+        mappings = []
+        for location, count in [("main_street", 9), ("sheriff_office", 9), ("desert_cliff", 8)]:
+            settings = [f"{location}_angle_{number}" for number in range(1, count + 1)]
+            mappings.append({"location": location, "settings": settings,
+                "recognizedText": "Storyboard settings " + " ".join(settings),
+                "frame": {"x": 270, "y": 100, "width": 340, "height": 200}})
+        return {"event": "legacy-location-mapping", "scale": 1.5,
+            "viewport": {"x": 0, "y": 0, "width": 960, "height": 640}, "writer": "write_bible",
+            "nativeApproval": "pipeline.overview.approve.bible", "renderedMappings": mappings,
+            "storyboardSHA256Before": "2" * 64, "storyboardSHA256After": "2" * 64,
+            "storyboardApprovalUnchanged": True, "bothSideColumnsOpen": True, "nextPhase": "shotlist",
+            "legacyPackGateExercised": False,
+            "screenshots": [self.image(f"scale-150-legacy-locations-{location}.png")
+                for location in ("main_street", "sheriff_office", "desert_cliff")]}
+
 
     def test_planning_requires_recorded_edit_sketch_playback_and_approval(self):
         def change(key, value):
@@ -828,6 +846,24 @@ class LegacyCaseObservationTests(unittest.TestCase):
             "activity covers approval": change("activityFrame", {"x": 50, "y": 0, "width": 200, "height": 300}),
             "approval did not advance": change("phaseAfterApproval", "storyboard"),
             "approval history differs": change("approvedPhases", ["project_init", "brief", "script", "storyboard"]),
+        })
+
+    def test_planning_requires_rendered_legacy_mapping_and_unchanged_approved_board(self):
+        def change(key, value):
+            return lambda changed: changed[1].__setitem__(key, value)
+        self.assert_defects("planning", self.planning_rows(), {
+            "mapping receipt missing": lambda changed: changed.pop(1),
+            "mapping label not rendered": change("renderedMappings", []),
+            "last setting not rendered": lambda changed: changed[1]["renderedMappings"][2].__setitem__(
+                "recognizedText", "Storyboard settings desert_cliff_angle_1"),
+            "mapping did not retain all 26 settings": lambda changed: changed[1]["renderedMappings"][1]["settings"].pop(),
+            "approved bytes changed": change("storyboardSHA256After", "3" * 64),
+            "approval rewound": change("storyboardApprovalUnchanged", False),
+            "References did not advance": change("nextPhase", "bible"),
+            "minimum viewport not used": change("viewport", {"width": 1380, "height": 950}),
+            "side column hidden": change("bothSideColumnsOpen", False),
+            "unperformed old pack load claimed": change("legacyPackGateExercised", True),
+            "screenshot missing": lambda changed: changed[1]["screenshots"].pop(),
         })
 
 
