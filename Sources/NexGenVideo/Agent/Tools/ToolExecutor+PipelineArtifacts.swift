@@ -347,6 +347,9 @@ extension ToolExecutor {
     ) throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
         var payload = args
+        guard let planned = payload.removeValue(forKey: "planned_location_ids") as? [String] else {
+            throw ToolError("write_storyboard requires planned_location_ids. List the locations, then use an exact ID in each step’s setting_hint.")
+        }
         let causalityPayload = payload.removeValue(forKey: "causality_bindings")
         payload.removeValue(forKey: "project_dir")
         payload["schema"] = storyboardSchemaVersion
@@ -355,7 +358,7 @@ extension ToolExecutor {
             "version": StoryboardStore.nextVersion(dataRoot: root),
             "generated": currentTimestamp(),
             "origin": args["origin"]!,
-            "generator": "storyboard-agent@write_storyboard",
+            "generator": "storyboard-agent@write_storyboard/2",
             "summary_oneline": args["summary_oneline"]!,
         ]
         if let notes = args.string("notes") {
@@ -402,9 +405,9 @@ extension ToolExecutor {
             let bindings = try causalityPayload.map {
                 try JSONDecoder().decode([StoryboardCausalityV1.Binding].self, from: JSONSerialization.data(withJSONObject: $0))
             }
-            url = try StoryboardCausalityV1.write(storyboard: storyboard, bindings: bindings, dataRoot: root)
+            url = try StoryboardCausalityV1.write(storyboard: storyboard, bindings: bindings, locationPlan: StoryboardLocationPlan(ids: planned), dataRoot: root)
         } catch {
-            throw ToolError("Couldn't write storyboard: \(error)")
+            throw ToolError("Couldn't write storyboard: \(error.localizedDescription)")
         }
         return try jsonResult([
             "written": true,
@@ -439,6 +442,14 @@ extension ToolExecutor {
                     path: "write_bible.\(collection)[\(index)]"
                 )
                 if collection == "locations" {
+                    if let settings = entities[index].removeValue(forKey: "storyboard_settings") as? [String], !settings.isEmpty {
+                        guard settings.allSatisfy({ !$0.isEmpty && !$0.contains(where: \.isNewline) }) else {
+                            throw ToolError("Each storyboard_settings entry must be one legacy setting ID.")
+                        }
+                        var attributes = entities[index]["attributes"] as? [String: String] ?? [:]
+                        attributes[StoryboardLocationMapping.attribute] = settings.joined(separator: "\n")
+                        entities[index]["attributes"] = attributes
+                    }
                     entities[index]["view_purpose"] = try keyedStrings(
                         entities[index]["view_purpose"],
                         key: "view",
@@ -528,6 +539,9 @@ extension ToolExecutor {
             }
             await Task.detached(priority: .utility) { publication.0.discard() }.value
         } else {
+            if let board = try StoryboardStore.load(dataRoot: root) {
+                _ = try StoryboardLocationMapping.resolve(board, bible: bible, plan: StoryboardLocationPlan.read(dataRoot: root))
+            }
             try PipelinePanoramaStore.requireAgentPreservesNativeSelection(bible, dataRoot: root)
             try PipelineBibleWriter.write(bible, variants: variants, dataRoot: root)
         }

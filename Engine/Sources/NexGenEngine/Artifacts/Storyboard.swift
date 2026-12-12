@@ -332,14 +332,15 @@ public struct Storyboard: Codable, Sendable, Equatable {
             let head = hint.split(separator: ",", maxSplits: 1).first.map(String.init) ?? hint
             let normalizedHead = Self.normalizeHead(head)
             guard !normalizedHead.isEmpty else { continue }
-            out[normalizedHead, default: []].insert(view)
+            let locationID = StoryboardLocationMapping.gateAliases[normalizedHead] ?? normalizedHead
+            out[locationID, default: []].insert(view)
         }
         return out
     }
 
     /// Port of `re.sub(r"[^a-z0-9]+", "_", head).strip("_")`, applied to
     /// `head.strip().lower()`.
-    private static func normalizeHead(_ raw: String) -> String {
+    static func normalizeHead(_ raw: String) -> String {
         let lowered = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let collapsed = lowered.replacingOccurrences(
             of: "[^a-z0-9]+", with: "_", options: .regularExpression
@@ -380,7 +381,11 @@ public enum StoryboardStore {
     /// `current.yaml` too unless `writeCurrent` is false.
     @discardableResult
     public static func save(_ storyboard: Storyboard, to dataRoot: URL, writeCurrent: Bool = true) throws -> URL {
-        let yaml = try YAMLCoding.encode(storyboard)
+        return try save(storyboard, to: dataRoot, writeCurrent: writeCurrent, locationPlan: nil)
+    }
+
+    static func save(_ storyboard: Storyboard, to dataRoot: URL, writeCurrent: Bool, locationPlan: StoryboardLocationPlan?) throws -> URL {
+        let yaml = try locationPlan.map { try YAMLCoding.encode(StoryboardLocationPlan.Document(board: storyboard, plan: $0)) } ?? YAMLCoding.encode(storyboard)
         let versionURL = PipelineLayout.url(
             PipelineLayout.storyboardVersionFile(storyboard.meta.version), in: dataRoot
         )

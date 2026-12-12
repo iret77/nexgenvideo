@@ -154,12 +154,21 @@ enum PipelineArtifactWriteContract {
             "summary_oneline": string,
             "notes": string,
             "sections": array(storyboardSection),
+            "planned_location_ids": plannedLocationIDs,
             "causality_bindings": array(object([
                 "stepID": nonEmptyString, "beatIDs": stringArray, "reason": nonEmptyString,
             ], required: ["stepID", "beatIDs", "reason"])),
         ],
-        required: ["origin", "summary_oneline", "sections"]
+        required: ["origin", "summary_oneline", "planned_location_ids", "sections"]
     ) }
+
+    private static var plannedLocationIDs: [String: Any] {
+        var id = nonEmptyString
+        id["pattern"] = "^[a-z0-9]+(_[a-z0-9]+)*$"
+        var values = array(id, minimum: 1)
+        values["uniqueItems"] = true
+        return values
+    }
 
     static var bibleSchema: [String: Any] { object(
         [
@@ -388,6 +397,7 @@ enum PipelineArtifactWriteContract {
     private static var location: [String: Any] { object(
         entityProperties.merging([
             "view_purpose": keyValueArray(key: "view", value: "purpose"),
+            "storyboard_settings": array(nonEmptyString),
             "floorplan": string,
             "zones": array(zone),
             "proportion_anchor_shot": string,

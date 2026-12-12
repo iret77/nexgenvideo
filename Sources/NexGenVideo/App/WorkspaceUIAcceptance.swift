@@ -3132,8 +3132,97 @@ extension WorkspaceUIAcceptance {
         ])
     }
 
+    private static func captureLegacyLocationMapping(evidenceURL: URL, scale: Double) async throws {
+        let home = evidenceURL.appendingPathComponent("scale-\(scaleLabel(scale))-legacy-locations.ngv")
+        let root = try ProjectScaffold.initProject(home: home, name: "Legacy locations", mode: .generic)
+        try JSONEncoder().encode(Timeline()).write(to: home.appendingPathComponent(Project.timelineFilename))
+        try JSONEncoder().encode(MediaManifest()).write(to: home.appendingPathComponent(Project.manifestFilename))
+        try JSONEncoder().encode(GenerationLog()).write(to: home.appendingPathComponent(Project.generationLogFilename))
+        _ = try ProjectIdentity.uuid(for: home)
+        let ids = ["main_street", "sheriff_office", "desert_cliff"]
+        let names = ["Main street", "Sheriff office", "Desert cliff"]
+        let views = ["wide", "reverse", "detail"]
+        let sections = try ids.enumerated().map { index, id in
+            try Section(id: id, steps: (1...(index == 2 ? 8 : 9)).map { number in
+                try Step(id: "\(id).\(String(format: "%02d", number))", function: .story,
+                    subject: "The performer crosses the set.", camera: "Static frame.",
+                    settingHint: "\(id) angle \(number), at sunset", locationViewRequest: views[(number - 1) % 3])
+            })
+        }
+        _ = try StoryboardStore.save(Storyboard(meta: StoryboardMeta(project: "Legacy locations", version: 1,
+            generated: currentTimestamp(), summaryOneline: "Twenty-six settings in three locations."), sections: sections), to: root)
+        let store = YAMLArtifactStore(dataRoot: root)
+        var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
+        for phase in coreGatePhases.prefix(while: { $0 != "bible" }) { gates.set(phase, Gate(approved: true)) }
+        try store.save(gates, to: PipelineLayout.gatesFile)
+        let reference = "bible/location.png"
+        try FullflowAcceptanceFixture.writeReference(to: root.appendingPathComponent(reference))
+        try savePipelineAssetProof(.init(project: "Legacy locations", scope: "bible", entries: [reference: .init(
+            path: reference, sha256: FileDigest.sha256(of: root.appendingPathComponent(reference)),
+            providerPrompt: "Compiled location reference.", generationModel: "fixture-image", sourceMediaId: "location")]), dataRoot: root)
+        let document = try await VideoProject.load(from: home)
+        defer { document.close() }
+        document.makeWindowControllers()
+        let editor = document.editorViewModel
+        guard let workingHome = editor.workingRoot, let working = DataRootResolver.dataRoot(of: workingHome),
+              let window = document.windowControllers.first?.window, let host = window.contentView else {
+            throw ToolError("The legacy location production did not open.")
+        }
+        let boardBefore = try Data(contentsOf: working.appendingPathComponent(PipelineLayout.storyboardCurrentFile))
+        let gateBefore = try YAMLArtifactStore(dataRoot: working).load(Gates.self, at: PipelineLayout.gatesFile).get("storyboard")
+        let locations: [[String: Any]] = ids.enumerated().map { index, id in
+            ["id": id, "name": names[index], "visual_prompt": "A western location.", "attributes": [], "reference_images": [],
+             "sheets": views.map { ["view": $0, "path": reference] },
+             "view_purpose": [], "zones": [], "scene3d": ["panorama": "", "provider": "", "povs": []],
+             "storyboard_settings": (1...(index == 2 ? 8 : 9)).map { "\(id)_angle_\($0)" }]
+        }
+        let result = await ToolExecutor(editor: editor, enforceHardGates: false).execute(name: "write_bible", args: [
+            "look": [:], "characters": [], "ensembles": [], "props": [], "locations": locations])
+        guard !result.isError else { throw ToolError("The actual legacy References writer rejected the location mapping: \(result)") }
+        window.setContentSize(AppTheme.Window.projectMin)
+        window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+        editor.setWorkspaceFocus(.production); editor.revealCockpit(.bible); editor.revealInspector()
+        editor.mediaPanelVisible = true
+        await editor.refreshEngineState()
+        let driver = ProductionVisualSourcesDriver(window: window, output: evidenceURL, name: "scale-\(scaleLabel(scale))-legacy-locations")
+        try await driver.choice("bible.section", title: "Locations", titles: BiblePanelView.Section.allCases.map(\.rawValue), in: window)
+        var captures: [String] = []
+        var rendered: [[String: Any]] = []
+        for (index, id) in ids.enumerated() {
+            let probe = "bible.location-mapping." + id
+            try await driver.reveal(probe, in: window)
+            guard let frame = probeFrame(identifier: probe, in: window), host.bounds.contains(frame),
+                  let pixels = storyboardCardPixels(in: host, frame: frame) else {
+                throw ToolError("The References mapping is clipped in the minimum window: " + id)
+            }
+            let text = try recognizedStoryboardText(in: pixels.image, correctingLanguage: false).text
+            let expected = (1...(index == 2 ? 8 : 9)).map { "\(id)_angle_\($0)" }
+            let compact = text.filter { !$0.isWhitespace && $0 != "_" }.lowercased()
+            guard compact.contains("storyboardsettings"), expected.allSatisfy({ compact.contains($0.replacingOccurrences(of: "_", with: "")) }) else {
+                throw ToolError("The rendered References mapping omits its label or a setting: " + id)
+            }
+            let screenshot = "scale-\(scaleLabel(scale))-legacy-locations-" + id + ".png"
+            guard snapshot(host, at: evidenceURL.appendingPathComponent(screenshot)) else { throw ToolError("References mapping screenshot failed.") }
+            captures.append(screenshot)
+            rendered.append(["location": id, "settings": expected, "recognizedText": text, "frame": frameDescription(frame)])
+        }
+        try await driver.click("pipeline.overview.approve.bible", in: window)
+        try await driver.wait("References approval without Storyboard rewind") { editor.projectState?.nextPhaseName == "shotlist" }
+        let after = try YAMLArtifactStore(dataRoot: working).load(Gates.self, at: PipelineLayout.gatesFile)
+        let boardAfter = try Data(contentsOf: working.appendingPathComponent(PipelineLayout.storyboardCurrentFile))
+        guard after.get("storyboard") == gateBefore, boardAfter == boardBefore,
+              host.bounds.size == AppTheme.Window.projectMin else { throw ToolError("References approval changed the approved Storyboard or minimum viewport.") }
+        emit("legacy-location-mapping", scale: scale, fields: ["viewport": frameDescription(host.bounds),
+            "writer": "write_bible", "nativeApproval": "pipeline.overview.approve.bible", "renderedMappings": rendered,
+            "storyboardSHA256Before": FileDigest.sha256(of: boardBefore), "storyboardSHA256After": FileDigest.sha256(of: boardAfter),
+            "storyboardApprovalUnchanged": after.get("storyboard") == gateBefore, "nextPhase": "shotlist", "screenshots": captures,
+            "bothSideColumnsOpen": editor.mediaPanelVisible && editor.inspectorPanelVisible,
+            "legacyPackGateExercised": false])
+    }
+
     private static func captureProductionPlanning(evidenceURL: URL, scale: Double) async {
         do {
+            try await captureLegacyLocationMapping(evidenceURL: evidenceURL, scale: scale)
             let fixture = try await ProductionPlanningAcceptanceFixture.makeScript()
             let editor = fixture.editor
             if fixture.document.windowControllers.isEmpty { fixture.document.makeWindowControllers() }
