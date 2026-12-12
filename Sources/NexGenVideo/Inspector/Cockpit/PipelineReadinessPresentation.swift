@@ -38,7 +38,7 @@ enum PipelineReadinessPresentation {
 }
 
 enum PipelinePhasePresentation: Equatable {
-    case running, approved, outdated, needsRevision, checking, waiting, ready, incomplete, upcoming
+    case running, approved, outdated, needsRevision, checking, waiting, ready, incomplete, upcoming, question
 
     static func resolve(phase: ProjectPhase, isCurrent: Bool, isRunning: Bool, checking: Bool = false,
                         waiting: Bool = false, ready: Bool) -> Self {
@@ -52,6 +52,7 @@ enum PipelinePhasePresentation: Equatable {
 
     var label: String {
         switch self {
+        case .question: "Question from the AI"
         case .running: "In progress"
         case .approved: "Approved"
         case .outdated: "Approval outdated"
@@ -66,6 +67,7 @@ enum PipelinePhasePresentation: Equatable {
 
     var symbol: String {
         switch self {
+        case .question: "questionmark.circle"
         case .running: "circle.dotted.circle"
         case .approved: "checkmark.circle.fill"
         case .outdated, .needsRevision: "exclamationmark.triangle.fill"

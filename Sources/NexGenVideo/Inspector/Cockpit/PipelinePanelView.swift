@@ -223,10 +223,13 @@ struct PipelinePanelView: View {
                 }
                 apply(failureMessage: "Couldn't rewind the pipeline. Try again.") { home in
                     guard home == request.home else { throw NativeGateWriter.WriteError.notInitialized }
+                    let decision = editor.agentService.nativeGateDecision(phase: request.phase,
+                        action: .rewind(gatesSHA256: "", phases: request.affected))
                     try NativeGateWriter.rewind(projectDir: home, targetPhase: request.phase,
                         declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
                         declaredProductionContract: editor.declaredProductionContract,
                         executionCoordinator: editor.pipelinePhaseRunCoordinator)
+                    if let decision { editor.agentService.recordGateDecision(decision, state: .rewound, note: "Reopened by the user.") }
                 }
             }
             Button("Cancel", role: .cancel) {}
@@ -401,15 +404,20 @@ struct PipelinePanelView: View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
             if let phase {
                 let isCurrent = phase.phase == data.nextPhaseName
-                let isRunning = runningPhase == phase.phase || editor.agentService.currentTaskPhase == phase.phase
-                    || activeGenerationPhase == phase.phase
                 let layout = dockLayout(for: phase.phase)
-                let status = PipelinePhasePresentation.resolve(phase: phase, isCurrent: isCurrent, isRunning: isRunning,
-                    checking: isCurrent && layout.checking, waiting: isCurrent && layout.waiting,
-                    ready: isCurrent && approvalReadiness.isReady)
+                let status = editor.phasePresentation(of: phase, current: data.nextPhaseName)
                 let generating = activeGenerationPhase == phase.phase && editor.generationBatchCoordinator.activeBatchID != nil
                 let hostOwned = hasDecision || data.confirmedIdentityRecovery != nil || generating
-                if !hostOwned && isCurrent && editor.agentService.currentSpendRun == nil {
+                let draft = editor.decisionNoteDraft(phase: phase.phase, action: .changes)
+                if let command = phase.phase == "brief" ? editor.pendingBriefEdits : nil,
+                   !hasDecision || (editor.agentService.pendingGateApproval?.phase == "brief"
+                       && editor.agentService.pendingSpendApproval == nil && editor.generationBatchCoordinator.pending == nil) {
+                    BriefEditsDecision(command: command)
+                } else if draft.isOpen && !hostOwned && isCurrent {
+                    DecisionNoteEditor(draft: draft, phaseLabel: editor.decisionPhaseLabel(phase.phase),
+                        currentBase: editor.decisionBase(phase: phase.phase), blockingReason: editor.agentService.newWorkBlockReason,
+                        cancel: { draft.isOpen = false }, submit: { await editor.submitDecisionNote(draft) })
+                } else if !hostOwned && isCurrent && editor.agentService.currentSpendRun == nil {
                     PhaseDockCurrentPhaseView(phase: phase.phase, status: status, layout: layout,
                         activity: gateWriting ? nil : activityDescription(for: phase.phase),
                         showsActions: !phaseWorkIsRunning,
@@ -417,7 +425,11 @@ struct PipelinePanelView: View {
                         controlsReady: mutationReadiness.isReady, checkInFlight: sharedReadiness.isRefreshing,
                         showsDiagnostics: $showsReadinessDiagnostics,
                         approve: { approve(phase) }, continuePhase: { continuePhase(phase.phase) },
-                        retry: { refreshApprovalReadiness(force: true) })
+                        retry: { refreshApprovalReadiness(force: true) },
+                        requestChanges: { draft.open(base: editor.decisionBase(phase: phase.phase)) },
+                        versionedLabel: editor.decisionPhaseLabel(phase.phase),
+                        postponed: editor.agentService.approvalWasPostponed(phase: phase.phase, dataRoot: dataRoot),
+                        sendBlockReason: editor.agentService.newWorkBlockReason)
                 } else if !hostOwned && !isCurrent && phase.approved {
                     PhaseDockRevisionView(phase: phase.phase, status: status, layout: revisionLayout,
                         reviseEnabled: !gateWriting && !workIsRunning && mutationReadiness.isReady,
@@ -802,6 +814,8 @@ struct PipelinePanelView: View {
     }
 
     private func approve(_ phase: ProjectPhase) {
+        guard editor.pendingBriefEdits == nil || phase.phase != "brief" else { return }
+        let decision = editor.agentService.nativeGateDecision(phase: phase.phase)
         apply(failureMessage: "\(PhaseDisplay.label(phase.phase)) isn't ready for approval yet.") {
             try await NativeGateWriter.approve(
                 projectDir: $0,
@@ -811,6 +825,7 @@ struct PipelinePanelView: View {
                 declaredProductionContract: editor.declaredProductionContract,
                 editor: editor, executionCoordinator: editor.pipelinePhaseRunCoordinator
             )
+            if let decision { editor.agentService.recordGateDecision(decision, state: .approved, note: nil) }
         }
     }
 
@@ -957,15 +972,18 @@ struct PipelinePanelView: View {
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: AppTheme.Spacing.sm)
             Button {
-                editor.agentService.send(
-                    text: "Resolve this pipeline gate failure before requesting approval again: \(error.diagnostic)",
-                    mentions: [], hidden: true)
-                gateError = nil
+                if editor.agentService.newWorkBlockReason == nil,
+                   editor.agentService.send(text: "Resolve this pipeline gate failure before requesting approval again: \(error.diagnostic)",
+                    mentions: [], hidden: true) { gateError = nil }
             } label: {
                 Text("Ask the agent")
             }
             .buttonStyle(.inlineAction(.pack))
             .help("Hand this refusal to the agent so it can resolve it")
+            .disabled(editor.agentService.newWorkBlockReason != nil)
+            if let reason = editor.agentService.newWorkBlockReason {
+                Text(reason).interfaceFont(size: AppTheme.Typography.ui).foregroundStyle(AppTheme.Text.secondaryColor)
+            }
             Button { gateError = nil } label: {
                 Image(systemName: "xmark")
                     .interfaceFont(size: AppTheme.Typography.metadata, weight: AppTheme.FontWeight.semibold)

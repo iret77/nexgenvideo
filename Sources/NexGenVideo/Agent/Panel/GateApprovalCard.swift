@@ -16,6 +16,16 @@ struct GateApprovalCard: View {
     @State private var showsDiagnostics = false
     @State private var showsChanges = false
     @State private var showsReviewDetails = false
+    @FocusState private var changesFocused: Bool
+
+    private var draft: DecisionNoteDraft { editor.decisionNoteDraft(phase: approval.phase, action: .changes) }
+    private var isStale: Bool { !editor.agentService.gateBindingIsCurrent(approval) }
+    private var isShown: Bool { !compact || editor.shownProductionPhase == approval.phase }
+    private var nextPhaseLabel: String {
+        guard let phases = editor.projectState?.phases,
+              let index = phases.firstIndex(where: { $0.phase == approval.phase }), index + 1 < phases.count else { return "the next production step" }
+        return PhaseDisplay.label(phases[index + 1].phase)
+    }
 
     private struct ReadinessKey: Equatable {
         let approvalID: String
@@ -56,7 +66,30 @@ struct GateApprovalCard: View {
 
     var body: some View {
         Group {
-            if compact { compactCard }
+            if isStale {
+                DecisionBar(systemImage: "exclamationmark.triangle", tint: AppTheme.Status.warningColor,
+                            title: "This request is out of date") {
+                    Text("Review the current document before requesting approval again.")
+                } details: { EmptyView() } secondary: { EmptyView() } primary: {
+                    Button("Dismiss") { Task { await editor.agentService.resolveGate(.dismissed, approvalID: approval.id) } }
+                        .disabled(isWorking)
+                        .reviewAcceptanceProbe("agent.gate.dismiss")
+                }
+            } else if !isShown && !approval.isRewind {
+                DecisionBar(systemImage: "person.crop.circle.badge.checkmark", tint: AppTheme.Status.warningColor,
+                            title: "\(approval.versionedPhaseLabel) waits for your approval") {
+                    Text("Show the document to review this version.")
+                } details: { EmptyView() } secondary: { EmptyView() } primary: {
+                    Button("Show \(approval.phaseLabel)") { editor.revealReviewSurface(for: approval.phase) }
+                        .reviewAcceptanceProbe("agent.gate.show-phase")
+                }
+            } else if draft.isOpen && !approval.isRewind {
+                DecisionNoteEditor(draft: draft, phaseLabel: approval.versionedPhaseLabel,
+                    currentBase: editor.decisionBase(phase: approval.phase),
+                    blockingReason: isWorking || isBlocked ? "Finish the current phase operation before sending changes." : nil,
+                    cancel: { draft.isOpen = false; changesFocused = true },
+                    submit: { await editor.submitDecisionNote(draft, approvalID: approval.id) })
+            } else if compact { compactCard }
             else { expandedCard }
         }
         .task(id: readinessKey) {
@@ -68,6 +101,7 @@ struct GateApprovalCard: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(approval.decisionTitle)
+        .reviewAcceptanceProbe("agent.gate.title", text: isStale ? "This request is out of date" : approval.decisionTitle)
         .sheet(isPresented: $showsReviewDetails) {
             ProductionDecisionReview(title: approval.decisionTitle, identifier: "agent.gate", runtimeEvidenceEnabled: evidenceEnabled) {
                 ScrollView {
@@ -94,20 +128,25 @@ struct GateApprovalCard: View {
             // Open only leads somewhere while another surface is shown.
             if editor.offersReviewSurface(for: approval.phase) { openButton }
             declineButton
+            if !approval.isRewind { changesButton }
+            if approval.isRewind { approveButton }
         } primary: {
-            approveButton
+            if !approval.isRewind { approveButton }
         }
     }
 
     private var compactLine: (text: String, color: Color) {
         if let message = refusal ?? error { return (message, AppTheme.Status.errorColor) }
+        if approval.isRewind {
+            return ("The AI wants to change \(approval.phaseLabel): \(approval.rewindReason ?? "") \(approval.resetPhases?.map(PhaseDisplay.label).joined(separator: ", ") ?? "") will need approval again. Generated images are kept.", AppTheme.Text.secondaryColor)
+        }
         if isBlocked { return ("Finish the running phase before approving.", AppTheme.Status.warningColor) }
         if !control.isReady { return (reviewStatusText, AppTheme.Text.secondaryColor) }
         if let comparison = priorComparisonText { return (comparison, AppTheme.Text.primaryColor) }
         if case .rewind = approval.action {
             return ("Resets approvals from \(approval.phaseLabel) onward. Existing media is kept.", AppTheme.Text.secondaryColor)
         }
-        return (PhaseDockReadiness.readyMessage, AppTheme.Text.secondaryColor)
+        return ("Approving makes it the basis for \(nextPhaseLabel).", AppTheme.Text.secondaryColor)
     }
 
     private var expandedCard: some View {
@@ -162,7 +201,7 @@ struct GateApprovalCard: View {
             }
             .buttonStyle(.plain)
             .disabled(isWorking || isBlocked)
-            .help("Not yet")
+            .help(approval.isRewind ? "Keep approved work" : "Later")
         }
     }
 
@@ -262,21 +301,30 @@ struct GateApprovalCard: View {
         WrapLayout(spacing: AppTheme.Spacing.sm, trailingLastItem: true) {
             declineButton
                 .buttonStyle(.capsule(.secondary, size: .regular))
+            if !approval.isRewind { changesButton.buttonStyle(.capsule(.secondary, size: .regular)) }
             approveButton
-                .buttonStyle(.capsule(.prominent, size: .regular))
+                .buttonStyle(.capsule(approval.isRewind ? .secondary : .prominent, size: .regular))
         }
     }
 
     private var declineButton: some View {
-        Button("Not yet") { onDecline(approval.id) }
-            .disabled(isWorking || isBlocked)
-            .background { acceptanceProbe("decline", enabled: !(isWorking || isBlocked)) }
+        Button(approval.isRewind ? "Keep \(approval.phaseLabel)" : "Later") { onDecline(approval.id) }
+            .disabled(isWorking)
+            .background { acceptanceProbe("decline", enabled: !isWorking) }
+    }
+
+    private var changesButton: some View {
+        Button("Request changes…") { draft.open(base: editor.decisionBase(phase: approval.phase)) }
+            .disabled(isWorking || isBlocked || !control.isReady)
+            .focused($changesFocused)
+            .reviewAcceptanceProbe("agent.gate.changes", state: !isWorking && !isBlocked && control.isReady)
     }
 
     private var approveButton: some View {
         Button {
             let selectedApproval = approval
-            guard !approving else { return }
+            guard !approving, editor.agentService.gateBindingIsCurrent(selectedApproval),
+                  (!compact || approval.isRewind || editor.shownProductionPhase == approval.phase) else { return }
             approving = true
             refusal = nil
             Task {
@@ -306,7 +354,7 @@ struct GateApprovalCard: View {
             } else if compact {
                 HStack(spacing: AppTheme.Spacing.xs) {
                     Image(systemName: approval.isRewind ? "arrow.uturn.backward" : "checkmark").accessibilityHidden(true)
-                    Text(approval.isRewind ? "Revise" : "Approve")
+                    Text(approval.isRewind ? "Reopen" : "Approve")
                 }
             } else {
                 Text(approval.decisionTitle)

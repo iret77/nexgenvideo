@@ -237,7 +237,7 @@ struct ReviewPanelView: View {
             }
             HStack(spacing: AppTheme.Spacing.xs) {
                 Button("Use") { accept(frame, shotId: shotId) }
-                    .controlSize(.small)
+                    .controlSize(.small).agentWorkOrderControl()
                 Button("Redo…") {
                     redoReason = .continuity
                     redoNote = ""
@@ -304,6 +304,7 @@ struct ReviewPanelView: View {
                 Spacer()
                 Button("Regenerate") { regenerate(target) }
                     .keyboardShortcut(.defaultAction)
+                    .agentWorkOrderControl()
             }
         }
         .padding(AppTheme.Spacing.mdLg)
@@ -347,6 +348,7 @@ struct ReviewPanelView: View {
                 Button("Remix") { remix(shotId, picked: picked) }
                     .keyboardShortcut(.defaultAction)
                     .disabled(picked.allSatisfy { (remixTakes[$0] ?? "").trimmingCharacters(in: .whitespaces).isEmpty })
+                    .agentWorkOrderControl()
             }
         }
         .padding(AppTheme.Spacing.mdLg)
@@ -367,12 +369,7 @@ struct ReviewPanelView: View {
             + ". Use them as reference images for the stated aspects."
         let note = remixNote.trimmingCharacters(in: .whitespacesAndNewlines)
         if !note.isEmpty { command += " Note: \(note)" }
-        remixShot = nil
-        remixSelection[shotId] = []
-        remixTakes = [:]
-        remixTakesShot = nil
-        remixNote = ""
-        send(AgentControlTurn(
+        if send(AgentControlTurn(
             command: command,
             selections: [
                 .init(label: "Action", values: ["Remix"]),
@@ -380,7 +377,9 @@ struct ReviewPanelView: View {
                 .init(label: "Frames", values: picked),
             ],
             typedText: note
-        ))
+        )) {
+            remixShot = nil; remixSelection[shotId] = []; remixTakes = [:]; remixTakesShot = nil; remixNote = ""
+        }
     }
 
     private func accept(_ frame: FrameCandidate, shotId: String) {
@@ -392,14 +391,13 @@ struct ReviewPanelView: View {
         var command = "Regenerate the keyframe for shot \(target.shotId) "
             + "(rejected candidate: \u{201C}\(target.frameName)\u{201D}). Reason: \(redoReason.rawValue)."
         if !note.isEmpty { command += " Note: \(note)" }
-        redoTarget = nil
-        send(Self.regenerateTurn(
+        if send(Self.regenerateTurn(
             command: command,
             frameName: target.frameName,
             shotId: target.shotId,
             reason: redoReason.rawValue,
             note: note
-        ))
+        )) { redoTarget = nil }
     }
 
     static func acceptTurn(frameName: String, shotId: String) -> AgentControlTurn {
@@ -431,9 +429,12 @@ struct ReviewPanelView: View {
         )
     }
 
-    private func send(_ turn: AgentControlTurn) {
-        editor.agentService.send(controlTurn: turn)
+    @discardableResult
+    private func send(_ turn: AgentControlTurn) -> Bool {
+        guard editor.agentService.newWorkBlockReason == nil else { return false }
+        let accepted = editor.agentService.send(controlTurn: turn)
         editor.agentPanelVisible = true
+        return accepted
     }
 
     // MARK: - Load

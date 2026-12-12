@@ -419,20 +419,7 @@ struct AgentDialogCard: View {
         focus: AgentDialogFocusTarget,
         lineLimit: ClosedRange<Int> = 1...3
     ) -> some View {
-        TextField(placeholder, text: text, axis: .vertical)
-            .textFieldStyle(.plain)
-            .lineLimit(lineLimit)
-            .interfaceFont(size: AppTheme.Typography.ui)
-            .foregroundStyle(AppTheme.Text.primaryColor)
-            .padding(AppTheme.Spacing.sm)
-            .background(
-                RoundedRectangle(cornerRadius: AppTheme.Radius.sm)
-                    .fill(AppTheme.Background.overlayColor.opacity(AppTheme.Opacity.muted))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: AppTheme.Radius.sm)
-                    .strokeBorder(AppTheme.Border.subtleColor, lineWidth: AppTheme.BorderWidth.hairline)
-            )
+        AgentDialogTextField(placeholder: placeholder, text: text, lines: lineLimit)
             .focused($focusedControl, equals: focus)
             .background {
                 switch focus {

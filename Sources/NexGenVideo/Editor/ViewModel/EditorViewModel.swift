@@ -1201,6 +1201,16 @@ final class EditorViewModel {
     var storyboardPlanningSelection: StoryboardPlanningSelection?
     var productionPlanSelection: ProductionPlanSelection?
     var acknowledgedReviewRequests: Set<String> = []
+    @ObservationIgnored private var decisionDraftsByProject: [URL: [String: DecisionNoteDraft]] = [:]
+    func decisionNoteDraft(phase: String, action: DecisionNoteDraft.Action) -> DecisionNoteDraft {
+        let project = projectURL ?? workingRoot ?? URL(fileURLWithPath: "/")
+        let key = phase + ":" + action.rawValue
+        if let draft = decisionDraftsByProject[project]?[key] { return draft }
+        let draft = DecisionNoteDraft(phase: phase, action: action)
+        decisionDraftsByProject[project, default: [:]][key] = draft
+        return draft
+    }
+
     @ObservationIgnored private var storyDraftsByProject: [URL: StoryPanelDrafts] = [:]
     var storyPanelDrafts: StoryPanelDrafts {
         _ = nativePlanningDraftRevision

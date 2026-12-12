@@ -235,6 +235,7 @@ private struct ProductionFrameIterationSheet: View {
                 Button(kind == .redo ? "Regenerate" : "Remix") { submit() }
                     .buttonStyle(InlineActionButtonStyle(variant: .approval)).disabled(!ready)
                     .reviewAcceptanceProbe("frames.iteration.submit", state: ready)
+                    .agentWorkOrderControl()
             }
         }
         .padding(AppTheme.Spacing.lg)

@@ -70,7 +70,8 @@ enum ProductionPlanningAcceptanceFixture {
 
     static func makeScript(agentService: AgentService? = nil, presentation: Presentation = .nativeWindow,
                            beforeDesignApproval: (@MainActor (Context) async throws -> Void)? = nil,
-                           beforeBriefApproval: (@MainActor (Context) async throws -> Void)? = nil) async throws -> Context {
+                           beforeBriefApproval: (@MainActor (Context) async throws -> Void)? = nil,
+                           beforeTreatmentApproval: (@MainActor (Context) async throws -> Void)? = nil) async throws -> Context {
         diagnosticStage("makeScript.enter")
         let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("Production planning \(UUID().uuidString).ngv")
@@ -149,7 +150,11 @@ enum ProductionPlanningAcceptanceFixture {
         ], in: context)
         try await beforeDesignApproval?(context)
         try await approve("production_design", in: context)
-        try await writeTreatmentAndScript(in: context)
+        try await writeTreatment(in: context)
+        try await beforeTreatmentApproval?(context)
+        let gates = try YAMLArtifactStore(dataRoot: context.dataRoot).load(Gates.self, at: PipelineLayout.gatesFile)
+        if !gates.get("treatment").approved { try await approve("treatment", in: context) }
+        try await writeScript(in: context)
         ready = true
         return context
     }

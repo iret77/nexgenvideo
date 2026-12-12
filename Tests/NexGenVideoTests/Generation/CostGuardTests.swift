@@ -521,6 +521,7 @@ struct CostGuardTests {
                 [
                     "project_dir": fixture.dataRoot.path,
                     "target_phase": "brief",
+                    "reason": "Change the creative direction",
                 ]
             )
             Issue.record("Rewind started during an approved paid operation")

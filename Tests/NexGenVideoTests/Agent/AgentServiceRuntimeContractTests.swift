@@ -6,6 +6,44 @@ import Testing
 @MainActor
 @Suite("AgentService runtime contract")
 struct AgentServiceRuntimeContractTests {
+    @Test("Later keeps the old MCP turn fenced and rotates it on the next real user direction",
+          arguments: [AgentBackend.claudeCode, .codexAppServer])
+    func laterRotatesEmbeddedRuntime(backend: AgentBackend) async throws {
+        let runtime = FakeRuntimeAdapter(backend: backend)
+        let service = AgentService(backend: backend, refreshBackendStatusOnInit: false,
+            runtimeAdapterFactory: { _ in runtime }, runtimeReadinessOverride: { nil },
+            runtimeHostContextOverride: { .hostOwned(tools: []) }, apiKeyLoader: { nil })
+        let editor = EditorViewModel(agentService: service)
+        defer { service.cancel(); editor.releaseWorkingCopy() }
+        service.newChat()
+        #expect(service.send(text: "Prepare the phase.", mentions: []))
+        await waitUntil { runtime.sendRequests.count == 1 }
+        let first = try #require(runtime.sendRequests.first)
+        let oldSession = try #require(runtime.startRequests.first ?? runtime.resumeRequests.first)
+        let origin = ToolCallOrigin.embeddedRuntime(chatSessionID: first.sessionID,
+            runtimeGenerationID: oldSession.runtimeGenerationID)
+        let request = try service.requestGateApproval(GateApproval(phase: "brief"), origin: origin)
+        runtime.emit(.terminal(.completed(.endTurn)), for: first); runtime.finish(first)
+        await waitUntil { !service.isStreaming }
+        #expect(await service.resolveGate(.declined, approvalID: request.approval.id)?.isError == false)
+        #expect(!service.hasPendingHostFollowUp)
+        #expect(runtime.sendRequests.count == 1)
+        #expect(service.toolCallBlockReason(tool: .getTimeline, args: [:], origin: origin) != nil)
+        #expect(service.send(text: "Use the revised direction now.", mentions: []))
+        await waitUntil { runtime.sendRequests.count == 2 }
+        let replacement = try #require(runtime.resumeRequests.last)
+        #expect(replacement.runtimeGenerationID != oldSession.runtimeGenerationID)
+        #expect(runtime.endedSessionIDs.contains(first.sessionID))
+        let oldCall = await oldSession.executeTool("old", "get_timeline", "{}")
+        let newCall = await replacement.executeTool("new", "get_timeline", "{}")
+        #expect(oldCall.isError)
+        #expect(!newCall.isError)
+        let second = try #require(runtime.sendRequests.last)
+        #expect(second.currentMessage.content.contains { if case .text(let value) = $0 { return value.contains("The user chose Later") }; return false })
+        runtime.emit(.terminal(.completed(.endTurn)), for: second); runtime.finish(second)
+        await waitUntil { !service.isStreaming }
+    }
+
     @Test("Core enrollment keeps its handoff through an unavailable runtime and starts only once",
         arguments: [false, true], [false, true])
     func enrolledCoreRetriesRefusedHandoff(hasExistingPipeline: Bool, nativeContinue: Bool) async throws {
