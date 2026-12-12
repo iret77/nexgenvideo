@@ -2,6 +2,18 @@
   "changelogURL": "https://github.com/iret77/nexgenvideo/releases",
   "entries": [
     {
+      "version": "1.7.3",
+      "date": "2026-12-12",
+      "sections": [
+        {
+          "heading": "Project Setup",
+          "items": [
+            "The format picker shows Generic as a compact row with a timeline icon."
+          ]
+        }
+      ]
+    },
+    {
       "version": "1.7.2",
       "date": "2026-10-18",
       "sections": [
