@@ -405,7 +405,7 @@ enum NativeCockpitReader {
         let treatment: Treatment
         do {
             treatment = try TreatmentStore.load(dataRoot: dataRoot)
-        } catch {
+        } catch TreatmentStore.LoadError.noTreatment {
             return Data("null".utf8)
         }
         // meta re-encoded via its Codable (by-alias CodingKeys), wrapped with body_markdown.
@@ -424,7 +424,7 @@ enum NativeCockpitReader {
     /// The engine Bible's CodingKeys carry the Python snake_case names, so a standard encoder emits
     /// the by-alias shape the BibleData decoder expects.
     static func bibleJSON(dataRoot: URL) throws -> Data {
-        guard let bible = try? loadBible(dataRoot: dataRoot) else {
+        guard let bible = try loadBible(dataRoot: dataRoot) else {
             return Data("null".utf8)
         }
         let encoder = JSONEncoder()

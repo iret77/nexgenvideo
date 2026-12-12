@@ -4,6 +4,7 @@ struct PhaseDockReadiness: Equatable {
     var phase: String?
     var mutation: PhaseControlReadiness
     var approval: NativeGateApprovalReadiness
+    var artifact: PhaseArtifactReadState = .unknown
 
     static let readyMessage = "Paid generation asks for your approval separately."
     static let incompleteMessage = "This phase is incomplete. Continue the phase before approval."
@@ -11,13 +12,15 @@ struct PhaseDockReadiness: Equatable {
 
     var message: String {
         if let message = mutation.dockMessage { return message }
+        if artifact == .missing, let phase { return PhaseStartPresentation.message(phase) }
+        if case .unreadable = artifact { return "The saved document cannot be read. Repair it before continuing. Open Details for the reason." }
         if approval.isReady { return Self.readyMessage }
         return approval.userMessage ?? Self.incompleteMessage
     }
 
-    var approves: Bool { approval.isReady }
+    var approves: Bool { approval.isReady && artifact != .missing && artifact.diagnostic == nil }
     var offersRetry: Bool { mutation.failure != nil }
-    var diagnostic: String? { mutation.failure ?? (mutation.isReady ? approval.blocker : nil) }
+    var diagnostic: String? { mutation.failure ?? artifact.diagnostic ?? (mutation.isReady && artifact != .missing ? approval.blocker : nil) }
 }
 
 // While readiness is unknown the dock keeps the last settled result's controls and text height.
@@ -80,6 +83,7 @@ struct PhaseDockCurrentPhaseView: View {
     var continuePhase: () -> Void = {}
     var retry: () -> Void = {}
     var requestChanges: () -> Void = {}
+    var addDirection: () -> Void = {}
     var versionedLabel: String? = nil
     var postponed = false
     var sendBlockReason: String? = nil
@@ -97,8 +101,8 @@ struct PhaseDockCurrentPhaseView: View {
             ? postponed ? "Approval postponed. The AI will not ask again until you give new direction."
                 : "\(versionedLabel ?? label) is ready. Edit it yourself or approve it when you are done."
             : showsActions ? layout.message : Self.workingMessage)
-        DecisionBar(systemImage: !showsActions ? "sparkles" : approves ? "person.crop.circle.badge.checkmark" : "arrow.forward.circle",
-                    tint: showsActions && approves ? AppTheme.Status.warningColor : palette.accent,
+        DecisionBar(systemImage: !showsActions ? "sparkles" : layout.stable?.artifact.diagnostic != nil ? "exclamationmark.triangle" : approves ? "person.crop.circle.badge.checkmark" : "arrow.forward.circle",
+                    tint: showsActions && layout.stable?.artifact.diagnostic != nil ? AppTheme.Status.errorColor : showsActions && approves ? AppTheme.Status.warningColor : palette.accent,
                     title: title, reservedTitles: showsActions && layout.stable == nil ? [approveTitle, continueTitle] : []) {
             PhaseDockMessage(text: text)
                 .background { PipelineAcceptanceProbe(part: "dock.reason", text: text) }
@@ -117,6 +121,8 @@ struct PhaseDockCurrentPhaseView: View {
     private var title: String {
         guard showsActions else { return String(localized: "AI is working") }
         guard let stable = layout.stable else { return String(localized: "Checking…") }
+        if stable.artifact == .missing { return "Start \(label)?" }
+        if stable.artifact.diagnostic != nil { return "\(label) can't be read" }
         return stable.approves ? "\(versionedLabel ?? label) is ready" : continueTitle
     }
 
@@ -132,9 +138,10 @@ struct PhaseDockCurrentPhaseView: View {
                     .help("Check the phase controls again")
                     .background { PipelineAcceptanceProbe(part: "dock.retry", enabled: enabled) }
             }
-            Button("Request changes…", action: requestChanges)
+            Button(stable.artifact == .missing || stable.artifact.diagnostic != nil ? "Add direction…" : "Request changes…",
+                   action: stable.artifact == .missing || stable.artifact.diagnostic != nil ? addDirection : requestChanges)
                 .disabled(layout.settling || !controlsReady || sendBlockReason != nil)
-                .reviewAcceptanceProbe("production.changes", state: !layout.settling && controlsReady && sendBlockReason == nil)
+                .reviewAcceptanceProbe(stable.artifact == .missing || stable.artifact.diagnostic != nil ? "production.direction" : "production.changes", state: !layout.settling && controlsReady && sendBlockReason == nil)
         } else {
             // No result yet: keep the actions' space without offering one.
             PhaseApproveButton(phase: phase, enabled: false, probed: false, inDecision: true, action: {}).hidden()
@@ -157,10 +164,11 @@ struct PhaseDockCurrentPhaseView: View {
 
     private var continueButton: some View {
         let enabled = !layout.settling && controlsReady && sendBlockReason == nil
-        return Button("Continue", action: continuePhase)
+        let action = layout.stable?.artifact == .missing ? "Start" : layout.stable?.artifact.diagnostic != nil ? "Repair" : "Continue"
+        return Button(action, action: continuePhase)
             .disabled(!enabled)
-            .help("Continue \(label) with the AI")
-            .background { PipelineAcceptanceProbe(part: "dock.continue", enabled: enabled) }
+            .help("\(action) \(label) with the AI")
+            .background { PipelineAcceptanceProbe(part: "dock.continue", enabled: enabled, text: action) }
     }
 
     private var detailsButton: some View {
@@ -173,10 +181,12 @@ struct PhaseDockCurrentPhaseView: View {
 
     private func detailsPopover(diagnostic: String?) -> some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-            Text(approves ? approveTitle : continueTitle)
+            Text(title)
                 .interfaceFont(size: AppTheme.Typography.section, weight: AppTheme.FontWeight.semibold)
             Text(approves
                  ? "Approving makes the current \(label) result the basis for the next phase. Generation that costs money asks for your approval separately."
+                 : layout.stable?.artifact == .missing ? PhaseStartPresentation.message(phase)
+                 : layout.stable?.artifact.diagnostic != nil ? "Repair asks the AI to inspect and repair the saved document using this phase's required workflow."
                  : "\(layout.stable?.message ?? layout.message) Continue asks the AI to finish \(label).")
                 .interfaceFont(size: AppTheme.Typography.ui)
                 .foregroundStyle(AppTheme.Text.secondaryColor)

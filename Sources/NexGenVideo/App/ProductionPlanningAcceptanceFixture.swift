@@ -69,6 +69,7 @@ enum ProductionPlanningAcceptanceFixture {
     }
 
     static func makeScript(agentService: AgentService? = nil, presentation: Presentation = .nativeWindow,
+                           beforeDesignStart: (@MainActor (Context) async throws -> Void)? = nil,
                            beforeDesignApproval: (@MainActor (Context) async throws -> Void)? = nil,
                            beforeBriefApproval: (@MainActor (Context) async throws -> Void)? = nil,
                            beforeTreatmentApproval: (@MainActor (Context) async throws -> Void)? = nil) async throws -> Context {
@@ -140,6 +141,7 @@ enum ProductionPlanningAcceptanceFixture {
         ], in: context)
         try await beforeBriefApproval?(context)
         try await approve("brief", in: context)
+        try await beforeDesignStart?(context)
         let image = "production_design/refs/lighting.png"
         _ = try ProjectLocalFile.ensureDirectory("production_design/refs", dataRoot: workingRoot)
         try imageBytes(index: 0).write(to: workingRoot.appendingPathComponent(image))

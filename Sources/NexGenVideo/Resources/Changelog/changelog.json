@@ -8,6 +8,7 @@
         {
           "heading": "Production",
           "items": [
+            "Phases without a first result show Not started with Start and optional direction. Damaged saved documents offer Repair; existing incomplete results keep their continuation controls.",
             "Production approvals offer Later and multiline Request changes in the decision bar. Drafts remain attached to their phase; rewind decisions show their reason and affected approvals, and batch requests retain a padded title and reachable input review.",
             "Model choices show a recommendation with its reason, strengths and unit price, up to three alternatives, and a searchable catalog grouped by family with distinct model names.",
             "Story development, visual Storyboard, Animatic, shot planning, References, Takes and film review have dedicated native workspaces. Phase decisions stay visible beside activity and generation requests.",

@@ -47,8 +47,8 @@ from postproduction_rendered_evidence import validate as rendered_postproduction
 
 from model_choice_evidence import model_choice_evidence
 
-ALL_CASES = ("decisions", "modelchoice", "filmflow", "ledger", "captionrevision", "exportformats", "exportrecovery", "workspace", "cards", "analysis", "provenance", "musicvideo", "hoststates", "storyboard", "filmreview", "planning", "genericnle", "corefilmreview", "medialibrary", "animationaudio", "manualgeneration", "performance", "performanceroles", "textcaptions", "generationrecovery", "appnle", "mediabrowser", "sourceoperations", "manualvideomodes", "frames", "chronologynegative", "sanitynegative", "animatedstill", "aienhanced", "framecontinuation", "nativeextension", "timelineediting", "layeredtimeline")
-ACCEPTANCE_SCOPES = {"decisions": ("decisions",), "modelchoice": ("modelchoice",), "filmflow": ("filmflow",), "ledger": ("ledger",), "captionrevision": ("captionrevision",), "exportformats": ("exportformats",), "exportrecovery": ("exportrecovery",), "layeredtimeline": ("layeredtimeline",), "aienhanced": ("aienhanced",), "framecontinuation": ("framecontinuation",), "nativeextension": ("nativeextension",), "all": ALL_CASES, "timelineediting": ("timelineediting",), "chronologynegative": ("chronologynegative",), "sanitynegative": ("sanitynegative",), "animatedstill": ("animatedstill",), "frames": ("frames",), "filmreview": ("filmreview",), "activity": ("storyboard",), "planning": ("planning",), "genericnle": ("genericnle",), "corefilmreview": ("corefilmreview",), "medialibrary": ("medialibrary",), "animationaudio": ("animationaudio",), "manualgeneration": ("manualgeneration",), "performance": ("performance",), "performanceroles": ("performanceroles",), "textcaptions": ("textcaptions",), "generationrecovery": ("generationrecovery",), "appnle": ("appnle",), "mediabrowser": ("mediabrowser",), "sourceoperations": ("sourceoperations",), "manualvideomodes": ("manualvideomodes",)}
+ALL_CASES = ("phasestates", "decisions", "modelchoice", "filmflow", "ledger", "captionrevision", "exportformats", "exportrecovery", "workspace", "cards", "analysis", "provenance", "musicvideo", "hoststates", "storyboard", "filmreview", "planning", "genericnle", "corefilmreview", "medialibrary", "animationaudio", "manualgeneration", "performance", "performanceroles", "textcaptions", "generationrecovery", "appnle", "mediabrowser", "sourceoperations", "manualvideomodes", "frames", "chronologynegative", "sanitynegative", "animatedstill", "aienhanced", "framecontinuation", "nativeextension", "timelineediting", "layeredtimeline")
+ACCEPTANCE_SCOPES = {"phasestates": ("phasestates",), "decisions": ("decisions",), "modelchoice": ("modelchoice",), "filmflow": ("filmflow",), "ledger": ("ledger",), "captionrevision": ("captionrevision",), "exportformats": ("exportformats",), "exportrecovery": ("exportrecovery",), "layeredtimeline": ("layeredtimeline",), "aienhanced": ("aienhanced",), "framecontinuation": ("framecontinuation",), "nativeextension": ("nativeextension",), "all": ALL_CASES, "timelineediting": ("timelineediting",), "chronologynegative": ("chronologynegative",), "sanitynegative": ("sanitynegative",), "animatedstill": ("animatedstill",), "frames": ("frames",), "filmreview": ("filmreview",), "activity": ("storyboard",), "planning": ("planning",), "genericnle": ("genericnle",), "corefilmreview": ("corefilmreview",), "medialibrary": ("medialibrary",), "animationaudio": ("animationaudio",), "manualgeneration": ("manualgeneration",), "performance": ("performance",), "performanceroles": ("performanceroles",), "textcaptions": ("textcaptions",), "generationrecovery": ("generationrecovery",), "appnle": ("appnle",), "mediabrowser": ("mediabrowser",), "sourceoperations": ("sourceoperations",), "manualvideomodes": ("manualvideomodes",)}
 MUSICVIDEO_PHASES = ["project_init", "analysis", "brief", "production_design", "treatment",
                     "storyboard", "bible", "shotlist", "sanity", "frames", "render"]
 MUSICVIDEO_ARTIFACTS = ["Project", "Analysis", "Project Brief", "Production Design", "Treatment",
@@ -162,7 +162,8 @@ def valid_bible_blocker(row):
         and not any(term in reason for term in ("bible.yaml", "/", "write_bible", "schema", "Not started"))
         and row.get("diagnosticOpenedByControl") == "pipeline.overview.dock.diagnostics"
         and all(row.get(key) is True for key in ("approvalUnavailable", "diagnosticMatchesReadiness",
-                                               "diagnosticHiddenByDefault", "gatesUnchanged", "invalidArtifactPresent"))
+                                               "diagnosticHiddenByDefault", "gatesUnchanged", "invalidArtifactPresent", "incompleteArtifactReadable"))
+        and row.get("missingReference") == "bible/not-created-reference.png"
         and sha256_string(row.get("diagnosticSHA256"))
         and isinstance(row.get("screenshots"), list) and len(row["screenshots"]) == 2
     )
@@ -1887,6 +1888,48 @@ def main(argv=None):
     (output / "result.json").write_text(json.dumps(result, indent=2, sort_keys=True))
     print(json.dumps(result, sort_keys=True))
     return 0 if result["completed"] else 1
+
+
+
+def production_phase_states_evidence(rows, output, scale):
+    cases = [row for row in rows if row.get("event") == "production-phase-states-owner"]
+    if len(cases) != 1:
+        return False, []
+    row = cases[0]
+    folder = output / row["evidenceDirectory"]
+    requests = json.loads((folder / "runtime-requests.json").read_text())
+    captures = {item["name"]: item for item in row["captures"]}
+    expected = {"design-not-started", "design-unreadable", "design-incomplete", "shotlist-not-started"}
+    if set(captures) != expected or row["viewport"]["width"] != 960 or row["actualScale"] != scale:
+        return False, []
+    for name in ("design-not-started", "shotlist-not-started"):
+        item = captures[name]
+        if (item["header"], item["row"], item["primary"], item["approvePresent"]) != ("Not started", "Not started", "Start", False):
+            return False, []
+        if item["center"] != item["reason"] or any(word in item["reason"].lower() for word in ("missing", "incomplete")):
+            return False, []
+    broken, incomplete = captures["design-unreadable"], captures["design-incomplete"]
+    if (broken["header"], broken["primary"], broken["approvePresent"]) != ("Failed", "Repair", False):
+        return False, []
+    if (incomplete["header"], incomplete["primary"], incomplete["approvePresent"]) != ("Incomplete", "Continue", False):
+        return False, []
+    if "visual references" not in incomplete["reason"] or len(requests) != 4:
+        return False, []
+    if ("Start the current production_design phase" not in requests[0]
+        or "Resolve its missing evidence" in requests[0]
+        or "User direction (verbatim):\n" + row["direction"] + "\nEnd of user direction." not in requests[1]
+        or "Repair the current production_design phase" not in requests[2]
+        or "Start the current shotlist phase" not in requests[3]):
+        return False, []
+    for phase in ("design", "shotlist"):
+        if (folder / (phase + "-gates-before.bin")).read_bytes() != (folder / (phase + "-gates-after.bin")).read_bytes():
+            return False, []
+    design_clicks = [item.get("id") for item in row["designInput"]["interactions"] if item.get("kind") == "pointer"]
+    shotlist_clicks = [item.get("id") for item in row["shotlistInput"]["interactions"] if item.get("kind") == "pointer"]
+    if design_clicks != ["production.phase.go-current", "pipeline.overview.dock.continue", "production.direction", "production.note.field", "production.note.send", "pipeline.overview.dock.continue"] or shotlist_clicks != ["pipeline.overview.dock.continue"]:
+        return False, []
+    images = sorted({str(Path(row["evidenceDirectory"]) / name) for item in captures.values() for name in item["screenshots"]})
+    return len(images) == 4, images
 
 
 if __name__ == "__main__":

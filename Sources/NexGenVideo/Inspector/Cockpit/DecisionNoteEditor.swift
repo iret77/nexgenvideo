@@ -50,13 +50,15 @@ extension EditorViewModel {
                 draft.error = agentService.sendRefusalReason
                 return false
             }
-            accepted = agentService.sendWorkOrder(.init(title: draft.action == .changes
-                ? "Revise \(PhaseDisplay.label(draft.phase))" : "Start \(PhaseDisplay.label(draft.phase))",
-                systemImage: "pencil", prompt: draft.action == .changes
-                    ? "Revise the current \(draft.phase) using the user's direction verbatim. Write a new version where versioned and present it for review. Never approve it yourself."
-                    : "Start the current \(draft.phase) using its required workflow and approved inputs. Present the result for review; never approve it yourself.",
-                phase: draft.phase), direction: draft.text, mentions: [])
-            if accepted { didStartProductionTurn() }
+            if draft.action == .direction {
+                accepted = continueProductionPhase(draft.phase, direction: draft.text)
+            } else {
+                accepted = agentService.sendWorkOrder(.init(title: "Revise \(PhaseDisplay.label(draft.phase))",
+                    systemImage: "pencil",
+                    prompt: "Revise the current \(draft.phase) using the user's direction verbatim. Write a new version where versioned and present it for review. Never approve it yourself.",
+                    phase: draft.phase), direction: draft.text, mentions: [])
+                if accepted { didStartProductionTurn() }
+            }
         }
         if accepted { draft.accepted() }
         else { draft.error = agentService.gateApprovalError ?? agentService.sendRefusalReason }
@@ -69,6 +71,7 @@ struct DecisionNoteEditor: View {
     let phaseLabel: String
     let currentBase: String
     var blockingReason: String?
+    var primaryTitle: String? = nil
     var cancel: () -> Void
     var submit: () async -> Void
     @FocusState private var focused: Bool
@@ -105,7 +108,7 @@ struct DecisionNoteEditor: View {
                     .keyboardShortcut(.cancelAction)
                     .disabled(draft.submitting)
                     .reviewAcceptanceProbe("production.note.cancel")
-                Button(draft.action == .changes ? "Send to AI" : "Start with direction") { send() }
+                Button(primaryTitle ?? (draft.action == .changes ? "Send to AI" : "Start with direction")) { send() }
                     .buttonStyle(.capsule(.prominent, size: .regular))
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(draft.submitting || blockingReason != nil || draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

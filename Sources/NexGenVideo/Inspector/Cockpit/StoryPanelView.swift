@@ -101,10 +101,11 @@ struct StoryPanelView: View {
         if editor.briefUnreadable {
             // A brief EXISTS but can't be read (e.g. legacy schema). Never show the bootstrap
             // prompt here — it would invite drafting over the user's existing brief.
-            Label("The brief exists but can't be read (older schema?). Ask the agent to migrate it.",
-                  systemImage: "exclamationmark.triangle")
+            let message = "The saved Brief cannot be read. Use Repair to recover it before continuing."
+            Label(message, systemImage: "exclamationmark.triangle")
                 .interfaceFont(size: AppTheme.Typography.ui)
                 .foregroundStyle(AppTheme.Text.tertiaryColor)
+                .reviewAcceptanceProbe("production.phase.empty", text: message)
         } else if let brief = editor.brief {
             if editor.declaredPluginBinding != nil { PatternRecommendationsView() }
             VStack(alignment: .leading, spacing: AppTheme.Spacing.mdLg) {
@@ -125,10 +126,13 @@ struct StoryPanelView: View {
         } else if let work = content.workWithoutResult {
             PhaseWorkingView(work: work)
         } else {
-            Text("No brief yet — this is where the project starts.")
+            let phase = editor.projectState?.phases.first { $0.phase == "brief" }
+            let notStarted = phase.map { editor.phasePresentation(of: $0, current: editor.projectState?.nextPhaseName) == .notStarted } ?? false
+            let message = notStarted ? PhaseStartPresentation.message("brief") : "No brief yet — this is where the project starts."
+            Text(message)
                 .interfaceFont(size: AppTheme.Typography.ui)
                 .foregroundStyle(AppTheme.Text.tertiaryColor)
-
+                .reviewAcceptanceProbe("production.phase.empty", text: message)
         }
     }
 
