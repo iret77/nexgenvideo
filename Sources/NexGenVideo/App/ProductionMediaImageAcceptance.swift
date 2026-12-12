@@ -43,28 +43,29 @@ enum ProductionMediaImageAcceptance {
         try await driver.wait("Escape restores Media selection") {
             driver.state("production.image.rendered", in: window) != true && editor.selectedMediaAssetIds == [id]
         }
-        if let generated = editor.generatedImageQuestion?.outputs.first,
-           let actual = editor.mediaAssets.first(where: { $0.id == generated.id }) {
-            try await driver.reveal("media.asset." + actual.id, in: window)
-            try await driver.click("media.asset." + actual.id, in: window)
-            try await driver.reveal("media.asset.facts", in: window)
-            try await driver.wait("generated image useful facts") {
-                let facts = driver.text("media.asset.facts", in: window) ?? ""
-                return facts.contains("Model:") && facts.contains("Provider:") && facts.contains("Size in pixels:")
-            }
-            guard !driver.shown("asset.\(actual.id).origin.Model ID", in: window),
-                  !driver.shown("asset.\(actual.id).origin.Prompt revision", in: window) else {
-                throw GateBlocked("Technical identifiers leaked into the default Media details.")
-            }
-            try await driver.reveal("media.asset.prompt.expand", in: window)
-            try await driver.click("media.asset.prompt.expand", in: window)
-            try await driver.wait("Show all expands the submitted prompt") { driver.state("media.asset.prompt.expand", in: window) == true }
-            try driver.capture("media-generated-image-details", target: window)
-            try await driver.reveal("media.asset.technical", in: window)
-            try await driver.click("media.asset.technical", in: window)
-            try await driver.reveal("asset.\(actual.id).origin.Model ID", in: window)
-            try driver.visible(["asset.\(actual.id).origin.Model ID"], in: window)
+        guard let generated = editor.generatedImageQuestion?.outputs.first,
+           let actual = editor.mediaAssets.first(where: { $0.id == generated.id }) else {
+            throw GateBlocked("The assigned image has no corresponding Media asset for provenance inspection.")
         }
+        try await driver.reveal("media.asset." + actual.id, in: window)
+        try await driver.click("media.asset." + actual.id, in: window)
+        try await driver.reveal("media.asset.facts", in: window)
+        try await driver.wait("generated image useful facts") {
+            let facts = driver.text("media.asset.facts", in: window) ?? ""
+            return facts.contains("Model:") && facts.contains("Provider:") && facts.contains("Size in pixels:")
+        }
+        guard !driver.shown("asset.\(actual.id).origin.Model ID", in: window),
+              !driver.shown("asset.\(actual.id).origin.Prompt revision", in: window) else {
+            throw GateBlocked("Technical identifiers leaked into the default Media details.")
+        }
+        try await driver.reveal("media.asset.prompt.expand", in: window)
+        try await driver.click("media.asset.prompt.expand", in: window)
+        try await driver.wait("Show all expands the submitted prompt") { driver.state("media.asset.prompt.expand", in: window) == true }
+        try driver.capture("media-generated-image-details", target: window)
+        try await driver.reveal("media.asset.technical", in: window)
+        try await driver.click("media.asset.technical", in: window)
+        try await driver.reveal("asset.\(actual.id).origin.Model ID", in: window)
+        try driver.visible(["asset.\(actual.id).origin.Model ID"], in: window)
         try driver.record("native Media portrait and shared viewer", fields: ["assetID": id,
             "sourceSHA256": FileDigest.sha256(of: bytes), "pixelWidth": 1072, "pixelHeight": 1920,
             "previewClick": true, "headerEnlarge": true, "spaceAndEscape": true,

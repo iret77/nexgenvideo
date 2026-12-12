@@ -34,7 +34,7 @@ on:
         type: string
         default: ''
       acceptance_case:
-        description: Optional single case within the selected scope
+        description: Optional comma-separated cases within the selected scope
         type: string
         default: ''
       acceptance_scale:

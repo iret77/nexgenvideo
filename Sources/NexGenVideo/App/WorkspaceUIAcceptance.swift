@@ -2017,7 +2017,7 @@ enum WorkspaceUIAcceptance {
         Set(visiblePanelFrames(in: root).keys)
     }
 
-    private static func visiblePanelFrames(in root: NSView) -> [String: NSRect] {
+    static func visiblePanelFrames(in root: NSView) -> [String: NSRect] {
         var result: [String: NSRect] = [:]
         func visit(_ view: NSView) {
             let identifier = view.accessibilityIdentifier()
@@ -2079,7 +2079,7 @@ enum WorkspaceUIAcceptance {
         }
     }
 
-    private static func narrowProductionWidthsAreValid(_ frames: [String: NSRect]) -> Bool {
+    static func narrowProductionWidthsAreValid(_ frames: [String: NSRect]) -> Bool {
         let tolerance = AppTheme.Spacing.md
         guard let workflow = frames["agentPanel"], let project = frames["projectPanel"],
               let inspector = frames["inspectorPanel"] else { return false }
@@ -3789,7 +3789,9 @@ extension WorkspaceUIAcceptance {
                     sha256: FileDigest.sha256(of: root.appendingPathComponent(StoryboardV2.currentPath)),
                     lineageSHA256: FileDigest.sha256(of: PipelineLayout.url(PipelineLayout.lineageFile, in: root)), phase: phase)
             }
-            _ = try service.requestGateApproval(GateApproval(phase: phase, dataRoot: root, action: action,
+            if operation == "approve" { service.recordUserDirection() }
+            let reason = operation == "rewind" ? "Revise the approved storyboard composition." : nil
+            _ = try service.requestGateApproval(GateApproval(phase: phase, notes: reason, dataRoot: root, action: action,
                 declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
                 declaredProductionContract: editor.declaredProductionContract, artifactFingerprint: fingerprint))
             editor.selectProductionPhase(phase)

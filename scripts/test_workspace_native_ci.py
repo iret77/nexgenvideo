@@ -291,6 +291,19 @@ class NativeQualificationTests(unittest.TestCase):
         for args in [('unknown', '', 'all'), ('filmreview', 'frames', '1'), ('all', '', '1.1')]:
             with self.subTest(args=args), self.assertRaises(ValueError): ci.selection(*args)
 
+    def test_selected_cases_share_the_runtime_without_claiming_full_coverage(self):
+        subset = ci.selection('all', 'planning, frames,generationbatch')
+        self.assertEqual(subset['cases'], ['planning', 'frames'])
+        self.assertEqual([row['id'] for row in subset['matrix']['include']],
+                         ['planning-100', 'planning-125', 'planning-150', 'frames-100', 'frames-125', 'frames-150'])
+        self.assertTrue(subset['batch'])
+        self.assertFalse(subset['fullWorkspaceRequested'])
+        for selected in ['planning,', 'frames, frames', 'planning,unknown']:
+            with self.subTest(selected=selected), self.assertRaises(ValueError):
+                ci.selection('all', selected)
+        with self.assertRaises(ValueError):
+            ci.selection('all', 'planning,embeddedtools', '1')
+
     def test_artifact_identity_rejects_other_source_repository_and_workflow(self):
         run = {'id': 77, 'repository': {'full_name': 'iret77/nexgenvideo'}, 'head_sha': 'a' * 40,
                'event': 'workflow_dispatch', 'path': '.github/workflows/ci-batch.yml'}
