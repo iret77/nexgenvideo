@@ -9,7 +9,7 @@ struct InspectedObjectTests {
     @Test func kindLabelIsTypeNotName() {
         let ref = BibleEntityRef(kind: .character, id: "c1")
         #expect(InspectedObject.clip("x").kindLabel == "Timeline Clip")
-        #expect(InspectedObject.mediaAsset("a").kindLabel == "Original Media")
+        #expect(InspectedObject.mediaAsset("a").kindLabel == "Media")
         #expect(InspectedObject.entity(ref).kindLabel == "Character")
         #expect(InspectedObject.look.kindLabel == "Look")
         #expect(InspectedObject.shot("s1").kindLabel == "Shot")

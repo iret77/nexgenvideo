@@ -597,7 +597,7 @@ struct PreviewContainerView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: AppTheme.Spacing.sm)
-            Text(referenceImage?.kindLabel ?? (isTimeline ? "Timeline Clip" : "Original Media"))
+            Text(referenceImage?.kindLabel ?? (isTimeline ? "Timeline Clip" : activeMediaAsset.map { $0.type == .image ? ($0.isGenerated ? "Generated image" : "Imported image") : $0.type.trackLabel } ?? "Media"))
                 .interfaceFont(size: AppTheme.Typography.metadata)
                 .foregroundStyle(AppTheme.Text.mutedColor)
                 .fixedSize(horizontal: true, vertical: false)

@@ -44,6 +44,7 @@ struct EditorView: NSViewControllerRepresentable {
         controller.applyMaximize(maximizedPanel)
         controller.applyMediaVisibility(mediaPanelVisible)
         controller.applyInspectorVisibility(inspectorPanelVisible)
+        controller.applyMediaImagePreview(editor.workspaceFocus == .media && editor.activePreviewTab.clipType == .image)
         controller.updateTourFrame(stepIndex: tourStepIndex, anchorRevision: tourAnchorRevision)
     }
 }
@@ -149,7 +150,7 @@ final class EditorSplitViewController: PaddedDividerSplitViewController {
 
     private lazy var mediaFoldersHC: NSViewController = makeHosting(MediaFolderTreeView(), panel: .mediaFolders)
     private lazy var mediaWorkspaceHC: NSViewController = makeHosting(
-        MediaWorkspaceSidebar(workspace: .media),
+        MediaImageWorkspace(),
         panel: .media
     )
     private lazy var editMediaHC: NSViewController = makeHosting(
@@ -309,6 +310,7 @@ final class EditorSplitViewController: PaddedDividerSplitViewController {
     private func restoredCollapseState(for item: NSSplitViewItem) -> Bool {
         if item === mediaSplitItem     { return !editor.mediaPanelVisible }
         if item === inspectorSplitItem { return !editor.presentedInspectorVisible }
+        if item === previewSplitItem, editor.workspaceFocus == .media, editor.activePreviewTab.clipType == .image { return true }
         return false
     }
 
@@ -320,6 +322,11 @@ final class EditorSplitViewController: PaddedDividerSplitViewController {
     func applyInspectorVisibility(_ visible: Bool) {
         guard currentMaximized == nil else { return }
         applyCollapsed(item: inspectorSplitItem, collapsed: !visible)
+    }
+
+    func applyMediaImagePreview(_ imageSelected: Bool) {
+        guard editor.workspaceFocus == .media, currentMaximized == nil else { return }
+        applyCollapsed(item: previewSplitItem, collapsed: imageSelected)
     }
 
     private func applyCollapsed(item: NSSplitViewItem?, collapsed: Bool) {
@@ -429,6 +436,7 @@ final class EditorSplitViewController: PaddedDividerSplitViewController {
         let details = makeChildSplit(isVertical: false, autosave: SplitAutosave.mediaDetails)
         let preview = makePreviewItem()
         preview.minimumThickness = AppTheme.Layout.producePreviewMinHeight
+        preview.canCollapse = true
         details.addSplitViewItem(preview)
         let inspector = makeInspectorItem()
         inspector.minimumThickness = AppTheme.Layout.inspectorMinHeight
@@ -768,7 +776,7 @@ final class EditorSplitViewController: PaddedDividerSplitViewController {
     private weak var mediaLibrarySplitItem: NSSplitViewItem?
 }
 
-private struct MediaWorkspaceSidebar: View {
+struct MediaWorkspaceSidebar: View {
     @Environment(EditorViewModel.self) private var editor
     let workspace: EditorViewModel.WorkspaceFocus
 

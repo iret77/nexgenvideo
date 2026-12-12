@@ -1,4 +1,5 @@
 import SwiftUI
+import NexGenEngine
 
 struct ReviewPanelView: View {
     @Environment(\.projectPalette) private var palette
@@ -214,27 +215,20 @@ struct ReviewPanelView: View {
     private func frameTile(_ frame: FrameCandidate, shotId: String) -> some View {
         let isPicked = remixSelection[shotId]?.contains(frame.name) == true
         return VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-            SheetThumbnailView(
-                label: frame.name,
-                path: frame.path,
-                projectDir: editor.workingRoot,
-                tileHeight: 90
-            )
-            .overlay(alignment: .topTrailing) {
-                if isPicked {
-                    Image(systemName: "checkmark.circle.fill")
-                        .interfaceFont(size: AppTheme.Typography.ui)
-                        .foregroundStyle(palette.accent)
-                        .padding(AppTheme.Spacing.xxs)
+            if let home = editor.workingRoot, let root = DataRootResolver.dataRoot(of: home) {
+                let images = reviewImages(home: home, root: root)
+                if let image = images.first(where: { $0.id == shotId + "/" + frame.path }) {
+                    ProductionImageThumbnail(image: image, images: images, backLabel: "Frames",
+                        tileHeight: AppTheme.ComponentSize.sheetTileHeight,
+                        probe: "review.frame.open.\(shotId).\(frame.name)")
                 }
             }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                // Tap picks the tile as a remix source ("composition of 2 + lighting of 4").
-                var set = remixSelection[shotId] ?? []
-                if !set.insert(frame.name).inserted { set.remove(frame.name) }
-                remixSelection[shotId] = set
-            }
+            Toggle("Use as remix source", isOn: Binding(get: { isPicked }, set: { value in
+                var selected = remixSelection[shotId] ?? []
+                if value { selected.insert(frame.name) } else { selected.remove(frame.name) }
+                remixSelection[shotId] = selected
+            }))
+            .reviewAcceptanceProbe("review.frame.pick.\(shotId).\(frame.name)", text: isPicked ? "selected" : "unselected")
             HStack(spacing: AppTheme.Spacing.xs) {
                 Button("Use") { accept(frame, shotId: shotId) }
                     .controlSize(.small).agentWorkOrderControl()
@@ -249,6 +243,16 @@ struct ReviewPanelView: View {
         .frame(width: AppTheme.ComponentSize.reviewThumbnailWidth)
         .popover(item: bindingRedoTarget(matching: frame, shotId: shotId)) { target in
             redoPopover(target)
+        }
+    }
+
+    private func reviewImages(home: URL, root: URL) -> [ProductionImage] {
+        guard case .loaded(let data) = state else { return [] }
+        return (data?.shots ?? []).flatMap { shot in
+            shot.frames.map { frame in
+                .init(id: shot.shotId + "/" + frame.path, home: home, root: root, path: frame.path,
+                    title: "\(shot.shotId) · \(frame.name)", group: shot.shotId, object: .shot(shot.shotId))
+            }
         }
     }
 

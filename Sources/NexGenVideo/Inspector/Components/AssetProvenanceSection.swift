@@ -3,6 +3,9 @@ import SwiftUI
 
 struct AssetProvenanceSection: View {
     let asset: MediaAsset
+    var mediaDetails = false
+    @State private var expandedPrompt = false
+    @State private var factsID = UUID()
     @Environment(EditorViewModel.self) private var editor
     private struct LoadIdentity: Equatable, Sendable {
         let assetID: String
@@ -49,6 +52,74 @@ struct AssetProvenanceSection: View {
     }
 
     var body: some View {
+        Group {
+            if mediaDetails {
+                mediaFacts
+                if let prompt = package?.payload.prompt ?? resolvedInput?.prompt, !prompt.isEmpty {
+                    InspectorSection("Prompt") {
+                        Text(prompt).interfaceFont(size: AppTheme.Typography.ui)
+                            .foregroundStyle(AppTheme.Text.secondaryColor).textSelection(.enabled)
+                            .lineLimit(expandedPrompt ? nil : 3)
+                            .reviewAcceptanceProbe("media.asset.prompt", text: prompt)
+                        Button(expandedPrompt ? "Show less" : "Show all") { expandedPrompt.toggle() }
+                            .buttonStyle(InlineActionButtonStyle())
+                            .reviewAcceptanceProbe("media.asset.prompt.expand", state: expandedPrompt)
+                    }
+                }
+                if let loadFailure {
+                    Text(loadFailure).foregroundStyle(AppTheme.Status.errorColor).textSelection(.enabled)
+                        .reviewAcceptanceProbe("asset.production-origin.error", text: loadFailure)
+                }
+                DisclosureSection("Technical details", probe: "media.asset.technical") { provenanceContent }
+            } else { provenanceContent }
+        }
+        .task(id: loadIdentity) {
+            let identity = loadIdentity
+            originalFailure = nil
+            expandedPrompt = false
+            let work = Task.detached(priority: .utility) { () -> LoadedReceipt in
+                do {
+                    try Task.checkCancellation()
+                    if identity.expectsProduction, identity.production == nil {
+                        throw GateBlocked("The production project context is unavailable. Reopen this project before inspecting its source provenance.")
+                    }
+                    var input = identity.input
+                    var package: GenerationPackageV1?
+                    if input == nil, let context = identity.production,
+                       let root = DataRootResolver.dataRoot(of: context.home),
+                       FileManager.default.fileExists(atPath: root.appendingPathComponent(PipelineProductionAssemblyWriter.receiptPath).path) {
+                        let receipt = try PlanningWriterIO.read(PipelineProductionAssemblyWriter.Receipt.self,
+                            at: PipelineProductionAssemblyWriter.receiptPath, dataRoot: root)
+                        if receipt.media.contains(where: { $0.mediaID == identity.assetID }) {
+                            let origin = try ProductionObjectNavigation.verifiedOrigin(mediaID: identity.assetID, context: context)
+                            input = origin?.input; package = origin?.package
+                        }
+                    }
+                    guard let input else { return LoadedReceipt(identity: identity, input: nil, package: nil, failure: nil) }
+                    guard let id = input.generationPackageID, let home = identity.home else {
+                        return LoadedReceipt(identity: identity, input: input, package: nil, failure: nil)
+                    }
+                    let verified = try package ?? GenerationPackageV1.load(id: id, home: home)
+                    guard AssetProvenanceEvidence.matches(verified, input: input) else {
+                        throw GateBlocked("The stored generation receipt no longer matches this source revision.")
+                    }
+                    let projectReferences = verified.payload.references.map {
+                        GenerationPackageInputs.projectReferenceStatus($0, package: verified, home: home)
+                    }
+                    try Task.checkCancellation()
+                    return LoadedReceipt(identity: identity, input: input, package: verified, failure: nil,
+                        projectReferences: projectReferences)
+                } catch {
+                    return LoadedReceipt(identity: identity, input: identity.input, package: nil, failure: error.localizedDescription)
+                }
+            }
+            let loaded = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+            guard !Task.isCancelled, loadIdentity == identity else { return }
+            loadedReceipt = loaded
+        }
+    }
+
+    private var provenanceContent: some View {
         Group {
             if let input = resolvedInput {
                 InspectorSection("Origin") {
@@ -161,49 +232,26 @@ struct AssetProvenanceSection: View {
             }
             if editor.usesProductionPlanningV2 { ProductionObjectLinksView(target: .media(asset.id)) }
         }
-        .task(id: loadIdentity) {
-            let identity = loadIdentity
-            originalFailure = nil
-            let work = Task.detached(priority: .utility) { () -> LoadedReceipt in
-                do {
-                    try Task.checkCancellation()
-                    if identity.expectsProduction, identity.production == nil {
-                        throw GateBlocked("The production project context is unavailable. Reopen this project before inspecting its source provenance.")
-                    }
-                    var input = identity.input
-                    var package: GenerationPackageV1?
-                    if input == nil, let context = identity.production,
-                       let root = DataRootResolver.dataRoot(of: context.home),
-                       FileManager.default.fileExists(atPath: root.appendingPathComponent(PipelineProductionAssemblyWriter.receiptPath).path) {
-                        let receipt = try PlanningWriterIO.read(PipelineProductionAssemblyWriter.Receipt.self,
-                            at: PipelineProductionAssemblyWriter.receiptPath, dataRoot: root)
-                        if receipt.media.contains(where: { $0.mediaID == identity.assetID }) {
-                            let origin = try ProductionObjectNavigation.verifiedOrigin(mediaID: identity.assetID, context: context)
-                            input = origin?.input; package = origin?.package
-                        }
-                    }
-                    guard let input else { return LoadedReceipt(identity: identity, input: nil, package: nil, failure: nil) }
-                    guard let id = input.generationPackageID, let home = identity.home else {
-                        return LoadedReceipt(identity: identity, input: input, package: nil, failure: nil)
-                    }
-                    let verified = try package ?? GenerationPackageV1.load(id: id, home: home)
-                    guard AssetProvenanceEvidence.matches(verified, input: input) else {
-                        throw GateBlocked("The stored generation receipt no longer matches this source revision.")
-                    }
-                    let projectReferences = verified.payload.references.map {
-                        GenerationPackageInputs.projectReferenceStatus($0, package: verified, home: home)
-                    }
-                    try Task.checkCancellation()
-                    return LoadedReceipt(identity: identity, input: input, package: verified, failure: nil,
-                        projectReferences: projectReferences)
-                } catch {
-                    return LoadedReceipt(identity: identity, input: identity.input, package: nil, failure: error.localizedDescription)
-                }
-            }
-            let loaded = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
-            guard !Task.isCancelled, loadIdentity == identity else { return }
-            loadedReceipt = loaded
+    }
+
+    private var mediaFacts: some View {
+        var rows: [(String, String)] = [("Type", asset.type.trackLabel)]
+        if let width = asset.sourceWidth, let height = asset.sourceHeight { rows.append(("Size in pixels", "\(width) × \(height)")) }
+        let attributes = try? FileManager.default.attributesOfItem(atPath: asset.url.path)
+        if let size = attributes?[.size] as? NSNumber {
+            rows.append(("File size", ByteCountFormatter.string(fromByteCount: size.int64Value, countStyle: .file)))
         }
+        if let created = resolvedInput?.createdAt ?? attributes?[.creationDate] as? Date {
+            rows.append(("Created", created.formatted(date: .abbreviated, time: .shortened)))
+        }
+        if let input = resolvedInput {
+            rows.append(("Model", ModelRegistry.displayName(for: input.model)))
+            let provider = package?.payload.target.provider.displayName ?? events.last?.provider.displayName
+                ?? input.productionRouting.flatMap { GenerationProvider(rawValue: $0.providerID)?.displayName }
+            rows.append(("Provider", provider ?? "Unknown — no recorded route"))
+        }
+        return AgentBlocksView(blocks: [.keyValue(title: nil, rows: rows)], messageID: factsID)
+            .reviewAcceptanceProbe("media.asset.facts", text: rows.map { $0.0 + ": " + $0.1 }.joined(separator: "\n"))
     }
 
     private func showOriginal(_ current: MediaAsset, receipt: GenerationReferenceReceipt) {
