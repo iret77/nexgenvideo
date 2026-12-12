@@ -1,0 +1,58 @@
+"""Bind native document navigation and Brief display to the retained artifact bytes."""
+import hashlib
+import json
+from production_frames_owner_evidence import read, visible_group
+
+
+MODELS = {"Video model": "Seedance 2.5", "Frame images": "Nano Banana 3",
+          "Reference images": "Nano Banana 3", "Composite images": "Nano Banana 3"}
+FINDINGS = ["The blue square needs a deliberate arrival.", "The ending needs a visible turn."]
+
+
+def require(value, reason):
+    if not value:
+        raise ValueError(reason)
+
+
+def validate(directory, expected_scale):
+    result = json.loads(read(directory, "result.json"))
+    require(result["scale"] == expected_scale and result["viewport"] == {
+        "width": 960, "height": 640, "textScale": expected_scale}, "Wrong native document viewport")
+    require(result["shownModels"] == MODELS and result["mission"] == "Single release"
+            and result["mode"] == "Standard" and result["notesHeadings"] == 1, "Unreadable or duplicated Brief values")
+    for filename, key in (("treatment.md", "treatmentSHA256"), ("brief.yaml", "briefSHA256"), ("review.json", "reviewSHA256")):
+        require(hashlib.sha256(read(directory, filename)).hexdigest() == result[key], "Artifact bytes changed")
+    body = read(directory, "treatment.md").decode()
+    brief = read(directory, "brief.yaml").decode()
+    review = json.loads(read(directory, "review.json"))
+    concerns = [check["explanation"] for check in review["changeReview"]["checks"] if check["verdict"] == "concern"]
+    require(concerns == FINDINGS == result["findings"], "Review finding omitted or substituted")
+    require(review["treatmentReference"]["sha256"] == result["treatmentSHA256"]
+            and review["header"]["revision"] == 1, "Review is bound to another Treatment version")
+    target = next(beat["excerpt"] for beat in review["beats"] if beat["id"] == "beat-blue")
+    require(result["clickedPassage"] == target and target in body and "## Blue square" in body
+            and "### Final note" in body and "1. Hold the full frame." in body
+            and "> Keep the final image still." in body, "Full artifact or linked passage lost")
+    require("model_preference: other" in brief and "Seedance 2.5" in brief
+            and "frame_image_model: other" in brief and "Nano Banana 3" in brief, "Brief fixture lost its stored choices")
+    interactions = result["native"]["interactions"]
+    clicks = [row.get("id") for row in interactions if row.get("kind") == "pointer"]
+    require(clicks == ["pipeline.overview.select.treatment", "treatment.finding.endingTurn.beat-blue",
+                       "pipeline.overview.select.brief"], "Production navigation or passage click missing")
+    visible = {identifier for row in interactions if row.get("kind") == "visible-group" and visible_group(row)
+               for identifier in row["ids"]}
+    require({"treatment.document.block.8", "treatment.document.block.12", "brief.notes.block.1",
+             *("brief.row." + label for label in MODELS)} <= visible, "Native content is clipped or missing")
+    analysis = json.loads(read(directory, "analysis.json"))
+    require(analysis["song_sha256"] == hashlib.sha256(read(directory, "track.wav")).hexdigest(), "Audio section source changed")
+    require([(section["label"], section["start"], section["end"]) for section in analysis["sections"]]
+            == [("Red circle", 0, 6), ("Blue square", 6, 12)]
+            and result["shownTimes"] == {"4": "0:00–0:06 · Red circle", "7": "0:06–0:12 · Blue square"}
+            and {"treatment.document.time.4", "treatment.document.time.7"} <= visible,
+            "Unproven or missing song-section time chips")
+    images = result["native"]["screenshots"]
+    require(len(images) == 7 and len(set(images)) == 7, "Document screenshots incomplete")
+    for image in images:
+        data = read(directory, image)
+        require(data.startswith(b"\x89PNG\r\n\x1a\n") and len(data) > 1000, "Invalid native screenshot")
+    return result

@@ -5,6 +5,7 @@ import SwiftUI
 struct AgentBlocksView: View {
     let blocks: [AgentBlock]
     let messageID: UUID
+    var embedded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
@@ -13,21 +14,21 @@ struct AgentBlocksView: View {
                     .reviewAcceptanceProbe("agent.structured.\(messageID.uuidString.lowercased()).\(index)", text: probeText(block))
             }
         }
-        .padding(AppTheme.Spacing.mdLg)
+        .padding(embedded ? AppTheme.Spacing.none : AppTheme.Spacing.mdLg)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: AppTheme.Radius.md, style: .continuous)
-                .fill(AppTheme.Background.raisedColor)
+                .fill(embedded ? AppTheme.Background.clearColor : AppTheme.Background.raisedColor)
         )
         .overlay(
             RoundedRectangle(cornerRadius: AppTheme.Radius.md, style: .continuous)
                 .strokeBorder(
-                    AppTheme.Border.subtleColor,
+                    embedded ? AppTheme.Background.clearColor : AppTheme.Border.subtleColor,
                     lineWidth: AppTheme.BorderWidth.hairline
                 )
         )
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Structured result")
+        .accessibilityLabel(embedded ? "Document metadata" : "Structured result")
     }
 
     private func probeText(_ block: AgentBlock) -> String {

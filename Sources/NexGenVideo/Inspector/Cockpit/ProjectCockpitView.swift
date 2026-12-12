@@ -39,6 +39,7 @@ enum CockpitReviewAttention {
 struct ProjectCockpitView: View {
     @Environment(EditorViewModel.self) private var editor
     @Environment(\.interfaceScale) private var interfaceScale
+    @State private var treatmentVersion: Int?
     @State private var dockContentHeight: CGFloat = AppTheme.Spacing.none
     @State private var packSurfaceRequest = UUID()
     var production = false
@@ -89,6 +90,10 @@ struct ProjectCockpitView: View {
                         .lineLimit(1)
                         .layoutPriority(1)
                         .accessibilityAddTraits(.isHeader)
+                    if headerPhase == "treatment", let treatmentVersion {
+                        ValueChip("v\(treatmentVersion)", systemImage: "doc.text", label: String(localized: "Version"))
+                            .reviewAcceptanceProbe("treatment.version", text: String(treatmentVersion))
+                    }
                     if let headerPhase, let status = headerStatus(headerPhase) {
                         // A narrow header keeps the state as its glyph; VoiceOver reads the same words.
                         ViewThatFits(in: .horizontal) {
@@ -196,6 +201,7 @@ struct ProjectCockpitView: View {
             await resolvePackSurface()
         }
         .onChange(of: editor.engineStateRevision) { _, _ in Task { await resolvePackSurface() } }
+        .onPreferenceChange(TreatmentDocumentVersionKey.self) { treatmentVersion = $0 }
     }
 
     private var shownPhase: String? { editor.shownProductionPhase }

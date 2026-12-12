@@ -411,13 +411,13 @@ enum NativeCockpitReader {
         // meta re-encoded via its Codable (by-alias CodingKeys), wrapped with body_markdown.
         let metaData = try JSONEncoder().encode(treatment.meta)
         let metaObject = try JSONSerialization.jsonObject(with: metaData)
-        var body = treatment.bodyMarkdown
+        var result: [String: Any] = ["meta": metaObject, "body_markdown": treatment.bodyMarkdown]
         do {
-            if let plan = try StoryCausalityStoreV1.history(dataRoot: dataRoot, through: treatment.meta.version) {
-                body += "\n\n" + plan.reviewMarkdown
+            if let report = try TreatmentDocumentReader.report(treatment: treatment, dataRoot: dataRoot) {
+                result["review"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(report))
             }
-        } catch { body += "\n\nStory causality unavailable: \(error.localizedDescription)" }
-        return try serialize(["meta": metaObject, "body_markdown": body])
+        } catch { result["review_failure"] = "The review report can't be read for this Treatment version." }
+        return try serialize(result)
     }
 
     /// `read.py` "bible": `mcp_server.bible` → `Bible.model_dump(by_alias=True)` or literal `null`.

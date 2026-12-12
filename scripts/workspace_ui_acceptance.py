@@ -1165,7 +1165,17 @@ def planning_evidence(rows, output, scale):
         and plan.get("screenshots") == expected_images
         and all((output / name).is_file() and (output / name).stat().st_size > 1000
                 and (output / name).read_bytes().startswith(b"\x89PNG\r\n\x1a\n") for name in expected_images))
-    return valid, expected_images
+    if not valid:
+        return False, []
+    from artifact_document_evidence import validate
+    directory = f"scale-{round(scale * 100)}-artifact-document"
+    try:
+        document = validate(output / directory, expected_scale=scale)
+        if plan.get("artifactDirectory") != directory or plan.get("artifactDocument") != document:
+            return False, []
+        return True, expected_images + [str(Path(directory) / name) for name in document["native"]["screenshots"]]
+    except (KeyError, TypeError, ValueError, OSError):
+        return False, []
 
 
 MUSICVIDEO_V2_PHASES = ["project_init", "analysis", "brief", "production_design", "treatment", "script",
