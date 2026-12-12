@@ -1,0 +1,683 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>UI-Spec — Production: one place to act</title>
+<meta name="ui-spec-viewports" content="1440x900">
+<style>
+  :root {
+    color-scheme: dark;
+    --base: #0a0a0a;
+    --surface: #161616;
+    --raised: #1e1e1e;
+    --prominent: #2c2c2c;
+    --border: rgba(255,255,255,.08);
+    --border-strong: rgba(255,255,255,.14);
+    --text: rgba(255,255,255,1);
+    --text-2: rgba(255,255,255,.80);
+    --text-3: rgba(255,255,255,.62);
+    --muted: rgba(255,255,255,.50);
+    --accent: #f07ab8;
+    --accent-soft: rgba(240,122,184,.15);
+    --prominent-fill: #c9327f;
+    --warning: #e89c3e;
+    --warning-soft: rgba(232,156,62,.15);
+    --warning-row: rgba(232,156,62,.10);
+    --success: #4fb85f;
+    --error: #e54f4f;
+    --s-xxs: 2px;
+    --s-xs: 4px;
+    --s-sm: 6px;
+    --s-md: 10px;
+    --s-mdlg: 12px;
+    --s-lg: 14px;
+    --s-xl: 20px;
+    --r-sm: 6px;
+    --r-md: 10px;
+    --r-mdlg: 12px;
+    --hair: .5px;
+    --f-meta: 11px;
+    --f-ui: 13px;
+    --f-reading: 14px;
+    --f-section: 15px;
+    --f-tile: 17px;
+    --f-title1: 22px;
+    --glyph: 16px;
+    --badge: 36px;
+    --segment: 4px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: #080808; color: var(--text-2);
+    font: 13px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  }
+  #spec {
+    max-width: 980px; margin: 28px auto; padding: 24px 28px;
+    background: #111; border: var(--hair) solid var(--border-strong); border-radius: var(--r-md);
+  }
+  h1 { margin: 0 0 8px; color: var(--text); font-size: 23px; font-weight: 600; }
+  h2 { margin: 20px 0 8px; color: var(--text); font-size: 14px; }
+  p, li { line-height: 1.45; }
+  ul { margin: 6px 0; padding-left: 19px; }
+  code { color: #d5bd9f; }
+  table { width: 100%; border-collapse: collapse; margin: 6px 0; }
+  th, td { padding: 6px 8px; text-align: left; vertical-align: top; border-bottom: var(--hair) solid var(--border-strong); }
+  th { color: var(--text); font-weight: 600; }
+  #mockups {
+    min-height: 850px; padding: 44px 28px 64px;
+    background: radial-gradient(circle at 70% 0%, #222 0%, #0a0a0a 48%);
+  }
+  #mockups:target { position: absolute; inset: 0; overflow: hidden; }
+  .stage {
+    margin: 0 auto; overflow: hidden; display: grid; grid-template-rows: 1fr 30px;
+    border: var(--hair) solid rgba(255,255,255,.18); border-radius: 11px;
+    box-shadow: 0 24px 70px rgba(0,0,0,.55); background: var(--base);
+  }
+  .stage.wide { width: 1380px; height: 760px; }
+  .stage.narrow { width: 960px; height: 900px; }
+  .columns { display: grid; min-height: 0; }
+  .wide .columns { grid-template-columns: 260px 1fr 300px; }
+  .narrow .columns { grid-template-columns: 260px 400px 300px; }
+  .caption { margin: 12px auto 36px; color: var(--text-3); font-size: 12px; text-align: center; }
+
+  .sidebar {
+    background: #121212; border-right: var(--hair) solid var(--border);
+    padding: var(--s-lg) var(--s-md); display: flex; flex-direction: column; gap: var(--s-lg);
+  }
+  .progress { padding: 0 8px; display: flex; flex-direction: column; gap: var(--s-sm); }
+  .progress-head { display: flex; justify-content: space-between; align-items: baseline; }
+  .progress-head b { color: var(--text); font-size: var(--f-ui); }
+  .progress-head span { color: var(--warning); font-size: var(--f-meta); font-weight: 600; }
+  .segments { display: flex; gap: var(--s-xxs); }
+  .segments i { flex: 1; height: var(--segment); border-radius: 99px; background: var(--prominent); }
+  .segments i.approval { background: var(--warning); }
+  .rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-xxs); }
+  .row {
+    display: flex; align-items: center; gap: var(--s-md); padding: var(--s-sm) var(--s-md);
+    border-radius: var(--r-sm); color: var(--text-2); font-size: var(--f-ui);
+  }
+  .row.attention { background: var(--warning-row); color: var(--text); font-weight: 600; }
+  .row .word { margin-left: auto; color: var(--warning); font-size: var(--f-meta); font-weight: 600; }
+  .glyph {
+    width: var(--glyph); height: var(--glyph); border-radius: 50%; flex: none;
+    display: inline-grid; place-items: center; font-size: 10px; font-weight: 800; line-height: 1;
+  }
+  .glyph.not-started { border: 1.5px dashed var(--muted); }
+  .glyph.approval { background: var(--warning); color: #1a1206; }
+  .glyph.done { background: var(--accent); color: #1a0610; }
+  .glyph.failed { color: var(--error); border-radius: 0; font-size: 13px; }
+  .glyph.running { border: 1.5px solid var(--accent-soft); border-top-color: var(--accent); }
+  .glyph.current { background: linear-gradient(90deg, var(--accent) 50%, transparent 50%); border: 1.5px solid var(--accent); }
+
+  .main { background: var(--surface); display: flex; flex-direction: column; min-width: 0; }
+  .header {
+    height: 44px; display: flex; align-items: center; gap: var(--s-md); padding: 0 var(--s-xl);
+    border-bottom: var(--hair) solid var(--border);
+  }
+  .header h2 { margin: 0; color: var(--text); font-size: var(--f-section); font-weight: 600; }
+  .chip {
+    display: inline-flex; align-items: center; gap: var(--s-xs); padding: 3px 8px; border-radius: 99px;
+    font-size: var(--f-meta); font-weight: 600; white-space: nowrap;
+  }
+  .chip.warning { color: var(--warning); background: var(--warning-soft); }
+  .chip.value { color: var(--text); background: var(--prominent); font-size: var(--f-ui); font-weight: 500; }
+  .content { flex: 1; padding: var(--s-lg) var(--s-xl); display: flex; flex-direction: column; gap: var(--s-xl); overflow: hidden; }
+  .card {
+    background: var(--raised); border: var(--hair) solid var(--border); border-radius: var(--r-mdlg);
+    padding: var(--s-lg); display: flex; gap: var(--s-lg); align-items: center;
+  }
+  .narrow .card.track { flex-direction: column; align-items: flex-start; }
+  .wave {
+    width: 240px; height: 96px; border-radius: var(--r-sm); background: var(--surface); flex: none;
+    background-image: repeating-linear-gradient(90deg, var(--accent) 0 1.5px, transparent 1.5px 3px);
+    -webkit-mask: radial-gradient(ellipse 60% 45% at 50% 50%, #000 40%, transparent 100%);
+  }
+  .track h3 { margin: 0 0 var(--s-smmd, 8px); color: var(--text); font-size: var(--f-title1); font-weight: 700; }
+  .chips { display: flex; flex-wrap: wrap; gap: var(--s-sm); }
+  .capsule {
+    display: inline-flex; align-items: center; gap: var(--s-xs); padding: 4px 10px; border-radius: 99px;
+    color: var(--text); background: var(--prominent); border: 0; font: inherit; font-size: var(--f-ui);
+  }
+  .capsule.primary { background: var(--prominent-fill); font-weight: 600; }
+  .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-md); }
+  .narrow .tiles { grid-template-columns: 1fr; }
+  .tile {
+    background: var(--raised); border: var(--hair) solid var(--border); border-radius: var(--r-md);
+    padding: var(--s-mdlg); display: flex; align-items: flex-start; gap: var(--s-sm); color: var(--text);
+  }
+  .tile .icon { color: var(--text-3); font-size: var(--f-section); width: 20px; text-align: center; }
+  .tile .value { font-size: var(--f-tile); font-weight: 600; }
+  .tile .label { color: var(--text-3); font-size: var(--f-meta); }
+  .tile .chev { margin-left: auto; color: var(--muted); font-size: var(--f-meta); }
+  .format { padding: var(--s-mdlg); border-radius: var(--r-md); }
+  .format .mark {
+    width: 56px; height: 40px; border-radius: var(--r-sm); display: grid; place-items: center;
+    color: var(--accent); background: var(--accent-soft); flex: none; font-size: var(--f-section);
+  }
+  .format .name { color: var(--text); font-size: var(--f-reading); font-weight: 600; }
+  .format .sub { color: var(--text-3); font-size: var(--f-meta); }
+  .format .active { margin-left: auto; color: var(--success); font-size: var(--f-ui); font-weight: 500; white-space: nowrap; }
+
+  .decision {
+    border-top: 1px solid rgba(232,156,62,.45); background: var(--raised);
+    padding: var(--s-mdlg) var(--s-xl); display: flex; align-items: center; gap: var(--s-mdlg); flex-wrap: wrap;
+  }
+  .decision .question { display: flex; align-items: center; gap: var(--s-mdlg); flex: 1 1 320px; min-width: 0; }
+  .badge {
+    width: var(--badge); height: var(--badge); border-radius: 50%; flex: none; display: grid; place-items: center;
+    color: var(--warning); background: var(--warning-soft); font-size: var(--f-section); font-weight: 600;
+  }
+  .decision .copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--s-xxs); }
+  .decision .title { color: var(--text); font-size: var(--f-reading); font-weight: 600; }
+  .decision .line { color: var(--text-2); font-size: var(--f-ui); }
+  .info {
+    width: 28px; height: 28px; border-radius: var(--r-sm); display: grid; place-items: center; flex: none;
+    color: var(--text-3); border: 1.5px solid var(--text-3); border-radius: 50%; transform: scale(.6);
+    font-weight: 700; font-size: 18px;
+  }
+  .actions { display: flex; gap: var(--s-sm); margin-left: auto; }
+  .narrow .decision .question { flex-basis: 100%; }
+
+  .inspector { background: #121212; border-left: var(--hair) solid var(--border); padding: var(--s-lg); color: var(--muted); font-size: 12px; }
+  .statusbar {
+    display: flex; align-items: center; gap: 16px; padding: 0 var(--s-lg); font-size: 12px;
+    border-top: var(--hair) solid var(--border); background: #121212; color: var(--text-2);
+  }
+  .statusbar .count { background: var(--warning); color: #1a1206; font-weight: 700; font-size: 10px; border-radius: 99px; padding: 0 6px; }
+  .statusbar .push { margin-left: auto; }
+
+  .states { width: 1380px; margin: 0 auto; display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+  .states .card { flex-direction: column; align-items: stretch; gap: var(--s-md); }
+  .states h4 { margin: 0; color: var(--text); font-size: var(--f-ui); }
+  .states .note { color: var(--text-3); font-size: 12px; }
+  .ring {
+    width: 64px; height: 64px; border-radius: 50%; margin: 0 auto; display: grid; place-items: center;
+    border: 3px solid var(--accent-soft); border-top-color: var(--accent); color: var(--accent); font-size: 22px;
+  }
+  .center { text-align: center; }
+  .bar { height: 4px; border-radius: 99px; background: var(--prominent); overflow: hidden; }
+  .bar i { display: block; width: 37%; height: 100%; background: var(--accent); }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+
+  /* Additions for production-decisions.html */
+  .rows .row .word.neutral { color: var(--text-3); }
+  .chip.neutral { color: var(--text-2); background: var(--prominent); }
+  .chip.accent { color: var(--accent); background: var(--accent-soft); }
+  .badge.accent { color: var(--accent); background: var(--accent-soft); }
+  .decision.neutral { border-top-color: var(--border-strong); }
+  .decision.editing { align-items: stretch; flex-direction: column; }
+  .decision .editor-head { display: flex; align-items: center; gap: var(--s-mdlg); }
+  .note-field {
+    width: 100%; min-height: 76px; padding: 8px 10px; border-radius: var(--r-sm);
+    background: var(--surface); border: 1px solid var(--accent); color: var(--text);
+    font-size: var(--f-reading); line-height: 1.45;
+  }
+  .note-field .placeholder { color: var(--muted); }
+  .note-foot { display: flex; align-items: center; gap: var(--s-sm); }
+  .note-foot .hint { color: var(--text-3); font-size: var(--f-meta); }
+  .capsule.secondary { background: var(--prominent); }
+  .capsule.disabled { opacity: .45; }
+  .segments i.done { background: var(--accent); }
+  .segments i.current { background: var(--accent-soft); }
+  .facts dd.field { justify-self: start; border: var(--hair) solid var(--border); border-radius: 6px; padding: 0 8px; }
+  .facts dd.field::after { content: " ⌄"; color: var(--text-3); }
+  .facts dd.field.text::after { content: none; }
+  .note-callout ol { margin: 0; padding-left: 18px; }
+  .note-callout a { color: var(--accent); text-decoration: none; }
+  .reason { color: var(--text-2); font-size: var(--f-ui); }
+  .reason a { color: var(--accent); text-decoration: none; }
+
+  /* Artifact document */
+  .doc { max-width: 680px; color: var(--text-2); font-size: var(--f-reading); line-height: 1.5; }
+  .doc h3 { margin: 0 0 4px; color: var(--text); font-size: var(--f-title1); font-weight: 700; }
+  .doc .meta { color: var(--text-3); font-size: var(--f-ui); margin-bottom: var(--s-lg); }
+  .doc h4 { margin: var(--s-xl) 0 var(--s-sm); color: var(--text); font-size: var(--f-section); font-weight: 600; }
+  .doc p { margin: 0 0 var(--s-md); }
+  .facts { display: grid; grid-template-columns: 96px 1fr; gap: 4px 12px; margin: 0 0 var(--s-md); }
+  .facts dt { color: var(--text-3); font-size: var(--f-ui); }
+  .facts dd { margin: 0; color: var(--text); }
+  .beat { display: grid; grid-template-columns: 92px 1fr; gap: 12px; padding: 8px 0; border-top: var(--hair) solid var(--border); }
+  .time { display: inline-block; padding: 2px 7px; border-radius: 99px; background: var(--prominent); color: var(--text); font-size: var(--f-meta); font-variant-numeric: tabular-nums; height: fit-content; }
+  .beat b { color: var(--text); font-weight: 600; }
+  .note-callout {
+    max-width: 680px; display: flex; gap: var(--s-md); padding: var(--s-md) var(--s-mdlg); border-radius: var(--r-md);
+    background: var(--accent-soft); color: var(--text); font-size: var(--f-ui); line-height: 1.45;
+  }
+  .note-callout .who { color: var(--accent); font-weight: 600; white-space: nowrap; }
+  .note-callout .more { color: var(--accent); }
+  .empty { margin: auto; max-width: 420px; text-align: center; display: flex; flex-direction: column; gap: var(--s-sm); align-items: center; }
+  .empty .icon { font-size: 26px; color: var(--text-3); }
+  .empty h3 { margin: 0; color: var(--text); font-size: var(--f-section); }
+  .empty p { margin: 0; color: var(--text-2); }
+
+  /* AI activity column */
+  .activity { background: #121212; border-left: var(--hair) solid var(--border); padding: var(--s-lg); display: flex; flex-direction: column; gap: var(--s-mdlg); }
+  .activity h4 { margin: 0; color: var(--text); font-size: var(--f-ui); font-weight: 600; }
+  .status-line { display: flex; gap: var(--s-sm); align-items: center; color: var(--text); font-size: var(--f-ui); }
+  .status-line .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warning); flex: none; }
+  .status-line .dot.ok { background: var(--success); }
+  .msg { background: var(--raised); border: var(--hair) solid var(--border); border-radius: var(--r-md); padding: var(--s-mdlg); display: flex; flex-direction: column; gap: var(--s-xs); font-size: var(--f-ui); }
+  .msg .head { display: flex; justify-content: space-between; color: var(--text); font-weight: 600; }
+  .msg .head span { color: var(--text-3); font-weight: 400; font-size: var(--f-meta); }
+  .msg .text { color: var(--text-2); line-height: 1.45; }
+  .msg .more { color: var(--accent); }
+  .statusbar { display: flex; align-items: center; justify-content: space-between; padding: 0 var(--s-lg); background: #101010; border-top: var(--hair) solid var(--border); color: var(--text-3); font-size: var(--f-meta); }
+  .dialog-card { width: 100%; background: var(--surface); border: 1px solid var(--accent-soft); border-radius: var(--r-md); padding: var(--s-mdlg); display: flex; flex-direction: column; gap: var(--s-sm); }
+  .dialog-card .title { color: var(--text); font-weight: 600; font-size: var(--f-reading); }
+  .choice { display: flex; gap: var(--s-sm); flex-wrap: wrap; }
+  .choice span { padding: 4px 10px; border-radius: 99px; background: var(--prominent); color: var(--text); }
+  .choice span.on { background: var(--prominent-fill); }
+  .empty-ring { width: 44px; height: 44px; border-radius: 50%; border: 2px dashed var(--muted); }
+
+  .panel-mock { width: 380px; height: 620px; margin: 0 auto; border: var(--hair) solid rgba(255,255,255,.18); border-radius: 11px; box-shadow: 0 24px 70px rgba(0,0,0,.55); background: #121212; overflow: hidden; display: flex; flex-direction: column; }
+  .panel-mock .tabs { display: flex; gap: 4px; padding: 10px 16px; border-bottom: var(--hair) solid var(--border); }
+  .panel-mock .tabs span { flex: 1; text-align: center; padding: 5px 0; border-radius: var(--r-sm); color: var(--text-3); font-size: var(--f-meta); }
+  .panel-mock .tabs span.on { background: var(--prominent); color: var(--text); }
+  .panel-mock .sec { padding: 14px 16px; border-bottom: var(--hair) solid var(--border); display: flex; flex-direction: column; gap: 4px; }
+  .panel-mock .eyebrow { color: var(--text-3); font-size: var(--f-meta); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+  .panel-mock .now { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: var(--f-ui); font-weight: 600; }
+  .panel-mock .spin { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--accent-soft); border-top-color: var(--accent); flex: none; }
+  .panel-mock .sub { color: var(--text-2); font-size: var(--f-ui); padding-left: 20px; }
+  .panel-mock .meta { color: var(--text-3); font-size: var(--f-meta); }
+  .panel-mock .row2 { display: flex; align-items: center; justify-content: space-between; padding-left: 20px; }
+  .panel-mock .entry-title { color: var(--text); font-size: var(--f-ui); font-weight: 600; }
+  .panel-mock .body { color: var(--text-2); font-size: var(--f-ui); line-height: 1.45; }
+  .panel-mock .problem { color: var(--warning); font-size: var(--f-ui); }
+  .panel-mock .link { color: var(--accent); font-size: var(--f-ui); }
+  .panel-mock .foot { margin-top: auto; padding: 12px 16px; display: flex; gap: 8px; border-top: var(--hair) solid var(--border); }
+  .panel-mock .foot .capsule { white-space: nowrap; }
+  .panel-mock .foot { align-items: center; }
+</style>
+<section id="spec">
+<h1>Production: one place to act</h1>
+<p>Targeted revision of how the user acts in the Production workspace, written after the owner test of
+1.8.0 Build 174. It keeps the three columns, the phase order, gates, readiness checks, spend approval,
+the structured agent interaction and AI activity. It changes <em>where</em> the user answers and decides,
+how phase states are named, and how artifacts read. It extends <code>project-init.html</code> (decision
+bar, status glyphs) and <code>production-navigation.html</code>; where it contradicts them, this document
+wins and the lines named under “Superseded” are updated with it.</p>
+
+<h2>What the Build 174 test showed</h2>
+<table>
+<tr><th>Observation</th><th>Issue</th></tr>
+<tr><td>Four places compete for “what do I do now”: the decision bar, a single-line prompt row inside the artifact, the agent dialog, and AI activity (“Go to decision”, “Reply”, “Choose a task”). The agent's question after “Not yet” appeared only in AI activity.</td><td>#1097, #1091</td></tr>
+<tr><td>After “Not yet” the bar asked the same approval again; the click seemed to do nothing.</td><td>#1097</td></tr>
+<tr><td>“Continue” next to “Approve” has no clear meaning once a result exists.</td><td>#1097</td></tr>
+<tr><td>The send button of the in-artifact prompt row did nothing while a question was open.</td><td>#1091</td></tr>
+<tr><td>A phase that has not started shows “Incomplete”, a missing-artifact sentence and a disabled Approve.</td><td>#1093</td></tr>
+<tr><td>Treatment renders as one block of chat text; Brief shows raw values (<code>single_release</code>, <code>other</code>, <code>section</code>) and “Notes” twice.</td><td>#1095, #1092</td></tr>
+<tr><td>AI activity stacks a running block with a “Result: … · failed” line, a fact card with icons on both sides, raw paths and identifiers, an amber warning glyph on a successful result, and a second copy of the facts as the message.</td><td>#1099</td></tr>
+<tr><td>A rejected save that the AI corrected itself reads “Saving the treatment · failed” in the working state.</td><td>#1096</td></tr>
+<tr><td>Clicking a reference sheet shows no larger image; approving sheets at about 90 pt is not possible.</td><td>#1100</td></tr>
+<tr><td>The model choice lists about 70 equal chips, some names six times, with no price, strengths or visible recommendation.</td><td>#1109</td></tr>
+</table>
+
+<h2>Principles</h2>
+<ol>
+<li><b>One place to act.</b> Every decision or answer for the shown phase is confirmed in the decision bar below the phase pane. The document may offer selection (a variant, a field value), never a second confirm. AI activity reports status and history and never holds the only copy of a question.</li>
+<li><b>Every state has one next step.</b> Each bar state names what happens next and offers it as the one primary action. No state repeats a question the user has just answered.</li>
+<li><b>One vocabulary.</b> Sidebar word, header chip, bar title and AI activity status come from one completed state check and use the same names (table below).</li>
+<li><b>No silent controls.</b> Whether a control may send is decided per action and checked again on click. A disabled control shows its reason next to it; a refused send keeps the typed text and the error until the send is accepted.</li>
+<li><b>Artifacts are documents.</b> Prose results render with reading width, headings, facts and lists; values read as words. Grids, inspectors and source or frame actions keep their own layout.</li>
+<li><b>Calm status.</b> Each panel shows one thing per question; facts appear once; color marks only what needs the user or failed.</li>
+<li><b>Progress tells the truth.</b> Center and AI activity derive the current step from the same run state; nothing claims a retry, a comparison or a version that the project does not record.</li>
+</ol>
+
+<h2>Which decision the bar shows</h2>
+<ul>
+<li>The bar shows exactly one pending host decision, in the existing <code>AgentSurfaceState.dockOwner</code> order: spend approval, gate approval, dialog, repair pause, backend recovery. Running work never hides it; it shows in the header chip and the working state at the same time. One-off spend, phase budget and batch approval keep their own cards and wording.</li>
+<li>Every decision is bound to its request and project. Approvals are also bound to their phase and artifact version (the gate's <code>artifactFingerprint</code>); rewind requests to the gate state they would reset. Decisions without a phase or artifact (dialogs such as the track choice before Project Init, a one-off spend) stay bound to their request only and keep showing where they show today, including the start area before the first phase. If it belongs to a phase other than the one shown in the center, the bar says “&lt;Phase&gt; v&lt;N&gt; waits for your approval” with the primary action “Show &lt;Phase&gt;”; Approve appears only once that document is shown. Approve and Request changes check the binding again on click; a request that no longer matches its artifact reads “This request is out of date” with “Dismiss”.</li>
+<li>A rewind request (reopening an approved phase) keeps its own wording: “Reopen &lt;Phase&gt;? &lt;later phases&gt; will need approval again.” with “Keep it” and “Reopen”. It is never shown as an ordinary approval.</li>
+<li>Stop appears only for work that can be cancelled.</li>
+</ul>
+
+<h2>Decision bar states</h2>
+<p>For the phase shown in the center, after the rule above. Version numbers and the next phase are read from the project; phases without versions (Brief) show no version.</p>
+<table>
+<tr><th>State</th><th>Sidebar row</th><th>Header chip</th><th>Bar</th></tr>
+<tr><td><b>Not started</b> — the completed state check finds no artifact file and nothing running</td><td>current glyph, “Start”</td><td>Not started</td><td>“Start &lt;Phase&gt;?”, one line on what the phase produces and whether it costs money; secondary “Add direction…”, primary “Start”. No Approve. The center shows the same sentence instead of the missing-artifact text. (C)</td></tr>
+<tr><td><b>AI working</b>, no decision pending</td><td>running arc, “Drafting” / “Revising” / “Working”</td><td>AI working</td><td>Hidden while the pane shows the working state; Stop lives there when the work can be cancelled.</td></tr>
+<tr><td><b>Question from the AI</b> — a structured dialog is pending</td><td>amber “?”, “Answer”</td><td>Question from the AI</td><td>The existing dialog card owns the bar: recommendations, own input and, where allowed, cancel stay reachable. Free-text answers that expect prose are multi-line. (D)</td></tr>
+<tr><td><b>Handing over</b> — an accepted answer is on its way to the AI</td><td>unchanged</td><td>unchanged</td><td>“Sending your answer to the AI…” with a progress indicator and no actions, only while the handover is in flight. If it fails, the bar shows the error with “Retry”, the same action as the composer's error banner today, and keeps the answer.</td></tr>
+<tr><td><b>Approval requested</b> — the AI asked for approval of the shown version</td><td>amber “!”, “Review”</td><td>Ready for review</td><td>“Approve &lt;Phase&gt; v&lt;N&gt;?”, line “Approving makes it the basis for &lt;next phase&gt;.”; secondary “Later” and “Request changes…”, primary “Approve”; Details (i). (A)</td></tr>
+<tr><td><b>Ready for review</b> — the readiness check passes and no request is pending (also after “Later”)</td><td>amber “!”, “Review”</td><td>Ready for review</td><td>No question: “&lt;Phase&gt; v&lt;N&gt; is ready. Edit it yourself or approve it when you are done.”; secondary “Request changes…”, primary “Approve”. Right after “Later” the line reads “Approval postponed. The AI will not ask again until you give new direction.”</td></tr>
+<tr><td><b>Request changes</b> — after “Request changes…” or “Add direction…”</td><td>unchanged</td><td>unchanged</td><td>Note editor in place: title, one line on what happens, multi-line field (3 lines, grows to 8, then scrolls), Cancel and the primary “Send to AI” / “Start with direction”, disabled while empty. Return adds a paragraph, ⌘↩ sends once, Esc cancels and returns focus to the button that opened it. (B)</td></tr>
+<tr><td><b>Unapplied edits</b> — the user changed Brief fields</td><td>unchanged</td><td>unchanged</td><td>“You changed the Brief.” with “Discard” and primary “Apply changes”. Approve and Request changes return once the edits are applied or discarded, so the user never approves values other than those shown. With a pending approval request, Apply changes answers it as a change request.</td></tr>
+<tr><td><b>Incomplete</b> — a result exists but fails the artifact check</td><td>current glyph, “Incomplete”</td><td>Incomplete</td><td>“Continue &lt;Phase&gt;?”, the line names what is missing in words, primary “Continue”, secondary “Request changes…”.</td></tr>
+<tr><td><b>Checking</b>, <b>Approval outdated</b>, <b>Needs revision</b></td><td colspan="3">Existing states, labels and actions of <code>PipelinePhasePresentation</code>, unchanged; they now come from the same completed check as every other row.</td></tr>
+<tr><td><b>Unreadable</b> — the saved artifact cannot be read</td><td>red triangle, “Failed”</td><td>Failed</td><td>“&lt;Phase&gt; can't be read”, the reason in one line, primary “Repair” (the existing repair order), diagnostics in Details. Never “Start”.</td></tr>
+<tr><td><b>Failed</b> — the run ended with an error</td><td>red triangle, “Failed”</td><td>Failed</td><td>“&lt;Phase&gt; failed”, the reason in one line, primary “Retry”, secondary “Add direction…”, diagnostics in Details.</td></tr>
+<tr><td><b>Approved</b> (an earlier phase is shown)</td><td>accent check</td><td>Approved</td><td>“Revise &lt;Phase&gt;?”, secondary “Revise…” (unchanged).</td></tr>
+<tr><td><b>Later phase</b> (not yet reachable)</td><td>dashed ring</td><td>Not started</td><td>No bar. The pane names the actual next prerequisite (“Starts after Script is approved”) and keeps the jump “Go to &lt;current phase&gt;”. After the last phase the pane says the production plan is complete.</td></tr>
+</table>
+
+<h2>Request changes, Later and editing yourself</h2>
+<ul>
+<li><b>Request changes</b> is one host operation. The pending approval request and the verbatim note are accepted together, exactly once, for the request's origin: in an app chat through the existing session-bound gate follow-up (<code>enqueueGateFollowUp</code>), whose text becomes the revision work order with the note instead of the generic “Not yet” text; for an external MCP client, whose tool call already returned <code>approval_pending</code> with a <code>request_id</code>, the host records “changes requested” with the verbatim note under that <code>request_id</code>, and the client's next read of the gate returns it (“The user requested changes to &lt;Phase&gt; v&lt;N&gt;: &lt;note&gt;”). Without a pending request (Ready for review) the note goes out as a work order through the existing session-bound send. The bar shows AI working only once work actually runs.</li>
+<li>Until the host confirms acceptance, the request stays pending and the note stays in the editor; a refused send shows its reason there.</li>
+<li>Decisions records “Changes requested” with the note. The host-written work order stays out of the transcript.</li>
+<li>The new version is labelled from the project (Treatment writes v&lt;N+1&gt;; the Brief writer archives and replaces the Brief). “Changes since v&lt;N&gt;” appears only when the earlier version exists; “Changed since your earlier approval” only with a recorded approval.</li>
+<li><b>Later</b> declines the request without new direction. Unlike today's “Not yet” it starts no AI turn and leaves no pending host follow-up: the host records the decline (host state record, as today) and the AI receives today's decline text as context with the next turn the user starts. The request closes, the AI does not retry it, and editing that a pending request or follow-up locks (storyboard sketch import, shot list edits) is free at once. The bar moves to Ready for review with the postponed line, not to the same question.</li>
+<li><b>Cancel</b> in the note editor declines nothing and returns to the state before.</li>
+<li><b>Note lifetime.</b> The note keeps today's per-project draft behaviour and is also bound to phase, action and base version. It survives phase, workspace and project switches and an intervening spend question and is restored on return. If the version changed meanwhile, the editor shows the text with “The document changed since you wrote this” for a second look. Only Discard or a confirmed handover clears it.</li>
+<li>The existing approve path, readiness checks and revalidation stay as they are.</li>
+</ul>
+
+<h2>Sending is decided per action</h2>
+<ul>
+<li>Three kinds of action read the same state but are allowed separately: <b>answering the pending decision</b> (Approve, Later, Request changes, the dialog card) stays available while that decision is pending, subject to its own existing conditions (a write in progress, required answers missing), each shown with its reason; “Apply changes” for edited Brief fields counts as answering when a Brief approval request is pending, because the edits go out as that request's change request (one operation, as Request changes), otherwise as a work order; <b>a new work order</b> (Start, Add direction, Choose a task) is disabled while a decision is pending, while the AI streams, or while the working copy is unavailable, each with its reason; <b>Reply</b> in AI activity lets the user write and keeps the text, sending waits with the reason.</li>
+<li>Every send checks again on click. “Ask the agent” on a gate error keeps the error when its send is refused.</li>
+</ul>
+
+<h2>Artifact pane</h2>
+<ul>
+<li>No prompt rows inside artifacts. “Direction for the brief/treatment…” and “Revise the treatment…” become the bar's “Add direction…” and “Request changes…”. Direct edits of single fields (pickers, text fields in the Brief) stay where they are and lead to the Unapplied edits state.</li>
+<li><b>Choices in the document select, the bar confirms.</b> Treatment variants stay fully readable and comparable in the document; “Choose” on a variant card selects it in the pending dialog, and the dialog card in the bar confirms it once. Paste and file import appear only after the user picked “Write my own”. The same rule applies to the storyboard mode and the required sequence text.</li>
+<li><b>Open points</b> come from the shown version's own review report, not from a chat message: every open point is listed above the document with a link to the passage it concerns. Without a review report the block is absent.</li>
+<li>Header: phase name once, version chip once a version exists, state chip.</li>
+<li>Prose artifacts (Treatment, Brief notes, Production Design prose, Storyboard texts) use one shared document view: reading width about 70–90 characters, heading levels, paragraphs, lists, labelled facts as a key-value block. The Treatment text and its review report are read separately for the version shown, for V1 plans and for V2 treatments; a time chip appears only where a beat is matched to a section of the audio analysis. Older treatments without a structured plan render their full Markdown. No pack format changes.</li>
+<li>Values read as words without changing what is stored: fields and menus show a display name and keep the stored value (“Single release” for <code>single_release</code>, the catalog or own model name instead of “other”, “Per song section” instead of <code>section</code>). Editable fields keep looking editable. Each heading appears once.</li>
+<li>Shot grid, shot inspector, source selection and frame candidate actions keep their layout; only their prose uses the document view.</li>
+</ul>
+
+<h2>AI activity panel</h2>
+<p>The panel answers three questions in this order: what the AI is doing now, whether it waits for me,
+and what it said before. Tabs (Activity, Decisions, Diagnostics, Sessions) stay. (E)</p>
+<ul>
+<li><b>Now.</b> While work runs: the phase verb (“Drafting the storyboard”), the current step on a second line, elapsed time, and Stop as a small secondary button when the work can be cancelled. One muted line names the task and its expected result in words (“Storyboard for Treatment v2, for your review”), so the panel is understandable when opened alone; no “Continue production ·” prefix and no “Result: … for approval” line. Steps follow “Working state steps” below.</li>
+<li><b>Waiting for you.</b> A status line when a decision is pending (“Waiting for your approval of Treatment v1”). “Go to decision” appears only when the decision bar is not on screen.</li>
+<li><b>History.</b> The existing ordered message projection, not only the latest result: agent messages in their original order, separated by hairlines, not boxed. Text that is already on screen, rich results, the reading position and the reply target stay as they are. A result message shows its title in words (“Treatment v2 written”), one summary line of at most three facts joined by “·”, then the first four lines of the message and “Show more”. A problem gets its own line with the amber or red glyph. The summary may fold facts away; every finding stays reachable under “Show more”.</li>
+<li><b>No noise.</b> No icon per fact, no green check per fact, no file paths or internal identifiers (<code>treatment/v2.md</code>, <code>agent_revision</code>; the path is in the help text), no “Next” row while that phase already runs. A result header carries no glyph when nothing needs the user; amber only when it does, red only for a failure.</li>
+<li><b>Earlier work.</b> While new work runs, the previous result moves under an “Earlier” heading as title, summary line and its open point, expandable to the full original text. It never reads as the outcome of the running work (keeps the rule of <code>agent-activity.html</code>).</li>
+<li><b>Layout.</b> One left text edge for the whole panel, two text sizes (13 pt body, 11 pt meta), no card inside a card.</li>
+<li>Reply and Choose a task follow “Sending is decided per action”; while disabled they use the shared disabled button style and show the reason with a link to the open decision.</li>
+</ul>
+
+<h2>Working state steps</h2>
+<ul>
+<li>Center working state and AI activity derive the current step from the same run state.</li>
+<li>A tool call that the host rejected stays in Show activity with its result, “&lt;step&gt; · rejected”. “Retried” is added only when a matching second attempt of the same write exists. While the AI continues after a rejection, the Now line names the call that runs next, or “Planning the next step” between calls.</li>
+<li>A repair pause, a final error or a run that stopped responding shows that state with its action (Repair, Retry, Stop), never a hopeful step label.</li>
+</ul>
+<h2>Inspecting images</h2>
+<p>Every image thumbnail in Production (reference sheets, take references, frame candidates, frame findings, review) opens one shared viewer in the center pane, above the decision bar. The decision stays visible while the user looks. (F)</p>
+<ul>
+<li>Opens on click, or with Space on the selected thumbnail. Esc or “Back to &lt;Phase&gt;” returns to the grid at the same scroll position.</li>
+<li>Fit to the pane by default; zoom to 100 % (⌘0 fit, ⌘1 100 %), pinch zoom, drag to pan.</li>
+<li>← / → step through every image of the shown phase in grid order; the title names object and view (“Claude Mouse · side”, 2 of 4).</li>
+<li>“Compare views” shows all views of the shown object side by side at equal height.</li>
+<li>The inspector follows the shown image's object, as it does today.</li>
+<li>Where a click selects today (the review gallery picks remix sources, and two picks enable “Remix…”), selection moves to a separate checkbox on the tile, as Frame candidates already do; the click opens the viewer.</li>
+<li>Inside a sheet (Take review), the viewer opens inside that sheet over its content, and Back returns to the sheet with the review state unchanged.</li>
+<li>The thumbnail is a real control: pointer cursor, focus ring, accessibility label “Show &lt;object&gt; &lt;view&gt; large”. It never opens a viewer that is not on screen.</li>
+<li>Implementation: one <code>ProductionImageViewer</code> reusing the <code>ProjectReferenceImageView</code> loader and the zoom state the preview canvas uses for reference tabs; the thumbnail buttons in <code>BiblePanelView.sheetGrid</code>, <code>TakeReviewView</code>, <code>TakeWorkspaceView</code>, <code>FrameFindingsReviewView</code>, <code>ProductionFrameCandidatesView</code>, <code>ReviewPanelView</code> call it instead of <code>openReferencePreview</code> while Production is shown. Other workspaces keep the preview tab.</li>
+<li>Before the viewer is built, the fix records why a click on a sheet shows nothing today (the card's tap gesture taking the click, the <code>workingRoot</code> guard in <code>openReferencePreview</code>, or a tab no visible view shows); the viewer must not inherit that cause.</li>
+<li>Acceptance clicks the thumbnail like a user and measures the rendered image size on screen, also inside the Take review sheet; in the review gallery the checkbox still selects two remix sources (at least the pane height minus the bar), not only the active preview tab.</li>
+</ul>
+
+<h2>Choosing a model</h2>
+<p>The model dialog offers a decision, not the catalog. Today it lists every runnable model for the task as equal chips (about 70 for Image Editing, some names six times), with no price, no strengths and no visible recommendation. (#1109)</p>
+<ul>
+<li><b>Recommended</b>: the model the agent proposes, first and labelled “Recommended”, with the agent's one-sentence reason, its price and its <code>bestFor</code> line from the family card.</li>
+<li><b>Price and strengths when the catalog has them.</b> <code>unitPrice</code> is the lowest credit rate across the model's variants and may be missing: the row shows the unit and “from” (“from 4 credits per image”), or “Price unknown”. Without a family card the strength line is left out. A runnable model stays selectable either way.</li>
+<li><b>Alternatives</b>: at most three more models from the same ranking (<code>ModelShortlist.rank</code>, evidence first), each with one strength line and the price. Alternatives come from different families where possible, so the choice is real.</li>
+<li><b>Show all models</b>: a disclosure that opens the full list, grouped by family (<code>ModelIdentity.familyName</code>), with a search field. Every entry appears once; two catalog entries with the same display name show the variant or provider that tells them apart, or are merged when they route the same way.</li>
+<li>Each row is one line plus one muted line: name, strength, price. Rows, not chips; the selected row has the accent edge used elsewhere in the bar.</li>
+<li>“This Time Only / Always in This Project” and “Use Model” stay as they are. The current model keeps its “(current)” mark.</li>
+<li>Implementation: <code>ProjectModelChoicePlan</code> carries the recommended ID, up to three alternative IDs and the full list; <code>dialog(…)</code> builds a <code>.modelChoice</code> section the dialog view renders as rows with a disclosure; display names are made unique in <code>ProjectModelRouting.choices</code>. Strengths and price come from <code>ModelListing.card</code> and <code>unitPrice</code>; no new catalog data.</li>
+<li>Acceptance: at most four models visible before “Show all models”; the recommended one shows a reason and a price; no display name appears twice; choosing from the full list gives the same decision as choosing from the shortlist.</li>
+</ul>
+
+<h2>Unchanged</h2>
+<p>Layout and widths of the three columns; phase order and pack contracts; gates, readiness checks,
+revalidation and rewind; spend, budget and batch approval; the structured dialog schema; sessions, Decisions and
+Diagnostics; the Reply and task model in AI activity. No new workspace, window, modal or chat surface, no new phase model.</p>
+
+<h2>Superseded</h2>
+<ul>
+<li><code>production-navigation.html</code>: “Its direction input is hidden while the AI works and returns once the result exists” → direction and revision notes live in the decision bar.</li>
+<li><code>project-init.html</code>: the “Approve &lt;Phase&gt;?” bar with “Continue” as secondary action → “Request changes…”; “Not yet appears only where it declines a pending agent request” → that action is now called “Later” and appears only for an AI approval request; the Incomplete row applies only to an existing result.</li>
+<li><code>agent-activity.html</code>: “a failed tool call reads “&lt;step&gt; · failed”” → “&lt;step&gt; · rejected” in Show activity, “retried” only with a matching second attempt, and both views read the same run state.</li>
+<li><code>agent-tasks.html</code>: the Now block's work-order title and “Result:” line → one muted line with the task and its expected result in words.</li>
+</ul>
+
+<h2>Implementation map (targeted, no rewrite)</h2>
+<table>
+<tr><th>Change</th><th>Where (HEAD 80eba09c)</th></tr>
+<tr><td>The bar takes its owner from <code>AgentSurfaceState.dockOwner</code> and its phase from the decision it shows, not from the current workflow phase; “Show &lt;Phase&gt;” when the center shows another document; binding re-checked on click; stale requests dismissable; rewind keeps its own wording.</td><td><code>PipelinePanelView.phaseDock</code> (393–481), <code>ProjectCockpitView</code> (67, 287), <code>GateApprovalCard</code> (rewind at 285).</td></tr>
+<tr><td>Review states: “Request changes…” replaces “Continue” in the readiness bar; the compact gate bar gets “Later” (today's decline, but recorded for the next user turn instead of queued as a follow-up turn) and “Request changes…”. Both open one shared note editor inside the same <code>DecisionBar</code>; draft storage reuses the per-project draft of <code>EditorViewModel</code> (1204), keyed by phase, action and base version.</td><td><code>PhaseDockCurrentPhaseView</code> (PhaseDockLayout.swift), compact <code>GateApprovalCard</code>; new <code>DecisionNoteEditor</code> next to <code>DecisionBar</code>.</td></tr>
+<tr><td>“Request changes” as one operation: a new gate decision “changes requested” with the note, resolved once for its origin. App chat: the follow-up of <code>enqueueGateFollowUp</code> carries the revision order with the note. External MCP: the note is recorded under the <code>request_id</code> and returned by the client's next gate read. Without a request: <code>sendWorkOrder(…, direction: note)</code>. The note stays until the host accepts it; Decisions records it.</td><td><code>AgentService.resolveGate</code> (3095–3128), <code>enqueueGateFollowUp</code> (3244–3255), <code>GateApproval</code>, <code>AgentDecisionHistoryView</code>; <code>StoryPanelView.submit</code> (576–596) moves into the shared sender.</td></tr>
+<tr><td>Not started: the start order replaces “Resolve its missing evidence” when no artifact file exists; “Start with direction” passes the note as <code>direction</code>.</td><td><code>continueProductionPhase</code> (EditorViewModel+ProductionTask.swift:5–17), <code>sendWorkOrder</code>.</td></tr>
+<tr><td>One completed state check for sidebar, header chip, bar and center: <code>PipelinePhasePresentation</code> gains Not started and Unreadable; artifact presence and read errors are passed in, so a read error is never “no result”; the bar stops computing its own status.</td><td><code>PipelinePhasePresentation.resolve</code> (PipelineReadinessPresentation.swift:40–51), <code>NativeCockpitReader</code> (404–414, returns <code>nil</code> on any load error today), the Treatment version listing (<code>Treatment.swift</code> 149, reports an unreadable directory as no versions), <code>WorkflowProgressPresentation</code>, <code>PipelinePanelView.phaseDock</code> (407–409), center empty states (<code>ProductionDesignMaterialsView</code> 60).</td></tr>
+<tr><td>Handing over: a visible bar state only while the follow-up is in flight; on failure the existing recovery owner takes the bar.</td><td><code>AgentSurfaceState.dockOwner</code> (56–70) has no case for it today.</td></tr>
+<tr><td>Per-action send check: answer / new work order / reply, each with its reason, re-checked on click; text and error kept until accepted.</td><td><code>AgentService.composerBlocker</code> (2030–2042) and its callers (3839), <code>StoryPanelView</code> (340), gate error “Ask the agent” (<code>PipelinePanelView</code> 959), <code>StoryboardPlanningView</code> (56), <code>ProductionPlanView</code> (21).</td></tr>
+<tr><td>Remove the five prompt rows. Brief direction / Treatment revise → Request changes; “Describe the video you want…” / “Direction for the treatment (optional)…” → Not started with Add direction; the unreadable-brief row → Unreadable with “Repair”. “Apply changes” stays and drives Unapplied edits.</td><td><code>StoryPanelView</code> lines 109, 138, 152, 421, 433.</td></tr>
+<tr><td>Variant “Choose” selects in the pending dialog instead of submitting; the dialog card confirms; paste and file import only in the own-treatment path; same for storyboard mode and sequence text.</td><td><code>StoryPanelView</code> (515), <code>PipelineAgentHarness</code> (949, 1096).</td></tr>
+<tr><td>Open points block from the shown version's review report; shared document view for prose; Treatment text and review report read separately per version (V1 plan, V2 treatment); time chips only with a proven section match.</td><td>New <code>ArtifactDocumentView</code>; <code>StoryPanelView.treatmentBody</code> (447–461); <code>NativeCockpitReader.treatmentJSON</code> (414) stops appending <code>reviewMarkdown</code>; <code>StoryCausalityPlanV1</code>, <code>PipelineTreatmentWriterV2</code> (63).</td></tr>
+<tr><td>Brief display names in the existing fields and menus, stored values unchanged; one “Notes” heading.</td><td><code>StoryPanelView</code> (226, 318), <code>BriefPresentation.choice</code> (21–29), <code>briefGroups</code>.</td></tr>
+<tr><td>AI activity per “AI activity panel”: Now block with task line, history from the ordered projection, Earlier, problems as single lines, “Go to decision” only off screen.</td><td><code>AgentPanelView</code> (297, 673, 1154), <code>AgentActivityCards.swift</code> (273–447), <code>AgentResultSummaryView.swift</code> (~97), <code>AgentTranscriptProjection.swift</code> (46/57, 138, 465), task titles (EditorViewModel.swift:1003/1553, AgentService.swift:3295).</td></tr>
+<tr><td>One run state for the current step in both views; rejected calls keep their result; “retried” only with a matching second attempt.</td><td><code>PhaseWorkActivity.resolve</code> (ProductionWorkState.swift:87–104), <code>toolCompletionLabel</code> (AgentActivityProgressView.swift:15–18), <code>ToolExecutor</code> (650).</td></tr>
+<tr><td>Image viewer and model choice per their sections.</td><td>See “Inspecting images” and “Choosing a model”.</td></tr>
+</table>
+<p>Object-level tasks that stage work in AI activity (“Revise requirements…”, “Clarify Pattern Fit”, “Revise Selection…”) stay where they are; they only adopt “Sending is decided per action”.</p>
+
+<h2>Acceptance</h2>
+<ol>
+<li>Treatment with an AI approval request: the bar shows “Approve Treatment v1?” with Later, Request changes… and Approve; no Continue. AI activity shows no “Go to decision”.</li>
+<li>Later: the request closes once, no AI turn starts and no follow-up is pending, the AI receives today's decline text with the next user turn, the bar reads “Approval postponed…” with Request changes… and Approve, and storyboard sketch import or shot list edits are no longer locked by it.</li>
+<li>Request changes… → note → Send to AI, in an app chat and from an external MCP client (whose next gate read returns the note): the request resolves once, the note reaches the AI verbatim, Decisions shows it, the transcript shows no host work order, and AI working appears only when the run starts. A refused send keeps request and note.</li>
+<li>The note survives a phase switch, a project switch and a spend question; after the version changed it comes back with the “document changed” hint.</li>
+<li>A gate for Treatment while the center shows Brief: the bar offers “Show Treatment”, never Approve under Brief. A request whose artifact changed reads “out of date” and can be dismissed. A rewind names the later phases. The track choice before Project Init still shows and can be answered.</li>
+<li>A spend or batch approval while a phase runs owns the bar; the working state still shows the run.</li>
+<li>Next phase never started: header “Not started”, sidebar “Start”, bar “Start &lt;Phase&gt;?”; no Incomplete, no missing-artifact text, no Approve. A corrupt artifact file shows Unreadable with Repair, never Start.</li>
+<li>A dialog is pending: answering it works; every new-work control is disabled with its reason; Reply keeps typed text. A refused “Ask the agent” keeps its error.</li>
+<li>No artifact pane contains a prompt row; a Treatment variant is selected in the document and confirmed once in the bar.</li>
+<li>Treatment v1 from the Build 174 project renders as a document within the reading width, lists both open points of its review report with links, and shows time chips only where the plan matches the audio analysis; an older Treatment without a plan shows its full text. The Brief shows words, keeps its editable fields and has one Notes heading; edited fields must be applied or discarded before Approve.</li>
+<li>A host-rejected save followed by a successful one shows “· rejected” in Show activity and never “failed” in the Now line; center and AI activity show the same step.</li>
+<li>AI activity during Storyboard work after Treatment v2: Now with verb, step, time, task line and Stop; Treatment v2 under “Earlier”; full history in order; no path, no internal identifier, no per-fact icons, no amber glyph on a successful result.</li>
+<li>Native check at 960 pt window width, 150 % interface scale, both side columns open and a long note: cursor and bar actions stay reachable; keyboard as specified; VoiceOver reads phase, version, question and blocking reason and announces no timer ticks; decision and error text at body size, metadata at least 11 pt. Existing click acceptances move to the new path and keep checking the written result.</li>
+<li>Screenshots of A–E at 100 % and 150 % in the native acceptance, compared with this document.</li>
+</ol>
+
+<h2>References</h2>
+<ul>
+<li>Review tools separate the two outcomes of a review and attach the reason to the second: Frame.io's Approved / Needs Review statuses (<a href="https://blog.frame.io/2017/04/10/introducing-frame-io-2/">Frame.io 2</a>), Filestage's one-click Approve / Request changes (<a href="https://usesuperflow.ai/comparisons/filestage-vs-frame-io">comparison</a>).</li>
+<li>One decision surface and contextual consent: the owner's dialog placement rule (control in the dock, no modal, no interactive transcript cards) and the HAX guidelines cited in the design system.</li>
+</ul>
+</section>
+
+<section id="mockups">
+
+<!-- A: Review state, Treatment v1 -->
+<div class="stage wide">
+  <div class="columns">
+    <aside class="sidebar">
+      <div class="progress">
+        <div class="progress-head"><b>Step 5 of 11</b><span>Waiting for you</span></div>
+        <div class="segments"><i class="done"></i><i class="done"></i><i class="done"></i><i class="done"></i><i class="approval"></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      </div>
+      <ul class="rows">
+        <li class="row"><span class="glyph done">✓</span>Project Init</li>
+        <li class="row"><span class="glyph done">✓</span>Audio Analysis</li>
+        <li class="row"><span class="glyph done">✓</span>Brief</li>
+        <li class="row"><span class="glyph done">✓</span>Production Design</li>
+        <li class="row attention"><span class="glyph approval">!</span>Treatment<span class="word">Review</span></li>
+        <li class="row"><span class="glyph not-started"></span>Storyboard</li>
+        <li class="row"><span class="glyph not-started"></span>References</li>
+        <li class="row"><span class="glyph not-started"></span>Shot List</li>
+        <li class="row"><span class="glyph not-started"></span>Sanity Check</li>
+        <li class="row"><span class="glyph not-started"></span>Frames</li>
+        <li class="row"><span class="glyph not-started"></span>Render</li>
+      </ul>
+    </aside>
+    <main class="main">
+      <div class="header"><h2>Treatment</h2><span class="chip value">v1</span><span class="chip warning">! Ready for review</span></div>
+      <div class="content">
+        <div class="note-callout"><span class="who">2 open points</span><ol><li>The runaway wagon in “The wagon” is a coincidence. <a>Go to the passage</a></li><li>Intro and outro are short bookends with little turn of their own; Chorus 1 turns only in her intent. <a>Go to the passage</a></li></ol></div>
+        <article class="doc">
+          <h3>Claude Mouse</h3>
+          <div class="meta">Treatment v1 · narrative · 3:12 · drafted by the AI from the Brief and the song</div>
+          <dl class="facts"><dt>Look</dt><dd>60s limited-animation cartoon, bold outlines, flat cel colours</dd><dt>Tone</dt><dd>Ironic, warm ending</dd><dt>Format</dt><dd>9:16, full song, single release</dd></dl>
+          <h4>Logline</h4>
+          <p>An uninvited cat wins over the sheriff mouse of a sleepy western town by being useful, until she admits she needs him.</p>
+          <h4>Beats</h4>
+          <div class="beat"><span class="time">0:00 Intro</span><span><b>Arrival.</b> AI Cat strolls into the empty street and sits on the sheriff's porch.</span></div>
+          <div class="beat"><span class="time">0:14 Verse 1</span><span><b>Gifts.</b> Every morning a gift on her doorstep; she keeps each one and chases him out of town.</span></div>
+          <div class="beat"><span class="time">0:42 Chorus 1</span><span><b>Daydream.</b> Fenced in by his gifts, she imagines running the town with the cat as her machine.</span></div>
+        </article>
+      </div>
+      <div class="decision">
+        <div class="question"><span class="badge">!</span><div class="copy"><span class="title">Approve Treatment v1?</span><span class="line">Approving makes it the basis for Storyboard.</span></div><span class="info">i</span></div>
+        <div class="actions"><button class="capsule secondary">Later</button><button class="capsule secondary">Request changes…</button><button class="capsule primary">✓ Approve</button></div>
+      </div>
+    </main>
+    <aside class="activity">
+      <h4>AI activity</h4>
+      <div class="status-line"><span class="dot"></span>Waiting for your approval of Treatment v1</div>
+      <div class="msg"><div class="head">Agent message <span>Last result</span></div><div class="text">Treatment v1 is ready for review. I kept the story to the lyrics' arc; the review report lists two open points.</div><div class="more">Full message</div></div>
+    </aside>
+  </div>
+  <div class="statusbar"><span>Budget · €0.00</span><span>AI 1 · Export</span></div>
+</div>
+<p class="caption">A · The AI asked for approval. One question; Later postpones it without new direction, Request changes opens B. Every open point of v1's own review report sits above the document with a link to its passage. Time chips appear because this plan matches the audio analysis. AI activity reports the state without a second call to action.</p>
+
+<!-- B: Request changes expanded -->
+<div class="stage wide">
+  <div class="columns">
+    <aside class="sidebar">
+      <div class="progress">
+        <div class="progress-head"><b>Step 5 of 11</b><span>Waiting for you</span></div>
+        <div class="segments"><i class="done"></i><i class="done"></i><i class="done"></i><i class="done"></i><i class="approval"></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      </div>
+      <ul class="rows">
+        <li class="row"><span class="glyph done">✓</span>Brief</li>
+        <li class="row"><span class="glyph done">✓</span>Production Design</li>
+        <li class="row attention"><span class="glyph approval">!</span>Treatment<span class="word">Review</span></li>
+        <li class="row"><span class="glyph not-started"></span>Storyboard</li>
+      </ul>
+    </aside>
+    <main class="main">
+      <div class="header"><h2>Treatment</h2><span class="chip value">v1</span><span class="chip warning">! Ready for review</span></div>
+      <div class="content">
+        <article class="doc">
+          <h4>Beats</h4>
+          <div class="beat"><span class="time">1:05 Verse 2</span><span><b>The wagon.</b> The cat's lasso stops a runaway wagon; she puts him to work in the sheriff's office.</span></div>
+          <div class="beat"><span class="time">1:33 Chorus 2</span><span><b>The machine.</b> The whole town runs on the cat's chores while the mouse struts on a crate.</span></div>
+          <div class="beat"><span class="time">2:02 Bridge</span><span><b>Admission.</b> At dusk on the desert cliff she grabs his paw and will not let go.</span></div>
+        </article>
+      </div>
+      <div class="decision editing">
+        <div class="editor-head"><span class="badge accent">✎</span><div class="copy"><span class="title">Request changes to Treatment v1</span><span class="line">The AI writes v2 from your note and asks you again. v1 stays unchanged.</span></div></div>
+        <div class="note-field">Make the wagon scene deliberate: the cat stages the accident to prove he is useful, and she finds out in the bridge.<br><span class="placeholder">​</span></div>
+        <div class="note-foot"><span class="hint">⌘↩ sends · Esc cancels</span><div class="actions"><button class="capsule secondary">Cancel</button><button class="capsule primary">Send to AI</button></div></div>
+      </div>
+    </main>
+    <aside class="activity">
+      <h4>AI activity</h4>
+      <div class="status-line"><span class="dot"></span>Waiting for your approval of Treatment v1</div>
+    </aside>
+  </div>
+  <div class="statusbar"><span>Budget · €0.00</span><span>AI 1 · Export</span></div>
+</div>
+<p class="caption">B · Request changes. The bar grows into a multi-line note editor in the same place. Sending answers the pending request with the note in one step; until the host accepts it, request and note stay. Cancel returns to A with nothing declined. The phase then runs and comes back as v2 with “Changes since v1”, because v1 exists.</p>
+
+<!-- C: Not started current phase -->
+<div class="stage wide">
+  <div class="columns">
+    <aside class="sidebar">
+      <div class="progress">
+        <div class="progress-head"><b>Step 4 of 11</b><span>Waiting for you</span></div>
+        <div class="segments"><i class="done"></i><i class="done"></i><i class="done"></i><i class="current"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      </div>
+      <ul class="rows">
+        <li class="row"><span class="glyph done">✓</span>Brief</li>
+        <li class="row attention"><span class="glyph current"></span>Production Design<span class="word">Start</span></li>
+        <li class="row"><span class="glyph not-started"></span>Treatment</li>
+        <li class="row"><span class="glyph not-started"></span>Storyboard</li>
+      </ul>
+    </aside>
+    <main class="main">
+      <div class="header"><h2>Production Design</h2><span class="chip neutral">○ Not started</span></div>
+      <div class="content">
+        <div class="empty"><span class="empty-ring"></span><h3>Production Design is next</h3><p>The AI works out the look from the approved Brief: visual references, lighting and a colour script. You review it here.</p></div>
+      </div>
+      <div class="decision neutral">
+        <div class="question"><span class="badge accent">→</span><div class="copy"><span class="title">Start Production Design?</span><span class="line">No generation cost. Paid images ask for your approval separately.</span></div><span class="info">i</span></div>
+        <div class="actions"><button class="capsule secondary">Add direction…</button><button class="capsule primary">Start</button></div>
+      </div>
+    </main>
+    <aside class="activity">
+      <h4>AI activity</h4>
+      <div class="status-line"><span class="dot ok"></span>No task running</div>
+    </aside>
+  </div>
+  <div class="statusbar"><span>Budget · €0.00</span><span>AI · Export</span></div>
+</div>
+<p class="caption">C · Not started. No “Incomplete”, no missing-artifact text and no disabled Approve. One primary action; “Add direction…” opens the same note editor as B.</p>
+
+<!-- D: Agent dialog pending, other agent-bound controls disabled with reason -->
+<div class="stage wide">
+  <div class="columns">
+    <aside class="sidebar">
+      <div class="progress">
+        <div class="progress-head"><b>Step 3 of 11</b><span>Waiting for you</span></div>
+        <div class="segments"><i class="done"></i><i class="done"></i><i class="approval"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      </div>
+      <ul class="rows">
+        <li class="row"><span class="glyph done">✓</span>Audio Analysis</li>
+        <li class="row attention"><span class="glyph approval">?</span>Brief<span class="word">Answer</span></li>
+        <li class="row"><span class="glyph not-started"></span>Production Design</li>
+      </ul>
+    </aside>
+    <main class="main">
+      <div class="header"><h2>Brief</h2><span class="chip warning">? Question from the AI</span></div>
+      <div class="content">
+        <article class="doc">
+          <h4>Production</h4>
+          <dl class="facts"><dt>Mode</dt><dd class="field">Per song section</dd><dt>Video model</dt><dd>Seedance 2.5</dd><dt>Frame images</dt><dd>Nano Banana 3</dd><dt>Resolution</dt><dd>1080p</dd></dl>
+          <h4>Delivery</h4>
+          <dl class="facts"><dt>Mission</dt><dd class="field text">Single release</dd><dt>Platform</dt><dd class="field text">Telegram</dd><dt>Aspect</dt><dd class="field">9:16</dd></dl>
+        </article>
+      </div>
+      <div class="decision neutral">
+        <div class="dialog-card">
+          <span class="title">Image model and director pattern</span>
+          <span class="line">Image model for character sheets and keyframes</span>
+          <div class="choice"><span class="on">Nano Banana 3</span><span>GPT Image 2.6</span><span>Flux 3.1</span><span>Other…</span></div>
+          <span class="line">Director pattern as a style backbone</span>
+          <div class="choice"><span class="on">None</span><span>Tartakovsky</span><span>My own reference</span></div>
+          <div class="actions"><button class="capsule primary">Continue</button></div>
+        </div>
+      </div>
+    </main>
+    <aside class="activity">
+      <h4>AI activity</h4>
+      <div class="status-line"><span class="dot"></span>Question from the AI about the Brief</div>
+      <div class="reason">Your reply is kept; sending waits: <a>answer the open question first</a>.</div>
+    </aside>
+  </div>
+  <div class="statusbar"><span>Budget · €0.00</span><span>AI 1 · Export</span></div>
+</div>
+<p class="caption">D · Question pending. The dialog owns the bar; no second agent input is on screen. Wherever another agent-bound control exists, it is disabled and says why, with a link that focuses the open question. Brief values read as words; the editable rows (Mission, Platform, Aspect, Mode) keep their field or menu, display-only rows stay plain; each heading once.</p>
+
+<!-- E: AI activity panel during Storyboard work -->
+<div class="panel-mock">
+  <div class="tabs"><span class="on">Activity</span><span>Decisions</span><span>Diagnostics</span><span>Sessions</span></div>
+  <div class="sec">
+    <span class="eyebrow">Now</span>
+    <div class="now"><span class="spin"></span>Drafting the storyboard</div>
+    <div class="row2"><span class="meta">Planning the next step · 2:35</span><button class="capsule secondary">Stop</button></div>
+    <div class="sub meta">Storyboard for Treatment v2, for your review</div>
+    <div class="sub link">Show activity</div>
+  </div>
+  <div class="sec">
+    <span class="eyebrow">Earlier</span>
+    <span class="entry-title">Treatment v2 written</span>
+    <span class="meta">8 beats · revised by the AI</span>
+    <span class="problem">▲ 1 open point: short intro and outro</span>
+    <span class="link">Show the full message</span>
+  </div>
+  <div class="foot"><button class="capsule secondary">Reply</button><button class="capsule secondary disabled">Choose a task ⌄</button><span class="meta">New tasks wait until the storyboard run ends.</span></div>
+</div>
+<p class="caption">E · AI activity during Storyboard work. Now, then earlier work; facts once as a summary line, problems as their own line, no paths, no per-fact icons, no glyph on a successful result. Reply stays usable (sending waits); Choose a task is disabled with its reason while the run lasts.</p>
+
+</section>
+
