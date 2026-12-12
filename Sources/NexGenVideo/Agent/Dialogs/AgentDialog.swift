@@ -45,11 +45,17 @@ struct AgentChoiceRecord: Codable, Equatable, Sendable {
     struct Selection: Codable, Equatable, Sendable {
         let label: String
         let values: [String]
+        var questionKey: String? = nil
+        var subject: String? = nil
+        var userText: String? = nil
     }
 
     let selections: [Selection]
     let attachmentNames: [String]
     let confirmed: Bool
+    var dialogTitle: String? = nil
+    var phase: String? = nil
+    var scope: String? = nil
     var generatedImageDecision: GeneratedImageDecision? = nil
 
     var summary: String {
@@ -78,6 +84,7 @@ struct AgentWorkflowRecord: Codable, Equatable, Sendable {
     let detail: String?
     let attachmentNames: [String]
     let outcome: Outcome
+    var decisionContextVersion: Int? = nil
 
     init(
         title: String,
@@ -85,8 +92,10 @@ struct AgentWorkflowRecord: Codable, Equatable, Sendable {
         phase: String? = nil,
         detail: String?,
         attachmentNames: [String],
-        outcome: Outcome
+        outcome: Outcome,
+        decisionContextVersion: Int? = nil
     ) {
+        self.decisionContextVersion = decisionContextVersion
         self.title = title
         self.symbol = symbol
         self.phase = phase

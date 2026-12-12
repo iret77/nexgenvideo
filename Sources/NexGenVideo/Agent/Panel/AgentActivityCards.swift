@@ -1,6 +1,6 @@
 import SwiftUI
 
-private struct ActivityCardChrome: ViewModifier {
+struct ActivityCardChrome: ViewModifier {
     let fill: Color
     let border: Color
 

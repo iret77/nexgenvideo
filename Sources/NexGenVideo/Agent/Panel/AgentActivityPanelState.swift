@@ -141,14 +141,18 @@ struct AgentDecisionPrompt: Equatable {
 
     let kind: Kind
     let phase: String?
+    var requestTitle: String? = nil
+    var requestDetail: String? = nil
 
     var title: String {
+        if let requestTitle { return requestTitle }
         guard let phase else { return String(localized: "Your decision is needed") }
         return String(localized: "\(PhaseDisplay.label(phase)) needs you")
     }
 
     var detail: String {
-        switch kind {
+        if let requestDetail { return requestDetail }
+        return switch kind {
         case .gate: String(localized: "Phase approval")
         case .revision: String(localized: "Revision approval")
         case .spend: String(localized: "Generation approval")

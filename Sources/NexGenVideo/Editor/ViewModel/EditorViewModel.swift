@@ -2060,4 +2060,11 @@ final class EditorViewModel {
 
     var requestedImageThumbnailFocus: UUID?
 
+    var productionDecisionDockOwners: Set<UUID> = []
+
+    var productionDecisionDockVisible: Bool {
+        !productionDecisionDockOwners.isEmpty && workspaceFocus == .production && !theaterActive
+            && (presentedMaximizedPanel == nil || presentedMaximizedPanel == .project)
+    }
+
 }

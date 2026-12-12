@@ -250,7 +250,7 @@
   @scope (#mockups > figure[data-mock="E"]) {
     .AgentPanelViewExamples { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; gap: 28px; }
     .AgentPanelViewExamples .PanelHostingController { margin: 0; }
-    .AgentPanelViewExamples .AgentActivityHint[data-task] { margin: 0 12px 6px; }
+    .AgentPanelViewExamples .AgentActivityHint[data-task] { margin: 0 12px 6px calc(20px + 18 * var(--pt)); }
   }
   @scope (#mockups > figure[data-mock="F"]) {
     .DisclosureSectionContent > .AgentResultWidth { display: grid; gap: 12px; padding-top: 8px; }
@@ -283,7 +283,7 @@ wins and the lines named under “Superseded” are updated with it.</p>
 <tr><td>The send button of the in-artifact prompt row did nothing while a question was open.</td><td>#1091</td></tr>
 <tr><td>A phase that has not started shows “Incomplete”, a missing-artifact sentence and a disabled Approve.</td><td>#1093</td></tr>
 <tr><td>Treatment renders as one block of chat text; Brief shows raw values (<code>single_release</code>, <code>other</code>, <code>section</code>) and “Notes” twice.</td><td>#1095, #1092</td></tr>
-<tr><td>AI activity stacks a running block with a “Result: … · failed” line, a fact card with icons on both sides, raw paths and identifiers, an amber warning glyph on a successful result, and a second copy of the facts as the message.</td><td>#1099</td></tr>
+<tr><td>AI activity stacks a running block with a “Result: … · failed” line, duplicate facts and raw paths and identifiers. Overall outcomes and per-fact warnings are not distinguished clearly; the existing kind icons and recorded state glyphs themselves remain intentional.</td><td>#1099</td></tr>
 <tr><td>A rejected save that the AI corrected itself reads “Saving the treatment · failed” in the working state.</td><td>#1096</td></tr>
 <tr><td>Clicking a reference sheet shows no larger image; approving sheets at about 90 pt is not possible.</td><td>#1100</td></tr>
 <tr><td>The model choice lists about 70 equal chips, some names six times, with no price, strengths or visible recommendation.</td><td>#1109</td></tr>
@@ -438,7 +438,7 @@ Activity shows current work, the pending action and earlier messages. (E)</p>
 <li><b>Status.</b> Use ordinary <code>Text</code> for the open, resolved and note counts, as in “No open problems · 1 resolved · 3 notes”. A current service error takes precedence, including before the first answer. Show the existing service error presentation and its recovery action when available above the counts.</li>
 <li><b>Problems.</b> Under <code>InspectorSectionLabel</code>, use <code>AgentResultFactRow</code> entries in transcript order, naming the result or step each entry belongs to and what happened in words. A tool failure and a host rejection of the same call count once (matched by tool call ID). “Resolved” only when a later recorded success exists for the same operation and target (“Treatment saved on retry”); without that evidence the row reads “outcome not recorded”. An action appears only for a concrete job the app can resume (a failed generation batch with its existing retry). The <code>DisclosureSection</code> “Show details” holds the original rejection and the evidence of a successful retry. Rows carry no clock time, because messages record none.</li>
 <li><b>Notes.</b> An <code>AgentResultSummaryView</code> shows each result’s recorded outcome and warning or informational <code>AgentResultFactRow</code> entries under its title (“Audio analysis interpreted”), each in words with the state it was recorded with: warning glyph for warnings, none for info (“Some section boundaries were found by one detector only: 0:58, 1:25, 2:42; 1:51 by alignment only”, “Irregular bars around 0:14–0:19 and 2:50–2:52”, info: “Music understanding was not available”). Whether the user must act before approving comes from the phase's host readiness check and is shown only when that check says so (“Check before approving”); no note claims “no action needed” on its own.</li>
-<li><b>Checks</b>: one collapsed row per result with its passed facts as recorded (“Project Init ready · 2 passed”); expanding shows today's rows with their icons. Readiness for approval is the host check's verdict, not a count.</li>
+<li><b>Checks</b>: one collapsed row per result with the recorded check names and counts; expanding keeps every passed fact as recorded (“Project Init ready · 2 passed”); expanding shows today's rows with their icons. Readiness for approval is the host check's verdict, not a count.</li>
 <li><b>Technical log</b>: collapsed at the bottom, “Show technical log”: today's full transcript replay, unchanged, with “Copy log” for support. Agent prose appears only here and in Activity → History.</li>
 <li><b>Work time and usage</b>: one summary line at the bottom (“Work time 12 min · 1.2 M tokens”) that expands to today's breakdown (agent, tool, provider and waiting time, failed attempts, input, output and cache tokens), replacing the “Time in this chat” disclosure at the top.</li>
 <li><b>Implementation</b>: a <code>DiagnosticsProjection</code> over the transcript items, host state records and result facts with their recorded state, plus the service's current error; the log reuses <code>AgentTranscriptTurnView</code>. No new storage.</li>
@@ -493,7 +493,7 @@ Diagnostics; the task model and reply target in AI activity. Reply drafting uses
 <li>A host-rejected save followed by a successful one shows “· rejected” in Show activity and never “failed” in the Now line; center and AI activity show the same step.</li>
 <li>During Storyboard work after Treatment v2, the agent status and current event have no stepper. Verify the named reply target, retained draft, disabled Send and adjacent reason. During a counted Audio Analysis host run, verify the phase name, real stage count and Stop agent context. Stopping the agent leaves the phase running. Verify the stale-response warning with Show activity collapsed. Earlier results keep their message order and identity. Check every fact, including a warning in a completed result, and open Full message only for separate content.</li>
 <li>Native check at 960 pt window width, 150 % interface scale, both side columns open and a long note: cursor and bar actions stay reachable; keyboard as specified; VoiceOver reads phase, version, question and blocking reason and announces no timer ticks; decision and error text at body size, metadata at least 11 pt. Existing click acceptances move to the new path and keep checking the written result.</li>
-<li>Compare native screenshots of A–G at 100% and 150%, including both states in E. Check the 260/300 pt default side columns, selected workflow row, wrapping dock, header glyph fallback, header controls and separate status buttons. At the default width the last-result card has 243 pt for facts (300 minus 5 for the panel gap, 24 for the insets and 28 for card padding). Check both sides of the layout threshold at each scale. <code>AgentResultFactRow</code> stacks below an inner width of 244 pt at 100% or 354 pt at 150%, with the kind icon and state beside the text. Informational facts have no visible state glyph.</li>
+<li>Compare native screenshots of A–G at 100% and 150%, including both states in E. Check the 260/300 pt default side columns, selected workflow row, wrapping dock, header glyph fallback, header controls and separate status buttons. At the default width the last-result card has 242 pt for facts (300 minus 5 for the panel gap, 1 for the split divider, 24 for the insets and 28 for card padding). Check both sides of the layout threshold at each scale. <code>AgentResultFactRow</code> stacks below an inner width of 244 pt at 100% or 354 pt at 150%, with the kind icon and state beside the text. Informational facts have no visible state glyph.</li>
 </ol>
 
 <h2>References</h2>
@@ -736,7 +736,7 @@ Diagnostics; the task model and reply target in AI activity. Reply drafting uses
         <span aria-hidden="true">⇧</span>Export</button>
     </div>
   </div>
-  <figcaption class="caption">A · Treatment approval. <code>EditorSplitViewController</code> columns with <code>PanelHostingController</code> insets, <code>ProductionWorkspaceSidebar</code> (Workflow / Sources <code>SegmentedTabBar</code>, <code>WorkflowProgressHeader</code>, <code>PipelinePanelView.workflowRow</code> and <code>PhaseStatusGlyph</code>), <code>ProjectCockpitView</code> (phase, <code>ValueChip</code> and Settings), <code>PipelinePanelView.phaseDock</code> and <code>WorkbenchStatusBar</code> (Budget, AI with pending count when applicable, Export). <code>ProductionInspectorView</code> hosts <code>AgentPanelView</code> (AI activity header, More, Close and divider) and <code>AgentActivityTabBar</code>. <code>StoryPanelView.treatmentBody</code> holds <code>MarkdownText</code>, <code>AgentBlocksView</code> key-value rows and time <code>ValueChip</code>s for matched audio sections. <code>InspectorSection</code> groups the review findings and named <code>InlineActionButtonStyle</code> passage links. <code>DecisionBarLayout</code> places the <code>DecisionBar</code> badge, text, <code>DecisionInfoButton</code> and regular <code>CapsuleButtonStyle</code> actions. <code>AgentLiveStatusView</code> reports the pending gate. <code>AgentLastResultCard</code> shows its outcome badge and separate prose under <code>DisclosureSection</code>. <code>AgentPanelView</code> footer with <code>CapsuleButtonStyle</code>, <code>ActionMenuLabel</code> and <code>AgentActivityHint</code>. Throughout A–G, simple glyphs stand in for SF Symbols.</figcaption>
+  <figcaption class="caption">A · Treatment approval. <code>EditorSplitViewController</code> columns with <code>PanelHostingController</code> insets, <code>ProductionWorkspaceSidebar</code> (Workflow / Sources <code>SegmentedTabBar</code>, <code>WorkflowProgressHeader</code>, <code>PipelinePanelView.workflowRow</code> and <code>PhaseStatusGlyph</code>), <code>ProjectCockpitView</code> (phase, <code>ValueChip</code> and Settings), <code>PipelinePanelView.phaseDock</code> and <code>WorkbenchStatusBar</code> (Budget, AI with pending count when applicable, Export). <code>ProductionInspectorView</code> hosts <code>AgentPanelView</code> (AI activity header, More, Close and divider) and <code>AgentActivityTabBar</code>. <code>StoryPanelView.treatmentBody</code> holds <code>MarkdownText</code>, <code>AgentBlocksView</code> key-value rows and time <code>ValueChip</code>s for matched audio sections. <code>InspectorSection</code> groups the review findings and named <code>InlineActionButtonStyle</code> passage links. <code>DecisionBarLayout</code> places the <code>DecisionBar</code> badge, text, <code>DecisionInfoButton</code> and regular <code>CapsuleButtonStyle</code> actions. <code>AgentLiveStatusView</code> reports the pending gate. <code>AgentLastResultCard</code> shows its outcome badge and separate prose under <code>DisclosureSection</code>. <code>AgentPanelView</code> footer with <code>CapsuleButtonStyle</code>, <code>ActionMenuLabel</code> and <code>AgentActivityHint</code>. Throughout A–G, simple glyphs stand in for SF Symbols. The browser resize grips in E–G are mock stand-ins for the native split divider, not app controls.</figcaption>
 </figure>
 <figure data-mock="B">
   <div class="ProductionWorkbenchView stage wide">
@@ -1467,7 +1467,7 @@ Diagnostics; the task model and reply target in AI activity. Reply drafting uses
           </div>
           <div class="ActivityCardChrome">
             <details class="DisclosureSection" open>
-              <summary>References · 2 decisions</summary>
+              <summary><span class="DisclosureSectionLabelContent"><span class="PhaseStatusGlyph" data-state="needsApproval" aria-hidden="true">!</span><span>References</span><small>2 decisions</small></span></summary>
               <div class="DisclosureSectionContent">
                 <div class="AgentResultWidth">
                   <div class="AgentResultFactRow">
@@ -1496,45 +1496,9 @@ Diagnostics; the task model and reply target in AI activity. Reply drafting uses
               <div class="DisclosureSectionLabel">
                 <span class="DisclosureSectionLabelContent">
                   <span class="PhaseStatusGlyph" data-state="done" aria-hidden="true">✓</span>
-                  <span>Storyboard</span>
-                  <small>Approved · v2</small>
-                  <small>3</small>
-                </span>
-              </div>
-            </div>
-          </div>
-          <div class="ActivityCardChrome">
-            <div class="DisclosureSection">
-              <div class="DisclosureSectionLabel">
-                <span class="DisclosureSectionLabelContent">
-                  <span class="PhaseStatusGlyph" data-state="done" aria-hidden="true">✓</span>
-                  <span>Treatment</span>
-                  <small>Approved · v1</small>
-                  <small>2</small>
-                </span>
-              </div>
-            </div>
-          </div>
-          <div class="ActivityCardChrome">
-            <div class="DisclosureSection">
-              <div class="DisclosureSectionLabel">
-                <span class="DisclosureSectionLabelContent">
-                  <span class="PhaseStatusGlyph" data-state="done" aria-hidden="true">✓</span>
-                  <span>Production Design</span>
-                  <small>Approved</small>
-                  <small>1</small>
-                </span>
-              </div>
-            </div>
-          </div>
-          <div class="ActivityCardChrome">
-            <div class="DisclosureSection">
-              <div class="DisclosureSectionLabel">
-                <span class="DisclosureSectionLabelContent">
-                  <span class="PhaseStatusGlyph" data-state="done" aria-hidden="true">✓</span>
-                  <span>Brief</span>
-                  <small>Approved</small>
-                  <small>9</small>
+                  <span>Project Init</span>
+
+                  <small>3 decisions</small>
                 </span>
               </div>
             </div>
@@ -1545,8 +1509,8 @@ Diagnostics; the task model and reply target in AI activity. Reply drafting uses
                 <span class="DisclosureSectionLabelContent">
                   <span class="PhaseStatusGlyph" data-state="done" aria-hidden="true">✓</span>
                   <span>Audio Analysis</span>
-                  <small>Approved</small>
-                  <small>1</small>
+
+                  <small>1 decision</small>
                 </span>
               </div>
             </div>
@@ -1556,9 +1520,45 @@ Diagnostics; the task model and reply target in AI activity. Reply drafting uses
               <div class="DisclosureSectionLabel">
                 <span class="DisclosureSectionLabelContent">
                   <span class="PhaseStatusGlyph" data-state="done" aria-hidden="true">✓</span>
-                  <span>Project Init</span>
-                  <small>Approved</small>
-                  <small>3</small>
+                  <span>Brief</span>
+
+                  <small>9 decisions</small>
+                </span>
+              </div>
+            </div>
+          </div>
+          <div class="ActivityCardChrome">
+            <div class="DisclosureSection">
+              <div class="DisclosureSectionLabel">
+                <span class="DisclosureSectionLabelContent">
+                  <span class="PhaseStatusGlyph" data-state="done" aria-hidden="true">✓</span>
+                  <span>Production Design</span>
+
+                  <small>1 decision</small>
+                </span>
+              </div>
+            </div>
+          </div>
+          <div class="ActivityCardChrome">
+            <div class="DisclosureSection">
+              <div class="DisclosureSectionLabel">
+                <span class="DisclosureSectionLabelContent">
+                  <span class="PhaseStatusGlyph" data-state="done" aria-hidden="true">✓</span>
+                  <span>Treatment</span>
+                  <small>v1</small>
+                  <small>2 decisions</small>
+                </span>
+              </div>
+            </div>
+          </div>
+          <div class="ActivityCardChrome">
+            <div class="DisclosureSection">
+              <div class="DisclosureSectionLabel">
+                <span class="DisclosureSectionLabelContent">
+                  <span class="PhaseStatusGlyph" data-state="done" aria-hidden="true">✓</span>
+                  <span>Storyboard</span>
+                  <small>v2</small>
+                  <small>3 decisions</small>
                 </span>
               </div>
             </div>
@@ -1567,7 +1567,7 @@ Diagnostics; the task model and reply target in AI activity. Reply drafting uses
       </div>
     </aside>
   </div>
-  <figcaption class="caption">F · Decisions with the References approval dock offscreen. <code>PanelHostingController</code> provides the inspector inset. <code>ProductionInspectorView</code> hosts <code>AgentPanelView</code> (AI activity header, More, Close and divider) and <code>AgentActivityTabBar</code>. The live <code>AgentDecisionCard</code> has the bound gate question, its detail and one small prominent <code>CapsuleButtonStyle</code> action. When the dock is visible, the panel uses <code>AgentLiveStatusView</code> as in A. The current phase’s <code>DisclosureSection</code> holds the saved <code>AgentResultFactRow</code>s, the one-off scope note and Materials disclosure. <code>InspectorSectionLabel</code> introduces the approved history. Its collapsed <code>DisclosureSection</code> labels combine <code>PhaseStatusGlyph</code> and phase, state, version and count text within <code>ActivityCardChrome</code>.</figcaption>
+  <figcaption class="caption">F · Decisions with the References approval dock offscreen. <code>PanelHostingController</code> provides the inspector inset. <code>ProductionInspectorView</code> hosts <code>AgentPanelView</code> (AI activity header, More, Close and divider) and <code>AgentActivityTabBar</code>. The live <code>AgentDecisionCard</code> has the bound gate question, its detail and one small prominent <code>CapsuleButtonStyle</code> action. When the dock is visible, the panel uses <code>AgentLiveStatusView</code> as in A. The current phase and approved phases share the same glyph/phase/version/decision-count label. Approved phases keep workflow order without repeating “Approved” on every row. The current phase’s <code>DisclosureSection</code> holds the saved <code>AgentResultFactRow</code>s, the one-off scope note and Materials disclosure. Changed answers and quoted user words have their own disclosures; only editable answers offer an inline Edit action. Legacy entries use the same fact rows and disclosures under “Earlier in this session”. <code>InspectorSectionLabel</code> introduces the approved history. Its collapsed <code>DisclosureSection</code> labels combine <code>PhaseStatusGlyph</code> and phase, state, version and count text within <code>ActivityCardChrome</code>.</figcaption>
 </figure>
 <figure data-mock="G">
   <div class="PanelHostingController ap">
@@ -1612,7 +1612,7 @@ Diagnostics; the task model and reply target in AI activity. Reply drafting uses
             <div class="AgentResultWidth">
               <div class="AgentResultSummaryView">
                 <div class="AgentResultHeader">
-                  <span class="AgentResultOutcomeBadge" data-state="needsApproval" role="img" aria-label="Needs review">!</span>
+                  <span class="AgentResultOutcomeBadge" data-state="done" role="img" aria-label="Done">✓</span>
                   <strong>Audio analysis interpreted</strong>
                 </div>
                 <div class="AgentResultFactRow">
@@ -1637,23 +1637,17 @@ Diagnostics; the task model and reply target in AI activity. Reply drafting uses
             </div>
           </div>
           <div class="InspectorSectionLabel">Checks</div>
-          <div class="ActivityCardChrome">
-            <div class="DisclosureSection">
-              <div class="DisclosureSectionLabel">
-                <span aria-hidden="true">✓</span>Project Init ready · 2 passed</div>
-            </div>
-            <div class="DisclosureSection">
-              <div class="DisclosureSectionLabel">
-                <span aria-hidden="true">✓</span>Audio analysis interpreted · 2 passed</div>
-            </div>
+          <div class="ActivityCardChrome AgentResultWidth">
+            <details class="DisclosureSection"><summary>Project Init ready · 2 passed</summary><div class="DisclosureSectionContent"><div class="AgentResultFactRow"><span class="AgentResultFactKind" aria-hidden="true">♪</span><span class="AgentResultFactLabel">Track</span><span class="AgentResultFactValue">Copied</span><span class="AgentResultFactState" data-state="done" role="img" aria-label="Done">✓</span></div><div class="AgentResultFactRow"><span class="AgentResultFactKind" aria-hidden="true">❞</span><span class="AgentResultFactLabel">Lyrics</span><span class="AgentResultFactValue">Saved</span><span class="AgentResultFactState" data-state="done" role="img" aria-label="Done">✓</span></div></div></details>
+            <details class="DisclosureSection"><summary>Audio analysis interpreted · 2 passed</summary><div class="DisclosureSectionContent"><div class="AgentResultFactRow"><span class="AgentResultFactKind" aria-hidden="true">ⓘ</span><span class="AgentResultFactLabel">Tempo</span><span class="AgentResultFactValue">112 BPM</span><span class="AgentResultFactState" data-state="done" role="img" aria-label="Done">✓</span></div><div class="AgentResultFactRow"><span class="AgentResultFactKind" aria-hidden="true">ⓘ</span><span class="AgentResultFactLabel">Key</span><span class="AgentResultFactValue">G major</span><span class="AgentResultFactState" data-state="done" role="img" aria-label="Done">✓</span></div></div></details>
           </div>
           <div class="ActivityCardChrome">
-            <div class="DisclosureSection">
-              <div class="DisclosureSectionLabel">Work time 12 min · 1.2 M tokens</div>
-            </div>
-            <div class="DisclosureSection">
-              <div class="DisclosureSectionLabel">Show technical log</div>
-            </div>
+            <details class="DisclosureSection"><summary>Work time 12 min · 1.2 M tokens</summary>
+              <div class="DisclosureSectionContent"><span>Agent 7:00 · Tools 2:00</span><span>Provider generation 1:00 · Waiting for you 2:00</span><span>Failed attempts 1</span><span>Input 200 K · Output 100 K · Cache write 100 K · Cache read 800 K</span></div>
+            </details>
+            <details class="DisclosureSection"><summary>Show technical log</summary>
+              <div class="DisclosureSectionContent"><button class="InlineActionButtonStyle" type="button">Copy log</button><div class="AgentTranscriptTurnView">The transcript replay retains complete tool results, artifact paths and fingerprints.</div></div>
+            </details>
           </div>
         </div>
       </div>

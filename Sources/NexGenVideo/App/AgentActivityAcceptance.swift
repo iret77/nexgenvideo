@@ -454,7 +454,7 @@ enum AgentActivityAcceptance {
         guard let statusWindow = controller.window else { throw Failure("The editor window is unavailable") }
         // Each section replaces the Activity tab inside the same panel; the Activity tab brings the live status back.
         for (utility, content) in [("sessions", "agent.sessions.new"), ("decisions", "agent.decisions.list"),
-                                   ("diagnostics", "agent.diagnostics.transcript")] {
+                                   ("diagnostics", "agent.diagnostics.overview")] {
             let tab = "agent.\(utility)"
             try await openActivity(editor: editor, in: statusWindow, evidenceURL: evidenceURL, scale: scale)
             guard let window = utilityWindow("agent.live.title"), let flyout = window.contentView else {

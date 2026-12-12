@@ -1,0 +1,144 @@
+import Foundation
+import Testing
+@testable import NexGenVideo
+
+@Suite("Production activity decisions and diagnostics")
+struct ProductionActivityHistoryTests {
+    private func call(_ id: String, _ path: String, failed: Bool) -> [AgentMessage] {
+        [AgentMessage(role: .assistant, blocks: [.toolUse(id: id, name: "Write", inputJSON: "{\"file_path\":\"\(path)\"}")]),
+         AgentMessage(role: .user, blocks: [.toolResult(toolUseId: id, content: [.text(failed ? "Structural rejection" : "Written")], isError: failed)])]
+    }
+
+    @Test("A success at another write target does not resolve a rejected save")
+    func retryTarget() throws {
+        let first = call("first", "treatment/current.md", failed: true)
+        let other = call("other", "brief.yaml", failed: false)
+        let unresolved = DiagnosticsProjection(messages: first + other)
+        #expect(unresolved.problems.count == 1)
+        #expect(unresolved.problems.first?.resolved == false)
+        let resolved = DiagnosticsProjection(messages: first + other + call("retry", "treatment/current.md", failed: false))
+        #expect(resolved.problems.count == 1)
+        #expect(resolved.problems.first?.resolved == true)
+        #expect(resolved.problems.first?.detail == "Structural rejection")
+    }
+
+    @Test("A host rejection and tool failure of one call count once")
+    func oneProblemPerCall() {
+        var sequence = call("first", "treatment/current.md", failed: true)
+        sequence.append(AgentMessage(role: .assistant, blocks: [], hostStateRecords: [.init(toolUseID: "first",
+            state: .writeRejected, phase: "treatment", toolName: "Write", action: .agentCorrection,
+            artifactPath: "treatment/current.md", byteComparison: .unchanged, previousSHA256: nil, currentSHA256: nil)]))
+        #expect(DiagnosticsProjection(messages: sequence).problems.count == 1)
+    }
+
+    @Test("Only a matching second attempt marks a rejected step retried and Now stays current")
+    func stepIdentity() {
+        let now = Date(timeIntervalSince1970: 100)
+        var events = AgentActivityEvent.startingCall(id: "first", tool: "Write", inputJSON: #"{"file_path":"treatment/current.md"}"#, at: now, in: [])
+        events = AgentActivityEvent.completingCall(id: "first", tool: "Write", failed: true, continuesTurn: true,
+            detail: "Missing beat", at: now, in: events)
+        #expect(AgentActivityEvent.currentStep(events) == "Planning the next step")
+        #expect(events.first(where: \.rejected)?.detail == "Missing beat")
+        events = AgentActivityEvent.startingCall(id: "other", tool: "Write", inputJSON: #"{"file_path":"brief.yaml"}"#, at: now, in: events)
+        #expect(events.first(where: \.rejected)?.retried == false)
+        events = AgentActivityEvent.startingCall(id: "retry", tool: "Write", inputJSON: #"{"file_path":"treatment/current.md"}"#, at: now, in: events)
+        #expect(events.first(where: \.rejected)?.retried == true)
+        #expect(AgentActivityEvent.currentStep(events) == "Writing · current.md")
+        let center = PhaseWorkActivity.resolve(phase: "treatment", hostRun: nil, agentTaskPhase: "treatment",
+            agentEvents: events, agentStartedAt: now)
+        #expect(center?.step == "Writing · current.md")
+    }
+
+    @Test("Finishing one parallel call keeps the other call as the current step")
+    func parallelStep() {
+        let now = Date(timeIntervalSince1970: 100)
+        var events = AgentActivityEvent.startingCall(id: "one", tool: "Read", inputJSON: #"{"file_path":"brief.yaml"}"#, at: now, in: [])
+        events = AgentActivityEvent.startingCall(id: "two", tool: "Read", inputJSON: #"{"file_path":"treatment.md"}"#, at: now, in: events)
+        events = AgentActivityEvent.completingCall(id: "two", tool: "Read", failed: false, continuesTurn: true, detail: nil, at: now, in: events)
+        #expect(AgentActivityEvent.currentStep(events) == "Reading · brief.yaml")
+    }
+
+    private func decision(_ selections: [AgentChoiceRecord.Selection], scope: String? = nil) -> AgentMessage {
+        AgentMessage(role: .user, blocks: [], userPresentation: .init(choiceRecord: .init(selections: selections,
+            attachmentNames: [], confirmed: false, dialogTitle: "Video setup", phase: "brief", scope: scope), typedText: nil))
+    }
+
+    @Test("Question identity preserves sibling answers, previous values and one-off scope")
+    func decisionIdentity() throws {
+        let first = decision([.init(label: "Video model", values: ["Model A"], questionKey: "video"),
+            .init(label: "Preview", values: ["Draft"], questionKey: "preview"),
+            .init(label: "Cut handles", values: ["One second"], questionKey: "handles")])
+        let second = decision([.init(label: "Video model", values: ["Model B"], questionKey: "video")])
+        let oneOff = decision([.init(label: "Video model", values: ["Model C"], questionKey: "video")], scope: "oneOff")
+        let note = decision([.init(label: "Video model", values: [], questionKey: "video", userText: "Seedance oder Minimax H3?")])
+        let answers = DecisionHistoryProjection(messages: [first, second, oneOff, note]).answers
+        #expect(answers.count == 4)
+        let video = try #require(answers.first { $0.id == "brief|video" })
+        #expect(video.values == ["Model B"])
+        #expect(video.history == ["Model A"])
+        #expect(video.userNotes == ["Seedance oder Minimax H3?"])
+        #expect(answers.first { $0.id == "brief|preview" }?.values == ["Draft"])
+        #expect(answers.first { $0.scope == "oneOff" }?.values == ["Model C"])
+        #expect(answers.first { $0.scope == "oneOff" }?.canEdit == false)
+    }
+
+    @MainActor
+    @Test("Independent agent questions with default or reused section IDs never overwrite each other")
+    func dialogQuestionIdentity() throws {
+        func message(_ title: String, _ label: String, sectionID: String?) throws -> AgentMessage {
+            var section: [String: Any] = ["label": label, "options": [["id": "yes", "label": "Yes"], ["id": "no", "label": "No"]]]
+            if let sectionID { section["id"] = sectionID }
+            let dialog = try AgentDialog.parse(["title": title, "sections": [section]])
+            let response = AgentService.dialogResponse(from: dialog,
+                result: .init(selectedLabels: [dialog.sections[0].id: ["Yes"]], toggles: [:], direction: ""), phase: "brief")
+            return AgentMessage(role: .user, blocks: [], userPresentation: response.presentation)
+        }
+        let sectionIDs: [String?] = [nil, "style"]
+        for id in sectionIDs {
+            let first = try message("Story choice", "Keep the ending?", sectionID: id)
+            let second = try message("Visual choice", "Keep the lighting?", sectionID: id)
+            let answers = DecisionHistoryProjection(messages: [first, second]).answers
+            #expect(answers.map(\.label) == ["Keep the ending?", "Keep the lighting?"])
+            #expect(answers.allSatisfy { $0.values == ["Yes"] && $0.history.isEmpty })
+        }
+    }
+
+    @Test("Old choice records decode without context and only host task titles are omitted")
+    func legacyRecords() throws {
+        let legacy = try JSONDecoder().decode(AgentChoiceRecord.self,
+            from: Data(#"{"selections":[{"label":"Video model","values":["Seedance oder Minimax H3?"]}],"attachmentNames":[],"confirmed":false}"#.utf8))
+        let message = AgentMessage(role: .user, blocks: [], userPresentation: .init(choiceRecord: legacy, typedText: nil))
+        let task = AgentMessage(role: .user, blocks: [], userPresentation: .init(choiceRecord: .init(
+            selections: [.init(label: "Task", values: ["Continue Production Design"])], attachmentNames: [], confirmed: true), typedText: nil))
+        let result = DecisionHistoryProjection(messages: [message, task]).answers
+        #expect(result.count == 1)
+        #expect(result.first?.phase == nil)
+        #expect(result.first?.value == "Video model: Seedance oder Minimax H3?")
+    }
+
+    @Test("Recorded outcomes and note states survive diagnostic grouping without implying readiness")
+    func recordedNotes() {
+        let message = AgentMessage(role: .assistant, blocks: [.toolUse(id: "summary", name: "show_result_summary",
+            inputJSON: #"{"title":"Audio interpreted","outcome":"done","facts":[{"kind":"tempo","label":"Tempo","value":"112 BPM","state":"ok"},{"kind":"structure","label":"Sections","value":"1:51 by alignment only","state":"attention"},{"kind":"note","label":"Music understanding","value":"Not available","state":"info"}]}"#)])
+        let projection = DiagnosticsProjection(messages: [message])
+        #expect(projection.notes.first?.summary.outcome == .done)
+        #expect(projection.notes.first?.summary.facts.map(\.state) == [.attention, .info])
+        #expect(projection.notes.first?.summary.facts.first?.value == "1:51 by alignment only")
+        #expect(projection.checks.first?.summary.facts.map(\.label) == ["Tempo"])
+        #expect(projection.status == "No open problems · 0 resolved · 2 notes")
+    }
+
+    @Test("Approvals, changes and reopen keep their version and verbatim reason")
+    func approvalHistory() {
+        func event(_ state: AgentHostStateRecord.State, phase: String, path: String?, note: String?) -> AgentMessage {
+            AgentMessage(role: .assistant, blocks: [], hostStateRecords: [.init(state: state, phase: phase,
+                toolName: "phase_decision", action: .none, artifactPath: path, byteComparison: nil,
+                previousSHA256: nil, currentSHA256: nil, note: note)])
+        }
+        let results = DecisionHistoryProjection(messages: [
+            event(.approved, phase: "treatment", path: "treatment/v2.md", note: nil),
+            event(.declined, phase: "treatment", path: nil, note: "Keep the cause visible."),
+            event(.rewound, phase: "storyboard", path: nil, note: "Change the camera plan.")]).answers
+        #expect(results.map(\.value) == ["Approved v2", "Changes requested: Keep the cause visible.", "Reopened: Change the camera plan."])
+    }
+}

@@ -10,7 +10,7 @@ struct AgentActivityStatusTests {
     func phaseContinuationTitle() {
         let continuation = AgentTaskActivityPresentation(task: .init(title: "Continue References", phase: "bible"))
         #expect(continuation.title == "Continue References")
-        #expect(continuation.expectedResult == "Result: References for approval")
+        #expect(continuation.expectedResult == "Prepare References for review")
         let specific = AgentTaskActivityPresentation(task: .init(title: "Continue Bible images", phase: "bible"))
         #expect(specific.title == "Continue Bible images · References")
         let otherPhase = AgentTaskActivityPresentation(task: .init(title: "Continue Bible", phase: "shotlist"))
@@ -27,7 +27,7 @@ struct AgentActivityStatusTests {
         #expect(!success.localizedCaseInsensitiveContains("finished"))
         #expect(AgentActivityEvent.toolCompletionLabel(tool: "list_models", failed: false, continuesTurn: false) == nil)
         #expect(AgentActivityEvent.toolCompletionLabel(tool: "mcp__nexgen__list_models", failed: true,
-            continuesTurn: true) == "Listing generation models · failed")
+            continuesTurn: true) == "Planning the next step")
     }
 
     @Test("Task identity and phase come from the host work order, not the latest tool")
@@ -42,7 +42,7 @@ struct AgentActivityStatusTests {
         ])
         let presentation = AgentTaskActivityPresentation(messages: [request, tool], phase: "render")
         #expect(presentation.title == "Complete missing Bible images · References")
-        #expect(presentation.expectedResult == "Result: References for approval")
+        #expect(presentation.expectedResult == "Prepare References for review")
         let activity = AgentTranscriptProjection.turns(messages: [request, tool], isStreaming: true)
             .flatMap(\.items).compactMap { item -> AgentActivity? in
                 guard case .activity(let value) = item else { return nil }
@@ -94,7 +94,7 @@ struct AgentActivityStatusTests {
         events = AgentActivityEvent.appending(.init(at: start.addingTimeInterval(1), label: "Read project"), to: events)
         #expect(events == [.init(at: start, label: "Read project")])
         for index in 0..<10 {
-            events = AgentActivityEvent.appending(.init(at: start, label: "Step \(index)"), to: events)
+            events = AgentActivityEvent.appending(.init(at: start, label: "Step \(index)"), to: events, limit: 8)
         }
         #expect(events.count == 8)
         #expect(events.last?.label == "Step 9")

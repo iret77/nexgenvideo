@@ -99,7 +99,7 @@ struct PhaseWorkActivity: Equatable {
                 progress: .reported(completed: hostRun.completedUnitCount, total: hostRun.totalUnitCount))
         }
         guard agentWorks else { return nil }
-        return PhaseWorkActivity(phase: phase, source: .agent, step: agentEvents.last?.label,
+        return PhaseWorkActivity(phase: phase, source: .agent, step: AgentActivityEvent.currentStep(agentEvents),
             startedAt: agentStartedAt, canStop: true)
     }
 

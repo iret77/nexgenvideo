@@ -42,6 +42,7 @@ struct ProjectCockpitView: View {
     @State private var treatmentVersion: Int?
     @State private var dockContentHeight: CGFloat = AppTheme.Spacing.none
     @State private var packSurfaceRequest = UUID()
+    @State private var dockVisibilityID = UUID()
     var production = false
 
     var body: some View {
@@ -198,6 +199,8 @@ struct ProjectCockpitView: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(height: min(dockContentHeight, dockMaximumHeight))
                 .clipped()
+                .onAppear { editor.productionDecisionDockOwners.insert(dockVisibilityID) }
+                .onDisappear { editor.productionDecisionDockOwners.remove(dockVisibilityID) }
                 .background {
                     if GenerationBatchReviewSelfTest.isRequested || WorkspaceUIAcceptance.isRequested || MusicvideoHostFlowAcceptance.isRequested {
                         AppRelaunchClickProbe(identifier: "production.dock")

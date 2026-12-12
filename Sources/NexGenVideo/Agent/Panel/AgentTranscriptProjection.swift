@@ -43,7 +43,7 @@ struct AgentTaskActivityPresentation: Equatable {
     init(task: AgentTurnActivity?) {
         let phaseLabel = task?.phase.map(PhaseDisplay.label)
         title = Self.title(task?.title ?? String(localized: "Project task"), phase: phaseLabel)
-        expectedResult = phaseLabel.map { String(localized: "Result: \($0) for approval") }
+        expectedResult = phaseLabel.map { String(localized: "Prepare \($0) for review") }
     }
 
     init(messages: [AgentMessage], phase: String?) {
@@ -54,7 +54,7 @@ struct AgentTaskActivityPresentation: Equatable {
         let phaseLabel = (taskRecord == nil ? phase : taskPhase).map(PhaseDisplay.label)
         title = Self.title(task ?? (phaseLabel == nil ? String(localized: "Project task") : String(localized: "Continue production")),
             phase: phaseLabel)
-        expectedResult = phaseLabel.map { String(localized: "Result: \($0) for approval") }
+        expectedResult = phaseLabel.map { String(localized: "Prepare \($0) for review") }
     }
 
     private static func title(_ task: String, phase: String?) -> String {
@@ -460,6 +460,14 @@ enum AgentTranscriptProjection {
 
     static func isResultSummary(_ name: String) -> Bool {
         ToolRunPresentation.baseName(for: name) == ToolName.showResultSummary.rawValue
+    }
+
+    static func finishedResults(messages: [AgentMessage], isStreaming: Bool) -> [AgentLastResult] {
+        let turns = splitIntoTurns(messages)
+        return turns.enumerated().compactMap { index, turn in
+            guard !(isStreaming && index == turns.count - 1) else { return nil }
+            return lastResult(messages: turn, isStreaming: false)
+        }
     }
 
     /// The newest finished turn's answer; the running turn never reads as its own result.
