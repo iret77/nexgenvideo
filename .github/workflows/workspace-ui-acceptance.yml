@@ -15,7 +15,7 @@ on:
         description: Native workspace cases to verify
         required: false
         type: choice
-        options: [all, generationbatch, filmflow, ledger, captionrevision, exportformats, exportrecovery, layeredtimeline, timelineediting, frames, filmreview, corefilmreview, activity, planning, genericnle, medialibrary, animationaudio, manualgeneration, performance, performanceroles, textcaptions, generationrecovery, appnle, mediabrowser, sourceoperations, manualvideomodes, chronologynegative, sanitynegative, animatedstill, aienhanced, framecontinuation, nativeextension]
+        options: [all, modelchoice, generationbatch, filmflow, ledger, captionrevision, exportformats, exportrecovery, layeredtimeline, timelineediting, frames, filmreview, corefilmreview, activity, planning, genericnle, medialibrary, animationaudio, manualgeneration, performance, performanceroles, textcaptions, generationrecovery, appnle, mediabrowser, sourceoperations, manualvideomodes, chronologynegative, sanitynegative, animatedstill, aienhanced, framecontinuation, nativeextension]
         default: all
       runtime_artifact:
         description: Existing same-source runtime artifact; empty builds once

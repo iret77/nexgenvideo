@@ -126,8 +126,35 @@ enum ProjectModelRouting {
         }
     }
 
+    static func alternatives(to proposedID: String, for task: GenerationTask, choices: [String], index: ModelCatalogIndex) -> [String] {
+        let ranked = ModelShortlist.rank(task: task,
+            requirements: ModelRequirements(tags: ModelSetupHeuristic.fitTags),
+            candidates: choices.filter { $0 != proposedID }.compactMap { index.listing($0)?.candidate(for: task) },
+            profileTier: nil, order: .evidenceFirst).rankedIDs
+        var families = Set([index.listing(proposedID)?.identity.familyKey].compactMap { $0 })
+        var diverse: [String] = []
+        for id in ranked {
+            if let family = index.listing(id)?.identity.familyKey, families.insert(family).inserted { diverse.append(id) }
+        }
+        return Array((diverse + ranked.filter { !diverse.contains($0) }).prefix(3))
+    }
+
     static func displayName(_ id: String, index: ModelCatalogIndex) -> String {
-        index.listing(id)?.displayName ?? ModelCatalog.deriveLogicalId(id)
+        guard let listing = index.listing(id) else { return ModelCatalog.deriveLogicalId(id) }
+        let duplicates = index.overview.listings.filter { $0.displayName.localizedCaseInsensitiveCompare(listing.displayName) == .orderedSame }
+        guard duplicates.count > 1 else { return listing.displayName }
+        func qualifier(_ item: ModelListing) -> String {
+            let providers = index.tags[item.id]?.providers.map(\.displayName).sorted().joined(separator: ", ")
+            return [item.identity.variantLabel, providers].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        }
+        let detail = qualifier(listing)
+        if !detail.isEmpty, duplicates.filter({ qualifier($0) == detail }).count == 1 {
+            return "\(listing.displayName) · \(detail)"
+        }
+        let ordered = duplicates.sorted { $0.id < $1.id }
+        let position = (ordered.firstIndex(where: { $0.id == id }) ?? 0) + 1
+        let route = ModelCatalog.deriveLogicalId(id).split(separator: "/").map { $0.replacingOccurrences(of: "-", with: " ") }.joined(separator: " · ")
+        return "\(listing.displayName) · \(route) (\(position))"
     }
 
     static func explanation(_ problem: ProjectModelRoute.Problem, task: GenerationTask) -> String {
