@@ -65,6 +65,13 @@ enum WorkspaceUIAcceptance {
                     } catch { fail("Agent result acceptance: " + error.localizedDescription, scale: scale) }
                 case "storyboard": await captureStoryboardReview(evidenceURL: evidenceURL, scale: scale)
                 case "planning": await captureProductionPlanning(evidenceURL: evidenceURL, scale: scale)
+                case "decisions":
+                    do {
+                        let name = "scale-\(Int((scale * 100).rounded()))-decisions"
+                        var result = try await ProductionDecisionOwnerAcceptance.run(output: evidenceURL.appendingPathComponent(name), scale: scale)
+                        result["evidenceDirectory"] = name
+                        emit("production-decisions-owner", scale: scale, fields: result)
+                    } catch { fail("Production decisions: " + error.localizedDescription, scale: scale) }
                 case "aienhanced", "framecontinuation", "nativeextension":
                     do {
                         let name = "scale-\(Int((scale * 100).rounded()))-source-" + scenario
@@ -2812,7 +2819,7 @@ extension WorkspaceUIAcceptance {
             "resetApprovalsMarked": [approvedBible, approvedTreatment].allSatisfy {
                 text($0).contains("Reset by a later revision.") && !reviewOffered($0)
             },
-            "revisionNamesResetApprovals": text(rewound).contains("Revising from \(PhaseDisplay.label("treatment"))")
+            "revisionNamesResetApprovals": text(rewound).contains("Reopened \(PhaseDisplay.label("treatment"))")
                 && text(rewound).contains("Reset approvals: \(["treatment", "storyboard", "bible"].map(PhaseDisplay.label).joined(separator: ", "))"),
             "rejectedFirstWriteNotUnverified": text(rejectedShotlist).hasPrefix("\(shotList) not saved")
                 && text(rejectedShotlist).contains("No earlier version exists yet.")
@@ -3050,12 +3057,12 @@ extension WorkspaceUIAcceptance {
             revisedStoryboardSHA256 = try FileDigest.sha256(of: dataRoot.appendingPathComponent(StoryboardV2.currentPath))
         } catch { reject("could not revise the Storyboard during review: \(error.localizedDescription)") }
         await editor.refreshEngineState()
-        let changedBlocker = "This revision changed. Request a new approval for the updated artifact."
+        let changedBlocker = "This request is out of date"
         func changeIsMarked() -> Bool {
             guard editor.agentService.pendingGateApproval?.id == approval.id else { return false }
             guard showsStoryboard(revised.fingerprint) else { return false }
-            guard state("agent.gate.approve") == false else { return false }
-            return text("agent.gate.approve") == changedBlocker
+            guard shown("agent.gate.approve") == nil, state("agent.gate.dismiss") == true else { return false }
+            return text("agent.gate.title") == changedBlocker
         }
         var changeMarked = false
         if revised.fingerprint != requested.fingerprint, revisedStoryboardSHA256 != requestedStoryboardSHA256 {
@@ -3075,10 +3082,10 @@ extension WorkspaceUIAcceptance {
             guard showsStoryboard(revised.fingerprint) else { return false }
             return findProbe(in: host, identifier: "agent.gate.open") == nil
         }
-        await activate("agent.gate.decline", "Not yet could not be clicked")
+        await activate("agent.gate.dismiss", "Dismiss could not be clicked")
         let declined = await waitUntil(timeout: .seconds(5), declinedFromStoryboard)
         guard declined else {
-            reject("Not yet did not resolve the approval while the Storyboard stayed open")
+            reject("Dismiss did not resolve the stale request while the Storyboard stayed open")
         }
         let gatesRead = try? Data(contentsOf: gatesURL)
         let savedRead = try? treeSnapshot(at: projectURL)

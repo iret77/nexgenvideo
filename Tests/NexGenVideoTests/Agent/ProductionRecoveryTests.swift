@@ -531,7 +531,7 @@ struct ProductionRecoveryTests {
     func revisionDecision() {
         let approval = GateApproval(phase: "storyboard", action: .rewind(gatesSHA256: "old", phases: ["storyboard", "bible"]))
         #expect(approval.isRewind)
-        #expect(approval.decisionTitle == "Revise from Storyboard")
+        #expect(approval.decisionTitle == "Reopen Storyboard")
         #expect(approval.scoped(to: UUID()).action == approval.action)
         #expect(!approval.matchesRequest(GateApproval(phase: "storyboard")))
     }

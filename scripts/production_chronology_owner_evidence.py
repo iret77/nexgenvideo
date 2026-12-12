@@ -93,10 +93,11 @@ def validate(output):
         require(any(x.get("kind") == "verified-state" and x.get("label") == "chronology repaired " + row["defect"]
                     for x in observations), "The actual native correction was not observed")
     inputs = [x for x in observations if x.get("kind") == "text"]
-    require(len([x for x in inputs if x.get("field", {}).get("id") == "story.prose.input.Revise treatment"]) == 6,
+    require(len([x for x in inputs if x.get("field", {}).get("id") == "production.note.field"]) == 6,
             "Native Treatment revision text was not actually entered six times")
     pointers = [x.get("id") for x in observations if x.get("kind") == "pointer"]
-    require(pointers.count("story.prose.action.Revise treatment") == 6, "Revision buttons were not actually clicked")
+    require(pointers.count("production.changes") == 6 and pointers.count("production.note.send") == 6,
+            "Revision decisions were not opened and sent through the bar")
     require(pointers.count("pipeline.overview.approve.treatment") == 3, "Repairs were not natively approved")
     require(pointers.count("pipeline.overview.dock.diagnostics") == 3, "Refusals were not actually inspected")
     menus = [x for x in observations if x.get("kind") == "menu"]

@@ -702,7 +702,8 @@ Diagnostics; the task model and reply target in AI activity. Reply drafting uses
           </div>
         </div>
         <div class="AgentPanelViewFooter">
-          <button type="button" class="CapsuleButtonStyle" data-size="small">Reply to Treatment v1 ready for review</button>
+          <button type="button" class="CapsuleButtonStyle" data-size="small" disabled aria-describedby="treatment-reply-blocker-a">Reply to Treatment v1 ready for review</button>
+          <div class="AgentActivityHint" id="treatment-reply-blocker-a">Resolve the Treatment decision before sending a reply.</div>
           <button type="button" class="CapsuleButtonStyle" disabled>Choose a task <span aria-hidden="true">⌄</span>
           </button>
           <div class="AgentActivityHint">
@@ -878,7 +879,8 @@ Diagnostics; the task model and reply target in AI activity. Reply drafting uses
           </div>
         </div>
         <div class="AgentPanelViewFooter">
-          <button type="button" class="CapsuleButtonStyle" data-size="small">Reply to Treatment v1 ready for review</button>
+          <button type="button" class="CapsuleButtonStyle" data-size="small" disabled aria-describedby="treatment-reply-blocker-b">Reply to Treatment v1 ready for review</button>
+          <div class="AgentActivityHint" id="treatment-reply-blocker-b">Resolve the Treatment decision before sending a reply.</div>
           <button type="button" class="CapsuleButtonStyle" disabled>Choose a task <span aria-hidden="true">⌄</span>
           </button>
           <div class="AgentActivityHint">
@@ -1026,7 +1028,7 @@ Diagnostics; the task model and reply target in AI activity. Reply drafting uses
         <span aria-hidden="true">⇧</span>Export</button>
     </div>
   </div>
-  <figcaption class="caption">C · Production Design has no artifact yet. <code>EditorSplitViewController</code> columns with <code>PanelHostingController</code> insets, <code>ProductionWorkspaceSidebar</code> (Workflow / Sources <code>SegmentedTabBar</code>, <code>WorkflowProgressHeader</code>, <code>PipelinePanelView.workflowRow</code> and <code>PhaseStatusGlyph</code>), <code>ProjectCockpitView</code> (phase, <code>ValueChip</code> and Settings), <code>PipelinePanelView.phaseDock</code> and <code>WorkbenchStatusBar</code> (Budget, AI with pending count when applicable, Export). <code>ProductionInspectorView</code> hosts <code>AgentPanelView</code> (AI activity header, More, Close and divider) and <code>AgentActivityTabBar</code>. <code>WorkspaceStateView(title:message:systemImage:)</code> supplies the centred symbol, title and message. <code>DecisionBar</code> uses <code>DecisionBarLayout</code>, <code>DecisionInfoButton</code> and regular <code>CapsuleButtonStyle</code> actions. Add direction opens the field in B. <code>AgentLiveStatusView</code> shows idle status and <code>ActionMenuLabel</code> offers Choose a task in the regular secondary button.</figcaption>
+  <figcaption class="caption">C · Production Design has no artifact yet. The ◐ is a stand-in for the native current-phase SF Symbol. <code>EditorSplitViewController</code> columns with <code>PanelHostingController</code> insets, <code>ProductionWorkspaceSidebar</code> (Workflow / Sources <code>SegmentedTabBar</code>, <code>WorkflowProgressHeader</code>, <code>PipelinePanelView.workflowRow</code> and <code>PhaseStatusGlyph</code>), <code>ProjectCockpitView</code> (phase, <code>ValueChip</code> and Settings), <code>PipelinePanelView.phaseDock</code> and <code>WorkbenchStatusBar</code> (Budget, AI with pending count when applicable, Export). <code>ProductionInspectorView</code> hosts <code>AgentPanelView</code> (AI activity header, More, Close and divider) and <code>AgentActivityTabBar</code>. <code>WorkspaceStateView(title:message:systemImage:)</code> supplies the centred symbol, title and message. <code>DecisionBar</code> uses <code>DecisionBarLayout</code>, <code>DecisionInfoButton</code> and regular <code>CapsuleButtonStyle</code> actions. Add direction opens the field in B. <code>AgentLiveStatusView</code> shows idle status and <code>ActionMenuLabel</code> offers Choose a task in the regular secondary button.</figcaption>
 </figure>
 <figure data-mock="D">
   <div class="ProductionWorkbenchView stage wide">

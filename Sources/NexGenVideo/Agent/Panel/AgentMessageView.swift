@@ -125,7 +125,7 @@ private struct AgentHostStateView: View {
     }
 
     private var reason: String? {
-        guard state.record.state == .rewound || state.record.state == .declined,
+        guard [.rewound, .declined].contains(state.record.state),
               let note = state.record.note?.trimmingCharacters(in: .whitespacesAndNewlines),
               !note.isEmpty else { return nil }
         return note
@@ -151,9 +151,9 @@ private struct AgentHostStateView: View {
         case .approvalFailed: String(localized: "\(phase) not approved")
         case .declined:
             state.record.resetPhases == nil
-                ? String(localized: "\(phase) approval postponed")
+                ? state.record.note == nil ? String(localized: "\(phase) approval postponed") : String(localized: "\(phase) changes requested")
                 : String(localized: "\(phase) revision declined")
-        case .rewound: String(localized: "Revising from \(phase)")
+        case .rewound: String(localized: "Reopened \(phase)")
         }
     }
 
@@ -226,10 +226,10 @@ private struct AgentHostStateView: View {
             }
         case .declined:
             state.record.resetPhases == nil
-                ? String(localized: "You chose Not yet. Nothing was approved.")
-                : String(localized: "You chose Not yet. Approved work stays approved.")
+                ? state.record.note == nil ? String(localized: "You chose Later. Nothing was approved.") : String(localized: "You requested changes. Nothing was approved.")
+                : String(localized: "You kept the approved work.")
         case .rewound:
-            String(localized: "You allowed this revision. Reset approvals: \(resetPhaseList).")
+            String(localized: "You reopened this phase. Reset approvals: \(resetPhaseList).")
         }
     }
 

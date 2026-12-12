@@ -8,7 +8,7 @@ extension PipelinePhasePresentation {
         case .running: .running
         case .approved: .done
         case .outdated, .needsRevision: .failed
-        case .ready: .needsApproval
+        case .ready, .question: .needsApproval
         case .checking, .waiting, .incomplete: .current
         case .upcoming: .notStarted
         }
@@ -17,7 +17,8 @@ extension PipelinePhasePresentation {
     /// The word beside a workflow row. Only the current phase or one that needs the user carries one.
     func rowWord(phase: String) -> String? {
         switch self {
-        case .ready: String(localized: "Approve")
+        case .ready: String(localized: "Review")
+        case .question: String(localized: "Answer")
         case .incomplete: String(localized: "Incomplete")
         case .checking: String(localized: "Checking…")
         case .waiting: String(localized: "Waiting")
@@ -36,7 +37,7 @@ extension PipelinePhasePresentation {
     /// The state chip beside the shown phase's name.
     var chipText: String {
         switch self {
-        case .ready: String(localized: "Needs approval")
+        case .ready: String(localized: "Ready for review")
         case .running: String(localized: "AI working")
         case .upcoming: String(localized: "Not started")
         default: label
@@ -64,6 +65,7 @@ extension EditorViewModel {
                     .map(PhaseControlReadiness.busy) ?? readiness.mutation,
                 approval: readiness.approval),
             settled: readiness.settled, saving: false) : nil
+        if isCurrent, !running, agentService.pendingDialog != nil { return .question }
         return .resolve(phase: phase, isCurrent: isCurrent, isRunning: running, checking: layout?.checking == true,
                         waiting: layout?.waiting == true, ready: isCurrent && readiness.approval.isReady)
     }

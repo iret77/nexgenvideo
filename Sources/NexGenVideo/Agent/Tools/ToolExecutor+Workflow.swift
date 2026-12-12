@@ -202,7 +202,7 @@ extension ToolExecutor {
 
     // MARK: - Read-only state
 
-    func getProjectState(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
+    func getProjectState(_ editor: EditorViewModel, _ args: [String: Any], origin: ToolCallOrigin = .direct) throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
         let data = try NativeCockpitReader.stateJSON(dataRoot: root, activePack: activePluginFor(dataRoot: root),
             workflow: resolvedWorkflow(dataRoot: root, editor: editor))
@@ -210,6 +210,13 @@ extension ToolExecutor {
             throw ToolError("Project state could not be read.")
         }
         state["execution_input_contract"] = PipelineExecutionIdentifierContract.discovery
+        let decisions = editor.agentService.takeExternalGateDecisions(origin: origin, dataRoot: root)
+        state["gate_decisions"] = decisions.map { decision -> [String: Any] in
+            var item: [String: Any] = ["request_id": decision.requestID, "phase": decision.phase,
+                "decision": decision.decision, "message": decision.message]
+            if let note = decision.note { item["note"] = note }
+            return item
+        }
         return try jsonResult(state)
     }
 
@@ -1434,6 +1441,9 @@ extension ToolExecutor {
     ) throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
         let target = try args.requireString("target_phase")
+        guard let reason = args.string("reason")?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty else {
+            throw ToolError("rewind was not shown to the user: `reason` is required. State the concrete content change in \(target) and why it is needed, then call rewind again.")
+        }
         let declaration = try mutationPackDeclaration(editor, dataRoot: root)
         try requirePhaseIdle(editor, dataRoot: root)
         _ = try ProjectPackGate.requireLiveMutation(projectURL: FrameInventory.projectHome(of: root),
@@ -1461,7 +1471,7 @@ extension ToolExecutor {
         }
         let hash = try FileDigest.sha256(of: PipelineLayout.url(PipelineLayout.gatesFile, in: root))
         let request = try editor.agentService.requestGateApproval(GateApproval(
-            phase: target, notes: args.string("reason"), dataRoot: root,
+            phase: target, notes: reason, dataRoot: root,
             action: .rewind(gatesSHA256: hash, phases: affected),
             declaredPack: declaration.packName, declaredBinding: declaration.binding,
             declaredProductionContract: declaration.productionContract,

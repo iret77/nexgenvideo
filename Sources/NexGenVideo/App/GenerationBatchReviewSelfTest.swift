@@ -641,9 +641,9 @@ enum GenerationBatchReviewSelfTest {
         }
     }
 
-    private static func batch(
+    static func batch(
         package: GenerationPackageV1,
-        purposes: [String]
+        purposes: [String], phase: String? = nil
     ) throws -> GenerationBatch {
         let items = purposes.map { purpose in
             GenerationBatch.Item(
@@ -655,19 +655,19 @@ enum GenerationBatchReviewSelfTest {
         return try GenerationBatch(payload: .init(
             nonce: UUID(),
             projectKey: package.payload.binding.projectKey,
-            phase: nil,
+            phase: phase,
             items: items
         ))
     }
 
-    private static func present(_ batch: GenerationBatch, editor: EditorViewModel) throws {
+    static func present(_ batch: GenerationBatch, editor: EditorViewModel) throws {
         let recoveries = Dictionary(uniqueKeysWithValues: batch.payload.items.map { item in
             (item.id, GenerationBatchRecovery(options: []) { _, _ in item.package })
         })
         try editor.generationBatchCoordinator.present(batch, recoveries: recoveries)
     }
 
-    private static func package(editor: EditorViewModel, priced: Bool) async throws -> GenerationPackageV1 {
+    static func package(editor: EditorViewModel, priced: Bool) async throws -> GenerationPackageV1 {
         if editor.workingRoot == nil {
             let project = FileManager.default.temporaryDirectory.appendingPathComponent("batch-review-\(UUID().uuidString).ngv")
             try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)

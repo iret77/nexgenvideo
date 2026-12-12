@@ -916,7 +916,7 @@ final class ToolExecutor {
         }.value
     }
 
-    private func currentArtifactURL(phase: String, dataRoot: URL, declaredPack: String?) -> URL? {
+    func currentArtifactURL(phase: String, dataRoot: URL, declaredPack: String?) -> URL? {
         let relative: String?
         if let editor {
             do {
@@ -949,6 +949,10 @@ final class ToolExecutor {
             } catch { return nil }
         }
         switch phase {
+        case "project_init": relative = PipelineLayout.projectFile
+        case "sanity": relative = PipelineLayout.sanityReportFile
+        case "frames": relative = PipelineLayout.framesManifestFile
+        case "render": relative = PipelineLayout.renderManifestFile(phase: "final")
         case "analysis":
             return AudioProjectLayout.expectedAnalysisArtifactURL(dataRoot: dataRoot)
         case "brief": relative = PipelineLayout.briefFile
@@ -1083,7 +1087,7 @@ final class ToolExecutor {
         case .deleteMedia:   return try deleteMedia(editor, args)
         case .deleteFolder:  return try deleteFolder(editor, args)
         case .sendFeedback:  return try await sendFeedback(editor, args)
-        case .getProjectState:      return try getProjectState(editor, args)
+        case .getProjectState:      return try getProjectState(editor, args, origin: origin)
         case .listPhases:           return try listPhasesTool(editor, args)
         case .getBible:             return try getBible(editor, args)
         case .runSanity:            return try runSanityTool(editor, args)
