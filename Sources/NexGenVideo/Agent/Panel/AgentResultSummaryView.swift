@@ -73,12 +73,30 @@ struct AgentResultOutcomeBadge: View {
     }
 }
 
+extension AgentResultSummary.Fact {
+    var displayValue: String {
+        if kind == .file, value.contains("/") {
+            let name = URL(fileURLWithPath: value).deletingPathExtension().lastPathComponent
+            if name.range(of: #"^v[0-9]+$"#, options: .regularExpression) != nil { return name }
+            return DecisionHistoryProjection.words(name)
+        }
+        return DecisionHistoryProjection.words(value)
+    }
+    var displayLabel: String { DecisionHistoryProjection.words(label) }
+    var displayNote: String? { note.map(DecisionHistoryProjection.words) }
+}
+
 /// One checked result row: kind icon, label, value (with optional note) and state glyph; stacked when narrow.
 struct AgentResultFactRow: View {
     @Environment(\.interfaceScale) private var interfaceScale
     let fact: AgentResultSummary.Fact
     let stacked: Bool
     let probe: String
+    @State private var measuredWidth: CGFloat?
+
+    private var usesStackedLayout: Bool {
+        stacked || measuredWidth.map { Self.stacks(width: $0, scale: interfaceScale) } == true
+    }
 
     /// Side by side needs icon, label, the narrowest value column and the glyph.
     static func stacks(width: CGFloat, scale: CGFloat) -> Bool {
@@ -99,7 +117,7 @@ struct AgentResultFactRow: View {
                 .foregroundStyle(AppTheme.Text.tertiaryColor)
                 .frame(width: AppTheme.ActivityPanel.factIconWidth * interfaceScale)
                 .accessibilityHidden(true)
-            if stacked {
+            if usesStackedLayout {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
                     label
                     valueColumn
@@ -115,24 +133,26 @@ struct AgentResultFactRow: View {
         }
         .interfaceFont(size: AppTheme.FontSize.sm)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .reviewAcceptanceProbe(probe, text: fact.label)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { measuredWidth = $0 }
+        .help([fact.label, fact.value, fact.note].compactMap { $0 }.joined(separator: " · "))
+        .reviewAcceptanceProbe(probe, text: fact.displayLabel)
         .accessibilityElement(children: .combine)
     }
 
     private var label: some View {
-        Text(fact.label)
+        Text(fact.displayLabel)
             .foregroundStyle(AppTheme.Text.tertiaryColor)
             .lineLimit(3)
             .fixedSize(horizontal: false, vertical: true)
             .help(fact.label)
-            .reviewAcceptanceProbe("\(probe).label", text: fact.label)
+            .reviewAcceptanceProbe("\(probe).label", text: fact.displayLabel)
     }
 
     private var valueColumn: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
             value
-                .reviewAcceptanceProbe("\(probe).value", text: fact.value)
-            if let note = fact.note {
+                .reviewAcceptanceProbe("\(probe).value", text: fact.displayValue)
+            if let note = fact.displayNote {
                 Text(note)
                     .interfaceFont(size: AppTheme.Typography.metadata)
                     .foregroundStyle(AppTheme.Text.mutedColor)
@@ -162,8 +182,8 @@ struct AgentResultFactRow: View {
 
     @ViewBuilder private var value: some View {
         if fact.kind == .file {
-            Text(fact.value)
-                .interfaceFont(size: AppTheme.FontSize.sm, design: .monospaced)
+            Text(fact.displayValue)
+                .interfaceFont(size: AppTheme.FontSize.sm)
                 .foregroundStyle(AppTheme.Text.primaryColor)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -173,9 +193,9 @@ struct AgentResultFactRow: View {
                     .fill(AppTheme.Text.primaryColor.opacity(AppTheme.ActivityPanel.factValueFill)))
                 .help(fact.value)
         } else {
-            Text(fact.value)
+            Text(fact.displayValue)
                 .foregroundStyle(AppTheme.Text.primaryColor)
-                .lineLimit(Self.keepsValueOnOneLine(fact.value) ? 1 : nil)
+                .lineLimit(Self.keepsValueOnOneLine(fact.displayValue) ? 1 : nil)
                 .truncationMode(.middle)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)

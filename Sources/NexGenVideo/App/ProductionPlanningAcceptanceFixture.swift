@@ -70,7 +70,8 @@ enum ProductionPlanningAcceptanceFixture {
 
     static func makeScript(agentService: AgentService? = nil, presentation: Presentation = .nativeWindow,
                            beforeDesignApproval: (@MainActor (Context) async throws -> Void)? = nil,
-                           beforeBriefApproval: (@MainActor (Context) async throws -> Void)? = nil) async throws -> Context {
+                           beforeBriefApproval: (@MainActor (Context) async throws -> Void)? = nil,
+                           stopBeforeTreatment: Bool = false) async throws -> Context {
         diagnosticStage("makeScript.enter")
         let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("Production planning \(UUID().uuidString).ngv")
@@ -149,6 +150,7 @@ enum ProductionPlanningAcceptanceFixture {
         ], in: context)
         try await beforeDesignApproval?(context)
         try await approve("production_design", in: context)
+        if stopBeforeTreatment { ready = true; return context }
         try await writeTreatmentAndScript(in: context)
         ready = true
         return context
@@ -163,6 +165,10 @@ enum ProductionPlanningAcceptanceFixture {
     static func writeTreatment(in context: Context) async throws {
         let brief = try YAMLArtifactStore(dataRoot: context.dataRoot).load(Brief.self, at: PipelineLayout.briefFile)
         guard brief.conceptType == .abstract else { throw GateBlocked("Choose the fixture's abstract visual concept in Brief before writing its independent compositions.") }
+        try await run("write_treatment", args: treatmentArguments(), in: context)
+    }
+
+    static func treatmentArguments() throws -> [String: Any] {
         let review = StoryCausalityDraftV1.ChangeReview(reviewer: "Acceptance fixture",
             upstreamCause: "Two independent abstract images chosen in Brief.",
             downstreamConsequence: "Both images remain independent; no causal event is invented.",
@@ -176,10 +182,10 @@ enum ProductionPlanningAcceptanceFixture {
                 .init(id: "beat-red", sceneID: "red", excerpt: actions[0], elementIDs: []),
                 .init(id: "beat-blue", sceneID: "blue", excerpt: actions[1], elementIDs: []),
             ], edges: [], temporalRelations: [], elements: [], stateChanges: [], unresolvedDecisions: [], changeReview: review)
-        try await run("write_treatment", args: [
+        return [
             "origin": "agent_proposal", "summary_oneline": "Two contrasting compositions in light and shadow.",
             "body_markdown": actions.joined(separator: "\n\n"), "causality_plan": try object(causality),
-        ], in: context)
+        ]
     }
 
     static func writeScript(in context: Context) async throws {

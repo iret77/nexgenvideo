@@ -294,9 +294,12 @@ struct AgentPanelView: View {
         case .hostFollowUp:
             return AgentLiveStatus(state: .ready, title: "Agent continuation pending")
         case .stream:
-            return AgentLiveStatus(state: .working, title: taskActivity.title,
-                detail: [taskActivity.expectedResult, service.activityEvents.last?.label]
-                    .compactMap { $0 }.joined(separator: " · "), canCancel: true)
+            return AgentLiveStatus(state: .working,
+                title: service.currentTaskPhase.map { phase in
+                    PhaseWorkActivity(phase: phase, source: .agent, step: nil, startedAt: nil, canStop: true)
+                        .title(hasResult: false)
+                } ?? taskActivity.title,
+                detail: AgentActivityEvent.currentStep(service.activityEvents), canCancel: true)
         case .turnFailure:
             return AgentLiveStatus(state: .failed, title: "Agent request failed")
         case .backendChecking:
@@ -398,21 +401,24 @@ struct AgentPanelView: View {
         if time != nil || usage != nil {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
                 if let time {
-                    DisclosureSection("Time in this chat") {
+                    DisclosureSection("Work time \(Self.clock(time.turnSeconds + time.providerSeconds + time.waitingSeconds))\(usage.map { " · " + Self.tokens($0.promptTokens + $0.outputTokens) + " tokens" } ?? "")") {
                         VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
                             Text("Agent \(Self.clock(time.agentSeconds))")
                             Text("Tools \(Self.clock(time.toolSeconds))")
                             Text("Provider generation \(Self.clock(time.providerSeconds))")
                             Text("Waiting for you \(Self.clock(time.waitingSeconds))")
                             Text("Failed attempts \(time.failedAttempts)")
+                            if let usage { Text(Self.tokenSummary(usage)) }
                         }
                         .monospacedDigit()
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .accessibilityLabel("Time in this chat")
                 }
-                if let usage {
-                    Text(Self.tokenSummary(usage))
+                if time == nil, let usage {
+                    DisclosureSection("Usage · \(Self.tokens(usage.promptTokens + usage.outputTokens)) tokens") {
+                        Text(Self.tokenSummary(usage))
+                    }
                         .monospacedDigit()
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -529,6 +535,10 @@ struct AgentPanelView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.none) {
                 AgentLiveStatusDetailView(detail: status.detail)
+                if service.isStreaming, let hint = taskActivity.expectedResult {
+                    AgentActivityHint(systemImage: "scope", text: hint)
+                        .modifier(AgentStatusTextColumn())
+                }
                 Group {
                     activityProgress
                     PhaseSpendApprovalRunsView(editor: editor)
@@ -583,8 +593,18 @@ struct AgentPanelView: View {
     }
 
     private var decisionPrompt: AgentDecisionPrompt? {
-        AgentDecisionPrompt.resolve(dockOwner: surfaceState.dockOwner,
-            gateIsRewind: service.pendingGateApproval?.isRewind == true, phase: decisionPhase)
+        guard var prompt = AgentDecisionPrompt.resolve(dockOwner: surfaceState.dockOwner,
+            gateIsRewind: service.pendingGateApproval?.isRewind == true, phase: decisionPhase) else { return nil }
+        if let gate = service.pendingGateApproval, surfaceState.dockOwner == .gateApproval {
+            let version = DecisionHistoryProjection.versionSuffix(gate.artifactFingerprint?.path)
+            prompt.requestTitle = gate.isRewind ? String(localized: "Reopen \(gate.phaseLabel)?")
+                : String(localized: "Approve \(gate.phaseLabel)\(version)?")
+            prompt.requestDetail = gate.notes ?? String(localized: "Review the phase in Production, then approve it to continue.")
+        } else if let dialog = service.pendingDialog, surfaceState.dockOwner == .dialog {
+            prompt.requestTitle = dialog.title
+            prompt.requestDetail = dialog.intro ?? String(localized: "Answer the question in Production.")
+        }
+        return prompt
     }
 
     private var activityNextPhase: AgentNextPhase? {
@@ -611,23 +631,24 @@ struct AgentPanelView: View {
         case .activity:
             activityTabContents(items: items)
         case .decisions:
-            AgentDecisionHistoryView(messages: service.messages, inline: true)
+            if activityLayout.showsDecisionCard, !editor.productionDecisionDockVisible, let prompt = decisionPrompt {
+                AgentDecisionCard(prompt: prompt, isLiveStatus: true, onGoToDecision: { openProduction() })
+                    .padding(AppTheme.ActivityPanel.cardInset)
+            } else if surfaceState.statusOwner == .actionRequired {
+                AgentLiveStatusView(status: liveStatus, onCancel: { editor.stopRunningAgentWork() }, onOpenPipeline: nil)
+            }
+            AgentDecisionHistoryView(messages: service.messages, inline: true,
+                phaseOrder: editor.projectState?.phases.map(\.phase) ?? [],
+                approvedPhases: Set((editor.projectState?.phases ?? []).filter(\.approved).map(\.phase)),
+                phaseGlyphs: Dictionary(uniqueKeysWithValues: (editor.projectState?.phases ?? []).map {
+                    ($0.phase, editor.phasePresentation(of: $0, current: editor.projectState?.nextPhaseName).glyphState)
+                }),
+                currentPhase: editor.projectState?.nextPhaseName,
+                onShowPhase: { editor.revealReviewSurface(for: $0) },
+                onShowModelSettings: { editor.setWorkspaceFocus(.production); editor.cockpitTab = .project })
                 .padding(.top, AppTheme.Spacing.mdLg)
         case .diagnostics:
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.none) {
-                workTimeSummary
-                diagnosticReplayTranscript
-                    .padding(.horizontal, AppTheme.Spacing.mdLg)
-            }
-            .padding(.top, AppTheme.Spacing.mdLg)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .background {
-                if WorkspaceUIAcceptance.isRequested || ChatHangReplay.isRequested {
-                    AppRelaunchClickProbe(identifier: "agent.diagnostics.transcript")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .allowsHitTesting(false)
-                }
-            }
+            diagnosticsOverview
         case .sessions:
             activitySessions
         }
@@ -640,9 +661,10 @@ struct AgentPanelView: View {
         let accent = editor.projectPalette.accent
         let result = AgentTranscriptProjection.lastResult(messages: service.messages, isStreaming: service.isStreaming)
         PhaseSpendApprovalIndicator(editor: editor)
-        if layout.showsDecisionCard || layout.live == .phaseRun {
+        let showsDecisionCard = layout.showsDecisionCard && !editor.productionDecisionDockVisible
+        if showsDecisionCard || layout.live == .phaseRun {
             VStack(alignment: .leading, spacing: AppTheme.ActivityPanel.cardSpacing) {
-                if layout.showsDecisionCard, let prompt = decisionPrompt {
+                if showsDecisionCard, let prompt = decisionPrompt {
                     AgentDecisionCard(prompt: prompt, isLiveStatus: layout.live == .decision,
                         onGoToDecision: { openProduction() })
                 }
@@ -663,7 +685,7 @@ struct AgentPanelView: View {
             }
             .padding(AppTheme.ActivityPanel.cardInset)
         }
-        if layout.live == .status {
+        if layout.live == .status || (layout.live == .decision && !showsDecisionCard) {
             AgentLiveStatusView(
                 status: status,
                 onCancel: { editor.stopRunningAgentWork() },
@@ -681,12 +703,30 @@ struct AgentPanelView: View {
                 }
                 .modifier(AgentStatusTextColumn())
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-                    if let result {
-                        AgentLastResultCard(result: result, next: activityNextPhase, accent: accent,
-                            toolResults: toolResults)
-                    } else if showsTaskChoices(hasItems: !items.isEmpty) {
-                        emptyState
+                    let results = AgentTranscriptProjection.finishedResults(messages: service.messages, isStreaming: service.isStreaming)
+                    if (service.isStreaming || editor.activityPhaseSnapshot?.isRunning == true), !results.isEmpty {
+                        InspectorSectionLabel(title: String(localized: "Earlier"))
                     }
+                    ForEach(results, id: \.message.id) { entry in
+                        if entry.message.id == result?.message.id {
+                            AgentLastResultCard(result: entry, next: activityNextPhase?.state == .running || activityNextPhase?.state == .inProgress ? nil : activityNextPhase,
+                                accent: accent, toolResults: toolResults)
+                        } else {
+                            VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
+                                if let summary = entry.summary {
+                                    AgentResultSummaryView(summary: summary)
+                                    if let prose = entry.prose {
+                                        DisclosureSection("Full message") { AgentMessageView(message: prose, toolResults: toolResults) }
+                                    }
+                                } else if let prose = entry.prose {
+                                    AgentMessageView(message: prose, toolResults: toolResults)
+                                }
+                            }
+                            .modifier(ActivityCardChrome(fill: AppTheme.Background.surfaceColor, border: AppTheme.Border.subtleColor))
+                            .id(entry.message.id)
+                        }
+                    }
+                    if results.isEmpty, showsTaskChoices(hasItems: !items.isEmpty) { emptyState }
                     ForEach(AgentActivityNotices.trailing(items)) { notice in
                         Text(notice.text).textSelection(.enabled)
                             .interfaceFont(size: AppTheme.Typography.ui)
@@ -700,20 +740,84 @@ struct AgentPanelView: View {
         .scrollBounceBehavior(.basedOnSize)
         if let result {
             HStack {
-                Button("Reply") { service.stageReply(to: result.message.id) }
+                Button("Reply to \(result.title)") { service.stageReply(to: result.message.id) }
                     .buttonStyle(.capsule(.secondary, size: .small))
                     .help("Reply to the agent’s last result")
                     .reviewAcceptanceProbe("agent.transcript.reply")
-                    .disabled(service.isStreaming || service.isComposerBlocked)
                 Spacer(minLength: AppTheme.Spacing.none)
             }
             .padding(.horizontal, AppTheme.ActivityPanel.cardInset)
             .padding(.bottom, AppTheme.Spacing.sm)
         }
-        if surfaceState.dockOwner == .composer || surfaceState.dockOwner == .backendRecovery {
+        if service.pendingFunction?.replyToMessageID != nil {
+            footer.layoutPriority(2)
+        } else if surfaceState.dockOwner == .composer || surfaceState.dockOwner == .backendRecovery {
             composerDock.layoutPriority(2)
         }
         GenerationBatchProgressView(editor: editor)
+    }
+
+    private var diagnosticsOverview: some View {
+        let projection = DiagnosticsProjection(messages: service.messages)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.mdLg) {
+                if showsAuthenticationError, service.streamError != nil {
+                    backendRecoveryDock
+                } else if let failure = currentFailureMessage {
+                    Text(failure).foregroundStyle(AppTheme.Status.errorColor)
+                        .reviewAcceptanceProbe("agent.failure.message", text: failure)
+                    if let cta = errorCTA(for: service.streamError) {
+                        Button(cta.title, action: cta.action).buttonStyle(.capsule(.secondary))
+                    }
+                }
+                Text(projection.status).foregroundStyle(AppTheme.Text.secondaryColor)
+                    .reviewAcceptanceProbe("agent.diagnostics.status", text: projection.status)
+                InspectorSectionLabel(title: String(localized: "Problems"))
+                ForEach(projection.problems) { problem in
+                    VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
+                        AgentResultFactRow(fact: .init(kind: .note, label: problem.title,
+                            value: problem.resolved ? String(localized: "Saved on retry") : String(localized: "Outcome not recorded"),
+                            state: problem.resolved ? .ok : .attention, note: nil), stacked: true,
+                            probe: "agent.diagnostics.problem.\(problem.id)")
+                        DisclosureSection("Show details") {
+                            Text(problem.detail).textSelection(.enabled)
+                            if let retry = problem.retryEvidence { Text(retry).textSelection(.enabled) }
+                        }
+                    }
+                    .modifier(ActivityCardChrome(fill: AppTheme.Background.surfaceColor, border: AppTheme.Border.subtleColor))
+                }
+                InspectorSectionLabel(title: String(localized: "Notes"))
+                ForEach(projection.notes) { result in
+                    AgentResultSummaryView(summary: result.summary)
+                        .modifier(ActivityCardChrome(fill: AppTheme.Background.surfaceColor, border: AppTheme.Border.subtleColor))
+                }
+                InspectorSectionLabel(title: String(localized: "Checks"))
+                ForEach(projection.checks) { result in
+                    DisclosureSection("\(result.summary.title) · \(result.summary.facts.count) passed") {
+                        AgentResultSummaryView(summary: result.summary)
+                    }
+                    .modifier(ActivityCardChrome(fill: AppTheme.Background.surfaceColor, border: AppTheme.Border.subtleColor))
+                }
+                workTimeSummary
+                DisclosureSection("Show technical log", probe: "agent.diagnostics.log") {
+                    Button("Copy log") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(DiagnosticsProjection.log(messages: service.messages), forType: .string)
+                    }
+                    .buttonStyle(.inlineAction())
+                    .reviewAcceptanceProbe("agent.diagnostics.copy")
+                    ForEach(transcriptTurns) { turn in
+                        AgentTranscriptTurnView(turn: turn, toolResults: toolResults)
+                    }
+                    .reviewAcceptanceProbe("agent.diagnostics.transcript")
+                }
+                .modifier(ActivityCardChrome(fill: AppTheme.Background.surfaceColor, border: AppTheme.Border.subtleColor))
+            }
+            .interfaceFont(size: AppTheme.Typography.ui)
+            .padding(AppTheme.ActivityPanel.cardInset)
+        }
+        .reviewAcceptanceProbe("agent.diagnostics.overview")
+        .transformEnvironment(\.pipelineAcceptanceProbes) { if ChatHangReplay.isRequested { $0 = true } }
     }
 
     private var activitySessions: some View {
@@ -1349,13 +1453,13 @@ struct AgentPanelView: View {
                     Spacer(minLength: AppTheme.Spacing.none)
                 }
             }
-            if service.pendingFunction != nil && !service.isStreaming {
+            if service.pendingFunction != nil && (!service.isStreaming || service.pendingFunction?.replyToMessageID != nil) {
                 AgentInputBox(
                     draft: $service.draft,
                     mentions: $service.mentions,
                     composerHeight: $service.composerHeight,
                     initiallyFocused: service.composerShouldFocus,
-                    isSending: service.isStreaming,
+                    isSending: service.isStreaming && service.pendingFunction?.replyToMessageID == nil,
                     canSend: canSend,
                     onSend: submit,
                     onCancel: { service.cancel() },
@@ -1364,6 +1468,10 @@ struct AgentPanelView: View {
                     modelPicker
                 }
                 .id(sessionID)
+                if let reason = replySendBlocker {
+                    AgentActivityHint(systemImage: "lock", text: reason)
+                        .reviewAcceptanceProbe("agent.reply.blocker", text: reason)
+                }
             } else {
                 if !service.isStreaming && !service.draft.isEmpty {
                     Text("Choose a task to use the saved instructions.")
@@ -1383,6 +1491,14 @@ struct AgentPanelView: View {
         .reviewAcceptanceProbe("agent.composer")
         .frame(maxWidth: AppTheme.Layout.chatColumnMax)
         .frame(maxWidth: .infinity)
+    }
+
+    private var replySendBlocker: String? {
+        guard service.pendingFunction?.replyToMessageID != nil else { return nil }
+        if service.isComposerBlocked { return String(localized: "Resolve the open decision before sending this reply.") }
+        if service.isStreaming { return String(localized: "Wait for the current task to finish before sending this reply.") }
+        if !service.canStream { return String(localized: "Connect the agent before sending this reply.") }
+        return nil
     }
 
     private func taskMenu(title: String) -> some View {

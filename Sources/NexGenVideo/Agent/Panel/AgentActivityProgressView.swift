@@ -3,18 +3,71 @@ import SwiftUI
 struct AgentActivityEvent: Equatable {
     let at: Date?
     let label: String
+    var callID: String? = nil
+    var operation: String? = nil
+    var target: String? = nil
+    var rejected = false
+    var retried = false
+    var detail: String? = nil
+    var completed = false
 
-    static func appending(_ event: AgentActivityEvent, to events: [AgentActivityEvent], limit: Int = 8) -> [AgentActivityEvent] {
-        guard events.last?.label != event.label else { return events }
+    static func appending(_ event: Self, to events: [Self], limit: Int = 256) -> [Self] {
+        if event.callID == nil, events.last?.callID == nil, events.last?.label == event.label { return events }
         return Array((events + [event]).suffix(limit))
     }
 
-    /// The step after a tool call. A completed call is not the end of the task: a continuing turn plans its
-    /// next step, so a success never reads "finished" while the task still runs. A failure stays visible;
-    /// a suspended turn adds no step (`nil` records liveness only).
     static func toolCompletionLabel(tool: String, failed: Bool, continuesTurn: Bool) -> String? {
-        if failed { return ToolRunPresentation.label(for: tool) + " · failed" }
-        return continuesTurn ? String(localized: "Planning the next step") : nil
+        if continuesTurn { return planningNextStep }
+        return failed ? ToolRunPresentation.label(for: tool) + String(localized: " · rejected") : nil
+    }
+
+    static var planningNextStep: String { String(localized: "Planning the next step") }
+
+    static func currentStep(_ events: [Self]) -> String? {
+        events.last { $0.callID != nil && !$0.rejected && !$0.completed }?.label
+            ?? events.last { $0.callID == nil && !$0.rejected }?.label
+    }
+
+    static func target(tool: String, inputJSON: String) -> String? {
+        guard let data = inputJSON.data(using: .utf8),
+              let args = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let explicit = ["file_path", "path", "artifact_path", "output_path", "target_path", "shot_id", "phase"]
+            .compactMap { key in (args[key] as? String).map { key + "=" + $0 } }
+        if !explicit.isEmpty { return explicit.joined(separator: "|") }
+        let base = ToolRunPresentation.baseName(for: tool)
+        return ToolName(rawValue: base)?.isCanonicalArtifactWriter == true ? base : nil
+    }
+
+    static func startingCall(id: String, tool: String, inputJSON: String, at: Date, in events: [Self]) -> [Self] {
+        guard !events.contains(where: { $0.callID == id }) else { return events }
+        var events = events
+        let operation = ToolRunPresentation.baseName(for: tool)
+        let target = target(tool: tool, inputJSON: inputJSON)
+        if let target, let index = events.lastIndex(where: {
+            $0.rejected && !$0.retried && $0.operation == operation && $0.target == target && $0.callID != id
+        }) {
+            events[index].retried = true
+            events[index] = Self(at: events[index].at, label: events[index].label + String(localized: " · retried"),
+                callID: events[index].callID, operation: operation, target: target,
+                rejected: true, retried: true, detail: events[index].detail)
+        }
+        return appending(Self(at: at, label: ToolRunPresentation.label(for: tool, inputJSON: inputJSON),
+            callID: id, operation: operation, target: target), to: events)
+    }
+
+    static func completingCall(id: String?, tool: String, failed: Bool, continuesTurn: Bool,
+                               detail: String?, at: Date, in events: [Self]) -> [Self] {
+        var events = events
+        let call = id.flatMap { id in events.last { $0.callID == id && !$0.rejected } }
+        if let index = events.lastIndex(where: { $0.callID == id && !$0.rejected }) { events[index].completed = true }
+        if failed {
+            events = appending(Self(at: at, label: (call?.label ?? ToolRunPresentation.label(for: tool))
+                + String(localized: " · rejected"), callID: id,
+                operation: call?.operation ?? ToolRunPresentation.baseName(for: tool), target: call?.target,
+                rejected: true, detail: detail), to: events)
+        }
+        if continuesTurn { events = appending(Self(at: at, label: planningNextStep), to: events) }
+        return events
     }
 }
 
@@ -62,8 +115,9 @@ struct AgentActivityProgressView: View {
                     if unconfirmed {
                         Text("No response for \(AgentActivityTiming.clock(timing.silence(at: context.date))). The current state cannot be confirmed.")
                             .foregroundStyle(AppTheme.Status.warningColor)
+                            .reviewAcceptanceProbe("agent.activity.unconfirmed")
                     }
-                    DisclosureSection("Show activity") {
+                    DisclosureSection("Show activity", probe: "agent.activity.disclosure") {
                         VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
                             Text("Elapsed \(AgentActivityTiming.clock(timing.elapsed(at: context.date)))")
                             if let lastEventAt = timing.lastEventAt {
@@ -73,7 +127,12 @@ struct AgentActivityProgressView: View {
                                 Text("Provider reports running · \(Self.ago(confirmed, at: context.date)) ago")
                             }
                             ForEach(Array(events.enumerated()), id: \.offset) { _, event in
-                                Text(eventText(event)).fixedSize(horizontal: false, vertical: true)
+                                VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+                                    Text(eventText(event)).fixedSize(horizontal: false, vertical: true)
+                                    if let detail = event.detail {
+                                        DisclosureSection("Show details") { Text(detail).textSelection(.enabled) }
+                                    }
+                                }
                             }
                         }
                     }

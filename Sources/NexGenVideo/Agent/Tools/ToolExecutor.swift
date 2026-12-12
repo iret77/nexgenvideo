@@ -696,10 +696,6 @@ final class ToolExecutor {
         feedbackState.record(result, for: tool)
         let elapsed = started.duration(to: .now).seconds
         editor.agentService.recordToolTime(elapsed, failed: result.isError, origin: origin)
-        if origin.chatSessionID == editor.agentService.currentSessionId {
-            editor.agentService.recordActivity(AgentActivityEvent.toolCompletionLabel(tool: tool.rawValue,
-                failed: result.isError, continuesTurn: result.turnDisposition == .continueTurn))
-        }
         let telemetry = result.isError ? "Agent tool failed" : "Agent tool finished"
         let payload: Telemetry.Payload = [
             "tool": tool.rawValue,

@@ -2038,4 +2038,11 @@ final class EditorViewModel {
 
     var isProjectEditingPaused: Bool { recoveryDiscardInProgress || needsSavedProjectReload }
 
+    var productionDecisionDockOwners: Set<UUID> = []
+
+    var productionDecisionDockVisible: Bool {
+        !productionDecisionDockOwners.isEmpty && workspaceFocus == .production && !theaterActive
+            && (presentedMaximizedPanel == nil || presentedMaximizedPanel == .project)
+    }
+
 }

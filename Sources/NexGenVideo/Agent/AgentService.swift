@@ -358,6 +358,21 @@ final class AgentService {
         }
     }
 
+    func recordToolActivity(id: String, tool: String, inputJSON: String) {
+        guard activitySessionID == currentSessionId, isStreaming else { return }
+        let now = Date()
+        activityLastEventAt = now
+        activityEvents = AgentActivityEvent.startingCall(id: id, tool: tool, inputJSON: inputJSON, at: now, in: activityEvents)
+    }
+
+    func completeToolActivity(id: String?, tool: String, failed: Bool, continuesTurn: Bool, detail: String?) {
+        guard activitySessionID == currentSessionId, isStreaming else { return }
+        let now = Date()
+        activityLastEventAt = now
+        activityEvents = AgentActivityEvent.completingCall(id: id, tool: tool, failed: failed,
+            continuesTurn: continuesTurn, detail: detail, at: now, in: activityEvents)
+    }
+
     var isStreaming: Bool = false {
         didSet {
             captureDiagnosticTranscript()
@@ -1486,7 +1501,8 @@ final class AgentService {
         result: AgentDialogResult,
         attached: [AgentMention] = [],
         presentedAttachmentNames: [String]? = nil,
-        userNotice: String? = nil
+        userNotice: String? = nil,
+        phase: String? = nil
     ) -> DialogResponse {
         var selections: [AgentChoiceRecord.Selection] = []
         var agentLines = ["The user submitted the \(dialog.title) dialog."]
@@ -1515,14 +1531,16 @@ final class AgentService {
             if let custom = result.customValues[section.id]?.trimmingCharacters(in: .whitespacesAndNewlines),
                !custom.isEmpty {
                 semanticValues.append(custom)
-                presentedValues.append(custom)
             }
             if case .toggle = section.kind {
                 semanticValues = [(result.toggles[section.id] ?? false) ? "Yes" : "No"]
                 presentedValues = semanticValues
             }
             if !semanticValues.isEmpty {
-                selections.append(.init(label: section.shortLabel, values: presentedValues))
+                selections.append(.init(label: section.shortLabel, values: presentedValues,
+                    questionKey: section.id,
+                    subject: dialog.modelChoice?.task.rawValue ?? dialog.workflowDecision?.rawValue ?? "dialog:\(dialog.id)",
+                    userText: result.customValues[section.id]))
                 agentLines.append("\(section.label): \(semanticValues.joined(separator: ", "))")
                 if !selectedMediaDetails.isEmpty {
                     agentLines.append("Selected image assets: \(selectedMediaDetails.joined(separator: "; "))")
@@ -1547,11 +1565,19 @@ final class AgentService {
             agentLines.append("Attached \(attachmentNames.count == 1 ? "file" : "files"): \(values)")
         }
         let confirmed = selections.isEmpty && attachmentNames.isEmpty && result.fileURLs.isEmpty
-        let needsRecord = !selections.isEmpty || !attachmentNames.isEmpty || (direction.isEmpty && confirmed)
+        if !direction.isEmpty, dialog.textField != nil {
+            selections.append(.init(label: dialog.title, values: [], questionKey: "text",
+                subject: dialog.workflowDecision?.rawValue ?? "dialog:\(dialog.id)", userText: direction))
+        }
+        let needsRecord = !selections.isEmpty || !attachmentNames.isEmpty || confirmed
         let record = needsRecord ? AgentChoiceRecord(
             selections: selections,
             attachmentNames: attachmentNames,
-            confirmed: confirmed
+            confirmed: confirmed,
+            dialogTitle: dialog.title,
+            phase: phase,
+            scope: dialog.modelChoice == nil ? nil : (result.selectedOptionIDs[ProjectModelChoicePlan.scopeSection]?
+                .contains(ProjectModelChoicePlan.Scope.thisTime.rawValue) == true ? "oneOff" : "project")
         ) : nil
         return DialogResponse(
             agentText: agentLines.joined(separator: "\n"),
@@ -1589,7 +1615,8 @@ final class AgentService {
             result: result,
             attached: attached,
             presentedAttachmentNames: resolvedAttachmentNames,
-            userNotice: userNotice
+            userNotice: userNotice,
+            phase: dialogActivities[dialog.id]?.phase ?? currentTaskPhase ?? editor?.projectState?.nextPhaseName
         )
         let text = [response.agentText, agentContext].compactMap { value in
             guard let value, !value.isEmpty else { return nil }
@@ -1752,7 +1779,8 @@ final class AgentService {
                     phase: phase,
                     detail: detail,
                     attachmentNames: attachmentNames,
-                    outcome: outcome
+                    outcome: outcome,
+                    decisionContextVersion: 1
                 )
             )
         )
@@ -3367,9 +3395,15 @@ final class AgentService {
     @discardableResult
     func stageReply(to messageID: UUID) -> Bool {
         guard messages.contains(where: { $0.id == messageID && $0.role == .assistant }) else { return false }
-        return stageTask(PendingFunction(title: "Reply to agent", systemImage: "arrowshape.turn.up.left",
+        let title = AgentTranscriptProjection.finishedResults(messages: messages, isStreaming: isStreaming)
+            .first { $0.message.id == messageID }?.title ?? String(localized: "Agent message")
+        pendingFunction = PendingFunction(title: String(localized: "Reply to \(title)"), systemImage: "arrowshape.turn.up.left",
             prompt: "Answer the agent's preceding message. Treat the supplied text as an answer, not as a new project-change request. Preserve all phase and spending approval requirements.",
-            requiresDirection: true, replyToMessageID: messageID))
+            requiresDirection: true, replyToMessageID: messageID)
+        editor?.agentPanelVisible = true
+        composerWantsFocus = true
+        focusInputRequestTick &+= 1
+        return true
     }
 
     func prefillInput(_ text: String) {
@@ -4308,7 +4342,7 @@ final class AgentService {
                 messages[index].blocks.append(.serverTool(block))
             }
         case .toolCall(let messageID, let id, let name, let inputJSON):
-            recordActivity(ToolRunPresentation.label(for: name, inputJSON: inputJSON))
+            recordToolActivity(id: id, tool: name, inputJSON: inputJSON)
             let assistantID = assistantID(
                 providerMessageID: messageID,
                 messageIDs: &messageIDs,
@@ -4316,6 +4350,11 @@ final class AgentService {
             )
             appendToolUse(id: id, name: name, inputJSON: inputJSON, toAssistant: assistantID)
         case .toolResult(let id, let content, let isError):
+            if let call = activityEvents.last(where: { $0.callID == id && !$0.rejected }), let tool = call.operation {
+                completeToolActivity(id: id, tool: tool, failed: isError, continuesTurn: !isComposerBlocked,
+                    detail: isError ? content.compactMap { if case .text(let text) = $0 { return text }; return nil }
+                        .joined(separator: "\n") : nil)
+            }
             let block = AgentContentBlock.toolResult(
                 toolUseId: id,
                 content: content,
