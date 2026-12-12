@@ -625,8 +625,15 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
         }
         let textField = parseTextField(args)
         let fileIntake = try parseFileIntake(args["fileIntake"] as? [String: Any])
-        guard !sections.isEmpty || fileIntake != nil || textField != nil else {
-            throw ToolError("show_dialog: give it structure — at least one section, a textField, or a fileIntake; use a textField for a focused written answer.")
+        let imageBatchID = (args["imageBatchID"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let imageBatchID {
+            guard !imageBatchID.isEmpty, sections.isEmpty, fileIntake == nil, textField == nil,
+                  args["workflowDecision"] == nil, args["projection"] == nil else {
+                throw ToolError("show_dialog: an imageBatchID supplies its own host-owned image review; do not combine it with sections, textField, fileIntake, workflowDecision or projection.")
+            }
+        }
+        guard imageBatchID != nil || !sections.isEmpty || fileIntake != nil || textField != nil else {
+            throw ToolError("show_dialog: give it structure — an imageBatchID, at least one section, a textField, or a fileIntake; use a textField for a focused written answer.")
         }
         let projection = try parseProjection(args["projection"] as? [String: Any])
         let rangeIDs = Set(projection.timelineRanges.map(\.id))
@@ -656,7 +663,7 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
             fileIntake: fileIntake,
             projection: projection,
             workflowDecision: workflowDecision,
-            imageBatchID: args["imageBatchID"] as? String
+            imageBatchID: imageBatchID
         )
     }
 

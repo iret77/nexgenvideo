@@ -104,6 +104,17 @@ class BibleEntityEvidenceTests(unittest.TestCase):
             root = Path(temp)
             validate(fixture(root), root)
 
+    def test_duplicate_pricing_override_identity_is_rejected(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            native = fixture(root)
+            path = root / "bible-typed-generation-journal.json"
+            journal = json.loads(path.read_bytes())
+            journal["pricingOverrideItemIDs"] *= 2
+            put(root, path.name, journal)
+            with self.assertRaises(ValueError):
+                validate(native, root)
+
     def test_changed_yaml_image_package_and_saved_bytes(self):
         for name in ("bible-typed-source.yaml", "bible-typed-reference.png",
                      "bible-typed-generation-package.json", "bible-typed-reopened.yaml"):

@@ -14,6 +14,36 @@ struct GeneratedImageQuestionTests {
         })
     }
 
+    @Test func imageBatchProvidesStructureAndRejectsMixedControls() throws {
+        let batchID = String(repeating: "a", count: 64)
+        let dialog = try AgentDialog.parse(["title": "Review sheets", "imageBatchID": batchID])
+        #expect(dialog.imageBatchID == batchID)
+        #expect(dialog.sections.isEmpty)
+        #expect(dialog.permitsSubmission(hasFiles: false, direction: "", isSubmitting: false))
+        #expect(throws: (any Error).self) {
+            try AgentDialog.parse(["title": "Review sheets", "imageBatchID": batchID,
+                "textField": ["placeholder": "Note", "multiline": true]])
+        }
+        #expect(throws: (any Error).self) {
+            try AgentDialog.parse(["title": "Review sheets", "imageBatchID": batchID,
+                "sections": [["id": "keep", "label": "Keep", "type": "toggle"]]])
+        }
+    }
+
+    @Test func workspaceChangeClearsImageRoutingBeforeHostsDetach() {
+        let editor = EditorViewModel()
+        editor.setWorkspaceFocus(.media)
+        let image = question().outputs[0].image
+        editor.productionImagePresentation = .init(home: image.home, generation: nil, phase: nil,
+            backLabel: "Media", images: [image], selectedID: image.id)
+        editor.focusedImageThumbnail = UUID()
+        editor.requestedImageThumbnailFocus = UUID()
+        editor.setWorkspaceFocus(.edit)
+        #expect(editor.productionImagePresentation == nil)
+        #expect(editor.focusedImageThumbnail == nil)
+        #expect(editor.requestedImageThumbnailFocus == nil)
+    }
+
     @Test func subjectRejectsUnknownKindsAndUnexpectedFields() throws {
         #expect(try GenerationSheetSubject.parse(["kind": "location", "name": "Main street", "view": "wide"])?.kind == .location)
         #expect(throws: (any Error).self) { try GenerationSheetSubject.parse(["kind": "place", "name": "Main street", "view": "wide"]) }

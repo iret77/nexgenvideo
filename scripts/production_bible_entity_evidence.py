@@ -93,9 +93,13 @@ def validate(native, directory):
     require(batch["schema"] == "generation-batch/v1" and batch["payload"]["phase"] == "bible"
             and len(batch["payload"]["items"]) == count and journal["batchID"] == batch["id"]
             and len(journal["executions"]) == count, "actual Bible phase batch")
+    require(len({value["id"] for value in batch["payload"]["items"]}) == count
+            and len({identifier for value in journal["executions"] for identifier in value["outputAssetIDs"]}) == count,
+            "distinct batch item and completed output identities")
     item, execution = batch["payload"]["items"][0], journal["executions"][0]
     require(item["package"] == package and execution["itemID"] == item["id"]
             and execution["state"] == "complete" and execution["outputAssetIDs"] == [receipt["assetID"]]
+            and len(journal.get("pricingOverrideItemIDs", [])) == count
             and set(journal.get("pricingOverrideItemIDs", [])) == {value["id"] for value in batch["payload"]["items"]}, "native approved exact output")
     for identifier in (evidence["projectKey"], reopened["projectKey"], pre_save["projectKey"], receipt["projectKey"],
                        batch["payload"]["projectKey"], receipt["assetID"], receipt["package"]["id"], package["id"],

@@ -82,8 +82,7 @@ enum ProductionBibleEntityAcceptance {
             let image = ProductionImage(id: ref.compositeID + "/" + view, home: home, root: root,
                 path: sheet.path, title: "Reference", group: ref.compositeID, sha256: sheet.sha256, object: .entity(ref))
             try await ProductionImageViewerAcceptance.inspect(control: probe, image: image, driver: driver,
-                in: window, checkPixels: kind == .character)
-            try driver.capture("typed-bible-" + kind.rawValue, target: window)
+                in: window, checkPixels: kind == .character, captureLabel: "typed-bible-" + kind.rawValue)
             guard editor.inspectedObject == .entity(ref) else { throw failed("Source traversal lost the typed originating entity.") }
             let retainedImage = "bible-typed-source-" + kind.rawValue + ".png"
             try await Task.detached {

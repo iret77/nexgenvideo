@@ -4,7 +4,7 @@ import NexGenEngine
 @MainActor
 enum ProductionImageViewerAcceptance {
     static func inspect(control: String, image: ProductionImage, driver: ProductionVisualSourcesDriver,
-                        in window: NSWindow, checkPixels: Bool = false) async throws {
+                        in window: NSWindow, checkPixels: Bool = false, captureLabel: String = "large-image-fit") async throws {
         try await driver.reveal(control, in: window)
         let source = try Data(contentsOf: ProjectLocalFile.resolve(image.path, dataRoot: image.root))
         guard image.sha256 == nil || FileDigest.sha256(of: source) == image.sha256,
@@ -22,7 +22,7 @@ enum ProductionImageViewerAcceptance {
         try driver.visible(["production.image.rendered", "production.image.back"], in: window)
         let fit = try measure(window: window, bitmap: bitmap, oneToOne: false)
         if dockWasVisible { try driver.visible(["production.dock"], in: window) }
-        try driver.capture("large-image-fit", target: window)
+        try driver.capture(captureLabel, target: window)
         if checkPixels {
             try driver.pressKey(18, characters: "1", modifiers: .command, in: window)
             try await driver.wait("source pixels at one-to-one display scale") {
