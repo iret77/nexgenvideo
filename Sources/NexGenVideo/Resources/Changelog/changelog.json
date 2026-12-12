@@ -8,6 +8,7 @@
         {
           "heading": "Production",
           "items": [
+            "Phases without a first result show Not started with Start and optional direction. Damaged saved documents offer Repair; existing incomplete results keep their continuation controls.",
             "Treatment, Brief notes and production prose preserve document structure. Treatment review findings open their passages, and song-section times appear only with matching recorded evidence.",
             "Brief fields and menus show readable choices and custom model names without changing stored values. Notes have one heading, and Treatment variant selection is confirmed in the decision bar.",
             "Production approvals offer Later and multiline Request changes in the decision bar. Drafts remain attached to their phase; rewind decisions show their reason and affected approvals, and batch requests retain a padded title and reachable input review.",

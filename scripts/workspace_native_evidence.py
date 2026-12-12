@@ -30,6 +30,7 @@ def validate_case(case, rows, output, scale):
             valid, images = legacy_case(case, rows, output, scale)
         else:
             names = {
+                "phasestates": "production_phase_states_evidence",
                 "decisions": "production_decisions_evidence",
                 "modelchoice": "model_choice_evidence",
                 "filmflow": "filmflow_owner_evidence",

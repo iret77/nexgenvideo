@@ -188,7 +188,7 @@ struct PipelinePanelView: View {
 
     private func dockLayout(for phase: String) -> PhaseDockLayout {
         let current = PhaseDockReadiness(phase: approvalPhase,
-            mutation: nativeEdit.map(PhaseControlReadiness.busy) ?? mutationReadiness, approval: approvalReadiness)
+            mutation: nativeEdit.map(PhaseControlReadiness.busy) ?? mutationReadiness, approval: approvalReadiness, artifact: sharedReadiness.artifact)
         return PhaseDockLayout.resolve(phase: phase, current: current, settled: settledReadiness, saving: gateWriting)
     }
 
@@ -408,7 +408,9 @@ struct PipelinePanelView: View {
                 let status = editor.phasePresentation(of: phase, current: data.nextPhaseName)
                 let generating = activeGenerationPhase == phase.phase && editor.generationBatchCoordinator.activeBatchID != nil
                 let hostOwned = hasDecision || data.confirmedIdentityRecovery != nil || generating
-                let draft = editor.decisionNoteDraft(phase: phase.phase, action: .changes)
+                let changes = editor.decisionNoteDraft(phase: phase.phase, action: .changes)
+                let direction = editor.decisionNoteDraft(phase: phase.phase, action: .direction)
+                let draft = direction.isOpen ? direction : changes
                 if let command = phase.phase == "brief" ? editor.pendingBriefEdits : nil,
                    !hasDecision || (editor.agentService.pendingGateApproval?.phase == "brief"
                        && editor.agentService.pendingSpendApproval == nil && editor.generationBatchCoordinator.pending == nil) {
@@ -416,6 +418,7 @@ struct PipelinePanelView: View {
                 } else if draft.isOpen && !hostOwned && isCurrent {
                     DecisionNoteEditor(draft: draft, phaseLabel: editor.decisionPhaseLabel(phase.phase),
                         currentBase: editor.decisionBase(phase: phase.phase), blockingReason: editor.agentService.newWorkBlockReason,
+                        primaryTitle: draft.action == .direction && status == .unreadable ? "Repair with direction" : nil,
                         cancel: { draft.isOpen = false }, submit: { await editor.submitDecisionNote(draft) })
                 } else if !hostOwned && isCurrent && editor.agentService.currentSpendRun == nil {
                     PhaseDockCurrentPhaseView(phase: phase.phase, status: status, layout: layout,
@@ -426,7 +429,8 @@ struct PipelinePanelView: View {
                         showsDiagnostics: $showsReadinessDiagnostics,
                         approve: { approve(phase) }, continuePhase: { continuePhase(phase.phase) },
                         retry: { refreshApprovalReadiness(force: true) },
-                        requestChanges: { draft.open(base: editor.decisionBase(phase: phase.phase)) },
+                        requestChanges: { changes.open(base: editor.decisionBase(phase: phase.phase)) },
+                        addDirection: { direction.open(base: editor.decisionBase(phase: phase.phase)) },
                         versionedLabel: editor.decisionPhaseLabel(phase.phase),
                         postponed: editor.agentService.approvalWasPostponed(phase: phase.phase, dataRoot: dataRoot),
                         sendBlockReason: editor.agentService.newWorkBlockReason)
@@ -1034,8 +1038,7 @@ struct PipelinePanelView: View {
     }
 
     private func phaseStatus(_ phase: ProjectPhase, isCurrent: Bool, isRunning: Bool, awaitingApproval: Bool) -> some View {
-        let status = PipelinePhasePresentation.resolve(phase: phase, isCurrent: isCurrent,
-            isRunning: isRunning, ready: awaitingApproval)
+        let status = editor.phasePresentation(of: phase, current: editor.projectState?.nextPhaseName)
         let label = status.label
         let symbol = status.symbol
         let color = isRunning ? editor.projectPalette.accent

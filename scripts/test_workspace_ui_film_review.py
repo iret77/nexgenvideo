@@ -335,6 +335,8 @@ class FilmReviewEvidenceTests(unittest.TestCase):
                 "diagnosticOpenedByControl": "pipeline.overview.dock.diagnostics",
                 "diagnosticMatchesReadiness": True, "diagnosticHiddenByDefault": True,
                 "invalidArtifactPresent": True,
+                "incompleteArtifactReadable": True,
+                "missingReference": "bible/not-created-reference.png",
                 "diagnosticSHA256": "d" * 64, "gatesUnchanged": True,
                 "screenshots": ["bible-incomplete.png", "bible-diagnostics.png"],
             },
@@ -556,7 +558,7 @@ class FilmReviewEvidenceTests(unittest.TestCase):
     def test_rejects_raw_or_unreviewed_bible_failure(self):
         for key, value in (("reason", "Cannot load bible/bible.yaml"), ("status", "Not started"),
                            ("diagnosticHiddenByDefault", False), ("diagnosticMatchesReadiness", False),
-                           ("diagnosticOpenedByControl", ""), ("gatesUnchanged", False), ("invalidArtifactPresent", False)):
+                           ("diagnosticOpenedByControl", ""), ("gatesUnchanged", False), ("invalidArtifactPresent", False), ("incompleteArtifactReadable", False), ("missingReference", "")):
             with self.subTest(key=key):
                 row = copy.deepcopy(self.row)
                 row["nativeBibleBlocker"][key] = value

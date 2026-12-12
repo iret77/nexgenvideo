@@ -38,7 +38,7 @@ struct PipelineReadinessPresentationTests {
     func phaseStates() throws {
         let phase = try JSONDecoder().decode(ProjectPhase.self,
             from: Data(#"{"phase":"bible","approved":false,"state":"pending"}"#.utf8))
-        let incomplete = PipelinePhasePresentation.resolve(phase: phase, isCurrent: true, isRunning: false, ready: false)
+        let incomplete = PipelinePhasePresentation.resolve(phase: phase, isCurrent: true, isRunning: false, ready: false, artifact: .readable)
         let upcoming = PipelinePhasePresentation.resolve(phase: phase, isCurrent: false, isRunning: false, ready: false)
         #expect(incomplete == .incomplete)
         #expect(upcoming == .upcoming)

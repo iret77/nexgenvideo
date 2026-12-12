@@ -127,7 +127,7 @@ struct PhaseDockLayoutTests {
         let project = try JSONDecoder().decode(ProjectPhase.self,
             from: Data(#"{"phase":"\#(phase)","approved":false,"state":"pending"}"#.utf8))
         let status = PipelinePhasePresentation.resolve(phase: project, isCurrent: true, isRunning: false,
-            checking: layout.checking, waiting: layout.waiting, ready: current.approval.isReady)
+            checking: layout.checking, waiting: layout.waiting, ready: current.approval.isReady, artifact: current.artifact)
         let view = PhaseDockCurrentPhaseView(phase: phase, status: status, layout: layout, activity: activity,
             approveEnabled: !layout.settling && current.approval.isReady, controlsReady: current.mutation.isReady,
             showsDiagnostics: .constant(false))

@@ -5,7 +5,7 @@ import Testing
 @Suite("Workflow progress presentation")
 struct WorkflowProgressPresentationTests {
     private let all: [PipelinePhasePresentation] = [.running, .approved, .outdated, .needsRevision, .checking,
-                                                    .waiting, .ready, .incomplete, .upcoming]
+                                                    .waiting, .ready, .incomplete, .upcoming, .notStarted, .unreadable, .question]
 
     @Test("Every glyph state differs in shape and in what VoiceOver reads")
     func glyphStatesAreDistinct() {
