@@ -627,6 +627,8 @@ def run(args):
     serial_app = getattr(args, "serialize_app_tests", False)
     if serial_app and (args.scope != "all" or args.configuration != "release" or args.filter or profile or retained_root):
         raise VerificationError("App serialization requires the complete normal Release selection")
+    if args.configuration == "debug" and not profile and not retained_root:
+        serial_app = True
     if retained_engine and (args.scope != "all" or args.configuration != "release" or args.filter
             or profile or retained_root or not args.scratch_path or args.swiftc_flag != ["-enable-testing"]):
         raise VerificationError("Retained Engine proof requires the full normal testable Release configuration")
