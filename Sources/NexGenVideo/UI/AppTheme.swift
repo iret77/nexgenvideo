@@ -445,7 +445,6 @@ enum AppTheme {
         static let agentConversationTitleMinWidth: CGFloat = 120
         static let agentScrollAwayThreshold: CGFloat = 80
         static let formatSheetWidth: CGFloat = 500
-        static let formatSheetCardListMinHeight: CGFloat = 460
         static let formatSheetCardListMaxHeight: CGFloat = 600
         static let tourCalloutWidth: CGFloat = 320
         static let tourCalloutEstimatedHeight: CGFloat = 220
