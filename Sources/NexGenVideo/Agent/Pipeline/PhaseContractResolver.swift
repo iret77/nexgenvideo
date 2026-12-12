@@ -1352,7 +1352,20 @@ enum PhaseContractRuntime {
                 )
             }
         }
-        return registry.gateRequirements[phase]
+        guard resolved.manifest.contractID == "musicvideo.pipeline.v1", let check = registry.gateRequirements[phase] else {
+            return registry.gateRequirements[phase]
+        }
+        switch phase {
+        case "storyboard":
+            return { root in
+                try check(root)
+                try StoryboardLocationPlan.requireForApproval(dataRoot: root)
+            }
+        case "bible":
+            return { root in try StoryboardLocationMapping.withBibleGate(check, dataRoot: root) }
+        default:
+            return check
+        }
     }
 
     static func lineageProvider(

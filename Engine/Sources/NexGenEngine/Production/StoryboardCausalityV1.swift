@@ -36,9 +36,15 @@ public struct StoryboardCausalityV1: Codable, Sendable, Equatable {
 
     @discardableResult
     public static func write(storyboard: Storyboard, bindings: [Binding]?, dataRoot: URL) throws -> URL {
+        try write(storyboard: storyboard, bindings: bindings, locationPlan: nil, dataRoot: dataRoot)
+    }
+
+    @discardableResult
+    public static func write(storyboard: Storyboard, bindings: [Binding]?, locationPlan: StoryboardLocationPlan?, dataRoot: URL) throws -> URL {
+        try locationPlan?.validate(storyboard)
         guard let plan = try StoryCausalityStoreV1.requireCurrent(dataRoot: dataRoot) else {
             guard bindings == nil else { throw GateBlocked("Write Treatment causality before mapping Storyboard beats.") }
-            return try StoryboardStore.save(storyboard, to: dataRoot)
+            return try StoryboardStore.save(storyboard, to: dataRoot, writeCurrent: true, locationPlan: locationPlan)
         }
         guard let bindings else { throw GateBlocked("write_storyboard requires causality_bindings for the current Treatment.") }
         try validate(bindings, storyboard: storyboard, plan: plan)
@@ -50,7 +56,7 @@ public struct StoryboardCausalityV1: Codable, Sendable, Equatable {
         guard !FileManager.default.fileExists(atPath: urls[2].path) else { throw GateBlocked("Storyboard causality versions cannot be overwritten.") }
         let source = try FileDigest.sha256(of: ProjectLocalFile.resolve(StoryCausalityPlanV1.relativePath, dataRoot: dataRoot))
         try ArtifactTransaction.perform(paths: urls, dataRoot: dataRoot) {
-            _ = try StoryboardStore.save(storyboard, to: dataRoot)
+            _ = try StoryboardStore.save(storyboard, to: dataRoot, writeCurrent: true, locationPlan: locationPlan)
             let value = Self(schema: "storyboard-causality/v1", treatmentPlanSHA256: source,
                 storyboardSHA256: try FileDigest.sha256(of: urls[0]), bindings: bindings)
             let encoder = JSONEncoder()
