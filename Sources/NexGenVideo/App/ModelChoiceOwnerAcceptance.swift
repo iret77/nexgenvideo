@@ -57,6 +57,7 @@ enum ModelChoiceOwnerAcceptance {
         do {
             let viewport = try ProductionV2OwnerAcceptance.actualViewport(window)
             guard viewport["textScale"] == scale else { throw GateBlocked("The native model picker uses a different interface scale.") }
+            let briefScreenshot = try await captureBriefQuestion(context: context, window: window, output: output, session: sessionID)
             func propose(_ model: String) throws -> AgentDialog {
                 _ = try executor.proposeModel(editor, ["task": "image_edit", "model": ModelCatalog.deriveLogicalId(model), "reason": reason], origin: .inAppChat(sessionID: sessionID))
                 guard let dialog = service.pendingDialog else { throw GateBlocked("propose_model did not present its actual dialog.") }
@@ -173,6 +174,7 @@ enum ModelChoiceOwnerAcceptance {
             let preferences = try await savedPreferences(context)
             try preferences.write(to: output.appendingPathComponent("model-preferences.json"))
             var result: [String: Any] = ["scale": scale, "viewport": viewport, "catalogCount": rows.count,
+                "briefQuestionScreenshot": briefScreenshot,
                 "shortlistIDs": shortlist, "titles": rows.map(\.title),
                 "shortlistRows": shortlistRows, "fullRows": fullRows, "searchRows": searchRows, "families": families, "recommendedText": recommendation,
                 "selectedFullListID": selectedFullListID ?? "missing", "selectedShortlistID": selectedShortlistID ?? "missing",
@@ -186,6 +188,50 @@ enum ModelChoiceOwnerAcceptance {
                 .write(to: output.appendingPathComponent("model-choice-result.json"))
             return result
         } catch { driver.failure(error); throw error }
+    }
+
+    private static func captureBriefQuestion(context: ProductionPlanningAcceptanceFixture.Context, window: NSWindow,
+                                             output: URL, session: UUID) async throws -> String {
+        let driver = ProductionVisualSourcesDriver(window: window, output: output, name: "brief-question")
+        let editor = context.editor
+        editor.showsAgentActivity = true
+        let title = "Image model and director pattern"
+        let sections: [[String: Any]] = [
+            ["id": "image", "type": "choices", "label": "Image model for character sheets and keyframes", "allowsCustom": true,
+             "options": [["id": "nano", "label": "Nano Banana 3"], ["id": "gpt", "label": "GPT Image 2.6"], ["id": "flux", "label": "Flux 3.1"]]],
+            ["id": "pattern", "type": "choices", "label": "Director pattern as a style backbone",
+             "options": [["id": "none", "label": "None"], ["id": "tartakovsky", "label": "Tartakovsky"], ["id": "reference", "label": "My own reference"]]],
+        ]
+        let shown = await context.executor.execute(name: "show_dialog", args: ["title": title, "sections": sections],
+                                                   origin: .inAppChat(sessionID: session))
+        guard !shown.isError, shown.turnDisposition == .suspendTurn else { throw GateBlocked("The structured Brief question was refused.") }
+        try await driver.waitForPresentation(of: window, control: "agent.dialog.confirm", requiredViewport: AppTheme.Window.projectMin) {
+            guard let content = window.contentView else { return false }
+            return driver.text("agent.dialog.title", in: window) == title
+                && WorkspaceUIAcceptance.narrowProductionWidthsAreValid(WorkspaceUIAcceptance.visiblePanelFrames(in: content))
+        }
+        for id in ["agent.dialog.choice.image.nano", "agent.dialog.choice.pattern.none"] {
+            try await driver.reveal(id, in: window)
+            try await driver.click(id, in: window, enabled: false)
+        }
+        try await driver.reveal("agent.dialog.choice.image.nano", in: window)
+        try await driver.wait("two answers selected before confirmation") {
+            driver.text("agent.dialog.choice.image.nano", in: window) == "selected"
+                && driver.text("agent.dialog.choice.pattern.none", in: window) == "selected"
+                && driver.state("agent.dialog.confirm", in: window) == true
+        }
+        try driver.capture("image-model-and-director-pattern", target: window)
+        try await driver.click("agent.dialog.confirm", in: window)
+        try await driver.wait("Brief answers reach the current chat") {
+            editor.agentService.pendingDialog == nil && !editor.agentService.isStreaming
+                && editor.agentService.messages.contains { message in
+                    guard let record = message.userPresentation?.choiceRecord else { return false }
+                    return record.dialogTitle == title && record.selections.contains { $0.questionKey == "image" && $0.values == ["Nano Banana 3"] }
+                        && record.selections.contains { $0.questionKey == "pattern" && $0.values == ["None"] }
+                }
+        }
+        guard let screenshot = driver.screenshots.first else { throw GateBlocked("The structured Brief capture is missing.") }
+        return screenshot
     }
 
     private static func savedPreferences(_ context: ProductionPlanningAcceptanceFixture.Context) async throws -> Data {
