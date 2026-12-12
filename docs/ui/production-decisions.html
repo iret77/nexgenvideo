@@ -284,6 +284,7 @@
   .panel-mock .link { color: var(--accent); font-size: var(--f-ui); }
   .panel-mock .foot { margin-top: auto; padding: 12px 16px; display: flex; gap: 8px; border-top: var(--hair) solid var(--border); }
   .panel-mock .foot .capsule { white-space: nowrap; }
+  .panel-mock .row2.flush { padding-left: 0; }
   .panel-mock .foot { align-items: center; }
 </style>
 <section id="spec">
@@ -426,6 +427,35 @@ and what it said before. Tabs (Activity, Decisions, Diagnostics, Sessions) stay.
 <li>Acceptance: at most four models visible before “Show all models”; the recommended one shows a reason and a price; no display name appears twice; choosing from the full list gives the same decision as choosing from the shortlist.</li>
 </ul>
 
+<h2>Decisions tab</h2>
+<p>The Decisions tab in AI activity answers one question: <em>what have I decided for this project, and where do I change it?</em> Today it lists every recorded choice and host step of the session as equal rows: setup receipts, file names, work-order starts, “Confirmed” without its question, free-text answers next to option values, and no approvals at all. (F)</p>
+<ul>
+<li><b>Grouped by phase</b>, in workflow order. The phase name appears once as a header with its state read from the project (“Approved · v2”, “Waiting for you”, “Current”), not derived from session records. Only the current phase is expanded; other phases show their header and a count (“Brief · 7 decisions”).</li>
+<li><b>One row per question</b>: the question in words on the left (“Video model”, “Treatment path”, “Location sheets”), the answer on the right. The key is the single question (dialog section) and its subject, not the dialog: a later model-only answer replaces the “Video model” row and leaves “Preview” and “Cut handles” from the same earlier dialog standing. Earlier answers to the same question sit behind “Changed 2× · show history”.</li>
+<li><b>One-off choices stay one-off.</b> A model chosen “This Time Only” is a row “Image model for this generation: GPT Image 2.5”; it never replaces the project's preferred model in the list and has no link to change the project default.</li>
+<li><b>Approvals are decisions.</b> Approve, Later, Request changes and Reopen are recorded when the operation succeeds, with what is known at that moment (phase, version where the phase has one, the note or the AI's reason), for both the agent gate and the native bar. They show as rows of their phase: “Approved v2”, “Later”, “Changes requested: &lt;note, two lines&gt;”, “Reopened: &lt;reason&gt;”. Older sessions without these records show no approval rows; the phase header still shows the state from the project.</li>
+<li><b>The user's own words are never lost.</b> An “Other…” answer shows as the user's words in quotes under its question (two lines, then “Show all”) and does not count as an option change: “What is the best model for this comic style? Seedance or Minimax H3?” stays a quoted note under “Video model”, not a model. From this change on, the record marks such text as the user's own words when it is saved (an “Other…” value is stored apart from option values), and a plain text answer to a dialog question is saved with a choice record that carries its question key and the text. In older sessions the recorded values show as they were. The direction a user typed into a work order (Start with direction, Request changes) shows as “Direction: &lt;text&gt;” in its phase; only the host-written task title (“Task: Continue Production Design · Phase: production_design”) is dropped.</li>
+<li><b>Materials as one row per phase, expandable.</b> “Project Init · Materials: track, lyrics” and “Brief · Materials: 2 characters, style references; 1 location skipped”. Expanding lists each item with its name, result and its own files (“Claude Mouse · attached · front.png, side.png”), so no assignment is lost.</li>
+<li><b>Not shown in rows:</b> internal phase or model identifiers and “Confirmed” on its own; a confirmation shows as the answer to the question it confirmed.</li>
+<li><b>Each row leads to where it can be changed</b>: the phase pane, the Brief field, the model choice in Project Settings. A row that cannot be changed has no link.</li>
+<li><b>Scope and older sessions</b>: the open project's current session, as today. Records written before this change carry no question key or phase; they are listed once each, in their order, under “Earlier in this session”, with the same wording rules (no file names in the row, user words kept). An entry whose only content is a host task title is dropped; a task entry with user text shows that text as “Direction”.</li>
+<li><b>Implementation</b>: <code>AgentChoiceRecord.Selection</code> gains an optional question key, subject and user text (kept apart from option values), <code>AgentChoiceRecord</code> an optional dialog title, phase and scope (one-off or project), all optional when decoding; approval operations write a host state record with phase, version and note or reason on success (also the native bar, which today records none); a <code>DecisionHistoryProjection</code> groups these by phase and question; <code>AgentDecisionHistoryView</code> (71 lines) renders it. No new storage.</li>
+<li><b>Acceptance, two cases.</b> (1) The unchanged Build 174 session: every entry it showed before appears exactly once, under “Earlier in this session”, except entries that held only a host task title; no file names in the rows, with the typed question “Seedance oder Minimax H3?” kept as words. (2) A new session through Brief, Treatment and a Storyboard rewind: Brief shows one row each for mission and format, concept, style, video model, preview, cut handles, image model and technique; a later model-only answer changes only “Video model” (“Changed 2×”); Treatment shows “Approved v1”; Storyboard shows “Reopened: &lt;reason&gt;”; a “This Time Only” model choice appears as a one-off row and leaves the project model row unchanged; materials expand to per-item files.</li>
+</ul>
+
+<h2>Diagnostics tab</h2>
+<p>The Diagnostics tab answers: <em>did anything go wrong or need my attention, and what exactly happened?</em> Today it replays the whole chat transcript (<code>diagnosticReplayTranscript</code>): agent prose, receipts, approvals (“The host recorded the user approval.”), readiness facts with icons, tool rows with internal identifiers (“Requesting phase-gate approval · project_init”) and analysis numbers, all at the same weight. (G)</p>
+<ul>
+<li><b>Status first.</b> One line on top that counts open and resolved problems apart: “No open problems · 1 resolved · 5 notes”. A current error of the agent service (also one that happened before the first answer) shows above it with its own action, read from the service, not from the transcript.</li>
+<li><b>Problems</b>: one row each, in transcript order: the result or step it belongs to and what happened in words. A tool failure and a host rejection of the same call count once (matched by tool call ID). “Resolved” only when a later recorded success exists for the same operation and target (“Saving the treatment was rejected · a later save of the same treatment succeeded”); without that evidence the row reads “outcome not recorded”. An action appears only for a concrete job the app can resume (a failed generation batch with its existing retry). “Show details” expands the existing diagnostic text. Rows carry no clock time, because messages record none.</li>
+<li><b>Notes</b>: the facts of each result that carry a warning or info state, grouped under that result's title (“Audio analysis interpreted”), each in words with the state it was recorded with: warning glyph for warnings, none for info (“Some section boundaries were found by one detector only: 0:58, 1:25, 2:42; 1:51 by alignment only”, “Irregular bars around 0:14–0:19 and 2:50–2:52”, info: “Music understanding was not available”). Whether the user must act before approving comes from the phase's host readiness check and is shown only when that check says so (“Check before approving”); no note claims “no action needed” on its own.</li>
+<li><b>Checks</b>: one collapsed row per result with its passed facts as recorded (“Project Init ready · 2 passed”); expanding shows today's rows with their icons. Readiness for approval is the host check's verdict, not a count.</li>
+<li><b>Technical log</b>: collapsed at the bottom, “Show technical log”: today's full transcript replay, unchanged, with “Copy log” for support. Agent prose appears only here and in Activity → History.</li>
+<li><b>Work time and usage</b>: one summary line at the bottom (“Work time 12 min · 1.2 M tokens”) that expands to today's breakdown (agent, tool, provider and waiting time, failed attempts, input, output and cache tokens), replacing the “Time in this chat” disclosure at the top.</li>
+<li><b>Implementation</b>: a <code>DiagnosticsProjection</code> over the transcript items, host state records and result facts with their recorded state, plus the service's current error; the log reuses <code>AgentTranscriptTurnView</code>. No new storage.</li>
+<li><b>Acceptance</b>: (1) The Build 174 session: the tab opens with the status line; the audio analysis facts appear as notes under their result with the states recorded (two warnings including the 1:51 alignment-only boundary, one info) and no “music_understanding”; Project Init and Audio Analysis show “2 passed”; no agent prose and no approval receipt is visible before “Show technical log”. (2) A stored message sequence with a rejected treatment save, a successful write to another target and the actual successful re-save: one resolved problem; the same sequence without the re-save: one problem with “outcome not recorded”. (3) A stream error before the first answer shows on top. (4) “Copy log” yields the same content as the replay, including collapsed tool results, artifact paths and fingerprints.</li>
+</ul>
+
 <h2>Unchanged</h2>
 <p>Layout and widths of the three columns; phase order and pack contracts; gates, readiness checks,
 revalidation and rewind; spend, budget and batch approval; the structured dialog schema; sessions, Decisions and
@@ -455,7 +485,7 @@ Diagnostics; the Reply and task model in AI activity. No new workspace, window, 
 <tr><td>Brief display names in the existing fields and menus, stored values unchanged; one “Notes” heading.</td><td><code>StoryPanelView</code> (226, 318), <code>BriefPresentation.choice</code> (21–29), <code>briefGroups</code>.</td></tr>
 <tr><td>AI activity per “AI activity panel”: Now block with task line, history from the ordered projection, Earlier, problems as single lines, “Go to decision” only off screen.</td><td><code>AgentPanelView</code> (297, 673, 1154), <code>AgentActivityCards.swift</code> (273–447), <code>AgentResultSummaryView.swift</code> (~97), <code>AgentTranscriptProjection.swift</code> (46/57, 138, 465), task titles (EditorViewModel.swift:1003/1553, AgentService.swift:3295).</td></tr>
 <tr><td>One run state for the current step in both views; rejected calls keep their result; “retried” only with a matching second attempt.</td><td><code>PhaseWorkActivity.resolve</code> (ProductionWorkState.swift:87–104), <code>toolCompletionLabel</code> (AgentActivityProgressView.swift:15–18), <code>ToolExecutor</code> (650).</td></tr>
-<tr><td>Image viewer and model choice per their sections.</td><td>See “Inspecting images” and “Choosing a model”.</td></tr>
+<tr><td>Image viewer, model choice, Decisions and Diagnostics tabs per their sections.</td><td>See “Inspecting images”, “Choosing a model”, “Decisions tab” and “Diagnostics tab”.</td></tr>
 </table>
 <p>Object-level tasks that stage work in AI activity (“Revise requirements…”, “Clarify Pattern Fit”, “Revise Selection…”) stay where they are; they only adopt “Sending is decided per action”.</p>
 
@@ -678,6 +708,52 @@ Diagnostics; the Reply and task model in AI activity. No new workspace, window, 
   <div class="foot"><button class="capsule secondary">Reply</button><button class="capsule secondary disabled">Choose a task ⌄</button><span class="meta">New tasks wait until the storyboard run ends.</span></div>
 </div>
 <p class="caption">E · AI activity during Storyboard work. Now, then earlier work; facts once as a summary line, problems as their own line, no paths, no per-fact icons, no glyph on a successful result. Reply stays usable (sending waits); Choose a task is disabled with its reason while the run lasts.</p>
+
+
+<!-- F: Decisions tab -->
+<div class="panel-mock">
+  <div class="tabs"><span>Activity</span><span class="on">Decisions</span><span>Diagnostics</span><span>Sessions</span></div>
+  <div class="sec">
+    <span class="eyebrow">References · Waiting for you</span>
+    <div class="row2 flush"><span class="body">Location sheets</span><span class="meta">Keep all 7</span></div>
+    <div class="row2 flush"><span class="body">Image model for this generation</span><span class="meta">GPT Image 2.5</span></div>
+    <div class="row2 flush"><span class="body">Materials</span><span class="meta">3 locations ›</span></div>
+  </div>
+  <div class="sec"><span class="eyebrow">Storyboard · Approved · v2 · 3 decisions ›</span></div>
+  <div class="sec"><span class="eyebrow">Treatment · Approved · v1 · 2 decisions ›</span></div>
+  <div class="sec"><span class="eyebrow">Production Design · Approved · 1 decision ›</span></div>
+  <div class="sec"><span class="eyebrow">Brief · Approved · 9 decisions ›</span></div>
+  <div class="sec"><span class="eyebrow">Project Init · Approved · 3 decisions ›</span></div>
+</div>
+<p class="caption">F · Decisions, initial state. Only the current phase is open: one row per question with the answer in words, a one-off model choice marked as such, materials expandable. Earlier phases show state and count; opening one shows its rows, including “Approved v&lt;N&gt;” and the user's own words. No file names in rows, no task titles, no “Confirmed”, no identifiers.</p>
+
+
+<!-- G: Diagnostics tab -->
+<div class="panel-mock">
+  <div class="tabs"><span>Activity</span><span>Decisions</span><span class="on">Diagnostics</span><span>Sessions</span></div>
+  <div class="sec">
+    <span class="entry-title">No open problems · 1 resolved · 3 notes</span>
+  </div>
+  <div class="sec">
+    <span class="eyebrow">Problems</span>
+    <div class="row2 flush"><span class="body">Saving the treatment was rejected</span><span class="meta">resolved</span></div>
+    <span class="meta">A later save of the same treatment succeeded.</span>
+    <span class="link">Show details</span>
+  </div>
+  <div class="sec">
+    <span class="eyebrow">Notes · Audio analysis interpreted</span>
+    <span class="problem">▲ Some section boundaries were found by one detector only: 0:58, 1:25, 2:42; 1:51 by alignment only</span>
+    <span class="problem">▲ Irregular bars around 0:14–0:19 and 2:50–2:52</span>
+    <span class="body">Music understanding was not available</span>
+  </div>
+  <div class="sec">
+    <span class="eyebrow">Checks</span>
+    <div class="row2 flush"><span class="body">Project Init ready</span><span class="meta">2 passed ›</span></div>
+    <div class="row2 flush"><span class="body">Audio analysis interpreted</span><span class="meta">2 passed ›</span></div>
+  </div>
+  <div class="foot"><span class="link">Show technical log</span><span class="meta">Work time 12 min · 1.2 M tokens ›</span></div>
+</div>
+<p class="caption">G · Diagnostics. Status first with open and resolved problems counted apart; a problem is “resolved” only with a recorded success for the same target; notes in words with the state they were recorded with; checks as recorded; the full transcript stays as the technical log, the time and token breakdown behind the footer.</p>
 
 </section>
 
