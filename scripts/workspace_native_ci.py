@@ -48,18 +48,28 @@ def outputs(values):
 
 def selection(scope, case='', scale='all'):
     choices = {'generationbatch': (), **ACCEPTANCE_SCOPES, **{name: (name,) for name in ALL_CASES}}
-    if scope not in choices or (case and case not in choices[scope]):
-        raise ValueError('Unknown native scope or case outside the selected scope')
+    if scope not in choices:
+        raise ValueError('Unknown native scope')
     scales = SCALES if scale == 'all' else (float(scale),)
     if not scales or any(value not in SCALES for value in scales):
         raise ValueError('Unknown native interface scale')
-    cases = (case,) if case else choices[scope]
+    full = scope == 'all' and not case and scale == 'all'
+    batch = scope == 'generationbatch' or full
+    cases = choices[scope]
+    if case:
+        selected = [name.strip() for name in case.split(',')]
+        allowed = set(cases)
+        if scope in {'all', 'generationbatch'} and scale == 'all':
+            allowed.add('generationbatch')
+        if len(set(selected)) != len(selected) or not set(selected).issubset(allowed):
+            raise ValueError('Repeated native case or case outside the selected scope')
+        batch = 'generationbatch' in selected
+        cases = tuple(name for name in selected if name != 'generationbatch')
     entries = [{'id': name + '-' + str(round(value * 100)), 'case': name, 'scale': value}
                for name in cases for value in scales if name != 'embeddedtools' or value == 1.5]
     if cases and not entries:
         raise ValueError('Embedded production tool acceptance requires 150% interface scale')
-    return {'matrix': {'include': entries}, 'batch': scope == 'generationbatch' or (scope == 'all' and not case and scale == 'all'),
-            'fullWorkspaceRequested': scope == 'all' and not case and scale == 'all',
+    return {'matrix': {'include': entries}, 'batch': batch, 'fullWorkspaceRequested': full,
             'scope': scope, 'cases': list(cases), 'scales': list(scales)}
 
 

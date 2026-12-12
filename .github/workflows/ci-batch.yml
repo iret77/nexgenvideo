@@ -84,6 +84,10 @@ on:
         description: Run the workspace UI acceptance
         type: boolean
         default: true
+      workspace_cases:
+        description: Optional comma-separated native cases for initial workspace acceptance
+        type: string
+        default: ''
       settings_owner_acceptance:
         description: Run native Settings and genuine pack Recovery/restart acceptance
         type: boolean
@@ -135,6 +139,8 @@ jobs:
           NGV_APP_INVENTORY: ${{ inputs.app_inventory_run_id }}
           NGV_SOURCE_CHECKS: ${{ inputs.completed_source_checks_run_id }}
           NGV_VERIFIED_PR: ${{ inputs.verified_pr_run_id }}
+          NGV_WORKSPACE_CASES: ${{ inputs.workspace_cases }}
+          NGV_WORKSPACE_ENABLED: ${{ inputs.workspace_ui_acceptance }}
           NGV_RELEASE_BINDING: ${{ inputs.release_binding }}
           NGV_COMPLETED_FULL: ${{ inputs.completed_full_core_run_id }}
           NGV_APP_ASSERTIONS: ${{ inputs.completed_app_tests_run_id }}
@@ -142,6 +148,8 @@ jobs:
           python3 - <<'PYTHON'
           import json, os, re
           mode = os.environ['NGV_MODE']
+          if os.environ.get('NGV_WORKSPACE_CASES') and (mode != 'initial' or os.environ['NGV_WORKSPACE_ENABLED'] != 'true'):
+              raise SystemExit('Selected workspace cases require enabled initial workspace acceptance.')
           followup = os.environ['NGV_FOLLOWUP']
           run_id = os.environ['NGV_RUNTIME_RUN']
           binary_run_id = os.environ['NGV_QUALIFICATION_RUN']
@@ -215,9 +223,14 @@ jobs:
               output.write('mode=' + mode + '\n')
           PYTHON
       - uses: actions/checkout@v4
-        if: inputs.mode == 'followup'
+        if: inputs.mode == 'followup' || inputs.workspace_cases != ''
         with:
           fetch-depth: 0
+      - name: Validate selected native cases before compiling
+        if: inputs.workspace_cases != ''
+        env:
+          NGV_WORKSPACE_CASES: ${{ inputs.workspace_cases }}
+        run: python3 scripts/workspace_native_ci.py plan --scope all --case "$NGV_WORKSPACE_CASES" --output "$RUNNER_TEMP/selected-native-plan.json"
       - uses: ./.github/actions/setup-macos-source
         if: inputs.mode == 'followup'
       - name: Require an existing exact same-source app before allocating Mac jobs
@@ -334,6 +347,8 @@ jobs:
     uses: ./.github/workflows/workspace-ui-acceptance.yml
     with:
       runtime_artifact: workspace-ui-app
+      acceptance_case: ${{ inputs.workspace_cases }}
+      verified_pr_run_id: ${{ inputs.verified_pr_run_id }}
 
   external-gui-acceptance:
     needs: [validate, ci]
