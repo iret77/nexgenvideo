@@ -2,10 +2,16 @@ name: Recorded Hang Replay
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      verified_pr_run_id:
+        description: Successful PR source checks for the exact merge tree
+        type: string
+        default: ''
 
 permissions:
   contents: read
   actions: read
+  pull-requests: read
 
 concurrency:
   group: recorded-hang-${{ github.ref }}
@@ -18,8 +24,20 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - run: python3 scripts/lint_app_theme.py
-      - run: python3 -m unittest discover -s scripts -p 'test_*.py'
+        with:
+          fetch-depth: 0
+      - name: Verify the original passing source checks
+        if: inputs.verified_pr_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NGV_PR_SOURCE_RUN: ${{ inputs.verified_pr_run_id }}
+        run: |
+          python3 scripts/verified_pr_source_checks.py prepare --run-id "$NGV_PR_SOURCE_RUN" \
+            --output "$RUNNER_TEMP/recorded-replay-source-checks"
+      - if: inputs.verified_pr_run_id == ''
+        run: python3 scripts/lint_app_theme.py
+      - if: inputs.verified_pr_run_id == ''
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
 
   build:
     needs: source

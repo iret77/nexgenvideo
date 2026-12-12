@@ -34,14 +34,14 @@ enum ModelChoiceOwnerAcceptance {
         var result: [String: Any] = [:]
         let context = try await ProductionPlanningAcceptanceFixture.makeScript(agentService: service,
             beforeBriefApproval: { context in
-                result = try await exercise(context: context, service: service, catalog: catalog, output: output, scale: scale)
+                result = try await exercise(context: context, service: service, runtime: runtime, catalog: catalog, output: output, scale: scale)
             })
         defer { context.document.close(); service.cancel() }
         return result
     }
 
     private static func exercise(context: ProductionPlanningAcceptanceFixture.Context, service: AgentService,
-                                 catalog: ModelCatalog, output: URL, scale: Double) async throws -> [String: Any] {
+                                 runtime: Runtime, catalog: ModelCatalog, output: URL, scale: Double) async throws -> [String: Any] {
         let editor = context.editor
         NSDocumentController.shared.addDocument(context.document); context.document.showWindows()
         guard let window = context.document.windowControllers.first?.window else { throw GateBlocked("The actual Production window did not open.") }
@@ -64,6 +64,12 @@ enum ModelChoiceOwnerAcceptance {
             }
             let dialog = try propose(recommended)
             try await driver.wait("native model shortlist") { driver.text("agent.model.row." + recommended, in: window) != nil }
+            guard let content = window.contentView else { throw GateBlocked("The model choice has no document content.") }
+            let panels = WorkspaceUIAcceptance.visiblePanelFrames(in: content)
+            guard WorkspaceUIAcceptance.narrowProductionWidthsAreValid(panels) else {
+                throw GateBlocked("The model shortlist must be usable with both side columns visible.")
+            }
+            let firstTurn = runtime.turns.count
             guard case .modelChoice(_, let rows, let shortlist) = dialog.sections[0].kind,
                   shortlist.count == 4, shortlist.first == recommended,
                   Set(rows.map(\.title)).count == entries().count,
@@ -122,6 +128,11 @@ enum ModelChoiceOwnerAcceptance {
             let oneTimeScope = driver.text("agent.dialog.choice.scope.this_time", in: window)
             try await driver.click("agent.dialog.confirm", in: window)
             try await driver.wait("one-time full-list model answer") { service.pendingDialog == nil && !service.isStreaming }
+            let model = ModelCatalog.deriveLogicalId(alternate.id)
+            guard runtime.turns.count == firstTurn + 1,
+                  runtime.turns.last?.contains("Use model \(model) for this image_edit generation only.") == true else {
+                throw GateBlocked("The full-list choice did not send one turn naming the one-time model.")
+            }
             guard try editor.projectModelPreferences.encoded() == before,
                   service.oneTimeModelChoices.contains(where: { $0.modelID == alternate.id && $0.sessionID == sessionID }) else {
                 throw GateBlocked("The full-list one-time answer changed the project model or failed to bind the generation.")
@@ -152,6 +163,10 @@ enum ModelChoiceOwnerAcceptance {
             try driver.capture("project-scope", target: window)
             try await driver.click("agent.dialog.confirm", in: window)
             try await driver.wait("shortlisted project model answer") { service.pendingDialog == nil && !service.isStreaming }
+            guard runtime.turns.count == firstTurn + 2,
+                  runtime.turns.last?.contains("Model \(model) is now this project's preferred model for image_edit") == true else {
+                throw GateBlocked("The shortlist choice did not send one turn naming the project model.")
+            }
             guard editor.projectModelPreferences.modelID(for: .imageEdit) == alternate.id else {
                 throw GateBlocked("Confirming the same model from the shortlist did not apply project scope.")
             }
@@ -164,6 +179,7 @@ enum ModelChoiceOwnerAcceptance {
                 "currentTitleAfterSelection": currentTitleAfterSelection ?? "missing", "otherShortlistID": otherID,
                 "oneTimeScope": oneTimeScope ?? "missing", "alwaysScope": alwaysScope ?? "missing", "oneTimeIDs": oneTimeIDs,
                 "projectModel": editor.projectModelPreferences.modelID(for: .imageEdit) ?? "",
+                "answerTurns": Array(runtime.turns.dropFirst(firstTurn)), "panelWidths": panels.mapValues { $0.width },
                 "catalogSource": "Controlled runnable provider offers; no network or paid generation."]
             result.merge(driver.result()) { _, new in new }
             try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys])
@@ -225,9 +241,11 @@ enum ModelChoiceOwnerAcceptance {
     private final class Runtime: AgentRuntimeAdapter {
         let descriptor = AgentBackend.claudeCode.runtimeDescriptor(toolNames: [], providerExtensions: [])
         private(set) var state: AgentRuntimeState = .idle
+        private(set) var turns: [String] = []
         func start(_ request: AgentRuntimeSessionRequest) throws { state = .ready(sessionID: request.sessionID) }
         func resume(_ request: AgentRuntimeSessionRequest) throws { try start(request) }
         func send(_ request: AgentRuntimeTurnRequest) throws -> AsyncStream<AgentRuntimeEventEnvelope> {
+            turns.append(request.currentMessage.content.compactMap { if case .text(let value) = $0 { value } else { nil } }.joined(separator: "\n"))
             state = .ready(sessionID: request.sessionID)
             return AsyncStream { continuation in
                 continuation.yield(.init(sessionID: request.sessionID, turnID: request.turnID,

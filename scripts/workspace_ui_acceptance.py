@@ -1777,7 +1777,11 @@ def production_decisions_evidence(rows, output, scale):
     images += batch_images
     valid = (row["viewport"]["width"] == 960
         and len(row.get("batchItems", [])) == 7 and len(set(row["batchItems"])) == 7 and len(batch_images) == 2
-        and len(requests) == 1 and row["note"] in requests[0]
+        and len(requests) == 2 and row["note"] in requests[0] and row["chatNote"] in requests[1]
+        and sum(record.get("note") == row["chatNote"] and record["state"] == "declined" for record in records) == 1
+        and all(row["chatNote"] not in block.get("text", "")
+                for message in messages if message.get("role") == "user" and not message.get("hidden")
+                for block in message.get("blocks", []) if block.get("kind") == "text")
         and len(later) == 1 and later[0]["request_id"] == row["laterRequestID"] and later[0]["decision"] == "later"
         and len(changes) == 1 and changes[0]["decision"] == "changes_requested" and changes[0]["note"] == row["externalNote"]
         and external["again"]["gate_decisions"] == []

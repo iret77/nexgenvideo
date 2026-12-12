@@ -333,6 +333,8 @@ jobs:
     needs: validate
     if: needs.validate.outputs.mode == 'initial' && inputs.hang_replays && inputs.recorded_hang_replay
     uses: ./.github/workflows/recorded-hang-replay.yml
+    with:
+      verified_pr_run_id: ${{ inputs.verified_pr_run_id }}
     secrets: inherit
 
   signing-preflight:

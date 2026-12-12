@@ -69,6 +69,25 @@ enum ProductionDecisionOwnerAcceptance {
                       runtime.requests.count == 1 else { throw GateBlocked("External changes lost the note or started an unrelated app turn.") }
                 let readAgain = try object(await context.executor.execute(name: "get_project_state", args: ["project_dir": root.path], origin: externalChanges))
                 guard (readAgain["gate_decisions"] as? [[String: Any]])?.isEmpty == true else { throw GateBlocked("The decision was returned twice.") }
+                guard let sessionID = service.currentSessionId else { throw GateBlocked("The app chat has no active session.") }
+                let chatRequest = await context.executor.execute(name: "approve_gate", args: rootArgs, origin: .inAppChat(sessionID: sessionID))
+                guard !chatRequest.isError, let chatID = service.pendingGateApproval?.id else { throw GateBlocked("The app chat could not request approval.") }
+                try await driver.click("agent.gate.changes", in: window)
+                let chatNote = "Keep the wide shot.\n\nLet the cut follow the last beat."
+                try await driver.fill("production.note.field", value: chatNote, in: window)
+                runtime.refusal = .upstream("The review session is temporarily unavailable.")
+                try await driver.click("production.note.send", in: window)
+                try await driver.wait("refused change keeps the same request and note") {
+                    service.pendingGateApproval?.id == chatID && runtime.requests.count == 1
+                        && driver.text("production.note.field", in: window) == chatNote
+                        && driver.text("production.note.error", in: window) == runtime.refusal?.localizedDescription
+                }
+                runtime.refusal = nil
+                try await driver.click("production.note.send", in: window)
+                try await driver.wait("chat change reaches its runtime once") {
+                    service.pendingGateApproval == nil && !service.hasPendingHostFollowUp && !service.isStreaming
+                        && runtime.requests.count == 2 && runtime.requests.last?.contains(chatNote) == true
+                }
                 try await ProductionPlanningAcceptanceFixture.writeTreatment(in: context)
                 _ = await context.executor.execute(name: "approve_gate", args: rootArgs, origin: externalChanges)
                 editor.revealReviewSurface(for: "brief")
@@ -110,7 +129,7 @@ enum ProductionDecisionOwnerAcceptance {
                 receipt = driver.result()
                 receipt["viewport"] = ["width": window.contentView?.bounds.width ?? 0, "height": window.contentView?.bounds.height ?? 0]
                 receipt["laterRequestID"] = firstID
-                receipt["note"] = note; receipt["externalNote"] = exact
+                receipt["note"] = note; receipt["externalNote"] = exact; receipt["chatNote"] = chatNote
             })
         let editor = fixture.editor
         guard let window = fixture.document.windowControllers.first?.window else { throw GateBlocked("The document window closed before batch review.") }
