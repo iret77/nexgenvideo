@@ -705,6 +705,7 @@ struct AgentPanelView: View {
                     .help("Reply to the agent’s last result")
                     .reviewAcceptanceProbe("agent.transcript.reply")
                     .disabled(service.isStreaming || service.isComposerBlocked)
+                    .agentWorkOrderControl()
                 Spacer(minLength: AppTheme.Spacing.none)
             }
             .padding(.horizontal, AppTheme.ActivityPanel.cardInset)
@@ -1073,6 +1074,7 @@ struct AgentPanelView: View {
                             .help("Reply to the agent’s latest message")
                             .reviewAcceptanceProbe("agent.transcript.reply")
                             .disabled(service.isStreaming || service.isComposerBlocked)
+                            .agentWorkOrderControl()
                     }
                 }
                 .padding(.horizontal, AppTheme.Spacing.lg)
@@ -1324,6 +1326,17 @@ struct AgentPanelView: View {
                 )
                 .id(dialog.id)
                 .padding(.bottom, AppTheme.Spacing.xs)
+            }
+        case .handover:
+            DecisionBar(systemImage: "arrow.up.circle", tint: editor.projectPalette.accent,
+                        title: service.streamError == nil ? "Sending your answer to the AI…" : "Your answer could not be sent") {
+                if let error = service.streamError { Text(error.localizedDescription) }
+                else { ProgressView().controlSize(.small).accessibilityLabel("Sending your answer") }
+            } details: { EmptyView() } secondary: { EmptyView() } primary: {
+                if service.streamError != nil {
+                    Button("Retry") { service.retryPendingHostFollowUp() }
+                        .reviewAcceptanceProbe("production.handover.retry")
+                }
             }
         case .repairRecovery:
             pipelineRepairRecovery

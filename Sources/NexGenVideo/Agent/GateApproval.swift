@@ -98,6 +98,8 @@ struct GateApproval: Identifiable, Equatable, Sendable {
     let artifactFingerprint: GateArtifactFingerprint?
     var priorApproval: GatePriorApproval?
     var priorChanges: ArtifactLineDiff.Result?
+    /// The numbered file the fingerprinted artifact mirrors, e.g. `treatment/v2.md`.
+    var versionedArtifactPath: String?
 
     init(
         phase: String,
@@ -142,7 +144,18 @@ struct GateApproval: Identifiable, Equatable, Sendable {
         return nil
     }
 
-    var decisionTitle: String { isRewind ? "Revise from \(phaseLabel)" : "Approve \(phaseLabel)" }
+    var version: Int? { (versionedArtifactPath ?? artifactFingerprint?.path).flatMap(PhaseArtifactVersion.number(inPath:)) }
+
+    /// The phase with its version where the phase has one, e.g. "Treatment v2".
+    var versionedPhaseLabel: String { version.map { "\(phaseLabel) v\($0)" } ?? phaseLabel }
+
+    var decisionTitle: String { isRewind ? "Reopen \(phaseLabel)" : "Approve \(versionedPhaseLabel)" }
+
+    /// The AI's stated reason for a rewind; a rewind without one is refused before it reaches the user.
+    var rewindReason: String? {
+        guard isRewind, let notes = notes?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty else { return nil }
+        return notes
+    }
 
     var priorComparison: PriorComparison? {
         guard !isRewind, let priorApproval, let current = artifactFingerprint?.sha256 else { return nil }
@@ -170,6 +183,7 @@ struct GateApproval: Identifiable, Equatable, Sendable {
         )
         scoped.priorApproval = priorApproval
         scoped.priorChanges = priorChanges
+        scoped.versionedArtifactPath = versionedArtifactPath
         return scoped
     }
 
@@ -231,8 +245,65 @@ struct GateApprovalRequest: Equatable, Sendable {
     let matchesRequestedApproval: Bool
 }
 
-/// The user's decision on a surfaced gate approval. `.approved` writes the gate; `.declined` does not.
+/// The user's decision on a surfaced gate approval. Only `.approved` writes the gate.
 enum GateDecision: Equatable, Sendable {
     case approved
+    /// Later, or Keep it for a rewind: closes the request without starting an AI turn.
     case declined
+    /// One operation: closes the request and hands the user's verbatim note to its origin.
+    case changesRequested(note: String)
+    /// Closes a request whose artifact changed after it was asked.
+    case dismissed
+}
+
+/// A decision on an external MCP client's approval request, returned once by its next gate read.
+struct ExternalGateDecision: Equatable, Sendable {
+    let requestID: String
+    let phase: String
+    let decision: String
+    let note: String?
+    let message: String
+}
+
+/// Version numbers come from numbered artifact files (`v3.md`); a `current` mirror maps to the numbered file with its bytes.
+enum PhaseArtifactVersion {
+    static func number(inPath path: String) -> Int? {
+        let name = (path as NSString).lastPathComponent
+        guard name.hasPrefix("v") else { return nil }
+        let digits = name.dropFirst().prefix { $0.isNumber }
+        guard !digits.isEmpty, name.dropFirst(1 + digits.count).first == "." else { return nil }
+        return Int(digits)
+    }
+
+    static func versionedPath(_ path: String, dataRoot: URL) -> String? {
+        if number(inPath: path) != nil { return path }
+        let name = (path as NSString).lastPathComponent
+        guard name.hasPrefix("current.") else { return nil }
+        let directory = (path as NSString).deletingLastPathComponent
+        let suffix = String(name.dropFirst("current".count))
+        let folder = PipelineLayout.url(directory, in: dataRoot)
+        guard let entries = try? FileManager.default.contentsOfDirectory(atPath: folder.path),
+              let current = try? Data(contentsOf: PipelineLayout.url(path, in: dataRoot)) else { return nil }
+        let numbered = entries.compactMap { entry -> (Int, String)? in
+            guard entry.hasSuffix(suffix), let n = number(inPath: entry),
+                  entry == "v\(n)\(suffix)" else { return nil }
+            return (n, entry)
+        }.sorted { $0.0 > $1.0 }
+        guard let latest = numbered.first,
+              (try? Data(contentsOf: folder.appendingPathComponent(latest.1))) == current else { return nil }
+        return directory.isEmpty ? latest.1 : directory + "/" + latest.1
+    }
+
+    /// The shown version of a versioned phase artifact; nil for phases without versions.
+    static func current(phase: String, dataRoot: URL) -> Int? {
+        switch phase {
+        case "treatment": versionedPath(PipelineLayout.treatmentCurrentFile, dataRoot: dataRoot).flatMap(number(inPath:))
+        case "script": versionedPath(ScriptV1.currentPath, dataRoot: dataRoot).flatMap(number(inPath:))
+        case "storyboard":
+            versionedPath(StoryboardV2.currentPath, dataRoot: dataRoot).flatMap(number(inPath:))
+                ?? versionedPath(PipelineLayout.storyboardCurrentFile, dataRoot: dataRoot).flatMap(number(inPath:))
+        case "shotlist": (try? ProductionPlanningLineageV2.projection(dataRoot: dataRoot).header.revision) ?? latestShotlistVersion(dataRoot: dataRoot)
+        default: nil
+        }
+    }
 }

@@ -18,6 +18,7 @@ struct GenerationApprovalCard<Content: View, Footer: View>: View {
     @State private var showsReview = false
     let title: String
     var subtitle: String? = nil
+    var reviewLabel: String? = nil
     var fillsMaximumHeight = false
     var identifier = "generation-approval"
     var runtimeEvidenceEnabled = false
@@ -35,25 +36,23 @@ struct GenerationApprovalCard<Content: View, Footer: View>: View {
             hasExplicitHeightLimit: availableHeight != nil
         ) {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.none) {
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+                    Label(title, systemImage: "sparkles")
+                        .interfaceFont(size: AppTheme.Typography.reading, weight: AppTheme.FontWeight.semibold)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let subtitle {
+                        Text(subtitle).interfaceFont(size: AppTheme.Typography.ui)
+                            .foregroundStyle(AppTheme.Text.secondaryColor)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .modifier(GenerationBatchRuntimeProbe(identifier: "\(identifier).cost", enabled: evidenceEnabled, acceptanceText: subtitle))
+                    }
+                }
                 if compact {
-                    Button("Review inputs…", systemImage: "arrow.up.left.and.arrow.down.right") { showsReview = true }
+                    Button(reviewLabel ?? "Review inputs…", systemImage: "arrow.up.left.and.arrow.down.right") { showsReview = true }
                         .buttonStyle(.inlineAction(.neutral))
                         .accessibilityLabel("Review inputs for \(title)")
                         .accessibilityIdentifier("\(identifier).review.open")
                         .modifier(GenerationBatchRuntimeProbe(identifier: "\(identifier).review.open", enabled: evidenceEnabled))
-                } else {
-                    VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-                        Label(title, systemImage: "sparkles")
-                            .interfaceFont(size: AppTheme.Typography.section, weight: AppTheme.FontWeight.semibold)
-                            .foregroundStyle(AppTheme.Text.primaryColor)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if let subtitle {
-                            Text(subtitle)
-                                .interfaceFont(size: AppTheme.FontSize.xxs)
-                                .foregroundStyle(AppTheme.Text.secondaryColor)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -92,7 +91,7 @@ struct GenerationApprovalCard<Content: View, Footer: View>: View {
         }
     }
 
-    private var cardPadding: CGFloat { compact ? AppTheme.Spacing.none : AppTheme.Spacing.md }
+    private var cardPadding: CGFloat { AppTheme.Spacing.md }
 
     private var evidenceEnabled: Bool {
         runtimeEvidenceEnabled || WorkspaceUIAcceptance.isRequested || MusicvideoHostFlowAcceptance.isRequested
@@ -126,7 +125,7 @@ struct GenerationApprovalActions: View {
     }
 
     private var compactActions: some View {
-        HStack(alignment: .center, spacing: AppTheme.Spacing.sm) {
+        WrapLayout(spacing: AppTheme.Spacing.sm, trailingLastItem: true) {
             Button("Decline", action: onDecline)
                 .buttonStyle(.capsule(.secondary, size: .regular))
                 .keyboardShortcut(reviewActive ? nil : .cancelAction)
@@ -170,7 +169,6 @@ struct GenerationApprovalActions: View {
             Button(action: onApprove) {
                 Text(actionLabel)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity)
             }
             .buttonStyle(.capsule(.prominent, size: .regular))
             .accessibilityIdentifier("\(identifier).approve")

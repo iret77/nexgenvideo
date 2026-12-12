@@ -2029,6 +2029,16 @@ final class AgentService {
 
     enum ComposerBlocker: Equatable {
         case dialog, repairPause, spendApproval, generationBatch, gateApproval, hostFollowUp
+
+        var reason: String {
+            switch self {
+            case .dialog: "Answer the open question before starting a task."
+            case .repairPause: "Resolve the paused repair before starting a task."
+            case .spendApproval, .generationBatch: "Resolve the generation decision before starting a task."
+            case .gateApproval: "Resolve the phase decision before starting a task."
+            case .hostFollowUp: "Your answer is being handed to the AI."
+            }
+        }
     }
 
     var composerBlocker: ComposerBlocker? {
@@ -2803,7 +2813,7 @@ final class AgentService {
     @ObservationIgnored
     private var revisionRequestSerials: [String: Int] = [:]
 
-    func recordUserDirection() { userDirectionSerial += 1 }
+    func recordUserDirection() { userDirectionSerial += 1; postponedGates.removeAll() }
 
     @ObservationIgnored
     private var workIntervals = AgentWorkTimeIntervals()
@@ -2925,6 +2935,66 @@ final class AgentService {
 
     @ObservationIgnored
     private var pendingGateOrigin: ToolCallOrigin?
+    private var deferredGateContext: [UUID: [GateFollowUp]] = [:]
+    private var postponedGates: [String: GateArtifactFingerprint] = [:]
+    private var externalGateDecisions: [ToolCallOrigin: [ExternalGateDecision]] = [:]
+
+    func approvalWasPostponed(phase: String, dataRoot: URL?) -> Bool {
+        guard let dataRoot, let fingerprint = postponedGates[dataRoot.path + ":" + phase] else { return false }
+        return fingerprint.matches(dataRoot: dataRoot)
+    }
+
+    func takeExternalGateDecisions(origin: ToolCallOrigin, dataRoot: URL) -> [ExternalGateDecision] {
+        guard editor?.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) == dataRoot else { return [] }
+        let decisions = externalGateDecisions.removeValue(forKey: origin) ?? []
+        if !decisions.isEmpty { resumeToolCalls(from: origin) }
+        return decisions
+    }
+
+    func nativeGateDecision(phase: String, action: GateApproval.Action = .approve) -> GateApproval? {
+        guard let editor, let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return nil }
+        let url = toolExecutor?.currentArtifactURL(phase: phase, dataRoot: root, declaredPack: editor.declaredPluginName)
+        let path = url.flatMap { $0.path.hasPrefix(root.path + "/") ? String($0.path.dropFirst(root.path.count + 1)) : nil }
+        let fingerprint = path.flatMap { path -> GateArtifactFingerprint? in
+            guard let url, let hash = try? FileDigest.sha256(of: url) else { return nil }
+            return .init(path: path, sha256: hash,
+                lineageSHA256: try? FileDigest.sha256(of: PipelineLayout.url(PipelineLayout.lineageFile, in: root)), phase: phase)
+        }
+        var approval = GateApproval(phase: phase, dataRoot: root, action: action,
+            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
+            declaredProductionContract: editor.declaredProductionContract, artifactFingerprint: fingerprint)
+        approval.versionedArtifactPath = path.flatMap { PhaseArtifactVersion.versionedPath($0, dataRoot: root) }
+        return approval
+    }
+
+    func decisionBase(phase: String, dataRoot: URL) -> String {
+        guard let url = toolExecutor?.currentArtifactURL(phase: phase, dataRoot: dataRoot, declaredPack: editor?.declaredPluginName) else { return "" }
+        return (try? FileDigest.sha256(of: url)) ?? ""
+    }
+
+    func gateBindingIsCurrent(_ approval: GateApproval) -> Bool {
+        guard let root = approval.dataRoot,
+              editor?.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) == root,
+              editor?.declaredPluginName == approval.declaredPack,
+              editor?.declaredPluginBinding == approval.declaredBinding,
+              editor?.declaredProductionContract == approval.declaredProductionContract else { return false }
+        if case .rewind(let hash, _) = approval.action {
+            return (try? FileDigest.sha256(of: PipelineLayout.url(PipelineLayout.gatesFile, in: root))) == hash
+        }
+        return approval.artifactFingerprint?.matches(dataRoot: root) == true
+    }
+
+    var newWorkBlockReason: String? {
+        if editor?.projectURL != nil && editor?.workingRoot == nil { return "The working copy is unavailable. Reopen this project." }
+        if let blocker = composerBlocker { return blocker.reason }
+        if isStreaming { return "Wait for the current AI task to finish." }
+        return runtimeReadinessError?.localizedDescription
+    }
+
+    private(set) var workOrderRefusal: String?
+
+    var sendRefusalReason: String { newWorkBlockReason ?? streamError?.localizedDescription ?? "The AI could not accept this direction. Your text is kept." }
+
 
     @ObservationIgnored
     private var suspendedToolOrigins: Set<ToolCallOrigin.SuspensionKey> = []
@@ -2949,6 +3019,7 @@ final class AgentService {
     ) -> String? {
         guard let key = origin.suspensionKey,
               suspendedToolOrigins.contains(key) else { return nil }
+        if tool == .getProjectState, case .externalMCP = origin { return nil }
         let requestedState = args.string("state").flatMap {
             GateState(rawValue: $0)
         }
@@ -3045,7 +3116,17 @@ final class AgentService {
                                 kind: .reviewChangedSource)
             }
         }
+        if approval.isRewind && approval.rewindReason == nil {
+            throw ToolError("State the concrete reason for reopening this phase before asking the user.")
+        }
+        if let root = approval.dataRoot, !approval.isRewind,
+           approvalWasPostponed(phase: approval.phase, dataRoot: root) {
+            throw ToolError("The user postponed this version. Wait for new user direction before requesting its approval again.")
+        }
         var scoped = approval.scoped(to: origin.chatSessionID)
+        if let root = approval.dataRoot, let path = approval.artifactFingerprint?.path {
+            scoped.versionedArtifactPath = PhaseArtifactVersion.versionedPath(path, dataRoot: root)
+        }
         scoped.priorApproval = GateApproval.priorApproval(
             phase: approval.phase,
             in: sessions.flatMap { $0.approvalEvidence ?? [] }
@@ -3072,6 +3153,7 @@ final class AgentService {
                 "The composer already has a host-owned decision. Do not replace or duplicate it; stop and wait for the user."
             )
         }
+        if currentSessionId == nil { newChat() }
         editor?.agentPanelVisible = true
         gateApprovalError = nil
         suspendToolCalls(from: origin)
@@ -3097,35 +3179,59 @@ final class AgentService {
         let origin = pendingGateOrigin ?? .direct
         let requestProjectGenerationID = projectGenerationID
         switch decision {
-        case .declined:
+        case .dismissed:
+            guard !gateBindingIsCurrent(approval) else { return .error("This request is still current.") }
             pendingGateApproval = nil
             pendingGateOrigin = nil
             gateApprovalError = nil
-            if approval.sessionId != nil {
-                recordHostState(
-                    AgentHostStateRecord(
-                        id: approval.sourceHostStateID,
-                        toolUseID: approval.sourceToolUseID,
-                        state: .declined,
-                        phase: approval.phase,
-                        toolName: approval.sourceToolName,
-                        action: .none,
-                        artifactPath: approval.artifactFingerprint?.path,
-                        byteComparison: nil,
-                        previousSHA256: nil,
-                        currentSHA256: approval.artifactFingerprint?.sha256,
-                        resetPhases: approval.resetPhases,
-                        note: approval.isRewind ? approval.notes : nil
-                    ),
-                    origin: origin,
-                    toolUseID: approval.sourceToolUseID,
-                    turnReference: approval.sourceHostTurnReference
-                )
+            resumeToolCalls(from: origin)
+            return .ok("The out-of-date request was dismissed. No approval was changed.")
+        case .declined, .changesRequested:
+            let note: String?
+            if case .changesRequested(let value) = decision {
+                guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      !approval.isRewind else { return .error("Enter the changes you want.") }
+                if let root = approval.dataRoot,
+                   editor?.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) != nil
+                    || approval.dataRoot.flatMap({ editor?.pipelinePhaseRunCoordinator.activeMutation(projectRoot: $0) }) != nil {
+                    gateApprovalError = "Wait for the current phase operation before sending changes. Your note is kept."
+                    return .error(gateApprovalError!)
+                }
+                guard gateBindingIsCurrent(approval) else {
+                    gateApprovalError = "This request is out of date. Dismiss it and review the current document."
+                    return .error(gateApprovalError!)
+                }
+                if origin.chatSessionID != nil,
+                   (pendingGateFollowUp != nil || runtimeReadinessError != nil) {
+                    gateApprovalError = runtimeReadinessError?.localizedDescription ?? "Finish the current handover first. Your note is kept."
+                    return .error(gateApprovalError!)
+                }
+                note = value
+            } else { note = nil }
+            let message = note.map {
+                "The user requested changes to \(approval.versionedPhaseLabel):\n" + $0
+                    + "\nRevise this phase from that direction, write a new version where versioned, and present it for review. Never approve it yourself."
+            } ?? "The user chose Later for \(approval.decisionTitle). Preserve approved artifacts and do not retry this request without new user direction. Do not advance or claim the gate was approved."
+            pendingGateApproval = nil
+            pendingGateOrigin = nil
+            gateApprovalError = nil
+            if note != nil { recordUserDirection() }
+            recordGateDecision(approval, state: .declined,
+                               note: note ?? (approval.isRewind ? approval.notes : nil), origin: origin)
+            if let root = approval.dataRoot, let fingerprint = approval.artifactFingerprint, note == nil {
+                postponedGates[root.path + ":" + approval.phase] = fingerprint
             }
-            let message = "The user chose Not yet for \(approval.decisionTitle). Preserve approved artifacts and do not retry this request without new user direction. "
-                + "Do not advance or claim the gate was approved."
-            enqueueGateFollowUp(message, origin: origin)
-            return .ok("The user did not approve \(approval.phaseLabel).")
+            if case .externalMCP = origin {
+                externalGateDecisions[origin, default: []].append(.init(requestID: approval.id,
+                    phase: approval.phase, decision: note == nil ? "later" : "changes_requested", note: note, message: message))
+                Task { @MainActor [weak self] in await self?.editor?.refreshEngineState() }
+            } else if let session = origin.chatSessionID {
+                if note != nil { enqueueGateFollowUp(message, origin: origin) }
+                else {
+                    deferredGateContext[session, default: []].append(GateFollowUp(origin: origin, text: message, includeNextPhaseInstructions: false))
+                }
+            }
+            return .ok(note == nil ? "The user did not approve \(approval.phaseLabel)." : message)
         case .approved:
             guard !gateApprovalIsWriting else {
                 return .error("The approval is already being applied.")
@@ -3148,26 +3254,9 @@ final class AgentService {
                     gateApprovalError = nil
                 }
                 recordApprovalEvidence(Self.evidence(for: approval), sessionID: approval.sessionId)
+                recordGateDecision(approval, state: approval.isRewind ? .rewound : .approved,
+                                   note: approval.isRewind ? approval.notes : nil, origin: origin)
                 if approval.sessionId != nil {
-                    recordHostState(
-                        AgentHostStateRecord(
-                            id: approval.sourceHostStateID,
-                            toolUseID: approval.sourceToolUseID,
-                            state: approval.isRewind ? .rewound : .approved,
-                            phase: approval.phase,
-                            toolName: approval.sourceToolName,
-                            action: .none,
-                            artifactPath: approval.artifactFingerprint?.path,
-                            byteComparison: nil,
-                            previousSHA256: nil,
-                            currentSHA256: approval.artifactFingerprint?.sha256,
-                            resetPhases: approval.resetPhases,
-                            note: approval.isRewind ? approval.notes : nil
-                        ),
-                        origin: origin,
-                        toolUseID: approval.sourceToolUseID,
-                        turnReference: approval.sourceHostTurnReference
-                    )
                     enqueueGateFollowUp(
                         "The user confirmed \(approval.decisionTitle), and the host applied this decision: \(payload) "
                             + "Continue from the updated project state; do not request this approval again.",
@@ -3175,6 +3264,11 @@ final class AgentService {
                         includeNextPhaseInstructions: true
                     )
                 } else {
+                    if case .externalMCP = origin {
+                        externalGateDecisions[origin, default: []].append(.init(requestID: approval.id,
+                            phase: approval.phase, decision: approval.isRewind ? "reopened" : "approved", note: approval.notes, message: payload))
+                        resumeToolCalls(from: origin)
+                    }
                     Task { @MainActor [weak self] in await self?.editor?.refreshEngineState() }
                 }
                 return .ok(payload)
@@ -3193,6 +3287,25 @@ final class AgentService {
                     approval: approval, origin: origin
                 )
             }
+        }
+    }
+
+    func recordGateDecision(_ approval: GateApproval, state: AgentHostStateRecord.State,
+                            note: String?, origin: ToolCallOrigin = .direct) {
+        let record = AgentHostStateRecord(id: UUID(), state: state, phase: approval.phase,
+            toolName: approval.sourceToolName, action: .none,
+            artifactPath: approval.versionedArtifactPath ?? approval.artifactFingerprint?.path,
+            byteComparison: nil, previousSHA256: nil, currentSHA256: approval.artifactFingerprint?.sha256,
+            resetPhases: approval.resetPhases, note: note)
+        let message = AgentMessage(role: .assistant, blocks: [], hostStateRecords: [record])
+        if let sessionID = origin.chatSessionID, sessionID != currentSessionId,
+           let index = sessions.firstIndex(where: { $0.id == sessionID }) {
+            sessions[index].messages.append(message)
+            onSessionsChanged?()
+        } else {
+            if currentSessionId == nil { newChat() }
+            messages.append(message)
+            checkpointCurrentSession()
         }
     }
 
@@ -3585,6 +3698,9 @@ final class AgentService {
         hostTurnReferences.removeAll()
         rotateRuntime()
         composerStates.removeAll()
+        externalGateDecisions.removeAll()
+        deferredGateContext.removeAll()
+        postponedGates.removeAll()
         let loadedSessions = ChatSessionStore.load(from: projectURL).filter(\.hasPersistedContent)
         let resumeID = loadedSessions.first { $0.isOpen && $0.decision?.belongs(to: $0.id) == true }?.id
             ?? loadedSessions.first { $0.isOpen && $0.draft?.isEmpty == false }?.id
@@ -3777,6 +3893,8 @@ final class AgentService {
     }
 
     func deleteSession(_ id: UUID) {
+        deferredGateContext.removeValue(forKey: id)
+        suspendedToolOrigins.remove(.inAppChat(id))
         let deletingActive = currentSessionId == id
         if deletingActive {
             saveComposerState()
@@ -3857,7 +3975,10 @@ final class AgentService {
             Self.mentionPathNote(referencedMentions, editor: editor),
         ].compactMap(\.self)
 
-        let contextHint = hints.isEmpty ? nil : hints.joined(separator: " ")
+        let deferred = (!hidden || presentation != nil) ? currentSessionId.flatMap { deferredGateContext.removeValue(forKey: $0) } ?? [] : []
+        for context in deferred { prepareToolCallsForFollowUp(from: context.origin) }
+        let allHints = hints + deferred.map(\.text)
+        let contextHint = allHints.isEmpty ? nil : allHints.joined(separator: "\n")
 
         resolveOrphanToolUses()
         messages.append(AgentMessage(
@@ -3874,11 +3995,12 @@ final class AgentService {
 
     @discardableResult
     func sendWorkOrder(_ function: PendingFunction, direction: String, mentions: [AgentMention]) -> Bool {
-        guard !isStreaming else { return false }
+        guard newWorkBlockReason == nil else { workOrderRefusal = sendRefusalReason; return false }
+        workOrderRefusal = nil
         if let replyID = function.replyToMessageID {
             guard messages.contains(where: { $0.id == replyID && $0.role == .assistant }) else { return false }
         }
-        let note = direction.trimmingCharacters(in: .whitespacesAndNewlines)
+        let note = direction
         guard !function.requiresDirection || Self.hasWorkOrderDirection(note, mentions: mentions) else { return false }
         let presentation = AgentUserPresentation(
             choiceRecord: AgentChoiceRecord(selections: [.init(label: "Task", values: [function.title])]
@@ -3898,10 +4020,14 @@ final class AgentService {
         } else {
             prompt = function.prompt
         }
-        return send(text: Self.composedFunctionMessage(prompt: prompt, note: note),
+        let accepted = send(text: function.phase != nil && !note.isEmpty
+                ? prompt + "\n\nUser direction (verbatim):\n" + note + "\nEnd of user direction."
+                : Self.composedFunctionMessage(prompt: prompt, note: note),
             mentions: mentions, hidden: true, presentation: presentation, taskContext: function.originContext,
             taskActivity: .init(title: function.title, phase: function.phase,
                 mediaOrganizationScope: function.mediaOrganizationScope, captionRevisionScope: function.captionRevisionScope))
+        if !accepted { workOrderRefusal = sendRefusalReason }
+        return accepted
     }
 
     var currentTaskPhase: String? {
@@ -3916,14 +4042,17 @@ final class AgentService {
     /// `taskActivity` names the phase a control turn works on, so Production shows that phase as running.
     @discardableResult
     func send(controlTurn: AgentControlTurn, taskActivity: AgentTurnActivity? = nil) -> Bool {
-        guard !isStreaming else { return false }
-        return send(
+        guard newWorkBlockReason == nil else { workOrderRefusal = sendRefusalReason; return false }
+        workOrderRefusal = nil
+        let accepted = send(
             text: controlTurn.command,
             mentions: [],
             hidden: true,
             presentation: controlTurn.presentation,
             taskActivity: taskActivity
         )
+        if !accepted { workOrderRefusal = sendRefusalReason }
+        return accepted
     }
 
     private func prepareWorkingCopyForTurn() -> Bool {

@@ -7,6 +7,7 @@ struct AgentSurfaceState: Equatable {
         case dialog
         case repairRecovery
         case backendRecovery
+        case handover
         case composer
     }
 
@@ -63,6 +64,8 @@ struct AgentSurfaceState: Equatable {
             dockOwner = .dialog
         } else if input.hasRepairPause {
             dockOwner = .repairRecovery
+        } else if input.hasHostFollowUp {
+            dockOwner = .handover
         } else if input.needsBackendRecovery {
             dockOwner = .backendRecovery
         } else {
