@@ -518,8 +518,8 @@ class FilmReviewEvidenceTests(unittest.TestCase):
              patch("workspace_ui_acceptance.run_generation_recovery", side_effect=recovery("generationrecovery")), \
              patch("workspace_ui_acceptance.run_export_recovery", side_effect=recovery("exportrecovery")):
             result = run_scale("fixture-app", self.output, 1.0)
-        self.assertEqual(called, list(ALL_CASES))
-        self.assertEqual(set(envelopes), set(ALL_CASES))
+        self.assertEqual(called, [case for case in ALL_CASES if case != "embeddedtools"])
+        self.assertEqual(set(envelopes), set(ALL_CASES) - {"embeddedtools"})
         self.assertEqual(result["scope"], "all")
         self.assertFalse(result["completed"])
         with patch("workspace_ui_acceptance.subprocess.run", return_value=SimpleNamespace(

@@ -17,7 +17,16 @@ def validate_case(case, rows, output, scale):
         or any(row.get("event") == "failed" for row in rows)):
         return False, []
     try:
-        if case in LEGACY_CASES:
+        if case == "embeddedtools":
+            from embedded_production_tools_evidence import validate
+            event = [row for row in rows if row.get("event") == "embedded-production-tools"]
+            if len(event) != 1 or event[0].get("evidenceDirectory") != "scale-150-embedded-tools":
+                return False, []
+            result = validate(output / "scale-150-embedded-tools", scale)
+            if {key: value for key, value in event[0].items() if key not in {"event", "os", "evidenceDirectory"}} != result:
+                return False, []
+            valid, images = True, ["scale-150-embedded-tools/" + name for name in result["native"]["screenshots"]]
+        elif case in LEGACY_CASES:
             valid, images = legacy_case(case, rows, output, scale)
         else:
             names = {

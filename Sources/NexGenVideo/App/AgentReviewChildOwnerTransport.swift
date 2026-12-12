@@ -89,6 +89,13 @@ final class AgentReviewChildOwnerTransport {
         }
     }
 
+    nonisolated static func toolUseLine(tool: String, input: String, id: String, message: String) throws -> String {
+        let object: [String: Any] = ["type": "assistant", "message": ["id": message,
+            "model": modelID, "content": [["type": "tool_use", "id": id,
+                "name": "mcp__nexgen__" + tool, "input": try JSONSerialization.jsonObject(with: Data(input.utf8))]]]]
+        return String(decoding: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
+    }
+
     nonisolated static func submission(_ result: ToolResult, request: AgentReviewChildRequest) throws -> String {
         let texts = result.content.compactMap { block -> String? in if case .text(let value) = block { value } else { nil } }
         var identifiers: [String]?
@@ -119,10 +126,7 @@ final class AgentReviewChildOwnerTransport {
                     @MainActor func call(_ tool: String, input: String) async throws -> ToolResult {
                         try await Task.sleep(for: .milliseconds(150)); try revalidate()
                         let id = UUID().uuidString, message = UUID().uuidString
-                        let object: [String: Any] = ["type": "assistant", "message": ["id": message,
-                            "model": AgentReviewChildOwnerTransport.modelID, "content": [["type": "tool_use", "id": id,
-                                "name": "mcp__nexgen__" + tool, "input": try JSONSerialization.jsonObject(with: Data(input.utf8))]]]]
-                        let line = String(decoding: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
+                        let line = try AgentReviewChildOwnerTransport.toolUseLine(tool: tool, input: input, id: id, message: message)
                         owner?.cliLines.append(line)
                         var model: String?
                         for event in ClaudeStreamDecoder.decode(line: line) {

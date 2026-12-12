@@ -86,7 +86,7 @@ def timeout_for(case):
                 'nativeextension', 'animatedstill', 'frames', 'corefilmreview', 'performance', 'performanceroles',
                 'storyboard', 'genericnle'}:
         return 600
-    if case in {'layeredtimeline', 'timelineediting', 'chronologynegative', 'sanitynegative', 'manualvideomodes',
+    if case in {'embeddedtools', 'layeredtimeline', 'timelineediting', 'chronologynegative', 'sanitynegative', 'manualvideomodes',
                 'sourceoperations', 'appnle', 'animationaudio', 'manualgeneration', 'textcaptions'}:
         return 360
     return 180 if case in {'mediabrowser', 'planning', 'medialibrary'} else 90
@@ -127,7 +127,7 @@ def validate_processes(case, rows, scale):
 
 
 def run_case(executable, output, case, scale):
-    if case not in ALL_CASES or scale not in SCALES:
+    if case not in ALL_CASES or scale not in SCALES or (case == 'embeddedtools' and scale != 1.5):
         raise ValueError('Unknown native case or scale')
     if any(name.startswith('NGV_EXAMPLE_') for name in os.environ):
         raise ValueError('Private example inputs cannot enter public native evidence')
