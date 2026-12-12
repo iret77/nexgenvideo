@@ -9,16 +9,16 @@ extension PipelineArtifactWriteContract {
 
 enum ProductionPlanningToolContract {
     private static var text: [String: Any] { ["type": "string", "minLength": 1] }
-    private static var integer: [String: Any] { ["type": "integer", "minimum": 0, "maximum": Int64.max] }
-    private static var positiveInteger: [String: Any] { ["type": "integer", "minimum": 1, "maximum": Int64.max] }
-    private static var signedInteger: [String: Any] { ["type": "integer", "minimum": Int64.min, "maximum": Int64.max] }
+    private static var integer: [String: Any] { ["type": "integer", "minimum": 0, "maximum": Int(Int64.max)] }
+    private static var positiveInteger: [String: Any] { ["type": "integer", "minimum": 1, "maximum": Int(Int64.max)] }
+    private static var signedInteger: [String: Any] { ["type": "integer", "minimum": Int(Int64.min), "maximum": Int(Int64.max)] }
     private static var boolean: [String: Any] { ["type": "boolean"] }
     private static var origins: [String: Any] { enumeration(["agentProposal", "agentRevision"]) }
     private static var reference: [String: Any] { object([
         "id": text, "role": text, "path": text, "sha256": ["type": "string", "pattern": "^[a-f0-9]{64}$"],
     ], required: ["id", "role", "path", "sha256"]) }
     private static var timebase: [String: Any] { object([
-        "ticksPerSecond": ["type": "integer", "minimum": 1, "maximum": Int32.max],
+        "ticksPerSecond": ["type": "integer", "minimum": 1, "maximum": ToolIntegerArgument.maximumFrame],
         "fpsNumerator": positiveInteger, "fpsDenominator": positiveInteger,
     ], required: ["ticksPerSecond", "fpsNumerator", "fpsDenominator"]) }
     private static var framing: [String: Any] { object([

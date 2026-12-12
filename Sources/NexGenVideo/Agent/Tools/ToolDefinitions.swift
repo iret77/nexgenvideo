@@ -2191,6 +2191,11 @@ extension AgentTool {
         case let b as Bool: return .bool(b)
         case let i as Int: return .int(i)
         case let d as Double: return .double(d)
+        case let i as any BinaryInteger:
+            return Int(exactly: i).map(Value.int) ?? .double(Double(i))
+        case let f as any BinaryFloatingPoint: return .double(Double(f))
+        case let n as NSNumber:
+            return ToolIntegerArgument.exact(n).map(Value.int) ?? .double(n.doubleValue)
         case let arr as [Any]: return .array(arr.map(valueFromJSON))
         case let dict as [String: Any]:
             var out: [String: Value] = [:]
