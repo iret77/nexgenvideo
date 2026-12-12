@@ -74,8 +74,8 @@ def validate(native, directory):
         require([(row.get("name"), len(row.get("sheets", {}))) for row in current[len(prior):]] == expected_locations,
                 "seven confirmed sheets must be assigned as four, two and one")
     else:
-        require(bible.get("locations") == before.get("locations"), "existing Bible locations changed")
-    require(bible.get("notes") == before.get("notes"), "existing Bible notes changed")
+        require(bible.get("locations") == before.get("locations"), "existing Bible locations and notes changed")
+    require(bible.get("notes") == before.get("notes"), "existing Bible locations and notes changed")
     image = (directory / "bible-typed-reference.png").read_bytes()
     require(image.startswith(b"\x89PNG\r\n\x1a\n"), "actual reference PNG")
     image_sha = hashlib.sha256(image).hexdigest()
