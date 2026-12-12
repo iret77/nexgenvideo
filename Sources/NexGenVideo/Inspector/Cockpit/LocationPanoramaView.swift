@@ -90,7 +90,7 @@ struct LocationPanoramaView: View {
                                     .reviewAcceptanceProbe("bible.panorama.inspect.\(view.geometry.name)")
                             }
                             if prepared == nil {
-                                Button("Create appearance sheet…") { requestAppearance(view) }
+                                Button("Create appearance sheet…") { requestAppearance(view) }.agentWorkOrderControl()
                                     .buttonStyle(InlineActionButtonStyle()).disabled(!active)
                                     .reviewAcceptanceProbe("bible.panorama.restyle.\(view.geometry.name)", state: active)
                             }
@@ -263,7 +263,7 @@ struct LocationPanoramaView: View {
     }
 
     private func requestAppearance(_ view: PipelinePanoramaStore.View) {
-        guard active, let location else { return }
+        guard active, editor.agentService.newWorkBlockReason == nil, let location else { return }
         let turn = AgentControlTurn(command: "Create an appearance sheet for Bible location \(location.id), view \(view.geometry.name), from the confirmed panorama POV \(view.image.path) (SHA256 \(view.image.sha256)). Preserve its exact composition and geometry. Use the current approved Bible look with RestylePrompt preservation semantics. Compile the image request, prepare phase-cost approval, generate from this real view, and publish the result through write_bible with exact prompt/model provenance. Preserve scene3d and the native panorama receipt. Do not substitute an unconditioned image or label the raw panorama view as appearance.",
             selections: [.init(label: "Location", values: [location.name]), .init(label: "Camera view", values: [view.geometry.name])])
         if editor.agentService.send(controlTurn: turn) { editor.agentPanelVisible = true; dismiss() }

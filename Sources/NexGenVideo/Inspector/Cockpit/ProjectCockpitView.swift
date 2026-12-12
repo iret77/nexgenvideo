@@ -78,7 +78,9 @@ struct ProjectCockpitView: View {
             - AppTheme.Layout.workspaceHeaderHeight * interfaceScale - AppTheme.BorderWidth.thin)
         let sharedDockHeight = contentHeight * AppTheme.Layout.productionDockMaximumFraction
         // A pending question is the next step, so its card may take space from the artifact.
-        let dockMaximumHeight = dialogOwnsDock
+        let noteOpen = shownPhase.map { editor.decisionNoteDraft(phase: $0, action: .changes).isOpen
+            || editor.decisionNoteDraft(phase: $0, action: .direction).isOpen } ?? false
+        let dockMaximumHeight = (dialogOwnsDock || noteOpen || editor.generationBatchCoordinator.pending != nil)
             ? max(sharedDockHeight, contentHeight - AppTheme.Layout.productionSurfaceMinimumHeight * interfaceScale)
             : sharedDockHeight
         VStack(spacing: AppTheme.Spacing.none) {
@@ -90,6 +92,10 @@ struct ProjectCockpitView: View {
                         .lineLimit(1)
                         .layoutPriority(1)
                         .accessibilityAddTraits(.isHeader)
+                    if let headerPhase, let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
+                       let version = PhaseArtifactVersion.current(phase: headerPhase, dataRoot: root) {
+                        ValueChip("v\(version)", systemImage: "doc.text", label: "Version")
+                    }
                     if let headerPhase, let status = headerStatus(headerPhase) {
                         // A narrow header keeps the state as its glyph; VoiceOver reads the same words.
                         ViewThatFits(in: .horizontal) {

@@ -44,6 +44,7 @@ struct InspectorView: View {
                 Button("Revise Selection…") { _ = editor.agentService.stageTask(context) }
                     .buttonStyle(.capsule(.secondary))
                     .disabled(editor.agentService.isStreaming || editor.agentService.isComposerBlocked)
+                    .agentWorkOrderControl()
                     .reviewAcceptanceProbe("inspector.task.stage", state: !editor.agentService.isStreaming && !editor.agentService.isComposerBlocked,
                         text: context.title)
                     .padding(.horizontal, AppTheme.Spacing.lg).padding(.vertical, AppTheme.Spacing.sm)
@@ -447,6 +448,7 @@ struct InspectorView: View {
                     .buttonStyle(.capsule(.prominent, size: .regular))
                     .keyboardShortcut(.defaultAction)
                     .disabled(editor.agentService.isStreaming || editor.agentService.isComposerBlocked)
+                    .agentWorkOrderControl()
             }
         }
         .padding(AppTheme.Spacing.mdLg)
@@ -508,6 +510,7 @@ struct InspectorView: View {
                 .disabled(contextualPromptDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     || editor.agentService.isStreaming || editor.agentService.isComposerBlocked
                     || editor.selectedObjectRevisionTask == nil)
+                .agentWorkOrderControl()
             }
         }
     }

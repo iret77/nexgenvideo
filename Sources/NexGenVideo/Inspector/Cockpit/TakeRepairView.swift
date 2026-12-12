@@ -130,6 +130,7 @@ struct TakeRepairView: View {
                     outcome = sent ? nil : "The agent could not continue. Check its current status and try again."
                 }.buttonStyle(InlineActionButtonStyle()).disabled(!canContinue)
                     .reviewAcceptanceProbe("take.repair.continue", state: canContinue, text: reviewSHA256 ?? "")
+                    .agentWorkOrderControl()
                 if loadedIdentity?.sameScope(loadIdentity) == true, let persisted, persisted.reviewSHA256 != reviewSHA256 {
                     Text("Take review changed. Save the decision again before continuing.").foregroundStyle(AppTheme.Text.secondaryColor)
                 }

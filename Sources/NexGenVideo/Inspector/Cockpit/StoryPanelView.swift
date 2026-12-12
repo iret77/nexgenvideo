@@ -105,15 +105,6 @@ struct StoryPanelView: View {
                   systemImage: "exclamationmark.triangle")
                 .interfaceFont(size: AppTheme.Typography.ui)
                 .foregroundStyle(AppTheme.Text.tertiaryColor)
-            if content.acceptsDirection {
-                promptRow(
-                    placeholder: "e.g. migrate the brief to the current schema…",
-                    draft: $drafts.briefDraft,
-                    phase: "brief",
-                    action: "Repair brief",
-                    command: { "The project's brief.yaml fails to load. \($0)" }
-                )
-            }
         } else if let brief = editor.brief {
             if editor.declaredPluginBinding != nil { PatternRecommendationsView() }
             VStack(alignment: .leading, spacing: AppTheme.Spacing.mdLg) {
@@ -123,9 +114,6 @@ struct StoryPanelView: View {
                         ForEach(group.rows) { row in briefRowView(row) }
                     }
                 }
-                if content.acceptsDirection, let apply = briefEditsCommand(against: brief) {
-                    applyBriefEditsRow(apply)
-                }
             }
             .padding(AppTheme.Spacing.mdLg)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -134,28 +122,13 @@ struct StoryPanelView: View {
                 RoundedRectangle(cornerRadius: AppTheme.Radius.md)
                     .strokeBorder(AppTheme.Border.subtleColor, lineWidth: AppTheme.BorderWidth.hairline)
             )
-            if content.acceptsDirection {
-                promptRow(
-                    placeholder: "Direction for the brief…",
-                    draft: $drafts.briefDraft,
-                    phase: "brief",
-                    action: "Update brief",
-                    command: { "Update the project brief: \($0). Apply it via the brief phase and show the diff." }
-                )
-            }
         } else if let work = content.workWithoutResult {
             PhaseWorkingView(work: work)
         } else {
             Text("No brief yet — this is where the project starts.")
                 .interfaceFont(size: AppTheme.Typography.ui)
                 .foregroundStyle(AppTheme.Text.tertiaryColor)
-            promptRow(
-                placeholder: "Describe the video you want…",
-                draft: $drafts.briefDraft,
-                phase: "brief",
-                action: "Draft brief",
-                command: { "Draft the project brief from this direction, then walk me through the open choices: \($0)" }
-            )
+
         }
     }
 
@@ -337,18 +310,6 @@ struct StoryPanelView: View {
         }
     }
 
-    private func applyBriefEditsRow(_ command: String) -> some View {
-        HStack {
-            Spacer(minLength: 0)
-            Button("Apply changes") {
-                editor.agentService.send(controlTurn: Self.applyBriefTurn(command),
-                    taskActivity: AgentTurnActivity(title: String(localized: "Apply brief changes"), phase: "brief"))
-                editor.agentPanelVisible = true
-            }
-            .buttonStyle(.capsule(.prominent, size: .regular))
-        }
-    }
-
     private func seedBriefEdits(_ brief: BriefData?) {
         guard !drafts.isSeeded || drafts.seededBrief != brief else { return }
         guard !drafts.isSeeded || (drafts.seededBrief.map({ briefEditsCommand(against: $0) == nil }) ?? true) else { return }
@@ -366,15 +327,7 @@ struct StoryPanelView: View {
 
     /// One structured command per changed field, folded into a single agent message — the visible,
     /// reviewable diff that replaces free-prose guessing. `nil` when nothing changed.
-    private func briefEditsCommand(against brief: BriefData) -> String? {
-        var clauses: [String] = []
-        if drafts.editedMission != brief.mission { clauses.append("mission → \"\(drafts.editedMission)\"") }
-        if drafts.editedPlatform != brief.targetPlatform { clauses.append("target_platform → \"\(drafts.editedPlatform)\"") }
-        if drafts.editedAspect != brief.aspectRatio { clauses.append("aspect_ratio → \"\(drafts.editedAspect)\"") }
-        if drafts.editedMode != brief.projectMode { clauses.append("project_mode → \"\(drafts.editedMode)\"") }
-        guard !clauses.isEmpty else { return nil }
-        return "Update the project brief: \(clauses.joined(separator: "; ")). Apply it via the brief phase and show the diff."
-    }
+    private func briefEditsCommand(against brief: BriefData) -> String? { drafts.command(against: brief) }
 
     private func proseBlock(_ label: String, _ text: String) -> some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
@@ -406,42 +359,16 @@ struct StoryPanelView: View {
                 PhaseWorkingView(work: work)
             } else if let storyVariants {
                 storyVariantCards(storyVariants)
-                treatmentDraftRow
             } else {
                 Text("No treatment yet.")
                     .interfaceFont(size: AppTheme.Typography.ui)
                     .foregroundStyle(AppTheme.Text.tertiaryColor)
-                treatmentDraftRow
             }
         case .loaded(.some(let data)):
             let work = editor.phaseWork(for: "treatment")
             if let work { PhaseWorkingBanner(work: work) }
             treatmentBody(data)
-            if work == nil {
-                promptRow(
-                    placeholder: "Revise the treatment…",
-                    draft: $drafts.treatmentDraft,
-                    phase: "treatment",
-                    action: "Revise treatment",
-                    command: { "Revise the treatment (a new version, never overwrite): \($0). Then present it for review." }
-                )
-            }
         }
-    }
-
-    private var treatmentDraftRow: some View {
-        promptRow(
-            placeholder: "Direction for the treatment (optional)…",
-            draft: $drafts.treatmentDraft,
-            allowEmpty: true,
-            phase: "treatment",
-            action: "Draft treatment",
-            command: { note in
-                note.isEmpty
-                    ? "Draft the treatment from the brief and analysis, then present it for review."
-                    : "Draft the treatment from the brief and analysis. Direction: \(note). Then present it for review."
-            }
-        )
     }
 
     private func treatmentBody(_ data: TreatmentData) -> some View {
@@ -532,69 +459,6 @@ struct StoryPanelView: View {
 
     /// Assisted prose: the field sends a structured command; the agent (and the engine phase behind
     /// it) writes the artifact; the panel re-reads it — a draft is a suggestion, never a fait accompli.
-    private func promptRow(
-        placeholder: String,
-        draft: Binding<String>,
-        allowEmpty: Bool = false,
-        phase: String,
-        action: String,
-        command: @escaping (String) -> String
-    ) -> some View {
-        HStack(spacing: AppTheme.Spacing.sm) {
-            TextField(placeholder, text: draft)
-                .reviewAcceptanceProbe("story.prose.input." + action, text: draft.wrappedValue)
-                .textFieldStyle(.roundedBorder)
-                .interfaceFont(size: AppTheme.Typography.ui)
-                .onSubmit {
-                    submit(
-                        draft: draft,
-                        allowEmpty: allowEmpty,
-                        phase: phase,
-                        action: action,
-                        command: command
-                    )
-                }
-            Button {
-                submit(
-                    draft: draft,
-                    allowEmpty: allowEmpty,
-                    phase: phase,
-                    action: action,
-                    command: command
-                )
-            } label: {
-                Image(systemName: "arrow.up.circle.fill")
-                    .interfaceFont(size: AppTheme.Typography.section)
-            }
-            .buttonStyle(ToolbarIconButtonStyle())
-            .accessibilityLabel(action)
-            .reviewAcceptanceProbe("story.prose.action." + action, state: allowEmpty || !draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            .disabled(!allowEmpty && draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-    }
-
-    private func submit(
-        draft: Binding<String>,
-        allowEmpty: Bool,
-        phase: String,
-        action: String,
-        command: (String) -> String
-    ) {
-        let text = draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard allowEmpty || !text.isEmpty else { return }
-        let accepted = editor.agentService.send(
-            controlTurn: Self.proseTurn(
-                command: command(text),
-                action: action,
-                typedText: text
-            ),
-            // The phase this prose works on shows its working state while the AI writes it.
-            taskActivity: AgentTurnActivity(title: action, phase: phase)
-        )
-        if accepted { draft.wrappedValue = "" }
-        editor.agentPanelVisible = true
-    }
-
     static func applyBriefTurn(_ command: String) -> AgentControlTurn {
         AgentControlTurn(
             command: command,
@@ -636,5 +500,29 @@ struct StoryPanelView: View {
         case .success(let data): treatment = .loaded(data)
         case .failure(let error): treatment = .failed(error)
         }
+    }
+}
+
+extension StoryPanelDrafts {
+    func unappliedCommand(against brief: BriefData) -> String? {
+        guard isSeeded, let seeded = seededBrief else { return nil }
+        if seeded != brief, command(against: seeded) == nil { return nil }
+        return command(against: brief)
+    }
+
+    func command(against brief: BriefData) -> String? {
+        var clauses: [String] = []
+        if editedMission != brief.mission { clauses.append("mission → \"\(editedMission)\"") }
+        if editedPlatform != brief.targetPlatform { clauses.append("target_platform → \"\(editedPlatform)\"") }
+        if editedAspect != brief.aspectRatio { clauses.append("aspect_ratio → \"\(editedAspect)\"") }
+        if editedMode != brief.projectMode { clauses.append("project_mode → \"\(editedMode)\"") }
+        guard !clauses.isEmpty else { return nil }
+        return "Update the project brief: \(clauses.joined(separator: "; ")). Apply it via the brief phase and show the diff."
+    }
+
+    func discard(brief: BriefData) {
+        editedMission = brief.mission; editedPlatform = brief.targetPlatform
+        editedAspect = brief.aspectRatio; editedMode = brief.projectMode
+        seededBrief = brief
     }
 }

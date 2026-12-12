@@ -47,8 +47,8 @@ from postproduction_rendered_evidence import validate as rendered_postproduction
 
 from model_choice_evidence import model_choice_evidence
 
-ALL_CASES = ("modelchoice", "filmflow", "ledger", "captionrevision", "exportformats", "exportrecovery", "workspace", "cards", "analysis", "provenance", "musicvideo", "hoststates", "storyboard", "filmreview", "planning", "genericnle", "corefilmreview", "medialibrary", "animationaudio", "manualgeneration", "performance", "performanceroles", "textcaptions", "generationrecovery", "appnle", "mediabrowser", "sourceoperations", "manualvideomodes", "frames", "chronologynegative", "sanitynegative", "animatedstill", "aienhanced", "framecontinuation", "nativeextension", "timelineediting", "layeredtimeline")
-ACCEPTANCE_SCOPES = {"modelchoice": ("modelchoice",), "filmflow": ("filmflow",), "ledger": ("ledger",), "captionrevision": ("captionrevision",), "exportformats": ("exportformats",), "exportrecovery": ("exportrecovery",), "layeredtimeline": ("layeredtimeline",), "aienhanced": ("aienhanced",), "framecontinuation": ("framecontinuation",), "nativeextension": ("nativeextension",), "all": ALL_CASES, "timelineediting": ("timelineediting",), "chronologynegative": ("chronologynegative",), "sanitynegative": ("sanitynegative",), "animatedstill": ("animatedstill",), "frames": ("frames",), "filmreview": ("filmreview",), "activity": ("storyboard",), "planning": ("planning",), "genericnle": ("genericnle",), "corefilmreview": ("corefilmreview",), "medialibrary": ("medialibrary",), "animationaudio": ("animationaudio",), "manualgeneration": ("manualgeneration",), "performance": ("performance",), "performanceroles": ("performanceroles",), "textcaptions": ("textcaptions",), "generationrecovery": ("generationrecovery",), "appnle": ("appnle",), "mediabrowser": ("mediabrowser",), "sourceoperations": ("sourceoperations",), "manualvideomodes": ("manualvideomodes",)}
+ALL_CASES = ("decisions", "modelchoice", "filmflow", "ledger", "captionrevision", "exportformats", "exportrecovery", "workspace", "cards", "analysis", "provenance", "musicvideo", "hoststates", "storyboard", "filmreview", "planning", "genericnle", "corefilmreview", "medialibrary", "animationaudio", "manualgeneration", "performance", "performanceroles", "textcaptions", "generationrecovery", "appnle", "mediabrowser", "sourceoperations", "manualvideomodes", "frames", "chronologynegative", "sanitynegative", "animatedstill", "aienhanced", "framecontinuation", "nativeextension", "timelineediting", "layeredtimeline")
+ACCEPTANCE_SCOPES = {"decisions": ("decisions",), "modelchoice": ("modelchoice",), "filmflow": ("filmflow",), "ledger": ("ledger",), "captionrevision": ("captionrevision",), "exportformats": ("exportformats",), "exportrecovery": ("exportrecovery",), "layeredtimeline": ("layeredtimeline",), "aienhanced": ("aienhanced",), "framecontinuation": ("framecontinuation",), "nativeextension": ("nativeextension",), "all": ALL_CASES, "timelineediting": ("timelineediting",), "chronologynegative": ("chronologynegative",), "sanitynegative": ("sanitynegative",), "animatedstill": ("animatedstill",), "frames": ("frames",), "filmreview": ("filmreview",), "activity": ("storyboard",), "planning": ("planning",), "genericnle": ("genericnle",), "corefilmreview": ("corefilmreview",), "medialibrary": ("medialibrary",), "animationaudio": ("animationaudio",), "manualgeneration": ("manualgeneration",), "performance": ("performance",), "performanceroles": ("performanceroles",), "textcaptions": ("textcaptions",), "generationrecovery": ("generationrecovery",), "appnle": ("appnle",), "mediabrowser": ("mediabrowser",), "sourceoperations": ("sourceoperations",), "manualvideomodes": ("manualvideomodes",)}
 MUSICVIDEO_PHASES = ["project_init", "analysis", "brief", "production_design", "treatment",
                     "storyboard", "bible", "shotlist", "sanity", "frames", "render"]
 MUSICVIDEO_ARTIFACTS = ["Project", "Analysis", "Project Brief", "Production Design", "Treatment",
@@ -1137,6 +1137,36 @@ def manual_generation_evidence(rows, output, scale):
     return valid, images
 
 
+def legacy_location_evidence(rows, output, scale):
+    found = [row for row in rows if row.get("event") == "legacy-location-mapping"]
+    if len(found) != 1:
+        return False, []
+    row = found[0]
+    ids = ["main_street", "sheriff_office", "desert_cliff"]
+    images = [f"scale-{round(scale * 100)}-legacy-locations-{location}.png" for location in ids]
+    mappings = row.get("renderedMappings")
+    if not isinstance(mappings, list) or len(mappings) != 3:
+        return False, []
+    for mapping, location, count in zip(mappings, ids, [9, 9, 8]):
+        expected = [f"{location}_angle_{number}" for number in range(1, count + 1)]
+        text = "".join(c for c in mapping.get("recognizedText", "").lower() if not c.isspace() and c != "_")
+        frame = mapping.get("frame", {})
+        if (mapping.get("location") != location or mapping.get("settings") != expected
+            or "storyboardsettings" not in text or not all(item.replace("_", "") in text for item in expected)
+            or not all(type(frame.get(key)) in (int, float) and frame[key] > 0 for key in ("width", "height"))):
+            return False, []
+    viewport = row.get("viewport", {})
+    valid = (row.get("scale") == scale and viewport.get("width") == 960 and viewport.get("height") == 640
+        and row.get("writer") == "write_bible" and row.get("nativeApproval") == "pipeline.overview.approve.bible"
+        and row.get("bothSideColumnsOpen") is True and row.get("storyboardApprovalUnchanged") is True
+        and sha256_string(row.get("storyboardSHA256Before"))
+        and row.get("storyboardSHA256After") == row["storyboardSHA256Before"] and row.get("nextPhase") == "shotlist"
+        and row.get("legacyPackGateExercised") is False and row.get("screenshots") == images
+        and all((output / name).is_file() and (output / name).stat().st_size > 1000
+            and (output / name).read_bytes().startswith(b"\x89PNG\r\n\x1a\n") for name in images))
+    return valid, images
+
+
 def planning_evidence(rows, output, scale):
     plans = [row for row in rows if row.get("event") == "production-planning"]
     completions = [row for row in rows if row.get("event") == "completed" and row.get("case") == "planning"]
@@ -1167,7 +1197,8 @@ def planning_evidence(rows, output, scale):
         and plan.get("screenshots") == expected_images
         and all((output / name).is_file() and (output / name).stat().st_size > 1000
                 and (output / name).read_bytes().startswith(b"\x89PNG\r\n\x1a\n") for name in expected_images))
-    return valid, expected_images
+    legacy_valid, legacy_images = legacy_location_evidence(rows, output, scale)
+    return valid and legacy_valid, expected_images + legacy_images
 
 
 MUSICVIDEO_V2_PHASES = ["project_init", "analysis", "brief", "production_design", "treatment", "script",
@@ -1715,6 +1746,36 @@ def parse_events(text):
         if isinstance(row, dict) and "event" in row:
             rows.append(row)
     return rows
+
+
+def production_decisions_evidence(rows, output, scale):
+    cases = [row for row in rows if row.get("event") == "production-decisions-owner"]
+    if len(cases) != 1:
+        return False, []
+    row = cases[0]
+    folder = output / row["evidenceDirectory"]
+    messages = json.loads((folder / "messages.json").read_text())
+    later_messages = json.loads((folder / "later-messages.json").read_text())
+    external = json.loads((folder / "external-decisions.json").read_text())
+    requests = json.loads((folder / "runtime-requests.json").read_text())
+    records = [record for message in messages for record in message.get("hostStateRecords", [])]
+    later = external["first"]["gate_decisions"]
+    changes = external["changes"]["gate_decisions"]
+    images = [str(Path(row["evidenceDirectory"]) / name) for name in row.get("screenshots", [])]
+    batch_images = [str(Path(row["evidenceDirectory"]) / name) for name in row.get("batch", {}).get("screenshots", [])]
+    images += batch_images
+    valid = (row["viewport"]["width"] == 960
+        and len(row.get("batchItems", [])) == 7 and len(set(row["batchItems"])) == 7 and len(batch_images) == 2
+        and len(requests) == 1 and row["note"] in requests[0]
+        and len(later) == 1 and later[0]["request_id"] == row["laterRequestID"] and later[0]["decision"] == "later"
+        and len(changes) == 1 and changes[0]["decision"] == "changes_requested" and changes[0]["note"] == row["externalNote"]
+        and external["again"]["gate_decisions"] == []
+        and not any(message.get("role") == "user" for message in later_messages)
+        and any(record["state"] == "declined" and record.get("note") == row["externalNote"] for record in records)
+        and any(record["state"] == "approved" and record["phase"] == "treatment" and record.get("artifactPath") == "treatment/v3.md" for record in records)
+        and (folder / "treatment-v1.bin").read_bytes() != (folder / "treatment-v2.bin").read_bytes()
+        and len(images) >= 4)
+    return valid, images
 
 
 def run_scale(executable, output, scale, scope="all"):

@@ -110,7 +110,7 @@ enum FullflowAcceptanceFixture {
                 "time_end": section.end, "energy": "low", "function": "aufbau", "steps": steps])
         }
         try await run("write_storyboard", ["origin": "agent_proposal", "summary_oneline": "Warm then cool fields follow the song.",
-            "causality_bindings": bindings, "sections": storyboardSections], editor: editor)
+            "planned_location_ids": ["stage"], "causality_bindings": bindings, "sections": storyboardSections], editor: editor)
         try await approve("storyboard", editor: editor)
         let nativeBibleBlocker = try await WorkspaceUIAcceptance.captureBibleBlocker(editor: editor, evidenceURL: evidenceURL)
         let confirmed = try ConfirmedIdentityAssetStoreV1.load(dataRoot: root).entries.values.filter {

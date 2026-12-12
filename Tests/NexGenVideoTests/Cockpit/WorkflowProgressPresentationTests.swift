@@ -36,7 +36,7 @@ struct WorkflowProgressPresentationTests {
     func rowWords() {
         #expect(PipelinePhasePresentation.approved.rowWord(phase: "brief") == nil)
         #expect(PipelinePhasePresentation.upcoming.rowWord(phase: "brief") == nil)
-        #expect(PipelinePhasePresentation.ready.rowWord(phase: "project_init") == "Approve")
+        #expect(PipelinePhasePresentation.ready.rowWord(phase: "project_init") == "Review")
         #expect(PipelinePhasePresentation.running.rowWord(phase: "brief") == "Drafting")
         #expect(PipelinePhasePresentation.running.rowWord(phase: "script") == "Writing")
         #expect(PipelinePhasePresentation.running.rowWord(phase: "storyboard") == "Working")
@@ -48,7 +48,7 @@ struct WorkflowProgressPresentationTests {
 
     @Test("The header chip names the state in the mock's words")
     func chipText() {
-        #expect(PipelinePhasePresentation.ready.chipText == "Needs approval")
+        #expect(PipelinePhasePresentation.ready.chipText == "Ready for review")
         #expect(PipelinePhasePresentation.running.chipText == "AI working")
         #expect(PipelinePhasePresentation.upcoming.chipText == "Not started")
         #expect(PipelinePhasePresentation.incomplete.chipText == PipelinePhasePresentation.incomplete.label)
