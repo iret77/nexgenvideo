@@ -40,7 +40,7 @@ struct PhaseDecisionLedger: Codable, Equatable, Sendable {
         for section in dialog.sections {
             let answer: String
             switch section.kind {
-            case .choices:
+            case .choices, .modelChoice:
                 answer = result.values(section.id).joined(separator: ", ")
             case .toggle:
                 guard let value = result.toggles[section.id] else { continue }
@@ -74,7 +74,7 @@ struct PhaseDecisionLedger: Codable, Equatable, Sendable {
     }
 
     private static func optionIDs(_ section: AgentDialog.Section) -> [String] {
-        if case .choices(let options, _) = section.kind { return options.map(\.id).sorted() }
+        if let options = section.kind.options { return options.map(\.id).sorted() }
         return []
     }
 

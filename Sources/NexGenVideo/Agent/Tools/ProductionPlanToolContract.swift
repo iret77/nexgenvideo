@@ -3,14 +3,14 @@ import NexGenEngine
 
 enum ProductionPlanToolContract {
     private static var text: [String: Any] { ["type": "string", "minLength": 1] }
-    private static var integer: [String: Any] { ["type": "integer", "minimum": 0, "maximum": Int64.max] }
-    private static var positiveInteger: [String: Any] { ["type": "integer", "minimum": 1, "maximum": Int64.max] }
+    private static var integer: [String: Any] { ["type": "integer", "minimum": 0, "maximum": Int(Int64.max)] }
+    private static var positiveInteger: [String: Any] { ["type": "integer", "minimum": 1, "maximum": Int(Int64.max)] }
     private static var number: [String: Any] { ["type": "number", "minimum": 0] }
     private static var boolean: [String: Any] { ["type": "boolean"] }
     private static var strings: [String: Any] { array(text) }
     private static var hash: [String: Any] { ["type": "string", "pattern": "^[a-f0-9]{64}$"] }
     private static var reference: [String: Any] { object(["id": text, "role": text, "path": text, "sha256": hash], required: ["id", "role", "path", "sha256"]) }
-    private static var timebase: [String: Any] { object(["ticksPerSecond": ["type": "integer", "minimum": 1, "maximum": Int32.max], "fpsNumerator": positiveInteger, "fpsDenominator": positiveInteger], required: ["ticksPerSecond", "fpsNumerator", "fpsDenominator"]) }
+    private static var timebase: [String: Any] { object(["ticksPerSecond": ["type": "integer", "minimum": 1, "maximum": ToolIntegerArgument.maximumFrame], "fpsNumerator": positiveInteger, "fpsDenominator": positiveInteger], required: ["ticksPerSecond", "fpsNumerator", "fpsDenominator"]) }
 
     static var prepareAssets: [String: Any] { object([
         "project_dir": text,

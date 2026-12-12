@@ -29,11 +29,21 @@ struct ProjectModelChoicePlan: Codable, Equatable, Sendable {
     /// The model the task uses now, marked in the choice.
     let currentID: String?
 
+    let alternativeIDs: [String]?
+
+    init(task: GenerationTask, modelIDs: [String], proposedID: String, currentID: String?, alternativeIDs: [String]? = nil) {
+        self.task = task
+        self.modelIDs = modelIDs
+        self.proposedID = proposedID
+        self.currentID = currentID
+        self.alternativeIDs = alternativeIDs
+    }
+
     var initialSelections: [String: Set<String>] {
         [Self.modelSection: [proposedID], Self.scopeSection: [Scope.thisTime.rawValue]]
     }
 
-    func dialog(reason: String, displayName: (String) -> String) -> AgentDialog {
+    func dialog(reason: String, displayName: (String) -> String, listing: (String) -> ModelListing? = { _ in nil }) -> AgentDialog {
         let models = modelIDs.map { id in
             let name = displayName(id)
             return AgentDialog.Choice(
@@ -42,6 +52,16 @@ struct ProjectModelChoicePlan: Codable, Equatable, Sendable {
                 shortLabel: name
             )
         }
+        let rows = models.map { choice in
+            let facts = listing(choice.id)
+            return ModelChoiceRow(id: choice.id, title: choice.label,
+                family: facts?.identity.familyName ?? String(localized: "Other models"),
+                reason: choice.id == proposedID ? reason : nil,
+                strength: facts?.card?.bestFor,
+                price: ModelChoiceRow.price(facts), recommended: choice.id == proposedID)
+        }
+        let alternatives = alternativeIDs ?? modelIDs.filter { $0 != proposedID }
+        let shortlist = [proposedID] + Array(alternatives.filter { $0 != proposedID && modelIDs.contains($0) }.prefix(3))
         let scopes = Scope.allCases.map { AgentDialog.Choice(id: $0.rawValue, label: $0.label) }
         return AgentDialog(
             id: UUID().uuidString,
@@ -52,7 +72,7 @@ struct ProjectModelChoicePlan: Codable, Equatable, Sendable {
             confirmLabel: String(localized: "Use Model"),
             textField: nil,
             sections: [
-                .init(id: Self.modelSection, label: String(localized: "Model"), kind: .choices(options: models, multiSelect: false)),
+                .init(id: Self.modelSection, label: String(localized: "Model"), kind: .modelChoice(options: models, rows: rows, shortlistIDs: shortlist)),
                 .init(id: Self.scopeSection, label: String(localized: "Use"), kind: .choices(options: scopes, multiSelect: false)),
             ],
             purpose: .modelChoice,

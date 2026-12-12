@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import MCP
 @testable import NexGenVideo
 import NexGenEngine
 
@@ -226,6 +227,18 @@ struct ToolDefinitionContractTests {
         }
         if !failures.isEmpty {
             Issue.record("Unbounded integer arguments: \(failures.joined(separator: "; "))")
+        }
+        #expect(failures.isEmpty)
+    }
+
+    @Test("every published tool schema keeps its values and numeric bounds")
+    func publishedSchemasKeepValuesAndNumericBounds() {
+        var failures: [String] = []
+        for tool in ToolDefinitions.all {
+            auditPublishedSchema(tool.inputSchema, tool.mcpSchemaValue, path: tool.name.rawValue, failures: &failures)
+        }
+        if !failures.isEmpty {
+            Issue.record("Published schema lost values: \(failures.joined(separator: "; "))")
         }
         #expect(failures.isEmpty)
     }
@@ -723,6 +736,46 @@ struct ToolDefinitionContractTests {
                     )
                 }
             }
+        }
+    }
+
+    private static let numericSchemaKeywords: Set<String> = [
+        "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
+        "minItems", "maxItems", "minLength", "maxLength", "minProperties", "maxProperties", "multipleOf",
+    ]
+
+    private func auditPublishedSchema(_ input: Any, _ published: Value, path: String, failures: inout [String]) {
+        if input is NSNull { return }
+        switch published {
+        case .null:
+            failures.append("\(path) became null")
+        case .object(let publishedObject):
+            guard let object = input as? [String: Any] else { return }
+            for (key, value) in object {
+                let childPath = "\(path).\(key)"
+                guard let child = publishedObject[key] else {
+                    failures.append("\(childPath) is missing")
+                    continue
+                }
+                if Self.numericSchemaKeywords.contains(key) {
+                    switch child {
+                    case .int, .double: break
+                    default: failures.append("\(childPath) is not a number")
+                    }
+                }
+                auditPublishedSchema(value, child, path: childPath, failures: &failures)
+            }
+        case .array(let publishedItems):
+            guard let items = input as? [Any] else { return }
+            if items.count != publishedItems.count {
+                failures.append("\(path) changed its item count")
+                return
+            }
+            for (index, item) in items.enumerated() {
+                auditPublishedSchema(item, publishedItems[index], path: "\(path)[\(index)]", failures: &failures)
+            }
+        default:
+            break
         }
     }
 
