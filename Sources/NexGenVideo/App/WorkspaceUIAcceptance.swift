@@ -47,6 +47,13 @@ enum WorkspaceUIAcceptance {
         Task { @MainActor in
             if scenario != "workspace" {
                 switch scenario {
+                case "embeddedtools":
+                    do {
+                        let name = "scale-150-embedded-tools"
+                        var result = try await EmbeddedProductionToolsAcceptance.run(output: evidenceURL.appendingPathComponent(name), scale: scale)
+                        result["evidenceDirectory"] = name
+                        emit("embedded-production-tools", scale: scale, fields: result)
+                    } catch { fail("Embedded production tools acceptance: " + error.localizedDescription, scale: scale) }
                 case "modelchoice":
                     do {
                         emit("model-choice-owner", scale: scale, fields: try await ModelChoiceOwnerAcceptance.run(output: evidenceURL, scale: scale))

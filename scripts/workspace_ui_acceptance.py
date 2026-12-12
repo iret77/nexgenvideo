@@ -47,8 +47,8 @@ from postproduction_rendered_evidence import validate as rendered_postproduction
 
 from model_choice_evidence import model_choice_evidence
 
-ALL_CASES = ("decisions", "modelchoice", "filmflow", "ledger", "captionrevision", "exportformats", "exportrecovery", "workspace", "cards", "analysis", "provenance", "musicvideo", "hoststates", "storyboard", "filmreview", "planning", "genericnle", "corefilmreview", "medialibrary", "animationaudio", "manualgeneration", "performance", "performanceroles", "textcaptions", "generationrecovery", "appnle", "mediabrowser", "sourceoperations", "manualvideomodes", "frames", "chronologynegative", "sanitynegative", "animatedstill", "aienhanced", "framecontinuation", "nativeextension", "timelineediting", "layeredtimeline")
-ACCEPTANCE_SCOPES = {"decisions": ("decisions",), "modelchoice": ("modelchoice",), "filmflow": ("filmflow",), "ledger": ("ledger",), "captionrevision": ("captionrevision",), "exportformats": ("exportformats",), "exportrecovery": ("exportrecovery",), "layeredtimeline": ("layeredtimeline",), "aienhanced": ("aienhanced",), "framecontinuation": ("framecontinuation",), "nativeextension": ("nativeextension",), "all": ALL_CASES, "timelineediting": ("timelineediting",), "chronologynegative": ("chronologynegative",), "sanitynegative": ("sanitynegative",), "animatedstill": ("animatedstill",), "frames": ("frames",), "filmreview": ("filmreview",), "activity": ("storyboard",), "planning": ("planning",), "genericnle": ("genericnle",), "corefilmreview": ("corefilmreview",), "medialibrary": ("medialibrary",), "animationaudio": ("animationaudio",), "manualgeneration": ("manualgeneration",), "performance": ("performance",), "performanceroles": ("performanceroles",), "textcaptions": ("textcaptions",), "generationrecovery": ("generationrecovery",), "appnle": ("appnle",), "mediabrowser": ("mediabrowser",), "sourceoperations": ("sourceoperations",), "manualvideomodes": ("manualvideomodes",)}
+ALL_CASES = ("embeddedtools", "decisions", "modelchoice", "filmflow", "ledger", "captionrevision", "exportformats", "exportrecovery", "workspace", "cards", "analysis", "provenance", "musicvideo", "hoststates", "storyboard", "filmreview", "planning", "genericnle", "corefilmreview", "medialibrary", "animationaudio", "manualgeneration", "performance", "performanceroles", "textcaptions", "generationrecovery", "appnle", "mediabrowser", "sourceoperations", "manualvideomodes", "frames", "chronologynegative", "sanitynegative", "animatedstill", "aienhanced", "framecontinuation", "nativeextension", "timelineediting", "layeredtimeline")
+ACCEPTANCE_SCOPES = {"embeddedtools": ("embeddedtools",), "decisions": ("decisions",), "modelchoice": ("modelchoice",), "filmflow": ("filmflow",), "ledger": ("ledger",), "captionrevision": ("captionrevision",), "exportformats": ("exportformats",), "exportrecovery": ("exportrecovery",), "layeredtimeline": ("layeredtimeline",), "aienhanced": ("aienhanced",), "framecontinuation": ("framecontinuation",), "nativeextension": ("nativeextension",), "all": ALL_CASES, "timelineediting": ("timelineediting",), "chronologynegative": ("chronologynegative",), "sanitynegative": ("sanitynegative",), "animatedstill": ("animatedstill",), "frames": ("frames",), "filmreview": ("filmreview",), "activity": ("storyboard",), "planning": ("planning",), "genericnle": ("genericnle",), "corefilmreview": ("corefilmreview",), "medialibrary": ("medialibrary",), "animationaudio": ("animationaudio",), "manualgeneration": ("manualgeneration",), "performance": ("performance",), "performanceroles": ("performanceroles",), "textcaptions": ("textcaptions",), "generationrecovery": ("generationrecovery",), "appnle": ("appnle",), "mediabrowser": ("mediabrowser",), "sourceoperations": ("sourceoperations",), "manualvideomodes": ("manualvideomodes",)}
 MUSICVIDEO_PHASES = ["project_init", "analysis", "brief", "production_design", "treatment",
                     "storyboard", "bible", "shotlist", "sanity", "frames", "render"]
 MUSICVIDEO_ARTIFACTS = ["Project", "Analysis", "Project Brief", "Production Design", "Treatment",
@@ -1799,6 +1799,8 @@ def run_scale(executable, output, scale, scope="all"):
     case_results = []
     output_chunks = []
     for scenario in ACCEPTANCE_SCOPES[scope]:
+        if scenario == "embeddedtools" and scale != 1.5:
+            continue
         case_started = time.monotonic()
         try:
             # AppKit must not reopen documents left by an earlier acceptance process.
@@ -1884,7 +1886,8 @@ def main(argv=None):
         raise ValueError("Each native scope requires a fresh evidence directory")
     if any(name.startswith("NGV_EXAMPLE_") for name in os.environ):
         raise ValueError("Private example inputs cannot enter public native evidence")
-    results = [run_scale(args.executable, output, scale, args.scope) for scale in SCALES]
+    results = [run_scale(args.executable, output, scale, args.scope) for scale in SCALES
+               if args.scope != "embeddedtools" or scale == 1.5]
     completed = all(item["completed"] for item in results)
     result = {
         "completed": completed,

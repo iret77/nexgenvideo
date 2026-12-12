@@ -55,7 +55,9 @@ def selection(scope, case='', scale='all'):
         raise ValueError('Unknown native interface scale')
     cases = (case,) if case else choices[scope]
     entries = [{'id': name + '-' + str(round(value * 100)), 'case': name, 'scale': value}
-               for name in cases for value in scales]
+               for name in cases for value in scales if name != 'embeddedtools' or value == 1.5]
+    if cases and not entries:
+        raise ValueError('Embedded production tool acceptance requires 150% interface scale')
     return {'matrix': {'include': entries}, 'batch': scope == 'generationbatch' or (scope == 'all' and not case and scale == 'all'),
             'fullWorkspaceRequested': scope == 'all' and not case and scale == 'all',
             'scope': scope, 'cases': list(cases), 'scales': list(scales)}
