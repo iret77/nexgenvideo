@@ -159,7 +159,8 @@ raise SystemExit(7)
     def invoke(self, root, *, filter="", scope="all", exits=None, empty=(), console=None,
                receipt_change=None, query_error=None, capture_error=None, watchdog_error=None, preflight_error=None,
                app_diagnostic=None, diagnostic_status="verified", product_source_sha=None, checkout_source=None,
-               retained=False, output_capture=None, retained_engine=None, function_counts=None, serialize_app=False):
+               retained=False, output_capture=None, retained_engine=None, function_counts=None, serialize_app=False,
+               configuration=None):
         binary_root = root / "built products"
         binary_root.mkdir(exist_ok=True)
         host = binary_root / "NexGenVideoAppKitTestHost"
@@ -173,7 +174,7 @@ raise SystemExit(7)
         compiler.touch()
         platform = root / "selected macOS.platform"
         platform.mkdir(exist_ok=True)
-        args = argparse.Namespace(cache_path="dependency cache", configuration="debug" if retained else "release",
+        args = argparse.Namespace(cache_path="dependency cache", configuration=configuration or ("debug" if retained else "release"),
                                   scratch_path=None if retained else "release scratch", swiftc_flag=[] if retained else ["-enable-testing"],
                                   evidence=root / "evidence", filter=filter, scope=scope,
                                   app_diagnostic=app_diagnostic,
@@ -410,17 +411,19 @@ raise SystemExit(7)
             self.assertEqual(receipt["combinedFrameworks"]["completedRuns"], {"swiftTesting": 2, "xctest": 2})
             self.assertEqual((root / "evidence/app-swift-testing/console.log").read_text(), SWIFT)
 
-    def test_complete_release_app_serialization_preserves_all_backends_and_checks(self):
-        with tempfile.TemporaryDirectory() as directory:
-            code, receipt, calls, _ = self.invoke(Path(directory), serialize_app=True)
-            self.assertEqual(code, 0, receipt)
-            self.assertTrue(receipt['serialAppTests'])
-            self.assertEqual([call[0] for call in calls], ['xctest', 'engine-swift-testing', 'app-swift-testing'])
-            for name, command, _ in calls:
-                self.assertEqual('--no-parallel' in command, name == 'app-swift-testing')
-                self.assertNotIn('--filter', command)
-                self.assertNotIn('--skip', command)
-            self.assertEqual(receipt['combinedFrameworks']['completedRuns'], {'swiftTesting': 2, 'xctest': 2})
+    def test_complete_debug_and_release_serialize_only_the_app_host(self):
+        for configuration in ("debug", "release"):
+            with self.subTest(configuration=configuration), tempfile.TemporaryDirectory() as directory:
+                code, receipt, calls, _ = self.invoke(Path(directory), configuration=configuration,
+                                                      serialize_app=configuration == "release")
+                self.assertEqual(code, 0, receipt)
+                self.assertTrue(receipt['serialAppTests'])
+                self.assertEqual([call[0] for call in calls], ['xctest', 'engine-swift-testing', 'app-swift-testing'])
+                for name, command, _ in calls:
+                    self.assertEqual('--no-parallel' in command, name == 'app-swift-testing')
+                    self.assertNotIn('--filter', command)
+                    self.assertNotIn('--skip', command)
+                self.assertEqual(receipt['combinedFrameworks']['completedRuns'], {'swiftTesting': 2, 'xctest': 2})
 
     def test_app_serialization_rejects_partial_debug_and_diagnostic_contexts(self):
         for changes in ({'scope': 'app-swift-testing'}, {'filter': 'NativeButtonInteractionTests'},
