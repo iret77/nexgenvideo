@@ -25,7 +25,9 @@ enum ProductionActivityHistoryAcceptance {
             selections: [.init(label: "Video model", values: ["Recorded model"], questionKey: "video"),
                 .init(label: "Preview", values: ["Draft"], questionKey: "preview")], attachmentNames: [], confirmed: false,
             dialogTitle: "Video setup", phase: "brief"), typedText: nil))
-        let session = ChatSession(title: "Recorded production decisions", messages: [answer, prior])
+        let priorResult = AgentMessage(role: .user, blocks: [.toolResult(toolUseId: "recorded-analysis",
+            content: [.text("Shown")], isError: false)])
+        let session = ChatSession(title: "Recorded production decisions", messages: [answer, prior, priorResult])
         let sessionRoot = output.appendingPathComponent("recorded-session")
         let chat = sessionRoot.appendingPathComponent(ChatSessionStore.dirName)
         try FileManager.default.createDirectory(at: chat, withIntermediateDirectories: true)
