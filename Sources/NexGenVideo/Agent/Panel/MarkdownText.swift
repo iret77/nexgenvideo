@@ -19,6 +19,29 @@ struct MarkdownText: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .fixedSize(horizontal: false, vertical: true)
 
+                case .list(let items):
+                    VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+                        ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                            HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.sm) {
+                                Text(item.marker).foregroundStyle(AppTheme.Text.secondaryColor)
+                                Text(item.text).textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    .interfaceFont(size: AppTheme.Typography.reading)
+                    .lineSpacing(AppTheme.Typography.readingLineSpacing)
+
+                case .quote(let text):
+                    Text(text).italic().textSelection(.enabled)
+                        .interfaceFont(size: AppTheme.Typography.reading)
+                        .foregroundStyle(AppTheme.Text.secondaryColor)
+                        .lineSpacing(AppTheme.Typography.readingLineSpacing)
+                        .padding(.leading, AppTheme.Spacing.md)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+
                 case .code(let language, let code):
                     VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
                         if let language, !language.isEmpty {
@@ -74,8 +97,15 @@ struct MarkdownText: View {
 
     private enum Block {
         case prose(AttributedString)
+        case list([ListItem])
+        case quote(AttributedString)
         case code(language: String?, code: String)
         case table(header: [AttributedString], rows: [[AttributedString]], alignments: [TableAlignment])
+    }
+
+    private struct ListItem {
+        let marker: String
+        let text: AttributedString
     }
 
     enum TableAlignment { case left, center, right }
@@ -161,6 +191,31 @@ struct MarkdownText: View {
                     code: codeLines.joined(separator: "\n")
                 ))
 
+            } else if listItem(trimmed) != nil {
+                emitProse()
+                var items: [ListItem] = []
+                while idx < lines.count, let item = listItem(lines[idx].trimmingCharacters(in: .whitespaces)) {
+                    var body = item.1
+                    idx += 1
+                    while idx < lines.count, lines[idx].hasPrefix("  "),
+                          !lines[idx].trimmingCharacters(in: .whitespaces).isEmpty,
+                          listItem(lines[idx].trimmingCharacters(in: .whitespaces)) == nil {
+                        body += "\n" + lines[idx].trimmingCharacters(in: .whitespaces)
+                        idx += 1
+                    }
+                    items.append(ListItem(marker: item.0, text: parseInline(body)))
+                }
+                out.append(.list(items))
+
+            } else if trimmed.hasPrefix(">") {
+                emitProse()
+                var quotes: [String] = []
+                while idx < lines.count, lines[idx].trimmingCharacters(in: .whitespaces).hasPrefix(">") {
+                    quotes.append(String(lines[idx].trimmingCharacters(in: .whitespaces).dropFirst()).trimmingCharacters(in: .whitespaces))
+                    idx += 1
+                }
+                out.append(.quote(parseInline(quotes.joined(separator: "\n"))))
+
             } else if let (level, body) = parseHeading(trimmed) {
                 flushBuffer()
                 appendInline(body, headingLevel: level)
@@ -199,6 +254,17 @@ struct MarkdownText: View {
         }
         emitProse()
         return out
+    }
+
+    private static func listItem(_ line: String) -> (String, String)? {
+        for marker in ["- ", "* ", "+ ", "• "] where line.hasPrefix(marker) {
+            return ("•", String(line.dropFirst(marker.count)))
+        }
+        let digits = line.prefix(while: { $0.isNumber })
+        guard !digits.isEmpty else { return nil }
+        let suffix = line.dropFirst(digits.count)
+        guard suffix.hasPrefix(". ") || suffix.hasPrefix(") ") else { return nil }
+        return (String(digits) + ".", String(suffix.dropFirst(2)))
     }
 
     private static func parseInline(_ raw: String) -> AttributedString {

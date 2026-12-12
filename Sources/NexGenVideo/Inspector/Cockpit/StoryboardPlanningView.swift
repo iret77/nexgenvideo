@@ -250,7 +250,7 @@ struct StoryboardPlanningView: View {
                                 .reviewAcceptanceProbe("storyboard.animatic.\(shot.id)")
                         }
                         ForEach(snapshot.storyboard.steps.filter { shot.stepIDs.contains($0.id) }, id: \.id) { step in
-                            Text(step.action).textSelection(.enabled)
+                            ArtifactDocumentView(text: step.action)
                             if let binding = snapshot.causality.bindings.first(where: { $0.stepID == step.id }) {
                                 Button("Edit action…") { edit(.action(step, binding), shot: shot, snapshot: snapshot) }
                                     .buttonStyle(InlineActionButtonStyle()).disabled(!canAttachSketch)
@@ -282,7 +282,7 @@ struct StoryboardPlanningView: View {
                                 if let problem = snapshot.sketchProblems[moment.id] {
                                     Text(problem).foregroundStyle(AppTheme.Status.warningColor).textSelection(.enabled)
                                 }
-                                Text(moment.intent).textSelection(.enabled)
+                                ArtifactDocumentView(text: moment.intent)
                                 Button(moment.asset == nil ? "Choose sketch…" : "Replace sketch…") {
                                     guard let home = editor.workingRoot else { return }
                                     sketchImport = SketchImport(shotID: shot.id, momentID: moment.id,
@@ -356,7 +356,7 @@ struct StoryboardPlanningView: View {
             .frame(maxWidth: .infinity, minHeight: AppTheme.Spacing.none, maxHeight: .infinity)
             .clipped()
             if let failure = playback.failure { Text(failure).foregroundStyle(AppTheme.Status.errorColor) }
-            if let moment = playback.activeMoment { Text(moment.intent).textSelection(.enabled) }
+            if let moment = playback.activeMoment { ArtifactDocumentView(text: moment.intent) }
             HStack {
                 Button(playback.isPlaying ? "Pause" : "Play", systemImage: playback.isPlaying ? "pause.fill" : "play.fill") {
                     if playback.isPlaying { playback.pause() } else { Task { await playback.play() } }

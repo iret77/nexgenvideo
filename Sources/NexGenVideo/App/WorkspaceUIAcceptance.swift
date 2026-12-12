@@ -3249,7 +3249,7 @@ extension WorkspaceUIAcceptance {
     private static func captureProductionPlanning(evidenceURL: URL, scale: Double) async {
         do {
             try await captureLegacyLocationMapping(evidenceURL: evidenceURL, scale: scale)
-            let fixture = try await ProductionPlanningAcceptanceFixture.makeScript()
+            let fixture = try await ProductionPlanningAcceptanceFixture.makeScript(documentFixture: true)
             let editor = fixture.editor
             if fixture.document.windowControllers.isEmpty { fixture.document.makeWindowControllers() }
             guard let window = fixture.document.windowControllers.compactMap({ $0 as? EditorWindowController }).first?.window,
@@ -3258,6 +3258,9 @@ extension WorkspaceUIAcceptance {
             window.center(); window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             editor.setWorkspaceFocus(.production)
+            let artifactDirectory = "scale-\(scaleLabel(scale))-artifact-document"
+            let artifactDocument = try await ArtifactDocumentAcceptance.run(context: fixture,
+                output: evidenceURL.appendingPathComponent(artifactDirectory), scale: scale)
             editor.revealCockpit(.script)
             var screenshots: [String] = []
             func capture(_ name: String) throws {
@@ -3383,6 +3386,7 @@ extension WorkspaceUIAcceptance {
             let actualToolWriters = storedScript.header.revision == edited.header.revision && storedBoard.fingerprint == board.fingerprint
                 && storedBoard.timing.shots.map(\.id) == draft.shots.map(\.shotID)
             emit("production-planning", scale: scale, fields: [
+                "artifactDocument": artifactDocument, "artifactDirectory": artifactDirectory,
                 "workflow": "core.production.v2", "actualToolWriters": actualToolWriters, "nativeScriptEdit": nativeScriptEdit,
                 "scriptRevision": edited.header.revision, "storyboardFingerprint": storedBoard.fingerprint,
                 "missingSketchBlocked": missingSketchBlocked,

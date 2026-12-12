@@ -805,8 +805,12 @@ class LegacyCaseObservationTests(unittest.TestCase):
         })
 
     def planning_rows(self):
+        from test_artifact_document_evidence import fixture
+        directory = "scale-150-artifact-document"
+        document = fixture(self.root / directory)
         names = ("script", "missing-sketch", "sketches", "animatic", "approval-with-activity", "shot-planning")
         return [{"event": "production-planning", "scale": 1.5, "workflow": "core.production.v2",
+                 "artifactDirectory": directory, "artifactDocument": document,
                  **dict.fromkeys(("actualToolWriters", "nativeScriptEdit", "missingSketchBlocked", "nativeSketchAssignment",
                      "animaticPlayedAndPaused", "activityDoesNotCoverApproval", "nativeApprovalAdvancedPhase", "shotIDsPreserved"), True),
                  "scriptRevision": 2, "storyboardFingerprint": "board1", "assignedSketchSHA256": "1" * 64,
