@@ -46,7 +46,7 @@ enum ModelChoiceOwnerAcceptance {
         NSDocumentController.shared.addDocument(context.document); context.document.showWindows()
         guard let window = context.document.windowControllers.first?.window else { throw GateBlocked("The actual Production window did not open.") }
         window.setContentSize(AppTheme.Window.projectMin); window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
-        editor.setWorkspaceFocus(.production); editor.revealCockpit(.brief)
+        editor.revealReviewSurface(for: "brief")
         editor.inspectorPanelVisible = true; editor.mediaPanelVisible = true
         editor.setPreferredModel(current, for: .imageEdit)
         guard let sessionID = service.currentSessionId else {

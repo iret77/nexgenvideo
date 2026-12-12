@@ -438,11 +438,18 @@ class CIWorkflowTests(unittest.TestCase):
         pr = PR_CHECKS.read_text().split("jobs:", 1)[1]
         self.assertIn("    name: Light Checks\n", light)
         self.assertIn("    name: Light Checks\n", pr)
-        commands = run_commands(pr)
+        commands = run_commands(pr.split("      - name: Identify changed optimized app inputs", 1)[0])
         self.assertTrue(commands)
         for command in commands:
             with self.subTest(command=command):
                 self.assertIn(command, run_commands(light))
+
+    def test_delivery_pr_compiles_the_optimized_app_when_its_inputs_change(self):
+        pr = PR_CHECKS.read_text()
+        self.assertIn('git diff --exit-code --quiet "$BASE_SHA" HEAD -- Sources Engine Package.swift Package.resolved', pr)
+        steps = pr.split("      - name: Compile the optimized app\n", 1)[1].split("\n      - name:", 1)[0]
+        self.assertIn("if: steps.app_inputs.outputs.changed == 'true'", steps)
+        self.assertIn('swift build --cache-path "$NGV_SWIFTPM_CACHE_PATH" --jobs 1 -c release --target NexGenVideo', steps)
 
     def test_ci_batch_is_the_manual_heavy_entry_point(self):
         text = CI_BATCH.read_text()

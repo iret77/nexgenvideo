@@ -46,6 +46,7 @@ class SwiftPMDependencyCacheTests(unittest.TestCase):
             set(workflows),
             {
                 "ci.yml",
+                "pr-checks.yml",
                 "diagnostic-acceptance.yml",
                 "release.yml",
                 "private-example-analysis.yml",
