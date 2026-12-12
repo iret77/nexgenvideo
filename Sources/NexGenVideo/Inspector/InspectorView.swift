@@ -36,8 +36,8 @@ struct InspectorView: View {
     var body: some View {
         let selectionContext = AgentTaskSelectionContext.capture(editor: editor)
         VStack(alignment: .leading, spacing: AppTheme.Spacing.none) {
-            breadcrumbHeader
-            if [.edit, .postproduction, .media].contains(editor.workspaceFocus),
+            if editor.workspaceFocus != .media || !isMediaAssetInspected { breadcrumbHeader }
+            if [.edit, .postproduction].contains(editor.workspaceFocus),
                let context = editor.selectedObjectRevisionTask,
                selectionContext.timelineRange != nil || selectionContext.source != nil
                 || !editor.selectedClipIds.isEmpty {
@@ -82,6 +82,11 @@ struct InspectorView: View {
         .onAppear {
             if editor.workspaceFocus != .production { promoteSelection() }
         }
+    }
+
+    private var isMediaAssetInspected: Bool {
+        if case .mediaAsset? = editor.inspectedObject { return true }
+        return false
     }
 
     /// A multi-clip timeline selection — the one documented exception to the single-inspected-object
@@ -168,9 +173,11 @@ struct InspectorView: View {
     // MARK: - Entity / Look / Shot inspectors (read-only; editing lives in Phase C)
 
     private func entityInspectorContent(_ entity: any BiblePanelEntity) -> some View {
+        ScrollViewReader { scroll in
         ScrollView {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
-                BibleEntityCard(entity: entity, projectDir: editor.workingRoot)
+                BibleEntityCard(entity: entity, projectDir: editor.workingRoot,
+                    reference: BibleEntityRef(kind: entityKind(of: entity), id: entity.id))
                 HStack(spacing: AppTheme.Spacing.sm) {
                     Button("Edit…") {
                         entityEditName = entity.name
@@ -194,6 +201,10 @@ struct InspectorView: View {
             .padding(.horizontal, AppTheme.Spacing.lg)
             .padding(.vertical, AppTheme.Spacing.md)
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .onChange(of: editor.productionInspectorSheetPath, initial: true) { _, path in
+            if let path { scroll.scrollTo(path, anchor: .top) }
+        }
         }
     }
 
@@ -1283,17 +1294,22 @@ struct InspectorView: View {
                     SourceRangeInspector(asset: asset)
                 }
 
-                fileSection(asset)
-                AssetProvenanceSection(asset: asset)
+                if editor.workspaceFocus == .media {
+                    if asset.type == .image { MediaInspectorImagePreview(asset: asset) }
+                    AssetProvenanceSection(asset: asset, mediaDetails: true)
+                } else {
+                    fileSection(asset)
+                    AssetProvenanceSection(asset: asset)
+                }
 
-                if let origin = asset.origin {
+                if editor.workspaceFocus != .media, let origin = asset.origin {
                     metadataSection(title: "Source") {
                         plainMetadataRow(label: "Derived From", value: origin.sourceFilename)
                         plainMetadataRow(label: "Audio Track", value: origin.audioTrackLabel)
                     }
                 }
 
-                if let gen = asset.generationInput {
+                if editor.workspaceFocus != .media, let gen = asset.generationInput {
                     if GenerationReferencesStrip.hasResolvableReferences(gen, in: editor.mediaAssets) {
                         metadataSection(title: "References") {
                             GenerationReferencesStrip(generationInput: gen)
@@ -1359,12 +1375,32 @@ struct InspectorView: View {
                 .foregroundStyle(AppTheme.Text.primaryColor)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
-            if asset.libraryDisplayName != asset.userFacingFilename {
+            if editor.workspaceFocus != .media, asset.libraryDisplayName != asset.userFacingFilename {
                 Text(asset.userFacingFilename)
                     .interfaceFont(size: AppTheme.Typography.ui)
                     .foregroundStyle(AppTheme.Text.secondaryColor)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if editor.workspaceFocus == .media {
+                WrapLayout(spacing: AppTheme.Spacing.sm) {
+                    Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([asset.url]) }
+                        .buttonStyle(.capsule(.secondary, size: .small))
+                        .disabled(editor.isMediaOffline(asset.id) || asset.isGenerating)
+                        .background { assetAcceptanceProbe(asset, part: "reveal", enabled: !editor.isMediaOffline(asset.id) && !asset.isGenerating) }
+                    if let context = editor.selectedObjectRevisionTask {
+                        Button("Revise Selection…") { _ = editor.agentService.stageTask(context) }
+                            .buttonStyle(.capsule(.secondary, size: .small))
+                            .disabled(editor.agentService.isStreaming || editor.agentService.isComposerBlocked)
+                            .reviewAcceptanceProbe("inspector.task.stage", state: !editor.agentService.isStreaming && !editor.agentService.isComposerBlocked,
+                                text: context.title)
+                    }
+                    if editor.isMediaOffline(asset.id) {
+                        Button("Relink…") { editor.presentRelinkPanel(for: asset) }
+                            .buttonStyle(.capsule(.secondary, size: .small)).disabled(asset.isGenerating)
+                            .background { assetAcceptanceProbe(asset, part: "relink", enabled: !asset.isGenerating) }
+                    }
+                }
             }
             HStack(spacing: AppTheme.Spacing.sm) {
                 Text(asset.type.trackLabel)

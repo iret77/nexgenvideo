@@ -63,11 +63,11 @@ struct ScriptPanelView: View {
                         Text(editingGuidance).foregroundStyle(AppTheme.Text.secondaryColor)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    Text(script.summary).textSelection(.enabled)
+                    ArtifactDocumentView(text: script.summary)
                     ForEach(script.scenes, id: \.id) { scene in
                         VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
                             Text(scene.title).interfaceFont(size: AppTheme.Typography.section, weight: AppTheme.FontWeight.semibold)
-                            Text(scene.adaptation).foregroundStyle(AppTheme.Text.secondaryColor).textSelection(.enabled)
+                            ArtifactDocumentView(text: scene.adaptation)
                             Button("Edit scene…") {
                                 if let home = editor.workingRoot { editing = .init(script: script, scene: scene, home: home) }
                             }
@@ -76,18 +76,18 @@ struct ScriptPanelView: View {
                             .help(editable ? "Edit this scene and compare it with its previous wording." : editingGuidance)
                             ForEach(scene.events, id: \.id) { event in
                                 VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-                                    Text(event.action).textSelection(.enabled)
+                                    ArtifactDocumentView(text: event.action)
                                     if let dialogue = event.dialogue { Text(dialogue).italic().textSelection(.enabled) }
                                     DisclosureSection("Treatment and source references") {
                                         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
                                             Text("Treatment").fontWeight(AppTheme.FontWeight.medium)
                                             ForEach(Array((review.treatmentExcerpts[event.id] ?? []).enumerated()), id: \.offset) { _, excerpt in
-                                                Text(excerpt).textSelection(.enabled)
+                                                ArtifactDocumentView(text: excerpt)
                                             }
                                             if let excerpts = review.sourceExcerpts[event.id], !excerpts.isEmpty {
                                                 Text("Original story").fontWeight(AppTheme.FontWeight.medium)
                                                 ForEach(Array(excerpts.enumerated()), id: \.offset) { _, excerpt in
-                                                    Text(excerpt).textSelection(.enabled)
+                                                    ArtifactDocumentView(text: excerpt)
                                                 }
                                             }
                                         }

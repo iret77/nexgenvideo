@@ -8,6 +8,8 @@
         {
           "heading": "Production",
           "items": [
+            "Treatment, Brief notes and production prose preserve document structure. Treatment review findings open their passages, and song-section times appear only with matching recorded evidence.",
+            "Brief fields and menus show readable choices and custom model names without changing stored values. Notes have one heading, and Treatment variant selection is confirmed in the decision bar.",
             "Production approvals offer Later and multiline Request changes in the decision bar. Drafts remain attached to their phase; rewind decisions show their reason and affected approvals, and batch requests retain a padded title and reachable input review.",
             "Model choices show a recommendation with its reason, strengths and unit price, up to three alternatives, and a searchable catalog grouped by family with distinct model names.",
             "AI activity preserves ordered results, keeps recoverable write rejections out of the current status, groups decisions by phase and separates diagnostic problems, notes, checks and the technical log.",

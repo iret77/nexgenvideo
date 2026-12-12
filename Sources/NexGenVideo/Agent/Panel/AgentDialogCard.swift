@@ -170,6 +170,12 @@ struct AgentDialogCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .reviewAcceptanceProbe("agent.dialog.error", text: submissionError)
             }
+            if let question = dialog.generatedImageQuestion {
+                GeneratedImageQuestionStrip(question: question, selection: Binding(
+                    get: { choiceSelections[GeneratedImageQuestion.selectionKey] ?? [] },
+                    set: { choiceSelections[GeneratedImageQuestion.selectionKey] = $0 }))
+                    .disabled(isSubmitting)
+            }
             ForEach(dialog.sections) { section in
                 sectionView(section)
             }
@@ -674,7 +680,7 @@ struct AgentDialogCard: View {
                     .disabled(!canComplete)
                     .background { acceptanceAction("complete", enabled: canComplete) }
             }
-            Button(dialog.confirmLabel) { submit() }
+            Button(imageConfirmLabel ?? dialog.confirmLabel) { submit() }
                 .buttonStyle(.capsule(.prominent, size: .regular))
                 .disabled(!canSubmit)
                 .focused($focusedControl, equals: .primaryAction)
@@ -706,6 +712,12 @@ struct AgentDialogCard: View {
     /// When the dialog can be confirmed. No file intake ⇒ always (choices/text). With a file intake:
     /// if it also has a textField (paste-OR-upload, e.g. lyrics) a file OR non-empty text suffices;
     /// otherwise a file is required, plus the identity name when the intake asks for one.
+    private var imageConfirmLabel: String? {
+        guard let question = dialog.generatedImageQuestion else { return nil }
+        let count = choiceSelections[GeneratedImageQuestion.selectionKey]?.count ?? 0
+        return count == 0 ? String(localized: "Keep all \(question.outputs.count)") : String(localized: "Regenerate \(count) selected")
+    }
+
     private var canSubmit: Bool {
         guard !hasStalePreviousSelection else { return false }
         if dialog.purpose == .mediaOrganization,

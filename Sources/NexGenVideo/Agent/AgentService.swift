@@ -534,6 +534,17 @@ final class AgentService {
                 "The composer already has a host-owned decision. Do not replace or duplicate it; stop and wait for the user."
             )
         }
+        var dialog = dialog
+        if dialog.purpose == .chatClarification, let batchID = dialog.imageBatchID, let editor {
+            guard dialog.fileIntake == nil, dialog.workflowDecision == nil,
+                  let question = try GeneratedImageQuestion.latest(editor: editor, batchID: batchID) else {
+                throw ToolError("This image question needs a completed image batch in the current project and phase.")
+            }
+            dialog = AgentDialog(id: dialog.id, title: dialog.title, symbol: dialog.symbol, intro: dialog.intro,
+                costHint: dialog.costHint, confirmLabel: dialog.confirmLabel, textField: nil, sections: [], imageBatchID: batchID)
+            dialog.generatedImageQuestion = question
+            editor.generatedImageQuestion = question
+        }
         let saved = sessions.first { $0.id == currentSessionId }?.decision
         activeIntakeDraftKey = intakeKey
         dialogSubmissionError = nil
@@ -746,6 +757,10 @@ final class AgentService {
         catch {
             dialogSubmissionError = error.localizedDescription
             return
+        }
+        if let question = dialog.generatedImageQuestion, let editor {
+            do { try question.validate(editor: editor, selected: result.selectedOptionIDs[GeneratedImageQuestion.selectionKey] ?? []) }
+            catch { dialogSubmissionError = error.localizedDescription; return }
         }
         if dialog.purpose == .captionRevision {
             guard let plan = dialog.captionRevision, let editor else { return }
@@ -1564,13 +1579,19 @@ final class AgentService {
                 : attached.map { "@\($0.displayName)" }.joined(separator: " ")
             agentLines.append("Attached \(attachmentNames.count == 1 ? "file" : "files"): \(values)")
         }
+        if let question = dialog.generatedImageQuestion {
+            let selected = result.selectedOptionIDs[GeneratedImageQuestion.selectionKey] ?? []
+            let names = question.outputs.filter { selected.contains($0.id) }.map { $0.image.title }
+            selections.append(.init(label: "Generated images", values: names.isEmpty
+                ? ["Keep all \(question.outputs.count)"] : ["Regenerate: " + names.joined(separator: ", ")]))
+        }
         let confirmed = selections.isEmpty && attachmentNames.isEmpty && result.fileURLs.isEmpty
         if !direction.isEmpty, dialog.textField != nil {
             selections.append(.init(label: dialog.title, values: [], questionKey: "text",
                 subject: dialog.workflowDecision?.rawValue ?? "dialog:\(dialog.id)", userText: direction))
         }
         let needsRecord = !selections.isEmpty || !attachmentNames.isEmpty || confirmed
-        let record = needsRecord ? AgentChoiceRecord(
+        var record = needsRecord ? AgentChoiceRecord(
             selections: selections,
             attachmentNames: attachmentNames,
             confirmed: confirmed,
@@ -1579,6 +1600,11 @@ final class AgentService {
             scope: dialog.modelChoice == nil ? nil : (result.selectedOptionIDs[ProjectModelChoicePlan.scopeSection]?
                 .contains(ProjectModelChoicePlan.Scope.thisTime.rawValue) == true ? "oneOff" : "project")
         ) : nil
+        if let question = dialog.generatedImageQuestion {
+            record?.generatedImageDecision = .init(batchID: question.batchID,
+                kept: question.outputs.filter { !(result.selectedOptionIDs[GeneratedImageQuestion.selectionKey] ?? []).contains($0.id) }.map(\.id),
+                regenerate: (result.selectedOptionIDs[GeneratedImageQuestion.selectionKey] ?? []).sorted())
+        }
         return DialogResponse(
             agentText: agentLines.joined(separator: "\n"),
             presentation: AgentUserPresentation(
@@ -1618,7 +1644,10 @@ final class AgentService {
             userNotice: userNotice,
             phase: dialogActivities[dialog.id]?.phase ?? currentTaskPhase ?? editor?.projectState?.nextPhaseName
         )
-        let text = [response.agentText, agentContext].compactMap { value in
+        let imageContext = dialog.generatedImageQuestion.map {
+            $0.answerContext(selected: result.selectedOptionIDs[GeneratedImageQuestion.selectionKey] ?? [])
+        }
+        let text = [response.agentText, agentContext, imageContext].compactMap { value in
             guard let value, !value.isEmpty else { return nil }
             return value
         }.joined(separator: "\n\nHost result: ")
@@ -4904,7 +4933,12 @@ final class AgentService {
         }
         dialogSubmissionError = nil
         suspendToolCalls(from: saved.origin)
-        pendingDialog = saved.dialog
+        var restored = saved.dialog
+        if let question = restored.generatedImageQuestion, let home = editor?.workingRoot {
+            restored.generatedImageQuestion = question.rebased(to: home)
+            editor?.generatedImageQuestion = restored.generatedImageQuestion
+        }
+        pendingDialog = restored
         dialogDraft = saved.draft
         dialogChoiceSelections = saved.selections
     }

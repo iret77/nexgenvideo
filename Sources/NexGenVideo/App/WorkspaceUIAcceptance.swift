@@ -1179,6 +1179,16 @@ enum WorkspaceUIAcceptance {
                 }, "selection": editor.selectedMediaAssetIds.sorted(), "keyWindow": window.isKeyWindow])
             fail(reason, scale: scale)
         }
+        func openTechnicalDetails() async {
+            guard await revealProbe("media.asset.technical", in: window) else { reject("technical details control is unreachable") }
+            if text("media.asset.technical") == "collapsed",
+               let reason = click(identifier: "media.asset.technical", in: window) {
+                reject("open technical details: \(reason)")
+            }
+            guard await waitUntil(timeout: .seconds(5), { text("media.asset.technical") == "expanded" }) else {
+                reject("technical details did not expand")
+            }
+        }
         let cases: [(id: String, family: String)] = [
             ("fixture-498", "imported"), ("fixture-492", "generated"),
             ("fixture-495", "enhanced"), ("fixture-489", "offline"),
@@ -1194,6 +1204,10 @@ enum WorkspaceUIAcceptance {
             editor.selectMediaAsset(asset)
             let prefix = "asset.\(asset.id)."
             let isGenerated = item.family == "generated" || item.family == "enhanced"
+            guard await waitUntil(timeout: .seconds(5), { text(prefix + "identity") == asset.libraryDisplayName }) else {
+                reject("the selected asset title did not render")
+            }
+            await openTechnicalDetails()
             let expected: [String: String] = isGenerated ? [
                 "Model ID": "native-image-fixture", "Provider": item.family == "generated" ? "fal.ai" : "Higgsfield",
                 "Route": item.family == "generated" ? "API" : "MCP", "Generation receipt": "Unavailable",
@@ -1214,9 +1228,10 @@ enum WorkspaceUIAcceptance {
                 legacyNameReadable = asset.name == String(repeating: "a", count: 64)
                     && asset.libraryDisplayName == "Acceptance Source 498.png"
                     && editor.activePreviewTab.displayName == "Acceptance Source 498.png"
-                    && text("inspector.breadcrumb") == "Original Media › Acceptance Source 498.png"
+                    && text(prefix + "identity") == "Acceptance Source 498.png"
+                    && text("inspector.breadcrumb") == nil
                 guard legacyNameReadable else {
-                    reject("legacy storage hash escaped into the asset identity or breadcrumb")
+                    reject("legacy storage hash escaped into the asset title or Media repeats a breadcrumb")
                 }
             }
             if item.family == "offline" {
@@ -1253,6 +1268,10 @@ enum WorkspaceUIAcceptance {
                 if let reason = click(identifier: prefix + "original.fixture-498", in: window) {
                     reject("show original: \(reason)")
                 }
+                guard await waitUntil(timeout: .seconds(5), { editor.selectedMediaAssetIds == ["fixture-498"] }) else {
+                    reject("Show Original selected the wrong asset")
+                }
+                await openTechnicalDetails()
                 originalSelected = await waitUntil(timeout: .seconds(5), {
                     editor.selectedMediaAssetIds == ["fixture-498"]
                         && text("asset.fixture-498.origin.Source") == "Imported media"
@@ -3235,7 +3254,7 @@ extension WorkspaceUIAcceptance {
     private static func captureProductionPlanning(evidenceURL: URL, scale: Double) async {
         do {
             try await captureLegacyLocationMapping(evidenceURL: evidenceURL, scale: scale)
-            let fixture = try await ProductionPlanningAcceptanceFixture.makeScript()
+            let fixture = try await ProductionPlanningAcceptanceFixture.makeScript(documentFixture: true)
             let editor = fixture.editor
             if fixture.document.windowControllers.isEmpty { fixture.document.makeWindowControllers() }
             guard let window = fixture.document.windowControllers.compactMap({ $0 as? EditorWindowController }).first?.window,
@@ -3244,6 +3263,9 @@ extension WorkspaceUIAcceptance {
             window.center(); window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             editor.setWorkspaceFocus(.production)
+            let artifactDirectory = "scale-\(scaleLabel(scale))-artifact-document"
+            let artifactDocument = try await ArtifactDocumentAcceptance.run(context: fixture,
+                output: evidenceURL.appendingPathComponent(artifactDirectory), scale: scale)
             editor.revealCockpit(.script)
             var screenshots: [String] = []
             func capture(_ name: String) throws {
@@ -3369,6 +3391,7 @@ extension WorkspaceUIAcceptance {
             let actualToolWriters = storedScript.header.revision == edited.header.revision && storedBoard.fingerprint == board.fingerprint
                 && storedBoard.timing.shots.map(\.id) == draft.shots.map(\.shotID)
             emit("production-planning", scale: scale, fields: [
+                "artifactDocument": artifactDocument, "artifactDirectory": artifactDirectory,
                 "workflow": "core.production.v2", "actualToolWriters": actualToolWriters, "nativeScriptEdit": nativeScriptEdit,
                 "scriptRevision": edited.header.revision, "storyboardFingerprint": storedBoard.fingerprint,
                 "missingSketchBlocked": missingSketchBlocked,

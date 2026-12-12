@@ -1,0 +1,360 @@
+import AppKit
+import NexGenEngine
+import SwiftUI
+
+struct ProductionImage: Identifiable, Equatable, Sendable, Codable {
+    let id: String
+    let home: URL
+    let root: URL
+    let path: String
+    let title: String
+    let group: String
+    var sha256: String? = nil
+    var object: InspectedObject? = nil
+
+    private enum CodingKeys: String, CodingKey { case id, home, root, path, title, group, sha256 }
+
+    init(id: String, home: URL, root: URL, path: String, title: String, group: String,
+         sha256: String? = nil, object: InspectedObject? = nil) {
+        self.id = id; self.home = home; self.root = root; self.path = path
+        self.title = title; self.group = group; self.sha256 = sha256; self.object = object
+    }
+}
+
+struct ProductionImagePresentation: Identifiable, Equatable {
+    let id = UUID()
+    let home: URL
+    let generation: UUID?
+    let phase: String?
+    let backLabel: String
+    var images: [ProductionImage]
+    var selectedID: String
+    var returnFocusID: UUID? = nil
+
+    @MainActor
+    func isCurrent(_ editor: EditorViewModel) -> Bool {
+        home == editor.workingRoot && generation == editor.openWorkingCopyGeneration
+    }
+}
+
+private struct ProductionImagePresenterKey: EnvironmentKey {
+    static let defaultValue: (@MainActor ([ProductionImage], String, String) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var productionImagePresenter: (@MainActor ([ProductionImage], String, String) -> Void)? {
+        get { self[ProductionImagePresenterKey.self] }
+        set { self[ProductionImagePresenterKey.self] = newValue }
+    }
+}
+
+extension EditorViewModel {
+    func showProductionImages(_ images: [ProductionImage], selectedID: String, backLabel: String) {
+        guard let home = workingRoot, images.contains(where: { $0.id == selectedID }),
+              images.allSatisfy({ $0.home == home }) else { return }
+        maximizedPanel = nil; theaterActive = false
+        productionImagePresentation = .init(home: home, generation: openWorkingCopyGeneration,
+            phase: productionSelectedPhase, backLabel: backLabel, images: images, selectedID: selectedID,
+            returnFocusID: focusedImageThumbnail)
+        followProductionImage(images.first { $0.id == selectedID })
+    }
+
+    func followProductionImage(_ image: ProductionImage?) {
+        guard let image, image.home == workingRoot, let object = image.object else { return }
+        inspectedObject = object
+        productionInspectorSheetPath = image.path
+        revealInspector()
+    }
+}
+
+struct ProductionImageViewerHost: ViewModifier {
+    @Environment(EditorViewModel.self) private var editor
+    @Binding var presentation: ProductionImagePresentation?
+
+    func body(content: Content) -> some View {
+        let current = presentation.flatMap { $0.isCurrent(editor) ? $0 : nil }
+        ZStack {
+            content.opacity(current == nil ? AppTheme.Opacity.opaque : AppTheme.Opacity.transparent)
+                .allowsHitTesting(current == nil).accessibilityHidden(current != nil)
+            if let current {
+                ProductionImageViewer(presentation: current) {
+                    editor.followProductionImage(current.images.first { $0.id == current.selectedID })
+                    editor.requestedImageThumbnailFocus = current.returnFocusID
+                    presentation = nil
+                }
+                    .id(current.id)
+            }
+        }
+        .environment(\.productionImagePresenter, { images, id, label in
+            guard let home = editor.workingRoot, images.allSatisfy({ $0.home == home }),
+                  images.contains(where: { $0.id == id }) else { return }
+            presentation = .init(home: home, generation: editor.openWorkingCopyGeneration,
+                phase: editor.productionSelectedPhase, backLabel: label, images: images, selectedID: id,
+                returnFocusID: editor.focusedImageThumbnail)
+            editor.followProductionImage(images.first { $0.id == id })
+        })
+        .onChange(of: editor.workingRoot) { _, _ in presentation = nil }
+        .onChange(of: editor.openWorkingCopyGeneration) { _, _ in presentation = nil }
+        .onChange(of: editor.productionSelectedPhase) { _, _ in presentation = nil }
+        .onChange(of: editor.cockpitTab) { _, _ in presentation = nil }
+        .onChange(of: editor.cockpitPackSurfaceID) { _, _ in presentation = nil }
+        .onChange(of: editor.workspaceFocus) { _, _ in presentation = nil }
+    }
+}
+
+struct ProductionImageThumbnail: View {
+    let image: ProductionImage
+    var images: [ProductionImage] = []
+    var backLabel = "References"
+    var tileHeight = AppTheme.ComponentSize.sheetTileHeight
+    var probe: String? = nil
+    var fitsColumn = false
+    var showsLabel = true
+    @Environment(EditorViewModel.self) private var editor
+    @Environment(\.productionImagePresenter) private var present
+    @FocusState private var focused: Bool
+    @State private var focusIdentity = UUID()
+
+    var body: some View {
+        Button(action: open) {
+            SheetThumbnailView(label: image.title, path: image.path, projectDir: image.home,
+                tileHeight: tileHeight, dataRoot: image.root, expectedSHA256: image.sha256, fitsColumn: fitsColumn, showsLabel: showsLabel)
+        }
+        .buttonStyle(.plain)
+        .focusable().focused($focused)
+        .onKeyPress(.space) { open(); return .handled }
+        .onChange(of: focused) { _, value in
+            if value { editor.focusedImageThumbnail = focusIdentity }
+            else if editor.focusedImageThumbnail == focusIdentity { editor.focusedImageThumbnail = nil }
+        }
+        .onDisappear { if editor.focusedImageThumbnail == focusIdentity { editor.focusedImageThumbnail = nil } }
+        .onChange(of: editor.requestedImageThumbnailFocus) { _, value in
+            if value == focusIdentity { focused = true; editor.requestedImageThumbnailFocus = nil }
+        }
+        .onHover { inside in if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
+        .accessibilityLabel("Show \(image.title) large")
+        .help("Show \(image.title) large")
+        .reviewAcceptanceProbe(probe ?? "production.image.open.\(image.id)", text: image.path)
+    }
+
+    private func open() {
+        focused = true; editor.focusedImageThumbnail = focusIdentity
+        let gallery = images.isEmpty ? [image] : images
+        if let present { present(gallery, image.id, backLabel) }
+        else if editor.workspaceFocus == .production || editor.workspaceFocus == .media {
+            editor.showProductionImages(gallery, selectedID: image.id, backLabel: backLabel)
+        } else {
+            if case .entity(let entity)? = image.object {
+                editor.openReferencePreview(ProjectReferenceImage(projectHome: image.home, path: image.path, name: image.title, entity: entity))
+            } else {
+                editor.openReferencePreview(ProjectReferenceImage(projectHome: image.home, path: image.path,
+                    name: image.title, subject: .generationInput(assetID: image.id, sha256: image.sha256 ?? "")))
+            }
+        }
+    }
+}
+
+struct ProductionImageViewer: View {
+    let presentation: ProductionImagePresentation
+    let close: () -> Void
+    @Environment(EditorViewModel.self) private var editor
+    @State private var selectedID = ""
+    @State private var zoom: CGFloat = 1
+    @State private var offset = CGSize.zero
+    @State private var dragOrigin = CGSize.zero
+    @State private var dragging = false
+    @State private var pixels = CGSize.zero
+    @State private var backingScale: CGFloat = 1
+    @State private var comparing = false
+    @State private var comparisonAspects: [String: CGFloat] = [:]
+    @GestureState private var magnification: CGFloat = 1
+    @FocusState private var focused: Bool
+
+    private var index: Int { presentation.images.firstIndex { $0.id == selectedID } ?? 0 }
+    private var image: ProductionImage { presentation.images[index] }
+    private var comparison: [ProductionImage] { presentation.images.filter { $0.group == image.group } }
+
+    var body: some View {
+        VStack(spacing: AppTheme.Spacing.none) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: AppTheme.Spacing.sm) { back; identity; navigation }
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+                    HStack { back; Spacer(minLength: AppTheme.Spacing.none) }
+                    identity
+                    navigation
+                }
+            }
+            .padding(AppTheme.Spacing.md)
+            AppDivider()
+            GeometryReader { geometry in
+                if comparing {
+                    ScrollView(.horizontal) {
+                        HStack(alignment: .top, spacing: AppTheme.Spacing.md) {
+                            ForEach(comparison) { item in
+                                SheetThumbnailView(label: item.title, path: item.path, projectDir: item.home,
+                                    tileHeight: comparisonHeight(geometry.size),
+                                    dataRoot: item.root, expectedSHA256: item.sha256, fitsHeight: true,
+                                    imageSizeChanged: { size in
+                                        if size.height > 0 { comparisonAspects[item.id] = size.width / size.height }
+                                    })
+                                    .reviewAcceptanceProbe("production.image.comparison.\(item.id)")
+                            }
+                        }
+                    }
+                } else {
+                    canvas(geometry.size)
+                }
+            }
+            .reviewAcceptanceProbe("production.image.viewport")
+            .padding(AppTheme.Spacing.sm)
+        }
+        .background(AppTheme.Background.previewCanvasColor)
+        .focusable().focused($focused)
+        .onKeyPress(.escape) { close(); return .handled }
+        .onKeyPress(.leftArrow) { step(-1); return .handled }
+        .onKeyPress(.rightArrow) { step(1); return .handled }
+        .onAppear { selectedID = presentation.selectedID; focused = true }
+        .onChange(of: selectedID) { _, _ in
+            zoom = 1; offset = .zero; pixels = .zero; comparing = false
+            editor.followProductionImage(image)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Image viewer, \(image.title)")
+    }
+
+    private func comparisonHeight(_ viewport: CGSize) -> CGFloat {
+        let gaps = AppTheme.Spacing.md * CGFloat(max(0, comparison.count - 1))
+        let aspectSum = comparison.reduce(CGFloat.zero) { $0 + (comparisonAspects[$1.id] ?? 1) }
+        return max(AppTheme.Spacing.none, min(viewport.height - AppTheme.ComponentSize.previewToolbarHeight,
+            (viewport.width - gaps) / max(aspectSum, 0.01)))
+    }
+
+    private var back: some View {
+        Button("Back to \(presentation.backLabel)", action: close)
+            .buttonStyle(.capsule(.secondary))
+            .keyboardShortcut(.cancelAction)
+            .reviewAcceptanceProbe("production.image.back")
+    }
+
+    private var identity: some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+            Text(image.title).interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("\(index + 1) of \(presentation.images.count)")
+                .interfaceFont(size: AppTheme.Typography.metadata).foregroundStyle(AppTheme.Text.secondaryColor)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var navigation: some View {
+        WrapLayout(spacing: AppTheme.Spacing.sm) {
+            Button("Previous") { step(-1) }.disabled(index == 0)
+                .reviewAcceptanceProbe("production.image.previous", state: index > 0)
+            Button("Next") { step(1) }.disabled(index + 1 == presentation.images.count)
+                .reviewAcceptanceProbe("production.image.next", state: index + 1 < presentation.images.count)
+            Button("Fit") { zoom = 1; offset = .zero; comparing = false }
+                .keyboardShortcut("0", modifiers: .command).reviewAcceptanceProbe("production.image.fit")
+            Button("100%") { comparing = false; zoom = oneToOne; offset = .zero }
+                .keyboardShortcut("1", modifiers: .command).disabled(pixels.width <= 0)
+                .reviewAcceptanceProbe("production.image.actual", state: pixels.width > 0)
+            if comparison.count > 1 {
+                Button(comparing ? "Single image" : "Compare views") { comparing.toggle() }
+                    .reviewAcceptanceProbe("production.image.compare")
+            }
+        }.buttonStyle(.capsule(.secondary))
+    }
+
+    @State private var viewport = CGSize.zero
+    private var fitted: CGSize {
+        guard pixels.width > 0, pixels.height > 0 else { return viewport }
+        let factor = min(viewport.width / pixels.width, viewport.height / pixels.height)
+        return CGSize(width: pixels.width * factor, height: pixels.height * factor)
+    }
+    private var oneToOne: CGFloat {
+        guard fitted.width > 0, backingScale > 0 else { return 1 }
+        return pixels.width / fitted.width / backingScale
+    }
+
+    private func canvas(_ size: CGSize) -> some View {
+        let scale = max(0.01, zoom * magnification)
+        return ZStack {
+            ProjectReferenceImageView(projectHome: image.home, path: image.path, expectedSHA256: image.sha256,
+                dataRoot: image.root, onImageLoaded: { pixels = $0 })
+                .frame(width: fitted.width * scale, height: fitted.height * scale)
+                .id(image.id)
+                .reviewAcceptanceProbe("production.image.rendered", state: pixels.width > 0,
+                    text: "\(image.id)|\(Int(pixels.width))x\(Int(pixels.height))")
+                .position(x: size.width / 2 + offset.width, y: size.height / 2 + offset.height)
+            PreviewCanvasNavigation(editor: editor, contentSize: fitted, enabled: true, zoom: $zoom, offset: $offset)
+        }
+        .contentShape(Rectangle()).clipped()
+        .gesture(DragGesture().onChanged { value in
+            if !dragging { dragOrigin = offset; dragging = true }
+            offset = PreviewCanvasNavigation.boundedOffset(CGSize(width: dragOrigin.width + value.translation.width,
+                height: dragOrigin.height + value.translation.height), zoom: scale, contentSize: fitted, viewport: size)
+        }.onEnded { _ in dragging = false; dragOrigin = offset })
+        .simultaneousGesture(MagnifyGesture().updating($magnification) { value, state, _ in state = value.magnification }
+            .onEnded { value in zoom = max(0.01, zoom * value.magnification) })
+        .onChange(of: size, initial: true) { _, value in viewport = value }
+        .background(ImageViewerDisplayScale { backingScale = $0 })
+    }
+
+    private func step(_ delta: Int) {
+        let next = index + delta
+        guard presentation.images.indices.contains(next) else { return }
+        selectedID = presentation.images[next].id
+    }
+}
+
+private struct ImageViewerDisplayScale: NSViewRepresentable {
+    let changed: (CGFloat) -> Void
+    func makeNSView(context: Context) -> Surface { let view = Surface(); view.changed = changed; return view }
+    func updateNSView(_ view: Surface, context: Context) { view.changed = changed }
+    final class Surface: NSView {
+        var changed: ((CGFloat) -> Void)?
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); report() }
+        override func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); report() }
+        private func report() {
+            let scale = window?.backingScaleFactor ?? 1
+            DispatchQueue.main.async { [weak self] in self?.changed?(scale) }
+        }
+    }
+}
+
+struct MediaImageWorkspace: View {
+    @Environment(EditorViewModel.self) private var editor
+    var body: some View {
+        @Bindable var editor = editor
+        MediaWorkspaceSidebar(workspace: .media)
+            .modifier(ProductionImageViewerHost(presentation: $editor.productionImagePresentation))
+    }
+}
+
+extension ProductionImage {
+    static func bibleSheet(_ sheet: BibleSheet, entity: any BiblePanelEntity, reference: BibleEntityRef,
+                           home: URL, root: URL) -> Self {
+        .init(id: reference.compositeID + "/" + sheet.key, home: home, root: root, path: sheet.path,
+            title: "\(entity.name.isEmpty ? entity.id : entity.name) · \(sheet.key)", group: reference.compositeID,
+            object: .entity(reference))
+    }
+
+    static func bibleSheets(_ bible: BibleData, home: URL, root: URL) -> [Self] {
+        let groups: [(BibleEntityKind, [any BiblePanelEntity])] = [(.character, bible.characters),
+            (.ensemble, bible.ensembles), (.prop, bible.props), (.location, bible.locations)]
+        return groups.flatMap { kind, entities in
+            entities.flatMap { entity in
+                entity.sheets.map { bibleSheet($0, entity: entity, reference: .init(kind: kind, id: entity.id), home: home, root: root) }
+            }
+        }
+    }
+}
+
+extension ProductionImage {
+    static func takeReferences(_ snapshot: TakeReview.Snapshot) -> [Self] {
+        let root = DataRootResolver.dataRoot(of: snapshot.home) ?? snapshot.home
+        return snapshot.referenceImages.enumerated().map { index, reference in
+            .init(id: snapshot.take.id + "/\(index)", home: snapshot.home, root: root,
+                path: reference.path, title: "Reference \(index + 1)", group: snapshot.take.id,
+                sha256: reference.sha256, object: .shot(snapshot.take.shotID))
+        }
+    }
+}

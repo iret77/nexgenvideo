@@ -115,7 +115,7 @@ enum ProductionV2OwnerAcceptance {
             var selectedTakeID: String?, selectedRangeID: String?
             if mixed {
                 let takeID = try await generation.render(context: context, sourceVideo: source, driver: driver, timingAudio: performanceAlignment)
-                let range = try await ProductionV2TakeAcceptance.run(takeID: takeID, context: context, driver: driver)
+                let range = try await ProductionV2TakeAcceptance.run(takeID: takeID, context: context, driver: driver, requiresImageInspection: true)
                 selectedTakeID = takeID; selectedRangeID = range.id
             } else {
                 try await ProductionPlanningAcceptanceFixture.run("next_render_shot", args: ["phase": "final"], in: context)

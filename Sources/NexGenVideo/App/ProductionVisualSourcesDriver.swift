@@ -1894,6 +1894,21 @@ final class ProductionVisualSourcesDriver {
 
     func inspect(_ id: String, in parent: NSWindow) async throws {
         try await click(id, in: parent)
+        try await wait("image inspection presented") {
+            self.state("production.image.rendered", in: parent) == true
+                || parent.attachedSheet != nil
+        }
+        if state("production.image.rendered", in: parent) == true {
+            guard let rendered = probe("production.image.rendered", in: parent),
+                  rendered.bounds.width > 0, rendered.bounds.height > 0 else {
+                throw GateBlocked("The image viewer has no visible rendered image.")
+            }
+            try visible(["production.image.rendered", "production.image.back"], in: parent)
+            try capture("inspect", target: parent)
+            try await click("production.image.back", in: parent)
+            try await wait("return from image viewer") { self.state("production.image.rendered", in: parent) != true }
+            return
+        }
         let sheet = try await sheet("production.image-inspection.image", parent: parent)
         try visible(["production.image-inspection.image", "production.image-inspection.close"], in: sheet)
         try capture("inspect", target: sheet)

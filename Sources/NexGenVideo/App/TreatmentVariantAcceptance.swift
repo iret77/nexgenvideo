@@ -50,7 +50,17 @@ enum TreatmentVariantAcceptance {
         try await requireCards(recorded, driver: driver, window: window, label: "story variant cards after resume")
 
         let chosen = recorded.variants[1]
+        let messagesBeforeChoice = service.messages.count
         try await driver.click("treatment.variant.choose." + chosen.id, in: window)
+        try await driver.wait("story variant selected without confirming") {
+            service.pendingDialog?.id == pending.id && service.submittingDialogID == nil
+                && service.dialogChoiceSelections[TreatmentVariants.sectionID] == [chosen.id]
+                && service.messages.count == messagesBeforeChoice
+                && driver.text("agent.dialog.choice." + TreatmentVariants.sectionID + "." + chosen.id, in: window) == "selected"
+        }
+        try driver.record("variant selection awaits the decision bar", fields: ["selected": chosen.id,
+            "requestID": pending.id, "messagesBefore": messagesBeforeChoice, "messagesAfter": service.messages.count])
+        try await driver.click("agent.dialog.confirm", in: window)
         try await driver.wait("story variant chosen from its card") {
             service.pendingDialog == nil && service.submittingDialogID == nil && !service.isStreaming
                 && service.messages.last(where: { $0.role == .user })?.blocks.contains(where: {

@@ -39,6 +39,7 @@ enum CockpitReviewAttention {
 struct ProjectCockpitView: View {
     @Environment(EditorViewModel.self) private var editor
     @Environment(\.interfaceScale) private var interfaceScale
+    @State private var treatmentVersion: Int?
     @State private var dockContentHeight: CGFloat = AppTheme.Spacing.none
     @State private var packSurfaceRequest = UUID()
     @State private var dockVisibilityID = UUID()
@@ -92,7 +93,10 @@ struct ProjectCockpitView: View {
                         .lineLimit(1)
                         .layoutPriority(1)
                         .accessibilityAddTraits(.isHeader)
-                    if let headerPhase, let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
+                    if headerPhase == "treatment", let treatmentVersion {
+                        ValueChip("v\(treatmentVersion)", systemImage: "doc.text", label: String(localized: "Version"))
+                            .reviewAcceptanceProbe("treatment.version", text: String(treatmentVersion))
+                    } else if let headerPhase, let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
                        let version = PhaseArtifactVersion.current(phase: headerPhase, dataRoot: root) {
                         ValueChip("v\(version)", systemImage: "doc.text", label: "Version")
                     }
@@ -175,6 +179,7 @@ struct ProjectCockpitView: View {
                 }
             }
             .clipped()
+            .modifier(ProductionImageViewerHost(presentation: $editor.productionImagePresentation))
             if showsDock {
                 AppDivider()
                 ScrollView {
@@ -205,6 +210,7 @@ struct ProjectCockpitView: View {
             await resolvePackSurface()
         }
         .onChange(of: editor.engineStateRevision) { _, _ in Task { await resolvePackSurface() } }
+        .onPreferenceChange(TreatmentDocumentVersionKey.self) { treatmentVersion = $0 }
     }
 
     private var shownPhase: String? { editor.shownProductionPhase }

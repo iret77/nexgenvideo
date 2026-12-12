@@ -1261,6 +1261,9 @@ final class EditorViewModel {
     /// Restore the target workspace's UI context without mutating project, pipeline, or undo state.
     func setWorkspaceFocus(_ focus: WorkspaceFocus) {
         guard focus != workspaceFocus else { return }
+        productionImagePresentation = nil
+        focusedImageThumbnail = nil
+        requestedImageThumbnailFocus = nil
         if workspaceFocus == .production { showsAgentActivity = false }
         rememberSourcePosition()
         mediaBrowserState(for: workspaceFocus).sourceRanges = sourcePreviewStates
@@ -2047,6 +2050,15 @@ final class EditorViewModel {
     private(set) var recoveryDiscardInProgress = false
 
     var isProjectEditingPaused: Bool { recoveryDiscardInProgress || needsSavedProjectReload }
+
+    var productionImagePresentation: ProductionImagePresentation?
+    var productionInspectorSheetPath: String?
+
+    var generatedImageQuestion: GeneratedImageQuestion?
+
+    var focusedImageThumbnail: UUID?
+
+    var requestedImageThumbnailFocus: UUID?
 
     var productionDecisionDockOwners: Set<UUID> = []
 

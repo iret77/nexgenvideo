@@ -10,7 +10,7 @@ enum ProductionV2TakeAcceptance {
                     driver: ProductionVisualSourcesDriver,
                     rangePlacement: RangePlacement = .withHandles,
                     nextUnrenderedShotID: String? = nil,
-                    expectedPreviewTakeID: String = "") async throws -> ReviewedTakeRange.Stored {
+                    expectedPreviewTakeID: String = "", requiresImageInspection: Bool = false) async throws -> ReviewedTakeRange.Stored {
         let editor = context.editor, root = context.dataRoot, window = driver.window
         guard let home = editor.workingRoot else { throw failed("The take project closed.") }
         let snapshot = try await TakeReview.capture(takeID: takeID, home: home)
@@ -30,6 +30,30 @@ enum ProductionV2TakeAcceptance {
         try await driver.wait("unreviewed take controls") {
             driver.text("take.pass", in: sheet) == TakeReview.Pass.identity.rawValue
                 && driver.state("take.use", in: sheet) == false && driver.state("take.record-pass", in: sheet) == false
+        }
+        let referenceImage = ProductionImage.takeReferences(snapshot).first
+        guard !requiresImageInspection || referenceImage != nil else {
+            throw failed("This generated-take acceptance requires an actual recorded input image to inspect in the sheet.")
+        }
+        if let image = referenceImage {
+            let passBefore = driver.text("take.pass", in: sheet)
+            let findingsBefore = driver.text("take.record-pass", in: sheet)
+            let storedBefore = try TakeReview.load(take: snapshot.take, dataRoot: root)
+            try await driver.reveal("take.references", in: sheet)
+            try await driver.click("take.references", in: sheet)
+            try await ProductionImageViewerAcceptance.inspect(control: "take.reference.open.0", image: image,
+                driver: driver, in: sheet, checkPixels: true, captureLabel: "take-reference-in-sheet")
+            guard window.attachedSheet === sheet, sheet.attachedSheet == nil,
+                  driver.text("take.pass", in: sheet) == passBefore,
+                  driver.text("take.record-pass", in: sheet) == findingsBefore,
+                  try TakeReview.load(take: snapshot.take, dataRoot: root) == storedBefore else {
+                throw failed("Inspecting a source image changed or replaced the current Take Review sheet or findings.")
+            }
+            try driver.record("native Take Review image remains in its sheet", fields: ["takeID": takeID,
+                "imageSHA256": image.sha256 ?? "", "pass": passBefore ?? "", "findings": findingsBefore ?? "",
+                "sameSheet": true, "reviewUnchanged": true])
+            try await driver.reveal("take.references", in: sheet)
+            try await driver.click("take.references", in: sheet)
         }
         try await requireReviewBeforeIteration(snapshot: snapshot, context: context, driver: driver, sheet: sheet)
         try await ProductionNativePlayerAcceptance.playWholeTake(duration: snapshot.durationSeconds, driver: driver, sheet: sheet)
