@@ -22,6 +22,29 @@ passing evidence. `ci.yml`'s first job carries the same name,
 `Light Checks`, so a dispatched run (for example the release metadata flow) also
 satisfies the required check.
 
+### Embedded production tool schemas
+
+The `embeddedtools` native case joins the existing workspace acceptance in the combined
+CI batch using its same-source `workspace-ui-app`; it runs once at 960 × 640 pt and 150%.
+A two-shot imported fixture reaches References, prepares real source assets through MCP,
+approves References through the native gate, and writes the actual canonical Shot List
+through the embedded session. `get_render_review_inputs` then reaches the visible,
+unapproved host-owned review proposal. A changed runtime identity must be refused.
+
+The retained host-session schemas and actual HTTP/SDK `tools/list` responses must agree
+without losing numeric bounds. Both inventories include the production writers and asset
+preparation, while `write_render_review` stays hidden. The independent evidence validator
+checks the observed gate order, submitted tool identities and arguments, returned results,
+and the exact Shot List bytes bound into the review manifest.
+
+This case uses the real `AgentService`, `ClaudeCodeRuntimeAdapter`, `ClaudeStreamDecoder`
+and `MCPService`. Backend readiness, fixture content and CLI-format model responses are
+controlled, reusing the existing child-review response encoder. It launches no installed
+Claude CLI, performs no inference or provider generation, and makes no semantic review
+quality claim. It stops before page-review execution; the existing child-review acceptance
+covers page execution and synthesis. Native success is recorded only after CI executes the
+case and validates its retained evidence.
+
 ### Existing-artifact followups
 
 The native App-target job first uploads a small source-stamped artifact, before

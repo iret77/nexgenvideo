@@ -5,7 +5,9 @@ import NexGenEngine
 enum AgentReviewChildOwnerFixture {
     static let shotCount = 34
 
-    static func make(service: AgentService) async throws -> ProductionPlanningAcceptanceFixture.Context {
+    static func make(service: AgentService, count: Int = shotCount,
+                     prepareAssets: (@MainActor (ProductionPlanningAcceptanceFixture.Context) async throws -> Void)? = nil,
+                     writeShotlist: (@MainActor (ProductionPlanningAcceptanceFixture.Context) async throws -> Void)? = nil) async throws -> ProductionPlanningAcceptanceFixture.Context {
         guard WorkspaceUIAcceptance.isRequested else { throw GateBlocked("Explicit native acceptance is required.") }
         let context = try await ProductionPlanningAcceptanceFixture.makeScript(agentService: service)
         var ready = false
@@ -21,7 +23,7 @@ enum AgentReviewChildOwnerFixture {
         let bindings = script.events.map { StoryboardCausalityV2.Binding(stepID: "step-" + $0.id,
             beatIDs: $0.treatmentBeatIDs, reason: "An independent view of the approved abstract composition.") }
         let duration: Int64 = 200
-        let proposals = (0..<shotCount).map { index in
+        let proposals = (0..<count).map { index in
             PipelineStoryboardBundleWriter.ShotProposal(id: nil, primaryStepID: steps[index % steps.count].id,
                 additionalStepIDs: [], startTicks: Int64(index) * duration, durationTicks: duration,
                 cameraID: nil, framing: .init(scale: "wide", composition: "One distinct coloured shape on a pale wall.", cameraView: "frontal"),
@@ -29,7 +31,7 @@ enum AgentReviewChildOwnerFixture {
         }
         let proposal = PipelineStoryboardBundleWriter.Proposal(summary: script.summary, steps: steps, bindings: bindings,
             timebase: ProductionPlanningAcceptanceFixture.timebase, mode: .generic, rangeStartTicks: 0,
-            rangeDurationTicks: Int64(shotCount) * duration, audio: nil, shots: proposals)
+            rangeDurationTicks: Int64(count) * duration, audio: nil, shots: proposals)
         try await ProductionPlanningAcceptanceFixture.run("write_storyboard_bundle",
             args: ["origin": "agentProposal", "proposal": try ProductionPlanningAcceptanceFixture.object(proposal)], in: context)
         var board = try PlanningWriterIO.storyboard(dataRoot: root, requireVisuals: false)
@@ -60,9 +62,11 @@ enum AgentReviewChildOwnerFixture {
         }
         try await ProductionPlanningAcceptanceFixture.approve("shot_planning", in: context)
         try await ProductionPlanningAcceptanceFixture.writeBible(in: context)
-        _ = try await ProductionPlanningAcceptanceFixture.prepareImportedAssets(in: context)
+        if let prepareAssets { try await prepareAssets(context) }
+        else { _ = try await ProductionPlanningAcceptanceFixture.prepareImportedAssets(in: context) }
         try await ProductionPlanningAcceptanceFixture.approve("bible", in: context)
-        _ = try await ProductionPlanningAcceptanceFixture.promoteImported(in: context)
+        if let writeShotlist { try await writeShotlist(context) }
+        else { _ = try await ProductionPlanningAcceptanceFixture.promoteImported(in: context) }
         try await ProductionPlanningAcceptanceFixture.approve("shotlist", in: context)
         try await ProductionPlanningAcceptanceFixture.prepareImportedSanity(in: context)
         try await ProductionPlanningAcceptanceFixture.approve("sanity", in: context)

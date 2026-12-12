@@ -281,8 +281,9 @@ class NativeQualificationTests(unittest.TestCase):
         plan = ci.selection('all')
         entries = plan['matrix']['include']
         self.assertEqual({(row['case'], row['scale']) for row in entries},
-                         {(name, scale) for name in ALL_CASES for scale in (1, 1.25, 1.5)})
-        self.assertEqual(len(entries), len(ALL_CASES) * 3)
+                         {(name, scale) for name in ALL_CASES for scale in (1, 1.25, 1.5)
+                          if name != "embeddedtools" or scale == 1.5})
+        self.assertEqual(len(entries), len(ALL_CASES) * 3 - 2)
         self.assertTrue(plan['batch']); self.assertTrue(plan['fullWorkspaceRequested'])
         narrow = ci.selection('all', 'frames', '1.5')
         self.assertEqual(narrow['matrix']['include'], [{'id': 'frames-150', 'case': 'frames', 'scale': 1.5}])
