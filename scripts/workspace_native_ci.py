@@ -67,8 +67,8 @@ def selection(scope, case='', scale='all'):
         cases = tuple(name for name in selected if name != 'generationbatch')
     entries = [{'id': name + '-' + str(round(value * 100)), 'case': name, 'scale': value}
                for name in cases for value in scales if name != 'embeddedtools' or value == 1.5]
-    if cases and not entries:
-        raise ValueError('Embedded production tool acceptance requires 150% interface scale')
+    if (cases and not entries) or (case and set(cases) != {entry['case'] for entry in entries}):
+        raise ValueError('The selected scale omits a requested native case')
     return {'matrix': {'include': entries}, 'batch': batch, 'fullWorkspaceRequested': full,
             'scope': scope, 'cases': list(cases), 'scales': list(scales)}
 
