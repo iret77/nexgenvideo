@@ -50,6 +50,7 @@ struct AgentChoiceRecord: Codable, Equatable, Sendable {
     let selections: [Selection]
     let attachmentNames: [String]
     let confirmed: Bool
+    var generatedImageDecision: GeneratedImageDecision? = nil
 
     var summary: String {
         var parts = selections.map { "\($0.label): \($0.values.joined(separator: ", "))" }
@@ -449,13 +450,16 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
     let mediaOrganization: MediaOrganizationPlan?
     let captionRevision: CaptionRevisionPlan?
     let modelChoice: ProjectModelChoicePlan?
+    var generatedImageQuestion: GeneratedImageQuestion? = nil
+    let imageBatchID: String?
 
     init(id: String, title: String, symbol: String, intro: String?, costHint: String?,
          confirmLabel: String, textField: DialogTextField?, sections: [Section],
          fileIntake: FileIntake? = nil,
          projection: Projection = Projection(), purpose: Purpose = .chatClarification,
          workflowDecision: WorkflowDecision? = nil, mediaOrganization: MediaOrganizationPlan? = nil,
-         captionRevision: CaptionRevisionPlan? = nil, modelChoice: ProjectModelChoicePlan? = nil) {
+         captionRevision: CaptionRevisionPlan? = nil, modelChoice: ProjectModelChoicePlan? = nil,
+         imageBatchID: String? = nil) {
         self.id = id
         self.title = title
         self.symbol = symbol
@@ -471,14 +475,17 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
         self.mediaOrganization = mediaOrganization
         self.captionRevision = captionRevision
         self.modelChoice = modelChoice
+        self.imageBatchID = imageBatchID
     }
 
     func hasSameControls(as other: AgentDialog) -> Bool {
-        AgentDialog(id: other.id, title: title, symbol: symbol, intro: intro,
+        var candidate = AgentDialog(id: other.id, title: title, symbol: symbol, intro: intro,
             costHint: costHint, confirmLabel: confirmLabel, textField: textField,
             sections: sections, fileIntake: fileIntake, projection: projection,
             purpose: purpose, workflowDecision: workflowDecision, mediaOrganization: mediaOrganization, captionRevision: captionRevision,
-            modelChoice: modelChoice) == other
+            modelChoice: modelChoice, imageBatchID: imageBatchID)
+        candidate.generatedImageQuestion = generatedImageQuestion
+        return candidate == other
     }
 
     /// Derives a compact label when the dialog omits `shortLabel`.
@@ -546,7 +553,7 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
 
     /// Parse the `show_dialog` tool args. Throws with actionable messages so the agent can repair.
     static func parse(_ args: [String: Any]) throws -> AgentDialog {
-        try validateFields(args, field: "dialog", strings: ["title", "symbol", "intro", "costHint", "confirmLabel", "workflowDecision", "textPlaceholder"],
+        try validateFields(args, field: "dialog", strings: ["title", "symbol", "intro", "costHint", "confirmLabel", "workflowDecision", "textPlaceholder", "imageBatchID"],
             containers: ["sections", "textField", "fileIntake", "projection"])
         for field in ["textField", "fileIntake", "projection"] {
             if let value = args[field], !(value is [String: Any]) {
@@ -626,8 +633,15 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
         }
         let textField = parseTextField(args)
         let fileIntake = try parseFileIntake(args["fileIntake"] as? [String: Any])
-        guard !sections.isEmpty || fileIntake != nil || textField != nil else {
-            throw ToolError("show_dialog: give it structure — at least one section, a textField, or a fileIntake; use a textField for a focused written answer.")
+        let imageBatchID = (args["imageBatchID"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let imageBatchID {
+            guard !imageBatchID.isEmpty, sections.isEmpty, fileIntake == nil, textField == nil,
+                  args["workflowDecision"] == nil, args["projection"] == nil else {
+                throw ToolError("show_dialog: an imageBatchID supplies its own host-owned image review; do not combine it with sections, textField, fileIntake, workflowDecision or projection.")
+            }
+        }
+        guard imageBatchID != nil || !sections.isEmpty || fileIntake != nil || textField != nil else {
+            throw ToolError("show_dialog: give it structure — an imageBatchID, at least one section, a textField, or a fileIntake; use a textField for a focused written answer.")
         }
         let projection = try parseProjection(args["projection"] as? [String: Any])
         let rangeIDs = Set(projection.timelineRanges.map(\.id))
@@ -656,7 +670,8 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
             sections: display.sections,
             fileIntake: fileIntake,
             projection: projection,
-            workflowDecision: workflowDecision
+            workflowDecision: workflowDecision,
+            imageBatchID: imageBatchID
         )
     }
 

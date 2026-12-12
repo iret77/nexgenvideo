@@ -61,6 +61,8 @@ struct ProjectReferenceImageView: View {
     let path: String
     var compact = false
     var expectedSHA256: String? = nil
+    var dataRoot: URL? = nil
+    var onImageLoaded: ((CGSize) -> Void)? = nil
     @Environment(EditorViewModel.self) private var editor
     @State private var image: NSImage?
     @State private var failed = false
@@ -69,6 +71,7 @@ struct ProjectReferenceImageView: View {
 
     private struct Identity: Equatable {
         let home: URL?
+        let root: URL?
         let path: String
         let sha256: String?
         let revision: Int
@@ -76,7 +79,7 @@ struct ProjectReferenceImageView: View {
     }
 
     private var identity: Identity {
-        Identity(home: projectHome, path: path, sha256: expectedSHA256, revision: editor.engineStateRevision, retry: retry)
+        Identity(home: projectHome, root: dataRoot, path: path, sha256: expectedSHA256, revision: editor.engineStateRevision, retry: retry)
     }
 
     var body: some View {
@@ -114,14 +117,21 @@ struct ProjectReferenceImageView: View {
         image = nil
         failed = false
         let data = await Task.detached(priority: .utility) { () -> Data? in
-            guard let home = request.home,
-                  let bytes = try? ProjectReferenceImageLoader.bytes(projectHome: home, path: request.path),
-                  request.sha256 == nil || FileDigest.sha256(of: bytes) == request.sha256 else { return nil }
-            return bytes
+            guard let home = request.home else { return nil }
+            do {
+                let bytes: Data
+                if let root = request.root { bytes = try Data(contentsOf: ProjectLocalFile.resolve(request.path, dataRoot: root)) }
+                else { bytes = try ProjectReferenceImageLoader.bytes(projectHome: home, path: request.path) }
+                guard request.sha256 == nil || FileDigest.sha256(of: bytes) == request.sha256 else { return nil }
+                return bytes
+            } catch { return nil }
         }.value
         guard !Task.isCancelled, request == identity else { return }
         image = data.flatMap { NSImage(data: $0) }
         failed = image == nil
         loadedIdentity = request
+        if let representation = image?.representations.max(by: { $0.pixelsWide < $1.pixelsWide }) {
+            onImageLoaded?(CGSize(width: representation.pixelsWide, height: representation.pixelsHigh))
+        }
     }
 }

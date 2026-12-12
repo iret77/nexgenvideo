@@ -1,4 +1,5 @@
 import AppKit
+import NexGenEngine
 
 /// Preview-tab management: the timeline tab plus any media-asset source tabs
 /// opened from the media library. Also hosts preview-specific computed props.
@@ -83,6 +84,11 @@ extension EditorViewModel {
         maximizedPanel = nil
         videoEngine?.activateTab(tab)
         pushPreviewHistory(tab.id)
+        if workspaceFocus == .production, let root = DataRootResolver.dataRoot(of: image.projectHome) {
+            let item = ProductionImage(id: image.id, home: image.projectHome, root: root, path: image.path,
+                title: image.name, group: image.id, sha256: image.expectedSHA256, object: image.inspectedObject)
+            showProductionImages([item], selectedID: item.id, backLabel: productionSelectedPhase.map(PhaseDisplay.label) ?? "Production")
+        }
     }
 
     func projectReferenceImage(_ id: String) -> ProjectReferenceImage? {

@@ -72,6 +72,7 @@ enum ProductionPlanningAcceptanceFixture {
                            beforeDesignStart: (@MainActor (Context) async throws -> Void)? = nil,
                            beforeDesignApproval: (@MainActor (Context) async throws -> Void)? = nil,
                            beforeBriefApproval: (@MainActor (Context) async throws -> Void)? = nil,
+                           documentFixture: Bool = false,
                            beforeTreatmentApproval: (@MainActor (Context) async throws -> Void)? = nil) async throws -> Context {
         diagnosticStage("makeScript.enter")
         let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
@@ -134,11 +135,21 @@ enum ProductionPlanningAcceptanceFixture {
             executor: ToolExecutor(editor: editor), presentation: presentation)
         try await approve("project_init", in: context)
         try PipelineStorySourceWriter.confirmGreenfield(editor: editor)
-        try await run("write_brief", args: [
+        var briefArguments: [String: Any] = [
             "mission": "single_release", "target_platform": "Native acceptance film", "aspect_ratio": "16:9",
             "project_mode": "generic", "concept_type": "abstract", "visual_medium": "live_action_realistic",
             "figures": "none", "lyrics_integration": "literal",
-        ], in: context)
+        ]
+        if documentFixture {
+            briefArguments["model_preference"] = "other"
+            briefArguments["model_preference_other"] = "Seedance 2.5"
+            briefArguments["frame_image_model"] = "other"
+            briefArguments["frame_image_model_other"] = "Nano Banana 3"
+            briefArguments["bible_image_model"] = "other"
+            briefArguments["composite_image_model"] = "other"
+            briefArguments["notes"] = "## Delivery notes\n\n- Keep the warm ending.\n- Preserve the original lyrics."
+        }
+        try await run("write_brief", args: briefArguments, in: context)
         try await beforeBriefApproval?(context)
         try await approve("brief", in: context)
         try await beforeDesignStart?(context)
@@ -152,7 +163,8 @@ enum ProductionPlanningAcceptanceFixture {
         ], in: context)
         try await beforeDesignApproval?(context)
         try await approve("production_design", in: context)
-        try await writeTreatment(in: context)
+        if documentFixture { try documentAudioFixture(dataRoot: workingRoot) }
+        try await writeTreatment(in: context, documentFixture: documentFixture)
         try await beforeTreatmentApproval?(context)
         let gates = try YAMLArtifactStore(dataRoot: context.dataRoot).load(Gates.self, at: PipelineLayout.gatesFile)
         if !gates.get("treatment").approved { try await approve("treatment", in: context) }
@@ -167,7 +179,7 @@ enum ProductionPlanningAcceptanceFixture {
         try await writeScript(in: context)
     }
 
-    static func writeTreatment(in context: Context) async throws {
+    static func writeTreatment(in context: Context, documentFixture: Bool = false) async throws {
         let brief = try YAMLArtifactStore(dataRoot: context.dataRoot).load(Brief.self, at: PipelineLayout.briefFile)
         guard brief.conceptType == .abstract else { throw GateBlocked("Choose the fixture's abstract visual concept in Brief before writing its independent compositions.") }
         let review = StoryCausalityDraftV1.ChangeReview(reviewer: "Acceptance fixture",
@@ -175,7 +187,10 @@ enum ProductionPlanningAcceptanceFixture {
             downstreamConsequence: "Both images remain independent; no causal event is invented.",
             affectedBeatIDs: ["beat-red", "beat-blue"],
             checks: StoryCausalityDraftV1.ReviewQuestion.allCases.map {
-                .init(question: $0, verdict: .satisfied, explanation: "The two independent compositions preserve the Brief's abstract intent.")
+                .init(question: $0, verdict: documentFixture && [.coincidenceDirection, .endingTurn].contains($0) ? .concern : .satisfied,
+                      explanation: documentFixture && $0 == .coincidenceDirection ? "The blue square needs a deliberate arrival."
+                        : documentFixture && $0 == .endingTurn ? "The ending needs a visible turn."
+                        : "The two independent compositions preserve the Brief's abstract intent.")
             })
         let causality = PipelineTreatmentWriterV2.CausalityProposal(mode: .abstract,
             applicationReason: "Independent visual compositions without story causality.",
@@ -185,8 +200,58 @@ enum ProductionPlanningAcceptanceFixture {
             ], edges: [], temporalRelations: [], elements: [], stateChanges: [], unresolvedDecisions: [], changeReview: review)
         try await run("write_treatment", args: [
             "origin": "agent_proposal", "summary_oneline": "Two contrasting compositions in light and shadow.",
-            "body_markdown": actions.joined(separator: "\n\n"), "causality_plan": try object(causality),
+            "body_markdown": documentFixture ? documentTreatment : actions.joined(separator: "\n\n"),
+            "causality_plan": try object(causality),
         ], in: context)
+    }
+
+    private static func documentAudioFixture(dataRoot: URL) throws {
+        _ = try ProjectLocalFile.ensureDirectory("audio", dataRoot: dataRoot)
+        _ = try ProjectLocalFile.ensureDirectory("analysis", dataRoot: dataRoot)
+        let song = dataRoot.appendingPathComponent("audio/Document track.wav")
+        try FullflowAcceptanceFixture.writeTone(to: song, duration: 12)
+        let analysis: [String: Any] = ["song_path": "audio/Document track.wav", "duration_s": 12,
+            "song_sha256": try FileDigest.sha256(of: song), "bpm": 120,
+            "sections": [["index": 0, "start": 0, "end": 6, "label": "Red circle"],
+                         ["index": 1, "start": 6, "end": 12, "label": "Blue square"]],
+            "structure_resolution": ["status": "resolved", "method": "homogeneous_consensus",
+                "candidate_boundary_count": 1, "accepted_boundary_count": 1, "discarded_boundary_count": 0,
+                "detail": "Canonical sections supplied by the isolated document-rendering fixture."]]
+        try JSONSerialization.data(withJSONObject: analysis, options: [.sortedKeys])
+            .write(to: dataRoot.appendingPathComponent("analysis/Document track.json"))
+    }
+
+    static var documentTreatment: String {
+        """
+        # Light and shadow
+
+        **Look:** Hard side light and a pale background.
+        **Tone:** Quiet, with a warm ending.
+
+        ## Logline
+
+        Two independent compositions explore light and shadow.
+
+        ## Red circle (0:00–0:06)
+
+        \(actions[0])
+
+        - Preserve the slow movement.
+        - Keep the pale surface.
+
+        ## Blue square (0:06–0:12)
+
+        \(actions[1])
+
+        1. Hold the full frame.
+        2. Let the shadow settle.
+
+        > Keep the final image still.
+
+        ### Final note
+
+        Preserve **contrast** and *silence* through the ending.
+        """
     }
 
     static func writeScript(in context: Context) async throws {

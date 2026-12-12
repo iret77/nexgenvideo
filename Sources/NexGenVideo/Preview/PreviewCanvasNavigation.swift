@@ -5,32 +5,39 @@ struct PreviewCanvasNavigation: NSViewRepresentable {
     let editor: EditorViewModel
     let contentSize: CGSize
     let enabled: Bool
+    var zoom: Binding<CGFloat>? = nil
+    var offset: Binding<CGSize>? = nil
 
     func makeNSView(context: Context) -> WheelSurface { WheelSurface() }
 
     func updateNSView(_ view: WheelSurface, context: Context) {
         let owner = editor, allowed = enabled, size = contentSize
+        let zoomBinding = zoom, offsetBinding = offset
         view.canNavigate = { [weak owner] event in
             guard allowed, let editor = owner, event.modifierFlags.intersection([.control, .option]).isEmpty else { return false }
-            return event.modifierFlags.contains(.command) || editor.canvasZoom > 1
+            return event.modifierFlags.contains(.command) || (zoomBinding?.wrappedValue ?? editor.canvasZoom) > 1
         }
         view.navigate = { [weak owner] event, point, viewport in
             guard let editor = owner, viewport.width > 0, viewport.height > 0 else { return }
-            let oldZoom = editor.canvasZoom
+            let oldZoom = zoomBinding?.wrappedValue ?? editor.canvasZoom
+            let oldOffset = offsetBinding?.wrappedValue ?? editor.canvasOffset
             if event.modifierFlags.contains(.command) {
                 let sensitivity: CGFloat = event.hasPreciseScrollingDeltas ? 0.005 : 0.05
-                let zoom = min(max(oldZoom * exp(event.scrollingDeltaY * sensitivity), 0.1), 8)
+                let maximum: CGFloat = zoomBinding == nil ? 8 : max(8, oldZoom * 2)
+                let zoom = min(max(oldZoom * exp(event.scrollingDeltaY * sensitivity), 0.1), maximum)
                 guard zoom.isFinite, oldZoom > 0, abs(zoom - oldZoom) > 0.0001 else { return }
-                editor.canvasOffset = Self.zoomOffset(from: oldZoom, to: zoom,
-                    offset: editor.canvasOffset, point: point, contentSize: size, viewport: viewport)
-                editor.canvasZoom = zoom
+                let nextOffset = Self.zoomOffset(from: oldZoom, to: zoom,
+                    offset: oldOffset, point: point, contentSize: size, viewport: viewport)
+                if let offsetBinding { offsetBinding.wrappedValue = nextOffset } else { editor.canvasOffset = nextOffset }
+                if let zoomBinding { zoomBinding.wrappedValue = zoom } else { editor.canvasZoom = zoom }
             } else if oldZoom > 1 {
                 let step: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 10
-                let x = editor.canvasOffset.width + event.scrollingDeltaX * step
-                let y = editor.canvasOffset.height + event.scrollingDeltaY * step
+                let x = oldOffset.width + event.scrollingDeltaX * step
+                let y = oldOffset.height + event.scrollingDeltaY * step
                 guard x.isFinite, y.isFinite else { return }
-                editor.canvasOffset = Self.boundedOffset(CGSize(width: x, height: y),
+                let nextOffset = Self.boundedOffset(CGSize(width: x, height: y),
                     zoom: oldZoom, contentSize: size, viewport: viewport)
+                if let offsetBinding { offsetBinding.wrappedValue = nextOffset } else { editor.canvasOffset = nextOffset }
             }
         }
     }

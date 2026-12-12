@@ -6,6 +6,7 @@ struct GenerationBatch: Codable, Sendable, Equatable, Identifiable {
         let id: String
         let purpose: String
         let package: GenerationPackageV1
+        var sheetSubject: GenerationSheetSubject? = nil
     }
     struct Payload: Codable, Sendable, Equatable {
         let nonce: UUID
@@ -67,7 +68,7 @@ struct GenerationBatch: Codable, Sendable, Equatable, Identifiable {
             throw GenerationRequestError.gate("The repriced item is not part of this batch.")
         }
         var items = payload.items
-        items[index] = .init(id: items[index].id, purpose: items[index].purpose, package: package)
+        items[index] = .init(id: items[index].id, purpose: items[index].purpose, package: package, sheetSubject: items[index].sheetSubject)
         return try Self(payload: .init(
             nonce: payload.nonce,
             projectKey: payload.projectKey,

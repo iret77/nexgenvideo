@@ -35,7 +35,7 @@ struct ProductionDesignMaterialsView: View {
                 } else if let snapshot {
                     Text(snapshot.design.visualMedium.rawValue.replacingOccurrences(of: "_", with: " ").capitalized)
                         .interfaceFont(size: AppTheme.Typography.section, weight: AppTheme.FontWeight.semibold)
-                    if !snapshot.design.visualMediumNotes.isEmpty { Text(snapshot.design.visualMediumNotes).textSelection(.enabled) }
+                    if !snapshot.design.visualMediumNotes.isEmpty { ArtifactDocumentView(text: snapshot.design.visualMediumNotes) }
                     ForEach(snapshot.references) { reference in
                         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
                             Text(reference.title).fontWeight(AppTheme.FontWeight.semibold)
@@ -43,7 +43,7 @@ struct ProductionDesignMaterialsView: View {
                                 Image(reference.image, scale: 1, label: Text(reference.title)).resizable().aspectRatio(contentMode: .fit)
                                     .scrollViewportFittedHeight(AppTheme.Layout.inputPreviewMaxHeight)
                             }.buttonStyle(.plain).accessibilityLabel("Open \(reference.title)")
-                            if !reference.note.isEmpty { Text(reference.note).textSelection(.enabled) }
+                            if !reference.note.isEmpty { ArtifactDocumentView(text: reference.note) }
                         }
                     }
                     if !snapshot.design.colorScript.isEmpty {
@@ -51,11 +51,11 @@ struct ProductionDesignMaterialsView: View {
                         ForEach(snapshot.design.colorScript.keys.sorted(), id: \.self) { section in
                             VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
                                 Text(section).foregroundStyle(AppTheme.Text.secondaryColor)
-                                Text(snapshot.design.colorScript[section] ?? "").textSelection(.enabled)
+                                ArtifactDocumentView(text: snapshot.design.colorScript[section] ?? "")
                             }
                         }
                     }
-                    if let notes = snapshot.design.notes, !notes.isEmpty { Text(notes).textSelection(.enabled) }
+                    if let notes = snapshot.design.notes, !notes.isEmpty { ArtifactDocumentView(text: notes) }
                     ProductionStyleReviewView()
                 } else if let work = editor.phaseWork(for: "production_design") {
                     PhaseWorkingView(work: work)

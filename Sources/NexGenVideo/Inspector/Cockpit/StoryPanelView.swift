@@ -1,3 +1,4 @@
+import NexGenEngine
 import SwiftUI
 
 // The front of the pipeline (docs/UI_UX_CONCEPT.md §4 "assisted prose"): the Brief as a structured
@@ -18,15 +19,6 @@ final class StoryPanelDrafts {
     var playbackRange = PlaybackRangeDraft()
 }
 
-enum BriefPresentation {
-    static func choice(_ value: String) -> String {
-        switch value {
-        case "live_action_realistic": String(localized: "Realistic live action")
-        case "with_overlap": String(localized: "With overlap")
-        default: value.replacingOccurrences(of: "_", with: " ").capitalized
-        }
-    }
-}
 
 struct StoryPanelView: View {
     let document: CockpitTab
@@ -66,15 +58,17 @@ struct StoryPanelView: View {
                     retry: { Task { await editor.refreshEngineState() } }
                 )
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
-                        if document == .treatment { treatmentSection } else { briefSection }
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
+                            if document == .treatment { treatmentSection(proxy) } else { briefSection }
+                        }
+                        .padding(.horizontal, AppTheme.Spacing.lg)
+                        .padding(.vertical, AppTheme.Spacing.md)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .padding(.horizontal, AppTheme.Spacing.lg)
-                    .padding(.vertical, AppTheme.Spacing.md)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .id(document)
                 }
-                .id(document)
             }
         }
         .task(id: editor.projectURL) { await loadTreatment() }
@@ -92,7 +86,7 @@ struct StoryPanelView: View {
         // While the AI drafts or revises the brief, the workspace shows that work instead of offering input.
         let content = PhaseWorkspaceContent.resolve(hasResult: editor.brief != nil || editor.briefUnreadable,
             work: editor.phaseWork(for: "brief"))
-        sectionHeader("Brief")
+        if editor.workspaceFocus != .production { sectionHeader("Brief") }
         if let work = content.workOnResult { PhaseWorkingBanner(work: work) }
         if editor.declaredProductionContract == .current { StorySourceChoiceView() }
         if editor.usesProductionPlanningV2 && editor.declaredPluginBinding?.id == "musicvideo" {
@@ -112,7 +106,11 @@ struct StoryPanelView: View {
                 ForEach(briefGroups(brief)) { group in
                     VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
                         sectionHeader(group.id)
-                        ForEach(group.rows) { row in briefRowView(row) }
+                        ForEach(group.rows) { row in
+                            if case .prose(let label, let text) = row, label == group.id {
+                                ArtifactDocumentView(text: text, probePrefix: "brief.notes")
+                            } else { briefRowView(row) }
+                        }
                     }
                 }
             }
@@ -184,29 +182,22 @@ struct StoryPanelView: View {
 
     private func creativeRows(_ brief: BriefData) -> [BriefRow] {
         var rows: [BriefRow] = []
-        Self.add(&rows, "Concept", brief.conceptType.map(BriefPresentation.choice))
-        Self.add(&rows, "Concept detail", brief.conceptTypeOther)
-        Self.add(&rows, "Medium", BriefPresentation.choice(brief.visualMedium))
-        Self.add(&rows, "Medium detail", brief.visualMediumOther)
+        Self.add(&rows, "Concept", BriefPresentation.choice(brief.conceptType, other: brief.conceptTypeOther))
+        Self.add(&rows, "Medium", BriefPresentation.choice(brief.visualMedium, other: brief.visualMediumOther))
         Self.addProse(&rows, "Medium notes", brief.visualMediumNotes)
-        Self.add(&rows, "Tone", brief.tone.map(BriefPresentation.choice).joined(separator: ", "))
-        Self.add(&rows, "Tone detail", brief.toneOther)
+        Self.add(&rows, "Tone", BriefPresentation.choices(brief.tone, other: brief.toneOther))
         Self.add(&rows, "References", brief.styleReferences.joined(separator: ", "))
-        Self.add(&rows, "Figures", brief.figures.map(BriefPresentation.choice))
-        Self.add(&rows, "Figures detail", brief.figuresOther)
+        Self.add(&rows, "Figures", BriefPresentation.choice(brief.figures, other: brief.figuresOther))
         Self.add(&rows, "Figure count", brief.figureCountHint)
-        Self.add(&rows, "Lyrics", brief.lyricsIntegration.map(BriefPresentation.choice))
-        Self.add(&rows, "Lyrics detail", brief.lyricsIntegrationOther)
+        Self.add(&rows, "Lyrics", BriefPresentation.choice(brief.lyricsIntegration, other: brief.lyricsIntegrationOther))
         return rows
     }
 
     private func deliveryRows(_ brief: BriefData) -> [BriefRow] {
-        var rows: [BriefRow] = [.editableText("Mission", $drafts.editedMission)]
-        Self.add(&rows, "Mission detail", brief.missionOther)
+        var rows: [BriefRow] = [.editableText("Mission", missionDisplay)]
         rows.append(.editableText("Platform", $drafts.editedPlatform))
         Self.add(&rows, "Audience", brief.targetAudience)
         rows.append(.editableMenu("Aspect", $drafts.editedAspect, Self.aspectRatioOptions))
-        Self.add(&rows, "Aspect detail", brief.aspectRatioOther)
         Self.add(&rows, "Length", BriefPresentation.choice(brief.lengthMode))
         Self.add(&rows, "Cut handles", brief.cutHandlesMode.map(BriefPresentation.choice))
         return rows
@@ -214,15 +205,13 @@ struct StoryPanelView: View {
 
     private func productionRows(_ brief: BriefData) -> [BriefRow] {
         var rows: [BriefRow] = [.editableMenu("Mode", $drafts.editedMode, projectModeOptions)]
-        Self.add(&rows, "Video model", brief.modelPreference)
-        Self.add(&rows, "Model detail", brief.modelPreferenceOther)
-        Self.add(&rows, "Frame images", brief.frameImageModel)
-        Self.add(&rows, "Image detail", brief.frameImageModelOther)
-        Self.add(&rows, "Reference images", brief.bibleImageModel)
-        Self.add(&rows, "Composite images", brief.compositeImageModel)
+        Self.add(&rows, "Video model", modelName(brief.modelPreference, other: brief.modelPreferenceOther))
+        Self.add(&rows, "Frame images", modelName(brief.frameImageModel, other: brief.frameImageModelOther))
+        Self.add(&rows, "Reference images", modelName(brief.bibleImageModel, other: brief.frameImageModelOther))
+        Self.add(&rows, "Composite images", modelName(brief.compositeImageModel, other: brief.frameImageModelOther))
         Self.add(&rows, "Stems", brief.stemsProvider)
         Self.add(&rows, "Resolution", brief.finalResolution)
-        Self.add(&rows, "Preview pass", brief.previewMode)
+        Self.add(&rows, "Preview pass", brief.previewMode.map(BriefPresentation.choice))
         Self.add(&rows, "Chords", brief.enableChordAnalysis.map { $0 ? "On" : "Off" })
         Self.add(&rows, "Text overlays", brief.allowTextOverlays.map { $0 ? "Allowed" : "Not allowed" })
         Self.add(&rows, "Genre cross", brief.allowGenreCrossPatterns.map { $0 ? "Allowed" : "Not allowed" })
@@ -275,6 +264,7 @@ struct StoryPanelView: View {
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
+        .reviewAcceptanceProbe("brief.row." + label, text: value)
     }
 
     private func editableTextRow(_ label: String, text: Binding<String>) -> some View {
@@ -288,6 +278,7 @@ struct StoryPanelView: View {
                 .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.medium)
                 .foregroundStyle(AppTheme.Text.secondaryColor)
                 .labelsHidden()
+                .reviewAcceptanceProbe("brief.field." + label, text: text.wrappedValue)
         }
     }
 
@@ -299,18 +290,48 @@ struct StoryPanelView: View {
                 .frame(width: AppTheme.ComponentSize.briefLabelWidth, alignment: .leading)
             Menu {
                 ForEach(options, id: \.self) { option in
-                    Button(option) { selection.wrappedValue = option }
+                    Button(BriefPresentation.choice(option)) { selection.wrappedValue = option }
                 }
             } label: {
                 HStack(spacing: AppTheme.Spacing.xxs) {
-                    Text(selection.wrappedValue.isEmpty ? "—" : selection.wrappedValue)
+                    Text(menuDisplay(label, value: selection.wrappedValue))
                     Image(systemName: "chevron.up.chevron.down").interfaceFont(size: AppTheme.Typography.metadata)
                 }
                 .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.medium)
                 .foregroundStyle(AppTheme.Text.secondaryColor)
             }
             .menuStyle(.button).buttonStyle(.capsule(.secondary)).menuIndicator(.hidden)
+            .accessibilityLabel(label + ", " + menuDisplay(label, value: selection.wrappedValue))
+            .reviewAcceptanceProbe("brief.menu." + label, text: menuDisplay(label, value: selection.wrappedValue))
             Spacer(minLength: 0)
+        }
+    }
+
+    private var missionDisplay: Binding<String> {
+        Binding(get: {
+            BriefPresentation.editingDisplay(drafts.editedMission, other: drafts.seededBrief?.missionOther)
+        }, set: { value in
+            drafts.editedMission = BriefPresentation.editedValue(value, original: drafts.seededBrief?.mission ?? "",
+                other: drafts.seededBrief?.missionOther)
+        })
+    }
+
+    private func menuDisplay(_ label: String, value: String) -> String {
+        if label == "Aspect" {
+            return BriefPresentation.choice(value, other: drafts.seededBrief?.aspectRatioOther, display: { $0 }) ?? "—"
+        }
+        return BriefPresentation.choice(value)
+    }
+
+    private func modelName(_ value: String?, other: String?) -> String? {
+        BriefPresentation.choice(value, other: other) { id in
+            let catalog = ModelCatalog.shared
+            let imageID = FrameImageModel(rawValue: id).flatMap(BriefImageModelBinding.catalogModelID)
+            let internalID = catalog.internalByLogical[id] ?? imageID ?? id
+            if catalog.byId[internalID] != nil { return ModelRegistry.displayName(for: internalID) }
+            if id == "per_shot" { return String(localized: "Choose per shot") }
+            let identity = ModelKnowledgeStore.shared.identity(endpointID: internalID, displayName: nil, groupKey: nil)
+            return [identity.familyName, identity.generation, identity.variantLabel].compactMap { $0 }.joined(separator: " ")
         }
     }
 
@@ -339,19 +360,15 @@ struct StoryPanelView: View {
                 .interfaceFont(size: AppTheme.Typography.metadata, weight: AppTheme.FontWeight.semibold)
                 .tracking(AppTheme.Tracking.wide)
                 .foregroundStyle(AppTheme.Text.mutedColor)
-            Text(text)
-                .interfaceFont(size: AppTheme.Typography.ui)
-                .foregroundStyle(AppTheme.Text.secondaryColor)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+            ArtifactDocumentView(text: text)
         }
     }
 
     // MARK: - Treatment
 
     @ViewBuilder
-    private var treatmentSection: some View {
-        sectionHeader("Treatment")
+    private func treatmentSection(_ proxy: ScrollViewProxy) -> some View {
+        if editor.workspaceFocus != .production { sectionHeader("Treatment") }
         switch treatment {
         case .idle, .loading:
             ProgressView().controlSize(.small)
@@ -371,24 +388,40 @@ struct StoryPanelView: View {
         case .loaded(.some(let data)):
             let work = editor.phaseWork(for: "treatment")
             if let work { PhaseWorkingBanner(work: work) }
-            treatmentBody(data)
+            treatmentBody(data, proxy: proxy)
         }
     }
 
-    private func treatmentBody(_ data: TreatmentData) -> some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-            Text("v\(data.version)")
-                .interfaceFont(size: AppTheme.Typography.metadata, weight: AppTheme.FontWeight.medium, design: .monospaced)
-                .foregroundStyle(AppTheme.Text.mutedColor)
-            MarkdownText(text: data.bodyMarkdown)
+    private func treatmentBody(_ data: TreatmentData, proxy: ScrollViewProxy) -> some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
+            if let failure = data.reviewFailure {
+                Text(failure).interfaceFont(size: AppTheme.Typography.ui)
+                    .foregroundStyle(AppTheme.Status.warningColor)
+            }
+            if let review = data.review, !review.findings.isEmpty {
+                InspectorSection("\(review.findings.count) open points") {
+                    ForEach(review.findings) { finding in
+                        VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+                            MarkdownText(text: finding.text)
+                            ForEach(finding.passages) { passage in
+                                Button("Go to \(passage.title)") { proxy.scrollTo(passage.blockID, anchor: .top) }
+                                    .buttonStyle(InlineActionButtonStyle())
+                                    .reviewAcceptanceProbe("treatment.finding.\(finding.id).\(passage.id)", text: passage.title)
+                            }
+                        }
+                    }
+                }
+                .reviewAcceptanceProbe("treatment.open-points", text: review.findings.map(\.text).joined(separator: "\n"))
+            }
+            ArtifactDocumentView(text: data.bodyMarkdown, report: data.review, probePrefix: "treatment.document")
+                .padding(AppTheme.Spacing.mdLg)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: AppTheme.Radius.md).fill(AppTheme.Background.raisedColor))
+                .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.md)
+                    .strokeBorder(AppTheme.Border.subtleColor, lineWidth: AppTheme.BorderWidth.hairline))
+                .preference(key: TreatmentDocumentVersionKey.self, value: data.version)
+                .reviewAcceptanceProbe("treatment.document", text: data.bodyMarkdown)
         }
-        .padding(AppTheme.Spacing.mdLg)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: AppTheme.Radius.md).fill(AppTheme.Background.raisedColor))
-        .overlay(
-            RoundedRectangle(cornerRadius: AppTheme.Radius.md)
-                .strokeBorder(AppTheme.Border.subtleColor, lineWidth: AppTheme.BorderWidth.hairline)
-        )
     }
 
     private func storyVariantCards(_ variants: TreatmentVariants) -> some View {
@@ -413,7 +446,8 @@ struct StoryPanelView: View {
             Spacer(minLength: AppTheme.Spacing.none)
             if let dialog {
                 Button("Choose") { choose(variant, in: dialog) }
-                    .buttonStyle(.capsule(.secondary, size: .regular))
+                    .buttonStyle(.capsule(.secondary, size: .regular,
+                        isSelected: editor.agentService.dialogChoiceSelections[TreatmentVariants.sectionID]?.contains(variant.id) == true))
                     .disabled(!choosable)
                     .reviewAcceptanceProbe("treatment.variant.choose." + variant.id, state: choosable)
             }
@@ -444,12 +478,9 @@ struct StoryPanelView: View {
     }
 
     private func choose(_ variant: TreatmentVariants.Variant, in dialog: AgentDialog) {
-        editor.agentService.submitDialog(dialog, result: AgentDialogResult(
-            selectedLabels: [TreatmentVariants.sectionID: [variant.title]],
-            toggles: [:],
-            direction: editor.agentService.dialogDraft.direction,
-            selectedOptionIDs: [TreatmentVariants.sectionID: [variant.id]]
-        ))
+        guard editor.agentService.pendingDialog?.id == dialog.id,
+              editor.agentService.submittingDialogID == nil else { return }
+        editor.agentService.dialogChoiceSelections[TreatmentVariants.sectionID] = [variant.id]
     }
 
     // MARK: - Shared bits

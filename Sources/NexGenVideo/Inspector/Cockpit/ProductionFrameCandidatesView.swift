@@ -83,10 +83,21 @@ struct ProductionFrameCandidatesView: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: AppTheme.ComponentSize.reviewRedoPopoverWidth), spacing: AppTheme.Spacing.md)], spacing: AppTheme.Spacing.md) {
                 ForEach(Array(snapshot.items.enumerated()), id: \.element.id) { number, item in
                     VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-                        ProductionInputPreview(reference: .init(id: item.id, role: "host.frame-candidate-image",
-                            path: item.candidate.receipt.frame.path, sha256: item.candidate.usage.outputSHA256),
-                            dataRoot: DataRootResolver.dataRoot(of: snapshot.home) ?? snapshot.home,
-                            title: "Candidate \(number + 1)")
+                        let images = snapshots.flatMap { value in
+                            value.items.enumerated().map { position, candidate in
+                                ProductionImage(id: candidate.id, home: value.home,
+                                    root: DataRootResolver.dataRoot(of: value.home) ?? value.home,
+                                    path: candidate.candidate.receipt.frame.path,
+                                    title: "Shot \(shotNumber(value.shotID)) · \(value.role) · Candidate \(position + 1)",
+                                    group: value.shotID + "/" + value.role,
+                                    sha256: candidate.candidate.usage.outputSHA256, object: .shot(value.shotID))
+                            }
+                        }
+                        if let image = images.first(where: { $0.id == item.id }) {
+                            ProductionImageThumbnail(image: image, images: images, backLabel: "Frames",
+                                tileHeight: AppTheme.Layout.inputPreviewMaxHeight,
+                                probe: "production.input.image.open.\(item.id)")
+                        }
                         if item.id == snapshot.index.active {
                             Text("Current frame").foregroundStyle(AppTheme.Status.successColor)
                                 .reviewAcceptanceProbe("frames.current.\(snapshot.shotID).\(snapshot.role)", text: item.id)

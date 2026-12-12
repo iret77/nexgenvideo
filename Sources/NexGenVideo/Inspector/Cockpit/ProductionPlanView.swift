@@ -126,7 +126,7 @@ struct ProductionPlanView: View {
                 Spacer(minLength: AppTheme.Spacing.sm)
                 Text(ProductionPlanPresentation.sourceLabel(shot.sourceMode)).foregroundStyle(AppTheme.Text.secondaryColor)
             }
-            Text(shot.primaryAction).textSelection(.enabled)
+            ArtifactDocumentView(text: shot.primaryAction)
             if let timing = snapshot.projection.timing(for: shot.id) {
                 Text("\(seconds(timing.startTicks, snapshot)) · \(seconds(timing.durationTicks, snapshot)) duration")
                     .foregroundStyle(AppTheme.Text.secondaryColor)

@@ -7,6 +7,12 @@ struct FrameFindingsReviewView: View {
     @State private var home: URL?
     @State private var failure: String?
 
+    private var reviewImages: [ProductionImage] {
+        guard let home, let root = DataRootResolver.dataRoot(of: home) else { return [] }
+        return items.map { .init(id: $0.id, home: home, root: root, path: $0.audit.renderPath,
+            title: "\($0.audit.shotId) · \($0.audit.role)", group: $0.audit.shotId, object: .shot($0.audit.shotId)) }
+    }
+
     private struct Item: Identifiable, Sendable {
         let audit: FrameAudit
         let snapshot: String
@@ -19,7 +25,7 @@ struct FrameFindingsReviewView: View {
             if let failure { Text(failure).foregroundStyle(AppTheme.Text.secondaryColor) }
             if home == editor.workingRoot {
                 ForEach(items) { item in
-                    FrameFindingsCard(audit: item.audit, snapshot: item.snapshot, project: home)
+                    FrameFindingsCard(audit: item.audit, snapshot: item.snapshot, project: home, images: reviewImages)
                         .id(item.snapshot)
                 }
             }
@@ -58,6 +64,7 @@ private struct FrameFindingsCard: View {
     let audit: FrameAudit
     let snapshot: String
     let project: URL?
+    let images: [ProductionImage]
     @State private var reason = ""
     @State private var busy = false
     @State private var expanded = false
@@ -78,8 +85,10 @@ private struct FrameFindingsCard: View {
     var body: some View {
         DisclosureSection(probe: "frames.audit.open.\(audit.shotId).\(audit.role)", isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-                SheetThumbnailView(label: "Reviewed frame", path: audit.renderPath, projectDir: editor.workingRoot,
-                    tileHeight: AppTheme.ComponentSize.productionStyleReviewMaxHeight)
+                if let image = images.first(where: { $0.id == audit.shotId + "/" + audit.role }) {
+                    ProductionImageThumbnail(image: image, images: images, backLabel: "Frame findings",
+                        tileHeight: AppTheme.ComponentSize.productionStyleReviewMaxHeight)
+                }
                 ForEach(FrameAuditAcceptanceStoreV1.unresolvedChecks(audit), id: \.self) { key in
                     if let check = audit.checks[key] {
                         VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
