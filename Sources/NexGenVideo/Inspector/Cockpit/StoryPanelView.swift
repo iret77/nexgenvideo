@@ -495,8 +495,10 @@ struct StoryPanelView: View {
 
     private func storyVariantCards(_ variants: TreatmentVariants) -> some View {
         let dialog = editor.agentService.pendingDialog.flatMap { $0.workflowDecision == .treatmentVariant ? $0 : nil }
-        return VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-            ForEach(variants.variants) { variant in storyVariantCard(variant, choice: dialog) }
+        return HStack(alignment: .top, spacing: AppTheme.Spacing.md) {
+            ForEach(variants.variants) { variant in
+                storyVariantCard(variant, choice: dialog)
+            }
         }
     }
 
