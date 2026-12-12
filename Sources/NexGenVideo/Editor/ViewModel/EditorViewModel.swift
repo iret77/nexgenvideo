@@ -2038,4 +2038,13 @@ final class EditorViewModel {
 
     var isProjectEditingPaused: Bool { recoveryDiscardInProgress || needsSavedProjectReload }
 
+    var productionImagePresentation: ProductionImagePresentation?
+    var productionInspectorSheetPath: String?
+
+    var generatedImageQuestion: GeneratedImageQuestion?
+
+    var focusedImageThumbnail: UUID?
+
+    var requestedImageThumbnailFocus: UUID?
+
 }

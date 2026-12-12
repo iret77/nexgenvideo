@@ -2705,6 +2705,10 @@ extension ToolExecutor {
             throw ToolError("Internal execution identifiers are not a user decision; this dialog asks about \(identifier). Read get_project_state.execution_input_contract and list_models.production_routes; correct the rejected field using host definitions. Do not present a technical recovery questionnaire.")
         }
         let dialog = try AgentDialog.parse(args)
+        if dialog.imageBatchID == nil, editor.projectState?.nextPhaseName == "bible",
+           let images = try GeneratedImageQuestion.latest(editor: editor) {
+            throw ToolError("Review the completed images in batch \(images.batchID) first. Present show_dialog with imageBatchID set to that exact batch ID; the host supplies the image strip and keep/regenerate controls.")
+        }
         try validateDialogMediaChoices(dialog, editor: editor)
         try editor.pipelineAgentHarness.guardAgentDecision(dialog, editor: editor)
         try editor.agentService.presentDialog(dialog, origin: origin)

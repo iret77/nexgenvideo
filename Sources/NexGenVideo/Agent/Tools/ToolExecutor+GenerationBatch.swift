@@ -105,7 +105,11 @@ extension ToolExecutor {
                         throw ToolError("The batch item did not produce exactly one prepared request.")
                     }
                     try scope.requireCurrent(editor: editor)
-                    items.append(.init(id: itemID, purpose: purpose, package: prepared.package))
+                    let subject = try GenerationSheetSubject.parse(entry["sheetSubject"])
+                    guard subject == nil || (phase == "bible" && tool == .generateImage) else {
+                        throw ToolError("Sheet subjects belong to References image requests.")
+                    }
+                    items.append(.init(id: itemID, purpose: purpose, package: prepared.package, sheetSubject: subject))
                     recoveries[itemID] = prepared.recovery
                 }
             }

@@ -32,7 +32,7 @@ extension InspectedObject {
     var kindLabel: String {
         switch self {
         case .clip: "Timeline Clip"
-        case .mediaAsset: "Original Media"
+        case .mediaAsset: "Media"
         case .entity(let ref): ref.kind.label
         case .look: "Look"
         case .shot: "Shot"

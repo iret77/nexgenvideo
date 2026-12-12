@@ -6,6 +6,7 @@ struct TakeReviewView: View {
     private let onOpen: (() -> Void)?
     @Environment(EditorViewModel.self) private var editor
     @State private var presented = false
+    @State private var imagePresentation: ProductionImagePresentation?
     @State private var takes: [TakeChoice] = []
     @State private var selectedID = ""
     @State private var snapshot: TakeReview.Snapshot?
@@ -74,8 +75,10 @@ struct TakeReviewView: View {
                             VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
                                 Text(snapshot.take.generationInput.prompt).textSelection(.enabled)
                                 ForEach(Array(snapshot.referenceImages.enumerated()), id: \.offset) { index, reference in
-                                    SheetThumbnailView(label: String(localized: "Reference \(index + 1)"), path: reference.path,
-                                        projectDir: snapshot.home, tileHeight: AppTheme.ComponentSize.toolImagePreviewMaxHeight)
+                                    let images = ProductionImage.takeReferences(snapshot)
+                                ProductionImageThumbnail(image: images[index], images: images, backLabel: "Take review",
+                                    tileHeight: AppTheme.ComponentSize.toolImagePreviewMaxHeight,
+                                    probe: "take.reference.open.\(index)")
                                 }
                             }
                         }.frame(maxHeight: AppTheme.ComponentSize.productionStyleReviewMaxHeight)
@@ -156,6 +159,7 @@ struct TakeReviewView: View {
         }
         .padding(AppTheme.Spacing.lg)
         }
+        .modifier(ProductionImageViewerHost(presentation: $imagePresentation))
         .frame(minWidth: AppTheme.Layout.takeReviewWidth)
         .frame(maxHeight: AppTheme.Layout.takeReviewMaxHeight)
         .interfaceFont(size: AppTheme.Typography.ui)

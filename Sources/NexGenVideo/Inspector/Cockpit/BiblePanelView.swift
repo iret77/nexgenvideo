@@ -28,6 +28,7 @@ struct BiblePanelView: View {
     @State private var loadToken = 0
     @State private var spatialLocation: BiblePanelSheetTarget?
     @State private var panoramaLocation: BiblePanelSheetTarget?
+    @State private var assignedImageHashes: Set<String> = []
 
     private var sheetContext: BiblePanelSheetTarget.Context {
         .init(home: editor.workingRoot, projectID: editor.projectId, generation: editor.openWorkingCopyGeneration)
@@ -87,7 +88,10 @@ struct BiblePanelView: View {
                                    startProduction: { editor.startProduction() },
                                    isStarting: editor.productionStarting, hasProduction: editor.hasProductionPipeline) { Task { await load() } }
         case .loaded(nil):
-            if let work = editor.phaseWork(for: "bible") {
+            if !pendingOutputs.isEmpty {
+                sectionPicker
+                ScrollView { pendingSheets.padding(AppTheme.Spacing.lg) }
+            } else if let work = editor.phaseWork(for: "bible") {
                 PhaseWorkingView(work: work)
             } else {
                 emptyState(
@@ -109,6 +113,7 @@ struct BiblePanelView: View {
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
+                    pendingSheets
                     switch section {
                     case .characters: entityList(bible.characters, kind: .character)
                     case .ensembles: entityList(bible.ensembles, kind: .ensemble)
@@ -138,17 +143,45 @@ struct BiblePanelView: View {
 
     private var sectionChoices: some View {
         Picker("", selection: $section) {
-            ForEach(Section.allCases.filter { $0 != .references || editor.usesProductionPlanningV2 }, id: \.self) { Text($0.rawValue).tag($0) }
+            ForEach(Section.allCases.filter { $0 != .references || editor.usesProductionPlanningV2 }, id: \.self) {
+                let count = pendingOutputs(for: $0).count
+                Text(count == 0 ? $0.rawValue : "\($0.rawValue) (\(count) pending)").tag($0)
+            }
         }
-        .reviewAcceptanceProbe("bible.section", text: section.rawValue)
+        .reviewAcceptanceProbe("bible.section", text: pendingOutputs(for: section).isEmpty ? section.rawValue
+            : "\(section.rawValue) (\(pendingOutputs(for: section).count) pending)")
         .labelsHidden()
+    }
+
+    private var pendingOutputs: [GeneratedImageQuestion.Output] {
+        guard let question = editor.agentService.pendingDialog?.generatedImageQuestion ?? editor.generatedImageQuestion,
+              question.projectKey == editor.projectId, question.outputs.allSatisfy({ $0.image.home == editor.workingRoot }),
+              editor.projectState?.nextPhaseName == "bible" else { return [] }
+        return question.outputs.filter { !assignedImageHashes.contains($0.image.sha256 ?? "") }
+    }
+
+    private func pendingOutputs(for section: Section) -> [GeneratedImageQuestion.Output] {
+        let kind: GenerationSheetSubject.Kind?
+        switch section {
+        case .characters: kind = .character
+        case .ensembles: kind = .ensemble
+        case .props: kind = .prop
+        case .locations: kind = .location
+        default: return []
+        }
+        return pendingOutputs.filter { $0.subject?.kind == kind || $0.subject == nil }
+    }
+
+    private var pendingSheets: some View {
+        PendingGeneratedSheetsView(outputs: pendingOutputs(for: section),
+            waiting: editor.agentService.pendingDialog?.generatedImageQuestion != nil)
     }
 
     // MARK: - Entity list
 
     @ViewBuilder
     private func entityList<Entity: BiblePanelEntity & Identifiable>(_ entities: [Entity], kind: BibleEntityKind) -> some View {
-        if entities.isEmpty {
+        if entities.isEmpty, pendingOutputs(for: section).isEmpty {
             emptyState(
                 icon: "tray",
                 title: "None yet",
@@ -167,7 +200,6 @@ struct BiblePanelView: View {
                             )
                     )
                     .contentShape(RoundedRectangle(cornerRadius: AppTheme.Radius.md))
-                    .onTapGesture { inspect(ref) }
                     .accessibilityAction(named: "Inspect \(entity.name)") { inspect(ref) }
                 if kind == .location, editor.usesProductionPlanningV2 {
                     Button("Panorama and camera views…") {
@@ -276,7 +308,17 @@ struct BiblePanelView: View {
         let result = await CockpitDataService.bible(projectDir: dir)
         guard !Task.isCancelled, token == loadToken, context == sheetContext else { return }
         switch result {
-        case .success(let bible): state = .loaded(bible)
+        case .success(let bible):
+            let hashes = await Task.detached(priority: .utility) { () -> Set<String> in
+                guard let bible, let root = DataRootResolver.dataRoot(of: dir) else { return [] }
+                return Set(ProductionImage.bibleSheets(bible, home: dir, root: root).compactMap {
+                    guard let bytes = try? ProjectReferenceImageLoader.bytes(projectHome: dir, path: $0.path) else { return nil }
+                    return FileDigest.sha256(of: bytes)
+                })
+            }.value
+            guard !Task.isCancelled, token == loadToken, context == sheetContext else { return }
+            assignedImageHashes = hashes
+            state = .loaded(bible)
         case .failure(let error): state = .failed(error)
         }
     }
@@ -295,6 +337,15 @@ struct BibleEntityCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
             header
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    guard let reference else { return }
+                    editor.inspectedObject = .entity(reference); editor.revealInspector()
+                }
+
+            if !entity.sheets.isEmpty {
+                labeledBlock(label: "REFERENCE SHEETS") { sheetGrid(entity.sheets) }
+            }
 
             if presentation == .inspector, let ensemble = entity as? BibleEnsemble {
                 membersRow(ensemble)
@@ -325,8 +376,6 @@ struct BibleEntityCard: View {
                     Text("No reference sheets")
                         .interfaceFont(size: AppTheme.Typography.ui)
                         .foregroundStyle(AppTheme.Text.secondaryColor)
-                } else {
-                    labeledBlock(label: "REFERENCE SHEETS") { sheetGrid(entity.sheets) }
                 }
             }
         }
@@ -399,28 +448,34 @@ struct BibleEntityCard: View {
         }
     }
 
+    @ViewBuilder
     private func sheetGrid(_ sheets: [BibleSheet]) -> some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: AppTheme.ComponentSize.sheetTileMinWidth), spacing: AppTheme.Spacing.sm)],
-            alignment: .leading,
-            spacing: AppTheme.Spacing.sm
-        ) {
-            ForEach(sheets) { sheet in
-                if let projectDir, let reference {
-                    Button {
-                        editor.openReferencePreview(ProjectReferenceImage(
-                            projectHome: projectDir, path: sheet.path,
-                            name: "\(entity.name.isEmpty ? entity.id : entity.name) — \(sheet.key)", entity: reference
-                        ))
-                    } label: {
-                        SheetThumbnailView(label: sheet.key, path: sheet.path, projectDir: projectDir)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Preview \(entity.name), \(sheet.key)")
-                    .reviewAcceptanceProbe("bible.sheet." + reference.kind.rawValue + "." + reference.id + "." + sheet.key, text: sheet.path)
-                } else {
-                    SheetThumbnailView(label: sheet.key, path: sheet.path, projectDir: projectDir)
-                }
+        if presentation == .inspector {
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
+                sheetControls(sheets)
+            }
+        } else {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: AppTheme.ComponentSize.sheetTileMinWidth),
+                spacing: AppTheme.Spacing.sm)], alignment: .leading, spacing: AppTheme.Spacing.sm) {
+                sheetControls(sheets)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func sheetControls(_ sheets: [BibleSheet]) -> some View {
+        ForEach(sheets) { sheet in
+            if let projectDir, let reference,
+               let root = DataRootResolver.dataRoot(of: projectDir) {
+                let image = ProductionImage.bibleSheet(sheet, entity: entity, reference: reference, home: projectDir, root: root)
+                let gallery = editor.bible.map { ProductionImage.bibleSheets($0, home: projectDir, root: root) } ?? []
+                ProductionImageThumbnail(image: image, images: gallery.contains(where: { $0.id == image.id }) ? gallery : [image],
+                    probe: (presentation == .inspector ? "bible.inspector.sheet." : "bible.sheet.")
+                        + reference.kind.rawValue + "." + reference.id + "." + sheet.key,
+                    fitsColumn: presentation == .inspector)
+                    .id(sheet.path)
+            } else {
+                SheetThumbnailView(label: sheet.key, path: sheet.path, projectDir: projectDir)
             }
         }
     }
@@ -447,18 +502,34 @@ struct SheetThumbnailView: View {
     let path: String
     let projectDir: URL?
     var tileHeight: CGFloat = AppTheme.ComponentSize.sheetTileHeight
+    var dataRoot: URL? = nil
+    var expectedSHA256: String? = nil
+    var fitsColumn = false
+    var showsLabel = true
+    var fitsHeight = false
+    var imageSizeChanged: ((CGSize) -> Void)? = nil
+    @State private var columnWidth: CGFloat = AppTheme.ComponentSize.sheetTileMinWidth
+    @State private var aspect: CGFloat = 1
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-            ProjectReferenceImageView(projectHome: projectDir, path: path, compact: true)
-                .frame(height: tileHeight)
+            ProjectReferenceImageView(projectHome: projectDir, path: path, compact: true, expectedSHA256: expectedSHA256,
+                dataRoot: dataRoot, onImageLoaded: { size in
+                    if size.height > 0 { aspect = size.width / size.height }
+                    imageSizeChanged?(size)
+                })
+                .frame(height: fitsColumn ? min(AppTheme.Layout.inputPreviewMaxHeight, columnWidth / max(aspect, 0.01)) : tileHeight)
                 .frame(maxWidth: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.sm))
-            Text(label)
-                .interfaceFont(size: AppTheme.Typography.metadata, weight: AppTheme.FontWeight.medium)
-                .foregroundStyle(AppTheme.Text.secondaryColor)
-                .lineLimit(1)
+            if showsLabel {
+                Text(label)
+                    .interfaceFont(size: AppTheme.Typography.metadata, weight: AppTheme.FontWeight.medium)
+                    .foregroundStyle(AppTheme.Text.secondaryColor)
+                    .lineLimit(1)
+            }
         }
+        .frame(width: fitsHeight ? tileHeight * aspect : nil)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { columnWidth = $0 }
         .help(label)
     }
 }

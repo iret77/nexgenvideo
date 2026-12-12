@@ -98,6 +98,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func handleKeyDown(_ event: NSEvent) -> Bool {
+        if editorViewModel.productionImagePresentation?.isCurrent(editorViewModel) == true
+            || editorViewModel.focusedImageThumbnail != nil { return false }
         if event.keyCode == 6, event.modifierFlags.contains(.command), !isTextInputFocused,
            (editorViewModel.isProjectEditingPaused || PipelineLedgerWriter.isRestoring(editor: editorViewModel)) { return true }
         if !canRouteEditorCommands || isTextInputFocused || window?.firstResponder is NSControl {
@@ -119,6 +121,14 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
 
         switch event.keyCode {
         case 49: // Space
+            if editorViewModel.workspaceFocus == .media,
+               editorViewModel.focusedPanel == .media,
+               editorViewModel.selectedMediaAssetIds.count == 1,
+               let id = editorViewModel.selectedMediaAssetIds.first,
+               let asset = editorViewModel.mediaAssets.first(where: { $0.id == id && $0.type == .image && !$0.isGenerating }) {
+                editorViewModel.openMediaImageViewer(asset)
+                return true
+            }
             if editorViewModel.toggleProductionArtifactPlayback() { return true }
             editorViewModel.togglePlayback()
             return true

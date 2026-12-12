@@ -168,6 +168,7 @@ struct ProjectCockpitView: View {
                 }
             }
             .clipped()
+            .modifier(ProductionImageViewerHost(presentation: $editor.productionImagePresentation))
             if showsDock {
                 AppDivider()
                 ScrollView {

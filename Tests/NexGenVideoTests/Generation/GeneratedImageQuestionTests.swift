@@ -1,0 +1,49 @@
+import Foundation
+import Testing
+@testable import NexGenVideo
+
+@Suite("Generated image question identity")
+@MainActor
+struct GeneratedImageQuestionTests {
+    private func question() -> GeneratedImageQuestion {
+        let home = URL(fileURLWithPath: "/fixture/project")
+        return .init(batchID: "batch", projectKey: "project", phase: "bible", outputs: (1...3).map { index in
+            .init(image: .init(id: "image-\(index)", home: home, root: home, path: "media/\(index).png",
+                title: "Location · view \(index)", group: "Location", sha256: String(repeating: String(index), count: 64)),
+                subject: .init(kind: .location, name: "Location", view: "view \(index)"))
+        })
+    }
+
+    @Test func subjectRejectsUnknownKindsAndUnexpectedFields() throws {
+        #expect(try GenerationSheetSubject.parse(["kind": "location", "name": "Main street", "view": "wide"])?.kind == .location)
+        #expect(throws: (any Error).self) { try GenerationSheetSubject.parse(["kind": "place", "name": "Main street", "view": "wide"]) }
+        #expect(throws: (any Error).self) { try GenerationSheetSubject.parse(["kind": "location", "name": " ", "view": "wide"]) }
+        #expect(throws: (any Error).self) { try GenerationSheetSubject.parse(["kind": "location", "name": "Main street", "view": "wide", "path": "outside"]) }
+    }
+
+    @Test func exactRegenerationSelectionKeepsUnselectedOutputs() throws {
+        let question = question()
+        var dialog = AgentDialog(id: "dialog", title: "Review sheets", symbol: "photo", intro: nil, costHint: nil,
+            confirmLabel: "Continue", textField: nil, sections: [], imageBatchID: question.batchID)
+        dialog.generatedImageQuestion = question
+        let result = AgentDialogResult(selectedLabels: [:], toggles: [:], direction: "",
+            selectedOptionIDs: [GeneratedImageQuestion.selectionKey: ["image-2"]])
+        let response = AgentService.dialogResponse(from: dialog, result: result)
+        let record = try #require(response.presentation.choiceRecord)
+        #expect(record.generatedImageDecision == .init(batchID: "batch", kept: ["image-1", "image-3"], regenerate: ["image-2"]))
+        #expect(record.selections.first?.values == ["Regenerate: Location · view 2"])
+        #expect(question.answerContext(selected: ["image-2"]).contains("asset=image-2, sha256=" + String(repeating: "2", count: 64) + ", action=regenerate"))
+        #expect(question.answerContext(selected: ["image-2"]).contains("asset=image-1, sha256=" + String(repeating: "1", count: 64) + ", action=keep"))
+    }
+
+    @Test func restoredQuestionRebindsOnlyItsProjectRootAndKeepsOutputIdentity() throws {
+        let old = question()
+        let restored = old.rebased(to: URL(fileURLWithPath: "/fixture/reopened"))
+        #expect(restored.outputs.map(\.id) == ["image-1", "image-2", "image-3"])
+        #expect(restored.outputs.map { $0.image.path } == ["media/1.png", "media/2.png", "media/3.png"])
+        #expect(restored.outputs.map { $0.image.sha256 } == old.outputs.map { $0.image.sha256 })
+        #expect(restored.outputs.allSatisfy { $0.image.root.path == "/fixture/reopened" && $0.image.home.path == "/fixture/reopened" })
+        let legacy = Data(#"{"selections":[],"attachmentNames":[],"confirmed":true}"#.utf8)
+        #expect(try JSONDecoder().decode(AgentChoiceRecord.self, from: legacy).generatedImageDecision == nil)
+    }
+}

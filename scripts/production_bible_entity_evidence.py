@@ -64,8 +64,18 @@ def validate(native, directory):
                 and len(current) == len(prior) + 1 and current[:-1] == prior
                 and isinstance(current[-1], dict) and current[-1].get("id") == identifier,
                 "typed assignment must append one new entity and preserve existing entities")
-    for field in ("locations", "notes"):
-        require(bible.get(field) == before.get(field), "existing Bible locations and notes changed")
+    image_question = evidence.get("imageQuestionBatch") is True
+    if image_question:
+        prior = before.get("locations", [])
+        current = bible.get("locations", [])
+        require(current[:len(prior)] == prior and len(current) == len(prior) + 3,
+                "generated location assignment must preserve existing locations")
+        expected_locations = [("Western main street", 4), ("Sheriff's office interior", 2), ("Desert cliff at dusk", 1)]
+        require([(row.get("name"), len(row.get("sheets", {}))) for row in current[len(prior):]] == expected_locations,
+                "seven confirmed sheets must be assigned as four, two and one")
+    else:
+        require(bible.get("locations") == before.get("locations"), "existing Bible locations changed")
+    require(bible.get("notes") == before.get("notes"), "existing Bible notes changed")
     image = (directory / "bible-typed-reference.png").read_bytes()
     require(image.startswith(b"\x89PNG\r\n\x1a\n"), "actual reference PNG")
     image_sha = hashlib.sha256(image).hexdigest()
@@ -79,13 +89,14 @@ def validate(native, directory):
             and receipt["output"]["sha256"] == image_sha, "actual generated image receipt")
     require(receipt["package"]["sha256"] == hashlib.sha256(package_bytes).hexdigest()
             and receipt["package"]["id"] == package["id"], "exact generation package")
+    count = 7 if image_question else 1
     require(batch["schema"] == "generation-batch/v1" and batch["payload"]["phase"] == "bible"
-            and len(batch["payload"]["items"]) == 1 and journal["batchID"] == batch["id"]
-            and len(journal["executions"]) == 1, "actual Bible phase batch")
+            and len(batch["payload"]["items"]) == count and journal["batchID"] == batch["id"]
+            and len(journal["executions"]) == count, "actual Bible phase batch")
     item, execution = batch["payload"]["items"][0], journal["executions"][0]
     require(item["package"] == package and execution["itemID"] == item["id"]
             and execution["state"] == "complete" and execution["outputAssetIDs"] == [receipt["assetID"]]
-            and journal.get("pricingOverrideItemIDs") == [item["id"]], "native approved exact output")
+            and set(journal.get("pricingOverrideItemIDs", [])) == {value["id"] for value in batch["payload"]["items"]}, "native approved exact output")
     for identifier in (evidence["projectKey"], reopened["projectKey"], pre_save["projectKey"], receipt["projectKey"],
                        batch["payload"]["projectKey"], receipt["assetID"], receipt["package"]["id"], package["id"],
                        item["id"], batch["id"], journal["batchID"], execution["itemID"], execution["transactionID"]):
@@ -96,7 +107,20 @@ def validate(native, directory):
                     and event["transactionId"] == execution["transactionID"] for event in events), "actual submission transaction")
     requests = read("bible-typed-http.json")
     posts = [request for request in requests if request["method"] == "POST"]
-    require(len(posts) == 1 and posts[0]["url"] == "https://queue.fal.run/fal-ai/flux/schnell", "actual isolated image endpoint")
+    require(len(posts) == count and all(post["url"] == "https://queue.fal.run/fal-ai/flux/schnell" for post in posts), "actual isolated image endpoint")
+    if image_question:
+        expected = [("Western main street", "wide"), ("Western main street", "reverse"),
+                    ("Western main street", "porch"), ("Western main street", "entrance"),
+                    ("Sheriff's office interior", "wide"), ("Sheriff's office interior", "desk"),
+                    ("Desert cliff at dusk", "wide")]
+        items = batch["payload"]["items"]
+        require([(value.get("sheetSubject", {}).get("name"), value.get("sheetSubject", {}).get("view")) for value in items] == expected
+                and all(value.get("sheetSubject", {}).get("kind") == "location" for value in items), "typed generation subjects")
+        require([value["itemID"] for value in journal["executions"]] == [value["id"] for value in items]
+                and all(value["state"] == "complete" and len(value["outputAssetIDs"]) == 1 for value in journal["executions"]),
+                "all seven approved image executions completed")
+        require(sorted(json.loads(base64.b64decode(value["bodyBase64"], validate=True))["prompt"] for value in posts)
+                == sorted(value["package"]["payload"]["prompt"] for value in items), "every submitted prompt matches its own reviewed package")
     body = json.loads(base64.b64decode(posts[0]["bodyBase64"], validate=True))
     require(body["prompt"] == package["payload"]["prompt"] == receipt["input"]["prompt"]
             and receipt["input"]["model"] == "fal-ai/flux/schnell", "actual compiler/package/provider prompt")

@@ -39,6 +39,19 @@ enum ProductionBibleEntityAcceptance {
         candidate.props.append(try Prop(id: propID, name: "Reference prop",
             visualPrompt: "Controlled geometric reference prop for typed source navigation.",
             referenceImages: [prop.path], sheets: ["front": prop.path]))
+        if let question = editor.generatedImageQuestion {
+            for (index, name) in ["Western main street", "Sheriff's office interior", "Desert cliff at dusk"].enumerated() {
+                var sheets: [String: String] = [:]
+                for output in question.outputs where output.subject?.name == name {
+                    guard let view = output.subject?.view else { throw failed("The generated sheet lost its typed view.") }
+                    let path = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible", leaf: "location-\(index)-" + view + ".png", dataRoot: root)
+                    try await ProductionPlanningAcceptanceFixture.run("copy_project_file", args: ["media": output.id, "to": path], in: context)
+                    sheets[view] = path
+                }
+                candidate.locations.append(try Location(id: "owner_viewer_location_\(index)", name: name,
+                    visualPrompt: "Controlled location-sheet navigation fixture.", referenceImages: sheets.keys.sorted().compactMap { sheets[$0] }, sheets: sheets))
+            }
+        }
         try await ProductionPlanningAcceptanceFixture.run("write_bible", args: ProductionBibleToolFixture.arguments(candidate), in: context)
         let stored = try await Task.detached {
             let value = try decodedBible(Data(contentsOf: ProjectLocalFile.resolve(PipelineLayout.bibleFile, dataRoot: root)))
@@ -46,7 +59,8 @@ enum ProductionBibleEntityAcceptance {
             return value
         }.value
         guard stored.characters == candidate.characters, stored.ensembles == candidate.ensembles,
-              stored.props == candidate.props, stored.locations == original.locations,
+              stored.props == candidate.props, stored.locations == candidate.locations,
+              Array(stored.locations.prefix(original.locations.count)) == original.locations,
               stored.look == original.look, stored.notes == original.notes else { throw failed("The canonical writer changed typed entities or the existing Look.") }
         try await ProductionV2PlanningAcceptance.selectPhase("bible", context: context, driver: driver)
         var entities: [[String: Any]] = []
@@ -65,14 +79,10 @@ enum ProductionBibleEntityAcceptance {
             let probe = "bible.sheet." + kind.rawValue + "." + id + "." + view
             try await driver.reveal(probe, in: window)
             guard driver.text(probe, in: window) == sheet.path else { throw failed("The visible sheet points at a different canonical image.") }
-            try await driver.click(probe, in: window)
-            try await driver.wait("actual typed source image presented") {
-                guard case .referenceImage(let image) = editor.activePreviewTab else { return false }
-                return image.subject == .entity(ref) && image.path == sheet.path && image.projectHome == home
-                    && driver.state("preview.reference.image", in: window) == true
-                    && driver.text("preview.reference.image", in: window) == sheet.path
-            }
-            try driver.visible(["preview.reference.image"], in: window)
+            let image = ProductionImage(id: ref.compositeID + "/" + view, home: home, root: root,
+                path: sheet.path, title: "Reference", group: ref.compositeID, sha256: sheet.sha256, object: .entity(ref))
+            try await ProductionImageViewerAcceptance.inspect(control: probe, image: image, driver: driver,
+                in: window, checkPixels: kind == .character)
             try driver.capture("typed-bible-" + kind.rawValue, target: window)
             guard editor.inspectedObject == .entity(ref) else { throw failed("Source traversal lost the typed originating entity.") }
             let retainedImage = "bible-typed-source-" + kind.rawValue + ".png"
@@ -81,8 +91,9 @@ enum ProductionBibleEntityAcceptance {
                     .write(to: output.appendingPathComponent(retainedImage), options: .atomic)
             }.value
             entities.append(["retainedImage": retainedImage, "kind": kind.rawValue, "id": id, "view": view, "path": sheet.path, "sha256": sheet.sha256,
-                "previewID": editor.activePreviewTab.id, "inspectorVisibleBefore": inspectorBefore, "inspectorVisibleAfter": inspectorAfter])
+                "previewID": image.id, "inspectorVisibleBefore": inspectorBefore, "inspectorVisibleAfter": inspectorAfter])
         }
+        try await ProductionGeneratedImagesAcceptance.inspectAssigned(context: context, driver: driver)
         try await driver.choice("bible.section", title: "Look", titles: BiblePanelView.Section.allCases.map(\.rawValue), in: window)
         if editor.inspectorPanelVisible { try await AppNativeMenuAcceptance.choose(["View", "Inspector"], in: window, driver: driver) }
         try await driver.wait("Inspector hidden before Look selection") { !editor.inspectorPanelVisible }
@@ -97,7 +108,7 @@ enum ProductionBibleEntityAcceptance {
             "beforeSHA256": try FileDigest.sha256(of: output.appendingPathComponent("bible-typed-before.yaml")),
             "look": try ProductionPlanningAcceptanceFixture.object(stored.look), "lookInspectorVisibleBefore": lookInspectorBefore, "lookInspectorVisibleAfter": lookInspectorAfter,
             "referenceImage": "bible-typed-reference.png", "provider": "isolated HTTP through real compile/package/output receipt",
-            "humanIdentityQualityClaim": false, "projectKey": projectKey]
+            "humanIdentityQualityClaim": false, "projectKey": projectKey, "imageQuestionBatch": true]
         try bibleBytes.write(to: driver.output.appendingPathComponent("bible-typed-source.yaml"))
         try await Task.detached {
             try Data(contentsOf: ProjectLocalFile.requireHash(sheet.sha256, at: sheet.path, dataRoot: root))
@@ -121,30 +132,44 @@ enum ProductionBibleEntityAcceptance {
         }.value
         guard bytes.starts(with: Data([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) else { throw failed("The controlled image fixture must be an actual PNG.") }
         try MusicvideoGenerationHTTP.installCover(endpoint: model, output: bytes)
-        let compiled = try await ProductionStoryboardGenerationAcceptance.object("compile_prompt", args: ["intent":
-            "A controlled red geometric shape reference on a pale plane; typed-navigation fixture, not a human identity.",
-            "shotId": "none", "model": model], context: context, session: session)
-        guard let prompt = compiled["compiledPrompt"] as? String, let token = compiled["compileToken"] as? String else { throw failed("The actual image compiler returned no token.") }
-        _ = try await ProductionStoryboardGenerationAcceptance.result("prepare_generation_batch", args: ["requestID": UUID().uuidString,
-            "items": [["tool": "generate_image", "purpose": "Create a controlled Bible reference sheet",
+        let subjects: [(String, String)] = [
+            ("Western main street", "wide"), ("Western main street", "reverse"),
+            ("Western main street", "porch"), ("Western main street", "entrance"),
+            ("Sheriff's office interior", "wide"), ("Sheriff's office interior", "desk"),
+            ("Desert cliff at dusk", "wide")]
+        var requests: [[String: Any]] = []
+        var prompts: [String] = []
+        for (name, view) in subjects {
+            let compiled = try await ProductionStoryboardGenerationAcceptance.object("compile_prompt", args: ["intent":
+                "A controlled red geometric shape reference on a pale plane for \(name), \(view); navigation fixture, not a location-quality claim.",
+                "shotId": "none", "model": model], context: context, session: session)
+            guard let prompt = compiled["compiledPrompt"] as? String, let token = compiled["compileToken"] as? String else {
+                throw failed("The actual image compiler returned no token.")
+            }
+            prompts.append(prompt)
+            requests.append(["tool": "generate_image", "purpose": name + " · " + view,
+                "sheetSubject": ["kind": "location", "name": name, "view": view],
                 "request": ["prompt": prompt, "compileToken": token, "shotId": "none", "model": model,
-                    "aspectRatio": "16:9", "numImages": 1, "name": "Typed Bible reference fixture"]]]], context: context, session: session)
+                    "aspectRatio": "16:9", "numImages": 1, "name": name + " · " + view]])
+        }
+        _ = try await ProductionStoryboardGenerationAcceptance.result("prepare_generation_batch",
+            args: ["requestID": UUID().uuidString, "items": requests], context: context, session: session)
         guard let batch = editor.generationBatchCoordinator.pending, batch.payload.phase == "bible",
-              batch.payload.items.count == 1, MusicvideoGenerationHTTP.requests.isEmpty else { throw failed("The Bible image submitted before native approval.") }
+              batch.payload.items.count == 7, MusicvideoGenerationHTTP.requests.isEmpty else { throw failed("The Bible images submitted before native approval.") }
         try await driver.wait("Bible image native approval") { driver.state("generation-batch.approve", in: driver.window) == true }
         try await driver.reveal("generation-batch.approve", in: driver.window)
         try driver.visible(["generation-batch.decline", "generation-batch.approve", "generation-batch.cost"], in: driver.window)
         try driver.capture("typed-bible-generation-approval", target: driver.window)
         try await driver.click("generation-batch.approve", in: driver.window)
         try await driver.wait("Bible image actual completion", seconds: 60) {
-            guard let execution = try? GenerationBatchStore.load(id: batch.id, home: home).journal.executions.first else { return false }
-            return [.complete, .blocked, .failed, .canceled].contains(execution.state)
+            guard let executions = try? GenerationBatchStore.load(id: batch.id, home: home).journal.executions else { return false }
+            return executions.count == 7 && executions.allSatisfy { [.complete, .blocked, .failed, .canceled].contains($0.state) }
                 && editor.generationBatchCoordinator.activeBatchID == nil && !editor.agentService.isStreaming
         }
         let loaded = try GenerationBatchStore.load(id: batch.id, home: home)
-        guard loaded.journal.executions.first?.state == .complete,
+        guard loaded.journal.executions.count == 7, loaded.journal.executions.allSatisfy({ $0.state == .complete }),
               let id = loaded.journal.executions.first?.outputAssetIDs.first,
-              MusicvideoGenerationHTTP.submittedPrompt == prompt, MusicvideoGenerationHTTP.unexpectedRequests.isEmpty else { throw failed("The approved image did not complete through its actual adapter.") }
+              MusicvideoGenerationHTTP.submittedPrompt == prompts.last, MusicvideoGenerationHTTP.unexpectedRequests.isEmpty else { throw failed("The approved image did not complete through its actual adapter.") }
         let receipt = try GenerationOutputReceipt.load(assetID: id, home: home)
         guard receipt.package.id == batch.payload.items.first?.package.id, receipt.output.sha256 == FileDigest.sha256(of: bytes) else { throw failed("The Bible image lacks its actual package/output binding.") }
         let path = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible", leaf: "typed-reference.png", dataRoot: root)
@@ -157,11 +182,13 @@ enum ProductionBibleEntityAcceptance {
             try PlanningWriterIO.json(loaded.batch).write(to: output.appendingPathComponent("bible-typed-generation-batch.json"))
             try PlanningWriterIO.json(loaded.journal).write(to: output.appendingPathComponent("bible-typed-generation-journal.json"))
         }.value
-        let requests = MusicvideoGenerationHTTP.requests.map { ["method": $0.method, "url": $0.url, "bodyBase64": $0.body.base64EncodedString()] }
-        try JSONSerialization.data(withJSONObject: requests, options: [.prettyPrinted, .sortedKeys])
+        let httpRequests = MusicvideoGenerationHTTP.requests.map { ["method": $0.method, "url": $0.url, "bodyBase64": $0.body.base64EncodedString()] }
+        try JSONSerialization.data(withJSONObject: httpRequests, options: [.prettyPrinted, .sortedKeys])
             .write(to: output.appendingPathComponent("bible-typed-http.json"))
         try driver.record("actual generated Bible reference", fields: ["assetID": id, "batchID": batch.id,
             "packageID": receipt.package.id, "imageSHA256": receipt.output.sha256, "path": path, "liveProvider": false])
+        try await ProductionGeneratedImagesAcceptance.inspectQuestion(batchID: batch.id, context: context,
+            driver: driver, session: session)
         return .init(id: id, role: "bible.reference", path: path, sha256: receipt.output.sha256)
     }
 
