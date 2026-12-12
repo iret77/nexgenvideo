@@ -1135,6 +1135,36 @@ def manual_generation_evidence(rows, output, scale):
     return valid, images
 
 
+def legacy_location_evidence(rows, output, scale):
+    found = [row for row in rows if row.get("event") == "legacy-location-mapping"]
+    if len(found) != 1:
+        return False, []
+    row = found[0]
+    ids = ["main_street", "sheriff_office", "desert_cliff"]
+    images = [f"scale-{round(scale * 100)}-legacy-locations-{location}.png" for location in ids]
+    mappings = row.get("renderedMappings")
+    if not isinstance(mappings, list) or len(mappings) != 3:
+        return False, []
+    for mapping, location, count in zip(mappings, ids, [9, 9, 8]):
+        expected = [f"{location}_angle_{number}" for number in range(1, count + 1)]
+        text = "".join(c for c in mapping.get("recognizedText", "").lower() if not c.isspace() and c != "_")
+        frame = mapping.get("frame", {})
+        if (mapping.get("location") != location or mapping.get("settings") != expected
+            or "storyboardsettings" not in text or not all(item.replace("_", "") in text for item in expected)
+            or not all(type(frame.get(key)) in (int, float) and frame[key] > 0 for key in ("width", "height"))):
+            return False, []
+    viewport = row.get("viewport", {})
+    valid = (row.get("scale") == scale and viewport.get("width") == 960 and viewport.get("height") == 640
+        and row.get("writer") == "write_bible" and row.get("nativeApproval") == "pipeline.overview.approve.bible"
+        and row.get("bothSideColumnsOpen") is True and row.get("storyboardApprovalUnchanged") is True
+        and sha256_string(row.get("storyboardSHA256Before"))
+        and row.get("storyboardSHA256After") == row["storyboardSHA256Before"] and row.get("nextPhase") == "shotlist"
+        and row.get("legacyPackGateExercised") is False and row.get("screenshots") == images
+        and all((output / name).is_file() and (output / name).stat().st_size > 1000
+            and (output / name).read_bytes().startswith(b"\x89PNG\r\n\x1a\n") for name in images))
+    return valid, images
+
+
 def planning_evidence(rows, output, scale):
     plans = [row for row in rows if row.get("event") == "production-planning"]
     completions = [row for row in rows if row.get("event") == "completed" and row.get("case") == "planning"]
@@ -1165,7 +1195,8 @@ def planning_evidence(rows, output, scale):
         and plan.get("screenshots") == expected_images
         and all((output / name).is_file() and (output / name).stat().st_size > 1000
                 and (output / name).read_bytes().startswith(b"\x89PNG\r\n\x1a\n") for name in expected_images))
-    return valid, expected_images
+    legacy_valid, legacy_images = legacy_location_evidence(rows, output, scale)
+    return valid and legacy_valid, expected_images + legacy_images
 
 
 MUSICVIDEO_V2_PHASES = ["project_init", "analysis", "brief", "production_design", "treatment", "script",

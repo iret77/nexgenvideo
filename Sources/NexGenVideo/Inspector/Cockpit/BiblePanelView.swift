@@ -321,6 +321,11 @@ struct BibleEntityCard: View {
             }
 
             if presentation == .board {
+                if let location = entity as? BibleLocation,
+                   let settings = location.attributes.first(where: { $0.key == StoryboardLocationMapping.attribute }) {
+                    attributeRow(key: String(localized: "Storyboard settings"), value: settings.value)
+                        .reviewAcceptanceProbe("bible.location-mapping." + location.id, text: settings.value)
+                }
                 if entity.sheets.isEmpty {
                     Text("No reference sheets")
                         .interfaceFont(size: AppTheme.Typography.ui)

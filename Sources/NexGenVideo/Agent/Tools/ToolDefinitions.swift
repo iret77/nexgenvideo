@@ -1524,7 +1524,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .writeStoryboard,
-            description: "Write the next validated storyboard version and update storyboard/current.yaml as an exact mirror. Use this instead of authoring YAML. The host owns schema/project/version/generated/generator. Provide every measured analysis section in order, with its exact interval/label and 4–12 gaplessly numbered, fully composed steps; every nested field is closed and enum-constrained.",
+            description: "Write the next validated storyboard version and update storyboard/current.yaml as an exact mirror. Use this instead of authoring YAML. The host owns schema/project/version/generated/generator. List planned_location_ids and use one exact ID as setting_hint in every step. Provide every measured analysis section in order, with its exact interval/label and 4–12 gaplessly numbered, fully composed steps; every nested field is closed and enum-constrained.",
             inputSchema: PipelineArtifactWriteContract.storyboardSchema
         ),
         AgentTool(name: .writeScript,
@@ -1559,7 +1559,7 @@ enum ToolDefinitions {
             inputSchema: ProductionPlanningToolContract.renderReview),
         AgentTool(
             name: .writeBible,
-            description: "Write bible/bible.yaml and its versioned identity-variant contract through the engine models. Use this instead of authoring YAML or JSON. The host owns schema/project/generated/generator and variant revision; validates globally unique ids, exact generated or explicitly user-confirmed Canon provenance, every Storyboard-requested entity/view, synchronized Production Design style/lighting, and variant inheritance. Represent a real outfit/state variant as its own Bible entity plus identity_variants entry; unchanged attributes must equal the base and inherited_identity_paths must name the base Canon inherited by the variant. The previous artifacts are preserved in history.",
+            description: "For legacy Storyboard settings without an exact location ID, list the unmatched setting IDs under storyboard_settings on their actual location. Preserve every required view. Write bible/bible.yaml and its versioned identity-variant contract through the engine models. Use this instead of authoring YAML or JSON. The host owns schema/project/generated/generator and variant revision; validates globally unique ids, exact generated or explicitly user-confirmed Canon provenance, every Storyboard-requested entity/view, synchronized Production Design style/lighting, and variant inheritance. Represent a real outfit/state variant as its own Bible entity plus identity_variants entry; unchanged attributes must equal the base and inherited_identity_paths must name the base Canon inherited by the variant. The previous artifacts are preserved in history.",
             inputSchema: PipelineArtifactWriteContract.bibleSchema
         ),
         AgentTool(

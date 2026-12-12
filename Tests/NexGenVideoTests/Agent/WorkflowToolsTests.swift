@@ -941,7 +941,7 @@ struct WorkflowToolsTests {
             at: anchor.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
-        try Data("anchor".utf8).write(to: anchor)
+        try FullflowAcceptanceFixture.writeReference(to: anchor)
         try store.save(
             try Bible(
                 project: "demo",
@@ -976,6 +976,205 @@ struct WorkflowToolsTests {
             dataRoot: dataRoot
         )
         try MusicvideoGateChecks.requireRealBible(dataRoot: dataRoot)
+    }
+
+    private struct LegacyLocationPack: Pack {
+        let name: String
+        let version = "0.5.16"
+        var manifest: PackManifest { .init(id: name, displayName: "Legacy Music Video fixture", tagline: "") }
+        var starters: [PackStarter] { [] }
+        func register(_ registry: EngineRegistry) {
+            let id = name
+            registry.registerWiringProbe { PackWiring.token(pack: id, nonce: $0) }
+            registry.registerGateRequirement("storyboard") { try MusicvideoGateChecks.requireRealStoryboard(dataRoot: $0) }
+            registry.registerGateRequirement("bible") { try MusicvideoGateChecks.requireRealBible(dataRoot: $0) }
+        }
+    }
+
+    private func activateLegacyLocations(dataRoot: URL) throws -> ProjectPackBinding {
+        let pack = LegacyLocationPack(name: "legacy-locations-" + UUID().uuidString.lowercased())
+        PackCatalog.register(pack)
+        let phases = ["storyboard", "bible"].enumerated().map { index, phase in
+            ResolvedPhaseContract.Phase(declaration: .init(id: phase, executionIndex: index,
+                dependencies: index == 0 ? [] : ["storyboard"], roles: [.canonicalWriter, .reviewGate],
+                selectors: .init(artifact: "host." + phase, writer: "host." + phase + "_writer", gate: "registry." + phase),
+                capabilities: .init(phaseBound: [phase == "storyboard" ? "write_storyboard" : "write_bible"], supporting: []),
+                instructions: phase + ".md"),
+                phaseBoundCapabilities: [phase == "storyboard" ? .writeStoryboard : .writeBible], supportingCapabilities: [],
+                nativeLineageProvider: nil, nativeArtifactProvider: nil, nativeLineageRequiresRecord: false)
+        }
+        PhaseContractStore.register(.init(packID: pack.name, packVersion: pack.version, engineContract: 11,
+            historicalCompatibility: true, manifest: .init(contractID: "musicvideo.pipeline.v1", packID: pack.name,
+                resourceRoot: "Legacy", hardStepsManifestID: "hardsteps/1.0", display: .init(title: "Legacy"),
+                phases: phases.map(\.declaration)), hardSteps: .empty, resourceRoot: dataRoot, phases: phases))
+        let binding = try #require(ProjectPackBinding(id: pack.name, version: pack.version, projectSchema: pack.name + "/2.0.0"))
+        try ProjectPluginSettings.setActivePlugin(binding, projectURL: FrameInventory.projectHome(of: dataRoot))
+        return binding
+    }
+
+    @Test("References maps 26 legacy settings through the writer and native approval without changing approved Storyboard")
+    func resolvesHistoricalStoryboardLocations() async throws {
+        let (h, root, cleanup) = try scaffold()
+        defer { try? FileManager.default.removeItem(at: cleanup) }
+        try writeApprovableBible(dataRoot: root)
+        let binding = try activateLegacyLocations(dataRoot: root)
+        defer { PhaseContractStore.remove(packID: binding.id) }
+        var board = try #require(try StoryboardStore.load(dataRoot: root))
+        let template = try #require(board.allSteps().first)
+        let ids = ["main_street", "sheriff_office", "desert_cliff"]
+        let views = ["wide", "reverse", "detail"]
+        board.sections = try ids.enumerated().map { index, id in
+            var section = try #require(board.sections.first)
+            section.id = id
+            section.steps = (1...(index == 2 ? 8 : 9)).map { number in
+                var step = template
+                step.id = "\(id).\(String(format: "%02d", number))"
+                step.settingHint = "\(id) angle \(number), at sunset"
+                step.locationViewRequest = views[(number - 1) % views.count]
+                return step
+            }
+            return section
+        }
+        let current = try StoryboardStore.save(board, to: root)
+        let bytes = try Data(contentsOf: current)
+        let store = YAMLArtifactStore(dataRoot: root)
+        var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
+        gates.set("storyboard", Gate(approved: true, approvedAt: "2026-07-26T00:00:00Z", approvedBy: "user"))
+        try store.save(gates, to: PipelineLayout.gatesFile)
+        let approved = gates.get("storyboard")
+        let registry = PackCatalog.registry(activePack: binding.id)
+        let rawGate = try #require(registry.gateRequirements["bible"])
+        #expect(throws: PhaseArtifactFailure.self) { try rawGate(root) }
+        let locations: [[String: Any]] = ids.enumerated().map { index, id in
+            ["id": id, "name": id.replacingOccurrences(of: "_", with: " "), "visual_prompt": "A western location.",
+             "attributes": [], "reference_images": [], "sheets": views.map { ["view": $0, "path": "bible/yard-wide.png"] },
+             "view_purpose": [], "zones": [], "scene3d": ["panorama": "", "provider": "", "povs": []],
+             "storyboard_settings": (1...(index == 2 ? 8 : 9)).map { "\(id)_angle_\($0)" }]
+        }
+        var args: [String: Any] = ["project_dir": root.path, "look": ["style": "restrained hand-drawn animation"],
+            "characters": [], "ensembles": [], "props": [], "locations": locations]
+        var unmapped = locations
+        unmapped[0]["storyboard_settings"] = Array((1...8).map { "main_street_angle_\($0)" })
+        var duplicate = locations
+        duplicate[1]["storyboard_settings"] = ["main_street_angle_1"] + (1...9).map { "sheriff_office_angle_\($0)" }
+        var unknown = locations
+        unknown[0]["storyboard_settings"] = ["unknown_setting"]
+        for invalidMapping in [unmapped, duplicate, unknown] {
+            args["locations"] = invalidMapping
+            h.executor.resetPipelineRepairAttempts()
+            let rejected = await h.runRaw("write_bible", args: args)
+            #expect(rejected.isError)
+        }
+        var missingView = locations
+        missingView[0]["sheets"] = [["view": "wide", "path": "bible/yard-wide.png"]]
+        args["locations"] = missingView
+        let invalid = await h.runRaw("write_bible", args: args)
+        #expect(invalid.isError && ToolHarness.textOf(invalid).contains("reverse"))
+        h.executor.resetPipelineRepairAttempts()
+        args["locations"] = locations
+        _ = try await h.runOK("write_bible", args: args)
+        let mapped = try #require(try loadBible(dataRoot: root))
+        #expect(mapped.locations.map { $0.attributes[StoryboardLocationMapping.attribute]?.components(separatedBy: "\n").count } == [9, 9, 8])
+        let gate = try #require(try PhaseContractRuntime.gateRequirement(activePack: binding.id, phase: "bible", registry: registry))
+        try gate(root)
+        #expect(throws: PhaseArtifactFailure.self) { try rawGate(root) }
+        let home = FrameInventory.projectHome(of: root)
+        try await NativeGateWriter.approve(projectDir: home, phase: "bible", declaredPack: binding.id,
+            declaredBinding: binding, executionCoordinator: h.editor.pipelinePhaseRunCoordinator)
+        let after = try store.load(Gates.self, at: PipelineLayout.gatesFile)
+        #expect(after.get("bible").approved)
+        #expect(after.get("storyboard") == approved)
+        #expect(try Data(contentsOf: root.appendingPathComponent(PipelineLayout.storyboardCurrentFile)) == bytes)
+        #expect(try Data(contentsOf: current) == bytes)
+        try StoryboardLocationPlan.requireForApproval(dataRoot: root)
+        for (index, view) in views.enumerated() {
+            var incomplete = mapped
+            incomplete.locations[index].sheets.removeValue(forKey: view)
+            try store.save(incomplete, to: PipelineLayout.bibleFile)
+            #expect(throws: PhaseArtifactFailure.self) { try gate(root) }
+            #expect(throws: PhaseArtifactFailure.self) { try rawGate(root) }
+        }
+    }
+
+    @Test("Legacy normal approval rejects absent plans and rechecks every section independently of writer validation")
+    func legacyStoryboardLocationApproval() async throws {
+        let (h, root, cleanup) = try scaffold()
+        defer { try? FileManager.default.removeItem(at: cleanup) }
+        try writeApprovableBible(dataRoot: root)
+        _ = try writeMeasuredAnalysis(dataRoot: root)
+        let binding = try activateLegacyLocations(dataRoot: root)
+        defer { PhaseContractStore.remove(packID: binding.id) }
+        var board = try #require(try StoryboardStore.load(dataRoot: root))
+        var verse = board.sections[0]
+        verse.id = "verse"; verse.label = "verse"; verse.timeStart = 4; verse.timeEnd = 12
+        verse.steps = verse.steps.enumerated().map { index, original in
+            var step = original
+            step.id = "verse.\(String(format: "%02d", index + 1))"
+            return step
+        }
+        board.sections.append(verse)
+        _ = try StoryboardStore.save(board, to: root)
+        let registry = PackCatalog.registry(activePack: binding.id)
+        let rawGate = try #require(registry.gateRequirements["storyboard"])
+        try rawGate(root)
+        let home = FrameInventory.projectHome(of: root)
+        let readiness = await NativeGateWriter.controlReadiness(projectDir: home, phase: "storyboard",
+            declaredPack: binding.id, declaredBinding: binding, executionCoordinator: h.editor.pipelinePhaseRunCoordinator)
+        #expect(!readiness.approval.isReady)
+        #expect(readiness.approval.blocker?.contains("planned_location_ids") == true)
+        var proposal = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(board)) as? [String: Any])
+        proposal.removeValue(forKey: "schema"); proposal.removeValue(forKey: "meta")
+        proposal["origin"] = "agent_proposal"; proposal["summary_oneline"] = "Two measured sections."
+        proposal["project_dir"] = root.path
+        var sections = try #require(proposal["sections"] as? [[String: Any]])
+        for index in sections.indices {
+            var steps = try #require(sections[index]["steps"] as? [[String: Any]])
+            for i in steps.indices { steps[i]["setting_hint"] = "yard"; steps[i]["character_view_request"] = [] }
+            sections[index]["steps"] = steps
+        }
+        proposal["sections"] = sections
+        let before = try Data(contentsOf: root.appendingPathComponent(PipelineLayout.storyboardCurrentFile))
+        let missingPlan = await h.runRaw("write_storyboard", args: proposal)
+        #expect(missingPlan.isError && ToolHarness.textOf(missingPlan).contains("planned_location_ids"))
+        for plan in [NSNull(), [], ["Yard"], ["yard", "yard"], ["street"]] as [Any] {
+            proposal["planned_location_ids"] = plan
+            h.executor.resetPipelineRepairAttempts()
+            let rejected = await h.runRaw("write_storyboard", args: proposal)
+            #expect(rejected.isError)
+            #expect(try Data(contentsOf: root.appendingPathComponent(PipelineLayout.storyboardCurrentFile)) == before)
+        }
+        proposal["planned_location_ids"] = ["yard"]
+        var proseSections = sections
+        var proseSteps = try #require(proseSections[1]["steps"] as? [[String: Any]])
+        proseSteps[3]["setting_hint"] = "yard, at sunset"
+        proseSections[1]["steps"] = proseSteps
+        proposal["sections"] = proseSections
+        h.executor.resetPipelineRepairAttempts()
+        let prose = await h.runRaw("write_storyboard", args: proposal)
+        #expect(prose.isError && ToolHarness.textOf(prose).contains("verse.04"))
+        #expect(try Data(contentsOf: root.appendingPathComponent(PipelineLayout.storyboardCurrentFile)) == before)
+        proposal["sections"] = sections
+        h.executor.resetPipelineRepairAttempts()
+        _ = try await h.runOK("write_storyboard", args: proposal)
+        let written = try #require(try StoryboardStore.load(dataRoot: root))
+        #expect(written.sections.map(\.steps.count) == [4, 4])
+        #expect(try StoryboardLocationPlan.read(dataRoot: root)?.ids == ["yard"])
+        let canonical = root.appendingPathComponent(PipelineLayout.storyboardCurrentFile)
+        let version = root.appendingPathComponent(PipelineLayout.storyboardVersionFile(written.meta.version))
+        let valid = try Data(contentsOf: canonical)
+        #expect(try Data(contentsOf: version) == valid)
+        let gate = try #require(try PhaseContractRuntime.gateRequirement(activePack: binding.id, phase: "storyboard", registry: registry))
+        for hint in ["yard, at sunset", "street"] {
+            let tampered = Data(String(decoding: valid, as: UTF8.self).replacingOccurrences(of: "setting_hint: yard", with: "setting_hint: " + hint).utf8)
+            #expect(tampered != valid)
+            try tampered.write(to: canonical); try tampered.write(to: version)
+            try rawGate(root)
+            #expect(throws: GateBlocked.self) { try gate(root) }
+        }
+        try valid.write(to: canonical); try valid.write(to: version)
+        try await NativeGateWriter.approve(projectDir: home, phase: "storyboard", declaredPack: binding.id,
+            declaredBinding: binding, executionCoordinator: h.editor.pipelinePhaseRunCoordinator)
+        #expect(try YAMLArtifactStore(dataRoot: root).load(Gates.self, at: PipelineLayout.gatesFile).get("storyboard").approved)
     }
 
     // MARK: - init_project → get_project_state
@@ -2765,7 +2964,7 @@ struct WorkflowToolsTests {
                 "source_mode": "generated",
                 "subject": "The performer waits.",
                 "camera": "Wide static frame.",
-                "setting_hint": "yard, from the gate",
+                "setting_hint": "yard",
                 "location_view_request": "wide",
                 "character_view_request": [],
                 "prop_request": [],
@@ -2785,6 +2984,7 @@ struct WorkflowToolsTests {
             "project_dir": dataRoot.path,
             "origin": "agent_proposal",
             "summary_oneline": "The performer waits.",
+            "planned_location_ids": ["yard"],
             "sections": [[
                 "id": "intro",
                 "label": "intro",
@@ -2903,43 +3103,49 @@ struct WorkflowToolsTests {
         #expect(treatment.meta.version == 1)
         try recordLegacyLineage("treatment", dataRoot: dataRoot)
 
-        let storyboardSteps: [[String: Any]] = (1...4).map { index in
-            [
-                "id": "intro.\(String(format: "%02d", index))",
-                "function": index == 1 ? "transition" : "story",
-                "source_mode": "generated",
-                "subject": "The empty yard waits before sunrise.",
-                "camera": "Wide static frame.",
-                "setting_hint": "yard, from the gate",
-                "location_view_request": "wide",
-                "character_view_request": [],
-                "prop_request": [],
-                "framing": "wide",
-                "visible_zones": ["yard_main"],
-                "zone_introduces": index == 1 ? ["yard_main"] : [],
-                "camera_setup": [
-                    "height": "eye_level",
-                    "angle": "frontal",
-                    "lens_hint": "wide",
-                ],
-                "character_blocking": [],
-            ]
+        let storyboardSections: [[String: Any]] = [("intro", 0, 4), ("verse", 4, 12)].map { section, start, end in
+            let steps: [[String: Any]] = (1...4).map { index in
+                [
+                    "id": "\(section).\(String(format: "%02d", index))",
+                    "function": index == 1 ? "transition" : "story",
+                    "source_mode": "generated",
+                    "subject": "The empty yard waits before sunrise.",
+                    "camera": "Wide static frame.",
+                    "setting_hint": "yard",
+                    "location_view_request": "wide",
+                    "character_view_request": [],
+                    "prop_request": [],
+                    "framing": "wide",
+                    "visible_zones": ["yard_main"],
+                    "zone_introduces": index == 1 ? ["yard_main"] : [],
+                    "camera_setup": [
+                        "height": "eye_level",
+                        "angle": "frontal",
+                        "lens_hint": "wide",
+                    ],
+                    "character_blocking": [],
+                ]
+            }
+            return ["id": section, "label": section, "time_start": start, "time_end": end,
+                "energy": "low", "function": "aufbau", "steps": steps]
         }
-        _ = try await h.runOK("write_storyboard", args: [
+        let storyboardSteps = storyboardSections.flatMap { $0["steps"] as? [[String: Any]] ?? [] }
+        var proposal: [String: Any] = [
             "project_dir": dataRoot.path,
             "origin": "agent_proposal",
             "summary_oneline": "The yard wakes.",
+            "planned_location_ids": ["yard"],
             "causality_bindings": storyboardSteps.map { ["stepID": $0["id"]!, "beatIDs": ["arrival"], "reason": "Coverage of the approved arrival beat."] },
-            "sections": [[
-                "id": "intro",
-                "label": "intro",
-                "time_start": 0,
-                "time_end": 12,
-                "energy": "low",
-                "function": "aufbau",
-                "steps": storyboardSteps,
-            ]],
-        ])
+            "sections": storyboardSections,
+        ]
+        proposal["planned_location_ids"] = ["main_street"]
+        let unresolved = await h.runRaw("write_storyboard", args: proposal)
+        #expect(unresolved.isError)
+        #expect(ToolHarness.textOf(unresolved).contains("intro.01"))
+        #expect(try StoryboardStore.load(dataRoot: dataRoot) == nil)
+        proposal["planned_location_ids"] = ["yard"]
+        _ = try await h.runOK("write_storyboard", args: proposal)
+        #expect(try StoryboardLocationPlan.read(dataRoot: dataRoot)?.ids == ["yard"])
         let storyboard = try #require(
             try StoryboardStore.load(
                 dataRoot: dataRoot,
@@ -3524,7 +3730,7 @@ struct WorkflowToolsTests {
                 "source_mode": "generated",
                 "subject": "The mouse crosses the empty street toward the cheese.",
                 "camera": "Wide static frame.",
-                "setting_hint": "street, from the curb",
+                "setting_hint": "street",
                 "location_view_request": "wide",
                 "character_view_request": [],
                 "prop_request": [],
@@ -3539,6 +3745,7 @@ struct WorkflowToolsTests {
             "project_dir": dataRoot.path,
             "origin": "agent_proposal",
             "summary_oneline": "The street wakes.",
+            "planned_location_ids": ["street"],
             "causality_bindings": steps.map {
                 ["stepID": $0["id"]!, "beatIDs": ["arrival"], "reason": "Coverage of the approved arrival beat."]
             },
