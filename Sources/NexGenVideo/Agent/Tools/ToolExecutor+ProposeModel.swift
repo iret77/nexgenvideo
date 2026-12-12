@@ -32,8 +32,9 @@ extension ToolExecutor {
         if route.source == .project, route.preferredID == modelID {
             return .ok("\(requested) is already this project's preferred model for \(task.rawValue). Use it; no choice is needed.")
         }
-        let plan = ProjectModelChoicePlan(task: task, modelIDs: choices, proposedID: modelID, currentID: route.modelID)
-        let dialog = plan.dialog(reason: reason, displayName: { ProjectModelRouting.displayName($0, index: index) })
+        let plan = ProjectModelChoicePlan(task: task, modelIDs: choices, proposedID: modelID, currentID: route.modelID,
+            alternativeIDs: ProjectModelRouting.alternatives(to: modelID, for: task, choices: choices, index: index))
+        let dialog = plan.dialog(reason: reason, displayName: { ProjectModelRouting.displayName($0, index: index) }, listing: { index.listing($0) })
         try editor.pipelineAgentHarness.guardAgentDecision(dialog, editor: editor)
         try editor.agentService.presentDialog(dialog, origin: origin)
         editor.agentService.dialogChoiceSelections = plan.initialSelections
