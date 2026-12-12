@@ -18,7 +18,7 @@ jobs:
     # ci-lint: allow-CI006 Only owner PRs from this repository use an ephemeral Mac. All external contributors require approval.
     # ci-lint: allow-CI008 This bounded source check qualifies the RC merge tree on the requested Mac.
     runs-on: ${{ github.event_name == 'pull_request' && github.actor == 'iret77' && github.repository == 'iret77/nexgenvideo' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'iret77/rc-delivery-base-795' && 'macrunner' || 'ubuntu-24.04' }}
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,6 +47,26 @@ jobs:
           HOME: ${{ runner.temp }}/nexgenvideo-test-home
           CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
         run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+
+      - name: Identify changed optimized app inputs
+        id: app_inputs
+        if: runner.os == 'macOS'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git diff --exit-code --quiet "$BASE_SHA" HEAD -- Sources Engine Package.swift Package.resolved \
+            .github/workflows/pr-checks.yml .github/actions/setup-xcode-27 .github/actions/cache-swiftpm-dependencies || {
+              status=$?
+              test "$status" -eq 1 || exit "$status"
+              echo "changed=true" >> "$GITHUB_OUTPUT"
+            }
+      - uses: ./.github/actions/cache-swiftpm-dependencies
+        if: steps.app_inputs.outputs.changed == 'true'
+        with:
+          restore-only: 'true'
+      - name: Compile the optimized app
+        if: steps.app_inputs.outputs.changed == 'true'
+        run: swift build --cache-path "$NGV_SWIFTPM_CACHE_PATH" --jobs 1 -c release --target NexGenVideo
 
       - name: Record verified source checkout
         uses: ./.github/actions/record-source-checks
