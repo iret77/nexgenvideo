@@ -26,7 +26,12 @@ enum PipelineReadinessPresentation {
         return switch stage {
         case .phaseAccess: "\(name) needs its required input before approval."
         case .priorApprovals: "\(name) needs the preceding phases to be approved."
-        case .artifact: "\(name)’s artifact is missing, incomplete, or no longer matches the approved work."
+        case .artifact:
+            switch phase {
+            case "production_design": "Production Design is incomplete: finish its visual references and look, using the current approved Brief."
+            case "shotlist": "Shot List is incomplete: finish its shots and production routes using the current approved plan and References."
+            default: "\(name) is incomplete: finish its required content using the current approved inputs."
+            }
         case .productionStyle: "Production Design needs a complete style record."
         case .treatment: "Treatment needs current story relationships."
         case .storyboard: "Storyboard needs current story relationships."
@@ -38,20 +43,31 @@ enum PipelineReadinessPresentation {
 }
 
 enum PipelinePhasePresentation: Equatable {
-    case running, approved, outdated, needsRevision, checking, waiting, ready, incomplete, upcoming, question
+    case running, approved, outdated, needsRevision, checking, waiting, ready, incomplete, upcoming, question, notStarted, unreadable
 
     static func resolve(phase: ProjectPhase, isCurrent: Bool, isRunning: Bool, checking: Bool = false,
-                        waiting: Bool = false, ready: Bool) -> Self {
+                        waiting: Bool = false, ready: Bool, artifact: PhaseArtifactReadState = .unknown) -> Self {
         if isRunning { return .running }
         if phase.approvalCurrent { return .approved }
         if phase.approved { return .outdated }
         if phase.state == "needs_revision" { return .needsRevision }
-        if isCurrent { return checking ? .checking : waiting ? .waiting : ready ? .ready : .incomplete }
+        if isCurrent {
+            if checking { return .checking }
+            if waiting { return .waiting }
+            switch artifact {
+            case .missing: return .notStarted
+            case .unreadable: return .unreadable
+            case .unknown: return ready ? .ready : .checking
+            case .readable: return ready ? .ready : .incomplete
+            }
+        }
         return .upcoming
     }
 
     var label: String {
         switch self {
+        case .notStarted: "Not started"
+        case .unreadable: "Failed"
         case .question: "Question from the AI"
         case .running: "In progress"
         case .approved: "Approved"
@@ -67,6 +83,8 @@ enum PipelinePhasePresentation: Equatable {
 
     var symbol: String {
         switch self {
+        case .notStarted: "circle.lefthalf.filled"
+        case .unreadable: "exclamationmark.triangle.fill"
         case .question: "questionmark.circle"
         case .running: "circle.dotted.circle"
         case .approved: "checkmark.circle.fill"

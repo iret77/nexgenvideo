@@ -7,9 +7,9 @@ extension PipelinePhasePresentation {
         switch self {
         case .running: .running
         case .approved: .done
-        case .outdated, .needsRevision: .failed
+        case .outdated, .needsRevision, .unreadable: .failed
         case .ready, .question: .needsApproval
-        case .checking, .waiting, .incomplete: .current
+        case .checking, .waiting, .incomplete, .notStarted: .current
         case .upcoming: .notStarted
         }
     }
@@ -17,6 +17,8 @@ extension PipelinePhasePresentation {
     /// The word beside a workflow row. Only the current phase or one that needs the user carries one.
     func rowWord(phase: String) -> String? {
         switch self {
+        case .notStarted: String(localized: "Start")
+        case .unreadable: String(localized: "Failed")
         case .ready: String(localized: "Review")
         case .question: String(localized: "Answer")
         case .incomplete: String(localized: "Incomplete")
@@ -63,11 +65,11 @@ extension EditorViewModel {
             current: PhaseDockReadiness(phase: readiness.phase,
                 mutation: root.flatMap { pipelinePhaseRunCoordinator.activeMutation(projectRoot: $0) }
                     .map(PhaseControlReadiness.busy) ?? readiness.mutation,
-                approval: readiness.approval),
+                approval: readiness.approval, artifact: readiness.artifact),
             settled: readiness.settled, saving: false) : nil
         if isCurrent, !running, agentService.pendingDialog != nil { return .question }
         return .resolve(phase: phase, isCurrent: isCurrent, isRunning: running, checking: layout?.checking == true,
-                        waiting: layout?.waiting == true, ready: isCurrent && readiness.approval.isReady)
+                        waiting: layout?.waiting == true, ready: isCurrent && readiness.approval.isReady, artifact: layout?.stable?.artifact ?? .unknown)
     }
 }
 

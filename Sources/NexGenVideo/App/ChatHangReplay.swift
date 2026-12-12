@@ -97,9 +97,24 @@ enum ChatHangReplay {
                     }
                     let clickFailure = WorkspaceUIAcceptance.click(identifier: "agent.diagnostics", in: activity)
                     guard clickFailure == nil,
+                          let overview = await waitForControlWindow("agent.diagnostics.overview") else {
+                        emit("diagnostics-open-failed", step: step,
+                             reason: clickFailure ?? "diagnostics overview did not settle")
+                        exit(2)
+                    }
+                    if let content = overview.contentView,
+                       let log = WorkspaceUIAcceptance.findProbe(in: content, identifier: "agent.diagnostics.log") {
+                        log.scrollToVisible(log.bounds)
+                    }
+                    guard await waitForControlWindow("agent.diagnostics.log") === overview else {
+                        emit("diagnostics-open-failed", step: step, reason: "technical log control is not visible")
+                        exit(2)
+                    }
+                    let logFailure = WorkspaceUIAcceptance.click(identifier: "agent.diagnostics.log", in: overview)
+                    guard logFailure == nil,
                           let presented = await waitForControlWindow("agent.diagnostics.transcript") else {
                         emit("diagnostics-open-failed", step: step,
-                             reason: clickFailure ?? "diagnostics tab did not settle")
+                             reason: logFailure ?? "technical log did not settle")
                         exit(2)
                     }
                     diagnosticsWindow = presented

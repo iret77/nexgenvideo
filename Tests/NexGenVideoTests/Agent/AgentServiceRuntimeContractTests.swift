@@ -140,7 +140,7 @@ struct AgentServiceRuntimeContractTests {
         #expect(service.currentTaskPhase == "shotlist")
         let presentation = AgentTaskActivityPresentation(task: service.currentTaskActivity)
         #expect(presentation.title == "Continue production · Shot List")
-        #expect(presentation.expectedResult == "Result: Shot List for approval")
+        #expect(presentation.expectedResult == "Prepare Shot List for review")
         let followUp = try #require(service.messages.last)
         #expect(followUp.hidden)
         #expect(followUp.userPresentation == nil)
@@ -218,8 +218,13 @@ struct AgentServiceRuntimeContractTests {
         #expect(editor.phaseWork(for: "treatment") == nil)
 
         let origin = ToolCallOrigin.inAppChat(sessionID: try #require(service.currentSessionId))
-        let result = await ToolExecutor(editor: editor).execute(name: "get_timeline", args: [:], origin: origin)
+        let request = try #require(runtime.sendRequests.first)
+        runtime.emit(.toolCall(messageID: "timeline", id: "timeline-call", name: "get_timeline", inputJSON: "{}"), for: request)
+        await waitUntil { editor.phaseWork(for: "brief")?.step == "Reading the timeline" }
+        let result = await ToolExecutor(editor: editor).execute(name: "get_timeline", args: [:], origin: origin, toolUseID: "timeline-call")
         #expect(!result.isError)
+        runtime.emit(.toolResult(id: "timeline-call", content: result.content, isError: result.isError), for: request)
+        await waitUntil { editor.phaseWork(for: "brief")?.step == "Planning the next step" }
         #expect(editor.phaseWork(for: "brief")?.step == "Planning the next step")
         #expect(!service.activityEvents.contains { $0.label.localizedCaseInsensitiveContains("finished") })
 

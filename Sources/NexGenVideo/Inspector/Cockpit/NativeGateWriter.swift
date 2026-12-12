@@ -18,6 +18,7 @@ struct NativeGateControlReadiness: Sendable, Equatable {
     let mutations: NativeGateApprovalReadiness
     let approval: NativeGateApprovalReadiness
     var activeOperation: String? = nil
+    var artifact: PhaseArtifactReadState = .unknown
 }
 
 enum NativeGateApprovalStage: Sendable {
@@ -207,7 +208,9 @@ enum NativeGateWriter {
             }
             return NativeGateControlReadiness(
                 mutations: .ready,
-                approval: approval
+                approval: approval,
+                artifact: phase.map { PhaseArtifactReadState.read(phase: $0, dataRoot: root,
+                    workflow: resolved.workflow, contract: resolved.workflow?.isProductionV2 == true ? nil : (try? PhaseContractRuntime.contract(activePack: resolved.name))) } ?? .unknown
             )
         }.value
         if let busy = busyControls(dataRoot: root, executionCoordinator: executionCoordinator) { return busy }
@@ -216,7 +219,7 @@ enum NativeGateWriter {
                 try await requireLiveAssembly(projectDir: projectDir, phase: phase, workflow: resolved.workflow, editor: editor, readiness: true)
             } catch {
                 return NativeGateControlReadiness(mutations: readiness.mutations,
-                    approval: .blocked(error.localizedDescription, userMessage: error.localizedDescription))
+                    approval: .blocked(error.localizedDescription, userMessage: error.localizedDescription), artifact: readiness.artifact)
             }
         }
         if let busy = busyControls(dataRoot: root, executionCoordinator: executionCoordinator) { return busy }

@@ -140,8 +140,8 @@ struct DialogChoiceRecordTests {
         #expect(response.presentation.choiceRecord?.summary.contains("Dialog") == false)
     }
 
-    @Test("A pure text dialog produces no synthetic choice record")
-    func textOnlyHasNoChoiceRecord() {
+    @Test("A text answer records its question and preserves user words apart from option values")
+    func textOnlyRecordsQuestion() {
         let dialog = AgentDialog(
             id: "note",
             title: "Add direction",
@@ -157,7 +157,9 @@ struct DialogChoiceRecordTests {
             result: AgentDialogResult(selectedLabels: [:], toggles: [:], direction: "Use hard cuts.")
         )
 
-        #expect(response.presentation.choiceRecord == nil)
+        #expect(response.presentation.choiceRecord?.selections.first?.questionKey == "text")
+        #expect(response.presentation.choiceRecord?.selections.first?.values == [])
+        #expect(response.presentation.choiceRecord?.selections.first?.userText == "Use hard cuts.")
         #expect(response.presentation.typedText == "Use hard cuts.")
     }
 

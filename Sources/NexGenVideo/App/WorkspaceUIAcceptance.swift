@@ -76,6 +76,13 @@ enum WorkspaceUIAcceptance {
                     } catch { fail("Agent result acceptance: " + error.localizedDescription, scale: scale) }
                 case "storyboard": await captureStoryboardReview(evidenceURL: evidenceURL, scale: scale)
                 case "planning": await captureProductionPlanning(evidenceURL: evidenceURL, scale: scale)
+                case "phasestates":
+                    do {
+                        let name = "scale-\(Int((scale * 100).rounded()))-phase-states"
+                        var result = try await ProductionPhaseStateOwnerAcceptance.run(output: evidenceURL.appendingPathComponent(name), scale: scale)
+                        result["evidenceDirectory"] = name
+                        emit("production-phase-states-owner", scale: scale, fields: result)
+                    } catch { fail("Production phase state acceptance: " + error.localizedDescription, scale: scale) }
                 case "decisions":
                     do {
                         let name = "scale-\(Int((scale * 100).rounded()))-decisions"
@@ -3145,6 +3152,11 @@ extension WorkspaceUIAcceptance {
             let columnImages = try await AgentActivityColumnAcceptance.run(evidenceURL: evidenceURL, scale: scale)
             emit("agent-activity-column", scale: scale, fields: ["screenshots": columnImages])
         } catch { fail("native agent activity column acceptance failed: \(error.localizedDescription)", scale: scale) }
+        do {
+            let report = try await ProductionActivityHistoryAcceptance.run(
+                output: evidenceURL.appendingPathComponent("production-activity-history-\(Int(scale * 100))"), scale: scale)
+            emit("production-activity-history", scale: scale, fields: report)
+        } catch { fail("native Production Activity history acceptance failed: " + error.localizedDescription, scale: scale) }
         emit("storyboard-review", scale: scale, fields: [
             "cardDestination": cardDestination, "pipelineDestination": pipelineDestination,
             "productionContract": editor.declaredProductionContract?.id ?? "",
@@ -4372,7 +4384,14 @@ extension WorkspaceUIAcceptance {
             throw ToolError("The Bible failure fixture must precede its first canonical write.")
         }
         try FileManager.default.createDirectory(at: bibleURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let invalidBible = Data("fixture: structurally invalid Bible\n".utf8)
+        let brief = try YAMLArtifactStore(dataRoot: root).load(Brief.self, at: PipelineLayout.briefFile)
+        let design = try YAMLArtifactStore(dataRoot: root).load(ProductionDesign.self, at: PipelineLayout.productionDesignFile)
+        let missingReference = "bible/not-created-reference.png"
+        let incomplete = try Bible(project: brief.project, generated: "2026-12-12", generator: "Acceptance fixture",
+            look: LookGuide(style: design.visualMediumNotes, lightingAnchor: design.lightingAnchor),
+            characters: [Character(id: "incomplete_subject", name: "Subject", visualPrompt: "A person in the approved style.",
+                referenceImages: [missingReference])])
+        let invalidBible = Data(try YAMLCoding.encode(incomplete).utf8)
         try invalidBible.write(to: bibleURL, options: .atomic)
         defer { try? FileManager.default.removeItem(at: bibleURL) }
         await editor.refreshEngineState()
@@ -4386,7 +4405,7 @@ extension WorkspaceUIAcceptance {
             declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
             executionCoordinator: editor.pipelinePhaseRunCoordinator)
         guard !readiness.approval.isReady, let diagnostic = readiness.approval.blocker,
-              diagnostic.contains("bible/bible.yaml"),
+              diagnostic.contains(missingReference), readiness.artifact == .readable,
               await waitUntil(timeout: .seconds(10), {
                   let reason = probeText(identifier: "pipeline.overview.dock.reason", in: window) ?? ""
                   return reason.contains("References") && reason.contains("reference images")
@@ -4443,6 +4462,7 @@ extension WorkspaceUIAcceptance {
             "approvalUnavailable": approvalUnavailable, "diagnosticOpenedByControl": "pipeline.overview.dock.diagnostics",
             "diagnosticMatchesReadiness": diagnosticMatchesReadiness, "diagnosticHiddenByDefault": diagnosticHiddenByDefault,
             "invalidArtifactPresent": bibleAfter == invalidBible,
+            "incompleteArtifactReadable": readiness.artifact == .readable, "missingReference": missingReference,
             "invalidBibleSHA256": FileDigest.sha256(of: bibleAfter),
             "diagnosticSHA256": FileDigest.sha256(of: Data(diagnostic.utf8)),
             "shownDiagnosticSHA256": FileDigest.sha256(of: Data(shownDiagnostic.utf8)),

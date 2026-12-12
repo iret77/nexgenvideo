@@ -145,10 +145,16 @@ public struct Treatment: Sendable, Equatable {
 public enum TreatmentStore {
     /// Port of `treatment/schema.py::versions`.
     public static func versions(dataRoot: URL) -> [Int] {
+        (try? checkedVersions(dataRoot: dataRoot)) ?? []
+    }
+
+    public static func checkedVersions(dataRoot: URL) throws -> [Int] {
         let dir = PipelineLayout.url(PipelineLayout.treatmentDir, in: dataRoot)
-        guard let entries = try? FileManager.default.contentsOfDirectory(
-            at: dir, includingPropertiesForKeys: nil
-        ) else { return [] }
+        let attributes: [FileAttributeKey: Any]
+        do { attributes = try FileManager.default.attributesOfItem(atPath: dir.path) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile { return [] }
+        guard attributes[.type] as? FileAttributeType == .typeDirectory else { throw CocoaError(.fileReadCorruptFile) }
+        let entries = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
         var out: [Int] = []
         for entry in entries {
             let name = entry.lastPathComponent
@@ -171,7 +177,7 @@ public enum TreatmentStore {
     /// Port of `treatment/schema.py::load`. Loads the given `version`, or the
     /// latest if `nil`.
     public static func load(dataRoot: URL, version: Int? = nil) throws -> Treatment {
-        let vs = versions(dataRoot: dataRoot)
+        let vs = try checkedVersions(dataRoot: dataRoot)
         guard let latest = vs.last else {
             throw LoadError.noTreatment(PipelineLayout.url(PipelineLayout.treatmentDir, in: dataRoot))
         }

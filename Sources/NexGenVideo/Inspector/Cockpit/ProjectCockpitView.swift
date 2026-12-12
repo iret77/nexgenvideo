@@ -42,6 +42,7 @@ struct ProjectCockpitView: View {
     @State private var treatmentVersion: Int?
     @State private var dockContentHeight: CGFloat = AppTheme.Spacing.none
     @State private var packSurfaceRequest = UUID()
+    @State private var dockVisibilityID = UUID()
     var production = false
 
     var body: some View {
@@ -65,7 +66,8 @@ struct ProjectCockpitView: View {
             ? ProductionCenterContent.resolve(hasPipeline: editor.hasProductionPipeline, tab: editor.cockpitTab,
                 showsPackSurface: selectedSurface != nil)
             : .phaseSurface
-        let showsDock = production && ProductionCenterContent.showsDock(hasPipeline: editor.hasProductionPipeline,
+        let futurePhase = shownPhase.flatMap(headerStatus) == .upcoming
+        let showsDock = production && ProductionCenterContent.showsDock(hasPipeline: editor.hasProductionPipeline && !futurePhase,
             hostDecisionPending: editor.agentService.isComposerBlocked || editor.generationBatchCoordinator.pending != nil,
             // Paid runs and generation batches keep their progress in the dock.
             shownPhaseWorking: editor.phaseWork(for: shownPhase) != nil
@@ -107,6 +109,7 @@ struct ProjectCockpitView: View {
                             }
                             PhaseStatusGlyph(state: status.glyphState, label: status.chipText)
                         }
+                        .reviewAcceptanceProbe("production.phase.header", text: status.chipText)
                     }
                     Spacer(minLength: AppTheme.Spacing.sm)
                     settingsButton
@@ -136,6 +139,9 @@ struct ProjectCockpitView: View {
             Group {
                 if center == .startProduction {
                     ProductionStartView()
+                } else if production, let phase = shownPhase, let status = headerStatus(phase),
+                          status == .upcoming || (phase != "brief" && (status == .notStarted || status == .unreadable)) {
+                    phasePlaceholder(phase, status: status)
                 } else if let surface = selectedSurface {
                     packSurfaceView(surface)
                 } else {
@@ -156,10 +162,10 @@ struct ProjectCockpitView: View {
                             if let work = editor.phaseWork(for: editor.productionSelectedPhase ?? editor.runningWorkPhase) {
                                 PhaseWorkingView(work: work)
                             } else {
-                                CockpitStateView.empty(icon: "doc", title: "No result yet",
+                                CockpitStateView.empty(icon: "doc", title: editor.projectState?.isComplete == true ? "Production plan complete" : "No result yet",
                                     message: editor.productionSelectedPhase.map {
                                         "\(PhaseDisplay.label($0)) has no artifact to display yet."
-                                    } ?? "Select a workflow phase to review its result.")
+                                    } ?? (editor.projectState?.isComplete == true ? "The production plan is complete." : "Select a workflow phase to review its result."))
                             }
                         } else {
                             PipelinePanelView()
@@ -193,6 +199,8 @@ struct ProjectCockpitView: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(height: min(dockContentHeight, dockMaximumHeight))
                 .clipped()
+                .onAppear { editor.productionDecisionDockOwners.insert(dockVisibilityID) }
+                .onDisappear { editor.productionDecisionDockOwners.remove(dockVisibilityID) }
                 .background {
                     if GenerationBatchReviewSelfTest.isRequested || WorkspaceUIAcceptance.isRequested || MusicvideoHostFlowAcceptance.isRequested {
                         AppRelaunchClickProbe(identifier: "production.dock")
@@ -215,6 +223,24 @@ struct ProjectCockpitView: View {
     private func headerStatus(_ phase: String) -> PipelinePhasePresentation? {
         guard let state = editor.projectState, let entry = state.phases.first(where: { $0.phase == phase }) else { return nil }
         return editor.phasePresentation(of: entry, current: state.nextPhaseName)
+    }
+
+    private func phasePlaceholder(_ phase: String, status: PipelinePhasePresentation) -> some View {
+        let label = PhaseDisplay.label(phase)
+        let current = editor.projectState?.nextPhaseName
+        let message = status == .notStarted ? PhaseStartPresentation.message(phase)
+            : status == .unreadable ? "The saved document cannot be read. Use Repair to recover it before continuing."
+            : current.map { "Starts after \(PhaseDisplay.label($0)) is approved." } ?? "The production plan is complete."
+        return WorkspaceStateView(title: status == .notStarted ? "\(label) is next"
+            : status == .unreadable ? "\(label) can't be read" : "\(label) has not started",
+            message: message, systemImage: status == .unreadable ? "exclamationmark.triangle" : "doc") {
+                if status == .upcoming, let current {
+                    Button("Go to \(PhaseDisplay.label(current))") { editor.revealReviewSurface(for: current) }
+                        .buttonStyle(.capsule(.secondary, size: .regular))
+                        .reviewAcceptanceProbe("production.phase.go-current")
+                }
+            }
+            .reviewAcceptanceProbe("production.phase.empty", text: message)
     }
 
     private var pendingReviewTitles: Set<String> {

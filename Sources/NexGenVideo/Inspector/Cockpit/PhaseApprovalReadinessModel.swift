@@ -43,6 +43,7 @@ struct PhaseApprovalSnapshot: Equatable {
 @MainActor @Observable
 final class PhaseApprovalReadinessModel {
     private(set) var phase: String?
+    private(set) var artifact = PhaseArtifactReadState.unknown
     private(set) var approval = PhaseApprovalSnapshot.unavailable
     private(set) var mutation = PhaseControlReadiness.checking
     private(set) var settled: PhaseDockReadiness?
@@ -106,6 +107,7 @@ final class PhaseApprovalReadinessModel {
         request = nil
         phase = nil
         approval = PhaseApprovalSnapshot.unavailable
+        artifact = .unknown
         mutation = .checking
         settled = nil
         revision = nil
@@ -170,12 +172,13 @@ final class PhaseApprovalReadinessModel {
                 )
                 guard token == self.token, self.phase == checkedPhase, editor.workingRoot == dir else { continue }
                 self.mutation = PhaseControlReadiness(readiness)
+                self.artifact = readiness.artifact
                 self.approval = readiness.approval
                 self.revision = checkedRevision
                 self.root = dir
                 self.noOpenPhase = checkedNoOpenPhase
                 if !self.mutation.isTransient {
-                    self.settled = PhaseDockReadiness(phase: checkedPhase, mutation: self.mutation, approval: readiness.approval)
+                    self.settled = PhaseDockReadiness(phase: checkedPhase, mutation: self.mutation, approval: readiness.approval, artifact: readiness.artifact)
                 }
             } while self.queued
             self.task = nil

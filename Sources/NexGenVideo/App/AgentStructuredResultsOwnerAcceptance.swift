@@ -249,6 +249,9 @@ enum AgentStructuredResultsOwnerAcceptance {
     private static func showDiagnostics(driver: ProductionVisualSourcesDriver) async throws {
         let panel = try await containing("agent.diagnostics", driver: driver)
         try await driver.click("agent.diagnostics", in: panel)
+        let overview = try await containing("agent.diagnostics.overview", driver: driver)
+        try await driver.reveal("agent.diagnostics.log", in: overview)
+        try await driver.click("agent.diagnostics.log", in: overview)
         _ = try await containing("agent.diagnostics.transcript", driver: driver)
     }
 
