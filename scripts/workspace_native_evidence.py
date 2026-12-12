@@ -118,7 +118,8 @@ def valid_image(root, name):
 
 
 def history_evidence(row, output, scale):
-    from production_project_structure import approved_tool_names, describe_session
+    from production_project_structure import approved_tool_names, describe, describe_session
+    from production_structure_fixture import SHAPE
     name = "production-activity-history"
     directory = name + "-" + str(round(scale * 100))
     root = output / directory
@@ -136,9 +137,19 @@ def history_evidence(row, output, scale):
                   if (message.get("userPresentation") or {}).get("typedText") == "Seedance oder Minimax H3?"]
     if len(directions) != 1:
         return False, []
+    sample = root / "structure-sample"
+    if describe(sample) != json.loads(SHAPE.read_bytes()):
+        return False, []
+    stored = [json.loads(path.read_bytes()) for path in (sample / "chat").glob("*.json")]
+    long_session = max(stored, key=lambda record: len(record["messages"]))
+    stored_words = [message["id"].upper() for message in long_session["messages"]
+                    if (message.get("userPresentation") or {}).get("typedText") == "Seedance oder Minimax H3?"]
+    if len(stored_words) != 1 or directions[0]["id"].upper() in stored_words:
+        return False, []
     progress = json.loads((root / (name + ".json")).read_text())
     clicks = [item["id"] for item in progress["interactions"] if item.get("kind") == "pointer"]
     if ("agent.decision.words." + directions[0]["id"].upper() not in clicks
+            or "agent.decision.words." + stored_words[0] not in clicks
             or "agent.diagnostics.copy" not in clicks or "agent.decisions.phase.brief" not in clicks):
         return False, []
     transcript = json.loads((root / "actual-transcript.json").read_text())
@@ -149,7 +160,8 @@ def history_evidence(row, output, scale):
     images = progress["screenshots"]
     if (progress.get("failure") is not None
             or not all(sum(image.endswith("-" + suffix + ".png") for image in images) == 1 for suffix in (
-                "focused-diagnostics-960", "phase-decisions-960", "earlier-session-words"))):
+                "focused-diagnostics-960", "phase-decisions-960", "earlier-session-words",
+                "stored-session-direction", "stored-session-diagnostics"))):
         return False, []
     return True, [directory + "/" + image for image in images]
 

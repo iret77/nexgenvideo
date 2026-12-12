@@ -153,6 +153,9 @@ def run_case(executable, output, case, scale):
             text, code = run_export_recovery(executable, output, scale)
             log_path.write_text(text)
         else:
+            if case == 'storyboard':
+                from production_structure_fixture import prepare
+                prepare(output, scale)
             environment = {**os.environ, 'NGV_WORKSPACE_UI_ACCEPTANCE': '1',
                            'NGV_WORKSPACE_UI_EVIDENCE': str(output.resolve()), 'NGV_WORKSPACE_UI_SCALE': str(scale),
                            'NGV_WORKSPACE_UI_CASE': case, 'NGV_INSPECTOR_UI_ACCEPTANCE': '1'}

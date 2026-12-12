@@ -32,7 +32,9 @@ def sha(path):
 
 def fingerprint():
     paths = sorted((ROOT / 'scripts').glob('*.py')) + [ROOT / '.github/workflows/workspace-ui-acceptance.yml',
-            ROOT / '.github/actions/prepare-native-runtime/action.yml', ROOT / 'scripts/external-gui/acceptance.py']
+            ROOT / '.github/actions/prepare-native-runtime/action.yml', ROOT / 'scripts/external-gui/acceptance.py',
+            ROOT / 'scripts/fixtures/production-structure.json',
+            ROOT / 'Tests/NexGenEngineTests/Fixtures/basic-project/pipeline/brief.yaml']
     value = hashlib.sha256()
     for path in paths:
         value.update(str(path.relative_to(ROOT)).encode() + b'\0' + bytes.fromhex(sha(path)))

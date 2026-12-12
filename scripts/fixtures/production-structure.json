@@ -1,0 +1,41 @@
+{
+  "sessions": [
+    {
+      "messages": 8, "roles": {"assistant": 4, "user": 4},
+      "blocks": {"text": 4, "toolResult": 2, "toolUse": 2},
+      "decisions": {"taskWithDirection": 2, "withTypedText": 2},
+      "materials": {}, "hostStates": {}, "resultSummaries": [],
+      "tools": {"get_project_state": 1, "send_feedback": 1}
+    },
+    {
+      "messages": 258, "roles": {"assistant": 125, "user": 133},
+      "blocks": {"text": 81, "toolResult": 164, "toolUse": 164},
+      "decisions": {"legacyChoice": 15, "material": 8, "taskTitleOnly": 4, "withTypedText": 1},
+      "materials": {"attached": 5, "completed": 1, "skipped": 2},
+      "hostStates": {"approved": 7, "declined": 2, "persisted": 13, "rewound": 1, "writeRejected": 3},
+      "tools": {
+        "Read": 7, "approve_gate": 11, "compile_prompt": 23, "copy_project_file": 17,
+        "get_bible": 2, "get_generation_batches": 1, "get_media": 2, "get_production_knowledge": 4,
+        "get_project_state": 4, "import_media": 3, "inspect_media": 10, "list_models": 6,
+        "list_project_files": 8, "prepare_generation_batch": 3, "propose_model": 1, "record_affect": 1,
+        "record_story_variants": 1, "rewind": 1, "run_phase": 1, "send_feedback": 1, "show_artifact": 12,
+        "show_blocks": 2, "show_dialog": 19, "show_result_summary": 7, "suggest_patterns": 1,
+        "write_analysis_interpretation": 1, "write_bible": 3, "write_brief": 4, "write_production_design": 1,
+        "write_storyboard": 3, "write_treatment": 4
+      },
+      "resultSummaries": [
+        {"kind": "projectInit", "factStates": {"info": 1, "ok": 2}},
+        {"kind": "audioAnalysis", "factStates": {"attention": 2, "info": 2, "ok": 2}},
+        {"kind": "other", "factStates": {"attention": 1, "info": 2, "ok": 3}},
+        {"kind": "audioAnalysis", "factStates": {"info": 1, "missing": 1, "ok": 3}},
+        {"kind": "audioAnalysis", "factStates": {"attention": 1, "info": 1, "ok": 3}},
+        {"kind": "audioAnalysis", "factStates": {"attention": 1, "info": 1, "ok": 3}},
+        {"kind": "other", "factStates": {"attention": 1, "info": 1, "ok": 3}}
+      ]
+    }
+  ],
+  "treatments": [
+    {"version": 1, "hasPlan": true, "openReviewPoints": 2},
+    {"version": 2, "hasPlan": true, "openReviewPoints": 1}
+  ]
+}

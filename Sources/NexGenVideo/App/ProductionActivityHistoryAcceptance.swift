@@ -163,9 +163,62 @@ enum ProductionActivityHistoryAcceptance {
             driver.text("agent.failure.message", in: window)?.contains("Activity transport fixture failed") == true
         }
         try driver.capture("error-before-first-answer-960", target: window)
+        try await checkStoredProject(output.appendingPathComponent("structure-sample"), service: service, driver: driver)
         return ["viewport": "960pt", "scale": scale, "firstWriteRejected": true, "retryWroteVersion": saved.meta.version,
             "sharedPlanningStep": true, "resolvedProblems": 1, "recordedNotes": 3, "copiedCollapsedDetails": true,
             "decisionQuestionsPreserved": true, "retainedReplyDuringRetry": true, "errorBeforeFirstAnswer": true]
+    }
+
+    private static func checkStoredProject(_ root: URL, service: AgentService, driver: ProductionVisualSourcesDriver) async throws {
+        let sessions = try ChatSessionStore.loadThrowing(from: root)
+        guard sessions.map({ $0.messages.count }) == [258, 8],
+              DecisionHistoryProjection(messages: sessions[1].messages).answers.compactMap(\.userText) == ["Direction 1", "Direction 2"] else {
+            throw failed("The two stored sessions did not decode with their respective directions.")
+        }
+        for (version, points) in [(1, 2), (2, 1)] {
+            let treatment = try TreatmentStore.load(dataRoot: root, version: version)
+            let report = try TreatmentDocumentReader.report(treatment: treatment, dataRoot: root)
+            guard report?.findings.count == points, treatment.bodyMarkdown.contains("A shadow settles.") else {
+                throw failed("The treatment lost its unplanned passage or its version-specific findings.")
+            }
+        }
+        service.loadSessions(from: root)
+        let window = driver.window
+        let projection = DecisionHistoryProjection(messages: service.messages)
+        let earlier = projection.answers.filter { $0.phase == nil }
+        let choices = earlier.filter { !$0.values.isEmpty }
+        let words = "Seedance oder Minimax H3?"
+        guard choices.count == 15, Set(choices.map(\.id)).count == 15, earlier.count == 16,
+              earlier.first(where: { $0.id == "materials|legacy" })?.materials.count == 8,
+              let answer = choices.first(where: { $0.userText == words }),
+              answer.value == "Choice 1: Attached material" else {
+            throw failed("Recorded decisions were lost, duplicated or exposed a material filename.")
+        }
+        try await driver.click("agent.decisions", in: window)
+        let disclosure = "agent.decision.words." + answer.id
+        try await driver.reveal(disclosure, in: window)
+        try await driver.click(disclosure, in: window)
+        try await driver.wait("stored direction disclosed") {
+            guard let host = window.contentView else { return false }
+            return driver.text(disclosure, in: window) == "expanded"
+                && WorkspaceUIAcceptance.renderedAccessibilityText(in: host).contains(words)
+        }
+        try driver.capture("stored-session-direction", target: window)
+        let diagnostics = DiagnosticsProjection(messages: service.messages)
+        guard diagnostics.checks.map({ $0.summary.facts.count }) == [2, 2, 3, 3, 3, 3, 3],
+              diagnostics.notes.count == 7,
+              diagnostics.notes[1].summary.facts.map(\.state) == [.attention, .attention, .info, .info],
+              diagnostics.notes[1].summary.facts.contains(where: { $0.value == "1:51 found by alignment only" }) else {
+            throw failed("The stored summaries lost their passed checks, informative notes or alignment warning.")
+        }
+        try await driver.click("agent.diagnostics", in: window)
+        try await driver.wait("stored check totals and alignment note") {
+            guard let host = window.contentView else { return false }
+            let labels = WorkspaceUIAcceptance.renderedAccessibilityText(in: host)
+            return ["Project Init ready · 2 passed", "Audio analysis interpreted · 2 passed", "1:51 found by alignment only"]
+                .allSatisfy { expected in labels.contains { $0.contains(expected) } }
+        }
+        try driver.capture("stored-session-diagnostics", target: window)
     }
 
     private static func text(_ result: ToolResult) -> String {

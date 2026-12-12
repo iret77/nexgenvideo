@@ -71,8 +71,13 @@ class NativeQualificationTests(unittest.TestCase):
         return [review, production, utility, activity.row, history, {"event": "completed", "case": "storyboard", "scale": 1.5}]
 
     def history_fixture(self):
+        from production_structure_fixture import prepare
         directory = self.root / "production-activity-history-150"
         directory.mkdir(exist_ok=True)
+        sample = prepare(self.root, 1.5)
+        sessions = [json.loads(path.read_bytes()) for path in (sample / "chat").glob("*.json")]
+        stored_words_id, = [message["id"].upper() for session in sessions for message in session["messages"]
+                            if (message.get("userPresentation") or {}).get("typedText") == "Seedance oder Minimax H3?"]
         words_id = "00000000-0000-0000-0000-000000000001"
         def choice(label, typed=None, phase=None):
             return {"role": "user", "blocks": [], "id": words_id if typed else "unused",
@@ -90,11 +95,13 @@ class NativeQualificationTests(unittest.TestCase):
         transcript = [{"blocks": [{"kind": "toolResult", "toolUseId": id_, "isError": failed}]}
                       for id_, failed in [("rejected-treatment", True), ("retried-treatment", False)]]
         (directory / "actual-transcript.json").write_text(json.dumps(transcript))
-        images = ["fixture-" + name + ".png" for name in ("focused-diagnostics-960", "phase-decisions-960", "earlier-session-words")]
+        images = ["fixture-" + name + ".png" for name in ("focused-diagnostics-960", "phase-decisions-960",
+                  "earlier-session-words", "stored-session-direction", "stored-session-diagnostics")]
         for image in images:
             (directory / image).write_bytes(b"\x89PNG\r\n\x1a\n" + b"fixture" * 200)
         progress = {"screenshots": images, "interactions": [{"kind": "pointer", "id": id_} for id_ in (
-            "agent.decisions.phase.brief", "agent.diagnostics.copy", "agent.decision.words." + words_id)]}
+            "agent.decisions.phase.brief", "agent.diagnostics.copy", "agent.decision.words." + words_id,
+            "agent.decision.words." + stored_words_id)]}
         (directory / "production-activity-history.json").write_text(json.dumps(progress))
         return {"event": "production-activity-history", "viewport": "960pt", "scale": 1.5}
 
@@ -114,6 +121,15 @@ class NativeQualificationTests(unittest.TestCase):
             session.write_text(json.dumps(changed))
             with self.subTest(defect=defect):
                 self.assertFalse(validate_case("storyboard", rows, self.root, 1.5)[0])
+
+    def test_storyboard_requires_the_second_archived_treatment_review(self):
+        rows = self.storyboard_fixture()
+        plan = self.root / "production-activity-history-150/structure-sample/treatment/causality/v2.json"
+        changed = json.loads(plan.read_bytes())
+        for check in changed["draft"]["changeReview"]["checks"]:
+            check["verdict"] = "satisfied"
+        plan.write_text(json.dumps(changed))
+        self.assertFalse(validate_case("storyboard", rows, self.root, 1.5)[0])
 
     def test_storyboard_join_requires_both_readable_current_shot_cards(self):
         rows = self.storyboard_fixture()

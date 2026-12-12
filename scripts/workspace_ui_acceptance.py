@@ -1814,6 +1814,9 @@ def run_scale(executable, output, scale, scope="all"):
             elif scenario == "exportrecovery":
                 case_output, code = run_export_recovery(executable, output, scale)
             else:
+                if scenario == "storyboard":
+                    from production_structure_fixture import prepare
+                    prepare(output, scale)
                 process = subprocess.run(
                     [executable, "-ApplePersistenceIgnoreState", "YES", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"],
                     stdin=subprocess.DEVNULL,
