@@ -187,17 +187,20 @@ enum ProductionActivityHistoryAcceptance {
 
     private static func checkDiagnostics(initID: String, audioID: String, driver: ProductionVisualSourcesDriver) async throws {
         let window = driver.window
-        let rows = [
-            ("agent.diagnostics.note.\(audioID).0.value", "1:51 found by alignment only"),
-            ("agent.diagnostics.check." + initID, "Project Init ready · 2 passed"),
-            ("agent.diagnostics.check." + audioID, "Audio analysis interpreted · 2 passed")
-        ]
-        for (id, expected) in rows {
-            try await driver.reveal(id, in: window)
-            try driver.visible([id], in: window)
-            try await driver.wait("accessible diagnostic " + expected) {
-                guard let host = window.contentView else { return false }
-                return WorkspaceUIAcceptance.renderedAccessibilityText(in: host).contains { $0.contains(expected) }
+        let note = "agent.diagnostics.note.\(audioID).0.value"
+        try await driver.reveal(note, in: window)
+        try driver.visible([note], in: window)
+        try await driver.wait("accessible alignment note") {
+            guard let host = window.contentView else { return false }
+            return WorkspaceUIAcceptance.renderedAccessibilityText(in: host).contains { $0.contains("1:51 found by alignment only") }
+        }
+        for (id, title) in [(initID, "Project Init ready · 2 passed"), (audioID, "Audio analysis interpreted · 2 passed")] {
+            let disclosure = "agent.diagnostics.check." + id
+            try await driver.reveal(disclosure, in: window)
+            try driver.visible([disclosure], in: window)
+            for state in ["expanded", "collapsed"] {
+                try await driver.clickButton(disclosure, title: title, in: window, settledTarget: .hoveredButton)
+                try await driver.wait("diagnostic check " + state) { driver.text(disclosure, in: window) == state }
             }
         }
     }

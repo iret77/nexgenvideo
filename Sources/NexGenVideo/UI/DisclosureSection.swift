@@ -5,14 +5,16 @@ struct DisclosureSection<Label: View, Content: View>: View {
     private let probe: String?
     private let isExpanded: Binding<Bool>?
     private let content: () -> Content
+    private let accessibilityTitle: Text?
     private let label: () -> Label
     @State private var ownExpanded = false
 
-    init(probe: String? = nil, isExpanded: Binding<Bool>? = nil, @ViewBuilder content: @escaping () -> Content,
+    init(probe: String? = nil, isExpanded: Binding<Bool>? = nil, accessibilityTitle: Text? = nil, @ViewBuilder content: @escaping () -> Content,
          @ViewBuilder label: @escaping () -> Label) {
         self.probe = probe
         self.isExpanded = isExpanded
         self.content = content
+        self.accessibilityTitle = accessibilityTitle
         self.label = label
     }
 
@@ -46,6 +48,7 @@ struct DisclosureSection<Label: View, Content: View>: View {
             }
         }
         .buttonStyle(DisclosureSectionButtonStyle())
+        .accessibilityLabel(accessibilityTitle ?? Text(""), isEnabled: accessibilityTitle != nil)
         .accessibilityValue(expanded.wrappedValue ? Text("Expanded") : Text("Collapsed"))
         .accessibilityHint(Text("Shows or hides the section"))
     }
@@ -54,13 +57,15 @@ struct DisclosureSection<Label: View, Content: View>: View {
 extension DisclosureSection where Label == Text {
     init(_ title: LocalizedStringKey, probe: String? = nil, isExpanded: Binding<Bool>? = nil,
          @ViewBuilder content: @escaping () -> Content) {
-        self.init(probe: probe, isExpanded: isExpanded, content: content) { Text(title) }
+        let caption = Text(title)
+        self.init(probe: probe, isExpanded: isExpanded, accessibilityTitle: caption, content: content) { caption }
     }
 
     @_disfavoredOverload
     init<S: StringProtocol>(_ title: S, probe: String? = nil, isExpanded: Binding<Bool>? = nil,
                             @ViewBuilder content: @escaping () -> Content) {
-        self.init(probe: probe, isExpanded: isExpanded, content: content) { Text(title) }
+        let caption = Text(title)
+        self.init(probe: probe, isExpanded: isExpanded, accessibilityTitle: caption, content: content) { caption }
     }
 }
 
