@@ -72,10 +72,15 @@ def validate(directory, expected_scale=None):
     require(progress.get("failure") is None and progress["interactions"] == actions and progress["screenshots"] == result["screenshots"], "native analysis driver log differs")
     clicks = [row for row in actions if row.get("kind") == "pointer"]
     resume = "pipeline.overview.dock.continue"
-    require([row.get("id") for row in clicks] == [resume, "production.ai", "agent.diagnostics", "production.activity.close", resume]
+    activity = states(actions, "activity before failed analysis diagnostics")
+    require(activity in ([{"open": True}], [{"open": False}]), "initial Activity state missing")
+    opening = [] if activity[0]["open"] else ["production.ai"]
+    require([row.get("id") for row in clicks] == [resume, *opening, "agent.diagnostics", "production.activity.close", resume]
             and all(delivered_pointer(row) for row in clicks),
             "actual native remeasurement/Retry/failure reading inputs missing")
     groups = [row for row in actions if row.get("kind") == "visible-group" and visible_group(row)]
+    require(any({"agent.diagnostics", "production.activity.close"}.issubset(row["ids"]) for row in groups),
+            "Diagnostics was not visible in the open Activity panel")
     require(any({resume, "production.changes"}.issubset(row["ids"]) for row in groups),
             "incomplete Analysis actions were not visible together")
     reduced = states(actions, "actual reduced measurement evidence")

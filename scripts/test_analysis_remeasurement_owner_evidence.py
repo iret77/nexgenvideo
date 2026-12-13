@@ -47,6 +47,7 @@ def analysis_fixture(directory, scale=1.0):
     digest = lambda name: hashlib.sha256((directory / name).read_bytes()).hexdigest()
     error = tools["results"][0]["result"]
     observations = [
+        ("activity before failed analysis diagnostics", {"open": False}),
         ("actual reduced measurement evidence", {"visible": "No system music-structure analyzer is registered.", "analysisSHA256": digest("initial-analysis.json"), "songSHA256": sha,
                     "unresolvedWarning": "The measured bar grid cannot establish a bar duration.", "approveEnabled": False,
                     "dockStatus": "Incomplete", "reason": "Audio Analysis is incomplete."}),
@@ -64,7 +65,7 @@ def analysis_fixture(directory, scale=1.0):
     actions += [{"kind": "verified-state", "label": label, "evidence": evidence} for label, evidence in observations]
     actions += [{"kind": "visible-group", "ids": [identifier], "frames": [[10, 10, 100, 30]], "viewport": [0, 0, 960, 640]}
                 for identifier in ("analysis.structure.unresolved", "analysis.diagnostics", "analysis.remeasure", "agent.failure.message")]
-    for ids in ([resume, "production.changes"], [resume, "analysis.grid"], ["analysis.remeasure", "analysis.grid"],
+    for ids in (["agent.diagnostics", "production.activity.close"], [resume, "production.changes"], [resume, "analysis.grid"], ["analysis.remeasure", "analysis.grid"],
                 ["analysis.remeasure.progress", "analysis.grid"]):
         actions.append({"kind": "visible-group", "ids": ids,
                         "frames": [[10, 10, 100, 30], [10, 100, 800, 80]], "viewport": [0, 0, 960, 640]})

@@ -131,7 +131,13 @@ enum AnalysisRemeasurementOwnerAcceptance {
                   message.contains(DecoderControl.failure), try artifact("failed-analysis") == before else {
                 throw GateBlocked("The failed remeasurement replaced the last known canonical grid or failed for another reason.")
             }
-            try await driver.click("production.ai", in: window)
+            let activityWasOpen = editor.productionActivityVisible
+            try driver.record("activity before failed analysis diagnostics", fields: ["open": activityWasOpen])
+            if !activityWasOpen { try await driver.click("production.ai", in: window) }
+            try await driver.wait("Analysis activity offers Diagnostics") {
+                editor.productionActivityVisible && driver.shown("agent.diagnostics", in: window)
+            }
+            try driver.visible(["agent.diagnostics", "production.activity.close"], in: window)
             try await driver.click("agent.diagnostics", in: window)
             try await driver.wait("actual visible analysis failure") {
                 driver.text("agent.diagnostics", in: window) == "selected"
