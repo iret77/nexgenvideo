@@ -10,7 +10,8 @@ from artifact_document_evidence import FINDINGS, MODELS, validate
 def fixture(directory, scale=1.5):
     directory.mkdir(parents=True, exist_ok=True)
     files = {
-        "treatment.md": b"---\nversion: 1\n---\n## Blue square\n\nThe square stays.\n\n1. Hold the full frame.\n\n> Keep the final image still.\n\n### Final note (0:12–0:16)\n\nLet the glow fade.\n",
+        "treatment.md": ("---\nversion: 1\n---\n## Blue square\n\nThe square stays.\n\n1. Hold the full frame."
+                         "\n\n> Keep the final image still.\n\n### Final note (0:12–0:16)\n\nLet the glow fade.\n").encode("utf-8"),
         "brief.yaml": b"model_preference: other\nmodel_preference_other: Seedance 2.5\nframe_image_model: other\nframe_image_model_other: Nano Banana 3\n",
     }
     digest = lambda data: hashlib.sha256(data).hexdigest()
