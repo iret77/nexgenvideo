@@ -177,16 +177,32 @@ enum ProductionChronologyOwnerAcceptance {
                 && driver.state("pipeline.overview.dock.revise", in: window) == true
         }
         try await driver.click("pipeline.overview.dock.revise", in: window)
-        func confirmation() -> NSWindow? {
-            NSApp.windows.first { candidate in
-                candidate.isVisible && candidate.isKeyWindow && AppNativeMenuAcceptance.buttons(in: candidate).contains {
-                    $0.title == action && $0.enabled
-                }
+        var observedDialog: NSWindow?
+        var observedFrame: NSRect?
+        var stableSince = 0.0
+        try await driver.wait("focused native revision button stable") {
+            guard let dialog = NSApp.keyWindow, dialog.isVisible,
+                  (dialog.sheetParent === window && window.attachedSheet === dialog)
+                    || (NSApp.modalWindow === dialog && window.isMainWindow) else {
+                observedDialog = nil
+                return false
             }
+            let frames = AppNativeMenuAcceptance.accessibilityButtonFrames(action, in: dialog)
+            guard frames.count == 1, let frame = frames.first,
+                  NSWindow.windowNumber(at: NSPoint(x: frame.midX, y: frame.midY), belowWindowWithWindowNumber: 0) == dialog.windowNumber
+            else {
+                observedDialog = nil
+                return false
+            }
+            let now = ProcessInfo.processInfo.systemUptime
+            if observedDialog !== dialog || observedFrame != frame {
+                observedDialog = dialog
+                observedFrame = frame
+                stableSince = now
+            }
+            return now - stableSince >= 0.25
         }
-        try await driver.wait("native revision confirmation") { confirmation() != nil }
-        guard let dialog = confirmation() else { throw GateBlocked("The Treatment revision confirmation disappeared.") }
-        try await driver.waitForPresentation(of: dialog)
+        guard let dialog = observedDialog else { throw GateBlocked("The Treatment revision confirmation disappeared.") }
         try driver.capture("revision-confirmation", target: dialog)
         try AppNativeMenuAcceptance.accessibilityClick(action, in: dialog, driver: driver)
         try await driver.wait("revision confirmation closed") { !dialog.isVisible && window.isKeyWindow }
