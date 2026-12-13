@@ -104,6 +104,7 @@ struct AgentDecisionHistoryView: View {
             if let text = answer.userText, !text.isEmpty {
                 DisclosureSection("“\(String(text.prefix(100)))”", probe: "agent.decision.words.\(answer.id)") {
                     Text(text).textSelection(.enabled)
+                        .reviewAcceptanceProbe("agent.decision.words.\(answer.id).text", text: text)
                 }
             }
             if !answer.history.isEmpty {

@@ -794,12 +794,13 @@ struct AgentPanelView: View {
                 }
                 InspectorSectionLabel(title: String(localized: "Notes"))
                 ForEach(projection.notes) { result in
-                    AgentResultSummaryView(summary: result.summary)
+                    AgentResultSummaryView(summary: result.summary, probePrefix: "agent.diagnostics.note.\(result.id)")
                         .modifier(ActivityCardChrome(fill: AppTheme.Background.surfaceColor, border: AppTheme.Border.subtleColor))
                 }
                 InspectorSectionLabel(title: String(localized: "Checks"))
                 ForEach(projection.checks) { result in
-                    DisclosureSection("\(result.summary.title) · \(result.summary.facts.count) passed") {
+                    DisclosureSection("\(result.summary.title) · \(result.summary.facts.count) passed",
+                                      probe: "agent.diagnostics.check.\(result.id)") {
                         AgentResultSummaryView(summary: result.summary)
                     }
                     .modifier(ActivityCardChrome(fill: AppTheme.Background.surfaceColor, border: AppTheme.Border.subtleColor))
