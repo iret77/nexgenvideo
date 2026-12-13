@@ -208,13 +208,20 @@ enum ProductionChronologyOwnerAcceptance {
                 && (try? TreatmentCausalityStoreV2.requireCurrent(dataRoot: root, approval: false).header.revision) == revision
         }
         let messages = service.messages.filter { !prior.contains($0.id) }
-        let orders = messages.filter { $0.role == .user }
+        let userBlocks = messages.filter { $0.role == .user }.flatMap(\.blocks)
+        let orders = messages.filter { $0.role == .user && $0.userPresentation?.typedText != nil }
+        let writes = messages.filter { $0.role == .assistant }.flatMap(\.blocks).compactMap { block -> String? in
+            if case .toolUse(let id, "write_treatment", _) = block { return id }
+            return nil
+        }
+        let results = userBlocks.compactMap { block -> String? in
+            if case .toolResult(let id, _, false) = block { return id }
+            return nil
+        }
         guard service.streamError == nil, orders.count == 1, orders[0].hidden, orders[0].userPresentation?.typedText == text,
-              messages.contains(where: { message in
-                  message.role == .assistant && message.blocks.contains {
-                      if case .toolUse(_, let name, _) = $0 { return name == "write_treatment" }; return false
-                  }
-              }) else { throw GateBlocked("The native prose action did not execute its actual canonical writer.") }
+              writes.count == 1, results == writes else {
+            throw GateBlocked("The native Treatment note did not produce exactly one successful canonical write.")
+        }
     }
 
     private static func graph(_ root: URL, approval: Bool = true) async throws -> TreatmentCausalityV2 {
