@@ -77,13 +77,7 @@ final class MusicvideoHostFlowAcceptance {
         let flow = MusicvideoHostFlowAcceptance(document: document, projectURL: home, runtime: runtime, evidenceURL: evidenceURL)
         flow.nativeProjectCreation = nativeCreation ? "hostflow-new-project-result.json" : nil
         do {
-            if document.windowControllers.isEmpty { document.makeWindowControllers() }
-            document.showWindows()
-            flow.window.setContentSize(AppTheme.Window.projectMin)
-            flow.window.makeKeyAndOrderFront(nil)
-            NSApp.activate()
-            await flow.editor.refreshEngineState()
-            try await flow.waitUntil("native Music Video document is ready for input") { AppNativeMenuAcceptance.isFrontKey(flow.window) }
+            try await flow.presentDocument("native Music Video document is ready for input")
             try await flow.beginTrackIntake(track: track, lyrics: lyrics)
             return flow
         } catch {
@@ -98,15 +92,9 @@ final class MusicvideoHostFlowAcceptance {
         let document = try await VideoProject.load(from: projectURL, agentService: makeService(runtime))
         NSDocumentController.shared.addDocument(document)
         MusicvideoNativeAcceptance.register(editor: document.editorViewModel, runtime: runtime)
-        document.makeWindowControllers()
-        document.showWindows()
         let flow = MusicvideoHostFlowAcceptance(document: document, projectURL: projectURL, runtime: runtime, evidenceURL: evidenceURL)
-        flow.window.setContentSize(AppTheme.Window.projectMin)
-        flow.window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
-        await flow.editor.refreshEngineState()
         do {
-            try await flow.waitUntil("reopened Music Video document is ready for input") { AppNativeMenuAcceptance.isFrontKey(flow.window) }
+            try await flow.presentDocument("reopened Music Video document is ready for input")
         } catch {
             // The caller owns this project and its evidence, so only the session closes.
             flow.service.cancel()
@@ -114,6 +102,20 @@ final class MusicvideoHostFlowAcceptance {
             throw error
         }
         return flow
+    }
+
+    private func presentDocument(_ step: String) async throws {
+        if document.windowControllers.isEmpty { document.makeWindowControllers() }
+        document.showWindows()
+        let target = try MusicvideoNativeAcceptance.window(for: editor)
+        target.setContentSize(AppTheme.Window.projectMin)
+        await editor.refreshEngineState()
+        NSApp.activate(ignoringOtherApps: true)
+        target.makeKeyAndOrderFront(nil)
+        try await waitUntil(step) {
+            self.document.windowControllers.first?.window === target && AppNativeMenuAcceptance.isFrontKey(target)
+                && target.attachedSheet == nil
+        }
     }
 
     func beginTrackIntake(track: URL, lyrics: URL?) async throws {

@@ -526,7 +526,7 @@ jobs:
           identity-artifact-id: ${{ needs.runtime.outputs.identity_artifact_id }}
           identity-sha: ${{ needs.runtime.outputs.identity_sha }}
       - name: Restore the app producer’s file dialog XCTest
-        if: contains(fromJSON('["appnle","filmreview","genericnle","performance"]'), matrix.case)
+        if: contains(fromJSON('["analysis","appnle","corefilmreview","filmreview","genericnle","hoststates","performance","performanceroles"]'), matrix.case)
         uses: ./.github/actions/file-dialog-products
         with:
           mode: restore

@@ -915,7 +915,7 @@ final class ProductionVisualSourcesDriver {
             }
             try observation.start(window: window, at: location)
             let arrival = try await NativeAcceptancePointer.move(to: quartz, window: window, token: transaction,
-                                                                 tag: observation.tag) { evidence in
+                                                                 tag: observation.tag, hover: observation) { evidence in
                 try self.record("button hover", fields: evidence)
             }
             local.hover = (view, arrival, observation)
@@ -1732,7 +1732,9 @@ final class ProductionVisualSourcesDriver {
         let environment = ProcessInfo.processInfo.environment
         guard let directory = environment["NGV_FILE_DIALOG_EVIDENCE"] else { return false }
         let scenario = environment["NGV_FILE_DIALOG_TEST_CASE"]
-        guard ["musicvideo-intake", "private-audio", "bpy", "bpy-storage-isolation", "filmreview", "performance", "appnle", "genericnle", "settings", "packresume-start", "packresume-finish", "packrecovery-start"].contains(scenario ?? "") else {
+        guard ["musicvideo-intake", "private-audio", "bpy", "bpy-storage-isolation", "analysis", "appnle", "corefilmreview",
+               "filmreview", "genericnle", "hoststates", "performance", "performanceroles", "settings", "packresume-start",
+               "packresume-finish", "packrecovery-start"].contains(scenario ?? "") else {
             throw GateBlocked("Unknown native dialog test case.")
         }
         var root = URL(fileURLWithPath: directory, isDirectory: true)
@@ -2419,6 +2421,7 @@ enum NativeAcceptancePointer {
     @discardableResult
     static func move(to location: CGPoint, window: NSWindow, token: UUID, source: CGEventSource? = nil,
                      tag: Int64 = Int64.random(in: 1...Int64.max), seconds: Double = 2,
+                     hover: HoverObservation? = nil,
                      validate: () throws -> Void = {}, record: ([String: Any]) throws -> Void) async throws -> Arrival {
         guard owner == token, CGPreflightPostEventAccess(), let root = window.contentView,
               let screen = NSScreen.screens.first,
@@ -2470,16 +2473,17 @@ enum NativeAcceptancePointer {
         var posted: [[String: Any]] = []
         var windowChecks: [String: Bool] = [:]
         var windowHitTest: [String: Any] = [:]
+        var covers: [[String: Any]] = []
         func evidence(_ status: String) -> [String: Any] {
             let pointer = NSEvent.mouseLocation
             return ["status": status, "transaction": token.uuidString, "tag": tag, "window": number,
                 "targetScreenPoint": [screenPoint.x, screenPoint.y], "quartzPoint": [location.x, location.y],
                 "actualScreenPoint": [pointer.x, pointer.y], "expected": [delivery.expected.x, delivery.expected.y],
                 "posted": posted, "received": delivery.events, "matched": delivery.matched, "windowChecks": windowChecks,
-                "windowHitTest": windowHitTest,
+                "windowHitTest": windowHitTest, "coveringWindows": covers,
                 "buttonDown": CGEventSource.buttonState(.combinedSessionState, button: .left)]
         }
-        func checkWindow(at point: CGPoint) throws {
+        func checkWindow(at point: CGPoint, afterHover: Bool = false) throws -> Int? {
             let global = NSPoint(x: point.x, y: screen.frame.maxY - point.y)
             let local = root.convert(window.convertPoint(fromScreen: global), from: nil)
             let windowAtPoint = NSWindow.windowNumber(at: global, belowWindowWithWindowNumber: 0)
@@ -2491,9 +2495,9 @@ enum NativeAcceptancePointer {
                 "pointInside": root.bounds.contains(local),
                 "frontmostAtPoint": windowAtPoint == number,
                 "buttonReleased": !CGEventSource.buttonState(.combinedSessionState, button: .left)]
-            guard windowChecks.values.allSatisfy({ $0 }) else {
-                throw GateBlocked("The owned native pointer window changed before movement.")
-            }
+            if windowChecks.values.allSatisfy({ $0 }) { return nil }
+            if afterHover && windowChecks.filter({ !$0.value }) == ["frontmostAtPoint": false] { return windowAtPoint }
+            throw GateBlocked("The owned native pointer window changed before movement.")
         }
         do {
             try Task.checkCancellation()
@@ -2507,7 +2511,7 @@ enum NativeAcceptancePointer {
             positions.append(location)
             for position in positions {
                 NativeAcceptanceStallGuard.detail("move window check")
-                try checkWindow(at: position)
+                _ = try checkWindow(at: position)
                 try validate()
                 try Task.checkCancellation()
                 guard let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved,
@@ -2530,7 +2534,22 @@ enum NativeAcceptancePointer {
                 try Task.checkCancellation()
                 guard delivery.matched else { throw GateBlocked("The native pointer movement was not observed at its original target.") }
             }
-            try checkWindow(at: location)
+            // A transient window can cover the point just after the original button received its tagged hover.
+            let deadline = ProcessInfo.processInfo.systemUptime + seconds
+            while let cover = try checkWindow(at: location, afterHover: hover != nil) {
+                if covers.last?["number"] as? Int != cover {
+                    let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                         kCGNullWindowID) as? [[String: Any]] ?? []
+                    covers.append(windowObservation(cover, windows: rows))
+                }
+                guard let hover, hover.tag == tag, hover.valid, delivery.matched,
+                      NativePointerPoster.buttonDragScrollCounts() == delivery.counts,
+                      ProcessInfo.processInfo.systemUptime < deadline else {
+                    throw GateBlocked("The observed button hover was interrupted or remains covered.")
+                }
+                try Task.checkCancellation()
+                await pause()
+            }
             let actual = NSEvent.mouseLocation
             guard abs(actual.x - screenPoint.x) < 0.5, abs(actual.y - screenPoint.y) < 0.5 else {
                 throw GateBlocked("The actual system pointer did not reach its original movement target.")

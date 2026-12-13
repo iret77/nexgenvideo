@@ -78,7 +78,7 @@ enum ProductionV2OwnerAcceptance {
             let privateBinding = try await preservedSong(context: context, expectedSHA256: privateSongSHA256)
             let source: URL
             if mixed {
-                let fixture = ["performance", "filmreview"].contains(ProcessInfo.processInfo.environment["NGV_FILE_DIALOG_TEST_CASE"] ?? "")
+                let fixture = ["corefilmreview", "performance", "filmreview"].contains(ProcessInfo.processInfo.environment["NGV_FILE_DIALOG_TEST_CASE"] ?? "")
                     ? output.appendingPathComponent("Moving shapes with tone.mov") : nil
                 source = try await ProductionPlanningAcceptanceFixture.makeSourceVideo(durationSeconds: 8, destination: fixture)
             }

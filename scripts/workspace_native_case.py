@@ -159,8 +159,11 @@ def run_case(executable, output, case, scale):
             environment = {**os.environ, 'NGV_WORKSPACE_UI_ACCEPTANCE': '1',
                            'NGV_WORKSPACE_UI_EVIDENCE': str(output.resolve()), 'NGV_WORKSPACE_UI_SCALE': str(scale),
                            'NGV_WORKSPACE_UI_CASE': case, 'NGV_INSPECTOR_UI_ACCEPTANCE': '1'}
-            scenario = case if case in {'filmreview', 'appnle', 'genericnle', 'performance'} else None
+            scenario = case if case in {'analysis', 'appnle', 'corefilmreview', 'filmreview', 'genericnle',
+                                        'hoststates', 'performance', 'performanceroles'} else None
             with session(Path(executable).parents[2], environment, output, scenario, scale=round(scale * 100)) as client, log_path.open('w') as log:
+                if scenario and client is None:
+                    raise ValueError(f'The {scenario} case requires the file dialog XCTest from the app producer')
                 with subprocess.Popen([str(executable), '-ApplePersistenceIgnoreState', 'YES',
                                        '-AppleLanguages', '(en)', '-AppleLocale', 'en_US'],
                                       stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
