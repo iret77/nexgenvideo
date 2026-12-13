@@ -396,11 +396,26 @@ enum GenerationBatchReviewSelfTest {
             let artifactFrame = artifact.convert(artifact.bounds, to: host)
             let dockFrame = dock.convert(dock.bounds, to: host)
             let statusFrame = status.convert(status.bounds, to: host)
-            guard host.bounds.size == AppTheme.Window.projectMin, artifactFrame.height >= 240,
-                  dockFrame.height > 0, host.bounds.contains(artifactFrame), host.bounds.contains(dockFrame),
-                  host.bounds.contains(statusFrame), !artifactFrame.intersects(dockFrame), !dockFrame.intersects(statusFrame),
-                  controlState("generation-batch.approve", in: window) == !missing else {
-                throw Failure(message: "production dock obscured its artifact, status or approval state at minimum window size")
+            let approval = controlState("generation-batch.approve", in: window)
+            let geometry = "missingReference=\(missing) host=\(rectDescription(host.bounds)) "
+                + "artifact=\(rectDescription(artifactFrame)) dock=\(rectDescription(dockFrame)) "
+                + "status=\(rectDescription(statusFrame)) approval=\(String(describing: approval))"
+            writeEvidence("production-dock-geometry " + geometry)
+            let checks: [(requirement: String, passed: Bool)] = [
+                ("window must match the project minimum", host.bounds.size == AppTheme.Window.projectMin),
+                ("artifact must remain at least 240 pt high", artifactFrame.height >= 240),
+                ("dock must have positive height", dockFrame.height > 0),
+                ("artifact must fit within the window", host.bounds.contains(artifactFrame)),
+                ("dock must fit within the window", host.bounds.contains(dockFrame)),
+                ("status bar must fit within the window", host.bounds.contains(statusFrame)),
+                ("artifact and dock must not intersect", !artifactFrame.intersects(dockFrame)),
+                ("dock and status bar must not intersect", !dockFrame.intersects(statusFrame)),
+                ("approval state must match reference availability", approval == !missing),
+            ]
+            let failures = checks.filter { !$0.passed }.map { $0.requirement }
+            guard failures.isEmpty else {
+                try? captureWindow(window, name: "generation-production-dock-invalid-150.png")
+                throw Failure(message: failures.joined(separator: ", ") + " — " + geometry)
             }
             try captureWindow(window, name: "generation-production-dock-\(missing ? "missing-reference" : "unpriced")-150.png")
             let pendingBefore = editor.generationBatchCoordinator.pending?.id
