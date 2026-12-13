@@ -43,15 +43,16 @@ struct SpatialSceneView: View {
                 VStack(spacing: AppTheme.Spacing.sm) {
                     sceneHeader.padding(AppTheme.Spacing.md)
                     sceneError.padding(.horizontal, AppTheme.Spacing.md)
-                    ScrollView {
-                        VStack(spacing: AppTheme.Spacing.md) {
-                            sceneBody(previewHeight: min(AppTheme.Layout.spatialCompactPreviewMaxHeight,
-                                max(AppTheme.Layout.inspectorMinHeight, geometry.size.height
-                                    - AppTheme.Layout.workspaceHeaderHeight - AppTheme.Layout.toolbarHeight - AppTheme.Spacing.xxl)),
-                                zoomRequiresOption: true)
-                                .padding(.horizontal, AppTheme.Spacing.md)
-                            AppDivider()
-                            inspectorContent
+                    GeometryReader { viewport in
+                        let previewHeight = min(AppTheme.Layout.spatialCompactPreviewMaxHeight,
+                            max(AppTheme.Spacing.none, viewport.size.height - AppTheme.Spacing.sm))
+                        ScrollView {
+                            VStack(spacing: AppTheme.Spacing.md) {
+                                sceneBody(previewHeight: previewHeight, zoomRequiresOption: true)
+                                    .padding(.horizontal, AppTheme.Spacing.md)
+                                AppDivider()
+                                inspectorContent
+                            }
                         }
                     }
                 }
