@@ -3,6 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from model_choice_evidence import delivered_pointer
 from production_frames_owner_evidence import read, states, visible_group
 
 
@@ -19,8 +20,14 @@ def validate(directory, expected_scale=None):
     require(scale in (1.0, 1.25, 1.5) and (expected_scale is None or scale == expected_scale)
             and result.get("viewport") == [960, 640] and result.get("liveAgent") is False
             and result.get("liveAnalyzer") is False, "actual analysis presentation/fixture limits differ")
+    settings = load("startup/intake-project-ngv.json")
+    require(result.get("pack") == {"id": "musicvideo", "version": "0.6.0", "projectSchema": "musicvideo/3.0.0",
+                                   "contract": "musicvideo.pipeline.v2"}
+            and (settings.get("activePlugin"), settings.get("activePluginVersion"), settings.get("activePluginProjectSchema"))
+            == ("musicvideo", "0.6.0", "musicvideo/3.0.0"), "the live Music Video V2 pack or project pin differs")
     source = result["songName"]
-    require(source == "Analysis owner song.wav" and digest(source) == result["songSHA256"], "actual assigned song bytes changed")
+    require(source == "Analysis owner song.wav" and digest(source) == result["songSHA256"]
+            == digest("startup/intake-track-source.bin") == digest("startup/intake-track-assigned.bin"), "actual assigned song bytes changed")
     before, after = load("initial-analysis.json"), load("retried-analysis.json")
     require(read(directory, "initial-analysis.json") == read(directory, "failed-analysis.json") == read(directory, "during-analysis.json")
             and digest("retried-analysis.json") != digest("initial-analysis.json"), "failed/running remeasurement replaced its last-known artifact or Retry did not publish")
@@ -31,12 +38,17 @@ def validate(directory, expected_scale=None):
         require(proof["schema"] == "analysis_measurement_proof/v1" and proof["song_sha256"] == result["songSHA256"]
                 and proof["project"] == before["project"] and not proof.get("lyrics_alignment"), "actual measurement source proof differs")
     require(before["structure_resolution"]["status"] == "needs_review" and before["structure_resolution"]["method"] == "unresolved"
-            and before["downbeats"] == [0], "the actual Consolidator did not publish unresolved structure")
+            and before["downbeats"] == [0] and len(before["sections"]) == 1
+            and before["sections"][0].get("source") == "unresolved_structure"
+            and before["sections"][0]["start"] == 0 and before["sections"][0]["end"] == before["duration_s"],
+            "the actual Consolidator did not publish unresolved structure")
     require(any(row["stage"] == "music_understanding" and row["status"] == "unavailable" for row in before["stage_diagnostics"]), "actual absent-adapter uncertainty missing")
     require(after["downbeat_source"] == "music-understanding" and after["structure_resolution"]["method"] == "music_understanding_hierarchy"
             and after["structure_resolution"]["status"] == "resolved" and len(after["sections"]) == 2,
             "retried canonical hierarchy differs from explicit deterministic adapter")
-    require(read(directory, "gates-before-refusal.yaml") == read(directory, "gates-after-refusal.yaml") and "unresolved" in result.get("gateRefusal", ""),
+    require(result.get("projectInitGatesSHA256") == digest("gates-before-refusal.yaml")
+            and read(directory, "gates-before-refusal.yaml") == read(directory, "gates-after-refusal.yaml")
+            == read(directory, "gates-after-retry.yaml") and "unresolved" in result.get("gateRefusal", ""),
             "uninterpreted analysis changed approval")
     jobs = [result[name] for name in ("initialJob", "failedJob", "duringJob", "retriedJob")]
     initial, failed, during, complete = jobs
@@ -58,28 +70,38 @@ def validate(directory, expected_scale=None):
     actions = result["interactions"]
     progress = load(result["progress"])
     require(progress.get("failure") is None and progress["interactions"] == actions and progress["screenshots"] == result["screenshots"], "native analysis driver log differs")
-    clicks = [row.get("id") for row in actions if row.get("kind") == "pointer"]
-    require(clicks.count("pipeline.overview.dock.continue") == 2 and clicks.count("production.ai") == clicks.count("production.activity.close") == 1,
+    clicks = [row for row in actions if row.get("kind") == "pointer"]
+    resume = "pipeline.overview.dock.continue"
+    require([row.get("id") for row in clicks] == [resume, "production.ai", "agent.diagnostics", "production.activity.close", resume]
+            and all(delivered_pointer(row) for row in clicks),
             "actual native remeasurement/Retry/failure reading inputs missing")
+    groups = [row for row in actions if row.get("kind") == "visible-group" and visible_group(row)]
+    require(any({resume, "production.changes"}.issubset(row["ids"]) for row in groups),
+            "incomplete Analysis actions were not visible together")
     reduced = states(actions, "actual reduced measurement evidence")
     require(len(reduced) == 1 and "No system music-structure analyzer is registered." in reduced[0]["visible"]
             and reduced[0]["analysisSHA256"] == digest("initial-analysis.json") and reduced[0]["songSHA256"] == result["songSHA256"]
-            and reduced[0].get("unresolvedWarning") and reduced[0].get("approveEnabled") is False, "actual uncertainty was not visibly exposed")
+            and reduced[0].get("unresolvedWarning") and reduced[0].get("approveEnabled") is False
+            and reduced[0].get("dockStatus") == "Incomplete" and reduced[0].get("reason"),
+            "actual uncertainty was not visibly exposed")
     observed_failure = states(actions, "actual analysis failure")
     require(len(observed_failure) == 1 and observed_failure[0]["job"] == failed
             and observed_failure[0]["visibleError"] == result["visibleFailure"]
             and "isolated analysis decoder is temporarily unavailable" in result["visibleFailure"]
             and observed_failure[0]["analysisSHA256"] == digest("failed-analysis.json"), "actual visible retryable failure missing")
     retained = states(actions, "actual remeasurement retains last grid")
-    require(retained == [{"job": during, "trackName": source, "grid": f"beats={len(before['beats'])};downbeats={len(before['downbeats'])};sections={len(before['sections'])}", "analysisSHA256": digest("during-analysis.json")}], "remeasurement overlay used a different source/grid")
-    require(any({"analysis.remeasure", "analysis.grid"}.issubset(row.get("ids", [])) and visible_group(row)
-                for row in actions if row.get("kind") == "visible-group"), "remeasurement grid/progress was clipped or overlapped")
+    prior_grid = f"beats={len(before['beats'])};downbeats={len(before['downbeats'])};sections=0"
+    require(retained == [{"job": during, "trackName": source, "grid": prior_grid, "analysisSHA256": digest("during-analysis.json")}],
+            "remeasurement overlay used a different source/grid")
+    for identifier in (resume, "analysis.remeasure", "analysis.remeasure.progress"):
+        require(any({identifier, "analysis.grid"}.issubset(row["ids"]) for row in groups),
+                "remeasurement grid/progress was clipped or overlapped")
     finished = states(actions, "actual retry completed")
     require(finished == [{"job": complete, "analysisSHA256": digest("retried-analysis.json"),
                          "grid": f"beats={len(after['beats'])};downbeats={len(after['downbeats'])};sections=2", "nextPhase": "analysis"}],
             "new actual grid or interpretation/approval boundary differs")
-    for identifier in ("analysis.structure.unresolved", "analysis.diagnostics", "analysis.remeasure", "pipeline.overview.approve.analysis"):
-        require(any(identifier in row.get("ids", []) and visible_group(row) for row in actions if row.get("kind") == "visible-group"), "actual uncertainty/progress was clipped")
+    for identifier in ("analysis.structure.unresolved", "analysis.diagnostics", "analysis.remeasure", "agent.failure.message"):
+        require(any(identifier in row["ids"] for row in groups), "actual uncertainty/progress was clipped")
     require(len(result["screenshots"]) >= 4 and all(len(read(directory, name)) > 1000
             and read(directory, name).startswith(b"\x89PNG\r\n\x1a\n") for name in result["screenshots"]), "actual analysis owner screenshots missing")
     return result

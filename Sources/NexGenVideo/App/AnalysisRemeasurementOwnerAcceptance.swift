@@ -5,9 +5,15 @@ import NexGenEngine
 @MainActor
 enum AnalysisRemeasurementOwnerAcceptance {
     static func run(output: URL, scale: Double) async throws -> [String: Any] {
-        guard WorkspaceUIAcceptance.isRequested, let binding = PluginLoader.liveBinding(id: "musicvideo"),
+        guard WorkspaceUIAcceptance.isRequested,
+              let path = ProcessInfo.processInfo.environment["NGV_WORKSPACE_UI_PACK"], !path.isEmpty else {
+            throw GateBlocked("Analysis owner acceptance requires the external Music Video pack.")
+        }
+        let pack = PluginLoader.load(at: URL(fileURLWithPath: path))
+        guard pack.isLoaded, pack.id == "musicvideo", PluginLoader.residentRecordsForInventory().contains(pack),
+              let binding = PluginLoader.liveBinding(id: pack.id),
               binding.version == HostWorkflowKey.musicvideoV2Version, binding.projectSchema == HostWorkflowKey.musicvideoV2Schema else {
-            throw GateBlocked("Analysis owner acceptance requires the exact loaded Music Video V2 pack.")
+            throw GateBlocked("Expected the exact Music Video V2 pack, got \(pack.id) \(pack.version) \(pack.projectSchema) (\(pack.state)).")
         }
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let track = output.appendingPathComponent("Analysis owner song.wav")
@@ -20,8 +26,34 @@ enum AnalysisRemeasurementOwnerAcceptance {
             })
         defer { controlled.release(); flow.close() }
         let editor = flow.editor, root = flow.dataRoot
+        guard let home = editor.workingRoot, editor.declaredPluginBinding == binding,
+              let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: binding,
+                expectedProductionContract: editor.declaredProductionContract),
+              workflow.contractID == HostWorkflowKey.musicvideoV2Contract else {
+            throw GateBlocked("The Analysis project did not pin the loaded Music Video V2 workflow.")
+        }
         let window = try MusicvideoNativeAcceptance.window(for: editor)
         let driver = ProductionVisualSourcesDriver(window: window, output: output, name: "analysis-remeasure-owner")
+        let gatesURL = root.appendingPathComponent(PipelineLayout.gatesFile)
+        let continueID = "pipeline.overview.dock.continue"
+        func incompleteDock() async throws {
+            try await driver.waitForPresentation(of: window, control: continueID, requiredViewport: AppTheme.Window.projectMin) {
+                editor.shownProductionPhase == "analysis" && editor.projectState?.nextPhaseName == "analysis"
+                    && driver.state("pipeline.overview.dock.readiness", in: window) == true
+                    && driver.text("production.phase.header", in: window) == "Incomplete"
+                    && driver.text("pipeline.overview.dock.status", in: window) == "Incomplete"
+                    && driver.text(continueID, in: window) == "Continue" && driver.state(continueID, in: window) == true
+                    && driver.state("production.changes", in: window) == true
+            }
+            guard case .blocked(let reason) = editor.phaseApprovalReadiness.verdict(phase: "analysis", rewind: false, editor: editor),
+                  !reason.isEmpty, driver.text("pipeline.overview.dock.reason", in: window) == reason,
+                  WorkspaceUIAcceptance.probeFrame(identifier: "pipeline.overview.approve.analysis", in: window) == nil,
+                  WorkspaceUIAcceptance.probeFrame(identifier: "agent.gate.approve", in: window) == nil else {
+                throw GateBlocked("The incomplete Analysis dock did not explain its approval block.")
+            }
+            try await driver.reveal(continueID, in: window)
+            try driver.visible([continueID, "production.changes"], in: window)
+        }
         func artifact(_ name: String) throws -> Data {
             guard let file = AudioProjectLayout.expectedAnalysisArtifactURL(dataRoot: root) else { throw GateBlocked("The real measured analysis is missing.") }
             let data = try Data(contentsOf: file)
@@ -58,21 +90,28 @@ enum AnalysisRemeasurementOwnerAcceptance {
             try await driver.reveal("analysis.diagnostics", in: window)
             try driver.visible(["analysis.diagnostics"], in: window)
             try driver.capture("reduced-measurement-evidence", target: window)
-            try await driver.reveal("pipeline.overview.approve.analysis", in: window)
-            guard let approvalEnabled = driver.state("pipeline.overview.approve.analysis", in: window), !approvalEnabled else {
-                throw GateBlocked("The unresolved analysis has no actual disabled approval control.")
+            try await incompleteDock()
+            let readiness = editor.phaseApprovalReadiness.approval
+            guard readiness.blocker?.contains("unresolved") == true else {
+                throw GateBlocked("The unresolved analysis did not block the shared approval check.")
             }
-            try driver.visible(["pipeline.overview.approve.analysis"], in: window)
+            try driver.capture("incomplete-analysis-dock", target: window)
             try driver.record("actual reduced measurement evidence", fields: ["visible": driver.text("analysis.diagnostics", in: window) ?? "",
                 "analysisSHA256": FileDigest.sha256(of: before), "songSHA256": sourceSHA,
                 "unresolvedWarning": driver.text("analysis.structure.unresolved", in: window) ?? "",
-                "approveEnabled": approvalEnabled])
+                "approveEnabled": readiness.isReady, "dockStatus": driver.text("pipeline.overview.dock.status", in: window) ?? "",
+                "reason": driver.text("pipeline.overview.dock.reason", in: window) ?? ""])
             let initialJob = try execution(requiredSnapshot(editor))
-            let gatesURL = root.appendingPathComponent(PipelineLayout.gatesFile)
             let gateBytes = try Data(contentsOf: gatesURL)
+            let gates = try YAMLArtifactStore(dataRoot: root).load(Gates.self, at: PipelineLayout.gatesFile)
+            guard gates.get("project_init").approved, gates.get("analysis").state == .pending,
+                  let projectInit = flow.gateApprovals.first, projectInit.phase == "project_init",
+                  projectInit.gatesAfterSHA256 == FileDigest.sha256(of: gateBytes) else {
+                throw GateBlocked("The saved Analysis gate was not pending after Project Init.")
+            }
             var refusal: String?
             do {
-                try await NativeGateWriter.approve(projectDir: editor.workingRoot!, phase: "analysis",
+                try await NativeGateWriter.approve(projectDir: home, phase: "analysis",
                     declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
                     declaredProductionContract: editor.declaredProductionContract, editor: editor,
                     executionCoordinator: editor.pipelinePhaseRunCoordinator)
@@ -81,8 +120,9 @@ enum AnalysisRemeasurementOwnerAcceptance {
                   editor.projectState?.nextPhaseName == "analysis" else { throw GateBlocked("Uninterpreted analysis unexpectedly approved.") }
             try gateBytes.write(to: output.appendingPathComponent("gates-before-refusal.yaml"))
             try Data(contentsOf: gatesURL).write(to: output.appendingPathComponent("gates-after-refusal.yaml"))
+            try await incompleteDock()
             flow.runAnalysisOnNextNativeTurn()
-            try await driver.click("pipeline.overview.dock.continue", in: window)
+            try await driver.clickButton(continueID, title: "Continue", in: window, settledTarget: .hoveredButton)
             try await driver.wait("real native remeasurement failure", seconds: 30) {
                 !editor.agentService.isStreaming && flow.nativeAnalysisResults.count == 1
             }
@@ -92,26 +132,48 @@ enum AnalysisRemeasurementOwnerAcceptance {
                 throw GateBlocked("The failed remeasurement replaced the last known canonical grid or failed for another reason.")
             }
             try await driver.click("production.ai", in: window)
-            try await driver.wait("actual visible analysis failure") { driver.text("agent.failure.message", in: window)?.contains(DecoderControl.failure) == true }
+            try await driver.click("agent.diagnostics", in: window)
+            try await driver.wait("actual visible analysis failure") {
+                driver.text("agent.diagnostics", in: window) == "selected"
+                    && driver.text("agent.failure.message", in: window)?.contains(DecoderControl.failure) == true
+            }
+            try await driver.reveal("agent.failure.message", in: window)
+            try driver.visible(["agent.failure.message"], in: window)
             let visibleError = driver.text("agent.failure.message", in: window) ?? ""
             try driver.capture("actual-decoder-failure", target: window)
             try driver.record("actual analysis failure", fields: ["job": execution(failedSnapshot), "visibleError": visibleError,
                 "analysisSHA256": FileDigest.sha256(of: before)])
             try await driver.click("production.activity.close", in: window)
+            try await driver.wait("return to Analysis") { !editor.showsAgentActivity }
+            try await incompleteDock()
+            // Unresolved measurement stores the track extent but exposes no canonical section bands.
+            let priorGrid = "beats=\(initial.beats.count);downbeats=\(initial.downbeats.count);sections=0"
+            try await driver.reveal("analysis.grid", in: window)
+            guard driver.text("analysis.grid", in: window) == priorGrid, try Data(contentsOf: gatesURL) == gateBytes else {
+                throw GateBlocked("Failed remeasurement changed the visible rhythm or the pending gate.")
+            }
+            try driver.visible(["analysis.grid", continueID], in: window)
             flow.runAnalysisOnNextNativeTurn()
-            try await driver.click("pipeline.overview.dock.continue", in: window)
+            try await driver.clickButton(continueID, title: "Continue", in: window, settledTarget: .hoveredButton)
             try await driver.wait("actual runner decoder stage", seconds: 15) {
                 controlled.isWaiting && editor.pipelinePhaseExecution.snapshot?.isRunning == true
                     && driver.text("analysis.remeasure", in: window) == track.lastPathComponent
             }
+            try await driver.waitForPresentation(of: window, control: "analysis.remeasure", requiredViewport: AppTheme.Window.projectMin)
             try await driver.reveal("analysis.grid", in: window)
             let duringSnapshot = try requiredSnapshot(editor)
-            let priorGrid = "beats=\(initial.beats.count);downbeats=\(initial.downbeats.count);sections=\(initial.sections.count)"
             guard duringSnapshot.stageID == "decode_audio", duringSnapshot.sourceFilename == track.lastPathComponent,
                   driver.text("analysis.grid", in: window) == priorGrid,
                   try artifact("during-analysis") == before else { throw GateBlocked("The remeasurement overlay did not retain its current source and last measured grid.") }
-            try driver.visible(["analysis.remeasure", "analysis.grid"], in: window)
             try driver.capture("remeasuring-current-track-last-grid", target: window)
+            let frames = ["production.artifact", "analysis.remeasure.progress", "analysis.remeasure", "analysis.grid"]
+                .compactMap { id -> [String: Any]? in
+                    guard let frame = WorkspaceUIAcceptance.probeFrame(identifier: id, in: window) else { return nil }
+                    return ["id": id, "frame": [frame.minX, frame.minY, frame.width, frame.height]]
+                }
+            try driver.record("remeasurement geometry", fields: ["frames": frames])
+            try driver.visible(["analysis.remeasure", "analysis.grid"], in: window)
+            try driver.visible(["analysis.remeasure.progress", "analysis.grid"], in: window)
             try driver.record("actual remeasurement retains last grid", fields: ["job": execution(duringSnapshot),
                 "trackName": driver.text("analysis.remeasure", in: window) ?? "", "grid": driver.text("analysis.grid", in: window) ?? "",
                 "analysisSHA256": FileDigest.sha256(of: before)])
@@ -126,7 +188,8 @@ enum AnalysisRemeasurementOwnerAcceptance {
                   final.hasCanonicalStructure, final.downbeatSource == "music-understanding",
                   final.structureResolution?.method == "music_understanding_hierarchy",
                   editor.projectState?.nextPhaseName == "analysis",
-                  try FileDigest.sha256(of: AudioProjectLayout.songFiles(dataRoot: root)[0]) == sourceSHA,
+                  final.verifiedSourceURL(dataRoot: root)?.lastPathComponent == track.lastPathComponent,
+                  try Data(contentsOf: gatesURL) == gateBytes,
                   window.contentView?.bounds.size == AppTheme.Window.projectMin,
                   AppTheme.Typography.validatedScale(UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey)) == scale else {
                 throw GateBlocked("Retry did not publish a new exact-source measured grid while preserving the approval boundary.")
@@ -134,6 +197,10 @@ enum AnalysisRemeasurementOwnerAcceptance {
             try await driver.wait("actual new analysis grid") {
                 driver.text("analysis.grid", in: window) == "beats=\(final.beats.count);downbeats=\(final.downbeats.count);sections=\(final.sections.count)"
             }
+            try await incompleteDock()
+            try await driver.reveal("analysis.grid", in: window)
+            try driver.visible(["analysis.grid"], in: window)
+            try Data(contentsOf: gatesURL).write(to: output.appendingPathComponent("gates-after-retry.yaml"))
             try driver.capture("retried-grid-awaits-interpretation", target: window)
             try driver.record("actual retry completed", fields: ["job": execution(finalJob), "analysisSHA256": FileDigest.sha256(of: after),
                 "grid": driver.text("analysis.grid", in: window) ?? "", "nextPhase": editor.projectState?.nextPhaseName ?? ""])
@@ -143,6 +210,8 @@ enum AnalysisRemeasurementOwnerAcceptance {
                 "decoder": controlled.calls], options: [.prettyPrinted, .sortedKeys]).write(to: output.appendingPathComponent("actual-tools.json"))
             var result = driver.result()
             result.merge(["scale": scale, "viewport": [AppTheme.Window.projectMin.width, AppTheme.Window.projectMin.height],
+                "pack": ["id": binding.id, "version": binding.version, "projectSchema": binding.projectSchema, "contract": workflow.contractID],
+                "projectInitGatesSHA256": projectInit.gatesAfterSHA256,
                 "songName": track.lastPathComponent, "songSHA256": sourceSHA, "gateRefusal": refusal,
                 "visibleFailure": visibleError, "initialJob": initialJob, "failedJob": execution(failedSnapshot),
                 "duringJob": execution(duringSnapshot), "retriedJob": execution(finalJob), "liveAnalyzer": false, "liveAgent": false,

@@ -585,6 +585,7 @@ struct DeclarativePackSurfaceView: View {
             }
             .padding(AppTheme.Spacing.lg)
             .frame(maxWidth: AppTheme.ComponentSize.packSurfaceProgressMaxWidth)
+            .reviewAcceptanceProbe("analysis.remeasure.progress")
             .background(AppTheme.Background.raisedColor)
             .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.md))
             .overlay(
