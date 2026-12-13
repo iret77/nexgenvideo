@@ -59,10 +59,10 @@ struct ProjectCockpitView: View {
         titles.insert(contentsOf: packSurfaces.map(\.displayName), at: min(1, titles.count))
         let selectedSurface = packSurfaces.first { $0.id == editor.cockpitPackSurfaceID }
         let selectedTitle = selectedSurface?.displayName ?? editor.cockpitTab.displayName
-        let dialogOwnsDock = production && AgentSurfaceState.resolve(.init(
+        let dockOwner = AgentSurfaceState.resolve(.init(
             hasSpendApproval: editor.agentService.pendingSpendApproval != nil || editor.generationBatchCoordinator.pending != nil,
             hasGateApproval: editor.agentService.pendingGateApproval != nil,
-            hasDialog: editor.agentService.pendingDialog != nil)).dockOwner == .dialog
+            hasDialog: editor.agentService.pendingDialog != nil)).dockOwner
         let center = production
             ? ProductionCenterContent.resolve(hasPipeline: editor.hasProductionPipeline, tab: editor.cockpitTab,
                 showsPackSurface: selectedSurface != nil)
@@ -85,7 +85,9 @@ struct ProjectCockpitView: View {
         let sharedDockHeight = contentHeight * AppTheme.Layout.productionDockMaximumFraction
         let noteOpen = shownPhase.map { editor.decisionNoteDraft(phase: $0, action: .changes).isOpen
             || editor.decisionNoteDraft(phase: $0, action: .direction).isOpen } ?? false
-        let dockMaximumHeight = (dialogOwnsDock || noteOpen || (showsPhasePlaceholder && !hostDecisionPending))
+        let needsDecisionHeight = dockOwner == .dialog || dockOwner == .gateApproval
+            || (!hostDecisionPending && (noteOpen || showsPhasePlaceholder))
+        let dockMaximumHeight = needsDecisionHeight
             ? max(sharedDockHeight, contentHeight - AppTheme.Layout.productionSurfaceMinimumHeight * interfaceScale)
             : sharedDockHeight
         VStack(spacing: AppTheme.Spacing.none) {
