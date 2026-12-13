@@ -70,7 +70,12 @@ def structured_fixture(root, uppercase_message_ids=False, scale=1.5):
         if number <= 3:
             rendered.append({'turn': number, 'tone': tone, 'values': values, 'toolUseID': identity})
         if number == 1:
-            actions.append({'kind': 'verified-state', 'label': 'native-pointer', 'evidence': {'target': 'button.' + task}})
+            actions.append({'kind': 'pointer', 'id': 'agent.task.starter.' + task, 'localMonitorDownObserved': True,
+                'nativeInput': {'status': 'delivered', 'ownedDownPosted': True, 'ownedUpPosted': True,
+                    'buttonDownObserved': True, 'buttonReleased': True, 'cleanupUpPosted': False, 'tag': 1,
+                    'posted': [{'type': 1, 'tag': 1, 'cleanup': False, 'postedUptime': 1},
+                               {'type': 2, 'tag': 1, 'cleanup': False, 'postedUptime': 2}],
+                    'received': [{'type': 1, 'tag': 1, 'buttonDown': True, 'observedUptime': 1.5}]}})
         else:
             actions.append({'kind': 'menu', 'id': 'agent.task.choose', 'item': task})
         actions.append({'kind': 'text', 'field': {'id': 'agent.composer.input', 'actual': direction}})

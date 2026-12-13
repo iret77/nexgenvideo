@@ -1588,6 +1588,8 @@ private struct AgentStarterPromptButton: View {
             ActionLabel(title: starterPrompt.title, systemImage: starterPrompt.systemImage)
         }
         .buttonStyle(.capsule(prominent ? .prominent : .secondary, size: .regular))
+        .accessibilityLabel(starterPrompt.title)
+        .reviewAcceptanceProbe("agent.task.starter." + starterPrompt.title)
     }
 }
 

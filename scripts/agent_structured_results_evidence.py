@@ -6,6 +6,7 @@ import math
 import struct
 import uuid
 from pathlib import Path
+from model_choice_evidence import delivered_pointer
 
 
 def local(root, name):
@@ -197,7 +198,7 @@ def validate_owner(directory, expected_scale):
     turns = []
     for action in actions:
         kind = action.get('kind')
-        if kind == 'verified-state' and action.get('label') == 'native-pointer' and action['evidence'].get('target') == 'button.' + task:
+        if kind == 'pointer' and action.get('id') == 'agent.task.starter.' + task and delivered_pointer(action):
             turns.append(('task', task))
         elif kind == 'menu' and action.get('id') == 'agent.task.choose':
             turns.append(('task', action['item']))

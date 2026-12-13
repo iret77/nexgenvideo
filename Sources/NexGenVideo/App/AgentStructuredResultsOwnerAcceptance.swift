@@ -249,16 +249,18 @@ enum AgentStructuredResultsOwnerAcceptance {
     private static func send(_ text: String, expected: Int, runtime: Runtime, service: AgentService,
         driver: ProductionVisualSourcesDriver) async throws {
         let task = "Apply a project change"
+        let starter = "agent.task.starter." + task
         let panel = try await containing("agent.activity", driver: driver)
         try await driver.wait("Activity task choice available") {
             driver.text("agent.activity", in: panel) == "selected"
                 && (driver.state("agent.task.choose", in: panel) == true
-                    || AppNativeMenuAcceptance.accessibilityButtonFrames(task, in: panel).count == 1)
+                    || driver.state(starter, in: panel) == true)
         }
         if driver.state("agent.task.choose", in: panel) == true {
             try await driver.menu("agent.task.choose", title: task, in: panel)
         } else {
-            try AppNativeMenuAcceptance.accessibilityClick(task, in: panel, driver: driver)
+            try await driver.reveal(starter, in: panel)
+            try await driver.clickButton(starter, title: task, in: panel, settledTarget: .hoveredButton)
         }
         try await driver.wait("structured result task staged") {
             driver.text("agent.task.staged", in: panel) == task && service.pendingFunction?.title == task
