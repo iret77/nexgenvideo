@@ -804,6 +804,7 @@ struct AgentPanelView: View {
                         AgentResultSummaryView(summary: result.summary)
                     }
                     .modifier(ActivityCardChrome(fill: AppTheme.Background.surfaceColor, border: AppTheme.Border.subtleColor))
+                    .accessibilityElement(children: .contain)
                 }
                 workTimeSummary
                 DisclosureSection("Show technical log", probe: "agent.diagnostics.log") {

@@ -3386,9 +3386,20 @@ extension WorkspaceUIAcceptance {
             let screenshot = "scale-\(scaleLabel(scale))-legacy-locations-" + id + ".png"
             guard snapshot(host, at: evidenceURL.appendingPathComponent(screenshot)) else { throw ToolError("References mapping screenshot failed.") }
             let expected = (1...(index == 2 ? 8 : 9)).map { "\(id)_angle_\($0)" }
-            let accessible = renderedAccessibilityText(in: host)
-            guard accessible.contains("Storyboard settings"), accessible.contains(expected.joined(separator: "\n")) else {
-                throw ToolError("The visible References mapping lacks its accessible Storyboard settings label or value: " + id)
+            let expectedValue = expected.joined(separator: "\n")
+            var accessible: [String] = []
+            do {
+                try await driver.wait("accessible Storyboard settings for " + id) {
+                    accessible = renderedAccessibilityText(in: host)
+                    return accessible.contains("Storyboard settings") && accessible.contains(expectedValue)
+                }
+            } catch {
+                try driver.record("References mapping accessibility", fields: [
+                    "location": id, "labelFound": accessible.contains("Storyboard settings"),
+                    "valueFound": accessible.contains(expectedValue),
+                    "matchingText": accessible.filter { $0.contains(id) || $0.contains("Storyboard settings") }
+                ])
+                throw error
             }
             let text = try recognizedStoryboardText(in: pixels.image, correctingLanguage: false).text
             let compact = text.filter { !$0.isWhitespace && $0 != "_" }.lowercased()
@@ -4507,9 +4518,10 @@ extension WorkspaceUIAcceptance {
             guard visited.count < 10_000, visited.insert(ObjectIdentifier(object)).inserted else { return }
             for property in ["accessibilityLabel", "accessibilityValue", "accessibilityTitle"] {
                 let selector = NSSelectorFromString(property)
-                if object.responds(to: selector),
-                   let value = object.perform(selector)?.takeUnretainedValue() as? String, !value.isEmpty {
-                    text.append(value)
+                guard object.responds(to: selector),
+                      let value = object.perform(selector)?.takeUnretainedValue() else { continue }
+                if let string = (value as? String) ?? (value as? NSAttributedString)?.string, !string.isEmpty {
+                    text.append(string)
                 }
             }
             let children = NSSelectorFromString("accessibilityChildren")

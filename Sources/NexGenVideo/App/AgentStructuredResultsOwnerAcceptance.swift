@@ -32,7 +32,14 @@ enum AgentStructuredResultsOwnerAcceptance {
             }
             try await driver.click("editor.workspace.media", in: window, enabled: false)
             try await driver.chooseFile(reference, in: window, trigger: "media.action.Import")
-            try await driver.wait("actual image import", seconds: 30) { editor.mediaImportProgress == nil && editor.mediaAssets.count == 1 }
+            try await driver.wait("actual image import and finalized metadata", seconds: 30) {
+                guard editor.mediaImportProgress == nil, editor.mediaAssets.count == 1,
+                      let imported = editor.mediaAssets.first, editor.mediaManifest.entries.count == 1,
+                      let entry = editor.mediaManifest.entries.first, entry.id == imported.id else { return false }
+                return entry.duration > 0 && entry.duration == imported.duration
+                    && entry.sourceWidth == 320 && entry.sourceHeight == 180
+                    && entry.sourceWidth == imported.sourceWidth && entry.sourceHeight == imported.sourceHeight
+            }
             guard let asset = editor.mediaAssets.first, asset.type == .image,
                   try FileDigest.sha256(of: asset.url) == sourceSHA else { throw failed("The actual import changed its image bytes.") }
             try Data(contentsOf: asset.url).write(to: output.appendingPathComponent("actual-imported-image.bin"))
@@ -130,17 +137,17 @@ enum AgentStructuredResultsOwnerAcceptance {
             let sourceAfterSHA = FileDigest.sha256(of: sourceAfter)
             guard sourceAfterSHA == sourceSHA else { throw failed("A tool changed the actual imported source bytes.") }
             try sourceAfter.write(to: output.appendingPathComponent("actual-imported-image-after.bin"))
-            guard editor.timeline == before, editor.mediaManifest == manifest, service.streamError == nil else {
-                throw failed("Read-only results changed the film, sources, or failed outside the tested refusal.")
-            }
+            try PlanningWriterIO.json(editor.timeline).write(to: output.appendingPathComponent("timeline-after.json"))
+            try PlanningWriterIO.json(editor.mediaManifest).write(to: output.appendingPathComponent("manifest-after.json"))
+            guard editor.timeline == before else { throw failed("Read-only results changed the film.") }
+            guard editor.mediaManifest == manifest else { throw failed("Read-only results changed the source manifest.") }
+            guard service.streamError == nil else { throw failed("The runtime failed outside the tested refusal.") }
             let requests = runtime.requests, messages = service.messages
             try PlanningWriterIO.json(messages).write(to: output.appendingPathComponent("actual-messages.json"))
             try JSONSerialization.data(withJSONObject: runtime.calls.map(\.record), options: [.prettyPrinted, .sortedKeys])
                 .write(to: output.appendingPathComponent("actual-tool-calls.json"))
             try JSONSerialization.data(withJSONObject: requests, options: [.prettyPrinted, .sortedKeys])
                 .write(to: output.appendingPathComponent("actual-requests.json"))
-            try PlanningWriterIO.json(editor.timeline).write(to: output.appendingPathComponent("timeline-after.json"))
-            try PlanningWriterIO.json(editor.mediaManifest).write(to: output.appendingPathComponent("manifest-after.json"))
             guard let sessionID = service.currentSessionId else { throw failed("The actual conversation has no session identity.") }
             window.makeKeyAndOrderFront(nil)
             try driver.pressKey(1, characters: "s", modifiers: .command, in: window)

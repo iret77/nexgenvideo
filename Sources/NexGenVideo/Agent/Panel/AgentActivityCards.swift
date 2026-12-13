@@ -10,7 +10,9 @@ struct ActivityCardChrome: ViewModifier {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: AppTheme.ActivityPanel.cardRadius, style: .continuous).fill(fill))
             .overlay(RoundedRectangle(cornerRadius: AppTheme.ActivityPanel.cardRadius, style: .continuous)
-                .strokeBorder(border, lineWidth: AppTheme.BorderWidth.thin))
+                .strokeBorder(border, lineWidth: AppTheme.BorderWidth.thin)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true))
     }
 }
 

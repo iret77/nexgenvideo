@@ -78,7 +78,7 @@ enum ProductionV2PlanningAcceptance {
     }
 
     static func approve(_ phase: String, artifact: String, next: String?, context: ProductionPlanningAcceptanceFixture.Context,
-                        driver: ProductionVisualSourcesDriver) async throws {
+                        driver: ProductionVisualSourcesDriver, beforeCoreHandoff: (@MainActor () async throws -> Void)? = nil) async throws {
         if context.editor.declaredPluginBinding?.id == "musicvideo" {
             let evidence = try await MusicvideoNativeAcceptance.approve(phase, editor: context.editor, evidenceURL: driver.output)
             guard evidence.nextPhase == (next ?? "complete") else { throw failed("The native gate advanced to the wrong V2 phase.") }
@@ -116,6 +116,7 @@ enum ProductionV2PlanningAcceptance {
                 && context.editor.projectState?.phases.first(where: { $0.phase == phase })?.approved == true
                 && (next == nil || context.editor.projectState?.nextPhaseName == next)
         }
+        try await beforeCoreHandoff?()
         try await driver.wait("Core native approval handoff " + phase, seconds: 30) {
             !context.editor.agentService.isStreaming && context.editor.agentService.messages.contains {
                 !priorMessages.contains($0.id) && $0.role == .assistant && $0.blocks.contains {

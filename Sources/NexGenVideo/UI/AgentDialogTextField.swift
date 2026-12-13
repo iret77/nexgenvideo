@@ -14,12 +14,12 @@ struct AgentDialogTextField: View {
             .interfaceFont(size: AppTheme.Typography.ui)
             .foregroundStyle(AppTheme.Text.primaryColor)
             .accessibilityLabel(accessibilityTitle ?? placeholder)
+            .padding(AppTheme.Spacing.sm)
             .background {
                 if let acceptanceIdentifier {
                     AppTheme.Background.clearColor.reviewAcceptanceProbe(acceptanceIdentifier, text: text)
                 }
             }
-            .padding(AppTheme.Spacing.sm)
             .background(RoundedRectangle(cornerRadius: AppTheme.Radius.sm)
                 .fill(AppTheme.Background.overlayColor.opacity(AppTheme.Opacity.muted)))
             .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.sm)

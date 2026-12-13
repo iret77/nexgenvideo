@@ -70,12 +70,16 @@ struct ProjectCockpitView: View {
         let shownStatus = shownPhase.flatMap(headerStatus)
         let futurePhase = shownStatus == .upcoming
         let hostDecisionPending = editor.agentService.isComposerBlocked || editor.generationBatchCoordinator.pending != nil
-        let showsPhasePlaceholder = futurePhase || (shownPhase != "brief" && (shownStatus == .notStarted || shownStatus == .unreadable))
+        // Reviewing the inputs is how the first Render Review document is created.
+        let showsReviewInputs = shownPhase == "render_review" && editor.cockpitTab == .renderReview && selectedSurface == nil
+        let showsPhasePlaceholder = futurePhase || (shownPhase != "brief"
+            && (shownStatus == .unreadable || (shownStatus == .notStarted && !showsReviewInputs)))
         let showsDock = production && ProductionCenterContent.showsDock(hasPipeline: editor.hasProductionPipeline && !futurePhase,
             hostDecisionPending: hostDecisionPending,
             // Paid runs and generation batches keep their progress in the dock.
-            shownPhaseWorking: editor.phaseWork(for: shownPhase) != nil
-                && ProductionCenterContent.showsWorkingState(tab: editor.cockpitTab, showsPackSurface: selectedSurface != nil)
+            shownPhaseWorking: ((showsReviewInputs && editor.pendingInputReview != nil)
+                || (editor.phaseWork(for: shownPhase) != nil
+                    && ProductionCenterContent.showsWorkingState(tab: editor.cockpitTab, showsPackSurface: selectedSurface != nil)))
                 && editor.agentService.currentSpendRun == nil && editor.generationBatchCoordinator.activeBatchID == nil)
         let headerPhase = center == .startProduction ? nil : shownPhase
 
@@ -158,7 +162,7 @@ struct ProjectCockpitView: View {
                             StoryboardPlanningView(session: editor.openWorkingCopyGeneration).id(editor.openWorkingCopyGeneration)
                         } else { StoryboardPanelView() }
                     case .shotPlanning: ShotPlanningView()
-                    case .renderReview: ProductionRenderReviewView(draft: editor.renderReviewDraft)
+                    case .renderReview: ProductionRenderReviewView(draft: editor.renderReviewDraft, starting: shownStatus == .notStarted)
                     case .bible: BiblePanelView()
                     case .pipeline:
                         if production {
