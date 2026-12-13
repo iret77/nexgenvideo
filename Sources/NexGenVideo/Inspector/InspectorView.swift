@@ -1339,6 +1339,7 @@ struct InspectorView: View {
             .padding(.vertical, AppTheme.Spacing.md)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .id(editor.workspaceFocus == .media ? asset.id : nil)
     }
 
     @ViewBuilder

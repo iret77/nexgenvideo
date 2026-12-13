@@ -650,34 +650,75 @@ enum WorkspaceUIAcceptance {
             fail("native search did not find and select the nested source", scale: scale)
         }
         await verifySearchKeyboardIsolation(editor: editor, window: window, scale: scale)
+        func restoredImage() -> Bool {
+            host.layoutSubtreeIfNeeded()
+            let frames = visiblePanelFrames(in: host)
+            guard editor.workspaceFocus == .media,
+                  state.searchQuery == "Acceptance Source 498", state.currentFolderId == "fixture-nested",
+                  editor.selectedMediaAssetIds == ["fixture-498"], editor.inspectedObject == .mediaAsset("fixture-498"),
+                  editor.activePreviewTab == .mediaAsset(id: "fixture-498", name: "Acceptance Source 498.png", type: .image),
+                  editor.productionImagePresentation == nil,
+                  defaultPanelWidthsAreValid(workspace: .media, frames: frames, mediaImageSelected: true),
+                  let library = frames["mediaPanel"], let inspector = frames["inspectorPanel"],
+                  visibleProbe(identifier: "media.search-result.fixture-498", in: window, containedBy: library),
+                  mediaToolbarIsContained(in: window, workspace: .media),
+                  probeText(identifier: "media.image.source", in: window) == "Imported image",
+                  probeText(identifier: "media.image.preview", in: window) == "fixture-498",
+                  visibleProbe(identifier: "media.image.enlarge", in: window, containedBy: inspector, requiredState: true),
+                  let preview = probeFrame(identifier: "media.image.preview", in: window),
+                  inspector.contains(preview), !preview.isEmpty,
+                  abs(preview.height - min(AppTheme.Layout.inputPreviewMaxHeight, preview.width * 18 / 32)) <= 1
+            else { return false }
+            return probes(in: host, identifier: "preview.reference.image").contains { view in
+                guard let image = view as? AppRelaunchClickProbeView else { return false }
+                return image.acceptanceText == "media/fixture-498.png" && image.acceptanceState == true
+                    && !image.isHiddenOrHasHiddenAncestor && !image.bounds.isEmpty && image.visibleRect.contains(image.bounds)
+                    && inspector.contains(image.convert(image.bounds, to: host))
+            }
+        }
         guard click(identifier: "editor.workspace.edit", in: window) == nil,
               await waitUntil(timeout: .seconds(5), { editor.workspaceFocus == .edit }),
               editor.mediaBrowserState(for: .edit).searchQuery.isEmpty,
               click(identifier: "editor.workspace.media", in: window) == nil,
-              await waitUntil(timeout: .seconds(5), {
-                  host.layoutSubtreeIfNeeded()
-                  return editor.workspaceFocus == .media
-                      && state.searchQuery == "Acceptance Source 498"
-                      && state.currentFolderId == "fixture-nested"
-                      && findProbe(in: host, identifier: "media.search-result.fixture-498") != nil
-                      && defaultPanelWidthsAreValid(workspace: .media, frames: visiblePanelFrames(in: host))
-                      && mediaToolbarIsContained(in: window, workspace: .media)
-                      && editor.activePreviewTab.clipType == .image
-                      && visiblePanelFrames(in: host)["previewPanel"].map {
-                          visibleProbe(identifier: "preview.zoom", in: window, containedBy: $0)
-                      } == true
-              }), let frames = await stablePanelFrames(in: host),
-              defaultPanelWidthsAreValid(workspace: .media, frames: frames),
-              editor.selectedMediaAssetIds == ["fixture-498"] else {
+              await waitUntil(timeout: .seconds(5), restoredImage),
+              let frames = await stablePanelFrames(in: host), restoredImage() else {
             let name = "scale-\(scaleLabel(scale))-media-return-failed.png"
             _ = snapshot(host, at: evidenceURL.appendingPathComponent(name))
             emit("layout-diagnostic", scale: scale, fields: [
                 "query": state.searchQuery, "folder": state.currentFolderId ?? "",
                 "selection": editor.selectedMediaAssetIds.sorted(),
+                "preview": probeText(identifier: "media.image.preview", in: window) ?? "",
+                "previewFrame": probeFrame(identifier: "media.image.preview", in: window).map { frameDescription($0) } ?? [:],
                 "frames": visiblePanelFrames(in: host).mapValues { frameDescription($0) },
                 "splits": splitDiagnostics(in: host), "screenshot": name,
             ])
             fail("media navigation state leaked or was lost across workspaces", scale: scale)
+        }
+        var fit: [String: Any]?, actual: [String: Any]?
+        guard let library = frames["mediaPanel"],
+              let asset = editor.mediaAssets.first(where: { $0.id == "fixture-498" }),
+              let source = try? Data(contentsOf: asset.url), let bitmap = NSBitmapImageRep(data: source),
+              bitmap.pixelsWide == 32, bitmap.pixelsHigh == 18,
+              click(identifier: "media.image.enlarge", in: window) == nil,
+              await waitUntil(timeout: .seconds(5), {
+                  host.layoutSubtreeIfNeeded()
+                  fit = try? ProductionImageViewerAcceptance.measure(window: window, bitmap: bitmap, oneToOne: false)
+                  return probeText(identifier: "production.image.rendered", in: window) == "fixture-498|32x18"
+                      && visibleProbe(identifier: "production.image.rendered", in: window, containedBy: library, requiredState: true)
+                      && visibleProbe(identifier: "production.image.actual", in: window, containedBy: library, requiredState: true)
+                      && fit != nil
+              }), let fit else { reject("Enlarge did not fit the selected image in the Media center column") }
+        guard click(identifier: "production.image.actual", in: window) == nil,
+              await waitUntil(timeout: .seconds(5), {
+                  host.layoutSubtreeIfNeeded()
+                  actual = try? ProductionImageViewerAcceptance.measure(window: window, bitmap: bitmap, oneToOne: true)
+                  return actual != nil
+              }), let actual else { reject("100% did not show one source pixel per screen pixel") }
+        guard visibleProbe(identifier: "production.image.back", in: window, containedBy: library),
+              click(identifier: "production.image.back", in: window) == nil,
+              await waitUntil(timeout: .seconds(5), restoredImage),
+              visiblePanelFrames(in: host) == frames else {
+            reject("Back did not restore the same Media library selection")
         }
         let name = "scale-\(scaleLabel(scale))-media-library.png"
         guard snapshot(host, at: evidenceURL.appendingPathComponent(name)) else {
@@ -692,6 +733,9 @@ enum WorkspaceUIAcceptance {
             "nestedFolderOpened": nestedFolderOpened,
             "searchSelectedAsset": editor.selectedMediaAssetIds.sorted().joined(separator: ","),
             "workspaceStatePreserved": workspaceStatePreserved, "screenshot": name,
+            "folder": state.currentFolderId ?? "", "query": state.searchQuery,
+            "previewAsset": probeText(identifier: "media.image.preview", in: window) ?? "",
+            "sourceSHA256": FileDigest.sha256(of: source), "viewerFit": fit, "viewerActual": actual,
             "frames": frames.mapValues { frameDescription($0) },
         ])
     }
@@ -1158,7 +1202,9 @@ enum WorkspaceUIAcceptance {
             projectURL = try makeProvenanceFixture(scale: scale)
             document = try await VideoProject.load(from: projectURL)
         } catch { fail("could not load provenance fixture: \(error.localizedDescription)", scale: scale) }
-        document.makeWindowControllers()
+        // The inspector owns this window. A second library would filter selection to its root folder.
+        document.prepareEditorSession(presentation: .editorSession)
+        await document.generationRestorationTask?.value
         let editor = document.editorViewModel
         editor.setWorkspaceFocus(.media)
         guard let home = editor.workingRoot, let originalBytes = try? treeSnapshot(at: home),
@@ -1190,23 +1236,44 @@ enum WorkspaceUIAcceptance {
             emit("provenance-diagnostic", scale: scale, fields: ["reason": reason,
                 "expected": expectedRows, "actual": expectedRows.keys.sorted().map { key in
                     ["id": key, "text": text(key) ?? "missing"]
-                }, "selection": editor.selectedMediaAssetIds.sorted(), "keyWindow": window.isKeyWindow])
+                }, "selection": editor.selectedMediaAssetIds.sorted(), "keyWindow": window.isKeyWindow,
+                "facts": text("media.asset.facts") ?? "", "technical": text("media.asset.technical") ?? "missing"])
             fail(reason, scale: scale)
         }
-        func openTechnicalDetails() async {
+        func openTechnicalDetails(for id: String) async {
+            guard await waitUntil(timeout: .seconds(5), {
+                host.layoutSubtreeIfNeeded()
+                return window.isKeyWindow && editor.selectedMediaAssetIds == [id]
+                    && editor.inspectedObject == .mediaAsset(id) && text("asset." + id + ".identity") != nil
+                    && text("media.asset.technical") == "collapsed"
+            }) else { reject("missing selection or technical details already open for \(id)") }
             guard await revealProbe("media.asset.technical", in: window) else { reject("technical details control is unreachable") }
-            if text("media.asset.technical") == "collapsed",
-               let reason = click(identifier: "media.asset.technical", in: window) {
+            if let reason = click(identifier: "media.asset.technical", in: window) {
                 reject("open technical details: \(reason)")
             }
-            guard await waitUntil(timeout: .seconds(5), { text("media.asset.technical") == "expanded" }) else {
-                reject("technical details did not expand")
-            }
+            guard await waitUntil(timeout: .seconds(5), {
+                editor.selectedMediaAssetIds == [id] && text("media.asset.technical") == "expanded"
+            }) else { reject("technical details did not expand for \(id)") }
         }
         let cases: [(id: String, family: String)] = [
             ("fixture-498", "imported"), ("fixture-492", "generated"),
             ("fixture-495", "enhanced"), ("fixture-489", "offline"),
         ]
+        func sourceHashes(in model: EditorViewModel) -> [String: String] {
+            var hashes: [String: String] = [:]
+            for item in cases where item.family != "offline" {
+                guard let asset = model.mediaAssets.first(where: { $0.id == item.id }),
+                      let saved = savedBytes["media/\(item.id).png"],
+                      let hash = try? FileDigest.sha256(of: asset.url), hash == FileDigest.sha256(of: saved) else {
+                    reject("the saved source differs from the restored asset \(item.id)")
+                }
+                hashes[item.id] = hash
+            }
+            return hashes
+        }
+        let hashes = sourceHashes(in: editor)
+        guard Set(hashes.values).count == 3 else { reject("the three source images must be distinct") }
+        var renderedFacts: [String: String] = [:]
         var screenshots: [String] = []
         var expectedOrigins: [String: [String: String]] = [:]
         var renderedOrigins: [String: [String: String]] = [:]
@@ -1218,20 +1285,45 @@ enum WorkspaceUIAcceptance {
             editor.selectMediaAsset(asset)
             let prefix = "asset.\(asset.id)."
             let isGenerated = item.family == "generated" || item.family == "enhanced"
-            guard await waitUntil(timeout: .seconds(5), { text(prefix + "identity") == asset.libraryDisplayName }) else {
-                reject("the selected asset title did not render")
-            }
-            await openTechnicalDetails()
             let expected: [String: String] = isGenerated ? [
                 "Model ID": "native-image-fixture", "Provider": item.family == "generated" ? "fal.ai" : "Higgsfield",
                 "Route": item.family == "generated" ? "API" : "MCP", "Generation receipt": "Unavailable",
                 "Billed cost": item.family == "generated" ? "0.25 EUR" : "0.50 EUR",
                 "Provider job": "native-job-\(asset.id)",
             ] : ["Source": "Imported media", "Generation route": "Not applicable"]
+            var facts = ["Type: Image"]
+            if item.family != "offline" {
+                guard let bytes = savedBytes["media/\(item.id).png"], let bitmap = NSBitmapImageRep(data: bytes) else {
+                    reject("missing saved source pixels for \(item.family)")
+                }
+                facts.append("Size in pixels: \(bitmap.pixelsWide) × \(bitmap.pixelsHigh)")
+                facts.append("File size: " + ByteCountFormatter.string(fromByteCount: Int64(bytes.count), countStyle: .file))
+                if let created = try? asset.url.resourceValues(forKeys: [.creationDateKey]).creationDate {
+                    facts.append("Created: " + created.formatted(date: .abbreviated, time: .shortened))
+                }
+            }
+            if isGenerated {
+                facts.append("Model: native-image-fixture")
+                facts.append("Provider: " + (item.family == "generated" ? "fal.ai" : "Higgsfield"))
+            }
+            let source = isGenerated ? "Generated image" : "Imported image"
+            expectedRows = [prefix + "identity": asset.libraryDisplayName, "media.image.source": source,
+                            "media.asset.facts": facts.joined(separator: "\n")]
+            guard await waitUntil(timeout: .seconds(5), {
+                host.layoutSubtreeIfNeeded()
+                return expectedRows.allSatisfy { text($0.key) == $0.value }
+                    && (item.family == "offline" || (text("media.image.preview") == item.id
+                        && text("preview.reference.image") == "media/\(item.id).png"
+                        && probeState(identifier: "preview.reference.image", in: window) == true))
+                    && (!isGenerated || text("media.asset.prompt") == "Synthetic historical provenance fixture")
+            }) else { reject("\(item.family) title, preview or source facts differ from the saved source") }
+            renderedFacts[item.family] = text("media.asset.facts")
+            await openTechnicalDetails(for: item.id)
             expectedRows = Dictionary(uniqueKeysWithValues: expected.map { (prefix + "origin." + $0.key, $0.value) })
             guard await waitUntil(timeout: .seconds(5), {
                 host.layoutSubtreeIfNeeded()
                 return window.isKeyWindow && abs(host.bounds.width - 440) <= 1 && abs(host.bounds.height - 650) <= 1
+                    && editor.selectedMediaAssetIds == [item.id] && editor.inspectedObject == .mediaAsset(item.id)
                     && text(prefix + "identity") == asset.libraryDisplayName
                     && probeState(identifier: prefix + "identity", in: window) == (item.family == "offline")
                     && expected.allSatisfy { text(prefix + "origin." + $0.key) == $0.value }
@@ -1272,7 +1364,9 @@ enum WorkspaceUIAcceptance {
                 }
             } else if item.family == "enhanced" {
                 guard let receipt = asset.generationInput?.referenceReceipts?.first,
+                      receipt.assetID == "fixture-498", receipt.sourceSHA256 == hashes["fixture-498"],
                       text(prefix + "origin.Source SHA-256") == receipt.sourceSHA256,
+                      await revealProbe(prefix + "origin.Source SHA-256", in: window),
                       await revealProbe(prefix + "original.fixture-498", in: window) else {
                     reject("enhanced asset lost its exact source revision")
                 }
@@ -1285,10 +1379,14 @@ enum WorkspaceUIAcceptance {
                 guard await waitUntil(timeout: .seconds(5), { editor.selectedMediaAssetIds == ["fixture-498"] }) else {
                     reject("Show Original selected the wrong asset")
                 }
-                await openTechnicalDetails()
+                await openTechnicalDetails(for: "fixture-498")
                 originalSelected = await waitUntil(timeout: .seconds(5), {
                     editor.selectedMediaAssetIds == ["fixture-498"]
                         && text("asset.fixture-498.origin.Source") == "Imported media"
+                        && text("media.asset.facts") == renderedFacts["imported"]
+                        && text("media.image.preview") == "fixture-498"
+                        && text("preview.reference.image") == "media/fixture-498.png"
+                        && probeState(identifier: "preview.reference.image", in: window) == true
                 })
                 guard originalSelected else { reject("Show Original selected the wrong asset") }
             }
@@ -1301,16 +1399,37 @@ enum WorkspaceUIAcceptance {
         guard projectUnchanged, let finalBytes = bytesRead, let finalSaved = savedRead else {
             reject("provenance inspection changed project data, costs or undo")
         }
+        let viewport = host.bounds.size
+        window.orderOut(nil)
+        window.contentView = nil
+        document.close()
+        guard await waitUntil(timeout: .seconds(5), { !FileManager.default.fileExists(atPath: home.path) }) else {
+            reject("the first working copy was not released before reopen")
+        }
+        let reopened: VideoProject
+        do { reopened = try await VideoProject.load(from: projectURL) }
+        catch { reject("could not reopen the saved provenance project: \(error.localizedDescription)") }
+        reopened.prepareEditorSession(presentation: .editorSession)
+        await reopened.generationRestorationTask?.value
+        defer { reopened.close() }
+        let restored = reopened.editorViewModel
+        let reopenedHashes = sourceHashes(in: restored)
+        guard !restored.recoveredUnsavedWork, restored.timeline == timeline, restored.mediaManifest == manifest,
+              restored.generationLog == log, restored.isMediaOffline("fixture-489"), reopenedHashes == hashes,
+              (try? treeSnapshot(at: projectURL)) == savedBytes else {
+            reject("reopen changed source identities, revisions, costs or project bytes")
+        }
         emit("asset-provenance", scale: scale, fields: [
             "families": cases.map { $0.family }, "syntheticReceipts": true,
             "exactOriginRendered": cases.allSatisfy { renderedOrigins[$0.family] == expectedOrigins[$0.family] },
-            "expectedOrigins": expectedOrigins, "renderedOrigins": renderedOrigins,
+            "expectedOrigins": expectedOrigins, "renderedOrigins": renderedOrigins, "renderedFacts": renderedFacts,
+            "sourceSHA256": hashes, "reopenedSourceSHA256": reopenedHashes,
             "originalSelected": originalSelected, "offlineActionsCorrect": offlineActionsCorrect,
             "projectUnchanged": projectUnchanged,
             "workingCopySHA256Before": snapshotDigest(originalBytes), "workingCopySHA256After": snapshotDigest(finalBytes),
             "projectSHA256Before": snapshotDigest(savedBytes), "projectSHA256After": snapshotDigest(finalSaved),
             "legacyNameReadable": legacyNameReadable,
-            "viewportWidth": host.bounds.width, "viewportHeight": host.bounds.height,
+            "viewportWidth": viewport.width, "viewportHeight": viewport.height,
             "screenshots": screenshots,
         ])
     }
@@ -1325,6 +1444,8 @@ enum WorkspaceUIAcceptance {
             guard let offset = manifest.entries.firstIndex(where: { $0.id == "fixture-\(index)" }) else {
                 throw CocoaError(.fileReadCorruptFile)
             }
+            try ProductionPlanningAcceptanceFixture.imageBytes(index: index == 492 ? 0 : 1)
+                .write(to: project.appendingPathComponent("media/fixture-\(index).png"))
             var input = GenerationInput(prompt: "Synthetic historical provenance fixture", model: "native-image-fixture",
                 duration: 0, aspectRatio: "16:9")
             input.generationPackageID = String(repeating: "0", count: 64)
@@ -2049,7 +2170,8 @@ enum WorkspaceUIAcceptance {
 
     private static func defaultPanelWidthsAreValid(
         workspace: EditorViewModel.WorkspaceFocus,
-        frames: [String: NSRect]
+        frames: [String: NSRect],
+        mediaImageSelected: Bool = false
     ) -> Bool {
         let tolerance = AppTheme.Spacing.md
         func matches(_ panel: String, _ width: CGFloat) -> Bool {
@@ -2059,11 +2181,17 @@ enum WorkspaceUIAcceptance {
         switch workspace {
         case .media:
             guard let library = frames["mediaPanel"], let folders = frames["mediaFoldersPanel"],
-                  let preview = frames["previewPanel"], let inspector = frames["inspectorPanel"] else { return false }
-            return matches("mediaFoldersPanel", AppTheme.Layout.mediaFolderTreeDefault)
-                && library.width >= AppTheme.Layout.previewMinWidth
-                && folders.maxX <= library.minX + tolerance
-                && library.maxX <= preview.minX + tolerance
+                  let inspector = frames["inspectorPanel"],
+                  matches("mediaFoldersPanel", AppTheme.Layout.mediaFolderTreeDefault),
+                  library.width >= AppTheme.Layout.previewMinWidth,
+                  folders.maxX <= library.minX + tolerance else { return false }
+            if mediaImageSelected {
+                return Set(frames.keys) == expectedPanels(for: .media).subtracting(["previewPanel"])
+                    && library.maxX <= inspector.minX && abs(library.height - inspector.height) <= tolerance
+                    && matches("inspectorPanel", AppTheme.Layout.producePreviewDefaultWidth)
+            }
+            guard let preview = frames["previewPanel"] else { return false }
+            return library.maxX <= preview.minX + tolerance
                 && abs(preview.minX - inspector.minX) <= tolerance
                 && matches("previewPanel", AppTheme.Layout.producePreviewDefaultWidth)
         case .edit:
