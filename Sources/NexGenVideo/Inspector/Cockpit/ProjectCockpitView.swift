@@ -67,9 +67,12 @@ struct ProjectCockpitView: View {
             ? ProductionCenterContent.resolve(hasPipeline: editor.hasProductionPipeline, tab: editor.cockpitTab,
                 showsPackSurface: selectedSurface != nil)
             : .phaseSurface
-        let futurePhase = shownPhase.flatMap(headerStatus) == .upcoming
+        let shownStatus = shownPhase.flatMap(headerStatus)
+        let futurePhase = shownStatus == .upcoming
+        let hostDecisionPending = editor.agentService.isComposerBlocked || editor.generationBatchCoordinator.pending != nil
+        let showsPhasePlaceholder = futurePhase || (shownPhase != "brief" && (shownStatus == .notStarted || shownStatus == .unreadable))
         let showsDock = production && ProductionCenterContent.showsDock(hasPipeline: editor.hasProductionPipeline && !futurePhase,
-            hostDecisionPending: editor.agentService.isComposerBlocked || editor.generationBatchCoordinator.pending != nil,
+            hostDecisionPending: hostDecisionPending,
             // Paid runs and generation batches keep their progress in the dock.
             shownPhaseWorking: editor.phaseWork(for: shownPhase) != nil
                 && ProductionCenterContent.showsWorkingState(tab: editor.cockpitTab, showsPackSurface: selectedSurface != nil)
@@ -80,10 +83,9 @@ struct ProjectCockpitView: View {
         let contentHeight = max(AppTheme.Spacing.none, geometry.size.height
             - AppTheme.Layout.workspaceHeaderHeight * interfaceScale - AppTheme.BorderWidth.thin)
         let sharedDockHeight = contentHeight * AppTheme.Layout.productionDockMaximumFraction
-        // A pending question is the next step, so its card may take space from the artifact.
         let noteOpen = shownPhase.map { editor.decisionNoteDraft(phase: $0, action: .changes).isOpen
             || editor.decisionNoteDraft(phase: $0, action: .direction).isOpen } ?? false
-        let dockMaximumHeight = (dialogOwnsDock || noteOpen)
+        let dockMaximumHeight = (dialogOwnsDock || noteOpen || (showsPhasePlaceholder && !hostDecisionPending))
             ? max(sharedDockHeight, contentHeight - AppTheme.Layout.productionSurfaceMinimumHeight * interfaceScale)
             : sharedDockHeight
         VStack(spacing: AppTheme.Spacing.none) {
@@ -140,8 +142,7 @@ struct ProjectCockpitView: View {
             Group {
                 if center == .startProduction {
                     ProductionStartView()
-                } else if production, let phase = shownPhase, let status = headerStatus(phase),
-                          status == .upcoming || (phase != "brief" && (status == .notStarted || status == .unreadable)) {
+                } else if production, showsPhasePlaceholder, let phase = shownPhase, let status = shownStatus {
                     phasePlaceholder(phase, status: status)
                 } else if let surface = selectedSurface {
                     packSurfaceView(surface)
