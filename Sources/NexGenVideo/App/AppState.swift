@@ -300,8 +300,14 @@ final class AppState {
                 try project.checkpointForProductionUpgrade()
                 let intent = try ProductionWorkflowRecoveryMigration.preview(projectURL: projectURL, sourceRoot: root,
                                                                              source: .core, target: .core)
-                guard confirm(message: "Start a new production workflow", informative: intent.explanation,
-                              action: "Start Production") else { return }
+                guard let window = project.windowForSheet, window.isVisible else { return }
+                let alert = confirmationAlert(message: "Start a new production workflow", informative: intent.explanation,
+                                              action: "Start Production")
+                let response = await withCheckedContinuation { continuation in
+                    alert.beginSheetModal(for: window) { continuation.resume(returning: $0) }
+                }
+                guard response == .alertFirstButtonReturn, window.isVisible,
+                      project.windowControllers.contains(where: { $0.window === window }) else { return }
                 guard editor.workingRoot == root, editor.openWorkingCopyKey == key,
                       project.fileURL == projectURL, productionUpgradeIsIdle(project, ownedMutation: lease, notifyUser: false),
                       editor.pipelinePhaseRunCoordinator.holdsMutation(projectRoot: phaseRoot, id: lease) else {
@@ -1261,13 +1267,17 @@ final class AppState {
     }
 
     private func confirm(message: String, informative: String, action: String) -> Bool {
+        confirmationAlert(message: message, informative: informative, action: action).runModal() == .alertFirstButtonReturn
+    }
+
+    private func confirmationAlert(message: String, informative: String, action: String) -> NSAlert {
         let alert = NSAlert()
         alert.alertStyle = .informational
         alert.messageText = message
         alert.accessoryView = Self.bodyText(informative)
         alert.addButton(withTitle: action)
         alert.addButton(withTitle: "Cancel")
-        return alert.runModal() == .alertFirstButtonReturn
+        return alert
     }
 
     /// The alert body as a label we own. `NSAlert.informativeText` hyphenates, which chops identifiers

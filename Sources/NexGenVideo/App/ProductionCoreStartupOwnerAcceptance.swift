@@ -75,7 +75,7 @@ enum ProductionCoreStartupOwnerAcceptance {
             try await driver.reveal(PipelinePanelView.startProductionProbeID, in: window)
             try driver.capture("before-explicit-enrollment", target: window)
             try await driver.click(PipelinePanelView.startProductionProbeID, in: window)
-            try await SettingsOwnerAcceptance.dialog("Start Production", driver: driver)
+            try await SettingsOwnerAcceptance.dialog("Start Production", driver: driver, parent: window)
             try await driver.wait("actual Core enrollment completed", seconds: 60) {
                 editor.declaredProductionContract == .current && editor.hasProductionPipeline
                     && editor.projectState?.nextPhaseName == "project_init" && !editor.productionStarting
