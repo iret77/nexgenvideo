@@ -370,20 +370,24 @@ struct SettingsRow<Accessory: View>: View {
     @Environment(\.interfaceScale) private var textScale
     let title: String
     let subtitle: String?
+    let isEmbedded: Bool
     let accessory: Accessory
 
     init(
         title: String,
         subtitle: String? = nil,
+        isEmbedded: Bool = false,
         @ViewBuilder accessory: () -> Accessory
     ) {
         self.title = title
         self.subtitle = subtitle
+        self.isEmbedded = isEmbedded
         self.accessory = accessory()
     }
 
     var body: some View {
-        SettingsRowLayout(minimumLabelWidth: AppTheme.ComponentSize.settingsRowLabelMinWidth * textScale) {
+        SettingsRowLayout(minimumLabelWidth: AppTheme.ComponentSize.settingsRowLabelMinWidth * textScale,
+                          gap: isEmbedded ? AppTheme.Spacing.sm : AppTheme.Spacing.lgXl) {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
                 Text(title)
                     .interfaceFont(size: AppTheme.Typography.ui)
@@ -398,13 +402,13 @@ struct SettingsRow<Accessory: View>: View {
             HStack(spacing: AppTheme.Spacing.sm) { accessory }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(AppTheme.Spacing.lgXl)
+        .padding(isEmbedded ? AppTheme.Spacing.none : AppTheme.Spacing.lgXl)
     }
 }
 
 struct SettingsRowLayout: Layout {
     let minimumLabelWidth: CGFloat
-    private let gap = AppTheme.Spacing.lgXl
+    let gap: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width.flatMap { $0.isFinite ? max(0, $0) : nil }

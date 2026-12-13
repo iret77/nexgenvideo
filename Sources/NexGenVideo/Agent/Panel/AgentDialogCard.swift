@@ -195,7 +195,7 @@ struct AgentDialogCard: View {
     }
 
     private func modelChoiceSection(_ section: AgentDialog.Section, rows: [ModelChoiceRow], shortlistIDs: [String]) -> some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.lgXl) {
             if !allModelsExpanded {
                 ForEach(shortlistIDs.compactMap { id in rows.first { $0.id == id } }) { row in
                     modelChoiceRow(row, sectionID: section.id)
@@ -227,7 +227,7 @@ struct AgentDialogCard: View {
 
     private func modelChoiceRow(_ row: ModelChoiceRow, sectionID: String) -> some View {
         let selected = choiceSelections[sectionID]?.contains(row.id) == true
-        return SettingsRow(title: row.title, subtitle: row.subtitle) {
+        return SettingsRow(title: row.title, subtitle: row.subtitle, isEmbedded: true) {
             Button(selected ? "Selected" : "Select") {
                 choiceSelections[sectionID] = [row.id]
             }
