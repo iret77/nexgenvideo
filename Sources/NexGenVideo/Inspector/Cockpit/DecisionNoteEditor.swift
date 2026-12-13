@@ -90,10 +90,9 @@ struct DecisionNoteEditor: View {
                         Text("The document changed since you wrote this. Review your note before sending.")
                             .foregroundStyle(AppTheme.Status.warningColor)
                     }
-                    AgentDialogTextField(placeholder: "Describe what you want the AI to do…", text: $draft.text, lines: 3...8)
+                    AgentDialogTextField(placeholder: "Describe what you want the AI to do…", text: $draft.text, lines: 3...8,
+                        accessibilityTitle: "Direction for \(phaseLabel)", acceptanceIdentifier: "production.note.field")
                         .focused($focused)
-                        .accessibilityLabel("Direction for \(phaseLabel)")
-                        .reviewAcceptanceProbe("production.note.field", text: draft.text)
                     if let message = draft.error ?? blockingReason {
                         Text(message).foregroundStyle(AppTheme.Status.warningColor)
                             .fixedSize(horizontal: false, vertical: true)
