@@ -98,7 +98,7 @@ struct PhaseDockCurrentPhaseView: View {
     private var settledMessage: String? {
         guard approves else { return layout.stable?.message }
         if postponed { return "Approval postponed. The AI will not ask again until you give new direction." }
-        return "\(versionedLabel ?? label) is ready. Edit it yourself or approve it when you are done."
+        return "Edit it yourself or approve it when you are done."
     }
 
     private var message: String {
@@ -274,12 +274,7 @@ struct PhaseApproveButton: View {
     var body: some View {
         Group {
             if inDecision {
-                Button(action: action) {
-                    HStack(spacing: AppTheme.Spacing.xs) {
-                        Image(systemName: "checkmark").accessibilityHidden(true)
-                        Text("Approve")
-                    }
-                }
+                Button("Approve", action: action)
             } else {
                 Button(action: action) {
                     Text("Approve")
