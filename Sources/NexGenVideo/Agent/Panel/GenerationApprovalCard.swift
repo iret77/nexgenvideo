@@ -39,6 +39,7 @@ struct GenerationApprovalCard<Content: View, Footer: View>: View {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
                     Label(title, systemImage: "sparkles")
                         .interfaceFont(size: AppTheme.Typography.reading, weight: AppTheme.FontWeight.semibold)
+                        .foregroundStyle(AppTheme.Text.primaryColor)
                         .fixedSize(horizontal: false, vertical: true)
                     if let subtitle {
                         Text(subtitle).interfaceFont(size: AppTheme.Typography.ui)
