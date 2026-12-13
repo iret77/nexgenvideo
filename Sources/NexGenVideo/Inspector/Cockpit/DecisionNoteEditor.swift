@@ -76,8 +76,15 @@ struct DecisionNoteEditor: View {
     var submit: () async -> Void
     @FocusState private var focused: Bool
     @State private var contentHeight: CGFloat?
+    @State private var actionsHeight: CGFloat?
     @Environment(\.generationDecisionMaximumHeight) private var availableHeight
     @Environment(\.interfaceScale) private var scale
+
+    private var editorHeight: CGFloat {
+        let limit = availableHeight ?? AppTheme.ComponentSize.agentDecisionMaxHeight * scale
+        guard let contentHeight, let actionsHeight else { return limit }
+        return min(limit, contentHeight + AppTheme.Spacing.sm + actionsHeight)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
@@ -103,7 +110,6 @@ struct DecisionNoteEditor: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { contentHeight = $0 }
             }
-            .frame(idealHeight: contentHeight, maxHeight: contentHeight)
             .scrollBounceBehavior(.basedOnSize)
             WrapLayout(spacing: AppTheme.Spacing.sm, trailingLastItem: true) {
                 Button("Cancel", action: cancel)
@@ -118,9 +124,10 @@ struct DecisionNoteEditor: View {
                     .reviewAcceptanceProbe("production.note.send", state: !draft.submitting && blockingReason == nil && !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { actionsHeight = $0 }
         }
         .interfaceFont(size: AppTheme.Typography.ui)
-        .frame(maxHeight: availableHeight ?? AppTheme.ComponentSize.agentDecisionMaxHeight * scale)
+        .frame(height: editorHeight)
         .onAppear { focused = true }
     }
 
