@@ -293,21 +293,30 @@ enum GenericNLEAcceptance {
         try await driver.waitForPresentation(of: window)
         let original = window.frame
         guard let viewport = window.contentView?.bounds.size else { throw GateBlocked("The plain editing window has no content.") }
-        var point = try titleBarDragPoint(in: window)
-        if point == nil, let visible = window.screen?.visibleFrame {
-            var wide = original
-            wide.size.width = min(visible.width, original.width + titleBarDragWidening)
-            wide.origin.x = max(visible.minX, min(original.minX, visible.maxX - wide.width))
-            window.setFrame(wide, display: true)
-            try await driver.waitForPresentation(of: window) { window.frame == wide }
-            point = try titleBarDragPoint(in: window)
-        }
-        guard let point else { throw GateBlocked("The title bar shows no empty area to drag at this scale.") }
-        let before = window.frame
         let delta = CGSize(width: 60, height: 40)
+        guard let visible = window.screen?.visibleFrame else { throw GateBlocked("The plain editing window has no screen.") }
+        var start = original
+        if try titleBarDragPoint(in: window) == nil {
+            start.size.width = min(visible.width - delta.width, original.width + titleBarDragWidening)
+        }
+        // Keep both ends of the drag on screen so the window server cannot clamp the measured travel.
+        start.origin.x = floor(visible.midX - (start.width + delta.width) / 2)
+        start.origin.y = ceil(visible.midY - (start.height - delta.height) / 2)
+        guard start.width >= original.width, visible.contains(start),
+              visible.contains(start.offsetBy(dx: delta.width, dy: -delta.height)) else {
+            throw GateBlocked("The screen cannot fit the full title bar drag.")
+        }
+        window.setFrame(start, display: true)
+        try await driver.waitForPresentation(of: window) { window.isKeyWindow && window.frame == start }
+        guard let point = try titleBarDragPoint(in: window) else {
+            throw GateBlocked("The title bar shows no empty area to drag at this scale.")
+        }
+        let before = window.frame
+        try driver.capture("title-bar-start", target: window)
         try await hidDrag(from: point, by: delta, window: window, driver: driver, titleBar: true)
         var observed = [String]()
-        defer { try? driver.record("title bar movement", fields: ["before": NSStringFromRect(before), "observed": observed]) }
+        defer { try? driver.record("title bar movement", fields: ["before": NSStringFromRect(before),
+            "visibleFrame": NSStringFromRect(visible), "observed": observed]) }
         // Quartz y grows downward, Cocoa y upward; the gesture may start after a few points of travel.
         try await driver.wait("title bar drag moves the window") {
             let frame = NSStringFromRect(window.frame)
