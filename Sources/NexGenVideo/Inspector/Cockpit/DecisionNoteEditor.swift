@@ -7,7 +7,7 @@ final class DecisionNoteDraft {
     let phase: String
     let action: Action
     var text = ""
-    var base = ""
+    private(set) var base: String?
     var isOpen = false
     var error: String?
     var submitting = false
@@ -15,12 +15,12 @@ final class DecisionNoteDraft {
     init(phase: String, action: Action) { self.phase = phase; self.action = action }
 
     func open(base: String) {
-        if text.isEmpty { self.base = base }
+        if self.base == nil || text.isEmpty { self.base = base }
         error = nil
         isOpen = true
     }
 
-    func accepted() { text = ""; error = nil; base = ""; isOpen = false }
+    func accepted() { text = ""; error = nil; base = nil; isOpen = false }
 }
 
 extension EditorViewModel {

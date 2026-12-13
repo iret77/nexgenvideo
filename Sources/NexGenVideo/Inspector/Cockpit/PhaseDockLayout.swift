@@ -46,9 +46,9 @@ struct PhaseDockLayout: Equatable {
                                           PipelineReadinessPresentation.message(for: .artifact, phase: phase)])
     }
 
-    func reservedMessages(showing text: String) -> [String] {
-        guard let stable else { return placeholderMessages }
-        return text == stable.message ? [] : [stable.message]
+    func reservedMessages(showing text: String, settledMessage: String? = nil) -> [String] {
+        guard let message = settledMessage ?? stable?.message else { return placeholderMessages }
+        return text == message ? [] : [message]
     }
 }
 
@@ -92,19 +92,28 @@ struct PhaseDockCurrentPhaseView: View {
     static let workingMessage = "Approval is available when the AI finishes."
 
     private var label: String { PhaseDisplay.label(phase) }
-    private var approveTitle: String { "Approve \(label)?" }
     private var continueTitle: String { "Continue \(label)?" }
     private var approves: Bool { layout.stable?.approves == true }
 
+    private var settledMessage: String? {
+        guard approves else { return layout.stable?.message }
+        if postponed { return "Approval postponed. The AI will not ask again until you give new direction." }
+        return "\(versionedLabel ?? label) is ready. Edit it yourself or approve it when you are done."
+    }
+
+    private var message: String {
+        if let activity { return activity }
+        guard showsActions else { return Self.workingMessage }
+        return layout.settling ? layout.message : settledMessage ?? layout.message
+    }
+
     var body: some View {
-        let text = activity ?? (showsActions && approves
-            ? postponed ? "Approval postponed. The AI will not ask again until you give new direction."
-                : "\(versionedLabel ?? label) is ready. Edit it yourself or approve it when you are done."
-            : showsActions ? layout.message : Self.workingMessage)
+        let text = message
+        let reserved = layout.reservedMessages(showing: text, settledMessage: settledMessage)
         DecisionBar(systemImage: !showsActions ? "sparkles" : layout.stable?.artifact.diagnostic != nil ? "exclamationmark.triangle" : approves ? "person.crop.circle.badge.checkmark" : "arrow.forward.circle",
                     tint: showsActions && layout.stable?.artifact.diagnostic != nil ? AppTheme.Status.errorColor : showsActions && approves ? AppTheme.Status.warningColor : palette.accent,
-                    title: title, reservedTitles: showsActions && layout.stable == nil ? [approveTitle, continueTitle] : []) {
-            PhaseDockMessage(text: text)
+                    title: title, reservedTitles: showsActions && layout.stable == nil ? [continueTitle] : []) {
+            PhaseDockMessage(text: text, reserved: showsActions ? reserved : [])
                 .background { PipelineAcceptanceProbe(part: "dock.reason", text: text) }
             if let sendBlockReason { Text(sendBlockReason).foregroundStyle(AppTheme.Text.secondaryColor) }
         } details: {
@@ -144,7 +153,7 @@ struct PhaseDockCurrentPhaseView: View {
                 .reviewAcceptanceProbe(stable.artifact == .missing || stable.artifact.diagnostic != nil ? "production.direction" : "production.changes", state: !layout.settling && controlsReady && sendBlockReason == nil)
         } else {
             // No result yet: keep the actions' space without offering one.
-            PhaseApproveButton(phase: phase, enabled: false, probed: false, inDecision: true, action: {}).hidden()
+            Button("Request changes…") {}.disabled(true).hidden()
         }
     }
 

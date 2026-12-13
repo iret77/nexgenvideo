@@ -1102,6 +1102,12 @@ struct WorkflowToolsTests {
         defer { try? FileManager.default.removeItem(at: cleanup) }
         try writeApprovableBible(dataRoot: root)
         _ = try writeMeasuredAnalysis(dataRoot: root)
+        _ = try h.executor.writeAnalysisInterpretationTool(h.editor, [
+            "project_dir": root.path, "tempo_multiplier": 1.0,
+            "section_labels": [["index": 0, "label": "intro", "confidence": 1.0],
+                               ["index": 1, "label": "verse", "confidence": 1.0]],
+            "anomalies": [], "overall_character": "A measured opening followed by a verse.",
+        ])
         let binding = try activateLegacyLocations(dataRoot: root)
         defer { PhaseContractStore.remove(packID: binding.id) }
         var board = try #require(try StoryboardStore.load(dataRoot: root))
@@ -1438,11 +1444,15 @@ struct WorkflowToolsTests {
             declaredPack: "musicvideo",
             declaredBinding: binding,
             executionCoordinator: h.editor.pipelinePhaseRunCoordinator
-        ).approval
-        #expect(!nativeReadiness.isReady)
-        #expect(nativeReadiness.blocker?.contains("no analysis artifact") == true)
-        let userMessage = try #require(nativeReadiness.userMessage)
-        #expect(userMessage.contains("artifact"))
+        )
+        #expect(!nativeReadiness.approval.isReady)
+        #expect(nativeReadiness.approval.blocker?.contains("no analysis artifact") == true)
+        #expect(nativeReadiness.artifact == .missing)
+        let dock = PhaseDockReadiness(phase: "analysis", mutation: .ready, approval: nativeReadiness.approval,
+                                      artifact: nativeReadiness.artifact)
+        #expect(!dock.approves)
+        let userMessage = dock.message
+        #expect(userMessage == "The AI analyses the approved track for the production. Paid generation asks for your approval separately.")
         #expect(!userMessage.contains(dataRoot.path))
         #expect(!userMessage.contains("run_phase"))
         do {
@@ -1455,7 +1465,7 @@ struct WorkflowToolsTests {
             )
             Issue.record("Native approval ignored its blocked readiness")
         } catch let error as NativeGateWriter.WriteError {
-            #expect(error.localizedDescription == nativeReadiness.blocker)
+            #expect(error.localizedDescription == nativeReadiness.approval.blocker)
         } catch {
             Issue.record("Native approval exposed an unexpected error type: \(error)")
         }
