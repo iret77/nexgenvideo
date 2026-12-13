@@ -142,14 +142,20 @@ def history_evidence(row, output, scale):
         return False, []
     stored = [json.loads(path.read_bytes()) for path in (sample / "chat").glob("*.json")]
     long_session = max(stored, key=lambda record: len(record["messages"]))
+    short_session = min(stored, key=lambda record: len(record["messages"]))
     stored_words = [message["id"].upper() for message in long_session["messages"]
                     if (message.get("userPresentation") or {}).get("typedText") == "Seedance oder Minimax H3?"]
     if len(stored_words) != 1 or directions[0]["id"].upper() in stored_words:
         return False, []
     progress = json.loads((root / (name + ".json")).read_text())
     clicks = [item["id"] for item in progress["interactions"] if item.get("kind") == "pointer"]
+    short_clicks = ["agent.decision.words." + message["id"].upper() for message in short_session["messages"]
+                    if (message.get("userPresentation") or {}).get("typedText")]
     if ("agent.decision.words." + directions[0]["id"].upper() not in clicks
             or "agent.decision.words." + stored_words[0] not in clicks
+            or "agent.history.select." + short_session["id"].upper() not in clicks
+            or not all(item in clicks for item in short_clicks)
+            or clicks.count("treatment.finding.endingTurn.closing") != 2
             or "agent.diagnostics.copy" not in clicks or "agent.decisions.phase.brief" not in clicks):
         return False, []
     transcript = json.loads((root / "actual-transcript.json").read_text())
@@ -161,7 +167,9 @@ def history_evidence(row, output, scale):
     if (progress.get("failure") is not None
             or not all(sum(image.endswith("-" + suffix + ".png") for image in images) == 1 for suffix in (
                 "focused-diagnostics-960", "phase-decisions-960", "earlier-session-words",
-                "stored-session-direction", "stored-session-diagnostics"))):
+                "stored-session-direction", "stored-session-diagnostics", "stored-earlier-session",
+                "stored-treatment-v1-findings", "stored-treatment-v1-coda", "stored-treatment-v2-findings",
+                "stored-treatment-v2-coda"))):
         return False, []
     return True, [directory + "/" + image for image in images]
 

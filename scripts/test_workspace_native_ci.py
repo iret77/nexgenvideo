@@ -76,6 +76,9 @@ class NativeQualificationTests(unittest.TestCase):
         directory.mkdir(exist_ok=True)
         sample = prepare(self.root, 1.5)
         sessions = [json.loads(path.read_bytes()) for path in (sample / "chat").glob("*.json")]
+        short = min(sessions, key=lambda session: len(session["messages"]))
+        short_clicks = ["agent.decision.words." + message["id"].upper() for message in short["messages"]
+                        if (message.get("userPresentation") or {}).get("typedText")]
         stored_words_id, = [message["id"].upper() for session in sessions for message in session["messages"]
                             if (message.get("userPresentation") or {}).get("typedText") == "Seedance oder Minimax H3?"]
         words_id = "00000000-0000-0000-0000-000000000001"
@@ -96,12 +99,15 @@ class NativeQualificationTests(unittest.TestCase):
                       for id_, failed in [("rejected-treatment", True), ("retried-treatment", False)]]
         (directory / "actual-transcript.json").write_text(json.dumps(transcript))
         images = ["fixture-" + name + ".png" for name in ("focused-diagnostics-960", "phase-decisions-960",
-                  "earlier-session-words", "stored-session-direction", "stored-session-diagnostics")]
+                  "earlier-session-words", "stored-session-direction", "stored-session-diagnostics",
+                  "stored-earlier-session", "stored-treatment-v1-findings", "stored-treatment-v1-coda",
+                  "stored-treatment-v2-findings", "stored-treatment-v2-coda")]
         for image in images:
             (directory / image).write_bytes(b"\x89PNG\r\n\x1a\n" + b"fixture" * 200)
         progress = {"screenshots": images, "interactions": [{"kind": "pointer", "id": id_} for id_ in (
             "agent.decisions.phase.brief", "agent.diagnostics.copy", "agent.decision.words." + words_id,
-            "agent.decision.words." + stored_words_id)]}
+            "agent.decision.words." + stored_words_id, "agent.history.select." + short["id"].upper(), *short_clicks,
+            "treatment.finding.endingTurn.closing", "treatment.finding.endingTurn.closing")]}
         (directory / "production-activity-history.json").write_text(json.dumps(progress))
         return {"event": "production-activity-history", "viewport": "960pt", "scale": 1.5}
 
