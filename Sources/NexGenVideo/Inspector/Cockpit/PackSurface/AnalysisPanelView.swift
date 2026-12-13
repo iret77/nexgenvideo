@@ -123,19 +123,20 @@ struct DeclarativePackSurfaceView: View {
     }
 
     private func loadedPanel(_ loaded: LoadedSurface) -> some View {
-        loadedBody(loaded)
-            .overlay {
-                if let analysis = loaded.analysis,
-                   let progress = AnalysisRemeasurementPresentation.current(
-                    execution: editor.pipelinePhaseExecution.snapshot,
-                    dataRoot: editor.workingRoot.flatMap {
-                        NativeCockpitReader.dataRoot(of: $0)
-                    },
-                    fallbackTrackName: analysis.trackName
-                ) {
-                    remeasurementOverlay(progress)
-                }
+        VStack(spacing: AppTheme.Spacing.none) {
+            loadedBody(loaded)
+            if let analysis = loaded.analysis,
+               let progress = AnalysisRemeasurementPresentation.current(
+                execution: editor.pipelinePhaseExecution.snapshot,
+                dataRoot: editor.workingRoot.flatMap { NativeCockpitReader.dataRoot(of: $0) },
+                fallbackTrackName: analysis.trackName
+            ) {
+                remeasurementProgress(progress)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, AppTheme.Spacing.lg)
+                    .padding(.vertical, AppTheme.Spacing.sm)
             }
+        }
     }
 
     @ViewBuilder
@@ -545,61 +546,41 @@ struct DeclarativePackSurfaceView: View {
         )
     }
 
-    private func remeasurementOverlay(
-        _ progress: AnalysisRemeasurementPresentation
-    ) -> some View {
-        VStack {
-            Spacer()
-            VStack(spacing: AppTheme.Spacing.smMd) {
-                Image(systemName: "music.note")
-                    .interfaceFont(size: AppTheme.Typography.title)
-                    .foregroundStyle(AppTheme.Accent.timecodeColor)
-                Text("Re-measuring \(progress.trackName)")
-                    .reviewAcceptanceProbe("analysis.remeasure", text: progress.trackName)
-                    .interfaceFont(
-                        size: AppTheme.Typography.ui,
-                        weight: AppTheme.FontWeight.semibold
-                    )
-                    .foregroundStyle(AppTheme.Text.primaryColor)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Text("A new analysis is running; the last-known grid stays until it completes.")
-                    .interfaceFont(size: AppTheme.Typography.ui)
-                    .foregroundStyle(AppTheme.Text.secondaryColor)
-                    .multilineTextAlignment(.center)
-                if progress.totalUnitCount > 0 {
-                    ProgressView(
-                        value: Double(progress.completedUnitCount),
-                        total: Double(progress.totalUnitCount)
-                    )
-                    .progressViewStyle(.linear)
-                    .tint(AppTheme.Accent.timecodeColor)
-                    Text(AgentStageProgress(completed: progress.completedUnitCount,
-                        total: progress.totalUnitCount)?.label ?? "")
+    private func remeasurementProgress(_ progress: AnalysisRemeasurementPresentation) -> some View {
+        VStack(spacing: AppTheme.Spacing.sm) {
+            Text("Re-measuring \(progress.trackName)")
+                .reviewAcceptanceProbe("analysis.remeasure", text: progress.trackName)
+                .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
+                .foregroundStyle(AppTheme.Text.primaryColor)
+                .lineLimit(2)
+                .truncationMode(.middle)
+            Text("The grid shows the previous analysis until this one finishes.")
+                .interfaceFont(size: AppTheme.Typography.ui)
+                .foregroundStyle(AppTheme.Text.secondaryColor)
+            if progress.totalUnitCount > 0 {
+                HStack(spacing: AppTheme.Spacing.smMd) {
+                    ProgressView(value: Double(progress.completedUnitCount), total: Double(progress.totalUnitCount))
+                        .progressViewStyle(.linear)
+                        .tint(AppTheme.Accent.timecodeColor)
+                    Text(AgentStageProgress(completed: progress.completedUnitCount, total: progress.totalUnitCount)?.label ?? "")
                         .interfaceFont(size: AppTheme.Typography.metadata).monospacedDigit()
                         .foregroundStyle(AppTheme.Text.tertiaryColor)
-                } else {
-                    ProgressView()
-                        .controlSize(.small)
+                        .fixedSize()
                 }
+            } else {
+                ProgressView().controlSize(.small)
             }
-            .padding(AppTheme.Spacing.lg)
-            .frame(maxWidth: AppTheme.ComponentSize.packSurfaceProgressMaxWidth)
-            .reviewAcceptanceProbe("analysis.remeasure.progress")
-            .background(AppTheme.Background.raisedColor)
-            .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.md))
-            .overlay(
-                RoundedRectangle(cornerRadius: AppTheme.Radius.md)
-                    .strokeBorder(
-                        AppTheme.Border.subtleColor,
-                        lineWidth: AppTheme.BorderWidth.hairline
-                    )
-            )
-            Spacer()
         }
-        .padding(AppTheme.Spacing.lg)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(AppTheme.Background.overlayColor.opacity(AppTheme.Opacity.medium))
+        .multilineTextAlignment(.center)
+        .padding(AppTheme.Spacing.md)
+        .frame(maxWidth: AppTheme.ComponentSize.packSurfaceProgressMaxWidth)
+        .reviewAcceptanceProbe("analysis.remeasure.progress")
+        .background(AppTheme.Background.raisedColor)
+        .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.md))
+        .overlay(
+            RoundedRectangle(cornerRadius: AppTheme.Radius.md)
+                .strokeBorder(AppTheme.Border.subtleColor, lineWidth: AppTheme.BorderWidth.hairline)
+        )
         .allowsHitTesting(false)
     }
 
