@@ -121,6 +121,13 @@ def owner_planning_evidence(row, generated):
         return False
 
 
+def valid_review_binding(row):
+    return (row.get("approvalState") == "approved" and sha256_string(row.get("approvalSHA256"))
+            and row.get("openedFromPhase") == ("brief" if row["phase"] == "project_init" else "project_init")
+            and (row.get("phase") == "project_init" or (
+                row.get("artifactSHA256") == row["approvalSHA256"] and sha256_string(row.get("lineageSHA256")))))
+
+
 def valid_native_gate_evidence(rows):
     if (not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows)
         or [row.get("phase") for row in rows] != MUSICVIDEO_PHASES):
@@ -130,7 +137,7 @@ def valid_native_gate_evidence(rows):
         if (row.get("nextPhase") != next_phase or row.get("handoffPhase") != next_phase
             or row.get("openedFromPhase") not in MUSICVIDEO_PHASES or row.get("openedFromPhase") == row["phase"]
             or row.get("selectedPhaseAfter") != ("render" if next_phase == "complete" else next_phase)
-            or row.get("controlID") != "agent.gate.approve" or row.get("openControlID") != "agent.gate.open"
+            or row.get("controlID") != "agent.gate.approve" or row.get("openControlID") != "agent.gate.show-phase" or not valid_review_binding(row)
             or row.get("surface") != "production"
             or row.get("artifactTitle") != MUSICVIDEO_ARTIFACTS[index]
             or not isinstance(row.get("blockedReason"), str) or not row["blockedReason"].strip()
@@ -1233,6 +1240,8 @@ def valid_v2_gates(rows, kind):
     for index, row in enumerate(rows):
         next_phase = expected[index + 1] if index + 1 < len(expected) else "complete"
         if (row.get("nextPhase") != next_phase or row.get("approvedPersisted") is not True or row.get("handoffHidden") is not True
+            or row.get("approvalState") != "approved" or not sha256_string(row.get("artifactSHA256"))
+            or (row["phase"] != "project_init" and not sha256_string(row.get("lineageSHA256")))
             or not all(sha256_string(row.get(key)) for key in ("gatesBeforeSHA256", "gatesAfterSHA256"))
             or row["gatesBeforeSHA256"] == row["gatesAfterSHA256"]):
             return False
@@ -1240,7 +1249,7 @@ def valid_v2_gates(rows, kind):
             if (row.get("artifactTitle") != V2_ARTIFACTS[index]
                 or row.get("handoffPhase") != next_phase or row.get("surface") != "production"
                 or row.get("selectedPhaseAfter") != ("render" if next_phase == "complete" else next_phase)
-                or row.get("controlID") != "agent.gate.approve" or row.get("openControlID") != "agent.gate.open"
+                or row.get("controlID") != "agent.gate.approve" or row.get("openControlID") != "agent.gate.show-phase" or not valid_review_binding(row)
                 or row.get("openedFromPhase") not in expected or row["openedFromPhase"] == row["phase"]
                 or not all(row.get(key) is True for key in ("blockedBeforeApproval", "readyBeforeClick", "handoffHidden"))
                 or not row.get("blockedReason") or not sha256_string(row.get("artifactSHA256"))

@@ -33,9 +33,10 @@ def owner_fixture(output, scale=1.0, kind="musicvideo"):
             "gatesBeforeSHA256": "b" * 64, "gatesAfterSHA256": "c" * 64,
             "artifactTitle": TITLES[PHASES.index(phase)], "handoffPhase": following, "surface": "production",
             "selectedPhaseAfter": "render" if following == "complete" else following,
-            "controlID": "agent.gate.approve", "openControlID": "agent.gate.open",
+            "controlID": "agent.gate.approve", "openControlID": "agent.gate.show-phase",
             "openedFromPhase": "brief" if phase == "project_init" else "project_init",
             "blockedBeforeApproval": True, "readyBeforeClick": True, "blockedReason": "Required artifact is absent",
+            "approvalState": "approved", "approvalSHA256": "a" * 64, "lineageSHA256": "e" * 64,
             "artifactSHA256": "a" * 64, "packagedInstructions": following != "complete",
             "handoffInstructionsSHA256": None if following == "complete" else "d" * 64,
             "handoffTurnID": f"00000000-0000-4000-8000-{index:012d}",
@@ -246,6 +247,15 @@ class V2OwnerEvidenceTests(unittest.TestCase):
                     changed = copy.deepcopy(rows)
                     changed[0]["nativeGateApprovals"].pop(index)
                     self.assertFalse(owner_evidence(changed, self.output, scale, kind)[0])
+
+    def test_musicvideo_approval_requires_the_shown_phase_and_bound_revision(self):
+        rows = self.fixture(kind="musicvideo")
+        for key, value in (("openControlID", "agent.gate.open"), ("openedFromPhase", "brief"),
+                           ("approvalState", "needs_revision"), ("approvalSHA256", "d" * 64), ("lineageSHA256", None)):
+            with self.subTest(key=key):
+                changed = copy.deepcopy(rows)
+                changed[0]["nativeGateApprovals"][-1][key] = value
+                self.assertFalse(owner_evidence(changed, self.output, 1.0, "musicvideo")[0])
 
     def test_sketch_approval_cannot_be_preceded_by_an_unrelated_generation(self):
         for kind in ("core", "musicvideo"):

@@ -20,6 +20,8 @@ def fixture(root, scale=1, analysis_gate=None):
     key = json.loads(settings_path.read_bytes())['id']
     old_analysis = put('old-analysis.json', dict(project='Native Music Video', song_sha256=sha, generated='before'))
     new_analysis = put('new-analysis.json', dict(project='Native Music Video', song_sha256=sha, generated='after'))
+    lineage = put('lineage.json', dict(schema='pipeline_lineage/v1', project='Native Music Video',
+        phases=dict(analysis=dict(input_fingerprint=sha, artifact_fingerprint='c' * 64))))
     clock = dict(ticksPerSecond=30, fpsNumerator=30, fpsDenominator=1)
     selection = dict(schema='playback-range-selection/v1', id='old', projectID='Native Music Video', workflowID='musicvideo.pipeline.v2',
         audio=dict(sha256=sha), analysis=old_analysis, timebase=clock, audioDurationTicks=240, kind='excerpt', startTicks=0, durationTicks=120)
@@ -30,28 +32,37 @@ def fixture(root, scale=1, analysis_gate=None):
         audioDurationTicks=240, analysis=new_analysis, timebase=clock, header=dict(inputs=[new])))
     native_applied = put('native-applied.json', json.loads((root / applied['retained']).read_bytes()))
     applied['path'] = native_applied['path'] = 'brief/playback-range.v1.json'
-    gates = {name: put(name + '.yaml', dict(gates=dict(analysis=dict(approved=value))))
+    gates = {name: put(name + '.yaml', dict(gates=dict(analysis=dict(approved=value,
+        state='approved' if value else 'pending', approved_by='user' if value else None))))
         for name, value in [('before', True), ('rewound', False), ('approved', True)]}
     images = ['actual-' + name + '.png' for name in ('excerpt', 'blocked', 'ready', 'approved', 'stale', 'applied')]
     historical = ['old-blocked.png', 'old-ready.png', 'old-approved.png']
     for name in images + historical: (root / name).write_bytes(b'\x89PNG\r\n\x1a\n' + b'only unit data' * 100)
-    first = dict(phase='analysis', artifactSHA256=old_analysis['sha256'], handoffTurnID='first', screenshots=historical,
+    review = dict(phase='analysis', approvalState='approved', openedFromPhase='project_init', openControlID='agent.gate.show-phase',
+        controlID='agent.gate.approve', handoffPhase='brief', packagedInstructions=True, handoffHidden=True,
+        handoffInstructionsSHA256='d' * 64)
+    first = dict(review, artifactSHA256=old_analysis['sha256'], approvalSHA256=old_analysis['sha256'], lineageSHA256='e' * 64,
+        handoffTurnID='first', screenshots=historical,
         blockedBeforeApproval=True, readyBeforeClick=True, approvedPersisted=True)
-    second = dict(analysis_gate or {}, phase='analysis', nextPhase='brief', artifactSHA256=new_analysis['sha256'],
+    second = dict({**review, **(analysis_gate or {})}, nextPhase='brief', artifactSHA256=new_analysis['sha256'],
+        approvalSHA256=new_analysis['sha256'], lineageSHA256=lineage['sha256'], gatesBeforeSHA256=gates['rewound']['sha256'],
         handoffTurnID=analysis_gate['handoffTurnID'] if analysis_gate else 'second',
         screenshots=images[1:4], gatesAfterSHA256=gates['approved']['sha256'], handoffPhase='brief', handoffHidden=True,
         blockedBeforeApproval=True, readyBeforeClick=True, approvedPersisted=True)
-    observation = dict(projectKey=key, viewport=dict(width=960, height=640, textScale=scale), sameSourceSHA256=sha,
+    note = 'Measure the current song again and update the analysis.'
+    observation = dict(currentLineage=lineage, reanalysisNote=note, reanalysisHidden=True, projectKey=key, viewport=dict(width=960, height=640, textScale=scale), sameSourceSHA256=sha,
         oldSelection=old, currentSelection=new, oldAnalysis=old_analysis, currentAnalysis=new_analysis, appliedRange=applied, appliedRangeFromUI=native_applied,
         beforeRewind=gates['before'], afterRewind=gates['rewound'], afterApproval=gates['approved'],
         firstApproval=first, secondApproval=second, currentAnalysisGateReplacesEarlierApproval=True,
-        liveAgent=False, liveAnalyzerQualityClaim=False, reanalysisRequest=['Continue analysis'], reanalysisResultIsError=False)
+        liveAgent=False, liveAnalyzerQualityClaim=False, reanalysisRequest=['Revise the current analysis\n' + note + '\nEnd of user direction.'], reanalysisResultIsError=False)
     def click(identifier): return dict(kind='pointer', id=identifier)
     events = [dict(kind='text', field=dict(id='playback-range.' + name, actual=value, commitInput='Tab', fontPointSize=13 * scale))
               for name, value in [('start', '0'), ('end', '4')]]
     events += [click('playback-range.apply'), click('pipeline.overview.select.analysis'), click('pipeline.overview.dock.revise'),
         dict(kind='verified-state', label='native-dialog-pointer', evidence=dict(title='Rewind to Audio Analysis')),
-        click('pipeline.overview.dock.continue'), click('agent.gate.approve'),
+        click('pipeline.overview.select.analysis'), click('production.changes'),
+        dict(kind='text', field=dict(id='production.note.field', actual=note)), click('production.note.send'),
+        click('pipeline.overview.select.project_init'), click('agent.gate.show-phase'), click('agent.gate.approve'),
         dict(kind='verified-state', label='actual stale playback selection refused', evidence=dict(oldSelectionSHA256=old['sha256'],
             analysisSHA256=new_analysis['sha256'], kind='fullSong', requiresConfirmation=True, materializeRefused=True, applyEnabled=True)),
         click('playback-range.apply'), dict(kind='verified-state', label='native range reanalysis confirmed', evidence=observation)]
@@ -88,7 +99,7 @@ class PlaybackReanalysisEvidenceTests(unittest.TestCase):
 
     def test_explicit_apply_and_current_gate_join_required(self):
         for fault in ('missing-apply', 'apply-before-reapproval', 'old-gate', 'wrong-scale', 'late-keyboard', 'early-observation', 'wrong-viewport',
-                      'revise-without-selection'):
+                      'revise-without-selection', 'legacy-open', 'other-note', 'lost-lineage', 'no-direction'):
             with self.subTest(fault=fault), TemporaryDirectory() as temp:
                 root = Path(temp); result, gates = fixture(root)
                 if fault == 'missing-apply': result['interactions'].pop(-2)
@@ -98,6 +109,10 @@ class PlaybackReanalysisEvidenceTests(unittest.TestCase):
                 elif fault == 'early-observation': result['interactions'].insert(0, result['interactions'].pop())
                 elif fault == 'wrong-viewport': result['interactions'][-1]['evidence']['viewport']['textScale'] = 1.5
                 elif fault == 'revise-without-selection': result['interactions'].pop(3)
+                elif fault == 'legacy-open': result['interactions'][-5]['id'] = 'agent.gate.open'
+                elif fault == 'other-note': result['interactions'][-1]['evidence']['reanalysisRequest'] = ['Continue analysis']
+                elif fault == 'lost-lineage': gates[0]['lineageSHA256'] = 'f' * 64
+                elif fault == 'no-direction': result['interactions'][7]['id'] = 'pipeline.overview.dock.continue'
                 write_result(root, result)
                 with self.assertRaises(ValueError): validate(root, gates, 1.5 if fault == 'wrong-scale' else 1)
 

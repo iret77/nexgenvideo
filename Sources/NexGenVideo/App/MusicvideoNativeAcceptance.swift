@@ -12,6 +12,9 @@ enum MusicvideoNativeAcceptance {
         let artifactTitle: String
         let openedFromPhase: String
         let artifactSHA256: String
+        let approvalSHA256: String
+        let lineageSHA256: String?
+        let approvalState: String
         let gatesBeforeSHA256: String
         let gatesAfterSHA256: String
         let blockedReason: String
@@ -79,6 +82,45 @@ enum MusicvideoNativeAcceptance {
         }
     }
 
+    static func offersShow(_ approval: GateApproval, from other: String, editor: EditorViewModel, window: NSWindow) -> Bool {
+        editor.workspaceFocus == .production && editor.shownProductionPhase == other && other != approval.phase
+            && editor.agentService.pendingGateApproval?.id == approval.id
+            && editor.agentService.gateBindingIsCurrent(approval)
+            && WorkspaceUIAcceptance.probeState(identifier: "agent.gate.show-phase", in: window) == true
+            && WorkspaceUIAcceptance.probeText(identifier: "agent.gate.show-phase", in: window) == approval.phaseLabel
+            && ["agent.gate.approve", "agent.gate.changes", "agent.gate.decline"].allSatisfy {
+                WorkspaceUIAcceptance.probeFrame(identifier: $0, in: window) == nil
+            }
+    }
+
+    static func showsReview(_ approval: GateApproval, title: String, editor: EditorViewModel, window: NSWindow) -> Bool {
+        editor.workspaceFocus == .production && editor.shownProductionPhase == approval.phase
+            && editor.agentService.pendingGateApproval?.id == approval.id
+            && editor.agentService.gateBindingIsCurrent(approval)
+            && WorkspaceUIAcceptance.probeText(identifier: "production.artifact", in: window) == title
+            && WorkspaceUIAcceptance.probeFrame(identifier: "agent.gate.show-phase", in: window) == nil
+            && WorkspaceUIAcceptance.probeText(identifier: "agent.gate.decline", in: window) == "Later"
+            && ["agent.gate.approve", "agent.gate.changes", "agent.gate.decline"].allSatisfy {
+                WorkspaceUIAcceptance.probeState(identifier: $0, in: window) == true
+            }
+    }
+
+    static func verifiedApproval(_ approval: GateApproval, persisted: Gates, root: URL,
+                                 service: AgentService, priorMessages: Set<UUID>) throws -> GateArtifactFingerprint {
+        let gate = persisted.get(approval.phase)
+        let records = service.messages.filter { !priorMessages.contains($0.id) }
+            .flatMap(\.hostStateRecords).filter { $0.state == .approved }
+        guard service.pendingGateApproval == nil, service.gateApprovalError == nil,
+              gate.approved, gate.state == .approved, gate.approvedBy == "user", gate.notes == approval.notes,
+              let fingerprint = approval.artifactFingerprint, fingerprint.matches(dataRoot: root),
+              fingerprint.phase == approval.phase, approval.phase == "project_init" || fingerprint.lineageSHA256 != nil,
+              records.count == 1, records[0].phase == approval.phase, records[0].note == nil,
+              records[0].currentSHA256 == fingerprint.sha256 else {
+            throw FullflowAcceptanceFixture.Failure("The stored \(approval.phase) approval did not match the reviewed bytes, lineage and user decision.")
+        }
+        return fingerprint
+    }
+
     static func approve(_ phase: String, editor: EditorViewModel, evidenceURL: URL,
                         awaitHandoff: Bool = true) async throws -> GateEvidence {
         let legacyOrder = ["project_init", "analysis", "brief", "production_design", "treatment", "storyboard",
@@ -144,56 +186,93 @@ enum MusicvideoNativeAcceptance {
         let window = try Self.window(for: editor)
         window.makeKeyAndOrderFront(nil)
         let controlID = "agent.gate.approve"
-        try await waitFor("approval enabled") { WorkspaceUIAcceptance.probeState(identifier: controlID, in: window) == true }
         let otherPhase = phase == "project_init" ? "brief" : "project_init"
         try await click("pipeline.overview.select.\(otherPhase)", in: window, requiringEnabled: false)
-        try await waitFor("select \(otherPhase)") { editor.productionSelectedPhase == otherPhase }
-        try await click("agent.gate.open", in: window)
-        try await waitFor("open \(expectedTitle)") {
-            editor.workspaceFocus == .production && editor.productionSelectedPhase == phase
-                && WorkspaceUIAcceptance.probeText(identifier: "production.artifact", in: window) == expectedTitle
+        try await waitFor("Show \(phase) only from \(otherPhase)") {
+            offersShow(approval, from: otherPhase, editor: editor, window: window)
         }
-        guard let host = window.contentView,
+        try await click("agent.gate.show-phase", in: window)
+        try await waitFor("review \(expectedTitle)", seconds: hostJobSeconds) {
+            showsReview(approval, title: expectedTitle, editor: editor, window: window) && hostSettled(window)
+        }
+        guard try Data(contentsOf: root.appendingPathComponent(PipelineLayout.gatesFile)) == before,
+              let host = window.contentView,
               WorkspaceUIAcceptance.visibleProbe(identifier: "production.artifact", in: window, containedBy: host.bounds) else {
-            throw FullflowAcceptanceFixture.Failure("Open did not reveal the actual \(phase) artifact surface.")
+            throw FullflowAcceptanceFixture.Failure("Show did not reveal the actual \(phase) artifact surface.")
         }
         let artifact = try currentArtifact(phase: phase, root: root, approval: approval)
         let original = try Data(contentsOf: artifact)
         let held = FileManager.default.temporaryDirectory.appendingPathComponent("gate-held-\(UUID().uuidString)")
-        try FileManager.default.moveItem(at: artifact, to: held)
+        let scale = UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey)
+        let scaleLabel = Int((scale > 0 ? scale : AppTheme.Typography.standardScale) * 100)
+        let prefix = "scale-\(scaleLabel)-native-gate-\(phase)-\(UUID().uuidString)"
+        func requireVisible(_ id: String, enabled: Bool) async throws {
+            guard await WorkspaceUIAcceptance.revealProbe(id, in: window),
+                  let dock = WorkspaceUIAcceptance.probeFrame(identifier: "production.dock", in: window),
+                  host.bounds.contains(dock),
+                  WorkspaceUIAcceptance.visibleProbe(identifier: id, in: window, containedBy: dock, requiredState: enabled) else {
+                _ = try? capture(window, name: prefix + "-blocked-unreachable", evidenceURL: evidenceURL)
+                throw FullflowAcceptanceFixture.Failure("The \(phase) control \(id) or its dock is clipped outside the visible workspace.")
+            }
+        }
+        func exerciseDisabledApproval() async throws -> String {
+            try await waitFor("disabled approval with a settled reason") {
+                guard WorkspaceUIAcceptance.probeState(identifier: controlID, in: window) == false,
+                      let reason = WorkspaceUIAcceptance.probeText(identifier: controlID, in: window) else { return false }
+                return !reason.isEmpty && reason != GateApprovalControlState.checkingText
+            }
+            try await requireVisible(controlID, enabled: false)
+            guard let reason = WorkspaceUIAcceptance.probeText(identifier: controlID, in: window),
+                  WorkspaceUIAcceptance.click(identifier: controlID, in: window) == nil else {
+                throw FullflowAcceptanceFixture.Failure("The disabled \(phase) approval could not receive the native test click.")
+            }
+            try await Task.sleep(for: .milliseconds(150))
+            guard try Data(contentsOf: root.appendingPathComponent(PipelineLayout.gatesFile)) == before,
+                  service.pendingGateApproval?.id == approval.id, service.gateApprovalError == nil else {
+                throw FullflowAcceptanceFixture.Failure("Clicking disabled \(phase) approval changed the gate.")
+            }
+            return reason
+        }
+        // Removing the bound document replaces Approve with Dismiss. Exercise the disabled click under the write lease first.
+        let bound = phase != "project_init"
+        if bound {
+            let coordinator = editor.pipelinePhaseRunCoordinator
+            guard let lease = coordinator.beginMutation(projectRoot: root, label: "Update \(approval.phaseLabel)") else {
+                throw FullflowAcceptanceFixture.Failure("The \(phase) artifact is already being updated.")
+            }
+            defer { coordinator.endMutation(projectRoot: root, id: lease) }
+            await editor.refreshEngineState()
+            _ = try await exerciseDisabledApproval()
+            try FileManager.default.moveItem(at: artifact, to: held)
+        } else {
+            try FileManager.default.moveItem(at: artifact, to: held)
+        }
         var restored = false
         defer { if !restored { try? FileManager.default.moveItem(at: held, to: artifact) } }
         await editor.refreshEngineState()
-        try await waitFor("missing artifact disables approval") {
-            guard WorkspaceUIAcceptance.probeState(identifier: controlID, in: window) == false,
-                  let reason = WorkspaceUIAcceptance.probeText(identifier: controlID, in: window) else { return false }
-            return !reason.isEmpty && reason != "Checking the current phase…"
+        let reason: String
+        if bound {
+            try await waitFor("missing \(phase) invalidates the request", seconds: hostJobSeconds) {
+                hostSettled(window) && !service.gateBindingIsCurrent(approval)
+                    && WorkspaceUIAcceptance.probeText(identifier: "agent.gate.title", in: window) == "This request is out of date"
+                    && WorkspaceUIAcceptance.probeState(identifier: "agent.gate.dismiss", in: window) == true
+                    && ["agent.gate.approve", "agent.gate.changes", "agent.gate.decline", "agent.gate.show-phase"].allSatisfy {
+                        WorkspaceUIAcceptance.probeFrame(identifier: $0, in: window) == nil
+                    }
+            }
+            try await requireVisible("agent.gate.dismiss", enabled: true)
+            reason = WorkspaceUIAcceptance.probeText(identifier: "agent.gate.title", in: window) ?? ""
+        } else {
+            reason = try await exerciseDisabledApproval()
         }
         let blocked = await NativeGateWriter.controlReadiness(projectDir: home, phase: phase,
             declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
             declaredProductionContract: editor.declaredProductionContract, editor: editor,
             executionCoordinator: editor.pipelinePhaseRunCoordinator)
-        guard !blocked.approval.isReady, let reason = WorkspaceUIAcceptance.probeText(identifier: controlID, in: window),
-              !reason.isEmpty, WorkspaceUIAcceptance.probeState(identifier: controlID, in: window) == false else {
-            throw FullflowAcceptanceFixture.Failure("The missing current \(phase) artifact did not disable native approval.")
-        }
-        let scale = UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey)
-        let scaleLabel = Int((scale > 0 ? scale : AppTheme.Typography.standardScale) * 100)
-        let prefix = "scale-\(scaleLabel)-native-gate-\(phase)-\(UUID().uuidString)"
-        guard await WorkspaceUIAcceptance.revealProbe(controlID, in: window),
-              let dock = WorkspaceUIAcceptance.probeFrame(identifier: "production.dock", in: window),
-              host.bounds.contains(dock),
-              WorkspaceUIAcceptance.visibleProbe(identifier: controlID, in: window, containedBy: dock, requiredState: false) else {
-            _ = try? capture(window, name: prefix + "-blocked-unreachable", evidenceURL: evidenceURL)
-            throw FullflowAcceptanceFixture.Failure("The \(phase) approval is disabled, but its control or phase dock is clipped outside the visible workspace.")
-        }
-        if let error = WorkspaceUIAcceptance.click(identifier: controlID, in: window) {
-            throw FullflowAcceptanceFixture.Failure("The disabled \(phase) approval could not receive the native test click: \(error).")
-        }
-        try await Task.sleep(for: .milliseconds(150))
-        guard try Data(contentsOf: root.appendingPathComponent(PipelineLayout.gatesFile)) == before,
-              service.pendingGateApproval?.id == approval.id else {
-            throw FullflowAcceptanceFixture.Failure("Clicking disabled \(phase) approval changed the gate.")
+        guard !blocked.approval.isReady, blocked.activeOperation == nil, !reason.isEmpty,
+              service.pendingGateApproval?.id == approval.id,
+              try Data(contentsOf: root.appendingPathComponent(PipelineLayout.gatesFile)) == before else {
+            throw FullflowAcceptanceFixture.Failure("The missing \(phase) artifact did not block native approval.")
         }
         var screenshots = [try capture(window, name: prefix + "-blocked", evidenceURL: evidenceURL)]
         try FileManager.default.moveItem(at: held, to: artifact)
@@ -243,7 +322,12 @@ enum MusicvideoNativeAcceptance {
                 + "settled=\(hostSettled(window)), \(readinessDiagnostic()).")
         }
         let ready = try await restoredReadiness()
+        guard showsReview(approval, title: expectedTitle, editor: editor, window: window) else {
+            throw FullflowAcceptanceFixture.Failure("The original review did not return after restoring \(phase).")
+        }
+        try await requireVisible(controlID, enabled: true)
         screenshots.append(try capture(window, name: prefix + "-ready", evidenceURL: evidenceURL))
+        let priorMessages = Set(service.messages.map(\.id))
         let turnCount = runtime.phases.count
         try await click(controlID, in: window)
         try await waitFor("approval persisted") { service.pendingGateApproval == nil || service.gateApprovalError != nil }
@@ -261,13 +345,14 @@ enum MusicvideoNativeAcceptance {
         }
         let after = try Data(contentsOf: root.appendingPathComponent(PipelineLayout.gatesFile))
         let persisted = try YAMLArtifactStore(dataRoot: root).load(Gates.self, at: PipelineLayout.gatesFile)
+        let fingerprint = try verifiedApproval(approval, persisted: persisted, root: root, service: service, priorMessages: priorMessages)
         let selected = next == "complete" ? phase : next
         guard persisted.get(phase).approved, before != after, editor.productionSelectedPhase == selected,
               editor.projectState?.nextPhaseName == (next == "complete" ? nil : next),
               next != "complete" || editor.projectState?.isComplete == true else {
             throw FullflowAcceptanceFixture.Failure("The native \(phase) click did not persist and advance the visible phase.")
         }
-        let hidden = service.messages.last(where: { $0.role == .user }).map { $0.hidden && $0.userPresentation == nil } == true
+        let hidden = service.messages.last(where: { $0.role == .user && !priorMessages.contains($0.id) }).map { $0.hidden && $0.userPresentation == nil } == true
         guard !awaitHandoff || hidden else { throw FullflowAcceptanceFixture.Failure("A host gate handoff appeared as a user turn.") }
         let handoffs = Array(runtime.handoffs.dropFirst(turnCount))
         let handoff = handoffs.last
@@ -281,7 +366,7 @@ enum MusicvideoNativeAcceptance {
             let continueID = "pipeline.overview.dock.continue"
             let nextApprovalID = "pipeline.overview.approve.\(next)"
             let reasonID = "pipeline.overview.dock.reason"
-            try await waitUntil("\(phase): settled \(next) phase controls", diagnostic: {
+            try await waitUntil("\(phase): settled \(next) phase controls", seconds: hostJobSeconds, diagnostic: {
                 "reason=\(WorkspaceUIAcceptance.probeText(identifier: reasonID, in: window) ?? "missing"), continue=\(String(describing: WorkspaceUIAcceptance.probeState(identifier: continueID, in: window))), approve=\(String(describing: WorkspaceUIAcceptance.probeState(identifier: nextApprovalID, in: window))), streaming=\(service.isStreaming), dialog=\(service.pendingDialog?.title ?? "none")"
             }) {
                 host.layoutSubtreeIfNeeded()
@@ -294,14 +379,18 @@ enum MusicvideoNativeAcceptance {
                     throw FullflowAcceptanceFixture.Failure("\(phase): the healthy \(PhaseDisplay.label(next)) phase reported a phase-control failure: \(message)")
                 }
                 guard message != PhaseControlReadiness.checking.dockMessage, !message.hasPrefix("Wait for ") else { return false }
-                return WorkspaceUIAcceptance.probeState(identifier: continueID, in: window) == true
-                    || WorkspaceUIAcceptance.probeState(identifier: nextApprovalID, in: window) == true
+                if WorkspaceUIAcceptance.probeState(identifier: continueID, in: window) == true {
+                    let action = WorkspaceUIAcceptance.probeText(identifier: continueID, in: window)
+                    return action == "Start" || action == "Continue"
+                }
+                return WorkspaceUIAcceptance.probeState(identifier: nextApprovalID, in: window) == true
             }
         }
         screenshots.append(try capture(window, name: prefix + "-approved", evidenceURL: evidenceURL))
-        return GateEvidence(phase: phase, nextPhase: next, controlID: controlID, openControlID: "agent.gate.open",
+        return GateEvidence(phase: phase, nextPhase: next, controlID: controlID, openControlID: "agent.gate.show-phase",
             surface: editor.workspaceFocus.rawValue, artifactTitle: expectedTitle, openedFromPhase: otherPhase,
-            artifactSHA256: FileDigest.sha256(of: original),
+            artifactSHA256: FileDigest.sha256(of: original), approvalSHA256: fingerprint.sha256,
+            lineageSHA256: fingerprint.lineageSHA256, approvalState: persisted.get(phase).state.rawValue,
             gatesBeforeSHA256: FileDigest.sha256(of: before), gatesAfterSHA256: FileDigest.sha256(of: after),
             blockedReason: reason, blockedBeforeApproval: !blocked.approval.isReady, readyBeforeClick: ready.approval.isReady,
             approvedPersisted: persisted.get(phase).approved, selectedPhaseAfter: editor.productionSelectedPhase ?? "missing",
@@ -311,12 +400,16 @@ enum MusicvideoNativeAcceptance {
     }
 
     private static func currentArtifact(phase: String, root: URL, approval: GateApproval) throws -> URL {
-        if phase == "project_init", let song = AudioProjectLayout.songFiles(dataRoot: root).first { return song }
-        if let fingerprint = approval.artifactFingerprint { return try ProjectLocalFile.resolve(fingerprint.path, dataRoot: root) }
-        let paths = ["sanity": PipelineLayout.sanityReportFile, "frames": PipelineLayout.renderManifestFile(phase: "frames"),
-            "render": "assembly.json"]
-        guard let path = paths[phase] else { throw FullflowAcceptanceFixture.Failure("The current phase has no controlled artifact: \(phase).") }
-        return try ProjectLocalFile.resolve(path, dataRoot: root)
+        guard let fingerprint = approval.artifactFingerprint, fingerprint.matches(dataRoot: root) else {
+            throw FullflowAcceptanceFixture.Failure("The current phase has no bound artifact: \(phase).")
+        }
+        if phase == "project_init" {
+            guard fingerprint.path == PipelineLayout.projectFile, let song = AudioProjectLayout.songFiles(dataRoot: root).first else {
+                throw FullflowAcceptanceFixture.Failure("Project Init requires its actual project file and assigned song.")
+            }
+            return song
+        }
+        return try ProjectLocalFile.resolve(fingerprint.path, dataRoot: root)
     }
 
     private static func capture(_ window: NSWindow, name: String, evidenceURL: URL) throws -> String {

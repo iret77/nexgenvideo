@@ -259,7 +259,8 @@ final class MusicvideoHostFlowAcceptance {
         let precedingTurns = runtime.handoffs.count
         try await clickMaterialAction("agent.dialog.confirm", title: "Continue", card: "style-references")
         try await waitForHandoff("brief")
-        guard let brief = runtime.handoffs.dropFirst(precedingTurns).last, brief.phase == "brief",
+        guard runtime.handoffs.count == precedingTurns + 1,
+              let brief = runtime.handoffs.last, brief.phase == "brief",
               let instructions = brief.instructionsSHA256, let project = editor.projectId else {
             throw Failure("The material decisions did not hand this project to Brief")
         }
@@ -787,14 +788,29 @@ extension MusicvideoHostFlowAcceptance {
             try await driver.click("pipeline.overview.select.analysis", in: window, enabled: false)
             let afterRewind = try retain(PipelineLayout.gatesFile, as: "playback-reanalysis-after-rewind.yaml")
             let previousResults = nativeAnalysisResults.count
-            try await driver.wait("native reanalysis command enabled") { driver.state("pipeline.overview.dock.continue", in: self.window) == true && !self.service.isComposerBlocked }
+            let note = "Measure the current song again and update the analysis."
+            try await driver.wait("native reanalysis command enabled") {
+                self.editor.shownProductionPhase == "analysis" && driver.state("production.changes", in: self.window) == true
+                    && !self.service.isComposerBlocked
+            }
+            let priorMessages = Set(service.messages.map(\.id))
+            let priorRequests = nativeAnalysisRequests.count
+            let priorHandoffs = runtime.handoffs.count
+            try await driver.click("production.changes", in: window)
+            try await driver.fill("production.note.field", value: note, in: window)
             runAnalysisOnNextNativeTurn()
-            try await driver.click("pipeline.overview.dock.continue", in: window)
+            try await driver.click("production.note.send", in: window)
             try await driver.wait("actual native audio reanalysis", seconds: 60) {
                 !self.service.isStreaming && self.nativeAnalysisResults.count == previousResults + 1
                     && self.editor.pipelinePhaseExecution.snapshot?.status == .completed
             }
-            guard nativeAnalysisResults.last?.isError == false,
+            let orders = service.messages.filter { !priorMessages.contains($0.id) && $0.role == .user && $0.userPresentation?.typedText != nil }
+            guard orders.count == 1, orders[0].hidden, orders[0].userPresentation?.typedText == note,
+                  nativeAnalysisRequests.count == priorRequests + 1,
+                  nativeAnalysisRequests.last?.contains(where: { $0.contains("\n" + note + "\n") }) == true,
+                  runtime.handoffs.count == priorHandoffs + 1, runtime.handoffs.last?.phase == "analysis",
+                  runtime.handoffs.last?.instructionsSHA256 != nil,
+                  nativeAnalysisResults.last?.isError == false, service.streamError == nil,
                   let analysisURL = AudioProjectLayout.expectedAnalysisArtifactURL(dataRoot: root),
                   let measured = try JSONSerialization.jsonObject(with: Data(contentsOf: analysisURL)) as? [String: Any],
                   let sections = measured["sections"] as? [[String: Any]], sections.count == sectionLabels.count else { throw Failure("The actual source reanalysis failed or changed its measured section coverage") }
@@ -802,9 +818,17 @@ extension MusicvideoHostFlowAcceptance {
                 declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
                 executionCoordinator: editor.pipelinePhaseRunCoordinator)
             guard !blocked.approval.isReady, let reason = blocked.approval.blocker else { throw Failure("Fresh measurement was incorrectly approvable before interpretation") }
-            try await driver.reveal("pipeline.overview.approve.analysis", in: window)
-            guard driver.state("pipeline.overview.approve.analysis", in: window) == false else { throw Failure("The actual uninterpreted analysis approval is not disabled") }
-            try driver.visible(["pipeline.overview.approve.analysis"], in: window)
+            try await driver.wait("uninterpreted analysis offers Continue without approval") {
+                self.editor.shownProductionPhase == "analysis" && self.editor.projectState?.nextPhaseName == "analysis"
+                    && driver.text("pipeline.overview.dock.status", in: self.window) == "Incomplete"
+                    && driver.state("pipeline.overview.dock.continue", in: self.window) == true
+                    && driver.text("pipeline.overview.dock.continue", in: self.window) == "Continue"
+                    && WorkspaceUIAcceptance.probeFrame(identifier: "pipeline.overview.approve.analysis", in: self.window) == nil
+            }
+            try await driver.reveal("pipeline.overview.dock.continue", in: window)
+            try driver.visible(["pipeline.overview.dock.continue"], in: window)
+            guard try FileDigest.sha256(of: root.appendingPathComponent(PipelineLayout.gatesFile)) == afterRewind["sha256"],
+                  service.pendingGateApproval == nil else { throw Failure("The measurement changed the analysis gate before interpretation") }
             let blockedImage = try capture("remeasured-analysis-blocked")
             let labels: [[String: Any]] = try zip(sections, sectionLabels).map { section, label in
                 guard let number = section["index"] as? NSNumber else { throw Failure("Remeasured section lacks its actual index") }
@@ -813,18 +837,32 @@ extension MusicvideoHostFlowAcceptance {
             try await tool("write_analysis_interpretation", ["tempo_multiplier": 1.0, "section_labels": labels,
                 "overall_character": "Supplied acceptance interpretation of the actual remeasured source.", "anomalies": []])
             let interpreted = try retain(FrameInventory.relativePath(of: analysisURL, to: root), as: "playback-reanalysis-current-analysis.json")
+            let analysisLineage = try retain(PipelineLayout.lineageFile, as: "playback-reanalysis-current-lineage.json")
             let gatesBefore = try Data(contentsOf: root.appendingPathComponent(PipelineLayout.gatesFile))
             try await tool("approve_gate", ["phase": "analysis"])
+            guard let approval = service.pendingGateApproval, approval.phase == "analysis",
+                  approval.artifactFingerprint?.sha256 == interpreted["sha256"],
+                  approval.artifactFingerprint?.lineageSHA256 == analysisLineage["sha256"] else {
+                throw Failure("The new review is not bound to the interpreted analysis")
+            }
             try await driver.click("pipeline.overview.select.project_init", in: window, enabled: false)
-            try await driver.wait("actual reanalysis approval artifact available") { driver.state("agent.gate.open", in: self.window) == true }
-            try await driver.click("agent.gate.open", in: window)
-            try await driver.wait("actual current reanalysis opened") { self.editor.productionSelectedPhase == "analysis" && driver.text("production.artifact", in: self.window) == "Analysis" && driver.state("agent.gate.approve", in: self.window) == true }
+            try await driver.wait("Show Audio Analysis only from Project") {
+                MusicvideoNativeAcceptance.offersShow(approval, from: "project_init", editor: self.editor, window: self.window)
+            }
+            try await driver.click("agent.gate.show-phase", in: window)
+            try await driver.wait("actual current reanalysis opened") {
+                MusicvideoNativeAcceptance.showsReview(approval, title: "Analysis", editor: self.editor, window: self.window)
+            }
             let ready = await NativeGateWriter.controlReadiness(projectDir: home, phase: "analysis",
                 declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
                 executionCoordinator: editor.pipelinePhaseRunCoordinator)
-            guard ready.approval.isReady else { throw Failure("The interpreted reanalysis is not actually approvable") }
+            guard ready.approval.isReady, FileDigest.sha256(of: gatesBefore) == afterRewind["sha256"],
+                  try Data(contentsOf: root.appendingPathComponent(PipelineLayout.gatesFile)) == gatesBefore else {
+                throw Failure("The interpreted reanalysis is not ready or navigation changed its gate")
+            }
             let readyImage = try capture("remeasured-analysis-ready")
             let priorTurns = runtime.handoffs.count
+            let priorApprovalMessages = Set(service.messages.map(\.id))
             try await driver.click("agent.gate.approve", in: window)
             try await driver.wait("actual reanalysis approval returns to Brief", seconds: 30) {
                 self.editor.projectState?.nextPhaseName == "brief" && self.editor.productionSelectedPhase == "brief"
@@ -832,16 +870,20 @@ extension MusicvideoHostFlowAcceptance {
                     && self.runtime.handoffs.count > priorTurns
             }
             let handoffs = Array(runtime.handoffs.dropFirst(priorTurns))
-            let handoffHidden = service.messages.last(where: { $0.role == .user }).map({ $0.hidden && $0.userPresentation == nil }) == true
+            let handoffHidden = service.messages.last(where: { $0.role == .user && !priorApprovalMessages.contains($0.id) }).map({ $0.hidden && $0.userPresentation == nil }) == true
             guard handoffs.count == 1, let handoff = handoffs.first, handoff.phase == "brief", handoff.instructionsSHA256 != nil,
                   handoffHidden else { throw Failure("The reanalysis approval did not deliver its actual hidden Brief handoff") }
             let gatesAfter = try Data(contentsOf: root.appendingPathComponent(PipelineLayout.gatesFile))
             let persisted = try YAMLArtifactStore(dataRoot: root).load(Gates.self, at: PipelineLayout.gatesFile)
             let approvedImage = try capture("remeasured-analysis-approved")
             guard persisted.get("analysis").approved, gatesAfter != gatesBefore else { throw Failure("The second actual analysis approval did not persist") }
+            let fingerprint = try MusicvideoNativeAcceptance.verifiedApproval(approval, persisted: persisted,
+                root: root, service: service, priorMessages: priorApprovalMessages)
             let secondApproval = MusicvideoNativeAcceptance.GateEvidence(phase: "analysis", nextPhase: "brief", controlID: "agent.gate.approve",
-                openControlID: "agent.gate.open", surface: editor.workspaceFocus.rawValue, artifactTitle: "Analysis", openedFromPhase: "project_init",
-                artifactSHA256: interpreted["sha256"]!, gatesBeforeSHA256: FileDigest.sha256(of: gatesBefore), gatesAfterSHA256: FileDigest.sha256(of: gatesAfter),
+                openControlID: "agent.gate.show-phase", surface: editor.workspaceFocus.rawValue, artifactTitle: "Analysis", openedFromPhase: "project_init",
+                artifactSHA256: interpreted["sha256"]!, approvalSHA256: fingerprint.sha256,
+                lineageSHA256: fingerprint.lineageSHA256, approvalState: persisted.get("analysis").state.rawValue,
+                gatesBeforeSHA256: FileDigest.sha256(of: gatesBefore), gatesAfterSHA256: FileDigest.sha256(of: gatesAfter),
                 blockedReason: reason, blockedBeforeApproval: !blocked.approval.isReady, readyBeforeClick: ready.approval.isReady, approvedPersisted: persisted.get("analysis").approved,
                 selectedPhaseAfter: editor.productionSelectedPhase ?? "missing", handoffPhase: handoff.phase, handoffHidden: handoffHidden,
                 packagedInstructions: handoff.instructionsSHA256 != nil, handoffTurnID: handoff.turnID, handoffInstructionsSHA256: handoff.instructionsSHA256,
@@ -883,7 +925,8 @@ extension MusicvideoHostFlowAcceptance {
                 && gateApprovals.filter({ $0.phase == "analysis" }).map(\.artifactSHA256) == [secondApproval.artifactSHA256]
             try driver.record("native range reanalysis confirmed", fields: ["projectKey": editor.projectId ?? "", "viewport": try ProductionV2OwnerAcceptance.actualViewport(window), "sameSourceSHA256": current.audio.sha256,
                 "oldSelection": oldSelection, "currentSelection": currentSelection, "oldAnalysis": oldAnalysis, "currentAnalysis": interpreted, "appliedRange": applied, "appliedRangeFromUI": appliedRangeFromUI,
-                "beforeRewind": beforeRewind, "afterRewind": afterRewind, "afterApproval": afterApproval,
+                "beforeRewind": beforeRewind, "afterRewind": afterRewind, "afterApproval": afterApproval, "currentLineage": analysisLineage,
+                "reanalysisNote": orders[0].userPresentation?.typedText ?? "", "reanalysisHidden": orders[0].hidden,
                 "reanalysisRequest": nativeAnalysisRequests.last ?? [], "reanalysisResultIsError": nativeAnalysisResults.last?.isError ?? true,
                 "firstApproval": try ProductionPlanningAcceptanceFixture.object(firstApproval), "secondApproval": try ProductionPlanningAcceptanceFixture.object(secondApproval),
                 "currentAnalysisGateReplacesEarlierApproval": currentAnalysisGateReplacesEarlierApproval, "liveAgent": false, "liveAnalyzerQualityClaim": false])

@@ -3095,7 +3095,7 @@ extension WorkspaceUIAcceptance {
             emit("storyboard-diagnostic", scale: scale, fields: [
                 "reason": reason, "tab": editor.cockpitTab.rawValue,
                 "pending": editor.agentService.pendingGateApproval?.phase ?? "none",
-                "open": text("agent.gate.open") ?? "missing", "approve": text("agent.gate.approve") ?? "missing",
+                "open": text("agent.gate.show-phase") ?? "missing", "approve": text("agent.gate.approve") ?? "missing",
                 "approveState": state("agent.gate.approve").map { String($0) } ?? "missing",
                 "workspace": text("storyboard.v2.workspace") ?? "missing", "board": text("storyboard.board.content") ?? "missing",
                 "row": text("pipeline.overview.surface.storyboard") ?? "missing", "modal": modalSurfaces(),
@@ -3110,8 +3110,9 @@ extension WorkspaceUIAcceptance {
         func reviewIsOffered() -> Bool {
             host.layoutSubtreeIfNeeded()
             guard window.isKeyWindow, state("cockpit.tab.Pipeline") == true else { return false }
-            guard text("agent.gate.open") == storyboardTitle, state("agent.gate.open") == true else { return false }
-            guard state("agent.gate.decline") == true, approvalReady() else { return false }
+            guard text("agent.gate.show-phase") == storyboardTitle, state("agent.gate.show-phase") == true else { return false }
+            guard editor.agentService.pendingGateApproval?.id == approval.id, editor.shownProductionPhase != "storyboard",
+                  shown("agent.gate.decline") == nil, shown("agent.gate.approve") == nil, shown("agent.gate.changes") == nil else { return false }
             guard text("pipeline.overview.surface.storyboard") == storyboardTitle else { return false }
             guard state("pipeline.overview.surface.storyboard") == true else { return false }
             return modalSurfaces().isEmpty
@@ -3119,9 +3120,8 @@ extension WorkspaceUIAcceptance {
         guard await waitUntil(timeout: .seconds(10), reviewIsOffered) else {
             reject("the pending Storyboard approval, its readiness or its Pipeline action did not render")
         }
-        let cardDestination = text("agent.gate.open") ?? ""
+        let cardDestination = text("agent.gate.show-phase") ?? ""
         let pipelineDestination = text("pipeline.overview.surface.storyboard") ?? ""
-        let approvalReadyForRequestedRevision = approvalReady()
         func showsStoryboard(_ fingerprint: String) -> Bool {
             host.layoutSubtreeIfNeeded()
             guard state("cockpit.tab.Storyboard") == true, editor.cockpitTab == .storyboard else { return false }
@@ -3132,24 +3132,30 @@ extension WorkspaceUIAcceptance {
             return modalSurfaces().isEmpty
         }
         func showsRequestedStoryboard() -> Bool {
-            editor.agentService.pendingGateApproval?.id == approval.id && showsStoryboard(requested.fingerprint) && approvalReady()
+            editor.agentService.pendingGateApproval?.id == approval.id && showsStoryboard(requested.fingerprint)
+                && editor.shownProductionPhase == "storyboard" && shown("agent.gate.show-phase") == nil
+                && state("agent.gate.decline") == true && text("agent.gate.decline") == "Later"
+                && state("agent.gate.changes") == true && approvalReady()
         }
         func activate(_ identifier: String, _ failure: String) async {
             guard await revealProbe(identifier, in: window) else { reject("\(failure): the control is not fully visible") }
             if let reason = click(identifier: identifier, in: window) { reject("\(failure): \(reason)") }
         }
-        await activate("agent.gate.open", "Open Storyboard could not be clicked")
+        await activate("agent.gate.show-phase", "Show Storyboard could not be clicked")
         let openedTabWithoutModal = await waitUntil(timeout: .seconds(5), showsRequestedStoryboard)
         guard openedTabWithoutModal else {
-            reject("Open Storyboard did not select the Storyboard tab with the requested revision")
+            reject("Show Storyboard did not select the Storyboard tab with the requested revision")
         }
+        let approvalReadyForRequestedRevision = approvalReady()
         let shownFingerprint = text("storyboard.v2.workspace") ?? ""
         let opened = "scale-\(scaleLabel(scale))-storyboard-review.png"
         guard snapshot(host, at: evidenceURL.appendingPathComponent(opened)) else { reject("could not capture the Storyboard tab") }
 
         func otherTabKeepsCard() -> Bool {
             host.layoutSubtreeIfNeeded()
-            guard state("cockpit.tab.References") == true, text("agent.gate.open") == cardDestination else { return false }
+            guard state("cockpit.tab.References") == true, text("agent.gate.show-phase") == cardDestination,
+                  state("agent.gate.show-phase") == true, editor.agentService.pendingGateApproval?.id == approval.id,
+                  shown("agent.gate.approve") == nil, shown("agent.gate.changes") == nil, shown("agent.gate.decline") == nil else { return false }
             guard findProbe(in: host, identifier: "storyboard.v2.workspace") == nil else { return false }
             return modalSurfaces().isEmpty
         }
@@ -3183,10 +3189,10 @@ extension WorkspaceUIAcceptance {
         func approvalControlsUsable() -> Bool {
             host.layoutSubtreeIfNeeded()
             guard editor.agentService.pendingGateApproval?.id == approval.id else { return false }
-            for id in ["agent.gate.open", "agent.gate.decline", "agent.gate.approve"] {
+            for id in ["agent.gate.changes", "agent.gate.decline", "agent.gate.approve"] {
                 guard visibleProbe(identifier: id, in: window, containedBy: host.bounds) else { return false }
             }
-            guard state("agent.gate.open") == true, state("agent.gate.decline") == true, approvalReady() else { return false }
+            guard showsRequestedStoryboard() else { return false }
             return modalSurfaces().isEmpty
         }
         let controlsUsable = await waitUntil(timeout: .seconds(5), approvalControlsUsable)
@@ -3245,7 +3251,8 @@ extension WorkspaceUIAcceptance {
         func declinedFromStoryboard() -> Bool {
             guard editor.agentService.pendingGateApproval == nil else { return false }
             guard showsStoryboard(revised.fingerprint) else { return false }
-            return findProbe(in: host, identifier: "agent.gate.open") == nil
+            return findProbe(in: host, identifier: "agent.gate.show-phase") == nil
+                && findProbe(in: host, identifier: "agent.gate.dismiss") == nil
         }
         await activate("agent.gate.dismiss", "Dismiss could not be clicked")
         let declined = await waitUntil(timeout: .seconds(5), declinedFromStoryboard)

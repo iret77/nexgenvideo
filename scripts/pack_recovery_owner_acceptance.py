@@ -352,7 +352,11 @@ def require_approved_resume(output, state, result, original, history):
     for index, row in enumerate(rows):
         next_phase = (legacy_order + ["shotlist"])[index + 1]
         if (row.get("nextPhase") != next_phase or row.get("handoffPhase") != next_phase
-                or row.get("controlID") != "agent.gate.approve" or row.get("openControlID") != "agent.gate.open"
+                or row.get("controlID") != "agent.gate.approve" or row.get("openControlID") != "agent.gate.show-phase"
+                or row.get("openedFromPhase") != ("brief" if index == 0 else "project_init")
+                or row.get("approvalState") != "approved" or not re.fullmatch(r"[a-f0-9]{64}", row.get("approvalSHA256") or "")
+                or index > 0 and (row.get("artifactSHA256") != row["approvalSHA256"]
+                                  or not re.fullmatch(r"[a-f0-9]{64}", row.get("lineageSHA256") or ""))
                 or any(row.get(key) is not True for key in ("blockedBeforeApproval", "readyBeforeClick", "approvedPersisted", "handoffHidden", "packagedInstructions"))
                 or len(row.get("screenshots", [])) != 3):
             raise AssertionError("The original approval did not exercise its actual blocked/ready/approve controls")
