@@ -41,7 +41,7 @@ enum ProductionDecisionOwnerAcceptance {
                 guard let decisions = later["gate_decisions"] as? [[String: Any]], decisions.first?["request_id"] as? String == firstID,
                       decisions.first?["decision"] as? String == "later" else { throw GateBlocked("The external client lost Later's request binding.") }
                 try PlanningWriterIO.json(service.messages).write(to: output.appendingPathComponent("later-messages.json"))
-                func changesReady() -> Bool {
+                let changesReady: () -> Bool = {
                     window.isKeyWindow && window.attachedSheet == nil
                         && editor.shownProductionPhase == "treatment" && runtime.requests.isEmpty
                         && service.pendingGateApproval == nil && !service.hasPendingHostFollowUp && !service.isStreaming
