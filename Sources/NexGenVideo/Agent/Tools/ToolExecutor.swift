@@ -407,6 +407,10 @@ final class ToolExecutor {
             }
             try validateToolInput(in: args, against: schema, path: tool.rawValue)
             let resolved = try expandingIdPrefixes(in: args, editor: editor)
+            if tool == .getRenderReviewInputs {
+                let root = try resolveDataRoot(resolved, editor: editor)
+                try await PipelineRenderReviewWriter.waitForNativeCapture(editor: editor, root: root)
+            }
             if tool.isCanonicalArtifactWriter {
                 hostStatePhase = tool.advancingPhase(args: resolved)
                 hostStateRoot = try? resolveDataRoot(resolved, editor: editor)

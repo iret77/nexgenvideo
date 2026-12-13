@@ -631,7 +631,7 @@ enum ProductionPlanningAcceptanceFixture {
                 throw GateBlocked("The acceptance review project or draft changed while waiting for its inputs.")
             }
             let active = editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: context.dataRoot)
-            guard active == nil || active == "Prepare render review" else {
+            guard active == nil || active == PipelineRenderReviewWriter.nativeCaptureLabel else {
                 throw GateBlocked("Another production job is active before the acceptance input review.")
             }
             if active == nil, let fingerprint = draft.fingerprint {
