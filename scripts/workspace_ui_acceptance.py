@@ -1781,10 +1781,27 @@ def production_decisions_evidence(rows, output, scale):
     records = [record for message in messages for record in message.get("hostStateRecords", [])]
     later = external["first"]["gate_decisions"]
     changes = external["changes"]["gate_decisions"]
+    navigation = ["pipeline.overview.select.brief", "agent.gate.show-phase", "editor.workspace.edit",
+                  "production.ai", "agent.go-to-decision", "Treatment review returned from Edit", "agent.gate.approve"]
+    route, reviews = [], []
+    for interaction in row.get("interactions", []):
+        if interaction.get("kind") == "pointer" and interaction.get("id") in navigation:
+            route.append(interaction["id"])
+        elif interaction.get("kind") == "verified-state" and interaction.get("label") == "Treatment review returned from Edit":
+            reviews.append(interaction.get("evidence", {}))
+            route.append(interaction["label"])
+    if route != navigation or len(reviews) != 1:
+        return False, []
+    review = reviews[0]
     images = [str(Path(row["evidenceDirectory"]) / name) for name in row.get("screenshots", [])]
     batch_images = [str(Path(row["evidenceDirectory"]) / name) for name in row.get("batch", {}).get("screenshots", [])]
     images += batch_images
     valid = (row["viewport"]["width"] == 960
+        and review.get("phase") == "treatment" and bool(review.get("requestID")) and review["requestID"] != row["laterRequestID"]
+        and review.get("artifactSHA256") == hashlib.sha256((folder / "treatment-v3.bin").read_bytes()).hexdigest()
+        and review.get("lineageSHA256") == hashlib.sha256((folder / "treatment-v3-lineage.json").read_bytes()).hexdigest()
+        and all(sha256_string(review.get(key)) for key in ("gatesBeforeSHA256", "artifactSHA256", "lineageSHA256"))
+        and review["gatesBeforeSHA256"] == review.get("gatesAfterSHA256")
         and len(row.get("batchItems", [])) == 7 and len(set(row["batchItems"])) == 7 and len(batch_images) == 2
         and len(requests) == 2 and row["note"] in requests[0] and row["chatNote"] in requests[1]
         and sum(record.get("note") == row["chatNote"] and record["state"] == "declined" for record in records) == 1
@@ -1796,7 +1813,8 @@ def production_decisions_evidence(rows, output, scale):
         and external["again"]["gate_decisions"] == []
         and not any(message.get("role") == "user" for message in later_messages)
         and any(record["state"] == "declined" and record.get("note") == row["externalNote"] for record in records)
-        and any(record["state"] == "approved" and record["phase"] == "treatment" and record.get("artifactPath") == "treatment/v3.md" for record in records)
+        and [record.get("currentSHA256") for record in records if record["state"] == "approved"
+             and record["phase"] == "treatment" and record.get("artifactPath") == "treatment/v3.md"] == [review["artifactSHA256"]]
         and (folder / "treatment-v1.bin").read_bytes() != (folder / "treatment-v2.bin").read_bytes()
         and len(images) >= 4)
     return valid, images

@@ -6,7 +6,7 @@ struct GateApprovalCard: View {
     let error: String?
     let isWorking: Bool
     var isBlocked: Bool = false
-    let onApprove: (String) -> Void
+    let onApprove: @MainActor (String) async -> Void
     let onDecline: (String) -> Void
     @Environment(EditorViewModel.self) private var editor
     @Environment(\.productionDecisionCompact) private var compact
@@ -334,8 +334,10 @@ struct GateApprovalCard: View {
                     switch await editor.phaseApprovalReadiness.check(phase: selectedApproval.phase,
                                                                      rewind: selectedApproval.isRewind, editor: editor) {
                     case .ready:
-                        guard selectedApproval.isRewind || editor.shownProductionPhase == selectedApproval.phase else { return }
-                        onApprove(selectedApproval.id)
+                        guard selectedApproval.isRewind || !editor.offersReviewSurface(for: selectedApproval.phase),
+                              editor.agentService.pendingGateApproval?.id == selectedApproval.id,
+                              editor.agentService.gateBindingIsCurrent(selectedApproval) else { return }
+                        await onApprove(selectedApproval.id)
                         return
                     case .blocked(let reason): refusal = reason
                     case .checking: continue

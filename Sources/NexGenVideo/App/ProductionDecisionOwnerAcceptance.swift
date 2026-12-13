@@ -92,17 +92,17 @@ enum ProductionDecisionOwnerAcceptance {
                         && runtime.requests.count == 2 && runtime.requests.last?.contains(chatNote) == true
                 }
                 try await ProductionPlanningAcceptanceFixture.writeTreatment(in: context)
-                _ = await context.executor.execute(name: "approve_gate", args: rootArgs, origin: externalChanges)
-                editor.revealReviewSurface(for: "brief")
-                try await driver.wait("foreign gate navigates before approval") {
-                    driver.text("agent.gate.title", in: window) == "Approve Treatment v3"
-                        && WorkspaceUIAcceptance.probeFrame(identifier: "agent.gate.show-phase", in: window) != nil
-                        && WorkspaceUIAcceptance.probeFrame(identifier: "agent.gate.approve", in: window) == nil
-                }
-                try await driver.click("agent.gate.show-phase", in: window)
-                try await driver.wait("shown v3 can be approved") { driver.state("agent.gate.approve", in: window) == true }
+                let review = await context.executor.execute(name: "approve_gate", args: rootArgs, origin: externalChanges)
+                guard !review.isError, let approval = service.pendingGateApproval, approval.phase == "treatment",
+                      approval.version == 3 else { throw GateBlocked("The third Treatment was not requested for review.") }
+                try await reviewFromEdit(approval, context: context, driver: driver)
                 try await driver.click("agent.gate.approve", in: window)
                 try await driver.wait("the real gate advances") { editor.projectState?.nextPhaseName == "script" && service.pendingGateApproval == nil }
+                let gate = try YAMLArtifactStore(dataRoot: root).load(Gates.self, at: PipelineLayout.gatesFile).get("treatment")
+                guard gate.approved, gate.state == .approved, gate.approvedBy == "user", gate.notes == approval.notes,
+                      approval.artifactFingerprint?.matches(dataRoot: root) == true else {
+                    throw GateBlocked("The stored approval does not match the shown Treatment.")
+                }
                 let noReason = await context.executor.execute(name: "rewind", args: ["target_phase": "treatment"], origin: .direct)
                 guard noReason.isError, service.pendingGateApproval == nil else { throw GateBlocked("A rewind without a reason reached the user.") }
                 let gatesBefore = try Data(contentsOf: root.appendingPathComponent(PipelineLayout.gatesFile))
@@ -128,6 +128,10 @@ enum ProductionDecisionOwnerAcceptance {
                     .write(to: output.appendingPathComponent("external-decisions.json"))
                 try originalBytes.write(to: output.appendingPathComponent("treatment-v1.bin"))
                 try secondBytes.write(to: output.appendingPathComponent("treatment-v2.bin"))
+                try Data(contentsOf: root.appendingPathComponent(PipelineLayout.treatmentVersionFile(3)))
+                    .write(to: output.appendingPathComponent("treatment-v3.bin"))
+                try Data(contentsOf: root.appendingPathComponent(PipelineLayout.lineageFile))
+                    .write(to: output.appendingPathComponent("treatment-v3-lineage.json"))
                 try JSONEncoder().encode(runtime.requests).write(to: output.appendingPathComponent("runtime-requests.json"))
                 receipt = driver.result()
                 receipt["viewport"] = ["width": window.contentView?.bounds.width ?? 0, "height": window.contentView?.bounds.height ?? 0]
@@ -167,6 +171,66 @@ enum ProductionDecisionOwnerAcceptance {
         fixture.document.close()
         receipt["scale"] = scale
         return receipt
+    }
+
+    private static func reviewFromEdit(_ approval: GateApproval, context: ProductionPlanningAcceptanceFixture.Context,
+                                       driver: ProductionVisualSourcesDriver) async throws {
+        let editor = context.editor, service = editor.agentService, window = driver.window
+        let gateURL = context.dataRoot.appendingPathComponent(PipelineLayout.gatesFile)
+        let before = try FileDigest.sha256(of: gateURL)
+        try await ProductionV2PlanningAcceptance.selectPhase("brief", context: context, driver: driver)
+        try await driver.wait("foreign gate navigates before approval") {
+            driver.text("agent.gate.title", in: window) == "Approve Treatment v3"
+                && driver.state("agent.gate.show-phase", in: window) == true
+                && WorkspaceUIAcceptance.probeFrame(identifier: "agent.gate.approve", in: window) == nil
+                && WorkspaceUIAcceptance.probeFrame(identifier: "agent.gate.changes", in: window) == nil
+        }
+        try await driver.click("agent.gate.show-phase", in: window)
+        func showsCurrentReview() -> Bool {
+            editor.workspaceFocus == .production && !editor.offersReviewSurface(for: approval.phase)
+                && service.pendingGateApproval?.id == approval.id && service.gateBindingIsCurrent(approval)
+                && driver.text("production.artifact", in: window) == "Treatment"
+                && driver.text("treatment.version", in: window) == "3"
+                && driver.state("agent.gate.approve", in: window) == true
+                && WorkspaceUIAcceptance.probeFrame(identifier: "agent.gate.show-phase", in: window) == nil
+        }
+        try await driver.wait("shown v3 can be approved", showsCurrentReview)
+        try await driver.click("editor.workspace.edit", in: window, enabled: false)
+        try await driver.wait("Edit keeps the request but hides the document") {
+            editor.workspaceFocus == .edit && !editor.showsAgentActivity && editor.productionSelectedPhase == approval.phase
+                && editor.cockpitTab == .treatment && editor.offersReviewSurface(for: approval.phase)
+                && service.pendingGateApproval?.id == approval.id
+                && WorkspaceUIAcceptance.probeFrame(identifier: "agent.gate.approve", in: window) == nil
+        }
+        try await driver.click("production.ai", in: window)
+        let action = "agent.go-to-decision"
+        func popovers() -> [NSWindow] {
+            NSApp.windows.filter { $0 !== window && $0.isVisible && driver.state(action, in: $0) == true }
+        }
+        try await driver.wait("Edit offers Go to decision") { popovers().count == 1 }
+        guard let popover = popovers().first, editor.workspaceFocus == .edit, editor.showsAgentActivity,
+              service.pendingGateApproval?.id == approval.id, try FileDigest.sha256(of: gateURL) == before,
+              WorkspaceUIAcceptance.probeFrame(identifier: "agent.gate.approve", in: popover) == nil,
+              WorkspaceUIAcceptance.probeFrame(identifier: "agent.gate.changes", in: popover) == nil else {
+            throw GateBlocked("Edit offered a decision for a hidden Treatment or lost its pending request.")
+        }
+        popover.makeKeyAndOrderFront(nil)
+        try await driver.waitForPresentation(of: popover, control: action)
+        try await driver.reveal(action, in: popover)
+        try driver.visible([action], in: popover)
+        try driver.capture("edit-go-to-treatment", target: popover)
+        try await driver.click(action, in: popover)
+        try await driver.wait("Edit returns to the same Treatment before approval") {
+            !popover.isVisible && window.isKeyWindow && !editor.showsAgentActivity && showsCurrentReview()
+        }
+        let after = try FileDigest.sha256(of: gateURL)
+        guard before == after, let fingerprint = approval.artifactFingerprint, let lineage = fingerprint.lineageSHA256 else {
+            throw GateBlocked("Navigating to the Treatment changed approval or lost its lineage.")
+        }
+        try driver.capture("returned-to-treatment", target: window)
+        try driver.record("Treatment review returned from Edit", fields: [
+            "phase": approval.phase, "requestID": approval.id, "artifactSHA256": fingerprint.sha256,
+            "lineageSHA256": lineage, "gatesBeforeSHA256": before, "gatesAfterSHA256": after])
     }
 
     private static func object(_ result: ToolResult) throws -> [String: Any] {

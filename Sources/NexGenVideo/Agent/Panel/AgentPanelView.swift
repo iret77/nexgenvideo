@@ -1392,7 +1392,7 @@ struct AgentPanelView: View {
                     isWorking: service.gateApprovalIsWriting,
                     isBlocked: pendingGateIsBlockedByPhaseRun,
                     onApprove: { approvalID in
-                        Task { await service.resolveGate(.approved, approvalID: approvalID) }
+                        _ = await service.resolveGate(.approved, approvalID: approvalID)
                     },
                     onDecline: { approvalID in
                         Task { await service.resolveGate(.declined, approvalID: approvalID) }

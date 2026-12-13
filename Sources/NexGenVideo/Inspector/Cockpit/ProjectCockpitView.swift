@@ -335,7 +335,7 @@ extension EditorViewModel {
 
     /// An approval offers to open its review surface unless that surface is the one shown.
     func offersReviewSurface(for phase: String) -> Bool {
-        shownProductionPhase != phase
+        workspaceFocus != .production || shownProductionPhase != phase
     }
 
     func updateCockpitPackSurfaces(_ surfaces: [CockpitSurfaceData], production: Bool) {

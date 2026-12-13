@@ -17,8 +17,8 @@ struct ProductionShownSurfaceTests {
         }
     }
 
-    @Test("project settings opened over a pending Storyboard approval keep Open Storyboard")
-    func settingsOverStoryboardOffersOpen() async throws {
+    @Test("only the shown Storyboard in Production can offer approval")
+    func storyboardReviewRequiresVisibleDocument() async throws {
         let package = FileManager.default.temporaryDirectory
             .appendingPathComponent("shown-surface-\(UUID().uuidString).ngv", isDirectory: true)
         let editor = EditorViewModel()
@@ -31,9 +31,19 @@ struct ProductionShownSurfaceTests {
         editor.projectURL = package
         await editor.refreshEngineState()
 
-        editor.selectProductionPhase("storyboard")
+        editor.revealReviewSurface(for: "storyboard")
         #expect(editor.shownProductionPhase == "storyboard")
         #expect(!editor.offersReviewSurface(for: "storyboard"))
+
+        for workspace in [EditorViewModel.WorkspaceFocus.edit, .media] {
+            editor.setWorkspaceFocus(workspace)
+            #expect(editor.productionSelectedPhase == "storyboard")
+            #expect(editor.cockpitTab == .storyboard)
+            #expect(editor.offersReviewSurface(for: "storyboard"))
+            editor.revealReviewSurface(for: "storyboard")
+            #expect(editor.workspaceFocus == .production)
+            #expect(!editor.offersReviewSurface(for: "storyboard"))
+        }
 
         editor.cockpitTab = .project
         editor.cockpitPackSurfaceID = nil
