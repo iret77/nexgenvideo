@@ -92,8 +92,21 @@ enum ProductionV2PlanningAcceptance {
         try await driver.wait("native gate runtime idle") { !context.editor.agentService.isStreaming }
         let priorMessages = Set(context.editor.agentService.messages.map(\.id))
         let before = try await Task.detached { try FileDigest.sha256(of: root.appendingPathComponent(PipelineLayout.gatesFile)) }.value
-        try await requestApproval(phase, artifact: artifact, context: context)
-        try await driver.wait("ready native approval " + phase) { driver.state("agent.gate.approve", in: driver.window) == true }
+        let approval = try await requestApproval(phase, artifact: artifact, context: context)
+        if context.editor.shownProductionPhase != phase {
+            try await driver.wait("show the requested " + phase) {
+                driver.state("agent.gate.show-phase", in: driver.window) == true
+                    && WorkspaceUIAcceptance.probeFrame(identifier: "agent.gate.approve", in: driver.window) == nil
+            }
+            try await driver.click("agent.gate.show-phase", in: driver.window)
+        }
+        try await driver.wait("ready native approval " + phase) {
+            context.editor.agentService.pendingGateApproval?.id == approval.id && context.editor.shownProductionPhase == phase
+                && driver.text("agent.gate.decline", in: driver.window) == "Later"
+                && driver.state("agent.gate.approve", in: driver.window) == true
+                && driver.state("agent.gate.changes", in: driver.window) == true
+                && WorkspaceUIAcceptance.probeFrame(identifier: "agent.gate.show-phase", in: driver.window) == nil
+        }
         try await driver.reveal("agent.gate.approve", in: driver.window)
         try driver.visible(["agent.gate.decline", "agent.gate.approve"], in: driver.window)
         try driver.capture("approve-" + phase, target: driver.window)
@@ -115,11 +128,19 @@ enum ProductionV2PlanningAcceptance {
             .map({ $0.hidden && $0.userPresentation == nil }) == true
         guard handoffHidden else { throw failed("The Core phase handoff was shown as an authored user turn.") }
         let gate = try await Task.detached { try YAMLArtifactStore(dataRoot: root).load(Gates.self, at: PipelineLayout.gatesFile).get(phase) }.value
-        guard gate.approved else { throw failed("The native approval did not persist its phase.") }
+        let records = context.editor.agentService.messages.filter { !priorMessages.contains($0.id) }
+            .flatMap(\.hostStateRecords).filter { $0.state == .approved }
+        guard gate.approved, gate.state == .approved, gate.approvedBy == "user", gate.notes == approval.notes,
+              let fingerprint = approval.artifactFingerprint, fingerprint.matches(dataRoot: root),
+              records.count == 1, records[0].phase == phase, records[0].currentSHA256 == fingerprint.sha256 else {
+            throw failed("The native approval did not persist the reviewed phase, bytes and lineage.")
+        }
         let after = try await Task.detached { try FileDigest.sha256(of: root.appendingPathComponent(PipelineLayout.gatesFile)) }.value
         guard before != after else { throw failed("Native approval left the persisted gates unchanged.") }
         try driver.record("native approval " + phase, fields: ["phase": phase, "nextPhase": next ?? "complete",
-            "approvedPersisted": gate.approved, "handoffHidden": handoffHidden, "gatesBeforeSHA256": before, "gatesAfterSHA256": after])
+            "approvedPersisted": gate.approved, "approvalState": gate.state.rawValue,
+            "artifactSHA256": fingerprint.sha256, "lineageSHA256": fingerprint.lineageSHA256 as Any? ?? NSNull(),
+            "handoffHidden": handoffHidden, "gatesBeforeSHA256": before, "gatesAfterSHA256": after])
     }
 
     static func runStoryboard(context: ProductionPlanningAcceptanceFixture.Context, sourceVideo: URL,
@@ -200,23 +221,8 @@ enum ProductionV2PlanningAcceptance {
             "shotCount": restored.timing.shots.count, "durationTicks": first.durationTicks,
             "addedRevision": added.storyboard.header.revision, "undoneRevision": undone.storyboard.header.revision,
             "redoneRevision": restored.storyboard.header.revision])
-        try await requestApproval("storyboard", artifact: StoryboardV2.currentPath, context: context)
-        try await driver.wait("missing sketches block approval") {
-            driver.state("agent.gate.approve", in: window) == false
-                && driver.text("agent.gate.approve", in: window) != "Checking the current phase…"
-        }
-        try driver.capture("missing-sketches-block-approval", target: window)
-        let beforeDecline = Set(editor.agentService.messages.map(\.id))
-        try await driver.click("agent.gate.decline", in: window)
-        try await driver.wait("missing-sketch decision and actual follow-up settled") {
-            editor.agentService.pendingGateApproval == nil && !editor.agentService.isStreaming
-                && editor.agentService.messages.contains { message in
-                    !beforeDecline.contains(message.id) && message.role == .assistant && message.blocks.contains {
-                        if case .text(let value) = $0 { return value == "Acceptance transport received storyboard." }
-                        return false
-                    }
-                }
-        }
+        guard let moment = restored.timing.shots.first?.moments.first else { throw failed("No sketch moment to review.") }
+        try await deferStoryboardReview(momentID: moment.id, context: context, driver: driver)
         try await assignSketches(context: context, sourceVideo: sourceVideo, driver: driver)
         if let sketchGeneration {
             try await ProductionStoryboardGenerationAcceptance.run(context: context, generation: sketchGeneration, driver: driver)
@@ -228,7 +234,93 @@ enum ProductionV2PlanningAcceptance {
         return visual
     }
 
-    private static func requestApproval(_ phase: String, artifact: String, context: ProductionPlanningAcceptanceFixture.Context) async throws {
+    private static let storyboardNote = "Keep the timing and identify the missing storyboard sketches."
+    private static let storyboardReply = "Acceptance transport received storyboard with the deferred approval and sketch direction."
+
+    static func recordingReply(_ request: AgentRuntimeTurnRequest, phase: String) -> String {
+        let input: [String] = request.currentMessage.content.compactMap { if case .text(let value) = $0 { value } else { nil } }
+        if phase == "storyboard", input.contains(where: { $0.contains("The user chose Later for Approve Storyboard") }),
+           input.contains(where: { $0.contains("\n" + storyboardNote + "\n") }) {
+            return storyboardReply
+        }
+        return "Acceptance transport received " + phase + "."
+    }
+
+    private static func deferStoryboardReview(momentID: String, context: ProductionPlanningAcceptanceFixture.Context,
+                                               driver: ProductionVisualSourcesDriver) async throws {
+        let service = context.editor.agentService, window = driver.window, root = context.dataRoot
+        let sketch = "storyboard.sketch.sources." + momentID
+        let gateURL = root.appendingPathComponent(PipelineLayout.gatesFile)
+        let before = try Data(contentsOf: gateURL)
+        let approval = try await requestApproval("storyboard", artifact: StoryboardV2.currentPath, context: context)
+        try await driver.wait("missing sketches block approval") {
+            guard let reason = driver.text("agent.gate.approve", in: window) else { return false }
+            return !reason.isEmpty && reason != "Checking the current phase…"
+                && driver.state("agent.gate.approve", in: window) == false
+                && driver.state(sketch, in: window) == false
+                && driver.text("agent.gate.decline", in: window) == "Later"
+                && driver.state("agent.gate.decline", in: window) == true
+        }
+        try await driver.reveal("agent.gate.decline", in: window)
+        try driver.visible(["agent.gate.decline", "agent.gate.approve"], in: window)
+        try driver.capture("missing-sketches-block-approval", target: window)
+        guard let fingerprint = approval.artifactFingerprint, let lineage = fingerprint.lineageSHA256,
+              service.pendingGateApproval?.id == approval.id, fingerprint.matches(dataRoot: root),
+              !service.isStreaming, !service.hasPendingHostFollowUp else { throw failed("Missing the idle, bound Storyboard decision.") }
+        let prior = Set(service.messages.map(\.id))
+        try await driver.click("agent.gate.decline", in: window)
+        try await driver.wait("Later leaves Storyboard editable") {
+            service.pendingGateApproval == nil && driver.state(sketch, in: window) == true
+                && driver.state("production.changes", in: window) == true
+        }
+        let deferred = service.messages.filter { !prior.contains($0.id) }
+        let records = deferred.flatMap(\.hostStateRecords)
+        let after = try Data(contentsOf: gateURL)
+        let stored = try YAMLArtifactStore(dataRoot: root).load(Gates.self, at: PipelineLayout.gatesFile)
+        guard deferred.count == 1, deferred[0].role == .assistant, deferred[0].blocks.isEmpty,
+              records.count == 1, records[0].state == .declined, records[0].phase == "storyboard",
+              records[0].note == nil, records[0].currentSHA256 == fingerprint.sha256,
+              service.approvalWasPostponed(phase: "storyboard", dataRoot: root),
+              !service.hasPendingHostFollowUp, !service.isStreaming, service.streamError == nil,
+              before == after, context.editor.projectState?.nextPhaseName == "storyboard",
+              !stored.get("storyboard").approved else {
+            throw failed("Later changed the gate, lost the decision or started another turn.")
+        }
+        try driver.record("Storyboard approval postponed", fields: [
+            "decision": records[0].state.rawValue, "phase": records[0].phase, "requestID": approval.id,
+            "artifactSHA256": fingerprint.sha256, "lineageSHA256": lineage,
+            "sketchEditable": driver.state(sketch, in: window) == true,
+            "gatesBeforeSHA256": FileDigest.sha256(of: before), "gatesAfterSHA256": FileDigest.sha256(of: after),
+            "userTurns": deferred.filter { $0.role == .user }.count, "pendingFollowUp": service.hasPendingHostFollowUp])
+        try await driver.click("production.changes", in: window)
+        try await driver.fill("production.note.field", value: storyboardNote, in: window)
+        let priorDirection = Set(service.messages.map(\.id))
+        guard priorDirection == prior.union([deferred[0].id]), !service.hasPendingHostFollowUp, !service.isStreaming else {
+            throw failed("A turn started before the user submitted direction.")
+        }
+        try await driver.click("production.note.send", in: window)
+        try await driver.wait("explicit sketch direction reaches the Storyboard runtime once") {
+            !service.isStreaming && service.messages.contains { message in
+                !priorDirection.contains(message.id) && message.role == .assistant && message.blocks.contains {
+                    if case .text(let text) = $0 { return text == storyboardReply }
+                    return false
+                }
+            }
+        }
+        let orders = service.messages.filter { !priorDirection.contains($0.id) && $0.role == .user }
+        guard orders.count == 1, orders[0].hidden, orders[0].userPresentation?.typedText == storyboardNote,
+              orders[0].contextHint?.contains("The user chose Later for " + approval.decisionTitle) == true,
+              !service.approvalWasPostponed(phase: "storyboard", dataRoot: root),
+              service.pendingGateApproval == nil, !service.hasPendingHostFollowUp, service.streamError == nil,
+              fingerprint.matches(dataRoot: root), try Data(contentsOf: gateURL) == before else {
+            throw failed("The explicit Storyboard direction lost its note, repeated a turn or changed the gate.")
+        }
+        try driver.record("Storyboard direction after Later", fields: [
+            "requestID": approval.id, "note": orders[0].userPresentation?.typedText ?? "",
+            "userTurns": orders.count, "deferredContextReceived": true, "hidden": orders[0].hidden])
+    }
+
+    private static func requestApproval(_ phase: String, artifact: String, context: ProductionPlanningAcceptanceFixture.Context) async throws -> GateApproval {
         let root = context.dataRoot
         guard let sessionID = context.editor.agentService.currentSessionId else {
             throw failed("The native gate request has no actual recording-runtime session.")
@@ -236,10 +328,12 @@ enum ProductionV2PlanningAcceptance {
         let fingerprint = try await Task.detached { GateArtifactFingerprint(path: artifact,
             sha256: try FileDigest.sha256(of: root.appendingPathComponent(artifact)),
             lineageSHA256: try FileDigest.sha256(of: root.appendingPathComponent(PipelineLayout.lineageFile)), phase: phase) }.value
-        _ = try context.editor.agentService.requestGateApproval(.init(phase: phase, dataRoot: root,
+        let request = try context.editor.agentService.requestGateApproval(.init(phase: phase, dataRoot: root,
             declaredPack: context.editor.declaredPluginName, declaredBinding: context.editor.declaredPluginBinding,
             declaredProductionContract: context.editor.declaredProductionContract,
             sessionId: sessionID, artifactFingerprint: fingerprint), origin: .inAppChat(sessionID: sessionID))
+        guard request.isNew, request.matchesRequestedApproval else { throw failed("Unexpected existing gate request.") }
+        return request.approval
     }
 
     private static func assignSketches(context: ProductionPlanningAcceptanceFixture.Context, sourceVideo: URL,

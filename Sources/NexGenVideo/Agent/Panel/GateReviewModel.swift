@@ -151,7 +151,7 @@ final class GateReviewModel {
             } catch {
                 guard token == generation, !Task.isCancelled else { return }
                 Log.agent.warning("Gate review Storyboard verification failed: \(error.localizedDescription)")
-                blocker = "The Storyboard is incomplete or has changed. Choose ‘Not yet’, then ask the agent to update it and request approval again."
+                blocker = "The Storyboard is incomplete or has changed. Choose ‘Later’, then ask the agent to update it and request approval again."
                 return
             }
         } else if approval.phase == "storyboard" {

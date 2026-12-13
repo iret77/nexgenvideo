@@ -78,8 +78,8 @@ struct StoryboardPlanningView: View {
                 _ = editor.pipelinePhaseExecution.snapshot
                 if editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) == nil {
                     return editor.workspaceFocus == .production
-                        ? "Choose ‘Not yet’ on the Storyboard approval card to defer approval before editing sketches."
-                        : "Open Agent, then choose ‘Not yet’ on the Storyboard approval card before editing sketches."
+                        ? "Choose ‘Later’ on the Storyboard approval card to defer approval before editing sketches."
+                        : "Open Production, then choose ‘Later’ on the Storyboard approval card before editing sketches."
                 }
             }
             if owner == .composer { return "Wait for the current decision to finish before editing sketches." }

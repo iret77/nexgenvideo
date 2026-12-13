@@ -11,8 +11,8 @@ enum PhaseApprovalVerdict: Equatable {
 struct PhaseApprovalSnapshot: Equatable {
     static let unavailable = NativeGateApprovalReadiness.blocked("The pipeline state is unavailable.")
     static let unverifiedMessage = "The saved workflow could not be verified. Reopen the project, then request approval again."
-    static let otherPhaseMessage = "This request is not for the current phase. Choose ‘Not yet’, then request a new approval."
-    static let noOpenPhaseMessage = "No phase is waiting for approval. Choose ‘Not yet’ to close this request."
+    static let otherPhaseMessage = "This request is not for the current phase. Choose ‘Later’, then request a new approval."
+    static let noOpenPhaseMessage = "No phase is waiting for approval. Choose ‘Later’ to close this request."
 
     var phase: String?
     var root: URL?

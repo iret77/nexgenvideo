@@ -3488,7 +3488,11 @@ extension WorkspaceUIAcceptance {
             guard missingSketchBlocked else { throw ToolError("The Storyboard without sketches became approvable.") }
             try capture("missing-sketch")
             try await activate("agent.gate.decline")
-            try await require({ editor.agentService.pendingGateApproval == nil }, "Not yet did not leave Storyboard editable.")
+            try await require({
+                editor.agentService.pendingGateApproval == nil && !editor.agentService.hasPendingHostFollowUp
+                    && !editor.agentService.isStreaming && editor.agentService.approvalWasPostponed(phase: "storyboard", dataRoot: fixture.dataRoot)
+                    && probeState(identifier: "storyboard.sketch.import.moment-1", in: window) == true
+            }, "Later did not leave Storyboard editable without another turn.")
             let board = try await ProductionPlanningAcceptanceFixture.attachSketches(in: fixture)
             guard board.fingerprint != missing.fingerprint, let first = board.timing.shots.first,
                   let moment = first.moments.first, let image = moment.asset?.image else {

@@ -19,6 +19,16 @@ def auto_sketch_fixture(directory, interactions, forged_package=False):
     def write(name, data):
         (directory / name).write_bytes(data)
         return digest(data)
+    note = "Keep the timing and identify the missing storyboard sketches."
+    click("agent.gate.decline")
+    state("Storyboard approval postponed", {"phase": "storyboard", "decision": "declined", "requestID": "request-1",
+        "gatesBeforeSHA256": "a" * 64, "gatesAfterSHA256": "a" * 64, "artifactSHA256": "b" * 64, "lineageSHA256": "c" * 64,
+        "userTurns": 0, "pendingFollowUp": False, "sketchEditable": True})
+    click("production.changes")
+    interactions.append({"kind": "text", "field": {"id": "production.note.field", "actual": note, "expected": note, "fontPointSize": 13}})
+    click("production.note.send")
+    state("Storyboard direction after Later", {"note": note, "requestID": "request-1", "userTurns": 1,
+        "hidden": True, "deferredContextReceived": True})
     state("actual image catalog via isolated HTTP", {"liveProvider": False})
     for index in range(2):
         moment = f"moment-{index}"
@@ -219,6 +229,21 @@ class FrameOwnerEvidenceTests(unittest.TestCase):
             rows[:] = [row for row in rows if row.get("id") != control]
             (self.directory / "native-frames.json").write_bytes(encoded({"interactions": rows, "screenshots": changed["nativeEvidence"]["screenshots"], "failure": None}))
             self.assertFalse(validate(changed, self.directory, 1))
+
+    def test_later_defers_until_explicit_sketch_direction(self):
+        for label, field, invalid in (
+            ("Storyboard approval postponed", "pendingFollowUp", True),
+            ("Storyboard approval postponed", "userTurns", 1),
+            ("Storyboard approval postponed", "gatesAfterSHA256", "f" * 64),
+            ("Storyboard approval postponed", "sketchEditable", False),
+            ("Storyboard direction after Later", "requestID", "another"),
+            ("Storyboard direction after Later", "note", "edited"),
+            ("Storyboard direction after Later", "deferredContextReceived", False),
+        ):
+            with self.subTest(field=field):
+                native = copy.deepcopy(self.report["nativeEvidence"])
+                next(item["evidence"] for item in native["interactions"] if item.get("label") == label)[field] = invalid
+                self.assertFalse(validate_auto_sketches(native, self.directory))
 
     def test_sketch_proof_swap_is_rejected(self):
         self.assertTrue(validate_auto_sketches(self.report["nativeEvidence"], self.directory))

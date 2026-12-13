@@ -308,9 +308,10 @@ struct GateApprovalCard: View {
     }
 
     private var declineButton: some View {
-        Button(approval.isRewind ? "Keep \(approval.phaseLabel)" : "Later") { onDecline(approval.id) }
+        let label = approval.isRewind ? "Keep \(approval.phaseLabel)" : "Later"
+        return Button(label) { onDecline(approval.id) }
             .disabled(isWorking)
-            .background { acceptanceProbe("decline", enabled: !isWorking) }
+            .background { acceptanceProbe("decline", enabled: !isWorking, text: label) }
     }
 
     private var changesButton: some View {
