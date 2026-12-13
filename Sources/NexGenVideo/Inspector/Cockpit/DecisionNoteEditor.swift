@@ -75,6 +75,7 @@ struct DecisionNoteEditor: View {
     var cancel: () -> Void
     var submit: () async -> Void
     @FocusState private var focused: Bool
+    @State private var contentHeight: CGFloat?
     @Environment(\.generationDecisionMaximumHeight) private var availableHeight
     @Environment(\.interfaceScale) private var scale
 
@@ -99,7 +100,10 @@ struct DecisionNoteEditor: View {
                             .reviewAcceptanceProbe("production.note.error", text: message)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { contentHeight = $0 }
             }
+            .frame(idealHeight: contentHeight, maxHeight: contentHeight)
             .scrollBounceBehavior(.basedOnSize)
             WrapLayout(spacing: AppTheme.Spacing.sm, trailingLastItem: true) {
                 Button("Cancel", action: cancel)
@@ -113,9 +117,10 @@ struct DecisionNoteEditor: View {
                     .disabled(draft.submitting || blockingReason != nil || draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .reviewAcceptanceProbe("production.note.send", state: !draft.submitting && blockingReason == nil && !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
+            .fixedSize(horizontal: false, vertical: true)
         }
         .interfaceFont(size: AppTheme.Typography.ui)
-        .frame(height: availableHeight ?? AppTheme.ComponentSize.agentDecisionMaxHeight * scale)
+        .frame(maxHeight: availableHeight ?? AppTheme.ComponentSize.agentDecisionMaxHeight * scale)
         .onAppear { focused = true }
     }
 

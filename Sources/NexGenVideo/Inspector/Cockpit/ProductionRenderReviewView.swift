@@ -21,6 +21,7 @@ import SwiftUI
 struct ProductionRenderReviewView: View {
     @Environment(EditorViewModel.self) private var editor
     @Bindable var draft: ProductionRenderReviewDraft
+    var starting = false
     @State private var snapshot: PipelineRenderReviewWriter.Snapshot?
     @State private var review: RenderReviewV1?
     @State private var reviewIsCurrent = false
@@ -48,7 +49,8 @@ struct ProductionRenderReviewView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
                 Text("Review inputs before rendering").interfaceFont(size: AppTheme.Typography.section, weight: AppTheme.FontWeight.semibold)
-                Text("Inspect each shot's actual images or source video together with its final direction. Recording this inspection does not authorize generation costs.")
+                Text(starting ? PhaseStartPresentation.message("render_review")
+                     : "Inspect each shot's actual images or source video together with its final direction. Recording this inspection does not authorize generation costs.")
                     .foregroundStyle(AppTheme.Text.secondaryColor)
                 AgentReviewProgressView()
                 if loading { ProgressView("Reading current render inputs…") }

@@ -41,13 +41,18 @@ enum ProductionDecisionOwnerAcceptance {
                 guard let decisions = later["gate_decisions"] as? [[String: Any]], decisions.first?["request_id"] as? String == firstID,
                       decisions.first?["decision"] as? String == "later" else { throw GateBlocked("The external client lost Later's request binding.") }
                 try PlanningWriterIO.json(service.messages).write(to: output.appendingPathComponent("later-messages.json"))
-                try await driver.wait("postponed Treatment accepts new direction") {
-                    editor.shownProductionPhase == "treatment" && runtime.requests.isEmpty
+                func changesReady() -> Bool {
+                    window.isKeyWindow && window.attachedSheet == nil
+                        && editor.shownProductionPhase == "treatment" && runtime.requests.isEmpty
+                        && service.pendingGateApproval == nil && !service.hasPendingHostFollowUp && !service.isStreaming
+                        && driver.text("pipeline.overview.dock.reason", in: window)?.hasPrefix("Approval postponed.") == true
                         && driver.state("pipeline.overview.dock.readiness", in: window) == true
                         && driver.state("production.changes", in: window) == true
                 }
+                try await driver.wait("postponed Treatment accepts new direction", changesReady)
                 try driver.capture("later", target: window)
-                try await driver.click("production.changes", in: window)
+                try await driver.waitForPresentation(of: window, control: "production.changes", ready: changesReady)
+                try await driver.click("production.changes", in: window, preDown: changesReady)
                 let note = Array(repeating: "Keep the two compositions. Clarify their light and the transition between them.", count: 16).joined(separator: "\n\n")
                 try await driver.fill("production.note.field", value: note, in: window)
                 editor.revealReviewSurface(for: "brief")

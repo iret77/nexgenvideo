@@ -459,9 +459,7 @@ struct BibleEntityCard: View {
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label)
-        .accessibilityValue(value)
+        .accessibilityElement(children: .contain)
     }
 
     private func attributeRow(key: String, value: String) -> some View {

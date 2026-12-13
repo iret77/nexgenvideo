@@ -132,7 +132,27 @@ final class MusicvideoHostFlowAcceptance {
         try require(song.count == 1 && song[0].lastPathComponent == track.lastPathComponent
             && (try FileDigest.sha256(of: song[0])) == (try FileDigest.sha256(of: track)),
             "Track intake changed the source identity or its readable filename")
-        if let lyrics { try await intakeDriver.chooseFile(lyrics, in: window, trigger: "agent.dialog.choose-file") }
+        if let lyrics {
+            try await intakeDriver.chooseFile(lyrics, in: window, trigger: "agent.dialog.choose-file")
+        } else {
+            // Continue replaces Attach track under the pointer. Approach it from outside the previous button.
+            try await intakeDriver.waitForPresentation(of: window, control: "agent.dialog.title")
+            guard let root = window.contentView, let screen = NSScreen.screens.first,
+                  let title = WorkspaceUIAcceptance.probeFrame(identifier: "agent.dialog.title", in: window),
+                  let button = WorkspaceUIAcceptance.probeFrame(identifier: "agent.dialog.confirm", in: window),
+                  !button.intersects(title) else { throw Failure("The Lyrics title and Continue button are not distinct.") }
+            let point = window.convertPoint(toScreen: root.convert(NSPoint(x: title.midX, y: title.midY), to: nil))
+            let token = try NativeAcceptancePointer.claim()
+            defer { NativeAcceptancePointer.release(token) }
+            try await NativeAcceptancePointer.move(to: CGPoint(x: point.x, y: screen.frame.maxY - point.y),
+                                                   window: window, token: token) { evidence in
+                try intakeDriver.record("Lyrics title pointer", fields: evidence)
+            }
+        }
+        try await intakeDriver.waitForPresentation(of: window, control: "agent.dialog.confirm") {
+            intakeDriver.text("agent.dialog.title", in: self.window) == "Lyrics"
+                && intakeDriver.state("agent.dialog.confirm", in: self.window) == true
+        }
         try await intakeDriver.clickButton("agent.dialog.confirm", title: "Continue", in: window, settledTarget: .hoveredButton)
         try await waitForHandoff("project_init")
         let creativeIntakeAbsent = service.pendingDialog == nil
