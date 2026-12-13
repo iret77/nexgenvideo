@@ -41,6 +41,11 @@ enum ProductionDecisionOwnerAcceptance {
                 guard let decisions = later["gate_decisions"] as? [[String: Any]], decisions.first?["request_id"] as? String == firstID,
                       decisions.first?["decision"] as? String == "later" else { throw GateBlocked("The external client lost Later's request binding.") }
                 try PlanningWriterIO.json(service.messages).write(to: output.appendingPathComponent("later-messages.json"))
+                try await driver.wait("postponed Treatment accepts new direction") {
+                    editor.shownProductionPhase == "treatment" && runtime.requests.isEmpty
+                        && driver.state("pipeline.overview.dock.readiness", in: window) == true
+                        && driver.state("production.changes", in: window) == true
+                }
                 try driver.capture("later", target: window)
                 try await driver.click("production.changes", in: window)
                 let note = Array(repeating: "Keep the two compositions. Clarify their light and the transition between them.", count: 16).joined(separator: "\n\n")
