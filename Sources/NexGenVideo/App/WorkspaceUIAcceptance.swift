@@ -3208,6 +3208,7 @@ extension WorkspaceUIAcceptance {
         let document = try await VideoProject.load(from: home)
         defer { document.close() }
         document.makeWindowControllers()
+        await document.generationRestorationTask?.value
         let editor = document.editorViewModel
         guard let workingHome = editor.workingRoot, let working = DataRootResolver.dataRoot(of: workingHome),
               let window = document.windowControllers.first?.window, let host = window.contentView else {
@@ -3224,37 +3225,51 @@ extension WorkspaceUIAcceptance {
         let result = await ToolExecutor(editor: editor, enforceHardGates: false).execute(name: "write_bible", args: [
             "look": [:], "characters": [], "ensembles": [], "props": [], "locations": locations])
         guard !result.isError else { throw ToolError("The actual legacy References writer rejected the location mapping: \(result)") }
+        await editor.refreshEngineState()
         window.setContentSize(AppTheme.Window.projectMin)
+        document.showWindows()
         window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
         editor.setWorkspaceFocus(.production); editor.revealCockpit(.bible); editor.revealInspector()
         editor.mediaPanelVisible = true
-        await editor.refreshEngineState()
         let driver = ProductionVisualSourcesDriver(window: window, output: evidenceURL, name: "scale-\(scaleLabel(scale))-legacy-locations")
-        try await driver.choice("bible.section", title: "Locations", titles: BiblePanelView.Section.allCases.map(\.rawValue), in: window)
+        try await driver.waitForPresentation(of: window, control: "bible.section", requiredViewport: AppTheme.Window.projectMin) {
+            window.isKeyWindow && editor.projectState?.nextPhaseName == "bible"
+                && narrowProductionWidthsAreValid(visiblePanelFrames(in: host))
+        }
+        let sectionsShown = BiblePanelView.Section.allCases.filter { $0 != .references }.map(\.rawValue)
+        try await driver.choice("bible.section", title: "Locations", titles: sectionsShown, in: window)
         var captures: [String] = []
         var rendered: [[String: Any]] = []
         for (index, id) in ids.enumerated() {
             let probe = "bible.location-mapping." + id
             try await driver.reveal(probe, in: window)
+            try driver.visible(["bible.section", probe], in: window)
             guard let frame = probeFrame(identifier: probe, in: window), host.bounds.contains(frame),
                   let pixels = storyboardCardPixels(in: host, frame: frame) else {
                 throw ToolError("The References mapping is clipped in the minimum window: " + id)
+            }
+            let screenshot = "scale-\(scaleLabel(scale))-legacy-locations-" + id + ".png"
+            guard snapshot(host, at: evidenceURL.appendingPathComponent(screenshot)) else { throw ToolError("References mapping screenshot failed.") }
+            guard renderedAccessibilityText(in: host).contains("Storyboard settings") else {
+                throw ToolError("The visible References mapping lacks an accessible Storyboard settings label: " + id)
             }
             let text = try recognizedStoryboardText(in: pixels.image, correctingLanguage: false).text
             let expected = (1...(index == 2 ? 8 : 9)).map { "\(id)_angle_\($0)" }
             let compact = text.filter { !$0.isWhitespace && $0 != "_" }.lowercased()
             guard compact.contains("storyboardsettings"), expected.allSatisfy({ compact.contains($0.replacingOccurrences(of: "_", with: "")) }) else {
-                throw ToolError("The rendered References mapping omits its label or a setting: " + id)
+                throw ToolError("The rendered References mapping omits its label or a setting: \(id). Recognized: \(text)")
             }
-            let screenshot = "scale-\(scaleLabel(scale))-legacy-locations-" + id + ".png"
-            guard snapshot(host, at: evidenceURL.appendingPathComponent(screenshot)) else { throw ToolError("References mapping screenshot failed.") }
             captures.append(screenshot)
             rendered.append(["location": id, "settings": expected, "recognizedText": text, "frame": frameDescription(frame)])
+        }
+        try await driver.wait("References ready for native approval") {
+            driver.state("pipeline.overview.approve.bible", in: window) == true
         }
         try await driver.click("pipeline.overview.approve.bible", in: window)
         try await driver.wait("References approval without Storyboard rewind") { editor.projectState?.nextPhaseName == "shotlist" }
         let after = try YAMLArtifactStore(dataRoot: working).load(Gates.self, at: PipelineLayout.gatesFile)
         let boardAfter = try Data(contentsOf: working.appendingPathComponent(PipelineLayout.storyboardCurrentFile))
+        guard after.get("bible").approved else { throw ToolError("The References approval was not written.") }
         guard after.get("storyboard") == gateBefore, boardAfter == boardBefore,
               host.bounds.size == AppTheme.Window.projectMin else { throw ToolError("References approval changed the approved Storyboard or minimum viewport.") }
         emit("legacy-location-mapping", scale: scale, fields: ["viewport": frameDescription(host.bounds),
@@ -3274,6 +3289,7 @@ extension WorkspaceUIAcceptance {
             guard let window = fixture.document.windowControllers.compactMap({ $0 as? EditorWindowController }).first?.window,
                   let host = window.contentView else { throw ToolError("The planning fixture has no native document window.") }
             window.setContentSize(onScreenContentSize(AppTheme.Acceptance.musicvideoViewport, styleMask: window.styleMask))
+            fixture.document.showWindows()
             window.center(); window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             editor.setWorkspaceFocus(.production)
