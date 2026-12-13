@@ -1274,7 +1274,14 @@ final class ProductionVisualSourcesDriver {
         }
         try key(51, "\u{7f}", in: target)
         try await wait("clear " + id) { evidence("clear"); return ownership() && editor?.string == "" }
-        for character in value { try key(0, String(character), in: target) }
+        for character in value {
+            if character == "\n", owner is NSTextField {
+                // Return commits an AppKit field. Option-Return inserts a line break.
+                try key(36, "\r", modifiers: .option, in: target)
+            } else {
+                try key(0, String(character), in: target)
+            }
+        }
         try await wait("type " + id) { evidence("type"); return ownership() && editor?.string == value }
         // A text editor (Tab would type into it) or a caller-declared live field is committed by typing alone.
         let textArea = (owner as? NSTextView).map { !$0.isFieldEditor } == true
