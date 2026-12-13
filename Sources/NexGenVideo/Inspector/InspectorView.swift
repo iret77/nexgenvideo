@@ -1270,9 +1270,11 @@ struct InspectorView: View {
 
     private func mediaAssetInspectorContent(_ asset: MediaAsset) -> some View {
         VStack(spacing: AppTheme.Spacing.none) {
-            assetIdentityHeader(asset)
-                .padding(.horizontal, AppTheme.Spacing.lg)
-                .padding(.vertical, AppTheme.Spacing.md)
+            if editor.workspaceFocus != .edit || !asset.type.isPlaceable {
+                Self.assetIdentityHeader(asset, editor: editor)
+                    .padding(.horizontal, AppTheme.Spacing.lg)
+                    .padding(.vertical, AppTheme.Spacing.md)
+            }
             if asset.type.isVisual {
                 assetTabBar([.details, .ai])
                 if preferredAssetTab == .ai {
@@ -1357,18 +1359,18 @@ struct InspectorView: View {
                 Button("Relink…", systemImage: "link") { editor.presentRelinkPanel(for: asset) }
                     .buttonStyle(.inlineAction())
                     .disabled(asset.isGenerating)
-                    .background { assetAcceptanceProbe(asset, part: "relink", enabled: !asset.isGenerating) }
+                    .background { Self.assetAcceptanceProbe(asset, part: "relink", enabled: !asset.isGenerating) }
             }
             Button("Reveal in Finder", systemImage: "folder") {
                 NSWorkspace.shared.activateFileViewerSelecting([asset.url])
             }
             .buttonStyle(.inlineAction())
             .disabled(editor.isMediaOffline(asset.id) || asset.isGenerating)
-            .background { assetAcceptanceProbe(asset, part: "reveal", enabled: !editor.isMediaOffline(asset.id) && !asset.isGenerating) }
+            .background { Self.assetAcceptanceProbe(asset, part: "reveal", enabled: !editor.isMediaOffline(asset.id) && !asset.isGenerating) }
         }
     }
 
-    private func assetIdentityHeader(_ asset: MediaAsset) -> some View {
+    static func assetIdentityHeader(_ asset: MediaAsset, editor: EditorViewModel) -> some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
             Text(asset.libraryDisplayName)
                 .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
@@ -1387,7 +1389,7 @@ struct InspectorView: View {
                     Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([asset.url]) }
                         .buttonStyle(.capsule(.secondary, size: .small))
                         .disabled(editor.isMediaOffline(asset.id) || asset.isGenerating)
-                        .background { assetAcceptanceProbe(asset, part: "reveal", enabled: !editor.isMediaOffline(asset.id) && !asset.isGenerating) }
+                        .background { Self.assetAcceptanceProbe(asset, part: "reveal", enabled: !editor.isMediaOffline(asset.id) && !asset.isGenerating) }
                     if let context = editor.selectedObjectRevisionTask {
                         Button("Revise Selection…") { _ = editor.agentService.stageTask(context) }
                             .buttonStyle(.capsule(.secondary, size: .small))
@@ -1398,7 +1400,7 @@ struct InspectorView: View {
                     if editor.isMediaOffline(asset.id) {
                         Button("Relink…") { editor.presentRelinkPanel(for: asset) }
                             .buttonStyle(.capsule(.secondary, size: .small)).disabled(asset.isGenerating)
-                            .background { assetAcceptanceProbe(asset, part: "relink", enabled: !asset.isGenerating) }
+                            .background { Self.assetAcceptanceProbe(asset, part: "relink", enabled: !asset.isGenerating) }
                     }
                 }
             }
@@ -1416,11 +1418,11 @@ struct InspectorView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background { assetAcceptanceProbe(asset, part: "identity", enabled: editor.isMediaOffline(asset.id)) }
+        .background { Self.assetAcceptanceProbe(asset, part: "identity", enabled: editor.isMediaOffline(asset.id)) }
     }
 
     @ViewBuilder
-    private func assetAcceptanceProbe(_ asset: MediaAsset, part: String, enabled: Bool) -> some View {
+    private static func assetAcceptanceProbe(_ asset: MediaAsset, part: String, enabled: Bool) -> some View {
         if WorkspaceUIAcceptance.isRequested {
             AppRelaunchClickProbe(identifier: "asset.\(asset.id).\(part)", acceptanceState: enabled,
                 acceptanceText: asset.libraryDisplayName)
@@ -1429,7 +1431,7 @@ struct InspectorView: View {
         }
     }
 
-    private var aiBadge: some View {
+    private static var aiBadge: some View {
         Text("AI")
             .interfaceFont(size: AppTheme.Typography.metadata, weight: AppTheme.FontWeight.bold)
             .tracking(AppTheme.Tracking.wide)
