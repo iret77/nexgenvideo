@@ -208,7 +208,6 @@ struct BiblePanelView: View {
                             )
                     )
                     .contentShape(RoundedRectangle(cornerRadius: AppTheme.Radius.md))
-                    .accessibilityAction(named: "Inspect \(entity.name)") { inspect(ref) }
                 if kind == .location, editor.usesProductionPlanningV2 {
                     Button("Panorama and camera views…") {
                         guard canOpenPanorama else { return }
@@ -230,11 +229,6 @@ struct BiblePanelView: View {
                 }
             }
         }
-    }
-
-    private func inspect(_ ref: BibleEntityRef) {
-        editor.inspectedObject = .entity(ref)
-        editor.revealInspector()
     }
 
     // MARK: - Look
@@ -344,12 +338,18 @@ struct BibleEntityCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
-            header
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    guard let reference else { return }
-                    editor.inspectedObject = .entity(reference); editor.revealInspector()
+            if let reference {
+                let inspect = {
+                    editor.inspectedObject = .entity(reference)
+                    editor.revealInspector()
                 }
+                header
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: inspect)
+                    .accessibilityAction(named: "Inspect \(entity.name)", inspect)
+            } else {
+                header
+            }
 
             if !entity.sheets.isEmpty {
                 labeledBlock(label: "REFERENCE SHEETS") { sheetGrid(entity.sheets) }
@@ -459,7 +459,7 @@ struct BibleEntityCard: View {
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityValue(value)
     }

@@ -3385,11 +3385,12 @@ extension WorkspaceUIAcceptance {
             }
             let screenshot = "scale-\(scaleLabel(scale))-legacy-locations-" + id + ".png"
             guard snapshot(host, at: evidenceURL.appendingPathComponent(screenshot)) else { throw ToolError("References mapping screenshot failed.") }
-            guard renderedAccessibilityText(in: host).contains("Storyboard settings") else {
-                throw ToolError("The visible References mapping lacks an accessible Storyboard settings label: " + id)
+            let expected = (1...(index == 2 ? 8 : 9)).map { "\(id)_angle_\($0)" }
+            let accessible = renderedAccessibilityText(in: host)
+            guard accessible.contains("Storyboard settings"), accessible.contains(expected.joined(separator: "\n")) else {
+                throw ToolError("The visible References mapping lacks its accessible Storyboard settings label or value: " + id)
             }
             let text = try recognizedStoryboardText(in: pixels.image, correctingLanguage: false).text
-            let expected = (1...(index == 2 ? 8 : 9)).map { "\(id)_angle_\($0)" }
             let compact = text.filter { !$0.isWhitespace && $0 != "_" }.lowercased()
             guard compact.contains("storyboardsettings"), expected.allSatisfy({ compact.contains($0.replacingOccurrences(of: "_", with: "")) }) else {
                 throw ToolError("The rendered References mapping omits its label or a setting: \(id). Recognized: \(text)")
