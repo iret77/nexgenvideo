@@ -672,7 +672,7 @@ class FilmReviewEvidenceTests(unittest.TestCase):
 
     @staticmethod
     def current_workbench():
-        actions = ["A red circle crosses a pale wall.", "A blue square fills the empty frame."]
+        actions = ["A red circle crosses a pale wall.", "A blue square fills the blank frame."]
         shots = ["shot-first", "shot-second"]
         row = {key: True for key in ("threeColumns", "noTimelineOrEmptyPreview", "shotInspectorBound",
                                     "twoStoryboardShots", "statusVisible")}
@@ -707,7 +707,7 @@ class FilmReviewEvidenceTests(unittest.TestCase):
             elif change == "stale-selection":
                 second["shotID"] = second["inspectorShotID"] = "shot-first"
             elif change == "raw-key":
-                second["renderedFields"][-1] = {"label": "moment-2", "value": "A blue square fills the empty frame."}
+                second["renderedFields"][-1] = {"label": "moment-2", "value": "A blue square fills the blank frame."}
             elif change == "unbound-inspector":
                 second["inspectorShotID"] = "shot-first"
             elif change == "sketch-not-shown":

@@ -169,7 +169,7 @@ def valid_bible_blocker(row):
     )
 
 
-STORYBOARD_ACTIONS = ["A red circle crosses a pale wall.", "A blue square fills the empty frame."]
+STORYBOARD_ACTIONS = ["A red circle crosses a pale wall.", "A blue square fills the blank frame."]
 STORYBOARD_STEPS = ["step-event-red", "step-event-blue"]
 
 

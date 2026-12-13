@@ -49,7 +49,7 @@ enum ProductionPlanningAcceptanceFixture {
 
     static let projectName = "Light and shadow"
     static let timebase = RationalTimebaseV1(ticksPerSecond: 600, fpsNumerator: 30)
-    static let actions = ["A red circle crosses a pale wall.", "A blue square fills the empty frame."]
+    static let actions = ["A red circle crosses a pale wall.", "A blue square fills the blank frame."]
 
     typealias Presentation = VideoProject.SessionPresentation
 

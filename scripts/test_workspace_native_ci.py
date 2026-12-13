@@ -51,7 +51,7 @@ class NativeQualificationTests(unittest.TestCase):
                  for part, top in ((1, 0), (2, 448))]}
             for index, (shot, step, subject) in enumerate([
                 ("shot-first", "step-event-red", "A red circle crosses a pale wall."),
-                ("shot-second", "step-event-blue", "A blue square fills the empty frame.")])]
+                ("shot-second", "step-event-blue", "A blue square fills the blank frame.")])]
         review = {"event": "storyboard-review", "cardDestination": "Storyboard", "pipelineDestination": "Storyboard",
             "productionContract": "core.production.v2",
             "screenshots": ["review.png", "decline.png"], **dict.fromkeys(("openedTabWithoutModal", "tabRoundTrip",

@@ -64,13 +64,29 @@ enum ProductionActivityHistoryAcceptance {
         }
         try driver.capture("rejected-write-planning-960", target: window)
         try await driver.click("agent.transcript.reply", in: window)
-        try await driver.fill("agent.composer.input", value: "Keep the camera direction.", in: window)
-        guard driver.state("agent.composer.send", in: window) == false,
-              service.draft == "Keep the camera direction.",
-              driver.text("agent.reply.blocker", in: window)?.contains("current task") == true else {
-            throw failed("Reply drafting did not retain the text beside the disabled Send reason.")
-        }
+        let reply = "Keep the camera direction."
+        try await driver.fill("agent.composer.input", value: reply, in: window)
+        let target = service.pendingFunction?.replyToMessageID
+        let title = driver.text("agent.task.staged", in: window)
+        let input = driver.text("agent.composer.input", in: window)
+        let send = driver.state("agent.composer.send", in: window)
+        let reason = driver.text("agent.reply.blocker", in: window)
+        try driver.record("reply during Treatment", fields: [
+            "target": target?.uuidString ?? "", "title": title ?? "", "draft": service.draft, "input": input ?? "",
+            "sendEnabled": send as Any? ?? NSNull(), "reason": reason ?? ""
+        ])
         try driver.capture("retained-reply-during-retry-960", target: window)
+        guard target == prior.id, title == "Reply to Audio analysis interpreted" else {
+            throw failed("Reply did not target the named, finished Audio Analysis result.")
+        }
+        guard input == reply else { throw failed("The reply field lost the typed text.") }
+        guard service.draft == reply else { throw failed("The session did not retain the reply draft.") }
+        guard let send else { throw failed("The staged reply has no Send button.") }
+        guard !send else { throw failed("Send is enabled while Treatment is running.") }
+        guard reason == "Wait for the current task to finish before sending this reply." else {
+            throw failed("The reply does not explain why Send must wait for the current task.")
+        }
+        try driver.visible(["agent.composer.input", "agent.composer.send", "agent.reply.blocker"], in: window)
         let retry = try await runtime.perform(id: "retried-treatment", name: "write_treatment",
             args: ProductionPlanningAcceptanceFixture.treatmentArguments(), service: service)
         guard !retry.isError else { throw failed("The second actual Treatment write failed: " + text(retry)) }
@@ -85,7 +101,9 @@ enum ProductionActivityHistoryAcceptance {
         try await driver.wait("finished result after actual successful retry") {
             !service.isStreaming && driver.text("agent.result.title", in: window) == "Treatment v1 written"
         }
-        guard service.draft == "Keep the camera direction." else { throw failed("Finishing the current task discarded the staged reply.") }
+        guard service.draft == reply, service.pendingFunction?.replyToMessageID == prior.id else {
+            throw failed("Finishing the current task discarded or retargeted the staged reply.")
+        }
         service.pendingFunction = nil
         service.draft = ""
         try driver.capture("successful-treatment-960", target: window)
