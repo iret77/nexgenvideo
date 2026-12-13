@@ -117,6 +117,63 @@ def valid_image(root, name):
             and path.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
 
 
+def history_evidence(row, output, scale):
+    from production_project_structure import approved_tool_names, describe, describe_session
+    from production_structure_fixture import SHAPE
+    name = "production-activity-history"
+    directory = name + "-" + str(round(scale * 100))
+    root = output / directory
+    if row.get("scale") != scale or row.get("viewport") != "960pt":
+        return False, []
+    session = json.loads((root / "synthetic-session.json").read_text())
+    structure = describe_session(session, approved_tool_names())
+    if (structure["resultSummaries"] != [
+            {"kind": "projectInit", "factStates": {"ok": 2}},
+            {"kind": "audioAnalysis", "factStates": {"ok": 2, "attention": 2, "info": 1}}]
+            or structure["decisions"] != {"taskTitleOnly": 1, "taskWithDirection": 1, "withTypedText": 1,
+                                          "legacyChoice": 1, "material": 1, "scopedChoice": 1}):
+        return False, []
+    directions = [message for message in session["messages"]
+                  if (message.get("userPresentation") or {}).get("typedText") == "Seedance oder Minimax H3?"]
+    if len(directions) != 1:
+        return False, []
+    sample = root / "structure-sample"
+    if describe(sample) != json.loads(SHAPE.read_bytes()):
+        return False, []
+    stored = [json.loads(path.read_bytes()) for path in (sample / "chat").glob("*.json")]
+    long_session = max(stored, key=lambda record: len(record["messages"]))
+    short_session = min(stored, key=lambda record: len(record["messages"]))
+    stored_words = [message["id"].upper() for message in long_session["messages"]
+                    if (message.get("userPresentation") or {}).get("typedText") == "Seedance oder Minimax H3?"]
+    if len(stored_words) != 1 or directions[0]["id"].upper() in stored_words:
+        return False, []
+    progress = json.loads((root / (name + ".json")).read_text())
+    clicks = [item["id"] for item in progress["interactions"] if item.get("kind") == "pointer"]
+    short_clicks = ["agent.decision.words." + message["id"].upper() for message in short_session["messages"]
+                    if (message.get("userPresentation") or {}).get("typedText")]
+    if ("agent.decision.words." + directions[0]["id"].upper() not in clicks
+            or "agent.decision.words." + stored_words[0] not in clicks
+            or "agent.history.select." + short_session["id"].upper() not in clicks
+            or not all(item in clicks for item in short_clicks)
+            or clicks.count("treatment.finding.endingTurn.closing") != 2
+            or "agent.diagnostics.copy" not in clicks or "agent.decisions.phase.brief" not in clicks):
+        return False, []
+    transcript = json.loads((root / "actual-transcript.json").read_text())
+    results = [(block["toolUseId"], block["isError"]) for message in transcript for block in message["blocks"]
+               if block["kind"] == "toolResult" and block["toolUseId"] in {"rejected-treatment", "retried-treatment"}]
+    if results != [("rejected-treatment", True), ("retried-treatment", False)]:
+        return False, []
+    images = progress["screenshots"]
+    if (progress.get("failure") is not None
+            or not all(sum(image.endswith("-" + suffix + ".png") for image in images) == 1 for suffix in (
+                "focused-diagnostics-960", "phase-decisions-960", "earlier-session-words",
+                "stored-session-direction", "stored-session-diagnostics", "stored-earlier-session",
+                "stored-treatment-v1-findings", "stored-treatment-v1-coda", "stored-treatment-v2-findings",
+                "stored-treatment-v2-coda"))):
+        return False, []
+    return True, [directory + "/" + image for image in images]
+
+
 def legacy_case(case, rows, output, scale):
     def events(name):
         return [row for row in rows if row.get("event") == name]
@@ -248,6 +305,7 @@ def legacy_case(case, rows, output, scale):
         slice_images = [item["screenshot"] for card in cards for item in card["slices"]] if cards_valid else []
         cards_valid = cards_valid and len(set(slice_images)) == len(slice_images)
         activity_valid, activity_images = checks.activity_evidence(rows, output, scale)
+        history_valid, history_images = history_evidence(one("production-activity-history"), output, scale)
         approved = row.get("approvalSHA256")
         requested = row.get("requestedFingerprint")
         bytes_valid = (checks.sha256_string(approved) and row.get("requestedStoryboardSHA256") == approved
@@ -264,7 +322,7 @@ def legacy_case(case, rows, output, scale):
                 "gatesUnchanged", "savedProjectUnchanged"))
             and len(row.get("screenshots", [])) == 2 and checks.valid_production_workbench(production)
             and cards_valid and len(utility.get("screenshots", [])) == 3
-            and activity_valid)
+            and activity_valid and history_valid)
         images = (row.get("screenshots", []) + production.get("screenshots", []) + utility.get("screenshots", [])
-                  + [card.get("screenshot") for card in cards] + slice_images + activity_images)
+                  + [card.get("screenshot") for card in cards] + slice_images + activity_images + history_images)
     return valid, images

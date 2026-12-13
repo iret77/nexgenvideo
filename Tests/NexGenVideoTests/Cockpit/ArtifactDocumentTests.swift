@@ -36,7 +36,7 @@ struct ArtifactDocumentTests {
     @Test func legacyProseRemainsSeparateFromVersionBoundV1Report() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let body = "# Original\n\n## Arrival\n\nThe cat arrives.\n\n## Ending\n\nThe mouse leaves."
+        let body = "# Original\n\n## Arrival\n\nThe cat arrives.\n\n## Ending\n\nThe mouse leaves.\n\n## Coda (0:12–0:16)\n\nA bell rings."
         let treatment = Treatment(meta: try .init(project: "Document", version: 1, generated: "fixture",
             origin: .agentProposal, generator: "fixture", summaryOneline: "Arrival and ending."), bodyMarkdown: body)
         try TreatmentStore.save(treatment, to: root)
@@ -46,8 +46,10 @@ struct ArtifactDocumentTests {
         let beat: [[String: Any]] = [["id": "arrival", "sceneID": "intro", "excerpt": "The cat arrives.", "elementIDs": [], "causalException": "Independent abstract image."],
             ["id": "ending", "sceneID": "outro", "excerpt": "The mouse leaves.", "elementIDs": [], "causalException": "Independent abstract image."]]
         let checks = StoryCausalityDraftV1.ReviewQuestion.allCases.map { question -> [String: String] in
-            ["question": question.rawValue, "verdict": question == .endingTurn ? "concern" : "satisfied",
-             "explanation": question == .endingTurn ? "The ending needs a visible turn." : "Independent composition."]
+            let concerns: [StoryCausalityDraftV1.ReviewQuestion: String] = [
+                .coincidenceDirection: "Give the arrival a cause.", .endingTurn: "The ending needs a visible turn."]
+            return ["question": question.rawValue, "verdict": concerns[question] == nil ? "satisfied" : "concern",
+                    "explanation": concerns[question] ?? "Independent composition."]
         }
         let draft: [String: Any] = ["mode": "abstract", "applicationReason": "Independent compositions.", "beats": beat,
             "chronology": ["arrival", "ending"], "edges": [], "elements": [], "stateChanges": [], "unresolvedDecisions": [],
@@ -61,7 +63,7 @@ struct ArtifactDocumentTests {
         try JSONSerialization.data(withJSONObject: plan).write(to: path)
         decoded = try JSONDecoder().decode(TreatmentData.self, from: NativeCockpitReader.treatmentJSON(dataRoot: root))
         #expect(decoded.bodyMarkdown == body)
-        #expect(decoded.review?.findings.map(\.text) == ["The ending needs a visible turn."])
+        #expect(decoded.review?.findings.map(\.text) == ["Give the arrival a cause.", "The ending needs a visible turn."])
         #expect(decoded.review?.findings.first?.passages.map(\.title) == ["Arrival", "Ending"])
         #expect(decoded.review?.sections.isEmpty == true)
         plan["treatmentSHA256"] = String(repeating: "b", count: 64)

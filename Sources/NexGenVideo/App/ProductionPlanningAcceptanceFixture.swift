@@ -215,13 +215,14 @@ enum ProductionPlanningAcceptanceFixture {
         _ = try ProjectLocalFile.ensureDirectory("audio", dataRoot: dataRoot)
         _ = try ProjectLocalFile.ensureDirectory("analysis", dataRoot: dataRoot)
         let song = dataRoot.appendingPathComponent("audio/Document track.wav")
-        try FullflowAcceptanceFixture.writeTone(to: song, duration: 12)
-        let analysis: [String: Any] = ["song_path": "audio/Document track.wav", "duration_s": 12,
+        try FullflowAcceptanceFixture.writeTone(to: song, duration: 16)
+        let analysis: [String: Any] = ["song_path": "audio/Document track.wav", "duration_s": 16,
             "song_sha256": try FileDigest.sha256(of: song), "bpm": 120,
             "sections": [["index": 0, "start": 0, "end": 6, "label": "Red circle"],
-                         ["index": 1, "start": 6, "end": 12, "label": "Blue square"]],
+                         ["index": 1, "start": 6, "end": 12, "label": "Blue square"],
+                         ["index": 2, "start": 12, "end": 16, "label": "Final note"]],
             "structure_resolution": ["status": "resolved", "method": "homogeneous_consensus",
-                "candidate_boundary_count": 1, "accepted_boundary_count": 1, "discarded_boundary_count": 0,
+                "candidate_boundary_count": 2, "accepted_boundary_count": 2, "discarded_boundary_count": 0,
                 "detail": "Canonical sections supplied by the isolated document-rendering fixture."]]
         try JSONSerialization.data(withJSONObject: analysis, options: [.sortedKeys])
             .write(to: dataRoot.appendingPathComponent("analysis/Document track.json"))
@@ -254,7 +255,7 @@ enum ProductionPlanningAcceptanceFixture {
 
         > Keep the final image still.
 
-        ### Final note
+        ### Final note (0:12–0:16)
 
         Preserve **contrast** and *silence* through the ending.
         """

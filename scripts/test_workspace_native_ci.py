@@ -67,7 +67,75 @@ class NativeQualificationTests(unittest.TestCase):
         for name in (production["screenshots"] + review["screenshots"] + utility["screenshots"]
                      + [item["screenshot"] for card in production["storyboardCards"] for item in card["slices"]]):
             (self.root / name).write_bytes(b"\x89PNG\r\n\x1a\n" + b"fixture" * 200)
-        return [review, production, utility, activity.row, {"event": "completed", "case": "storyboard", "scale": 1.5}]
+        history = self.history_fixture()
+        return [review, production, utility, activity.row, history, {"event": "completed", "case": "storyboard", "scale": 1.5}]
+
+    def history_fixture(self):
+        from production_structure_fixture import prepare
+        directory = self.root / "production-activity-history-150"
+        directory.mkdir(exist_ok=True)
+        sample = prepare(self.root, 1.5)
+        sessions = [json.loads(path.read_bytes()) for path in (sample / "chat").glob("*.json")]
+        short = min(sessions, key=lambda session: len(session["messages"]))
+        short_clicks = ["agent.decision.words." + message["id"].upper() for message in short["messages"]
+                        if (message.get("userPresentation") or {}).get("typedText")]
+        stored_words_id, = [message["id"].upper() for session in sessions for message in session["messages"]
+                            if (message.get("userPresentation") or {}).get("typedText") == "Seedance oder Minimax H3?"]
+        words_id = "00000000-0000-0000-0000-000000000001"
+        def choice(label, typed=None, phase=None):
+            return {"role": "user", "blocks": [], "id": words_id if typed else "unused",
+                    "userPresentation": {"choiceRecord": {"phase": phase, "selections": [{"label": label}]}, "typedText": typed}}
+        def summary(title, states):
+            facts = [{"kind": "tempo" if index == 0 and title == "Audio" else "note", "state": state}
+                     for index, state in enumerate(states)]
+            return {"role": "assistant", "blocks": [{"kind": "toolUse", "name": "show_result_summary",
+                    "input": json.dumps({"title": title, "facts": facts})}]}
+        messages = [choice("Task"), choice("Task", typed="Seedance oder Minimax H3?"), choice("Reference"),
+                    {"role": "user", "blocks": [], "userPresentation": {"workflowRecord": {"outcome": "attached"}}},
+                    choice("Video model", phase="brief"), summary("Project Init ready", ["ok", "ok"]),
+                    summary("Audio", ["ok", "ok", "attention", "attention", "info"])]
+        (directory / "synthetic-session.json").write_text(json.dumps({"messages": messages}))
+        transcript = [{"blocks": [{"kind": "toolResult", "toolUseId": id_, "isError": failed}]}
+                      for id_, failed in [("rejected-treatment", True), ("retried-treatment", False)]]
+        (directory / "actual-transcript.json").write_text(json.dumps(transcript))
+        images = ["fixture-" + name + ".png" for name in ("focused-diagnostics-960", "phase-decisions-960",
+                  "earlier-session-words", "stored-session-direction", "stored-session-diagnostics",
+                  "stored-earlier-session", "stored-treatment-v1-findings", "stored-treatment-v1-coda",
+                  "stored-treatment-v2-findings", "stored-treatment-v2-coda")]
+        for image in images:
+            (directory / image).write_bytes(b"\x89PNG\r\n\x1a\n" + b"fixture" * 200)
+        progress = {"screenshots": images, "interactions": [{"kind": "pointer", "id": id_} for id_ in (
+            "agent.decisions.phase.brief", "agent.diagnostics.copy", "agent.decision.words." + words_id,
+            "agent.decision.words." + stored_words_id, "agent.history.select." + short["id"].upper(), *short_clicks,
+            "treatment.finding.endingTurn.closing", "treatment.finding.endingTurn.closing")]}
+        (directory / "production-activity-history.json").write_text(json.dumps(progress))
+        return {"event": "production-activity-history", "viewport": "960pt", "scale": 1.5}
+
+    def test_storyboard_requires_the_stored_decision_and_both_audio_warnings(self):
+        rows = self.storyboard_fixture()
+        session = self.root / "production-activity-history-150/synthetic-session.json"
+        original = json.loads(session.read_text())
+        for defect in ("typed direction dropped", "warning no longer recorded"):
+            changed = copy.deepcopy(original)
+            if defect == "typed direction dropped":
+                changed["messages"][1]["userPresentation"]["typedText"] = None
+            else:
+                summary = changed["messages"][-1]["blocks"][0]
+                data = json.loads(summary["input"])
+                data["facts"][2]["state"] = "info"
+                summary["input"] = json.dumps(data)
+            session.write_text(json.dumps(changed))
+            with self.subTest(defect=defect):
+                self.assertFalse(validate_case("storyboard", rows, self.root, 1.5)[0])
+
+    def test_storyboard_requires_the_second_archived_treatment_review(self):
+        rows = self.storyboard_fixture()
+        plan = self.root / "production-activity-history-150/structure-sample/treatment/causality/v2.json"
+        changed = json.loads(plan.read_bytes())
+        for check in changed["draft"]["changeReview"]["checks"]:
+            check["verdict"] = "satisfied"
+        plan.write_text(json.dumps(changed))
+        self.assertFalse(validate_case("storyboard", rows, self.root, 1.5)[0])
 
     def test_storyboard_join_requires_both_readable_current_shot_cards(self):
         rows = self.storyboard_fixture()

@@ -27,12 +27,26 @@ enum ProductionActivityHistoryAcceptance {
             dialogTitle: "Video setup", phase: "brief"), typedText: nil))
         let priorResult = AgentMessage(role: .user, blocks: [.toolResult(toolUseId: "recorded-analysis",
             content: [.text("Shown")], isError: false)])
-        let session = ChatSession(title: "Recorded production decisions", messages: [answer, prior, priorResult])
+        let initCall = AgentMessage(role: .assistant, blocks: [.toolUse(id: "recorded-init", name: "show_result_summary",
+            inputJSON: #"{"title":"Project Init ready","outcome":"done","facts":[{"kind":"format","label":"Layout","value":"Prepared","state":"ok"},{"kind":"count","label":"Tracks","value":"One","state":"ok"}]}"#)])
+        let initResult = AgentMessage(role: .user, blocks: [.toolResult(toolUseId: "recorded-init", content: [.text("Shown")], isError: false)])
+        let task = AgentChoiceRecord(selections: [.init(label: "Task", values: ["Continue Production Design"])], attachmentNames: [], confirmed: true)
+        let hiddenTask = AgentMessage(role: .user, blocks: [], userPresentation: .init(choiceRecord: task, typedText: nil))
+        let words = "Seedance oder Minimax H3?"
+        let direction = AgentMessage(role: .user, blocks: [], userPresentation: .init(choiceRecord: task, typedText: words))
+        let legacy = AgentMessage(role: .user, blocks: [], userPresentation: .init(choiceRecord: .init(
+            selections: [.init(label: "Reference", values: ["Synthetic-board.png"])], attachmentNames: ["Synthetic-board.png"],
+            confirmed: false), typedText: nil))
+        let material = AgentMessage(role: .user, blocks: [], userPresentation: .init(choiceRecord: nil, typedText: nil,
+            workflowRecord: .init(title: "Story material", symbol: "paperclip", detail: nil, attachmentNames: ["Synthetic-board.png"], outcome: .attached)))
+        let session = ChatSession(title: "Recorded production decisions", messages: [initCall, initResult, hiddenTask, direction,
+            legacy, material, answer, prior, priorResult])
         let sessionRoot = output.appendingPathComponent("recorded-session")
         let chat = sessionRoot.appendingPathComponent(ChatSessionStore.dirName)
         try FileManager.default.createDirectory(at: chat, withIntermediateDirectories: true)
         guard let bytes = ChatSessionStore.encodeSession(session) else { throw failed("The stored session could not be encoded.") }
         try bytes.write(to: chat.appendingPathComponent(session.id.uuidString + ".json"))
+        try bytes.write(to: output.appendingPathComponent("synthetic-session.json"))
         service.loadSessions(from: sessionRoot)
         guard editor.continueProductionPhase("treatment") else { throw failed("The real Treatment work order was refused.") }
         try await driver.wait("Treatment task streaming") { service.isStreaming && runtime.request != nil }
@@ -83,6 +97,18 @@ enum ProductionActivityHistoryAcceptance {
               WorkspaceUIAcceptance.probeFrame(identifier: "agent.toolrow.write_treatment", in: window) == nil else {
             throw failed("Technical transcript content is visible before expanding its disclosure.")
         }
+        let diagnostics = DiagnosticsProjection(messages: service.messages)
+        let expectedChecks = diagnostics.checks.filter { ["recorded-init", "recorded-analysis"].contains($0.id) }
+        guard expectedChecks.map(\.id) == ["recorded-init", "recorded-analysis"], expectedChecks.allSatisfy({ $0.summary.facts.count == 2 }),
+              let host = window.contentView else { throw failed("Both imported check groups must have exactly two passed facts.") }
+        let labels = WorkspaceUIAcceptance.renderedAccessibilityText(in: host)
+        guard labels.contains(where: { $0.contains("Project Init ready · 2 passed") }),
+              labels.contains(where: { $0.contains("Audio analysis interpreted · 2 passed") }),
+              let analysis = diagnostics.notes.first(where: { $0.id == "recorded-analysis" }),
+              analysis.summary.facts.map(\.state) == [.attention, .attention, .info],
+              analysis.summary.facts.first?.value == "1:51 found by alignment only" else {
+            throw failed("Diagnostics did not preserve the two check counts and the three recorded audio notes.")
+        }
         try driver.capture("focused-diagnostics-960", target: window)
         try await driver.reveal("agent.diagnostics.log", in: window)
         try await driver.click("agent.diagnostics.log", in: window)
@@ -102,6 +128,25 @@ enum ProductionActivityHistoryAcceptance {
             throw failed("Recorded decisions lost their question identity or value.")
         }
         try driver.capture("phase-decisions-960", target: window)
+        let earlier = DecisionHistoryProjection(messages: service.messages).answers.filter { $0.phase == nil }
+        guard earlier.map(\.id) == [direction.id.uuidString, legacy.id.uuidString, "materials|legacy"],
+              earlier[0].userText == words, earlier[1].value == "Reference: Attached material",
+              earlier[2].materials.flatMap(\.attachmentNames) == ["Synthetic-board.png"] else {
+            throw failed("Earlier decisions lost a record, leaked a filename into its row or displayed a task-only entry.")
+        }
+        let row = "agent.decision.answer." + legacy.id.uuidString + ".value"
+        try await driver.reveal(row, in: window)
+        guard driver.text(row, in: window) == "Reference: Attached material" else {
+            throw failed("The earlier decision row exposed its stored attachment name.")
+        }
+        let disclosure = "agent.decision.words." + direction.id.uuidString
+        try await driver.reveal(disclosure, in: window)
+        try await driver.click(disclosure, in: window)
+        try await driver.wait("typed direction is expanded") { driver.text(disclosure, in: window) == "expanded" }
+        guard WorkspaceUIAcceptance.renderedAccessibilityText(in: host).contains(words) else {
+            throw failed("Expanding the direction did not reveal the stored typed question.")
+        }
+        try driver.capture("earlier-session-words", target: window)
         try PlanningWriterIO.json(service.messages).write(to: output.appendingPathComponent("actual-transcript.json"))
         let events = service.activityEvents.map { ["label": $0.label, "detail": $0.detail ?? ""] }
         try JSONSerialization.data(withJSONObject: events, options: [.prettyPrinted, .sortedKeys])
@@ -118,9 +163,120 @@ enum ProductionActivityHistoryAcceptance {
             driver.text("agent.failure.message", in: window)?.contains("Activity transport fixture failed") == true
         }
         try driver.capture("error-before-first-answer-960", target: window)
+        try await checkStoredProject(output.appendingPathComponent("structure-sample"), service: service, driver: driver)
         return ["viewport": "960pt", "scale": scale, "firstWriteRejected": true, "retryWroteVersion": saved.meta.version,
             "sharedPlanningStep": true, "resolvedProblems": 1, "recordedNotes": 3, "copiedCollapsedDetails": true,
             "decisionQuestionsPreserved": true, "retainedReplyDuringRetry": true, "errorBeforeFirstAnswer": true]
+    }
+
+    private static func checkStoredProject(_ root: URL, service: AgentService, driver: ProductionVisualSourcesDriver) async throws {
+        let sessions = try ChatSessionStore.loadThrowing(from: root)
+        guard sessions.map({ $0.messages.count }) == [258, 8],
+              DecisionHistoryProjection(messages: sessions[1].messages).answers.compactMap(\.userText) == ["Direction 1", "Direction 2"] else {
+            throw failed("The two stored sessions did not decode with their respective directions.")
+        }
+        service.loadSessions(from: root)
+        let window = driver.window
+        let projection = DecisionHistoryProjection(messages: service.messages)
+        let earlier = projection.answers.filter { $0.phase == nil }
+        let choices = earlier.filter { !$0.values.isEmpty }
+        let words = "Seedance oder Minimax H3?"
+        guard choices.count == 15, Set(choices.map(\.id)).count == 15, earlier.count == 16,
+              earlier.first(where: { $0.id == "materials|legacy" })?.materials.count == 8,
+              let answer = choices.first(where: { $0.userText == words }),
+              answer.value == "Choice 1: Attached material" else {
+            throw failed("Recorded decisions were lost, duplicated or exposed a material filename.")
+        }
+        try await driver.click("agent.decisions", in: window)
+        let disclosure = "agent.decision.words." + answer.id
+        try await driver.reveal(disclosure, in: window)
+        try await driver.click(disclosure, in: window)
+        try await driver.wait("stored direction disclosed") {
+            guard let host = window.contentView else { return false }
+            return driver.text(disclosure, in: window) == "expanded"
+                && WorkspaceUIAcceptance.renderedAccessibilityText(in: host).contains(words)
+        }
+        try driver.capture("stored-session-direction", target: window)
+        let diagnostics = DiagnosticsProjection(messages: service.messages)
+        guard diagnostics.checks.map({ $0.summary.facts.count }) == [2, 2, 3, 3, 3, 3, 3],
+              diagnostics.notes.count == 7,
+              diagnostics.notes[1].summary.facts.map(\.state) == [.attention, .attention, .info, .info],
+              diagnostics.notes[1].summary.facts.contains(where: { $0.value == "1:51 found by alignment only" }) else {
+            throw failed("The stored summaries lost their passed checks, informative notes or alignment warning.")
+        }
+        try await driver.click("agent.diagnostics", in: window)
+        try await driver.wait("stored check totals and alignment note") {
+            guard let host = window.contentView else { return false }
+            let labels = WorkspaceUIAcceptance.renderedAccessibilityText(in: host)
+            return ["Project Init ready · 2 passed", "Audio analysis interpreted · 2 passed", "1:51 found by alignment only"]
+                .allSatisfy { expected in labels.contains { $0.contains(expected) } }
+        }
+        try driver.capture("stored-session-diagnostics", target: window)
+        let shortSession = sessions[1]
+        try await driver.click("agent.sessions", in: window)
+        try await driver.click("agent.history.select." + shortSession.id.uuidString, in: window)
+        try await driver.wait("earlier stored session selected") { service.currentSessionId == shortSession.id }
+        try await driver.click("agent.decisions", in: window)
+        for (index, answer) in DecisionHistoryProjection(messages: shortSession.messages).answers.enumerated() {
+            let disclosure = "agent.decision.words." + answer.id
+            let expected = "Direction " + String(index + 1)
+            try await driver.click(disclosure, in: window)
+            try await driver.wait("earlier direction shown") {
+                guard let host = window.contentView else { return false }
+                return driver.text(disclosure, in: window) == "expanded"
+                    && WorkspaceUIAcceptance.renderedAccessibilityText(in: host).contains(expected)
+            }
+        }
+        try driver.capture("stored-earlier-session", target: window)
+        try await checkStoredTreatments(root, driver: driver)
+    }
+
+    private static func checkStoredTreatments(_ root: URL, driver: ProductionVisualSourcesDriver) async throws {
+        let context = try await ProductionPlanningAcceptanceFixture.makeScript(stopBeforeTreatment: true)
+        defer { context.document.close() }
+        guard let window = context.document.windowControllers.first?.window else {
+            throw failed("The archived Treatment comparison needs a Production window.")
+        }
+        let editor = context.editor
+        let destination = context.dataRoot
+        window.setContentSize(AppTheme.Window.projectMin)
+        window.makeKeyAndOrderFront(nil)
+        editor.mediaPanelVisible = true
+        editor.inspectorPanelVisible = true
+        editor.setWorkspaceFocus(.production)
+        let fm = FileManager.default
+        try fm.createDirectory(at: destination.appendingPathComponent("treatment/causality"), withIntermediateDirectories: true)
+        // The document reads the latest revision. Restore each synthetic snapshot as it existed at that version.
+        for version in [1, 2] {
+            let path = PipelineLayout.treatmentVersionFile(version)
+            let planPath = StoryCausalityStoreV1.versionPath(version)
+            let bytes = try Data(contentsOf: root.appendingPathComponent(path))
+            try bytes.write(to: destination.appendingPathComponent(path), options: .withoutOverwriting)
+            try bytes.write(to: destination.appendingPathComponent(PipelineLayout.treatmentCurrentFile), options: .atomic)
+            try fm.copyItem(at: root.appendingPathComponent(planPath), to: destination.appendingPathComponent(planPath))
+            await editor.refreshEngineState()
+            try await driver.click("pipeline.overview.select.treatment", in: window, enabled: false)
+            let expected = version == 1 ? "Review of visibleCause.\nReview of endingTurn." : "Review of endingTurn."
+            try await driver.wait("restored Treatment findings") {
+                driver.text("treatment.version", in: window) == String(version)
+                    && driver.text("treatment.open-points", in: window) == expected
+                    && window.contentView?.bounds.size == AppTheme.Window.projectMin
+            }
+            try await driver.reveal("treatment.finding.endingTurn.closing", in: window)
+            try driver.capture("stored-treatment-v" + String(version) + "-findings", target: window)
+            try await driver.click("treatment.finding.endingTurn.closing", in: window, enabled: false)
+            try await driver.wait("restored Treatment passage") {
+                driver.text("treatment.document.block.3", in: window) == "The square turns."
+                    && (try? driver.visible(["treatment.document.block.3"], in: window)) != nil
+            }
+            try await driver.reveal("treatment.document.block.5", in: window)
+            try driver.visible(["treatment.document.block.5"], in: window)
+            guard driver.text("treatment.document.block.5", in: window) == "A shadow settles.",
+                  driver.text("treatment.document.time.4", in: window) == nil else {
+                throw failed("The archived Treatment did not show the unplanned Coda.")
+            }
+            try driver.capture("stored-treatment-v" + String(version) + "-coda", target: window)
+        }
     }
 
     private static func text(_ result: ToolResult) -> String {

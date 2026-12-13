@@ -4344,7 +4344,7 @@ extension WorkspaceUIAcceptance {
         return view.subviews.flatMap(inspectorFields)
     }
 
-    private static func renderedAccessibilityText(in view: NSView) -> [String] {
+    static func renderedAccessibilityText(in view: NSView) -> [String] {
         var visited: Set<ObjectIdentifier> = []
         var text: [String] = []
         func visit(_ object: NSObject) {
