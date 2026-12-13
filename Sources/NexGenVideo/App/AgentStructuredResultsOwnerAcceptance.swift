@@ -27,7 +27,7 @@ enum AgentStructuredResultsOwnerAcceptance {
         let driver = ProductionVisualSourcesDriver(window: window, output: output, name: "agent-structured-owner")
         do {
             try await driver.wait("actual document scale and viewport") {
-                window.contentView?.bounds.size == AppTheme.Window.projectMin
+                AppNativeMenuAcceptance.isFrontKey(window) && window.contentView?.bounds.size == AppTheme.Window.projectMin
                     && AppTheme.Typography.validatedScale(UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey)) == scale
             }
             try await driver.click("editor.workspace.media", in: window, enabled: false)
@@ -40,7 +40,7 @@ enum AgentStructuredResultsOwnerAcceptance {
             let before = editor.timeline, manifest = editor.mediaManifest
             try PlanningWriterIO.json(before).write(to: output.appendingPathComponent("timeline-before.json"))
             try PlanningWriterIO.json(manifest).write(to: output.appendingPathComponent("manifest-before.json"))
-            try await driver.click("production.ai", in: window)
+            try await openActivity(editor: editor, window: window, driver: driver)
             var rendered: [[String: Any]] = []
             for number in 1...3 {
                 let tone = ["info", "warn", "success"][number - 1]
@@ -163,7 +163,9 @@ enum AgentStructuredResultsOwnerAcceptance {
             defer { reopened.close() }
             NSDocumentController.shared.addDocument(reopened); reopened.makeWindowControllers(); reopened.showWindows()
             guard let reopenedWindow = reopened.windowControllers.first?.window else { throw failed("The saved document did not reopen.") }
-            reopenedWindow.setContentSize(AppTheme.Window.projectMin); reopenedWindow.makeKeyAndOrderFront(nil)
+            reopenedWindow.setContentSize(AppTheme.Window.projectMin)
+            NSApp.activate(ignoringOtherApps: true)
+            reopenedWindow.makeKeyAndOrderFront(nil)
             let reopenedEditor = reopened.editorViewModel, reopenedService = reopenedEditor.agentService
             guard reopenedService.currentSessionId == sessionID, reopenedService.messages.count == saved.messages.count,
                   zip(reopenedService.messages, saved.messages).allSatisfy({ $0.0.id == $0.1.id && $0.0.role == $0.1.role && $0.0.blocks == $0.1.blocks }),
@@ -172,9 +174,7 @@ enum AgentStructuredResultsOwnerAcceptance {
                   try FileDigest.sha256(of: reopenedAsset.url) == sourceSHA else {
                 throw failed("Reopening changed the saved conversation, film or imported source.")
             }
-            if reopenedEditor.showsAgentActivity { try await driver.click("production.ai", in: reopenedWindow) }
-            try await driver.click("production.ai", in: reopenedWindow)
-            // Activity shows only the latest result; earlier results, the refusal and the image are in Diagnostics.
+            try await openActivity(editor: reopenedEditor, window: reopenedWindow, driver: driver)
             try await showDiagnostics(driver: driver)
             for number in 1...3 {
                 let messageID = try structuredMessageID(for: runtime.calls[number - 1].id, messages: saved.messages)
@@ -233,15 +233,45 @@ enum AgentStructuredResultsOwnerAcceptance {
         } catch { driver.failure(error); throw error }
     }
 
+    private static func openActivity(editor: EditorViewModel, window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
+        try await driver.wait("active structured result document") { AppNativeMenuAcceptance.isFrontKey(window) }
+        if editor.workspaceFocus != .production {
+            try await driver.click("editor.workspace.production", in: window, enabled: false)
+            try await driver.wait("Production workspace") { editor.workspaceFocus == .production }
+        }
+        if editor.showsAgentActivity { try await driver.click("production.ai", in: window) }
+        try await driver.click("production.ai", in: window)
+        try await driver.wait("document AI activity inspector") {
+            editor.productionActivityVisible && driver.state("production.activity", in: window) == true
+        }
+    }
+
     private static func send(_ text: String, expected: Int, runtime: Runtime, service: AgentService,
         driver: ProductionVisualSourcesDriver) async throws {
+        let task = "Apply a project change"
+        let panel = try await containing("agent.activity", driver: driver)
+        try await driver.wait("Activity task choice available") {
+            driver.text("agent.activity", in: panel) == "selected"
+                && (driver.state("agent.task.choose", in: panel) == true
+                    || AppNativeMenuAcceptance.accessibilityButtonFrames(task, in: panel).count == 1)
+        }
+        if driver.state("agent.task.choose", in: panel) == true {
+            try await driver.menu("agent.task.choose", title: task, in: panel)
+        } else {
+            try AppNativeMenuAcceptance.accessibilityClick(task, in: panel, driver: driver)
+        }
+        try await driver.wait("structured result task staged") {
+            driver.text("agent.task.staged", in: panel) == task && service.pendingFunction?.title == task
+        }
+        guard let prompt = service.pendingFunction?.prompt else { throw failed("The selected task disappeared.") }
         let target = try await containing("agent.composer.input", driver: driver)
         try await driver.fill("agent.composer.input", value: text, in: target)
         try await driver.click("agent.task.run", in: target)
         try await driver.wait("actual structured runtime turn \(expected)", seconds: 30) {
             runtime.calls.count == expected && !service.isStreaming
         }
-        guard runtime.failure == nil, (runtime.requests.last?["textBlocks"] as? [String])?.contains(text) == true else {
+        guard runtime.failure == nil, service.messages.compactMap({ $0.userPresentation?.typedText }).last == text,
+              (runtime.requests.last?["textBlocks"] as? [String])?.last == prompt + "\n\n" + text else {
             throw failed(runtime.failure ?? "The actual native composer direction did not reach its runtime request.")
         }
     }
@@ -258,7 +288,6 @@ enum AgentStructuredResultsOwnerAcceptance {
     private static func showActivity(driver: ProductionVisualSourcesDriver) async throws {
         let panel = try await containing("agent.activity", driver: driver)
         try await driver.click("agent.activity", in: panel)
-        _ = try await containing("agent.composer.input", driver: driver)
     }
 
     private static func containing(_ id: String, driver: ProductionVisualSourcesDriver) async throws -> NSWindow {
