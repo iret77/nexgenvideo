@@ -700,15 +700,25 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: diagnostic-release-evidence
-          run-id: 34175620480
-          github-token: ${{ github.token }}
-          path: control
+      - name: Restore the shipped build 97 negative control
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTROL_SHA256: 4c416327706c3a7dc725b542759de58ccc1de32c2535cceaf6c5646820b7dc85
+        shell: bash
+        run: |
+          set -euo pipefail
+          control_dir="$(mktemp -d "$RUNNER_TEMP/diagnostic-control.XXXXXX")"
+          gh release download preview-34175620480 --repo iret77/nexgenvideo \
+            --pattern NexGenVideo.dmg --dir "$control_dir"
+          (cd "$control_dir" && printf '%s  NexGenVideo.dmg\n' "$CONTROL_SHA256" | shasum -a 256 -c -)
+          mount_point="$control_dir/mount"
+          mkdir -p "$mount_point" control
+          hdiutil attach "$control_dir/NexGenVideo.dmg" -readonly -nobrowse -mountpoint "$mount_point"
+          trap 'hdiutil detach "$mount_point"' EXIT
+          ditto "$mount_point/NexGenVideo.app" control/NexGenVideo.app
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' control/NexGenVideo.app/Contents/Info.plist)" = 97
       - name: Prove shipped build 97 misses normal recorder startup
         run: |
-          ditto -x -k control/diagnostic-app.zip control
           python3 scripts/verify_hang_startup.py control/NexGenVideo.app --expect-missing-recorder --output evidence/control.json
       - uses: actions/download-artifact@v4
         with:
