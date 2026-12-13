@@ -89,10 +89,10 @@ struct GenerationBatchCard: View {
                 fillsMaximumHeight: !compact && projection.itemCount > 1,
                 identifier: "generation-batch",
                 runtimeEvidenceEnabled: runtimeEvidenceEnabled
-            ) {
-                body(batch: batch, projection: projection, controls: controls)
-            } footer: {
-                footer(batch: batch, projection: projection, controls: controls)
+            ) { compact in
+                body(batch: batch, projection: projection, controls: controls, compact: compact)
+            } footer: { compact in
+                footer(batch: batch, projection: projection, controls: controls, compact: compact)
             }
             .accessibilityIdentifier("generationBatch.review")
             .task(id: coordinator.preflightKey(editor: editor)) {
@@ -137,7 +137,8 @@ struct GenerationBatchCard: View {
     private func body(
         batch: GenerationBatch,
         projection: GenerationBatchReviewProjection,
-        controls: GenerationBatchReviewControls
+        controls: GenerationBatchReviewControls,
+        compact: Bool
     ) -> some View {
         if compact {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
@@ -225,7 +226,8 @@ struct GenerationBatchCard: View {
     private func footer(
         batch: GenerationBatch,
         projection: GenerationBatchReviewProjection,
-        controls: GenerationBatchReviewControls
+        controls: GenerationBatchReviewControls,
+        compact: Bool
     ) -> some View {
         let coordinator = editor.generationBatchCoordinator
         return VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
@@ -319,9 +321,7 @@ struct GenerationBatchCard: View {
                     .foregroundStyle(AppTheme.Text.primaryColor)
             }
         } else {
-            Text(compact
-                ? unknownPriceLabel(batch: batch, projection: projection) + String(localized: " · Provider charges apply")
-                : unknownPriceLabel(batch: batch, projection: projection))
+            Text(unknownPriceLabel(batch: batch, projection: projection))
                 .interfaceFont(size: AppTheme.FontSize.xs, weight: AppTheme.FontWeight.semibold)
                 .foregroundStyle(AppTheme.Text.secondaryColor)
                 .fixedSize(horizontal: false, vertical: true)

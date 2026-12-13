@@ -22,8 +22,8 @@ struct GenerationApprovalCard<Content: View, Footer: View>: View {
     var fillsMaximumHeight = false
     var identifier = "generation-approval"
     var runtimeEvidenceEnabled = false
-    @ViewBuilder let content: () -> Content
-    @ViewBuilder let footer: () -> Footer
+    @ViewBuilder let content: (_ compact: Bool) -> Content
+    @ViewBuilder let footer: (_ compact: Bool) -> Footer
 
     var body: some View {
         GenerationBatchDecisionLayout(
@@ -57,7 +57,7 @@ struct GenerationApprovalCard<Content: View, Footer: View>: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Group {
-                if !showsReview { content() }
+                if !showsReview { content(compact) }
                 else {
                     Text("Input review is open.")
                         .interfaceFont(size: AppTheme.Typography.ui)
@@ -66,7 +66,7 @@ struct GenerationApprovalCard<Content: View, Footer: View>: View {
                 }
             }
             VStack(alignment: .leading, spacing: AppTheme.Spacing.none) {
-                if !showsReview { footer() }
+                if !showsReview { footer(compact) }
             }
         }
         .padding(cardPadding)
@@ -84,9 +84,9 @@ struct GenerationApprovalCard<Content: View, Footer: View>: View {
         .accessibilityLabel(title)
         .sheet(isPresented: $showsReview) {
             ProductionDecisionReview(title: title, identifier: identifier, runtimeEvidenceEnabled: evidenceEnabled) {
-                content()
+                content(false)
             } footer: {
-                footer()
+                footer(false)
             }
         }
     }
