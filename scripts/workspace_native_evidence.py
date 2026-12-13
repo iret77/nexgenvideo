@@ -149,6 +149,26 @@ def history_evidence(row, output, scale):
         return False, []
     progress = json.loads((root / (name + ".json")).read_text())
     clicks = [item["id"] for item in progress["interactions"] if item.get("kind") == "pointer"]
+    audio_ids = [message["id"].upper() for message in session["messages"] if message["role"] == "assistant"
+                 and any(block.get("id") == "recorded-analysis" and block.get("name") == "show_result_summary"
+                         and json.loads(block["input"])["title"] == "Audio analysis interpreted"
+                         for block in message["blocks"])]
+    replies = [item["evidence"] for item in progress["interactions"]
+               if item.get("kind") == "verified-state" and item.get("label") == "reply during Treatment"]
+    fields = [item["field"] for item in progress["interactions"]
+              if item.get("kind") == "text" and item["field"].get("id") == "agent.composer.input"]
+    draft = "Keep the camera direction."
+    if (clicks[:2] != ["agent.transcript.reply", "agent.composer.input"]
+            or len(fields) != 1 or fields[0]["actual"] != draft or fields[0]["editorText"] != draft
+            or len(replies) != 1 or audio_ids != [replies[0]["target"]]
+            or replies[0]["title"] != "Reply to Audio analysis interpreted"
+            or replies[0]["draft"] != draft or replies[0]["input"] != draft
+            or replies[0].get("sendEnabled") is not False
+            or replies[0]["reason"] != "Wait for the current task to finish before sending this reply."
+            or not any(item.get("kind") == "visible-group"
+                       and item["ids"] == ["agent.composer.input", "agent.composer.send", "agent.reply.blocker"]
+                       for item in progress["interactions"])):
+        return False, []
     short_clicks = ["agent.decision.words." + message["id"].upper() for message in short_session["messages"]
                     if (message.get("userPresentation") or {}).get("typedText")]
     if ("agent.decision.words." + directions[0]["id"].upper() not in clicks
@@ -166,6 +186,7 @@ def history_evidence(row, output, scale):
     images = progress["screenshots"]
     if (progress.get("failure") is not None
             or not all(sum(image.endswith("-" + suffix + ".png") for image in images) == 1 for suffix in (
+                "retained-reply-during-retry-960",
                 "focused-diagnostics-960", "phase-decisions-960", "earlier-session-words",
                 "stored-session-direction", "stored-session-diagnostics", "stored-earlier-session",
                 "stored-treatment-v1-findings", "stored-treatment-v1-coda", "stored-treatment-v2-findings",

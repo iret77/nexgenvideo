@@ -82,34 +82,67 @@ class NativeQualificationTests(unittest.TestCase):
         stored_words_id, = [message["id"].upper() for session in sessions for message in session["messages"]
                             if (message.get("userPresentation") or {}).get("typedText") == "Seedance oder Minimax H3?"]
         words_id = "00000000-0000-0000-0000-000000000001"
+        audio_id = "00000000-0000-0000-0000-000000000002"
         def choice(label, typed=None, phase=None):
             return {"role": "user", "blocks": [], "id": words_id if typed else "unused",
                     "userPresentation": {"choiceRecord": {"phase": phase, "selections": [{"label": label}]}, "typedText": typed}}
         def summary(title, states):
-            facts = [{"kind": "tempo" if index == 0 and title == "Audio" else "note", "state": state}
+            facts = [{"kind": "tempo" if index == 0 and title == "Audio analysis interpreted" else "note", "state": state}
                      for index, state in enumerate(states)]
             return {"role": "assistant", "blocks": [{"kind": "toolUse", "name": "show_result_summary",
                     "input": json.dumps({"title": title, "facts": facts})}]}
         messages = [choice("Task"), choice("Task", typed="Seedance oder Minimax H3?"), choice("Reference"),
                     {"role": "user", "blocks": [], "userPresentation": {"workflowRecord": {"outcome": "attached"}}},
                     choice("Video model", phase="brief"), summary("Project Init ready", ["ok", "ok"]),
-                    summary("Audio", ["ok", "ok", "attention", "attention", "info"])]
+                    summary("Audio analysis interpreted", ["ok", "ok", "attention", "attention", "info"])]
+        messages[-1]["id"] = audio_id
+        messages[-1]["blocks"][0]["id"] = "recorded-analysis"
         (directory / "synthetic-session.json").write_text(json.dumps({"messages": messages}))
         transcript = [{"blocks": [{"kind": "toolResult", "toolUseId": id_, "isError": failed}]}
                       for id_, failed in [("rejected-treatment", True), ("retried-treatment", False)]]
         (directory / "actual-transcript.json").write_text(json.dumps(transcript))
-        images = ["fixture-" + name + ".png" for name in ("focused-diagnostics-960", "phase-decisions-960",
+        images = ["fixture-" + name + ".png" for name in ("retained-reply-during-retry-960", "focused-diagnostics-960", "phase-decisions-960",
                   "earlier-session-words", "stored-session-direction", "stored-session-diagnostics",
                   "stored-earlier-session", "stored-treatment-v1-findings", "stored-treatment-v1-coda",
                   "stored-treatment-v2-findings", "stored-treatment-v2-coda")]
         for image in images:
             (directory / image).write_bytes(b"\x89PNG\r\n\x1a\n" + b"fixture" * 200)
-        progress = {"screenshots": images, "interactions": [{"kind": "pointer", "id": id_} for id_ in (
+        draft = "Keep the camera direction."
+        reply = [
+            {"kind": "pointer", "id": "agent.transcript.reply"},
+            {"kind": "pointer", "id": "agent.composer.input"},
+            {"kind": "text", "field": {"id": "agent.composer.input", "actual": draft, "editorText": draft}},
+            {"kind": "verified-state", "label": "reply during Treatment", "evidence": {
+                "draft": draft, "input": draft, "target": audio_id, "title": "Reply to Audio analysis interpreted",
+                "sendEnabled": False, "reason": "Wait for the current task to finish before sending this reply."}},
+            {"kind": "visible-group", "ids": ["agent.composer.input", "agent.composer.send", "agent.reply.blocker"]},
+        ]
+        progress = {"screenshots": images, "interactions": reply + [{"kind": "pointer", "id": id_} for id_ in (
             "agent.decisions.phase.brief", "agent.diagnostics.copy", "agent.decision.words." + words_id,
             "agent.decision.words." + stored_words_id, "agent.history.select." + short["id"].upper(), *short_clicks,
             "treatment.finding.endingTurn.closing", "treatment.finding.endingTurn.closing")]}
         (directory / "production-activity-history.json").write_text(json.dumps(progress))
         return {"event": "production-activity-history", "viewport": "960pt", "scale": 1.5}
+
+    def test_storyboard_requires_the_visible_blocked_reply_to_the_recorded_result(self):
+        rows = self.storyboard_fixture()
+        path = self.root / "production-activity-history-150/production-activity-history.json"
+        original = json.loads(path.read_text())
+        for defect in ("target", "editor", "draft", "missing-send", "enabled", "reason", "clipped", "screenshot"):
+            altered = copy.deepcopy(original)
+            actions = altered["interactions"]
+            state = actions[3]["evidence"]
+            if defect == "target": state["target"] = "00000000-0000-0000-0000-000000000001"
+            elif defect == "editor": actions[2]["field"]["editorText"] = ""
+            elif defect == "draft": state["draft"] = ""
+            elif defect == "missing-send": del state["sendEnabled"]
+            elif defect == "enabled": state["sendEnabled"] = True
+            elif defect == "reason": state["reason"] = ""
+            elif defect == "clipped": actions[4]["ids"].pop()
+            elif defect == "screenshot": altered["screenshots"].pop(0)
+            path.write_text(json.dumps(altered))
+            with self.subTest(defect=defect):
+                self.assertFalse(validate_case("storyboard", rows, self.root, 1.5)[0])
 
     def test_storyboard_requires_the_stored_decision_and_both_audio_warnings(self):
         rows = self.storyboard_fixture()
