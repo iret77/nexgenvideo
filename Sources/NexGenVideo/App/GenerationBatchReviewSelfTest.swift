@@ -426,7 +426,7 @@ enum GenerationBatchReviewSelfTest {
                 menuReceipt.menu = menu
                 menuReceipt.titles = menu.items.map(\.title)
                 menuReceipt.revisionEnabled = menu.items.first { $0.title == "Ask agent to revise" }?.isEnabled
-                menuReceipt.phaseEnabled = menu.items.first { $0.title == "Allow all paid AI runs in Bible" }?.isEnabled
+                menuReceipt.phaseEnabled = menu.items.first { $0.title == "Allow all paid AI runs in References" }?.isEnabled
                 do { try postKey(code: 53, characters: "\u{1b}", in: window) }
                 catch { menuReceipt.keyFailure = error.localizedDescription }
             }

@@ -596,15 +596,13 @@ struct GenerationBatchDecisionLayout: SwiftUI.Layout {
         let fixed = (finite(subviews[0].sizeThatFits(childProposal).height) ?? AppTheme.Spacing.none)
             + (finite(subviews[2].sizeThatFits(childProposal).height) ?? AppTheme.Spacing.none)
             + spacing + spacing
-        let measuredBody = finite(subviews[1].sizeThatFits(childProposal).height) ?? minimumBodyHeight
-        let minimumBody = hasExplicitHeightLimit
-            ? min(minimumBodyHeight, AppTheme.ComponentSize.generationBatchCompactBodyMinHeight) : minimumBodyHeight
-        let body = hasExplicitHeightLimit ? max(measuredBody, minimumBody) : measuredBody
         let proposedHeight = finite(proposal.height)
         let preferredMaximum = fillsMaximumHeight && !hasExplicitHeightLimit
             ? max(maximumHeight, proposedHeight ?? maximumHeight) : maximumHeight
-        let ceiling = max(preferredMaximum, fixed + (hasExplicitHeightLimit ? AppTheme.Spacing.none : minimumBody))
+        let ceiling = max(preferredMaximum, fixed + (hasExplicitHeightLimit ? AppTheme.Spacing.none : minimumBodyHeight))
         let available = min(max(proposedHeight ?? ceiling, fixed), ceiling)
+        let bodyProposal = ProposedViewSize(width: width, height: hasExplicitHeightLimit ? available - fixed : nil)
+        let body = finite(subviews[1].sizeThatFits(bodyProposal).height) ?? minimumBodyHeight
         let height = fillsMaximumHeight ? available : min(fixed + body, available)
         return CGSize(width: width, height: height)
     }

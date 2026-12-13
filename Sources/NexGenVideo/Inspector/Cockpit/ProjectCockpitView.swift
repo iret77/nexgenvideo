@@ -83,7 +83,7 @@ struct ProjectCockpitView: View {
         // A pending question is the next step, so its card may take space from the artifact.
         let noteOpen = shownPhase.map { editor.decisionNoteDraft(phase: $0, action: .changes).isOpen
             || editor.decisionNoteDraft(phase: $0, action: .direction).isOpen } ?? false
-        let dockMaximumHeight = (dialogOwnsDock || noteOpen || editor.generationBatchCoordinator.pending != nil)
+        let dockMaximumHeight = (dialogOwnsDock || noteOpen)
             ? max(sharedDockHeight, contentHeight - AppTheme.Layout.productionSurfaceMinimumHeight * interfaceScale)
             : sharedDockHeight
         VStack(spacing: AppTheme.Spacing.none) {

@@ -14,7 +14,10 @@ enum ProductionDecisionOwnerAcceptance {
                 let editor = context.editor, root = context.dataRoot
                 if context.document.windowControllers.isEmpty { context.document.makeWindowControllers() }
                 guard let window = context.document.windowControllers.first?.window else { throw GateBlocked("The production document has no window.") }
-                window.setContentSize(AppTheme.Window.projectMin); window.makeKeyAndOrderFront(nil)
+                window.setContentSize(AppTheme.Window.projectMin)
+                context.document.showWindows()
+                window.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
                 editor.setWorkspaceFocus(.production); editor.revealReviewSurface(for: "treatment")
                 editor.showsAgentActivity = true; editor.inspectorPanelVisible = true
                 let driver = ProductionVisualSourcesDriver(window: window, output: output, name: "decisions")
