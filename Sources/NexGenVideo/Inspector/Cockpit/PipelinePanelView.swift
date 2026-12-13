@@ -149,6 +149,7 @@ struct PipelinePanelView: View {
         let revision: Int
         let phase: String
         let affected: [String]
+        let gatesSHA256: String
     }
 
     /// A user-safe error plus an agent-only diagnostic for click-time races or write failures.
@@ -217,26 +218,67 @@ struct PipelinePanelView: View {
             get: { pendingRewind != nil }, set: { if !$0 { pendingRewind = nil } }
         ), presenting: pendingRewind) { request in
             Button("Rewind to \(PhaseDisplay.label(request.phase))", role: .destructive) {
-                guard editor.workingRoot == request.home, editor.engineStateRevision == request.revision else {
-                    gateError = GateErrorState(message: "The pipeline changed. Review the rewind again.", diagnostic: "Rewind confirmation no longer matches the project revision.")
-                    return
-                }
-                apply(failureMessage: "Couldn't rewind the pipeline. Try again.") { home in
-                    guard home == request.home else { throw NativeGateWriter.WriteError.notInitialized }
-                    let decision = editor.agentService.nativeGateDecision(phase: request.phase,
-                        action: .rewind(gatesSHA256: "", phases: request.affected))
-                    try NativeGateWriter.rewind(projectDir: home, targetPhase: request.phase,
-                        declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
-                        declaredProductionContract: editor.declaredProductionContract,
-                        executionCoordinator: editor.pipelinePhaseRunCoordinator)
-                    if let decision { editor.agentService.recordGateDecision(decision, state: .rewound, note: "Reopened by the user.") }
+                confirmRevision(request, needsRevision: false)
+            }
+            if presentation == .dock {
+                Button("Needs revision", role: .destructive) {
+                    confirmRevision(request, needsRevision: true)
                 }
             }
             Button("Cancel", role: .cancel) {}
         } message: { request in
-            Text("Reset approvals from \(PhaseDisplay.label(request.phase)) onward: \(request.affected.map(PhaseDisplay.label).joined(separator: ", ")). Existing media, takes and timeline clips remain in the project.")
+            let reset = "Reset approvals for \(request.affected.map(PhaseDisplay.label).joined(separator: ", ")). Existing media, takes and timeline clips remain in the project."
+            Text(presentation == .dock ? reset + " Choose Needs revision to also flag \(PhaseDisplay.label(request.phase)) for changes." : reset)
         }
 
+    }
+
+    private func requestRevision(of phase: String, in data: ProjectStateData) {
+        guard let home = editor.workingRoot, let root = DataRootResolver.dataRoot(of: home),
+              let index = data.phases.firstIndex(where: { $0.phase == phase }),
+              let hash = try? FileDigest.sha256(of: PipelineLayout.url(PipelineLayout.gatesFile, in: root)) else {
+            gateError = GateErrorState(message: "Couldn't read the approvals. Try again.", diagnostic: "Missing phase or gate state.")
+            return
+        }
+        pendingRewind = RewindRequest(home: home, revision: editor.engineStateRevision,
+            phase: phase, affected: data.phases[index...].map(\.phase), gatesSHA256: hash)
+    }
+
+    private func confirmRevision(_ request: RewindRequest, needsRevision: Bool) {
+        guard editor.workingRoot == request.home, editor.engineStateRevision == request.revision,
+              let root = DataRootResolver.dataRoot(of: request.home),
+              (try? FileDigest.sha256(of: PipelineLayout.url(PipelineLayout.gatesFile, in: root))) == request.gatesSHA256,
+              !workIsRunning, !hasHostDecision,
+              presentation != .dock || (editor.shownProductionPhase == request.phase
+                && editor.projectState?.phases.first(where: { $0.phase == request.phase })?.approved == true) else {
+            gateError = GateErrorState(message: "The pipeline changed. Review the rewind again.", diagnostic: "Rewind confirmation no longer matches the project revision.")
+            return
+        }
+        apply(failureMessage: "Couldn't revise the phase. Try again.") { home in
+            guard home == request.home,
+                  try FileDigest.sha256(of: PipelineLayout.url(PipelineLayout.gatesFile, in: root)) == request.gatesSHA256 else { throw NativeGateWriter.WriteError.notInitialized }
+            let decision = editor.agentService.nativeGateDecision(phase: request.phase,
+                action: .rewind(gatesSHA256: request.gatesSHA256, phases: request.affected))
+            if needsRevision {
+                try await markNeedsRevision(request.phase, in: home)
+            } else {
+                try NativeGateWriter.rewind(projectDir: home, targetPhase: request.phase,
+                    declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
+                    declaredProductionContract: editor.declaredProductionContract,
+                    executionCoordinator: editor.pipelinePhaseRunCoordinator)
+            }
+            if let decision {
+                editor.agentService.recordGateDecision(decision, state: .rewound,
+                    note: needsRevision ? "Marked for revision by the user." : "Reopened by the user.")
+            }
+        }
+    }
+
+    private func markNeedsRevision(_ phase: String, in home: URL) async throws {
+        try await NativeGateWriter.setState(projectDir: home, phase: phase, state: .needsRevision,
+            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
+            declaredProductionContract: editor.declaredProductionContract, editor: editor,
+            executionCoordinator: editor.pipelinePhaseRunCoordinator)
     }
 
     private var hasHostDecision: Bool {
@@ -438,12 +480,7 @@ struct PipelinePanelView: View {
                     PhaseDockRevisionView(phase: phase.phase, status: status, layout: revisionLayout,
                         reviseEnabled: !gateWriting && !workIsRunning && mutationReadiness.isReady,
                         checkInFlight: sharedReadiness.isRefreshing,
-                        revise: {
-                            guard let home = editor.workingRoot,
-                                  let index = data.phases.firstIndex(where: { $0.phase == phase.phase }) else { return }
-                            pendingRewind = RewindRequest(home: home, revision: editor.engineStateRevision,
-                                phase: phase.phase, affected: data.phases[index...].map(\.phase))
-                        },
+                        revise: { requestRevision(of: phase.phase, in: data) },
                         retry: { refreshApprovalReadiness(force: true) })
                 } else {
                     // The phase's state shows in the workflow and the header; the dock holds only what needs the user.
@@ -871,25 +908,15 @@ struct PipelinePanelView: View {
                 apply(
                     failureMessage: "Couldn't update \(PhaseDisplay.label(phase.phase)). Try again."
                 ) {
-                    try await NativeGateWriter.setState(
-                        projectDir: $0,
-                        phase: phase.phase,
-                        state: .needsRevision,
-                        declaredPack: editor.declaredPluginName,
-                        declaredBinding: editor.declaredPluginBinding,
-                        declaredProductionContract: editor.declaredProductionContract,
-                        editor: editor, executionCoordinator: editor.pipelinePhaseRunCoordinator
-                    )
+                    try await markNeedsRevision(phase.phase, in: $0)
                 }
             }
             .disabled(!phase.approved || !controlsAvailable)
             Divider() // app-theme: native-menu-divider
             // Rewind to a phase already reached (active or completed) — never to the future.
             Button("Rewind to here…", role: .destructive) {
-                guard let home = editor.workingRoot, case .loaded(.some(let data)) = state,
-                      let index = data.phases.firstIndex(where: { $0.phase == phase.phase }) else { return }
-                pendingRewind = RewindRequest(home: home, revision: editor.engineStateRevision,
-                    phase: phase.phase, affected: data.phases[index...].map(\.phase))
+                guard case .loaded(.some(let data)) = state else { return }
+                requestRevision(of: phase.phase, in: data)
             }
             .disabled(isFuture || !controlsAvailable)
         } label: {
