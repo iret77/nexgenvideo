@@ -208,6 +208,7 @@ private struct TitleBarDragArea: NSViewRepresentable {
 
         override func mouseDown(with event: NSEvent) {
             guard let window else { return }
+            GenericNLEAcceptance.titleBarMouseDown?(event)
             if event.clickCount == 2 {
                 window.zoom(nil)
             } else {
