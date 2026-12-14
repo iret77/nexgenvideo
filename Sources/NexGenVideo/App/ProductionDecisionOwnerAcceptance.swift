@@ -192,7 +192,7 @@ enum ProductionDecisionOwnerAcceptance {
                 guard let first = visible.first, let last = visible.last, index < first || index > last,
                       let wheelPoint else { throw GateBlocked("No visible batch request to scroll from: " + id) }
                 let forward = index > last, before = clip.bounds.minY
-                let amount = Int32(min(72, max(1, viewport.height / 8)))
+                let amount = Int32(min(72, max(1, viewport.height * 0.125)))
                 let point = sheet.convertPoint(toScreen: clip.convert(wheelPoint, to: nil))
                 try await driver.postWheel(delta: forward ? -amount : amount,
                     at: CGPoint(x: point.x, y: screen.frame.maxY - point.y), in: sheet)
