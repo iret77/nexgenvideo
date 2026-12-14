@@ -63,6 +63,9 @@ enum ProductionBibleEntityAcceptance {
               Array(stored.locations.prefix(original.locations.count)) == original.locations,
               stored.look == original.look, stored.notes == original.notes else { throw failed("The canonical writer changed typed entities or the existing Look.") }
         try await ProductionV2PlanningAcceptance.selectPhase("bible", context: context, driver: driver)
+        let previousMenu = NSApp.mainMenu
+        defer { NSApp.mainMenu = previousMenu }
+        NSApp.mainMenu = MainMenuBuilder.buildMenu()
         var entities: [[String: Any]] = []
         for (section, kind, id, view) in [("Characters", BibleEntityKind.character, performerID, "front"),
                                          ("Ensembles", .ensemble, ensembleID, "group_wide"),
