@@ -20,6 +20,13 @@ enum ProductionV2PlanningAcceptance {
             try await ProductionPlanningAcceptanceFixture.run("write_shot_planning_draft", args: [
                 "origin": "agentRevision", "shots": try ProductionPlanningAcceptanceFixture.object(proposal)], in: context)
         }
+        try await driver.waitForPresentation(of: window, control: "pipeline.overview.select.shot_planning") {
+            let readiness = editor.phaseApprovalReadiness
+            let status = driver.text("pipeline.overview.select.shot_planning", in: window)
+            return readiness.phase == "shot_planning" && readiness.revision == editor.engineStateRevision
+                && !readiness.isRefreshing && (status == PipelinePhasePresentation.ready.label
+                    || status == PipelinePhasePresentation.incomplete.label)
+        }
         try await selectPhase("shot_planning", context: context, driver: driver)
         for (index, shot) in draft.shots.enumerated() where index != 0 || !generatedFirstShot {
             try await driver.picker("shot-planning.source-mode." + shot.shotID, title: "Imported footage",
