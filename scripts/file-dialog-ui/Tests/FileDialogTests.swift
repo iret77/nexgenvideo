@@ -102,6 +102,10 @@ final class FileDialogTests: XCTestCase {
             return [.open(base.appendingPathComponent("scale-\(scale)-analysis-owner/Analysis owner song.wav"))]
         case "hoststates":
             return [.open(base.appendingPathComponent("scale-\(scale)-agent-structured/Actual result source.png"))]
+        case "frames":
+            let directory = base.appendingPathComponent("scale-\(scale)-frames-owner")
+            let movie = Step.open(directory.appendingPathComponent("Moving shapes with tone.mov"))
+            return [movie, movie, movie, .cancel, movie]
         case "corefilmreview":
             let directory = base.appendingPathComponent("scale-\(scale)-owner-v2-core")
             let movie = Step.open(directory.appendingPathComponent("Moving shapes with tone.mov"))
