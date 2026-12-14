@@ -82,7 +82,7 @@ def timeout_for(case):
     # The idle limit stops a stalled film review; the total only bounds a run that keeps producing evidence.
     if case in {'filmreview', 'corefilmreview'}:
         return 2400
-    # Each backend runs a 34-shot review with preparation, cancellation and a 300-second aggregate wait.
+    # Each backend runs a 34-shot review with preparation, cancellation and a 300-second context stall limit.
     if case == 'hoststates':
         return 1800
     if case in {'modelchoice', 'filmflow', 'analysis', 'ledger', 'captionrevision', 'exportformats', 'aienhanced', 'framecontinuation',

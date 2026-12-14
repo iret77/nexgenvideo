@@ -138,7 +138,13 @@ enum AgentReviewChildOwnerAcceptance {
             try driver.record("actual resume proposal", fields: ["manifestID": resumed.manifestID, "isResume": resumed.isResume,
                 "pageCount": resumed.pageCount, "remainingPages": resumed.remainingPages])
             try await driver.click("render-review.agent.approve", in: window)
-            try await driver.wait("complete actual aggregate review", seconds: 300) { editor.renderReviewRun.state == .completed || editor.renderReviewRun.state == .failed }
+            repeat {
+                let contexts = transport.children.count
+                try await driver.wait("complete actual aggregate review after \(contexts) contexts", seconds: 300) {
+                    editor.renderReviewRun.state == .completed || editor.renderReviewRun.state == .failed
+                        || transport.children.count > contexts
+                }
+            } while editor.renderReviewRun.state == .running
             guard editor.renderReviewRun.state == .completed, service.reviewChildRegistry.activeRunID == nil,
                   !(editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) != nil) else { throw failed(editor.renderReviewRun.errorMessage ?? "The actual aggregate review did not finish.") }
             let final = try await Task.detached { () -> PipelineRenderReviewRunStore.Journal in
