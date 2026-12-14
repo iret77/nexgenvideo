@@ -98,8 +98,7 @@ enum AgentStructuredResultsOwnerAcceptance {
                   driver.text("agent.tool.detail.show_blocks", in: invalid)?.contains("symbol") == true else {
                 throw failed("The invalid result was accepted or failed for an unrelated reason.")
             }
-            try await driver.reveal("agent.tool.detail.show_blocks", in: invalid)
-            try driver.capture("actual-invalid-payload-refusal", target: invalid)
+            try await captureRefusal("actual-invalid-payload-refusal", in: invalid, driver: driver)
             let errorText = driver.text("agent.tool.detail.show_blocks", in: invalid) ?? ""
             try await showActivity(driver: driver)
             try await send("Inspect the actual imported image.", expected: 5, runtime: runtime, service: service, driver: driver)
@@ -201,7 +200,7 @@ enum AgentStructuredResultsOwnerAcceptance {
             try await driver.reveal("agent.toolrow.show_blocks", in: reopenedInvalid)
             try await driver.click("agent.toolrow.show_blocks", in: reopenedInvalid)
             try await driver.wait("reopened actual schema refusal") { driver.text("agent.tool.detail.show_blocks", in: reopenedInvalid) == errorText }
-            try driver.capture("reopened-invalid-payload-refusal", target: reopenedInvalid)
+            try await captureRefusal("reopened-invalid-payload-refusal", in: reopenedInvalid, driver: driver)
             let reopenedActivity = try await containing(activityID, driver: driver)
             try await driver.reveal(activityID, in: reopenedActivity)
             try await driver.click(activityID, in: reopenedActivity)
@@ -297,6 +296,15 @@ enum AgentStructuredResultsOwnerAcceptance {
     private static func showActivity(driver: ProductionVisualSourcesDriver) async throws {
         let panel = try await containing("agent.activity", driver: driver)
         try await driver.click("agent.activity", in: panel)
+    }
+
+    private static func captureRefusal(_ label: String, in window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
+        let detail = "agent.tool.detail.show_blocks"
+        try await driver.waitForPresentation(of: window, control: detail)
+        try await driver.reveal(detail, in: window)
+        try await driver.waitForPresentation(of: window, control: detail)
+        try driver.visible([detail], in: window)
+        try driver.capture(label, target: window)
     }
 
     private static func containing(_ id: String, driver: ProductionVisualSourcesDriver) async throws -> NSWindow {

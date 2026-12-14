@@ -456,9 +456,10 @@ struct BibleEntityCard: View {
             Text(verbatim: value)
                 .interfaceFont(size: AppTheme.Typography.metadata, design: .monospaced)
                 .foregroundStyle(AppTheme.Text.secondaryColor)
-                .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(label)
         }
+        .textSelection(.enabled)
         .accessibilityElement(children: .contain)
     }
 

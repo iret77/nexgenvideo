@@ -669,6 +669,7 @@ final class MusicvideoGenerationHTTP: URLProtocol, @unchecked Sendable {
         var requests: [Request] = []
         var unexpected: [String] = []
         var imageUploads: [Response] = []
+        var imageSubmissions: [String: [Response]] = [:]
     }
     static let requestID = "simulated-fullflow-request"
     private static let state = OSAllocatedUnfairLock(initialState: State())
@@ -720,19 +721,24 @@ final class MusicvideoGenerationHTTP: URLProtocol, @unchecked Sendable {
             $0.uploads = ["image": image, "audio": audio]
         }
     }
-    static func installCover(endpoint: String, output: Data) throws {
-        let response = "https://queue.fal.run/fal-ai/flux/requests/" + requestID
+    static func installCover(endpoint: String, output: Data, count: Int = 1) throws {
         func json(_ value: [String: Any], method: String = "GET") throws -> Response {
             Response(method: method, type: "application/json", bytes: try JSONSerialization.data(withJSONObject: value))
         }
-        let responses: [String: Response] = [
-            "https://queue.fal.run/" + endpoint: try json(["request_id": requestID,
-                "status_url": response + "/status", "response_url": response], method: "POST"),
-            response + "/status": try json(["status": "COMPLETED"]),
-            response: try json(["images": [["url": "https://media.invalid/cover.png", "content_type": "image/png"]]]),
-            "https://media.invalid/cover.png": Response(method: "GET", type: "image/png", bytes: output),
-        ]
-        state.withLock { $0 = State(responses: responses) }
+        var fixtures = State()
+        for index in 0..<count {
+            let suffix = count == 1 ? "" : "-\(index)"
+            let id = requestID + suffix
+            let response = "https://queue.fal.run/fal-ai/flux/requests/" + id
+            let media = "https://media.invalid/cover" + suffix + ".png"
+            fixtures.imageSubmissions["https://queue.fal.run/" + endpoint, default: []].append(
+                try json(["request_id": id, "status_url": response + "/status", "response_url": response], method: "POST"))
+            fixtures.responses[response + "/status"] = try json(["status": "COMPLETED"])
+            fixtures.responses[response] = try json(["images": [["url": media, "content_type": "image/png"]]])
+            fixtures.responses[media] = Response(method: "GET", type: "image/png", bytes: output)
+        }
+        let installedState = fixtures
+        state.withLock { $0 = installedState }
     }
 
     static func installImageCatalog(textToImage: [String], imageToImage: [String]) throws {
@@ -805,6 +811,9 @@ final class MusicvideoGenerationHTTP: URLProtocol, @unchecked Sendable {
         let body = Self.body(request)
         let fixture = Self.state.withLock { state -> Response? in
             state.requests.append(Request(method: method, url: url, body: body))
+            if method == "POST", state.imageSubmissions[url]?.isEmpty == false {
+                return state.imageSubmissions[url]?.removeFirst()
+            }
             if url == "https://rest.fal.ai/storage/upload/initiate?storage_type=fal-cdn-v3", method == "POST", !state.imageUploads.isEmpty,
                let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
                (json["content_type"] as? String)?.hasPrefix("image/") == true { return state.imageUploads.removeFirst() }

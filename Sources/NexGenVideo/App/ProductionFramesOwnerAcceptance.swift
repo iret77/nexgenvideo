@@ -34,7 +34,8 @@ enum ProductionFramesOwnerAcceptance {
             guard editor.agentService.send(text: "Acceptance transport: retain this Core phase context.", mentions: [], hidden: true) else { throw failed("No actual recording session.") }
             try await driver.wait("Frames owner session") { !editor.agentService.isStreaming && editor.agentService.currentSessionId != nil }
             try await driver.click("editor.workspace.production", in: window, enabled: false)
-            let source = try await ProductionPlanningAcceptanceFixture.makeSourceVideo()
+            let source = try await ProductionPlanningAcceptanceFixture.makeSourceVideo(
+                destination: output.appendingPathComponent("Moving shapes with tone.mov"))
             _ = try await ProductionV2PlanningAcceptance.run(context: context, sourceVideo: source, driver: driver,
                 generatedFirstShot: true, sketchGeneration: generation)
             try await ProductionV2PreRenderAcceptance.references(context: context, driver: driver)

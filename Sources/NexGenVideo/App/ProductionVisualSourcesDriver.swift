@@ -1274,7 +1274,13 @@ final class ProductionVisualSourcesDriver {
         }
         try key(51, "\u{7f}", in: target)
         try await wait("clear " + id) { evidence("clear"); return ownership() && editor?.string == "" }
-        for character in value { try key(0, String(character), in: target) }
+        for character in value {
+            if character == "\n", owner is NSTextField {
+                try key(36, "\r", in: target)
+            } else {
+                try key(0, String(character), in: target)
+            }
+        }
         try await wait("type " + id) { evidence("type"); return ownership() && editor?.string == value }
         // A text editor (Tab would type into it) or a caller-declared live field is committed by typing alone.
         let textArea = (owner as? NSTextView).map { !$0.isFieldEditor } == true
@@ -1733,7 +1739,7 @@ final class ProductionVisualSourcesDriver {
         guard let directory = environment["NGV_FILE_DIALOG_EVIDENCE"] else { return false }
         let scenario = environment["NGV_FILE_DIALOG_TEST_CASE"]
         guard ["musicvideo-intake", "private-audio", "bpy", "bpy-storage-isolation", "analysis", "appnle", "corefilmreview",
-               "filmreview", "genericnle", "hoststates", "performance", "performanceroles", "settings", "packresume-start",
+               "filmreview", "frames", "genericnle", "hoststates", "performance", "performanceroles", "settings", "packresume-start",
                "packresume-finish", "packrecovery-start"].contains(scenario ?? "") else {
             throw GateBlocked("Unknown native dialog test case.")
         }
@@ -2769,7 +2775,7 @@ enum NativeAcceptancePointer {
     }
 
     private static func target(_ probe: NSView, window: NSWindow, fraction: NSPoint,
-                               editing: FieldTarget = .ordinary,
+                               editing: FieldTarget = .ordinary, requireButton: Bool = false,
                                windowFailure: ([String: Any]) -> Void,
                                accessibilityFailure: ([String: Any]) -> Void) throws -> Target {
         let root = window.contentView
@@ -2913,8 +2919,22 @@ enum NativeAcceptancePointer {
                 NativeAcceptanceStallGuard.detail("accessibility hit test")
                 let leaf = try accessibilityHit(surface.accessibilityHitTest(appKitPoint))
                 NativeAcceptanceStallGuard.detail("accessibility ancestry")
-                let ancestry = try accessibilityControl(from: leaf, receiver: hit, window: window, point: appKitPoint,
+                var ancestry = try accessibilityControl(from: leaf, receiver: hit, window: window, point: appKitPoint,
                                                         trace: &accessibilityTrace)
+                // A hosting view can return itself for a nested scroll document. Hit-test the actual receiver at the same point.
+                if requireButton, leaf === hosting, ancestry.control == nil, ancestry.surface?.1 == .group,
+                   let scroll = hit.enclosingScrollView, scroll.window === window, let hosting,
+                   scroll.isDescendant(of: hosting), hit !== hosting {
+                    let nested = try accessibilityHit(hit.accessibilityHitTest(appKitPoint))
+                    let local = try accessibilityControl(from: nested, receiver: hit, window: window, point: appKitPoint,
+                                                         trace: &accessibilityTrace)
+                    let probeScreen = window.convertToScreen(probe.convert(probe.bounds, to: nil))
+                    guard let button = local.control, button.1 == .button,
+                          probeScreen.insetBy(dx: -1, dy: -1).contains(button.2) else {
+                        throw GateBlocked("The scroll receiver has no enabled button inside the pointer probe.")
+                    }
+                    ancestry = local
+                }
                 if let control = ancestry.control {
                     (accessible, role, accessibleFrame) = control
                     kind = "accessibility-control"
@@ -3068,7 +3088,7 @@ enum NativeAcceptancePointer {
         let id: String
         let title: String
         fileprivate var hover: (probe: NSView, arrival: Arrival, observation: HoverObservation)?
-        private let allowsGestureSurface: Bool
+        fileprivate let allowsGestureSurface: Bool
         private let allowsLazyContainer: Bool
         private var baseline: (target: Target, windowNumber: Int, uptime: TimeInterval)?
         private var stableSeconds = 0.0
@@ -3095,7 +3115,7 @@ enum NativeAcceptancePointer {
             if let probe {
                 do {
                     let sample = try NativeAcceptancePointer.target(probe, window: window, fraction: fraction,
-                        windowFailure: { rejection = $0 }, accessibilityFailure: { rejection = $0 })
+                        requireButton: !allowsGestureSurface, windowFailure: { rejection = $0 }, accessibilityFailure: { rejection = $0 })
                     let names = names(of: sample)
                     lastObservation = sample.evidence
                     lastObservation["buttonNames"] = names
@@ -3180,7 +3200,8 @@ enum NativeAcceptancePointer {
         }
         NativeAcceptanceStallGuard.step("pointer target")
         defer { NativeAcceptanceStallGuard.step(nil) }
-        let original = try target(probe, window: window, fraction: fraction, editing: editing, windowFailure: reportWindowFailure,
+        let original = try target(probe, window: window, fraction: fraction, editing: editing,
+                                  requireButton: buttonReadiness?.allowsGestureSurface == false, windowFailure: reportWindowFailure,
                                   accessibilityFailure: reportAccessibilityFailure)
         if let fieldPresentation, !fieldPresentation.matches(original) {
             throw GateBlocked("The settled text field changed before movement.")
@@ -3195,6 +3216,7 @@ enum NativeAcceptancePointer {
         if let hover, let buttonReadiness {
             hover.observation.targetIsCurrent = {
                 guard let sample = try? target(probe, window: window, fraction: fraction, editing: editing,
+                                               requireButton: !buttonReadiness.allowsGestureSurface,
                                                windowFailure: { _ in }, accessibilityFailure: { _ in }) else { return false }
                 var comparisons: [String: Bool] = [:]
                 return buttonReadiness.matches(sample) && same(original, sample, comparisons: &comparisons)
@@ -3285,7 +3307,8 @@ enum NativeAcceptancePointer {
         }
         var boundEditor = original.fieldEditor
         func resample() throws -> Target {
-            let next = try target(probe, window: window, fraction: fraction, editing: editing, windowFailure: reportWindowFailure,
+            let next = try target(probe, window: window, fraction: fraction, editing: editing,
+                                  requireButton: buttonReadiness?.allowsGestureSurface == false, windowFailure: reportWindowFailure,
                                   accessibilityFailure: reportAccessibilityFailure)
             if let boundEditor, next.fieldEditor !== boundEditor { throw GateBlocked("The verified field editor changed before Down.") }
             boundEditor = next.fieldEditor
