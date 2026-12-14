@@ -41,7 +41,8 @@ class InternalReleaseTests(unittest.TestCase):
         origin = dict(artifactID=2, jobID=19, sha256='d' * 64)
         records = [({'internal-test-inputs.json': self.original}, origin),
                    ({'suite.json': self.suite}, dict(origin, artifactID=3))]
-        with patch.object(internal, 'release_run', return_value=(self.run, self.jobs)) as release, \
+        with patch('verified_pr_source_checks.api', return_value={'head_sha': HEAD}), \
+                patch.object(internal, 'release_run', return_value=(self.run, self.jobs)) as release, \
                 patch.object(internal, 'acquire', side_effect=records):
             proof = internal.bind(self.inputs, SOURCE, RUN)
             release.assert_called_once_with(TEST_RUN, HEAD)
@@ -104,3 +105,84 @@ class InternalReleaseTests(unittest.TestCase):
             git.return_value = 'f' * 40
             with self.assertRaises(ValueError):
                 internal.sealed_tests(run, jobs, IDENTITY)
+
+    def test_driver_only_binding_keeps_original_suite_and_rechecks_the_diff(self):
+        import internal_test_carryover as carry
+        comparison = {'driverFiles': ['isolated.swift'], 'verifierFiles': [carry.BINDING]}
+        candidate = dict(self.inputs, sourceSHA='a' * 40, treeSHA='f' * 40, checkoutSHA='1' * 40, prRunID=201)
+        def checks(number):
+            item = {200: self.original, 201: candidate}[number]
+            receipt = dict(runID=number, headSHA=item['sourceSHA'], treeSHA=item['treeSHA'],
+                           checkoutSHA=item['checkoutSHA'], baseRef=internal.BASE, pullRequest=9)
+            return [None] * 5 + [receipt]
+        self.inputs = candidate
+        with patch.object(carry, 'original_checks', side_effect=checks), patch.object(carry, 'git', return_value=HEAD), \
+                patch.object(carry, 'verify_delta', return_value=comparison) as delta, \
+                patch.object(internal, 'git', return_value=candidate['treeSHA']):
+            proof = self.bind()
+            self.assertEqual(proof['carryOver'], dict(comparison=comparison, producerInputs=self.original))
+            self.assertEqual(proof['suite']['sourceSHA'], HEAD)
+            internal.verify_binding(proof, SOURCE, RUN, IDENTITY)
+            for key in ('toolchain', 'version', 'build', 'runID', 'attempt'):
+                with patch.dict(self.original, {key: 'different'}), self.assertRaises(ValueError):
+                    self.bind()
+            delta.return_value = dict(comparison, driverFiles=['extra.swift'])
+            with self.assertRaises(ValueError):
+                internal.verify_binding(proof, SOURCE, RUN, IDENTITY)
+
+
+class ReleaseTestIsolation(unittest.TestCase):
+    def test_consumer_body_is_the_only_excluded_part_of_the_binding_script(self):
+        from internal_test_carryover import producer_bytes
+        source = b'def bind():\n    a()\ndef verify_binding():\n    b()\ndef sealed_tests():\n    c()\ndef main():\n    record()\n'
+        self.assertEqual(producer_bytes(source), producer_bytes(source.replace(b'    b()', b'    check()')))
+        self.assertNotEqual(producer_bytes(source), producer_bytes(source.replace(b'record()', b'record(1)')))
+        self.assertNotEqual(producer_bytes(source), producer_bytes(source.replace(b'def main', b'x = 1\ndef main')))
+
+    def test_driver_has_one_isolated_entry_point_and_no_test_references(self):
+        import internal_test_carryover as carry
+        symbol = 'ProductionSampleOwnerAcceptance'
+        path = 'Sources/NexGenVideo/App/' + symbol + '.swift'
+        source = ('import AppKit\n@MainActor\nenum ' + symbol + ' {\n'
+                  '    static func run(output: URL, scale: Double) async throws -> [String: Any] {\n'
+                  '        try await click()\n        return [:]\n    }\n}\n').encode()
+        changed = source.replace(b'click()', b'reveal()')
+        for bad in (b'extension Field {}', b'func exposed() {}', b'}', b'#if DEBUG', b'/* hidden */'):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                carry.isolated_change(source, source.replace(b'click()', bad), symbol)
+        old, new = '1' * 40, '2' * 40
+        changed_files = [path, carry.BINDING]
+        references = [path, carry.DISPATCHER]
+        def git(command, *args):
+            if command == 'diff':
+                return '\0'.join(changed_files) + '\0'
+            if command == 'ls-tree':
+                return '100644 blob x'
+            if command == 'grep':
+                return '\n'.join(args[3] + ':' + name for name in references)
+            if command == 'rev-parse':
+                return old
+            self.fail(command)
+        def blob(tree, name):
+            if name == carry.DISPATCHER:
+                return (symbol + '.run(').encode()
+            if name == path:
+                return source if tree == old else changed
+            return b'def bind():\n    a()\ndef verify_binding():\n    b()\ndef sealed_tests():\n    c()\n'
+        def compare():
+            return carry.verify_delta(dict(sourceSHA=HEAD, treeSHA=old), dict(treeSHA=new))
+        with patch.object(carry, 'git', side_effect=git), patch.object(carry, 'blob', side_effect=blob), \
+                patch('subprocess.run') as run:
+            run.return_value.returncode = 0
+            self.assertEqual(compare()['driverFiles'], [path])
+            for caller in ('Tests/Example.swift', 'scripts/run_macos_tests.py', 'Sources/Other.swift'):
+                references.append(caller)
+                with self.assertRaises(ValueError):
+                    compare()
+                references.pop()
+            for other in ('Sources/UI.swift', 'scripts/release_checkpoint.py', '.github/workflows/release.yml',
+                          'Tests/Input.swift', 'Package.swift'):
+                changed_files.append(other)
+                with self.assertRaises(ValueError):
+                    compare()
+                changed_files.pop()

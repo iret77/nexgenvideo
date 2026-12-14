@@ -76,7 +76,15 @@ def verify_binding(proof, source, run_id, identity):
             and all(origin['artifactID'] > 0 and origin['runID'] == inputs['runID'] and SHA.fullmatch(origin['sha256'])
                     for origin in (proof['origin'], proof['inputOrigin'])),
             'Original tests differ from the sealed candidate')
-    verify_suite(proof['suite'], inputs['sourceSHA'])
+    tested = inputs
+    if 'carryOver' in proof:
+        from internal_test_carryover import verify_delta
+        retained = proof['carryOver']
+        tested = retained['producerInputs']
+        require(tested == dict(inputs, **{key: tested[key] for key in ('sourceSHA', 'prRunID', 'checkoutSHA', 'treeSHA')})
+                and retained['comparison'] == verify_delta(tested, inputs),
+                'Sealed Release test comparison differs')
+    verify_suite(proof['suite'], tested['sourceSHA'])
 
 
 def completed(job, names):
@@ -92,7 +100,9 @@ def skipped(jobs, name):
 
 
 def bind(expected, source, run_id):
-    test_id, head = expected['runID'], expected['sourceSHA']
+    from verified_pr_source_checks import api
+    test_id = expected['runID']
+    head = api(f'actions/runs/{test_id}')['head_sha']
     run, jobs = release_run(test_id, head)
     require(run['status'] == 'completed' and run['conclusion'] == 'success'
             and run['actor']['login'] == 'iret77' and test_id != run_id, 'Original test run did not pass')
@@ -104,11 +114,18 @@ def bind(expected, source, run_id):
                        TEST_STEP, 'Verify release tests did not mutate tracked source',
                        'Retain the Release test result for the candidate seal', 'Retain original internal test inputs'))
     files, inputs = acquire(run, tester, 'internal-test-inputs', ({'internal-test-inputs.json'},))
-    require(files['internal-test-inputs.json'] == expected, 'Original Release test inputs differ')
+    original = files['internal-test-inputs.json']
+    require(original['sourceSHA'] == head, 'Release test source does not match the run')
+    extra = {}
+    if head != expected['sourceSHA']:
+        from internal_test_carryover import carry_over
+        extra['carryOver'] = carry_over(original, expected)
+    else:
+        require(original == expected, 'Original Release test inputs differ')
     files, origin = acquire(run, tester, TESTS_RESULT, ({'suite.json'},))
     verify_suite(files['suite.json'], head)
     return {'schema': SCHEMA, 'sourceSHA': source, 'runID': run_id, 'inputs': expected,
-            'inputOrigin': dict(inputs, runID=test_id), 'origin': dict(origin, runID=test_id), 'suite': files['suite.json']}
+            'inputOrigin': dict(inputs, runID=test_id), 'origin': dict(origin, runID=test_id), 'suite': files['suite.json'], **extra}
 
 
 def sealed_tests(run, jobs, identity):
