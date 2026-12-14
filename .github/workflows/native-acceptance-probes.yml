@@ -6,7 +6,7 @@ on:
       scope:
         description: Native probes or isolated owned-child and worker-sandbox components
         type: choice
-        options: [native, owned-child, worker-sandbox, worker-memory, clay-timing]
+        options: [native, owned-child, worker-sandbox, worker-memory, clay-timing, viewer-shortcuts]
         default: native
       owned_child_binary_run_id:
         description: Optional exact retained owned-child diagnostic binary
@@ -26,6 +26,39 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  viewer-shortcuts:
+    if: inputs.scope == 'viewer-shortcuts'
+    runs-on: macrunner
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-native-test-python
+      - uses: ./.github/actions/setup-xcode-27
+      - uses: ./.github/actions/cache-swiftpm-dependencies
+      - name: Resolve locked dependencies and stage the AppKit test host
+        run: |
+          set -euo pipefail
+          swift package --cache-path "$NGV_SWIFTPM_CACHE_PATH" --force-resolved-versions resolve
+          git diff --exit-code -- Package.swift Package.resolved
+          swift build --cache-path "$NGV_SWIFTPM_CACHE_PATH" --build-tests
+          scripts/stage_test_runtime.sh debug
+          mkdir -p "$RUNNER_TEMP/nexgenvideo-test-home"
+      - name: Verify Command zero in the image viewer and the editor
+        env:
+          HOME: ${{ runner.temp }}/nexgenvideo-test-home
+          CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
+        run: |
+          python3 scripts/run_macos_tests.py --cache-path "$NGV_SWIFTPM_CACHE_PATH" \
+            --scope app-swift-testing --filter ProductionImageShortcutTests \
+            --evidence "$RUNNER_TEMP/viewer-shortcuts"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: viewer-shortcuts-${{ github.run_id }}
+          path: ${{ runner.temp }}/viewer-shortcuts
+          if-no-files-found: warn
+          retention-days: 7
+
   clay-timing:
     if: inputs.scope == 'clay-timing'
     runs-on: macrunner
