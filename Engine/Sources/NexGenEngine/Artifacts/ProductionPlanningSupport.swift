@@ -97,7 +97,7 @@ public struct PlanningArtifactHeaderV1: Codable, Sendable, Equatable {
     }
 }
 
-enum PlanningValidation {
+public enum PlanningValidation {
     static func require(_ condition: Bool, _ field: String) throws {
         guard condition else { throw ProductionPlanningError.invalid(field) }
     }
@@ -112,7 +112,7 @@ enum PlanningValidation {
         }, field)
     }
 
-    static func shotID(_ value: String) throws {
+    public static func shotID(_ value: String) throws {
         guard value.hasPrefix("shot-"), let uuid = UUID(uuidString: String(value.dropFirst(5))),
               value == "shot-" + uuid.uuidString.lowercased() else {
             throw ProductionPlanningError.invalid("plan_shot_id")
