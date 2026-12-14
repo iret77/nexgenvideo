@@ -49,11 +49,18 @@ enum AgentReviewChildOwnerAcceptance {
                 throw failed("The actual review window or interface scale differs from its requested case.")
             }
             try await ProductionV2PlanningAcceptance.selectPhase("render_review", context: context, driver: driver)
+            _ = try await ProductionPlanningAcceptanceFixture.waitForNativeReviewInputs(in: context)
+            let canPrepare = {
+                window.isKeyWindow && editor.projectState?.nextPhaseName == "render_review"
+                    && !editor.pipelinePhaseRunCoordinator.hasRunningJobs
+                    && driver.state("render-review.agent.prepare", in: window) == true
+            }
+            try await driver.waitForPresentation(of: window, control: "render-review.agent.prepare", ready: canPrepare)
             guard service.currentSessionId != nil else { throw failed("The actual document has no originating conversation.") }
             let before = try chatBytes(service)
             try before.write(to: output.appendingPathComponent("chat-before.json"))
             heartbeat.mark("prepare-start")
-            try await driver.click("render-review.agent.prepare", in: window)
+            try await driver.click("render-review.agent.prepare", in: window, preDown: canPrepare)
             try await driver.wait("actual bounded review proposal", seconds: 120) { editor.renderReviewRun.state == .awaitingApproval || editor.renderReviewRun.state == .failed }
             guard let proposal = editor.renderReviewRun.proposal, proposal.pageCount >= 4, !proposal.isResume else {
                 throw failed(editor.renderReviewRun.errorMessage ?? "The 34-shot review did not prepare multiple pages.")
@@ -122,7 +129,8 @@ enum AgentReviewChildOwnerAcceptance {
             try driver.capture("cancelled-review-progress", target: window)
             try driver.record("actual cancelled review", fields: ["completedPages": interruptedPages,
                 "runID": interrupted.runID.uuidString.lowercased(), "authorizationCount": interrupted.authorizations.count])
-            try await driver.click("render-review.agent.prepare", in: window)
+            try await driver.waitForPresentation(of: window, control: "render-review.agent.prepare", ready: canPrepare)
+            try await driver.click("render-review.agent.prepare", in: window, preDown: canPrepare)
             try await driver.wait("explicit review resume proposal", seconds: 120) { editor.renderReviewRun.state == .awaitingApproval || editor.renderReviewRun.state == .failed }
             guard let resumed = editor.renderReviewRun.proposal, resumed.isResume,
                   resumed.manifestID == manifestID, resumed.remainingPages < resumed.pageCount,
@@ -130,7 +138,13 @@ enum AgentReviewChildOwnerAcceptance {
             try driver.record("actual resume proposal", fields: ["manifestID": resumed.manifestID, "isResume": resumed.isResume,
                 "pageCount": resumed.pageCount, "remainingPages": resumed.remainingPages])
             try await driver.click("render-review.agent.approve", in: window)
-            try await driver.wait("complete actual aggregate review", seconds: 300) { editor.renderReviewRun.state == .completed || editor.renderReviewRun.state == .failed }
+            repeat {
+                let contexts = transport.children.count
+                try await driver.wait("complete actual aggregate review after \(contexts) contexts", seconds: 300) {
+                    editor.renderReviewRun.state == .completed || editor.renderReviewRun.state == .failed
+                        || transport.children.count > contexts
+                }
+            } while editor.renderReviewRun.state == .running
             guard editor.renderReviewRun.state == .completed, service.reviewChildRegistry.activeRunID == nil,
                   !(editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) != nil) else { throw failed(editor.renderReviewRun.errorMessage ?? "The actual aggregate review did not finish.") }
             let final = try await Task.detached { () -> PipelineRenderReviewRunStore.Journal in

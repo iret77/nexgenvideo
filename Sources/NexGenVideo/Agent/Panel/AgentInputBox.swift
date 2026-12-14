@@ -233,7 +233,7 @@ struct AgentInputBox<LeadingTools: View>: View {
             .glassEffectID("sendStop", in: sendStopNamespace)
             .help("Stop")
             .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
-        } else if editor.agentService.pendingFunction != nil {
+        } else if let task = editor.agentService.pendingFunction, task.replyToMessageID == nil {
             Button("Run Task", action: onSend)
                 .buttonStyle(.capsule(.prominent, size: .regular))
                 .disabled(!canSend)
@@ -249,9 +249,9 @@ struct AgentInputBox<LeadingTools: View>: View {
             .controlSize(.regular)
             .tint(AppTheme.Accent.primary)
             .glassEffectID("sendStop", in: sendStopNamespace)
+            .accessibilityLabel("Send")
+            .reviewAcceptanceProbe("agent.composer.send")
             .disabled(!canSend)
-            .reviewAcceptanceProbe("agent.composer.send", state: canSend)
-            .opacity(canSend ? AppTheme.Opacity.opaque : AppTheme.Opacity.strong)
             .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
         }
     }

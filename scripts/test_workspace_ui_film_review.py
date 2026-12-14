@@ -349,13 +349,14 @@ class FilmReviewEvidenceTests(unittest.TestCase):
             next_phase = phases[index + 1] if index + 1 < len(phases) else "complete"
             self.row["nativeGateApprovals"].append({
                 "phase": phase, "nextPhase": next_phase, "controlID": "agent.gate.approve",
-                "openControlID": "agent.gate.open", "artifactTitle": titles[index], "surface": "production",
+                "openControlID": "agent.gate.show-phase", "artifactTitle": titles[index], "surface": "production",
                 "openedFromPhase": "brief" if phase == "project_init" else "project_init",
                 "blockedBeforeApproval": True, "readyBeforeClick": True, "approvedPersisted": True,
                 "selectedPhaseAfter": "render" if next_phase == "complete" else next_phase,
                 "handoffPhase": next_phase, "handoffHidden": True, "packagedInstructions": next_phase != "complete",
                 "handoffTurnID": f"00000000-0000-4000-8000-{index:012d}",
                 "handoffInstructionsSHA256": None if next_phase == "complete" else "f" * 64,
+                "approvalState": "approved", "approvalSHA256": "a" * 64, "lineageSHA256": "e" * 64,
                 "blockedReason": "Complete the required artifact", "artifactSHA256": "a" * 64,
                 "gatesBeforeSHA256": "b" * 64, "gatesAfterSHA256": "c" * 64,
                 "screenshots": [f"{phase}-{state}.png" for state in ("blocked", "ready", "approved")],
@@ -540,6 +541,7 @@ class FilmReviewEvidenceTests(unittest.TestCase):
 
     def test_rejects_missing_or_programmatic_phase_approval_evidence(self):
         for key, value in (("controlID", "NativeGateWriter.approve"), ("readyBeforeClick", False),
+                           ("openControlID", "agent.gate.open"), ("approvalState", "pending"), ("approvalSHA256", None),
                            ("approvedPersisted", False), ("handoffPhase", "bible"),
                            ("artifactTitle", "Pipeline"), ("gatesAfterSHA256", "b" * 64),
                            ("openedFromPhase", "project_init"), ("handoffTurnID", ""),
@@ -672,7 +674,7 @@ class FilmReviewEvidenceTests(unittest.TestCase):
 
     @staticmethod
     def current_workbench():
-        actions = ["A red circle crosses a pale wall.", "A blue square fills the empty frame."]
+        actions = ["A red circle crosses a pale wall.", "A blue square fills the blank frame."]
         shots = ["shot-first", "shot-second"]
         row = {key: True for key in ("threeColumns", "noTimelineOrEmptyPreview", "shotInspectorBound",
                                     "twoStoryboardShots", "statusVisible")}
@@ -707,7 +709,7 @@ class FilmReviewEvidenceTests(unittest.TestCase):
             elif change == "stale-selection":
                 second["shotID"] = second["inspectorShotID"] = "shot-first"
             elif change == "raw-key":
-                second["renderedFields"][-1] = {"label": "moment-2", "value": "A blue square fills the empty frame."}
+                second["renderedFields"][-1] = {"label": "moment-2", "value": "A blue square fills the blank frame."}
             elif change == "unbound-inspector":
                 second["inspectorShotID"] = "shot-first"
             elif change == "sketch-not-shown":

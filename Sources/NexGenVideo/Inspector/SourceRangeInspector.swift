@@ -5,6 +5,7 @@ struct SourceRangeInspector: View {
     let asset: MediaAsset
 
     var body: some View {
+        InspectorView.assetIdentityHeader(asset, editor: editor)
         InspectorSection("Source") {
             if let range = editor.sourceFrameRange(for: asset) {
                 InspectorFormRow(label: "In") {

@@ -277,6 +277,9 @@ jobs:
     # Xcode 27 compiles the macOS 26 product and its availability-gated macOS 27 adapter.
     runs-on: macrunner
     timeout-minutes: 90
+    outputs:
+      app_artifact_id: ${{ steps.app_upload.outputs.artifact-id }}
+      app_zip_sha256: ${{ steps.app_zip.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -626,10 +629,14 @@ jobs:
         run: scripts/verify_tracked_source_state.sh
 
       - name: Zip .app
+        id: app_zip
         if: needs.source_gate.outputs.bundle_required == 'true'
-        run: ditto -c -k --keepParent .build/NexGenVideo.app .build/NexGenVideo.zip
+        run: |
+          ditto -c -k --keepParent .build/NexGenVideo.app .build/NexGenVideo.zip
+          echo "sha256=$(shasum -a 256 .build/NexGenVideo.zip | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
 
       - name: Upload .app artifact
+        id: app_upload
         if: needs.source_gate.outputs.bundle_required == 'true'
         uses: actions/upload-artifact@v4
         with:
@@ -700,15 +707,25 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: diagnostic-release-evidence
-          run-id: 34175620480
-          github-token: ${{ github.token }}
-          path: control
+      - name: Restore the shipped build 97 negative control
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTROL_SHA256: 4c416327706c3a7dc725b542759de58ccc1de32c2535cceaf6c5646820b7dc85
+        shell: bash
+        run: |
+          set -euo pipefail
+          control_dir="$(mktemp -d "$RUNNER_TEMP/diagnostic-control.XXXXXX")"
+          gh release download preview-34175620480 --repo iret77/nexgenvideo \
+            --pattern NexGenVideo.dmg --dir "$control_dir"
+          (cd "$control_dir" && printf '%s  NexGenVideo.dmg\n' "$CONTROL_SHA256" | shasum -a 256 -c -)
+          mount_point="$control_dir/mount"
+          mkdir -p "$mount_point" control
+          hdiutil attach "$control_dir/NexGenVideo.dmg" -readonly -nobrowse -mountpoint "$mount_point"
+          trap 'hdiutil detach "$mount_point"' EXIT
+          ditto "$mount_point/NexGenVideo.app" control/NexGenVideo.app
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' control/NexGenVideo.app/Contents/Info.plist)" = 97
       - name: Prove shipped build 97 misses normal recorder startup
         run: |
-          ditto -x -k control/diagnostic-app.zip control
           python3 scripts/verify_hang_startup.py control/NexGenVideo.app --expect-missing-recorder --output evidence/control.json
       - uses: actions/download-artifact@v4
         with:
@@ -759,13 +776,46 @@ jobs:
           retention-days: 90
 
   bpy-runtime:
+    name: Studio scene editing
     needs: [source_gate, build_test]
     if: needs.source_gate.outputs.bundle_required == 'true'
-    uses: ./.github/workflows/bpy-runtime-acceptance.yml
-    with:
-      artifact: NexGenVideo-app
-      app_zip: NexGenVideo.zip
-      distribution: false
+    runs-on: macrunner
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-macos-source
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.build_test.outputs.app_artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/ci-scene-editing/input
+      - name: Prepare the independent movie decoder
+        id: movie-tools
+        uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39
+        with:
+          environment-name: ngv-media
+          create-args: 'ffmpeg=9.0.2=gpl_*'
+          micromamba-root-path: ${{ runner.temp }}/micromamba
+          micromamba-binary-path: ${{ runner.temp }}/micromamba-bin/micromamba
+          init-shell: 'none'
+          generate-run-shell: false
+          cache-environment: false
+          cache-downloads: false
+          post-cleanup: all
+      - name: Exercise normal Studio editing on the Core app
+        env:
+          APP_ARTIFACT_ID: ${{ needs.build_test.outputs.app_artifact_id }}
+          APP_ZIP_SHA256: ${{ needs.build_test.outputs.app_zip_sha256 }}
+          MOVIE_TOOLS: ${{ steps.movie-tools.outputs.environment-path }}/bin
+        run: python3 scripts/ci_scene_editing.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: core-scene-editing-${{ github.run_id }}-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-scene-editing/evidence/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
 
   merge_gate:
     name: Merge Gate

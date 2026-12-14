@@ -6,7 +6,6 @@ private enum SpendApprovalFocusTarget: Hashable {
 }
 
 struct SpendApprovalCard: View {
-    @Environment(\.productionDecisionCompact) private var compact
     @Environment(EditorViewModel.self) private var editor
     let approval: SpendApproval
     let error: String?
@@ -91,13 +90,13 @@ struct SpendApprovalCard: View {
 
     var body: some View {
         GenerationApprovalCard(title: [actionLabel, approvalPhase.map(PhaseDisplay.label)]
-            .compactMap { $0 }.joined(separator: " · ")) {
+            .compactMap { $0 }.joined(separator: " · ")) { _ in
             ScrollView {
                 decisionBody.frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollBounceBehavior(.basedOnSize)
-        } footer: {
-            footerRow
+        } footer: { compact in
+            footerRow(compact: compact)
         }
         .onAppear {
             normalizeSelection()
@@ -322,7 +321,7 @@ struct SpendApprovalCard: View {
         )
     }
 
-    private var footerRow: some View {
+    private func footerRow(compact: Bool) -> some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
             if compact {
                 Text(compactPriceLabel)

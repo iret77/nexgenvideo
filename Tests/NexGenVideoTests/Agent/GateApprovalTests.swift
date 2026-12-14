@@ -772,6 +772,7 @@ struct GateApprovalTests {
         let result = await h.executor.execute(name: "approve_gate", args: ["project_dir": root.path, "phase": "project_init"], origin: origin)
         #expect(!result.isError)
         let approval = try #require(service.pendingGateApproval)
+        #expect(service.toolCallBlockReason(tool: .getProjectState, args: [:], origin: origin) == nil)
         let note = "  Keep the project.\n\nChange only the next phase's direction.  "
         let accepted = await service.resolveGate(.changesRequested(note: note), approvalID: approval.id)
         #expect(accepted?.isError == false)
@@ -781,6 +782,7 @@ struct GateApprovalTests {
         #expect(await service.resolveGate(.changesRequested(note: "duplicate"), approvalID: approval.id) == nil)
         #expect(try Data(contentsOf: root.appendingPathComponent(PipelineLayout.gatesFile)) == before)
         #expect(service.takeExternalGateDecisions(origin: .externalMCP(sessionID: UUID()), dataRoot: root).isEmpty)
+        #expect(service.toolCallBlockReason(tool: .getProjectState, args: [:], origin: origin) == nil)
         let decisions = service.takeExternalGateDecisions(origin: origin, dataRoot: root)
         #expect(decisions.count == 1)
         #expect(decisions.first?.requestID == approval.id)

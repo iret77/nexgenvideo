@@ -179,7 +179,9 @@ enum PipelineProductionFrameCandidates {
     }
 
     static func directory(shotID: String, role: String) throws -> String {
-        guard UUID(uuidString: shotID) != nil, ["start", "end"].contains(role) else { throw changed() }
+        guard ["start", "end"].contains(role) else { throw changed() }
+        do { try PlanningValidation.shotID(shotID) }
+        catch { throw changed() }
         return "frames/candidates/\(shotID)/\(role)"
     }
 

@@ -49,9 +49,6 @@ def validate(output):
             and revision.get("beforeSHA256") == hashlib.sha256(before_revision).hexdigest()
             and revision.get("afterSHA256") == hashlib.sha256(after_revision).hexdigest(),
             "Visible Needs revision observation is not bound to its actual canonical gate bytes")
-    require(any(item.get("kind") == "menu" and item.get("id") == "pipeline.overview.actions.treatment"
-                and item.get("item") == "Needs revision" and item.get("closed") is True for item in observations),
-            "Needs revision was not chosen through the actual native phase menu")
     require(any(name.endswith("needs-revision-visible.png") for name in progress["screenshots"]),
             "Missing visible Needs revision screenshot")
     for row in result["cases"]:
@@ -90,20 +87,37 @@ def validate(output):
         approved = (directory / "repaired-gates.yaml").read_bytes()
         require(before == refused and not gate(refused, "treatment"), "Gate refusal mutated actual approval bytes")
         require(gate(approved, "treatment") and not gate(approved, "script"), "Native approval did not preserve downstream pending state")
-        require(any(x.get("kind") == "verified-state" and x.get("label") == "chronology repaired " + row["defect"]
-                    for x in observations), "The actual native correction was not observed")
-    inputs = [x for x in observations if x.get("kind") == "text"]
-    require(len([x for x in inputs if x.get("field", {}).get("id") == "production.note.field"]) == 6,
-            "Native Treatment revision text was not actually entered six times")
-    pointers = [x.get("id") for x in observations if x.get("kind") == "pointer"]
-    require(pointers.count("production.changes") == 6 and pointers.count("production.note.send") == 6,
-            "Revision decisions were not opened and sent through the bar")
-    require(pointers.count("pipeline.overview.approve.treatment") == 3, "Repairs were not natively approved")
-    require(pointers.count("pipeline.overview.dock.diagnostics") == 3, "Refusals were not actually inspected")
-    menus = [x for x in observations if x.get("kind") == "menu"]
-    require(len([x for x in menus if x.get("id") == "pipeline.overview.actions.treatment"
-                 and x.get("item") == "Rewind to here…" and x.get("closed")]) == 3,
-            "Explicit native rewinds were bypassed")
+        lineage = (directory / "repaired-lineage.json").read_bytes()
+        require(row["approvalSHA256"] == row["repairedTreatmentSHA256"]
+                and row["lineageSHA256"] == hashlib.sha256(lineage).hexdigest()
+                and json.loads(lineage)["phases"]["treatment"] != json.loads((directory / "draft-lineage.json").read_bytes())["phases"]["treatment"],
+                "The approved Treatment lacks the repaired bytes or their new lineage")
+        require([x.get("evidence") for x in observations if x.get("kind") == "verified-state"
+                 and x.get("label") == "chronology repaired " + row["defect"]] == [row],
+                "The actual native correction was not observed exactly once")
+    route = []
+    for item in observations:
+        if item.get("kind") == "pointer" and item.get("id") in {
+            "pipeline.overview.dock.revise", "pipeline.overview.approve.treatment", "production.changes",
+            "production.note.send", "pipeline.overview.dock.diagnostics", "pipeline.overview.dock.diagnostics-done"
+        }:
+            route.append(item["id"])
+        elif item.get("kind") == "verified-state" and item.get("label") == "native-pointer":
+            route.append(item["evidence"]["target"])
+        elif item.get("kind") == "text" and item.get("field", {}).get("id") == "production.note.field":
+            route.append(item["field"]["actual"])
+    expected_route = []
+    for defect in ("unknownOrder", "discontinuity", "unresolvedDecision"):
+        expected_route.extend([
+            "pipeline.overview.dock.revise", "button.Rewind to Treatment",
+            "production.changes", f"Keep both wall changes, but prepare the explicit {defect} draft for review.",
+            "production.note.send", "pipeline.overview.dock.diagnostics", "pipeline.overview.dock.diagnostics-done",
+            "production.changes",
+            "Order the red wall change before the blue change, preserve the intervening red state, and resolve the world-time decision.",
+            "production.note.send", "pipeline.overview.approve.treatment",
+        ])
+    require(route == expected_route + ["pipeline.overview.dock.revise", "button.Needs revision"],
+            "Native Treatment rewinds, notes, diagnostics, approvals or final revision were missing or out of order")
     screenshots = progress["screenshots"]
     require(len(screenshots) >= 6, "Missing actual refusal/rewind screenshots")
     for filename in screenshots:

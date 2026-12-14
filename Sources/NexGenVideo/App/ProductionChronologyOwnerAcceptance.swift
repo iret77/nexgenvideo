@@ -54,15 +54,20 @@ enum ProductionChronologyOwnerAcceptance {
             }
             try await driver.wait("native chronology refusal") {
                 driver.state("pipeline.overview.dock.diagnostics", in: window) == true
-                    && driver.state("pipeline.overview.approve.treatment", in: window) != true
+                    && driver.text("pipeline.overview.dock.status", in: window) == "Incomplete"
+                    && WorkspaceUIAcceptance.probeFrame(identifier: "pipeline.overview.approve.treatment", in: window) == nil
             }
             try await driver.click("pipeline.overview.dock.diagnostics", in: window)
-            try await driver.wait("actual chronology diagnostic") {
-                driver.text("pipeline.overview.dock.diagnostic-text", in: window)?.contains(failure) == true
+            func diagnosticWindow() -> NSWindow? {
+                NSApp.windows.first {
+                    $0.isVisible && driver.text("pipeline.overview.dock.diagnostic-text", in: $0)?.contains(failure) == true
+                }
             }
-            try driver.capture("blocked-" + defect.rawValue, target: window)
-            try await driver.click("pipeline.overview.dock.diagnostics-done", in: window)
-            try await driver.wait("diagnostic dismissed") { driver.text("pipeline.overview.dock.diagnostic-text", in: window) == nil }
+            try await driver.wait("actual chronology diagnostic") { diagnosticWindow() != nil }
+            guard let details = diagnosticWindow() else { throw GateBlocked("The chronology diagnostic disappeared.") }
+            try driver.capture("blocked-" + defect.rawValue, target: details)
+            try await driver.click("pipeline.overview.dock.diagnostics-done", in: details)
+            try await driver.wait("diagnostic dismissed") { diagnosticWindow() == nil && window.isKeyWindow }
             guard let home = editor.workingRoot else { throw GateBlocked("The chronology working copy disappeared.") }
             var denied = false
             do {
@@ -80,14 +85,21 @@ enum ProductionChronologyOwnerAcceptance {
                   repaired.stateChanges[0].after == repaired.stateChanges[1].before,
                   repaired.unresolvedDecisions.isEmpty else { throw GateBlocked("The native correction lost story identity, state persistence or its explicit decision.") }
             try await driver.wait("repaired Treatment can be approved") { driver.state("pipeline.overview.approve.treatment", in: window) == true }
+            let beforeApproval = Set(editor.agentService.messages.map(\.id))
+            let lineage = try FileDigest.sha256(of: root.appendingPathComponent(PipelineLayout.lineageFile))
             try await driver.click("pipeline.overview.approve.treatment", in: window)
             try await driver.wait("repaired Treatment actually approved") {
                 editor.projectState?.phases.first(where: { $0.phase == "treatment" })?.approved == true
                     && editor.projectState?.nextPhaseName == "script"
             }
             let persisted = try await Task.detached { try YAMLArtifactStore(dataRoot: root).load(Gates.self, at: PipelineLayout.gatesFile) }.value
-            guard persisted.get("treatment").approved, !persisted.get("script").approved else {
-                throw GateBlocked("Treatment repair silently approved its downstream Script.")
+            let records = editor.agentService.messages.filter { !beforeApproval.contains($0.id) }.flatMap(\.hostStateRecords)
+            let gate = persisted.get("treatment")
+            guard gate.approved, gate.state == .approved, gate.approvedBy == "user", !persisted.get("script").approved,
+                  records.count == 1, records[0].state == .approved, records[0].phase == "treatment",
+                  records[0].currentSHA256 == repaired.treatmentReference.sha256,
+                  try FileDigest.sha256(of: root.appendingPathComponent(PipelineLayout.lineageFile)) == lineage else {
+                throw GateBlocked("The native repair did not approve only the reviewed Treatment and preserve its lineage.")
             }
             try await preserve(repaired, root: root, output: output.appendingPathComponent(defect.rawValue), stage: "repaired")
             let refs = [invalid.treatmentReference, repaired.treatmentReference]
@@ -97,7 +109,8 @@ enum ProductionChronologyOwnerAcceptance {
             let row: [String: Any] = ["defect": defect.rawValue, "diagnostic": failure,
                 "draftRevision": invalid.header.revision, "repairedRevision": repaired.header.revision,
                 "gateBytesUnchangedOnRefusal": true, "actualNativeCorrection": true,
-                "actualNativeApproval": true, "downstreamScriptPending": true,
+                "actualNativeApproval": gate.approved, "downstreamScriptPending": !persisted.get("script").approved,
+                "approvalSHA256": records[0].currentSHA256 ?? "", "lineageSHA256": lineage,
                 "draftTreatmentSHA256": invalid.treatmentReference.sha256, "repairedTreatmentSHA256": repaired.treatmentReference.sha256]
             evidence.append(row); try driver.record("chronology repaired " + defect.rawValue, fields: row)
             if defect != Defect.allCases.last { try await rewindTreatment(context: context, driver: driver) }
@@ -118,18 +131,19 @@ enum ProductionChronologyOwnerAcceptance {
         try await ProductionV2PlanningAcceptance.selectPhase("treatment", context: context, driver: driver)
         try await driver.wait("approved Treatment offers its actual phase actions") {
             editor.projectState?.phases.first(where: { $0.phase == "treatment" })?.approved == true
-                && driver.state("pipeline.overview.actions.treatment", in: driver.window) == true
+                && driver.state("pipeline.overview.dock.revise", in: driver.window) == true
         }
         let before = try await gates(root)
         let approvedBefore = try await Task.detached { try YAMLArtifactStore(dataRoot: root).load(Gates.self, at: PipelineLayout.gatesFile) }.value.get("treatment").approved
         guard approvedBefore else { throw GateBlocked("Treatment was not canonically approved before Needs revision.") }
         try before.write(to: driver.output.appendingPathComponent("needs-revision-before-gates.yaml"))
-        try await driver.menu("pipeline.overview.actions.treatment", title: "Needs revision", in: driver.window)
+        try await confirmRevision("Needs revision", context: context, driver: driver)
         try await driver.wait("native Needs revision is reflected in the selected phase") {
             guard let phase = editor.projectState?.phases.first(where: { $0.phase == "treatment" }) else { return false }
             return !phase.approved && phase.state == "needs_revision" && editor.projectState?.nextPhaseName == "treatment"
                 && driver.text("pipeline.overview.select.treatment", in: driver.window) == "Needs revision"
                 && driver.text("pipeline.overview.dock.status", in: driver.window) == "Needs revision"
+                && driver.text("production.phase.header", in: driver.window) == "Needs revision"
         }
         let after = try await gates(root)
         let stored = try await Task.detached { try YAMLArtifactStore(dataRoot: root).load(Gates.self, at: PipelineLayout.gatesFile) }.value
@@ -147,23 +161,61 @@ enum ProductionChronologyOwnerAcceptance {
     private static func rewindTreatment(context: ProductionPlanningAcceptanceFixture.Context,
                                         driver: ProductionVisualSourcesDriver) async throws {
         let editor = context.editor
-        try await driver.wait("idle before explicit rewind") { !editor.agentService.isStreaming }
-        try await driver.menu("pipeline.overview.actions.treatment", title: "Rewind to here…", in: driver.window)
-        try await driver.wait("native rewind confirmation") { NSApp.windows.contains { $0.isVisible && $0.isKeyWindow && AppNativeMenuAcceptance.buttons(in: $0).contains { $0.title == "Rewind to Treatment" } } }
-        guard let confirmation = NSApp.windows.first(where: { $0.isVisible && $0.isKeyWindow && AppNativeMenuAcceptance.buttons(in: $0).contains { $0.title == "Rewind to Treatment" } }) else {
-            throw GateBlocked("The explicit Treatment rewind confirmation disappeared.")
-        }
-        try driver.capture("rewind-confirmation", target: confirmation)
-        try AppNativeMenuAcceptance.accessibilityClick("Rewind to Treatment", in: confirmation, driver: driver)
+        try await ProductionV2PlanningAcceptance.selectPhase("treatment", context: context, driver: driver)
+        try await confirmRevision("Rewind to Treatment", context: context, driver: driver)
         try await driver.wait("explicit rewind persisted") {
             editor.projectState?.nextPhaseName == "treatment" && editor.projectState?.phases.first(where: { $0.phase == "treatment" })?.approved == false
         }
         try await ProductionV2PlanningAcceptance.selectPhase("treatment", context: context, driver: driver)
     }
 
+    private static func confirmRevision(_ action: String, context: ProductionPlanningAcceptanceFixture.Context,
+                                        driver: ProductionVisualSourcesDriver) async throws {
+        let editor = context.editor, window = driver.window
+        try await driver.wait("approved Treatment ready to revise") {
+            !editor.agentService.isStreaming && editor.shownProductionPhase == "treatment"
+                && driver.state("pipeline.overview.dock.revise", in: window) == true
+        }
+        try await driver.click("pipeline.overview.dock.revise", in: window)
+        var observedDialog: NSWindow?
+        var observedFrame: NSRect?
+        var stableSince = 0.0
+        try await driver.wait("focused native revision button stable") {
+            guard let dialog = NSApp.keyWindow, dialog.isVisible,
+                  (dialog.sheetParent === window && window.attachedSheet === dialog)
+                    || (NSApp.modalWindow === dialog && window.isMainWindow) else {
+                observedDialog = nil
+                return false
+            }
+            let frames = AppNativeMenuAcceptance.accessibilityButtonFrames(action, in: dialog)
+            guard frames.count == 1, let frame = frames.first,
+                  NSWindow.windowNumber(at: NSPoint(x: frame.midX, y: frame.midY), belowWindowWithWindowNumber: 0) == dialog.windowNumber
+            else {
+                observedDialog = nil
+                return false
+            }
+            let now = ProcessInfo.processInfo.systemUptime
+            if observedDialog !== dialog || observedFrame != frame {
+                observedDialog = dialog
+                observedFrame = frame
+                stableSince = now
+            }
+            return now - stableSince >= 0.25
+        }
+        guard let dialog = observedDialog else { throw GateBlocked("The Treatment revision confirmation disappeared.") }
+        try driver.capture("revision-confirmation", target: dialog)
+        try AppNativeMenuAcceptance.accessibilityClick(action, in: dialog, driver: driver)
+        try await driver.wait("revision confirmation closed") { !dialog.isVisible && window.isKeyWindow }
+    }
+
     private static func revise(_ text: String, context: ProductionPlanningAcceptanceFixture.Context,
                                driver: ProductionVisualSourcesDriver, revision: Int) async throws {
         let window = driver.window, root = context.dataRoot
+        let service = context.editor.agentService
+        let prior = Set(service.messages.map(\.id))
+        try await driver.wait("ready to request Treatment changes") {
+            driver.state("production.changes", in: window) == true && context.editor.shownProductionPhase == "treatment"
+        }
         try await driver.click("production.changes", in: window)
         try await driver.fill("production.note.field", value: text, in: window)
         try await driver.click("production.note.send", in: window)
@@ -171,12 +223,21 @@ enum ProductionChronologyOwnerAcceptance {
             !context.editor.agentService.isStreaming
                 && (try? TreatmentCausalityStoreV2.requireCurrent(dataRoot: root, approval: false).header.revision) == revision
         }
-        guard context.editor.agentService.streamError == nil,
-              context.editor.agentService.messages.contains(where: { message in
-                  message.role == .assistant && message.blocks.contains {
-                      if case .toolUse(_, let name, _) = $0 { return name == "write_treatment" }; return false
-                  }
-              }) else { throw GateBlocked("The native prose action did not execute its actual canonical writer.") }
+        let messages = service.messages.filter { !prior.contains($0.id) }
+        let userBlocks = messages.filter { $0.role == .user }.flatMap(\.blocks)
+        let orders = messages.filter { $0.role == .user && $0.userPresentation?.typedText != nil }
+        let writes = messages.filter { $0.role == .assistant }.flatMap(\.blocks).compactMap { block -> String? in
+            if case .toolUse(let id, "write_treatment", _) = block { return id }
+            return nil
+        }
+        let results = userBlocks.compactMap { block -> String? in
+            if case .toolResult(let id, _, false) = block { return id }
+            return nil
+        }
+        guard service.streamError == nil, orders.count == 1, orders[0].hidden, orders[0].userPresentation?.typedText == text,
+              writes.count == 1, results == writes else {
+            throw GateBlocked("The native Treatment note did not produce exactly one successful canonical write.")
+        }
     }
 
     private static func graph(_ root: URL, approval: Bool = true) async throws -> TreatmentCausalityV2 {
@@ -195,6 +256,7 @@ enum ProductionChronologyOwnerAcceptance {
                 at: graph.treatmentReference.path, dataRoot: root)
             let files = [(stage + ".v2.json", try Data(contentsOf: ProjectLocalFile.resolve(graphPath, dataRoot: root))),
                          (stage + ".md", try Data(contentsOf: source)),
+                         (stage + "-lineage.json", try Data(contentsOf: ProjectLocalFile.resolve(PipelineLayout.lineageFile, dataRoot: root))),
                          (stage + "-gates.yaml", try Data(contentsOf: ProjectLocalFile.resolve(PipelineLayout.gatesFile, dataRoot: root)))]
             for (name, bytes) in files { try bytes.write(to: output.appendingPathComponent(name), options: .atomic) }
         }.value

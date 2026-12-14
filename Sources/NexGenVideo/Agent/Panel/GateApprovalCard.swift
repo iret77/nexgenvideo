@@ -6,7 +6,7 @@ struct GateApprovalCard: View {
     let error: String?
     let isWorking: Bool
     var isBlocked: Bool = false
-    let onApprove: (String) -> Void
+    let onApprove: @MainActor (String) async -> Void
     let onDecline: (String) -> Void
     @Environment(EditorViewModel.self) private var editor
     @Environment(\.productionDecisionCompact) private var compact
@@ -20,7 +20,7 @@ struct GateApprovalCard: View {
 
     private var draft: DecisionNoteDraft { editor.decisionNoteDraft(phase: approval.phase, action: .changes) }
     private var isStale: Bool { !editor.agentService.gateBindingIsCurrent(approval) }
-    private var isShown: Bool { !compact || editor.shownProductionPhase == approval.phase }
+    private var isShown: Bool { !editor.offersReviewSurface(for: approval.phase) }
     private var nextPhaseLabel: String {
         guard let phases = editor.projectState?.phases,
               let index = phases.firstIndex(where: { $0.phase == approval.phase }), index + 1 < phases.count else { return "the next production step" }
@@ -40,8 +40,6 @@ struct GateApprovalCard: View {
             timeline: approval.phase == "render" ? editor.timeline : nil,
             media: approval.phase == "render" ? Dictionary(editor.mediaAssets.map { ($0.id, $0.url) }, uniquingKeysWith: { first, _ in first }) : nil)
     }
-
-    private var reviewPaneTitle: String { PipelineSurfaceRouting.reviewPaneTitle(for: approval.phase) }
 
     private var reviewHint: String {
         approval.isRewind ? "Inspect the approved work before allowing a revision." : "Review in \(PipelineSurfaceRouting.agentReviewSurface(for: approval.phase)) before approving."
@@ -80,8 +78,7 @@ struct GateApprovalCard: View {
                             title: "\(approval.versionedPhaseLabel) waits for your approval") {
                     Text("Show the document to review this version.")
                 } details: { EmptyView() } secondary: { EmptyView() } primary: {
-                    Button("Show \(approval.phaseLabel)") { editor.revealReviewSurface(for: approval.phase) }
-                        .reviewAcceptanceProbe("agent.gate.show-phase")
+                    showButton
                 }
             } else if draft.isOpen && !approval.isRewind {
                 DecisionNoteEditor(draft: draft, phaseLabel: approval.versionedPhaseLabel,
@@ -125,8 +122,7 @@ struct GateApprovalCard: View {
                 .accessibilityIdentifier("agent.gate.review.open")
                 .background { acceptanceProbe("review.open", enabled: true) }
         } secondary: {
-            // Open only leads somewhere while another surface is shown.
-            if editor.offersReviewSurface(for: approval.phase) { openButton }
+            if approval.isRewind && !isShown { showButton }
             declineButton
             if !approval.isRewind { changesButton }
             if approval.isRewind { approveButton }
@@ -157,8 +153,9 @@ struct GateApprovalCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollBounceBehavior(.basedOnSize)
-            openButton
-                .buttonStyle(.capsule(.secondary, size: .regular))
+            if approval.isRewind && !isShown {
+                showButton.buttonStyle(.capsule(.secondary, size: .regular))
+            }
             footerRow
         }
         .padding(AppTheme.Spacing.md)
@@ -175,10 +172,10 @@ struct GateApprovalCard: View {
         .padding(.horizontal, AppTheme.Spacing.mdLg)
     }
 
-    private var openButton: some View {
-        Button("Open \(reviewPaneTitle)") { editor.revealReviewSurface(for: approval.phase) }
-            .disabled(isWorking || isBlocked)
-            .background { acceptanceProbe("open", enabled: !(isWorking || isBlocked), text: reviewPaneTitle) }
+    private var showButton: some View {
+        Button("Show \(approval.phaseLabel)") { editor.revealReviewSurface(for: approval.phase) }
+            .disabled(approval.isRewind && (isWorking || isBlocked))
+            .reviewAcceptanceProbe("agent.gate.show-phase", text: approval.phaseLabel)
     }
 
     private var evidenceEnabled: Bool {
@@ -308,9 +305,10 @@ struct GateApprovalCard: View {
     }
 
     private var declineButton: some View {
-        Button(approval.isRewind ? "Keep \(approval.phaseLabel)" : "Later") { onDecline(approval.id) }
+        let label = approval.isRewind ? "Keep \(approval.phaseLabel)" : "Later"
+        return Button(label) { onDecline(approval.id) }
             .disabled(isWorking)
-            .background { acceptanceProbe("decline", enabled: !isWorking) }
+            .background { acceptanceProbe("decline", enabled: !isWorking, text: label) }
     }
 
     private var changesButton: some View {
@@ -324,7 +322,7 @@ struct GateApprovalCard: View {
         Button {
             let selectedApproval = approval
             guard !approving, editor.agentService.gateBindingIsCurrent(selectedApproval),
-                  (!compact || approval.isRewind || editor.shownProductionPhase == approval.phase) else { return }
+                  approval.isRewind || isShown else { return }
             approving = true
             refusal = nil
             Task {
@@ -335,7 +333,12 @@ struct GateApprovalCard: View {
                     guard review.isReady, review.readyApprovalID == selectedApproval.id else { return }
                     switch await editor.phaseApprovalReadiness.check(phase: selectedApproval.phase,
                                                                      rewind: selectedApproval.isRewind, editor: editor) {
-                    case .ready: onApprove(selectedApproval.id); return
+                    case .ready:
+                        guard selectedApproval.isRewind || !editor.offersReviewSurface(for: selectedApproval.phase),
+                              editor.agentService.pendingGateApproval?.id == selectedApproval.id,
+                              editor.agentService.gateBindingIsCurrent(selectedApproval) else { return }
+                        await onApprove(selectedApproval.id)
+                        return
                     case .blocked(let reason): refusal = reason
                     case .checking: continue
                     }

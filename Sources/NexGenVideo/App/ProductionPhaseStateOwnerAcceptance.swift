@@ -93,7 +93,10 @@ enum ProductionPhaseStateOwnerAcceptance {
 
     private static func prepare(_ context: ProductionPlanningAcceptanceFixture.Context) throws -> NSWindow {
         guard let window = context.document.windowControllers.first?.window else { throw GateBlocked("The production fixture has no native window.") }
-        window.setContentSize(AppTheme.Window.projectMin); window.makeKeyAndOrderFront(nil)
+        window.setContentSize(AppTheme.Window.projectMin)
+        context.document.showWindows()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         context.editor.setWorkspaceFocus(.production)
         context.editor.showsAgentActivity = true; context.editor.inspectorPanelVisible = true
         return window

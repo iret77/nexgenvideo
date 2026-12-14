@@ -48,6 +48,15 @@ extension PipelinePhasePresentation {
 }
 
 extension EditorViewModel {
+    var pendingInputReview: PipelinePhasePresentation? {
+        guard projectState?.nextPhaseName == "render_review" else { return nil }
+        switch renderReviewRun.state {
+        case .awaitingApproval: return .question
+        case .preparing, .running, .stopping: return .running
+        case .idle, .interrupted, .failed, .completed: return nil
+        }
+    }
+
     /// The phase an active generation batch produces results for.
     var generatingPhase: String? {
         let coordinator = generationBatchCoordinator
@@ -57,6 +66,7 @@ extension EditorViewModel {
     /// A phase's state as the workflow sidebar, the workspace header and VoiceOver report it.
     func phasePresentation(of phase: ProjectPhase, current: String?) -> PipelinePhasePresentation {
         let isCurrent = phase.phase == current
+        if isCurrent, phase.phase == "render_review", let pendingInputReview { return pendingInputReview }
         let root = workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) }
         let running = root.flatMap { pipelinePhaseRunCoordinator.runningPhase(projectRoot: $0) } == phase.phase
             || agentService.currentTaskPhase == phase.phase || generatingPhase == phase.phase

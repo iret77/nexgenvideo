@@ -99,7 +99,8 @@ enum ProductionPerformanceRoleAcceptance {
         let driver = ProductionVisualSourcesDriver(window: window, output: output, name: "performance-roles")
         try await ProductionV2OwnerAcceptance.seedMusicvideoScript(context: context, driver: driver)
         try await driver.click("editor.workspace.production", in: window, enabled: false)
-        let movie = try await ProductionPlanningAcceptanceFixture.makeSourceVideo()
+        let movie = try await ProductionPlanningAcceptanceFixture.makeSourceVideo(
+            destination: output.appendingPathComponent("Moving shapes with tone.mov"))
         defer { try? FileManager.default.removeItem(at: movie) }
         _ = try await ProductionV2PlanningAcceptance.run(context: context, sourceVideo: movie, driver: driver, generatedFirstShot: false)
         try await ProductionV2PreRenderAcceptance.references(context: context, driver: driver, requiresNativeLook: false, typedBibleGeneration: generation)

@@ -59,20 +59,27 @@ struct ProjectCockpitView: View {
         titles.insert(contentsOf: packSurfaces.map(\.displayName), at: min(1, titles.count))
         let selectedSurface = packSurfaces.first { $0.id == editor.cockpitPackSurfaceID }
         let selectedTitle = selectedSurface?.displayName ?? editor.cockpitTab.displayName
-        let dialogOwnsDock = production && AgentSurfaceState.resolve(.init(
+        let dockOwner = AgentSurfaceState.resolve(.init(
             hasSpendApproval: editor.agentService.pendingSpendApproval != nil || editor.generationBatchCoordinator.pending != nil,
             hasGateApproval: editor.agentService.pendingGateApproval != nil,
-            hasDialog: editor.agentService.pendingDialog != nil)).dockOwner == .dialog
+            hasDialog: editor.agentService.pendingDialog != nil)).dockOwner
         let center = production
             ? ProductionCenterContent.resolve(hasPipeline: editor.hasProductionPipeline, tab: editor.cockpitTab,
                 showsPackSurface: selectedSurface != nil)
             : .phaseSurface
-        let futurePhase = shownPhase.flatMap(headerStatus) == .upcoming
+        let shownStatus = shownPhase.flatMap(headerStatus)
+        let futurePhase = shownStatus == .upcoming
+        let hostDecisionPending = editor.agentService.isComposerBlocked || editor.generationBatchCoordinator.pending != nil
+        // Reviewing the inputs is how the first Render Review document is created.
+        let showsReviewInputs = shownPhase == "render_review" && editor.cockpitTab == .renderReview && selectedSurface == nil
+        let showsPhasePlaceholder = futurePhase || (shownPhase != "brief"
+            && (shownStatus == .unreadable || (shownStatus == .notStarted && !showsReviewInputs)))
         let showsDock = production && ProductionCenterContent.showsDock(hasPipeline: editor.hasProductionPipeline && !futurePhase,
-            hostDecisionPending: editor.agentService.isComposerBlocked || editor.generationBatchCoordinator.pending != nil,
+            hostDecisionPending: hostDecisionPending,
             // Paid runs and generation batches keep their progress in the dock.
-            shownPhaseWorking: editor.phaseWork(for: shownPhase) != nil
-                && ProductionCenterContent.showsWorkingState(tab: editor.cockpitTab, showsPackSurface: selectedSurface != nil)
+            shownPhaseWorking: ((showsReviewInputs && editor.pendingInputReview != nil)
+                || (editor.phaseWork(for: shownPhase) != nil
+                    && ProductionCenterContent.showsWorkingState(tab: editor.cockpitTab, showsPackSurface: selectedSurface != nil)))
                 && editor.agentService.currentSpendRun == nil && editor.generationBatchCoordinator.activeBatchID == nil)
         let headerPhase = center == .startProduction ? nil : shownPhase
 
@@ -80,12 +87,17 @@ struct ProjectCockpitView: View {
         let contentHeight = max(AppTheme.Spacing.none, geometry.size.height
             - AppTheme.Layout.workspaceHeaderHeight * interfaceScale - AppTheme.BorderWidth.thin)
         let sharedDockHeight = contentHeight * AppTheme.Layout.productionDockMaximumFraction
-        // A pending question is the next step, so its card may take space from the artifact.
         let noteOpen = shownPhase.map { editor.decisionNoteDraft(phase: $0, action: .changes).isOpen
             || editor.decisionNoteDraft(phase: $0, action: .direction).isOpen } ?? false
-        let dockMaximumHeight = (dialogOwnsDock || noteOpen || editor.generationBatchCoordinator.pending != nil)
+        let reviewsImages = dockOwner == .dialog && editor.agentService.pendingDialog?.generatedImageQuestion != nil
+        let needsDecisionHeight = (dockOwner == .dialog && !reviewsImages) || dockOwner == .gateApproval
+            || (!hostDecisionPending && (noteOpen || showsPhasePlaceholder))
+        let dockMaximumHeight = needsDecisionHeight
             ? max(sharedDockHeight, contentHeight - AppTheme.Layout.productionSurfaceMinimumHeight * interfaceScale)
             : sharedDockHeight
+        // Image review shares the pane with the viewer and has no separate status row.
+        let dockInsets = AppTheme.Spacing.md * 2 + AppTheme.Spacing.xs
+            + (reviewsImages ? AppTheme.Spacing.xs : AppTheme.Layout.productionDockStatusLineHeight * interfaceScale + AppTheme.Spacing.sm)
         VStack(spacing: AppTheme.Spacing.none) {
             if production {
                 HStack(spacing: AppTheme.Spacing.smMd) {
@@ -140,8 +152,7 @@ struct ProjectCockpitView: View {
             Group {
                 if center == .startProduction {
                     ProductionStartView()
-                } else if production, let phase = shownPhase, let status = headerStatus(phase),
-                          status == .upcoming || (phase != "brief" && (status == .notStarted || status == .unreadable)) {
+                } else if production, showsPhasePlaceholder, let phase = shownPhase, let status = shownStatus {
                     phasePlaceholder(phase, status: status)
                 } else if let surface = selectedSurface {
                     packSurfaceView(surface)
@@ -155,7 +166,7 @@ struct ProjectCockpitView: View {
                             StoryboardPlanningView(session: editor.openWorkingCopyGeneration).id(editor.openWorkingCopyGeneration)
                         } else { StoryboardPanelView() }
                     case .shotPlanning: ShotPlanningView()
-                    case .renderReview: ProductionRenderReviewView(draft: editor.renderReviewDraft)
+                    case .renderReview: ProductionRenderReviewView(draft: editor.renderReviewDraft, starting: shownStatus == .notStarted)
                     case .bible: BiblePanelView()
                     case .pipeline:
                         if production {
@@ -192,8 +203,7 @@ struct ProjectCockpitView: View {
                     PipelinePanelView(presentation: .dock)
                         .environment(\.productionDecisionCompact, true)
                         .environment(\.generationDecisionMaximumHeight,
-                            max(AppTheme.Spacing.none, dockMaximumHeight - AppTheme.Layout.productionDockStatusLineHeight * interfaceScale
-                                - AppTheme.Spacing.md - AppTheme.Spacing.md - AppTheme.Spacing.sm - AppTheme.Spacing.xs))
+                            max(AppTheme.Spacing.none, dockMaximumHeight - dockInsets))
                         .fixedSize(horizontal: false, vertical: true)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { dockContentHeight = $0 }
                 }
@@ -335,7 +345,7 @@ extension EditorViewModel {
 
     /// An approval offers to open its review surface unless that surface is the one shown.
     func offersReviewSurface(for phase: String) -> Bool {
-        shownProductionPhase != phase
+        workspaceFocus != .production || shownProductionPhase != phase
     }
 
     func updateCockpitPackSurfaces(_ surfaces: [CockpitSurfaceData], production: Bool) {

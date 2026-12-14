@@ -68,8 +68,11 @@ final class PipelineRenderReviewRun {
     private func prepareInputs(editor: EditorViewModel, reuse: Bool,
                                 revalidate callerValidation: @escaping @MainActor @Sendable () throws -> Void) async throws -> Proposal {
         guard task == nil, preparationID == nil else { throw GateBlocked("Wait for the current review to finish stopping.") }
-        guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
-              let lease = editor.pipelinePhaseRunCoordinator.beginMutation(projectRoot: root, label: "render_review") else {
+        guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { throw GateBlocked("Open a production project first.") }
+        try await PipelineRenderReviewWriter.waitForNativeCapture(editor: editor, root: root)
+        try Task.checkCancellation()
+        try callerValidation()
+        guard let lease = editor.pipelinePhaseRunCoordinator.beginMutation(projectRoot: root, label: "render_review") else {
             throw GateBlocked("Wait for the current production job before preparing the review.")
         }
         let attempt = UUID()

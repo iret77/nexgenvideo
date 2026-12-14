@@ -753,11 +753,11 @@ enum SettingsOwnerAcceptance {
         await Task.yield()
     }
 
-    static func dialog(_ title: String, driver: ProductionVisualSourcesDriver) async throws {
+    static func dialog(_ title: String, driver: ProductionVisualSourcesDriver, parent: NSWindow? = nil) async throws {
         func buttons(_ view: NSView) -> [NSButton] { ([view as? NSButton].compactMap { $0 }) + view.subviews.flatMap(buttons) }
         var target: (NSWindow, NSButton)?
         try await driver.wait("native dialog button " + title) {
-            target = NSApp.windows.filter { $0.isVisible && $0.isKeyWindow }.compactMap { window in
+            target = NSApp.windows.filter { $0.isVisible && $0.isKeyWindow && (parent == nil || $0.sheetParent === parent) }.compactMap { window in
                 window.contentView.flatMap { buttons($0).first { $0.title == title && $0.isEnabled && !$0.isHiddenOrHasHiddenAncestor } }
                     .map { (window, $0) }
             }.first

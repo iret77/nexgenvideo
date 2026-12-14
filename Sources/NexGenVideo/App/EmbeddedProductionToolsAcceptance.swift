@@ -10,6 +10,7 @@ enum EmbeddedProductionToolsAcceptance {
               let temporary = environment["RUNNER_TEMP"], home.hasPrefix(temporary + "/"), scale == 1.5 else {
             throw failed("Use the isolated Actions home at 150% interface scale.")
         }
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let transport = EmbeddedProductionToolsTransport(output: output)
         let service = AgentService(backend: .claudeCode, refreshBackendStatusOnInit: false,
             runtimeAdapterFactory: { backend in backend == .claudeCode ? transport.adapter() : nil },

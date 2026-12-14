@@ -30,7 +30,7 @@ def validate(directory, current_gates, scale):
     require(evidence.get('liveAgent') is False and evidence.get('liveAnalyzerQualityClaim') is False
             and evidence.get('currentAnalysisGateReplacesEarlierApproval') is True, 'Incorrect playback fixture scope')
     refs = {}
-    for key in ('oldSelection', 'currentSelection', 'oldAnalysis', 'currentAnalysis', 'appliedRange', 'appliedRangeFromUI', 'beforeRewind', 'afterRewind', 'afterApproval'):
+    for key in ('oldSelection', 'currentSelection', 'oldAnalysis', 'currentAnalysis', 'currentLineage', 'appliedRange', 'appliedRangeFromUI', 'beforeRewind', 'afterRewind', 'afterApproval'):
         reference = evidence[key]
         data = read(reference['retained'])
         require(hashlib.sha256(data).hexdigest() == reference['sha256'], 'Retained playback source bytes changed')
@@ -66,30 +66,60 @@ def validate(directory, current_gates, scale):
                 and Decimal(matches[0]['actual']) * old['timebase']['ticksPerSecond'] == expected
                 and abs(matches[0].get('fontPointSize', 0) - 13 * scale) < .5, 'Actual native range keyboard value or typography differs')
     for key, expected in (('beforeRewind', True), ('afterRewind', False), ('afterApproval', True)):
-        require(refs[key]['gates']['analysis']['approved'] is expected, 'Native reanalysis gate transition differs')
+        gate = refs[key]['gates']['analysis']
+        require(gate['approved'] is expected and gate.get('state') == ('approved' if expected else 'pending')
+                and (not expected or gate.get('approved_by') == 'user' and gate.get('notes') is None),
+                'Native reanalysis gate transition differs')
     first, second = evidence['firstApproval'], evidence['secondApproval']
+    lineage = refs['currentLineage']
+    require(lineage.get('schema') == 'pipeline_lineage/v1' and lineage.get('project') == refs['currentAnalysis']['project']
+            and all(re.fullmatch(r'[0-9a-f]{64}', lineage['phases']['analysis'].get(key) or '')
+                    for key in ('input_fingerprint', 'artifact_fingerprint'))
+            and second.get('lineageSHA256') == evidence['currentLineage']['sha256']
+            and first.get('lineageSHA256') != second.get('lineageSHA256'),
+            'Reanalysis lost its new input or artifact lineage')
+    for approval in (first, second):
+        require(approval.get('approvalState') == 'approved' and approval.get('approvalSHA256') == approval['artifactSHA256']
+                and re.fullmatch(r'[0-9a-f]{64}', approval.get('lineageSHA256') or '')
+                and approval.get('openedFromPhase') == 'project_init' and approval.get('openControlID') == 'agent.gate.show-phase'
+                and approval.get('controlID') == 'agent.gate.approve' and approval.get('handoffHidden') is True
+                and approval.get('handoffPhase') == 'brief' and approval.get('packagedInstructions') is True
+                and re.fullmatch(r'[0-9a-f]{64}', approval.get('handoffInstructionsSHA256') or ''),
+                'Reanalysis approval lost its actual Show, Approve or hidden Brief handoff')
     final = [g for g in current_gates if g.get('phase') == 'analysis']
     require(first['phase'] == second['phase'] == 'analysis' and final == [second]
             and first['artifactSHA256'] == evidence['oldAnalysis']['sha256'] and second['artifactSHA256'] == evidence['currentAnalysis']['sha256']
+            and second['gatesBeforeSHA256'] == evidence['afterRewind']['sha256']
             and first['handoffTurnID'] != second['handoffTurnID'] and second['gatesAfterSHA256'] == evidence['afterApproval']['sha256']
             and first['blockedBeforeApproval'] is True and first['readyBeforeClick'] is True and first['approvedPersisted'] is True
             and second['nextPhase'] == second['handoffPhase'] == 'brief' and second['handoffHidden'] is True
             and second['blockedBeforeApproval'] is True and second['readyBeforeClick'] is True and second['approvedPersisted'] is True,
             'Current phase join lost the actual second native analysis approval')
-    selections = [i for i, e in enumerate(events) if e.get('kind') == 'pointer' and e.get('id') == 'pipeline.overview.select.analysis']
-    rewinds = [i for i, e in enumerate(events) if e.get('kind') == 'pointer' and e.get('id') == 'pipeline.overview.dock.revise'
-               and any(applies[0] < s < i for s in selections)]
-    confirmations = [i for i, e in enumerate(events) if e.get('kind') == 'verified-state' and e.get('label') == 'native-dialog-pointer' and e.get('evidence', {}).get('title') == 'Rewind to Audio Analysis']
-    continues = [i for i, e in enumerate(events) if e.get('kind') == 'pointer' and e.get('id') == 'pipeline.overview.dock.continue']
-    approvals = [i for i, e in enumerate(events) if e.get('kind') == 'pointer' and e.get('id') == 'agent.gate.approve']
-    stale = [(i, e['evidence']) for i, e in enumerate(events) if e.get('kind') == 'verified-state' and e.get('label') == 'actual stale playback selection refused']
-    require(len(applies) == 2 and len(rewinds) == len(confirmations) == len(continues) == len(approvals) == len(stale) == 1
-            and applies[0] < rewinds[0] < confirmations[0] < continues[0] < approvals[0] < stale[0][0] < applies[1],
+    note = 'Measure the current song again and update the analysis.'
+    route = []
+    stale = []
+    for i, event in enumerate(events):
+        if event.get('kind') == 'pointer' and event.get('id', '').startswith(
+                ('playback-range.apply', 'pipeline.overview.', 'production.changes', 'production.note.send', 'agent.gate.')):
+            route.append(event['id'])
+        elif event.get('kind') == 'verified-state' and event.get('label') == 'native-dialog-pointer':
+            route.append(event['evidence']['title'])
+        elif event.get('kind') == 'text' and event['field']['id'] == 'production.note.field':
+            route.append(event['field']['actual'])
+        elif event.get('kind') == 'verified-state' and event.get('label') == 'actual stale playback selection refused':
+            stale.append((i, event['evidence']))
+            route.append(event['label'])
+    require(route == ['playback-range.apply', 'pipeline.overview.select.analysis', 'pipeline.overview.dock.revise',
+                      'Rewind to Audio Analysis', 'pipeline.overview.select.analysis', 'production.changes', note,
+                      'production.note.send', 'pipeline.overview.select.project_init', 'agent.gate.show-phase',
+                      'agent.gate.approve', 'actual stale playback selection refused', 'playback-range.apply'],
             'Native rewind/reanalysis/reapproval/explicit Apply actions were skipped or reordered')
     require(next(i for i, e in enumerate(events) if e.get('label') == 'native range reanalysis confirmed') > applies[1], 'Range observation precedes actual Apply')
     require(stale[0][1] == dict(oldSelectionSHA256=evidence['oldSelection']['sha256'], analysisSHA256=evidence['currentAnalysis']['sha256'],
         kind='fullSong', requiresConfirmation=True, materializeRefused=True, applyEnabled=True), 'Stale range did not require explicit native confirmation')
-    require(evidence['reanalysisResultIsError'] is False and any('analysis' in text.lower() for text in evidence['reanalysisRequest']), 'Actual native reanalysis tool roundtrip missing')
+    require(evidence['reanalysisResultIsError'] is False and evidence.get('reanalysisNote') == note
+            and evidence.get('reanalysisHidden') is True and any('\n' + note + '\n' in text for text in evidence['reanalysisRequest']),
+            'Actual native reanalysis tool roundtrip missing')
     all_images = result['screenshots'] + first['screenshots']
     require(set(second['screenshots']).issubset(result['screenshots']), 'Second approval lost its actual native screenshots')
     require(len(all_images) == len(set(all_images)), 'Playback observations reuse image names')

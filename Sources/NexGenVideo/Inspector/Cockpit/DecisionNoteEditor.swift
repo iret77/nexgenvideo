@@ -7,7 +7,7 @@ final class DecisionNoteDraft {
     let phase: String
     let action: Action
     var text = ""
-    var base = ""
+    private(set) var base: String?
     var isOpen = false
     var error: String?
     var submitting = false
@@ -15,12 +15,12 @@ final class DecisionNoteDraft {
     init(phase: String, action: Action) { self.phase = phase; self.action = action }
 
     func open(base: String) {
-        if text.isEmpty { self.base = base }
+        if self.base == nil || text.isEmpty { self.base = base }
         error = nil
         isOpen = true
     }
 
-    func accepted() { text = ""; error = nil; base = ""; isOpen = false }
+    func accepted() { text = ""; error = nil; base = nil; isOpen = false }
 }
 
 extension EditorViewModel {
@@ -75,8 +75,18 @@ struct DecisionNoteEditor: View {
     var cancel: () -> Void
     var submit: () async -> Void
     @FocusState private var focused: Bool
+    @State private var returnMonitor: Any?
+    @Environment(EditorViewModel.self) private var editor
+    @State private var contentHeight: CGFloat?
+    @State private var actionsHeight: CGFloat?
     @Environment(\.generationDecisionMaximumHeight) private var availableHeight
     @Environment(\.interfaceScale) private var scale
+
+    private var editorHeight: CGFloat {
+        let limit = availableHeight ?? AppTheme.ComponentSize.agentDecisionMaxHeight * scale
+        guard let contentHeight, let actionsHeight else { return limit }
+        return min(limit, contentHeight + AppTheme.Spacing.sm + actionsHeight)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
@@ -90,16 +100,17 @@ struct DecisionNoteEditor: View {
                         Text("The document changed since you wrote this. Review your note before sending.")
                             .foregroundStyle(AppTheme.Status.warningColor)
                     }
-                    AgentDialogTextField(placeholder: "Describe what you want the AI to do…", text: $draft.text, lines: 3...8)
+                    AgentDialogTextField(placeholder: "Describe what you want the AI to do…", text: $draft.text, lines: 3...8,
+                        accessibilityTitle: "Direction for \(phaseLabel)", acceptanceIdentifier: "production.note.field")
                         .focused($focused)
-                        .accessibilityLabel("Direction for \(phaseLabel)")
-                        .reviewAcceptanceProbe("production.note.field", text: draft.text)
                     if let message = draft.error ?? blockingReason {
                         Text(message).foregroundStyle(AppTheme.Status.warningColor)
                             .fixedSize(horizontal: false, vertical: true)
                             .reviewAcceptanceProbe("production.note.error", text: message)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { contentHeight = $0 }
             }
             .scrollBounceBehavior(.basedOnSize)
             WrapLayout(spacing: AppTheme.Spacing.sm, trailingLastItem: true) {
@@ -114,10 +125,29 @@ struct DecisionNoteEditor: View {
                     .disabled(draft.submitting || blockingReason != nil || draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .reviewAcceptanceProbe("production.note.send", state: !draft.submitting && blockingReason == nil && !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { actionsHeight = $0 }
         }
         .interfaceFont(size: AppTheme.Typography.ui)
-        .frame(height: availableHeight ?? AppTheme.ComponentSize.agentDecisionMaxHeight * scale)
-        .onAppear { focused = true }
+        .frame(height: editorHeight)
+        .onAppear {
+            focused = true
+            guard returnMonitor == nil else { return }
+            returnMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [editor, focus = $focused] event in
+                guard event.keyCode == 36 || event.keyCode == 76,
+                      event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+                      let window = event.window, window.isKeyWindow,
+                      (window.windowController as? EditorWindowController)?.editorViewModel === editor,
+                      focus.wrappedValue, let field = window.firstResponder as? NSTextView,
+                      field.isFieldEditor, field.isEditable, !field.hasMarkedText() else { return event }
+                field.insertNewlineIgnoringFieldEditor(nil)
+                return nil
+            }
+        }
+        .onDisappear {
+            if let returnMonitor { NSEvent.removeMonitor(returnMonitor) }
+            returnMonitor = nil
+        }
     }
 
     private func send() {

@@ -30,7 +30,13 @@ def structured_fixture(root, uppercase_message_ids=False, scale=1.5):
     (root / 'actual-imported-image-after.bin').write_bytes(image)
     (root / 'actual-inspection-image.bin').write_bytes(image)
     calls, requests, rendered, actions, messages = [], [], [], [], []
+    actions.extend([{'kind': 'pointer', 'id': 'media.action.Import'},
+                    {'kind': 'file-panel', 'path': 'Actual result source.png', 'dialogTestStep': 1,
+                     'externalInput': 'file-panel-1-input.json', 'dismissedWindow': 42,
+                     'selectedURLVerified': True, 'nativePathEditorVerified': True}])
     session = str(uuid.UUID(int=1))
+    task = 'Apply a project change'
+    choice = {'selections': [{'label': 'Task', 'values': [task]}], 'attachmentNames': [], 'confirmed': True}
     directions = [f'Show native result {n}.' for n in range(1, 4)] + [
         'Show a deliberately invalid result to verify refusal.', 'Inspect the actual imported image.']
     for number, direction in enumerate(directions, 1):
@@ -53,17 +59,29 @@ def structured_fixture(root, uppercase_message_ids=False, scale=1.5):
         input_json = json.dumps(args, sort_keys=True)
         identity = str(uuid.UUID(int=number + 5))
         calls.append({'id': identity, 'name': name, 'arguments': input_json, 'isError': error, 'content': content})
-        requests.append({'sessionID': session, 'turnID': str(uuid.UUID(int=number + 10)), 'text': direction, 'textBlocks': [direction]})
-        messages.extend([{'role': 'user', 'blocks': [{'kind': 'text', 'text': direction}]},
+        composed = 'Apply the supplied change.\n\n' + direction
+        requests.append({'sessionID': session, 'turnID': str(uuid.UUID(int=number + 10)), 'text': composed, 'textBlocks': [composed]})
+        messages.extend([{'role': 'user', 'hidden': True, 'userPresentation': {'typedText': direction, 'choiceRecord': choice},
+                          'blocks': [{'kind': 'text', 'text': composed}]},
                          {'role': 'assistant', 'blocks': [{'kind': 'toolUse', 'id': identity, 'name': name, 'input': input_json}]},
                          {'role': 'user', 'blocks': [{'kind': 'toolResult', 'toolUseId': identity, 'isError': error,
                                                     'content': [({'kind': 'text', 'text': b['text']} if b['type'] == 'text' else
                                                                  {'kind': 'image', 'base64': b['base64'], 'mediaType': b['mimeType']}) for b in content]}]}])
         if number <= 3:
             rendered.append({'turn': number, 'tone': tone, 'values': values, 'toolUseID': identity})
+        if number == 1:
+            actions.append({'kind': 'pointer', 'id': 'agent.task.starter.' + task, 'localMonitorDownObserved': True,
+                'nativeInput': {'status': 'delivered', 'ownedDownPosted': True, 'ownedUpPosted': True,
+                    'buttonDownObserved': True, 'buttonReleased': True, 'cleanupUpPosted': False, 'tag': 1,
+                    'posted': [{'type': 1, 'tag': 1, 'cleanup': False, 'postedUptime': 1},
+                               {'type': 2, 'tag': 1, 'cleanup': False, 'postedUptime': 2}],
+                    'received': [{'type': 1, 'tag': 1, 'buttonDown': True, 'observedUptime': 1.5}]}})
+        else:
+            actions.append({'kind': 'menu', 'id': 'agent.task.choose', 'item': task})
+        actions.append({'kind': 'text', 'field': {'id': 'agent.composer.input', 'actual': direction}})
         actions.append({'kind': 'pointer', 'id': 'agent.task.run'})
     actions.extend({'kind': 'pointer', 'id': item} for item in [
-        'production.ai', 'media.action.Import', 'agent.toolrow.show_blocks', 'agent.activity.details.' + calls[4]['id'],
+        'production.ai', 'agent.toolrow.show_blocks', 'agent.activity.details.' + calls[4]['id'],
         'agent.tool.image', 'agent.tool.image.larger', 'agent.tool.image.fit', 'agent.tool.image.done'])
     actions.append({'kind': 'visible-group', 'viewport': [0, 0, 960, 640], 'frames': [[10, 10, 100, 25]], 'ids': ['control']})
     for number in range(1, 4):
@@ -132,6 +150,30 @@ class StructuredResultEvidenceTests(unittest.TestCase):
     def test_missing_actual_tool_call(self):
         self.edit('actual-tool-calls.json', lambda value: value.pop())
         with self.assertRaises(ValueError):
+            validate_owner(self.root, 1.5)
+
+    def test_imported_bytes_do_not_replace_native_selection(self):
+        def change(value):
+            next(a for a in value['interactions'] if a.get('kind') == 'file-panel')['selectedURLVerified'] = False
+        for name in ['agent-structured-result.json', 'owner.json']:
+            self.edit(name, change)
+        with self.assertRaisesRegex(ValueError, 'native imported image selection'):
+            validate_owner(self.root, 1.5)
+
+    def test_saved_direction_must_reach_the_runtime_verbatim(self):
+        def change(requests):
+            text = requests[0]['text'] + ' Changed.'
+            requests[0].update(text=text, textBlocks=[text])
+        self.edit('actual-requests.json', change)
+        with self.assertRaisesRegex(ValueError, 'actual direction'):
+            validate_owner(self.root, 1.5)
+
+    def test_native_task_selection_is_required_for_each_direction(self):
+        def change(value):
+            next(a for a in value['interactions'] if a.get('kind') == 'menu')['item'] = 'Another task'
+        for name in ['agent-structured-result.json', 'owner.json']:
+            self.edit(name, change)
+        with self.assertRaisesRegex(ValueError, 'five real composer submissions'):
             validate_owner(self.root, 1.5)
 
     def test_changed_transcript_tool_payload(self):

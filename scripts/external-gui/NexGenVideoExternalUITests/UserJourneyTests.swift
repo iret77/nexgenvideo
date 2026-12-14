@@ -110,7 +110,7 @@ final class UserJourneyTests: XCTestCase {
         try wait("source range controls") { clearRange.exists }
         try require(!clearRange.isEnabled, "A newly imported full source has an enabled Clear Range control")
         let clearRangeEnabled = clearRange.isEnabled
-        try click(sourceInsert(in: project), "Insert")
+        try clickSourceInsert(in: project)
         try key("s", modifiers: .command)
         try wait("inserted clip saved") { (try? self.clips(self.timeline(project)).count) == 1 }
         let inserted = try snapshot("source-insert", project: project)
@@ -786,7 +786,7 @@ final class UserJourneyTests: XCTestCase {
         try wait("Go to Folder dismissed") { sheets.count == 0 }
     }
 
-    private func sourceInsert(in project: URL) throws -> XCUIElement {
+    private func clickSourceInsert(in project: URL) throws {
         let window = try documentWindow(project)
         let panes = window.scrollViews
             .containing(.button, identifier: "Insert").containing(.button, identifier: "Clear Range")
@@ -796,30 +796,46 @@ final class UserJourneyTests: XCTestCase {
         try require(buttons.count == 1, "Source Insert is missing or ambiguous")
         let button = buttons.element(boundBy: 0)
         try wait("enabled source Insert") { button.exists && button.isEnabled }
-        let viewport = pane.frame
-        try require(viewport.minX.isFinite && viewport.minY.isFinite && viewport.width.isFinite
-                    && viewport.height.isFinite && !viewport.isEmpty
-                    && window.frame.contains(viewport), "The source inspector viewport is not visible")
-        var deltaY = -viewport.height * 0.75
-        for _ in 0..<4 {
+        let deadline = Date().addingTimeInterval(20)
+        while true {
+            let viewport = pane.frame
             let before = button.frame
-            if button.isHittable && viewport.contains(before) {
-                _ = try evidence("source-insert-visible")
-                return button
-            }
+            try require(viewport.minX.isFinite && viewport.minY.isFinite && viewport.width.isFinite
+                        && viewport.height.isFinite && !viewport.isEmpty && window.frame.contains(viewport),
+                        "The source inspector viewport is not visible")
+            try require(!before.isEmpty && before.minX >= viewport.minX && before.maxX <= viewport.maxX
+                        && before.midY.isFinite && before.height <= viewport.height,
+                        "Source Insert cannot fit in its inspector")
+            if viewport.contains(before) { break }
+            try require(Date() < deadline, "Source Insert remains outside its visible inspector")
+            let deltaY = viewport.midY - before.midY
             let action = actions.count
             recordAction(["kind": "scroll", "target": "Source inspector", "deltaX": 0, "deltaY": deltaY,
                             "viewport": NSStringFromRect(viewport), "beforeFrame": NSStringFromRect(before),
                             "targetEnabled": button.isEnabled])
             pane.scroll(byDeltaX: 0, deltaY: deltaY)
-            let after = button.frame
-            actions[action]["afterFrame"] = NSStringFromRect(after)
+            var previous = before
+            try wait("source inspector scroll to settle", timeout: 5) {
+                let current = button.frame
+                defer { previous = current }
+                return current != before && current == previous
+            }
+            actions[action]["afterFrame"] = NSStringFromRect(button.frame)
             actions[action]["targetHittable"] = button.isHittable
-            if abs(after.midY - viewport.midY) >= abs(before.midY - viewport.midY) { deltaY = -deltaY }
         }
-        try require(button.isHittable && viewport.contains(button.frame), "Source Insert remains outside its visible inspector")
+        try wait("fully visible source Insert") {
+            button.exists && button.isEnabled && button.isHittable && pane.frame.contains(button.frame)
+        }
         _ = try evidence("source-insert-visible")
-        return button
+        let viewport = pane.frame
+        let frame = button.frame
+        let enabled = button.isEnabled, hittable = button.isHittable
+        try require(panes.count == 1 && buttons.count == 1 && window.frame.contains(viewport)
+                    && !frame.isEmpty && viewport.contains(frame) && enabled && hittable,
+                    "Source Insert moved or became unavailable before the click")
+        recordAction(["kind": "click", "target": "Insert", "frame": NSStringFromRect(frame),
+                      "viewport": NSStringFromRect(viewport), "targetHittable": hittable, "targetEnabled": enabled])
+        button.click()
     }
 
     private func click(_ element: XCUIElement, _ name: String) throws {

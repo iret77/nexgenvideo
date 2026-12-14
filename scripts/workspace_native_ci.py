@@ -60,6 +60,14 @@ def selection(scope, case='', scale='all'):
     cases = choices[scope]
     if case:
         selected = [name.strip() for name in case.split(',')]
+        if any(re.fullmatch(r'\w+-(100|125|150)', name) for name in selected):
+            eligible = {entry['id']: entry for entry in selection(scope)['matrix']['include']}
+            if scale != 'all' or len(set(selected)) != len(selected) or not set(selected).issubset(eligible):
+                raise ValueError('Expected unique case-scale IDs from the selected scope without a scale filter')
+            entries = [eligible[name] for name in selected]
+            return {'matrix': {'include': entries}, 'batch': False, 'fullWorkspaceRequested': False,
+                    'scope': scope, 'cases': list(dict.fromkeys(row['case'] for row in entries)),
+                    'scales': sorted({row['scale'] for row in entries})}
         allowed = set(cases)
         if scope in {'all', 'generationbatch'} and scale == 'all':
             allowed.add('generationbatch')

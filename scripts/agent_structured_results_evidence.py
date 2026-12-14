@@ -6,6 +6,7 @@ import math
 import struct
 import uuid
 from pathlib import Path
+from model_choice_evidence import delivered_pointer
 
 
 def local(root, name):
@@ -104,9 +105,13 @@ def validate_owner(directory, expected_scale):
             or result.get('reopenedRuntimeRequests') != 0 or result.get('reopenedRuntimeCalls') != 0):
         raise ValueError('The transcript was not retained from the actual saved project session')
     messages = session['messages']
+    task = 'Apply a project change'
+    orders = [m for m in messages if m['role'] == 'user' and (m.get('userPresentation') or {}).get('typedText')]
+    if [m['userPresentation']['typedText'] for m in orders] != directions:
+        raise ValueError('The saved project lost a typed task direction')
     for copy in [read('actual-messages.json'), read('reopened-messages.json')]:
-        if ([{key: message[key] for key in ('id', 'role', 'blocks')} for message in copy]
-                != [{key: message[key] for key in ('id', 'role', 'blocks')} for message in messages]):
+        if ([(m['id'], m['role'], m['blocks'], m.get('userPresentation')) for m in copy]
+                != [(m['id'], m['role'], m['blocks'], m.get('userPresentation')) for m in messages]):
             raise ValueError('The live, saved and reopened transcripts differ')
     blocks = [b for m in messages for b in m.get('blocks', [])]
     tool_blocks = [b for b in blocks if b.get('kind') == 'toolUse']
@@ -135,8 +140,13 @@ def validate_owner(directory, expected_scale):
         expected_rendered.append({'turn': index, 'tone': tone, 'values': values, 'toolUseID': call['id'], 'messageID': owners[0]['id']})
     if result['rendered'] != expected_rendered:
         raise ValueError('Visible structured result list differs from the real tool payloads')
-    for call, request, direction in zip(calls, requests, directions):
-        if direction not in request['textBlocks'] or request['text'] != '\n'.join(request['textBlocks']):
+    for call, request, direction, order in zip(calls, requests, directions, orders):
+        choice = order['userPresentation'].get('choiceRecord') or {}
+        composed = [b['text'] for b in order['blocks'] if b['kind'] == 'text']
+        if (choice.get('confirmed') is not True or choice.get('selections') != [{'label': 'Task', 'values': [task]}]
+                or order.get('hidden') is not True or len(composed) != 1
+                or composed[0].partition('\n\n')[2] != direction or request['textBlocks'][-1:] != composed
+                or request['text'] != '\n'.join(request['textBlocks'])):
             raise ValueError('The native composer request lost its actual direction')
         matches = [b for b in tool_blocks if b['id'] == call['id']]
         actual_results = [b for b in result_blocks if b['toolUseId'] == call['id']]
@@ -166,6 +176,12 @@ def validate_owner(directory, expected_scale):
     if (not isinstance(points, list) or len(points) != 2 or not all(finite(value) and value > 0 for value in points)
             or result.get('probeDimensions') != f'{int(points[0])}x{int(points[1])}'):
         raise ValueError('The native point-size probe was confused with decoded image pixels')
+    panels = [a for a in actions if a.get('kind') == 'file-panel']
+    if (len(panels) != 1 or panels[0].get('path') != 'Actual result source.png' or panels[0]['path'] != result['sourceFile']
+            or panels[0].get('dialogTestStep') != 1 or panels[0].get('externalInput') != 'file-panel-1-input.json'
+            or panels[0].get('dismissedWindow', 0) <= 0 or panels[0].get('selectedURLVerified') is not True
+            or panels[0].get('nativePathEditorVerified') is not True):
+        raise ValueError('Missing actual native imported image selection')
     original = local(root, result['sourceFile']).read_bytes()
     if (sha(original) != result['sourceSHA256'] or local(root, 'actual-imported-image.bin').read_bytes() != original
             or local(root, 'actual-imported-image-after.bin').read_bytes() != original
@@ -179,7 +195,20 @@ def validate_owner(directory, expected_scale):
                     'agent.tool.image.fit', 'agent.tool.image.done']:
         if control not in pointers:
             raise ValueError('Missing actual native result/detail interaction: ' + control)
-    if pointers.count('agent.task.run') != 5:
+    turns = []
+    for action in actions:
+        kind = action.get('kind')
+        if kind == 'pointer' and action.get('id') == 'agent.task.starter.' + task and delivered_pointer(action):
+            turns.append(('task', task))
+        elif kind == 'menu' and action.get('id') == 'agent.task.choose':
+            turns.append(('task', action['item']))
+        elif kind == 'text' and action['field']['id'] == 'agent.composer.input':
+            turns.append(('text', action['field']['actual']))
+        elif kind == 'pointer' and action.get('id') == 'agent.task.run':
+            turns.append(('pointer', action['id']))
+    expected_turns = [step for direction in directions for step in
+                      (('task', task), ('text', direction), ('pointer', 'agent.task.run'))]
+    if turns != expected_turns:
         raise ValueError('The five real composer submissions were not native')
     if not any(action.get('kind') == 'keyboard' and action.get('code') == 1
                and action.get('characters') == 's' and action.get('modifiers', 0) & (1 << 20) for action in actions):

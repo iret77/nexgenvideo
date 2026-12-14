@@ -209,6 +209,7 @@ struct AgentResultSummaryView: View {
     @Environment(\.interfaceScale) private var interfaceScale
     let summary: AgentResultSummary
     @State private var width: CGFloat?
+    var probePrefix = "agent.summary.fact"
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.mdLg) {
@@ -223,7 +224,7 @@ struct AgentResultSummaryView: View {
             ForEach(Array(summary.facts.enumerated()), id: \.offset) { index, fact in
                 AgentResultFactRow(fact: fact,
                     stacked: width.map { AgentResultFactRow.stacks(width: $0, scale: interfaceScale) } ?? false,
-                    probe: "agent.summary.fact.\(index)")
+                    probe: "\(probePrefix).\(index)")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

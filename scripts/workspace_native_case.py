@@ -20,7 +20,7 @@ def atomic_json(path, value):
 
 
 # Seconds without new case evidence: twice the longest in-app wait budget between evidence writes on the case's path.
-IDLE_LIMITS = {'storyboard': 120, 'genericnle': 180, 'filmreview': 240}
+IDLE_LIMITS = {'storyboard': 120, 'genericnle': 180, 'filmreview': 240, 'corefilmreview': 240, 'hoststates': 600}
 
 
 # A signalled app leaves its reason only in crash logs, so they join the case evidence.
@@ -80,10 +80,13 @@ BATCH_LIMIT_SECONDS = 300
 
 def timeout_for(case):
     # The idle limit stops a stalled film review; the total only bounds a run that keeps producing evidence.
-    if case == 'filmreview':
+    if case in {'filmreview', 'corefilmreview'}:
         return 2400
+    # Each backend runs a 34-shot review with preparation, cancellation and a 300-second context stall limit.
+    if case == 'hoststates':
+        return 1800
     if case in {'modelchoice', 'filmflow', 'analysis', 'ledger', 'captionrevision', 'exportformats', 'aienhanced', 'framecontinuation',
-                'nativeextension', 'animatedstill', 'frames', 'corefilmreview', 'performance', 'performanceroles',
+                'nativeextension', 'animatedstill', 'frames', 'performance', 'performanceroles',
                 'storyboard', 'genericnle'}:
         return 600
     if case in {'embeddedtools', 'layeredtimeline', 'timelineediting', 'chronologynegative', 'sanitynegative', 'manualvideomodes',
@@ -159,8 +162,11 @@ def run_case(executable, output, case, scale):
             environment = {**os.environ, 'NGV_WORKSPACE_UI_ACCEPTANCE': '1',
                            'NGV_WORKSPACE_UI_EVIDENCE': str(output.resolve()), 'NGV_WORKSPACE_UI_SCALE': str(scale),
                            'NGV_WORKSPACE_UI_CASE': case, 'NGV_INSPECTOR_UI_ACCEPTANCE': '1'}
-            scenario = case if case in {'filmreview', 'appnle', 'genericnle', 'performance'} else None
+            scenario = case if case in {'analysis', 'appnle', 'corefilmreview', 'filmreview', 'frames', 'genericnle',
+                                        'hoststates', 'performance', 'performanceroles'} else None
             with session(Path(executable).parents[2], environment, output, scenario, scale=round(scale * 100)) as client, log_path.open('w') as log:
+                if scenario and client is None:
+                    raise ValueError(f'The {scenario} case requires the file dialog XCTest from the app producer')
                 with subprocess.Popen([str(executable), '-ApplePersistenceIgnoreState', 'YES',
                                        '-AppleLanguages', '(en)', '-AppleLocale', 'en_US'],
                                       stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,

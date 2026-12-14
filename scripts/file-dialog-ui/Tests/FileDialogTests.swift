@@ -98,6 +98,25 @@ final class FileDialogTests: XCTestCase {
         switch fixture.scenario {
         case "musicvideo-intake":
             return [.save(base.appendingPathComponent("Native Music Video.ngv")), .open(base.appendingPathComponent("Track.wav"))]
+        case "analysis":
+            return [.open(base.appendingPathComponent("scale-\(scale)-analysis-owner/Analysis owner song.wav"))]
+        case "hoststates":
+            return [.open(base.appendingPathComponent("scale-\(scale)-agent-structured/Actual result source.png"))]
+        case "frames":
+            let directory = base.appendingPathComponent("scale-\(scale)-frames-owner")
+            let movie = Step.open(directory.appendingPathComponent("Moving shapes with tone.mov"))
+            return [movie, movie, movie, .cancel, movie]
+        case "corefilmreview":
+            let directory = base.appendingPathComponent("scale-\(scale)-owner-v2-core")
+            let movie = Step.open(directory.appendingPathComponent("Moving shapes with tone.mov"))
+            return [.save(directory.appendingPathComponent("Native Core Film.ngv")), movie, movie, movie,
+                    .cancel, movie, .save(directory.appendingPathComponent("owner-v2-film.mp4"))]
+        case "performanceroles":
+            let directory = base.appendingPathComponent("scale-\(scale)-performance-roles")
+            let movie = Step.open(directory.appendingPathComponent("Moving shapes with tone.mov"))
+            return [.open(directory.appendingPathComponent("role-source.wav")), .cancel,
+                    .open(directory.appendingPathComponent("startup/Stage.png")), movie, movie, movie,
+                    .cancel, movie, .cancel, movie]
         case "private-audio", "filmreview", "performance":
             let isPrivate = fixture.scenario == "private-audio"
             let suffix = fixture.scenario == "performance" ? "-performance" : ""

@@ -170,6 +170,13 @@ enum ProductionSpatialClayAcceptance {
                                                         fingerprint: original.fingerprint)
                 try await driver.reveal(control, in: window)
                 try await driver.waitForPresentation(of: window, control: control, ready: boardReady)
+                if cancel {
+                    let approve = "pipeline.overview.approve.storyboard"
+                    try await driver.wait("Storyboard ready for review") {
+                        boardReady() && driver.state(approve, in: window) == true
+                    }
+                    try driver.visible([control, "production.changes", approve], in: window)
+                }
                 try await driver.menu(control, title: "Create from location…", in: window, preDown: boardReady)
                 let sheet = try await driver.sheet("storyboard.spatial.sheet")
                 try await driver.waitForSpatialLocations(scene, prefix: "storyboard.spatial.", in: sheet)
@@ -189,8 +196,16 @@ enum ProductionSpatialClayAcceptance {
                     fingerprintAfterCancel = written.fingerprint
                     guard written.fingerprint == original.fingerprint else { throw failed("Canceling a native location sketch changed the Storyboard.") }
                     guard let position else { throw failed("The previous Board position is missing.") }
-                    try await driver.waitForPresentation(of: window, control: control) {
-                        boardReady() && driver.storyboardPosition(control)?.preserves(position) == true
+                    do {
+                        try await driver.waitForPresentation(of: window, control: control) {
+                            boardReady() && driver.storyboardPosition(control)?.preserves(position) == true
+                        }
+                    } catch {
+                        try? driver.record("Storyboard presentation after cancellation failed", fields: [
+                            "before": position.evidence, "boardReady": boardReady(),
+                            "after": driver.storyboardPosition(control)?.evidence as Any? ?? NSNull(),
+                            "read": driver.text("storyboard.board.read", in: window) as Any? ?? NSNull()])
+                        throw error
                     }
                     guard let after = driver.storyboardPosition(control), after.preserves(position) else {
                         throw failed("Canceling a sketch moved the visible Storyboard moment.")

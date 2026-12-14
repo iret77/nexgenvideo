@@ -121,6 +121,13 @@ def owner_planning_evidence(row, generated):
         return False
 
 
+def valid_review_binding(row):
+    return (row.get("approvalState") == "approved" and sha256_string(row.get("approvalSHA256"))
+            and row.get("openedFromPhase") == ("brief" if row["phase"] == "project_init" else "project_init")
+            and (row.get("phase") == "project_init" or (
+                row.get("artifactSHA256") == row["approvalSHA256"] and sha256_string(row.get("lineageSHA256")))))
+
+
 def valid_native_gate_evidence(rows):
     if (not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows)
         or [row.get("phase") for row in rows] != MUSICVIDEO_PHASES):
@@ -130,7 +137,7 @@ def valid_native_gate_evidence(rows):
         if (row.get("nextPhase") != next_phase or row.get("handoffPhase") != next_phase
             or row.get("openedFromPhase") not in MUSICVIDEO_PHASES or row.get("openedFromPhase") == row["phase"]
             or row.get("selectedPhaseAfter") != ("render" if next_phase == "complete" else next_phase)
-            or row.get("controlID") != "agent.gate.approve" or row.get("openControlID") != "agent.gate.open"
+            or row.get("controlID") != "agent.gate.approve" or row.get("openControlID") != "agent.gate.show-phase" or not valid_review_binding(row)
             or row.get("surface") != "production"
             or row.get("artifactTitle") != MUSICVIDEO_ARTIFACTS[index]
             or not isinstance(row.get("blockedReason"), str) or not row["blockedReason"].strip()
@@ -169,7 +176,7 @@ def valid_bible_blocker(row):
     )
 
 
-STORYBOARD_ACTIONS = ["A red circle crosses a pale wall.", "A blue square fills the empty frame."]
+STORYBOARD_ACTIONS = ["A red circle crosses a pale wall.", "A blue square fills the blank frame."]
 STORYBOARD_STEPS = ["step-event-red", "step-event-blue"]
 
 
@@ -1233,6 +1240,8 @@ def valid_v2_gates(rows, kind):
     for index, row in enumerate(rows):
         next_phase = expected[index + 1] if index + 1 < len(expected) else "complete"
         if (row.get("nextPhase") != next_phase or row.get("approvedPersisted") is not True or row.get("handoffHidden") is not True
+            or row.get("approvalState") != "approved" or not sha256_string(row.get("artifactSHA256"))
+            or (row["phase"] != "project_init" and not sha256_string(row.get("lineageSHA256")))
             or not all(sha256_string(row.get(key)) for key in ("gatesBeforeSHA256", "gatesAfterSHA256"))
             or row["gatesBeforeSHA256"] == row["gatesAfterSHA256"]):
             return False
@@ -1240,7 +1249,7 @@ def valid_v2_gates(rows, kind):
             if (row.get("artifactTitle") != V2_ARTIFACTS[index]
                 or row.get("handoffPhase") != next_phase or row.get("surface") != "production"
                 or row.get("selectedPhaseAfter") != ("render" if next_phase == "complete" else next_phase)
-                or row.get("controlID") != "agent.gate.approve" or row.get("openControlID") != "agent.gate.open"
+                or row.get("controlID") != "agent.gate.approve" or row.get("openControlID") != "agent.gate.show-phase" or not valid_review_binding(row)
                 or row.get("openedFromPhase") not in expected or row["openedFromPhase"] == row["phase"]
                 or not all(row.get(key) is True for key in ("blockedBeforeApproval", "readyBeforeClick", "handoffHidden"))
                 or not row.get("blockedReason") or not sha256_string(row.get("artifactSHA256"))
@@ -1772,10 +1781,27 @@ def production_decisions_evidence(rows, output, scale):
     records = [record for message in messages for record in message.get("hostStateRecords", [])]
     later = external["first"]["gate_decisions"]
     changes = external["changes"]["gate_decisions"]
+    navigation = ["pipeline.overview.select.brief", "agent.gate.show-phase", "editor.workspace.edit",
+                  "production.ai", "agent.go-to-decision", "Treatment review returned from Edit", "agent.gate.approve"]
+    route, reviews = [], []
+    for interaction in row.get("interactions", []):
+        if interaction.get("kind") == "pointer" and interaction.get("id") in navigation:
+            route.append(interaction["id"])
+        elif interaction.get("kind") == "verified-state" and interaction.get("label") == "Treatment review returned from Edit":
+            reviews.append(interaction.get("evidence", {}))
+            route.append(interaction["label"])
+    if route != navigation or len(reviews) != 1:
+        return False, []
+    review = reviews[0]
     images = [str(Path(row["evidenceDirectory"]) / name) for name in row.get("screenshots", [])]
     batch_images = [str(Path(row["evidenceDirectory"]) / name) for name in row.get("batch", {}).get("screenshots", [])]
     images += batch_images
     valid = (row["viewport"]["width"] == 960
+        and review.get("phase") == "treatment" and bool(review.get("requestID")) and review["requestID"] != row["laterRequestID"]
+        and review.get("artifactSHA256") == hashlib.sha256((folder / "treatment-v3.bin").read_bytes()).hexdigest()
+        and review.get("lineageSHA256") == hashlib.sha256((folder / "treatment-v3-lineage.json").read_bytes()).hexdigest()
+        and all(sha256_string(review.get(key)) for key in ("gatesBeforeSHA256", "artifactSHA256", "lineageSHA256"))
+        and review["gatesBeforeSHA256"] == review.get("gatesAfterSHA256")
         and len(row.get("batchItems", [])) == 7 and len(set(row["batchItems"])) == 7 and len(batch_images) == 2
         and len(requests) == 2 and row["note"] in requests[0] and row["chatNote"] in requests[1]
         and sum(record.get("note") == row["chatNote"] and record["state"] == "declined" for record in records) == 1
@@ -1787,7 +1813,8 @@ def production_decisions_evidence(rows, output, scale):
         and external["again"]["gate_decisions"] == []
         and not any(message.get("role") == "user" for message in later_messages)
         and any(record["state"] == "declined" and record.get("note") == row["externalNote"] for record in records)
-        and any(record["state"] == "approved" and record["phase"] == "treatment" and record.get("artifactPath") == "treatment/v3.md" for record in records)
+        and [record.get("currentSHA256") for record in records if record["state"] == "approved"
+             and record["phase"] == "treatment" and record.get("artifactPath") == "treatment/v3.md"] == [review["artifactSHA256"]]
         and (folder / "treatment-v1.bin").read_bytes() != (folder / "treatment-v2.bin").read_bytes()
         and len(images) >= 4)
     return valid, images

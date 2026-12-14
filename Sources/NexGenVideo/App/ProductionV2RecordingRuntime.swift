@@ -46,9 +46,10 @@ final class ProductionV2RecordingRuntime: AgentRuntimeAdapter {
         guard let phase else { throw GateBlocked("The recording turn has no current production phase.") }
         phases.append(phase); instructionHashes.append(instructionHash ?? "complete")
         state = .running(sessionID: request.sessionID, turnID: request.turnID)
+        let reply = ProductionV2PlanningAcceptance.recordingReply(request, phase: phase)
         return AsyncStream { continuation in
             continuation.yield(.init(sessionID: request.sessionID, turnID: request.turnID,
-                event: .text(messageID: nil, value: "Acceptance transport received " + phase + ".", isDelta: false)))
+                event: .text(messageID: nil, value: reply, isDelta: false)))
             continuation.yield(.init(sessionID: request.sessionID, turnID: request.turnID, event: .terminal(.completed(.endTurn))))
             continuation.finish()
         }

@@ -130,12 +130,12 @@ enum ProductionBibleEntityAcceptance {
             return try Data(contentsOf: ProjectLocalFile.resolve(ref.path, dataRoot: root))
         }.value
         guard bytes.starts(with: Data([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) else { throw failed("The controlled image fixture must be an actual PNG.") }
-        try MusicvideoGenerationHTTP.installCover(endpoint: model, output: bytes)
         let subjects: [(String, String)] = [
             ("Western main street", "wide"), ("Western main street", "reverse"),
             ("Western main street", "porch"), ("Western main street", "entrance"),
             ("Sheriff's office interior", "wide"), ("Sheriff's office interior", "desk"),
             ("Desert cliff at dusk", "wide")]
+        try MusicvideoGenerationHTTP.installCover(endpoint: model, output: bytes, count: subjects.count)
         var requests: [[String: Any]] = []
         var prompts: [String] = []
         for (name, view) in subjects {
@@ -166,9 +166,15 @@ enum ProductionBibleEntityAcceptance {
                 && editor.generationBatchCoordinator.activeBatchID == nil && !editor.agentService.isStreaming
         }
         let loaded = try GenerationBatchStore.load(id: batch.id, home: home)
+        let submitted = try MusicvideoGenerationHTTP.requests.filter { $0.method == "POST" }.map { request -> String in
+            guard request.url == "https://queue.fal.run/" + model,
+                  let body = try JSONSerialization.jsonObject(with: request.body) as? [String: Any],
+                  let prompt = body["prompt"] as? String else { throw failed("Missing submitted image prompt.") }
+            return prompt
+        }
         guard loaded.journal.executions.count == 7, loaded.journal.executions.allSatisfy({ $0.state == .complete }),
               let id = loaded.journal.executions.first?.outputAssetIDs.first,
-              MusicvideoGenerationHTTP.submittedPrompt == prompts.last, MusicvideoGenerationHTTP.unexpectedRequests.isEmpty else { throw failed("The approved image did not complete through its actual adapter.") }
+              submitted == prompts, MusicvideoGenerationHTTP.unexpectedRequests.isEmpty else { throw failed("The approved image did not complete through its actual adapter.") }
         let receipt = try GenerationOutputReceipt.load(assetID: id, home: home)
         guard receipt.package.id == batch.payload.items.first?.package.id, receipt.output.sha256 == FileDigest.sha256(of: bytes) else { throw failed("The Bible image lacks its actual package/output binding.") }
         let path = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible", leaf: "typed-reference.png", dataRoot: root)

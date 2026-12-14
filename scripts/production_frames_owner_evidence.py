@@ -58,10 +58,40 @@ def visible_group(row):
         return False
 
 
+def storyboard_review(interactions):
+    postponed, = states(interactions, "Storyboard approval postponed")
+    direction, = states(interactions, "Storyboard direction after Later")
+    note = "Keep the timing and identify the missing storyboard sketches."
+    if (postponed.get("phase") != "storyboard" or postponed.get("decision") != "declined"
+        or not postponed.get("requestID") or postponed["requestID"] != direction.get("requestID")
+        or postponed.get("pendingFollowUp") is not False or postponed.get("sketchEditable") is not True
+        or type(postponed.get("userTurns")) is not int or postponed["userTurns"] != 0
+        or not all(sha(postponed.get(key)) for key in ("gatesBeforeSHA256", "artifactSHA256", "lineageSHA256"))
+        or postponed["gatesBeforeSHA256"] != postponed.get("gatesAfterSHA256")
+        or direction.get("note") != note or direction.get("hidden") is not True
+        or direction.get("deferredContextReceived") is not True
+        or type(direction.get("userTurns")) is not int or direction["userTurns"] != 1):
+        return False
+    route = []
+    for row in interactions:
+        if row.get("kind") == "pointer" and row.get("id") in ("agent.gate.decline", "production.changes", "production.note.send"):
+            route.append(row["id"])
+        elif row.get("kind") == "verified-state" and row.get("label") in ("Storyboard approval postponed", "Storyboard direction after Later"):
+            route.append(row["label"])
+            if row["label"] == "Storyboard direction after Later":
+                break
+        elif row.get("kind") == "text" and row["field"]["id"] == "production.note.field":
+            route.append(row["field"]["actual"])
+    return route == ["agent.gate.decline", "Storyboard approval postponed", "production.changes", note,
+                     "production.note.send", "Storyboard direction after Later"]
+
+
 def validate_auto_sketches(native, directory):
     try:
         interactions = native["interactions"]
         if not isinstance(interactions, list) or any(not isinstance(row, dict) for row in interactions):
+            return False
+        if not storyboard_review(interactions):
             return False
         generated = states(interactions, "automatic Storyboard sketch through actual tools")
         clicks = Counter(row.get("id") for row in interactions if row.get("kind") == "pointer")

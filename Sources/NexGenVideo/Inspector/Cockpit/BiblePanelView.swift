@@ -17,7 +17,7 @@ struct BiblePanelView: View {
 
     private enum LoadState: Equatable {
         case idle
-        case loading
+        case loading(keepsSectionPicker: Bool)
         case loaded(BibleData?)
         case failed(CockpitError)
     }
@@ -45,6 +45,7 @@ struct BiblePanelView: View {
 
     var body: some View {
         VStack(spacing: AppTheme.Spacing.none) {
+            if showsSectionPicker { sectionPicker }
             content
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -52,7 +53,7 @@ struct BiblePanelView: View {
             spatialLocation = nil; panoramaLocation = nil
             await load()
         }
-        .onChange(of: editor.engineStateRevision) { _, _ in Task { await load() } }
+        .onChange(of: editor.engineStateRevision) { _, _ in Task { await load(refreshing: true) } }
         .onChange(of: editor.usesProductionPlanningV2) { _, enabled in
             if !enabled {
                 spatialLocation = nil; panoramaLocation = nil
@@ -76,6 +77,15 @@ struct BiblePanelView: View {
         }
     }
 
+    private var showsSectionPicker: Bool {
+        switch state {
+        case .loaded(.some): true
+        case .loaded(nil): !pendingOutputs.isEmpty
+        case .loading(let keepsSectionPicker): keepsSectionPicker
+        case .idle, .failed: false
+        }
+    }
+
     @ViewBuilder
     private var content: some View {
         switch state {
@@ -89,7 +99,6 @@ struct BiblePanelView: View {
                                    isStarting: editor.productionStarting, hasProduction: editor.hasProductionPipeline) { Task { await load() } }
         case .loaded(nil):
             if !pendingOutputs.isEmpty {
-                sectionPicker
                 ScrollView { pendingSheets.padding(AppTheme.Spacing.lg) }
             } else if let work = editor.phaseWork(for: "bible") {
                 PhaseWorkingView(work: work)
@@ -107,7 +116,6 @@ struct BiblePanelView: View {
 
     @ViewBuilder
     private func loadedBody(_ bible: BibleData) -> some View {
-        sectionPicker
         if section == .references {
             ProductionObligationView()
         } else {
@@ -142,7 +150,7 @@ struct BiblePanelView: View {
     }
 
     private var sectionChoices: some View {
-        Picker("", selection: $section) {
+        Picker("Reference section", selection: $section) {
             ForEach(Section.allCases.filter { $0 != .references || editor.usesProductionPlanningV2 }, id: \.self) {
                 let count = pendingOutputs(for: $0).count
                 Text(count == 0 ? $0.rawValue : "\($0.rawValue) (\(count) pending)").tag($0)
@@ -200,7 +208,6 @@ struct BiblePanelView: View {
                             )
                     )
                     .contentShape(RoundedRectangle(cornerRadius: AppTheme.Radius.md))
-                    .accessibilityAction(named: "Inspect \(entity.name)") { inspect(ref) }
                 if kind == .location, editor.usesProductionPlanningV2 {
                     Button("Panorama and camera views…") {
                         guard canOpenPanorama else { return }
@@ -222,11 +229,6 @@ struct BiblePanelView: View {
                 }
             }
         }
-    }
-
-    private func inspect(_ ref: BibleEntityRef) {
-        editor.inspectedObject = .entity(ref)
-        editor.revealInspector()
     }
 
     // MARK: - Look
@@ -297,14 +299,14 @@ struct BiblePanelView: View {
 
     // MARK: - Load
 
-    private func load() async {
+    private func load(refreshing: Bool = false) async {
         loadToken += 1
         let token = loadToken, context = sheetContext
         guard let dir = editor.workingRoot else {
             state = .failed(.noProject)
             return
         }
-        state = .loading
+        state = .loading(keepsSectionPicker: refreshing && showsSectionPicker)
         let result = await CockpitDataService.bible(projectDir: dir)
         guard !Task.isCancelled, token == loadToken, context == sheetContext else { return }
         switch result {
@@ -336,12 +338,18 @@ struct BibleEntityCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
-            header
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    guard let reference else { return }
-                    editor.inspectedObject = .entity(reference); editor.revealInspector()
+            if let reference {
+                let inspect = {
+                    editor.inspectedObject = .entity(reference)
+                    editor.revealInspector()
                 }
+                header
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: inspect)
+                    .accessibilityAction(named: "Inspect \(entity.name)", inspect)
+            } else {
+                header
+            }
 
             if !entity.sheets.isEmpty {
                 labeledBlock(label: "REFERENCE SHEETS") { sheetGrid(entity.sheets) }
@@ -365,7 +373,11 @@ struct BibleEntityCard: View {
                 labeledBlock(label: "ATTRIBUTES") {
                     VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
                         ForEach(entity.attributes) { attr in
-                            attributeRow(key: attr.key, value: attr.value)
+                            if entity is BibleLocation, attr.key == StoryboardLocationMapping.attribute {
+                                storyboardSettings(attr.value)
+                            } else {
+                                attributeRow(key: attr.key, value: attr.value)
+                            }
                         }
                     }
                 }
@@ -374,7 +386,7 @@ struct BibleEntityCard: View {
             if presentation == .board {
                 if let location = entity as? BibleLocation,
                    let settings = location.attributes.first(where: { $0.key == StoryboardLocationMapping.attribute }) {
-                    attributeRow(key: String(localized: "Storyboard settings"), value: settings.value)
+                    storyboardSettings(settings.value)
                         .reviewAcceptanceProbe("bible.location-mapping." + location.id, text: settings.value)
                 }
                 if entity.sheets.isEmpty {
@@ -436,6 +448,19 @@ struct BibleEntityCard: View {
                 }
             }
         }
+    }
+
+    private func storyboardSettings(_ value: String) -> some View {
+        let label = String(localized: "Storyboard settings")
+        return labeledBlock(label: label) {
+            Text(verbatim: value)
+                .interfaceFont(size: AppTheme.Typography.metadata, design: .monospaced)
+                .foregroundStyle(AppTheme.Text.secondaryColor)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(label)
+        }
+        .textSelection(.enabled)
+        .accessibilityElement(children: .contain)
     }
 
     private func attributeRow(key: String, value: String) -> some View {

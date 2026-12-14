@@ -75,7 +75,7 @@ enum ProductionCoreStartupOwnerAcceptance {
             try await driver.reveal(PipelinePanelView.startProductionProbeID, in: window)
             try driver.capture("before-explicit-enrollment", target: window)
             try await driver.click(PipelinePanelView.startProductionProbeID, in: window)
-            try await SettingsOwnerAcceptance.dialog("Start Production", driver: driver)
+            try await SettingsOwnerAcceptance.dialog("Start Production", driver: driver, parent: window)
             try await driver.wait("actual Core enrollment completed", seconds: 60) {
                 editor.declaredProductionContract == .current && editor.hasProductionPipeline
                     && editor.projectState?.nextPhaseName == "project_init" && !editor.productionStarting
@@ -93,18 +93,22 @@ enum ProductionCoreStartupOwnerAcceptance {
                 !service.isStreaming && runtime.phases.last == "project_init" && service.currentSessionId != nil
             }
             try await ProductionV2PlanningAcceptance.approve("project_init", artifact: PipelineLayout.projectFile,
-                next: "brief", context: context, driver: driver)
-            try await ProductionV2PlanningAcceptance.selectPhase("brief", context: context, driver: driver)
-            try await driver.wait("explicit native story decision available") { driver.state("story-source.greenfield", in: window) == true }
-            guard try PipelineStorySourceWriter.confirmedSelection(dataRoot: root, workflowID: HostWorkflowKey.core(.current).contractID) == nil else {
-                throw GateBlocked("A new Core project silently chose a story source.")
+                next: "brief", context: context, driver: driver) {
+                guard service.hasPendingHostFollowUp, !runtime.phases.contains("brief") else {
+                    throw GateBlocked("The Core handoff did not wait for the user's story choice.")
+                }
+                try await ProductionV2PlanningAcceptance.selectPhase("brief", context: context, driver: driver)
+                try await driver.wait("explicit native story decision available") { driver.state("story-source.greenfield", in: window) == true }
+                guard try PipelineStorySourceWriter.confirmedSelection(dataRoot: root, workflowID: HostWorkflowKey.core(.current).contractID) == nil else {
+                    throw GateBlocked("A new Core project silently chose a story source.")
+                }
+                try await driver.click("story-source.greenfield", in: window)
+                try await driver.wait("actual greenfield choice displayed") { driver.text("story-source.selected", in: window) == "greenfield" }
+                guard try PipelineStorySourceWriter.confirmedSelection(dataRoot: root, workflowID: HostWorkflowKey.core(.current).contractID)?.disposition == .greenfield else {
+                    throw GateBlocked("The native source choice did not persist its actual host selection.")
+                }
+                try driver.capture("explicit-greenfield-selection", target: window)
             }
-            try await driver.click("story-source.greenfield", in: window)
-            try await driver.wait("actual greenfield choice displayed") { driver.text("story-source.selected", in: window) == "greenfield" }
-            guard try PipelineStorySourceWriter.confirmedSelection(dataRoot: root, workflowID: HostWorkflowKey.core(.current).contractID)?.disposition == .greenfield else {
-                throw GateBlocked("The native source choice did not persist its actual host selection.")
-            }
-            try driver.capture("explicit-greenfield-selection", target: window)
             try await ProductionPlanningAcceptanceFixture.run("write_brief", args: [
                 "mission": "single_release", "target_platform": "Native acceptance film", "aspect_ratio": "16:9",
                 "project_mode": "generic", "concept_type": "abstract", "visual_medium": "live_action_realistic",

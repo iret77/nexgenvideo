@@ -392,6 +392,46 @@ final class ProductionVisualSourcesDriver {
         return direction * Int32(magnitude.rounded(.down))
     }
 
+    // Lazy rows need a wheel approach from a visible neighbour before reveal can measure the target.
+    func realizeLazyControl(_ id: String, order: [String], in target: NSWindow) async throws {
+        guard let index = order.firstIndex(of: id), Set(order).count == order.count else {
+            throw GateBlocked("Unknown or ambiguous list control: " + id)
+        }
+        for _ in 0..<45 {
+            if settledProbe(id, in: target) != nil { return }
+            try await waitForPresentation(of: target)
+            if settledProbe(id, in: target) != nil { return }
+            guard let root = target.contentView, let screen = NSScreen.screens.first else {
+                throw GateBlocked("The native list window closed: " + id)
+            }
+            let realized = order.indices.compactMap { position -> (Int, NSScrollView, Bool)? in
+                guard let row = shownProbe(order[position], root: root, window: target),
+                      let scroll = row.enclosingScrollView else { return nil }
+                return (position, scroll, row.convert(row.bounds, to: scroll.contentView).intersects(scroll.contentView.visibleRect))
+            }
+            let visible = realized.filter { $0.2 }
+            let rows = visible.isEmpty ? realized : visible
+            guard let (first, scroll, _) = rows.first, let last = rows.last?.0,
+                  realized.allSatisfy({ $0.1 === scroll }), index < first || index > last,
+                  let wheelPoint = exposedWheelPoint(in: scroll.contentView, scroll: scroll, root: root, window: target) else {
+                throw GateBlocked("No unambiguous visible neighbour for native scrolling: " + id)
+            }
+            let clip = scroll.contentView, forward = index > last, before = clip.bounds.minY
+            let amount = Int32(min(72, max(1, clip.visibleRect.height / 8)))
+            let point = target.convertPoint(toScreen: clip.convert(wheelPoint, to: nil))
+            try await postWheel(delta: forward ? -amount : amount,
+                at: CGPoint(x: point.x, y: screen.frame.maxY - point.y), in: target)
+            try await wait("wheel towards " + id, seconds: 3) {
+                let movement = clip.bounds.minY - before
+                return self.settledProbe(id, in: target)?.enclosingScrollView === scroll
+                    || (forward == clip.isFlipped ? movement : -movement) > 0
+            }
+            try record("native list scroll", fields: ["id": id, "forward": forward,
+                "before": before, "after": clip.bounds.minY])
+        }
+        guard settledProbe(id, in: target) != nil else { throw GateBlocked("Native scrolling did not reach " + id) }
+    }
+
     func reveal(_ id: String, in target: NSWindow, transaction: UUID? = nil) async throws {
         try await wait("locate " + id) { self.probe(id, in: target) != nil }
         guard let root = target.contentView else { throw GateBlocked("The native content view disappeared.") }
@@ -915,7 +955,7 @@ final class ProductionVisualSourcesDriver {
             }
             try observation.start(window: window, at: location)
             let arrival = try await NativeAcceptancePointer.move(to: quartz, window: window, token: transaction,
-                                                                 tag: observation.tag) { evidence in
+                                                                 tag: observation.tag, hover: observation) { evidence in
                 try self.record("button hover", fields: evidence)
             }
             local.hover = (view, arrival, observation)
@@ -1274,7 +1314,13 @@ final class ProductionVisualSourcesDriver {
         }
         try key(51, "\u{7f}", in: target)
         try await wait("clear " + id) { evidence("clear"); return ownership() && editor?.string == "" }
-        for character in value { try key(0, String(character), in: target) }
+        for character in value {
+            if character == "\n", owner is NSTextField {
+                try key(36, "\r", in: target)
+            } else {
+                try key(0, String(character), in: target)
+            }
+        }
         try await wait("type " + id) { evidence("type"); return ownership() && editor?.string == value }
         // A text editor (Tab would type into it) or a caller-declared live field is committed by typing alone.
         let textArea = (owner as? NSTextView).map { !$0.isFieldEditor } == true
@@ -1732,7 +1778,9 @@ final class ProductionVisualSourcesDriver {
         let environment = ProcessInfo.processInfo.environment
         guard let directory = environment["NGV_FILE_DIALOG_EVIDENCE"] else { return false }
         let scenario = environment["NGV_FILE_DIALOG_TEST_CASE"]
-        guard ["musicvideo-intake", "private-audio", "bpy", "bpy-storage-isolation", "filmreview", "performance", "appnle", "genericnle", "settings", "packresume-start", "packresume-finish", "packrecovery-start"].contains(scenario ?? "") else {
+        guard ["musicvideo-intake", "private-audio", "bpy", "bpy-storage-isolation", "analysis", "appnle", "corefilmreview",
+               "filmreview", "frames", "genericnle", "hoststates", "performance", "performanceroles", "settings", "packresume-start",
+               "packresume-finish", "packrecovery-start"].contains(scenario ?? "") else {
             throw GateBlocked("Unknown native dialog test case.")
         }
         var root = URL(fileURLWithPath: directory, isDirectory: true)
@@ -2419,6 +2467,7 @@ enum NativeAcceptancePointer {
     @discardableResult
     static func move(to location: CGPoint, window: NSWindow, token: UUID, source: CGEventSource? = nil,
                      tag: Int64 = Int64.random(in: 1...Int64.max), seconds: Double = 2,
+                     hover: HoverObservation? = nil,
                      validate: () throws -> Void = {}, record: ([String: Any]) throws -> Void) async throws -> Arrival {
         guard owner == token, CGPreflightPostEventAccess(), let root = window.contentView,
               let screen = NSScreen.screens.first,
@@ -2470,16 +2519,17 @@ enum NativeAcceptancePointer {
         var posted: [[String: Any]] = []
         var windowChecks: [String: Bool] = [:]
         var windowHitTest: [String: Any] = [:]
+        var covers: [[String: Any]] = []
         func evidence(_ status: String) -> [String: Any] {
             let pointer = NSEvent.mouseLocation
             return ["status": status, "transaction": token.uuidString, "tag": tag, "window": number,
                 "targetScreenPoint": [screenPoint.x, screenPoint.y], "quartzPoint": [location.x, location.y],
                 "actualScreenPoint": [pointer.x, pointer.y], "expected": [delivery.expected.x, delivery.expected.y],
                 "posted": posted, "received": delivery.events, "matched": delivery.matched, "windowChecks": windowChecks,
-                "windowHitTest": windowHitTest,
+                "windowHitTest": windowHitTest, "coveringWindows": covers,
                 "buttonDown": CGEventSource.buttonState(.combinedSessionState, button: .left)]
         }
-        func checkWindow(at point: CGPoint) throws {
+        func checkWindow(at point: CGPoint, afterHover: Bool = false) throws -> Int? {
             let global = NSPoint(x: point.x, y: screen.frame.maxY - point.y)
             let local = root.convert(window.convertPoint(fromScreen: global), from: nil)
             let windowAtPoint = NSWindow.windowNumber(at: global, belowWindowWithWindowNumber: 0)
@@ -2491,9 +2541,9 @@ enum NativeAcceptancePointer {
                 "pointInside": root.bounds.contains(local),
                 "frontmostAtPoint": windowAtPoint == number,
                 "buttonReleased": !CGEventSource.buttonState(.combinedSessionState, button: .left)]
-            guard windowChecks.values.allSatisfy({ $0 }) else {
-                throw GateBlocked("The owned native pointer window changed before movement.")
-            }
+            if windowChecks.values.allSatisfy({ $0 }) { return nil }
+            if afterHover && windowChecks.filter({ !$0.value }) == ["frontmostAtPoint": false] { return windowAtPoint }
+            throw GateBlocked("The owned native pointer window changed before movement.")
         }
         do {
             try Task.checkCancellation()
@@ -2507,7 +2557,7 @@ enum NativeAcceptancePointer {
             positions.append(location)
             for position in positions {
                 NativeAcceptanceStallGuard.detail("move window check")
-                try checkWindow(at: position)
+                _ = try checkWindow(at: position)
                 try validate()
                 try Task.checkCancellation()
                 guard let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved,
@@ -2530,7 +2580,22 @@ enum NativeAcceptancePointer {
                 try Task.checkCancellation()
                 guard delivery.matched else { throw GateBlocked("The native pointer movement was not observed at its original target.") }
             }
-            try checkWindow(at: location)
+            // A transient window can cover the point just after the original button received its tagged hover.
+            let deadline = ProcessInfo.processInfo.systemUptime + seconds
+            while let cover = try checkWindow(at: location, afterHover: hover != nil) {
+                if covers.last?["number"] as? Int != cover {
+                    let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                         kCGNullWindowID) as? [[String: Any]] ?? []
+                    covers.append(windowObservation(cover, windows: rows))
+                }
+                guard let hover, hover.tag == tag, hover.valid, delivery.matched,
+                      NativePointerPoster.buttonDragScrollCounts() == delivery.counts,
+                      ProcessInfo.processInfo.systemUptime < deadline else {
+                    throw GateBlocked("The observed button hover was interrupted or remains covered.")
+                }
+                try Task.checkCancellation()
+                await pause()
+            }
             let actual = NSEvent.mouseLocation
             guard abs(actual.x - screenPoint.x) < 0.5, abs(actual.y - screenPoint.y) < 0.5 else {
                 throw GateBlocked("The actual system pointer did not reach its original movement target.")
@@ -2650,6 +2715,37 @@ enum NativeAcceptancePointer {
 
     static let opaqueProviderGroupRole = "AXOpaqueProviderGroup"
 
+    private static let controlRoles: Set<String> = [kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole, kAXTextFieldRole,
+        kAXTextAreaRole, kAXPopUpButtonRole, kAXMenuButtonRole, kAXMenuItemRole, kAXComboBoxRole,
+        kAXSliderRole, kAXDisclosureTriangleRole, kAXIncrementorRole, kAXColorWellRole]
+
+    // A SwiftUI scroll receiver can return the scroll area itself for a hit on a child button.
+    static func scrollButton(in children: [Any], at point: NSPoint, trace: inout [[String: Any]]) throws -> AnyObject {
+        var pending = children
+        var visited = Set<ObjectIdentifier>()
+        var buttons: [AnyObject] = []
+        defer { trace.append(["scrollDescendants": visited.count, "buttonsAtPoint": buttons.count]) }
+        while let child = pending.popLast() {
+            let element = child as AnyObject
+            guard visited.insert(ObjectIdentifier(element)).inserted else { continue }
+            guard visited.count <= 1024 else { throw GateBlocked("The scroll accessibility tree is too large to verify.") }
+            if let role = element.accessibilityRole?(), controlRoles.contains(role.rawValue) {
+                let frame: (@MainActor () -> NSRect)? = element.accessibilityFrame
+                guard let bounds = frame?() else { throw GateBlocked("The scroll control has no accessibility frame.") }
+                if bounds.contains(point) {
+                    guard role == .button else { throw GateBlocked("Another scroll control occupies the pointer location.") }
+                    buttons.append(element)
+                }
+            }
+            let descendants: (@MainActor () -> [Any]?)? = element.accessibilityChildren
+            if let values = descendants?() { pending.append(contentsOf: values) }
+        }
+        guard buttons.count == 1, let button = buttons.first else {
+            throw GateBlocked("The scroll area has no unique accessibility button at the pointer.")
+        }
+        return button
+    }
+
     static func accessibilityControl(from leaf: AnyObject, receiver: NSView, window: NSWindow, point: NSPoint,
                                              trace: inout [[String: Any]]) throws -> AccessibilityAncestry {
         var element: AnyObject? = leaf
@@ -2658,9 +2754,7 @@ enum NativeAcceptancePointer {
         var visited = Set<ObjectIdentifier>()
         var originalWindow = false
         var steppedOverReceiver = false
-        let roles: Set<String> = [kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole, kAXTextFieldRole,
-            kAXTextAreaRole, kAXPopUpButtonRole, kAXMenuButtonRole, kAXMenuItemRole, kAXComboBoxRole,
-            kAXSliderRole, kAXDisclosureTriangleRole, kAXIncrementorRole, kAXColorWellRole]
+        let roles = controlRoles
         let surfaces: Set<String> = [kAXGroupRole, kAXStaticTextRole, kAXImageRole, kAXScrollAreaRole,
             kAXSplitGroupRole, kAXListRole, kAXRowRole, kAXCellRole, kAXTableRole, kAXColumnRole,
             kAXOutlineRole, kAXToolbarRole, kAXHeadingRole, kAXTabGroupRole, kAXRadioGroupRole,
@@ -2750,7 +2844,7 @@ enum NativeAcceptancePointer {
     }
 
     private static func target(_ probe: NSView, window: NSWindow, fraction: NSPoint,
-                               editing: FieldTarget = .ordinary,
+                               editing: FieldTarget = .ordinary, requireButton: Bool = false,
                                windowFailure: ([String: Any]) -> Void,
                                accessibilityFailure: ([String: Any]) -> Void) throws -> Target {
         let root = window.contentView
@@ -2894,8 +2988,28 @@ enum NativeAcceptancePointer {
                 NativeAcceptanceStallGuard.detail("accessibility hit test")
                 let leaf = try accessibilityHit(surface.accessibilityHitTest(appKitPoint))
                 NativeAcceptanceStallGuard.detail("accessibility ancestry")
-                let ancestry = try accessibilityControl(from: leaf, receiver: hit, window: window, point: appKitPoint,
+                var ancestry = try accessibilityControl(from: leaf, receiver: hit, window: window, point: appKitPoint,
                                                         trace: &accessibilityTrace)
+                // A hosting view can return itself for a nested scroll document. Hit-test the actual receiver at the same point.
+                if requireButton, leaf === hosting, ancestry.control == nil, ancestry.surface?.1 == .group,
+                   let scroll = hit.enclosingScrollView, scroll.window === window, let hosting,
+                   scroll.isDescendant(of: hosting), hit !== hosting {
+                    let nested = try accessibilityHit(hit.accessibilityHitTest(appKitPoint))
+                    var local = try accessibilityControl(from: nested, receiver: hit, window: window, point: appKitPoint,
+                                                         trace: &accessibilityTrace)
+                    if nested === scroll, local.control == nil, local.surface?.1.rawValue == kAXScrollAreaRole,
+                       probe.enclosingScrollView === scroll {
+                        let button = try scrollButton(in: scroll.accessibilityChildren() ?? [], at: appKitPoint, trace: &accessibilityTrace)
+                        local = try accessibilityControl(from: button, receiver: hit, window: window, point: appKitPoint,
+                                                         trace: &accessibilityTrace)
+                    }
+                    let probeScreen = window.convertToScreen(probe.convert(probe.bounds, to: nil))
+                    guard let button = local.control, button.1 == .button,
+                          probeScreen.insetBy(dx: -1, dy: -1).contains(button.2) else {
+                        throw GateBlocked("The scroll receiver has no enabled button inside the pointer probe.")
+                    }
+                    ancestry = local
+                }
                 if let control = ancestry.control {
                     (accessible, role, accessibleFrame) = control
                     kind = "accessibility-control"
@@ -3049,7 +3163,7 @@ enum NativeAcceptancePointer {
         let id: String
         let title: String
         fileprivate var hover: (probe: NSView, arrival: Arrival, observation: HoverObservation)?
-        private let allowsGestureSurface: Bool
+        fileprivate let allowsGestureSurface: Bool
         private let allowsLazyContainer: Bool
         private var baseline: (target: Target, windowNumber: Int, uptime: TimeInterval)?
         private var stableSeconds = 0.0
@@ -3076,7 +3190,7 @@ enum NativeAcceptancePointer {
             if let probe {
                 do {
                     let sample = try NativeAcceptancePointer.target(probe, window: window, fraction: fraction,
-                        windowFailure: { rejection = $0 }, accessibilityFailure: { rejection = $0 })
+                        requireButton: !allowsGestureSurface, windowFailure: { rejection = $0 }, accessibilityFailure: { rejection = $0 })
                     let names = names(of: sample)
                     lastObservation = sample.evidence
                     lastObservation["buttonNames"] = names
@@ -3161,7 +3275,8 @@ enum NativeAcceptancePointer {
         }
         NativeAcceptanceStallGuard.step("pointer target")
         defer { NativeAcceptanceStallGuard.step(nil) }
-        let original = try target(probe, window: window, fraction: fraction, editing: editing, windowFailure: reportWindowFailure,
+        let original = try target(probe, window: window, fraction: fraction, editing: editing,
+                                  requireButton: buttonReadiness?.allowsGestureSurface == false, windowFailure: reportWindowFailure,
                                   accessibilityFailure: reportAccessibilityFailure)
         if let fieldPresentation, !fieldPresentation.matches(original) {
             throw GateBlocked("The settled text field changed before movement.")
@@ -3176,6 +3291,7 @@ enum NativeAcceptancePointer {
         if let hover, let buttonReadiness {
             hover.observation.targetIsCurrent = {
                 guard let sample = try? target(probe, window: window, fraction: fraction, editing: editing,
+                                               requireButton: !buttonReadiness.allowsGestureSurface,
                                                windowFailure: { _ in }, accessibilityFailure: { _ in }) else { return false }
                 var comparisons: [String: Bool] = [:]
                 return buttonReadiness.matches(sample) && same(original, sample, comparisons: &comparisons)
@@ -3266,7 +3382,8 @@ enum NativeAcceptancePointer {
         }
         var boundEditor = original.fieldEditor
         func resample() throws -> Target {
-            let next = try target(probe, window: window, fraction: fraction, editing: editing, windowFailure: reportWindowFailure,
+            let next = try target(probe, window: window, fraction: fraction, editing: editing,
+                                  requireButton: buttonReadiness?.allowsGestureSurface == false, windowFailure: reportWindowFailure,
                                   accessibilityFailure: reportAccessibilityFailure)
             if let boundEditor, next.fieldEditor !== boundEditor { throw GateBlocked("The verified field editor changed before Down.") }
             boundEditor = next.fieldEditor

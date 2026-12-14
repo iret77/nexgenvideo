@@ -11,8 +11,10 @@ struct MediaInspectorImagePreview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
             HStack {
-                Text(asset.isGenerated ? "Generated image" : "Imported image")
+                let source = asset.isGenerated ? "Generated image" : "Imported image"
+                Text(source)
                     .interfaceFont(size: AppTheme.Typography.metadata).foregroundStyle(AppTheme.Text.secondaryColor)
+                    .reviewAcceptanceProbe("media.image.source", text: source)
                 Spacer(minLength: AppTheme.Spacing.sm)
                 Button("Enlarge") { open() }.buttonStyle(.capsule(.secondary, size: .small))
                     .disabled(loaded == nil)

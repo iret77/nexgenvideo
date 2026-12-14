@@ -3004,7 +3004,10 @@ final class AgentService {
     func takeExternalGateDecisions(origin: ToolCallOrigin, dataRoot: URL) -> [ExternalGateDecision] {
         guard editor?.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) == dataRoot else { return [] }
         let decisions = externalGateDecisions.removeValue(forKey: origin) ?? []
-        if !decisions.isEmpty { resumeToolCalls(from: origin) }
+        if let key = origin.suspensionKey, case .gate(let requestID) = suspendedToolOrigins[key],
+           decisions.contains(where: { $0.requestID == requestID }) {
+            resumeToolCalls(from: origin)
+        }
         return decisions
     }
 
@@ -3041,11 +3044,13 @@ final class AgentService {
         return approval.artifactFingerprint?.matches(dataRoot: root) == true
     }
 
-    var newWorkBlockReason: String? {
+    var newWorkBlockReason: String? { workOrderStateBlockReason ?? runtimeReadinessError?.localizedDescription }
+
+    private var workOrderStateBlockReason: String? {
         if editor?.projectURL != nil && editor?.workingRoot == nil { return "The working copy is unavailable. Reopen this project." }
         if let blocker = composerBlocker { return blocker.reason }
         if isStreaming { return "Wait for the current AI task to finish." }
-        return runtimeReadinessError?.localizedDescription
+        return nil
     }
 
     private(set) var workOrderRefusal: String?
@@ -3053,8 +3058,13 @@ final class AgentService {
     var sendRefusalReason: String { newWorkBlockReason ?? streamError?.localizedDescription ?? "The AI could not accept this direction. Your text is kept." }
 
 
+    private enum ToolSuspension {
+        case gate(String)
+        case hostDecision
+    }
+
     @ObservationIgnored
-    private var suspendedToolOrigins: Set<ToolCallOrigin.SuspensionKey> = []
+    private var suspendedToolOrigins: [ToolCallOrigin.SuspensionKey: ToolSuspension] = [:]
 
     private struct GateFollowUp {
         let origin: ToolCallOrigin
@@ -3075,8 +3085,8 @@ final class AgentService {
         origin: ToolCallOrigin
     ) -> String? {
         guard let key = origin.suspensionKey,
-              suspendedToolOrigins.contains(key) else { return nil }
-        if tool == .getProjectState, case .externalMCP = origin { return nil }
+              let suspension = suspendedToolOrigins[key] else { return nil }
+        if tool == .getProjectState, case .externalMCP = origin, case .gate = suspension { return nil }
         let requestedState = args.string("state").flatMap {
             GateState(rawValue: $0)
         }
@@ -3127,15 +3137,15 @@ final class AgentService {
         return activity
     }
 
-    private func suspendToolCalls(from origin: ToolCallOrigin) {
+    private func suspendToolCalls(from origin: ToolCallOrigin, for reason: ToolSuspension = .hostDecision) {
         if let key = origin.suspensionKey {
-            suspendedToolOrigins.insert(key)
+            suspendedToolOrigins[key] = reason
         }
     }
 
     private func resumeToolCalls(from origin: ToolCallOrigin) {
         if let key = origin.suspensionKey {
-            suspendedToolOrigins.remove(key)
+            suspendedToolOrigins.removeValue(forKey: key)
         }
     }
 
@@ -3194,7 +3204,7 @@ final class AgentService {
             dataRoot: approval.dataRoot
         )
         if let pending = pendingGateApproval {
-            suspendToolCalls(from: origin)
+            if origin != pendingGateOrigin { suspendToolCalls(from: origin) }
             return GateApprovalRequest(
                 approval: pending,
                 isNew: false,
@@ -3213,7 +3223,7 @@ final class AgentService {
         if currentSessionId == nil { newChat() }
         editor?.agentPanelVisible = true
         gateApprovalError = nil
-        suspendToolCalls(from: origin)
+        suspendToolCalls(from: origin, for: .gate(scoped.id))
         pendingGateOrigin = origin
         pendingGateApproval = scoped
         return GateApprovalRequest(approval: scoped, isNew: true, matchesRequestedApproval: true)
@@ -3957,7 +3967,7 @@ final class AgentService {
 
     func deleteSession(_ id: UUID) {
         deferredGateContext.removeValue(forKey: id)
-        suspendedToolOrigins.remove(.inAppChat(id))
+        suspendedToolOrigins.removeValue(forKey: .inAppChat(id))
         let deletingActive = currentSessionId == id
         if deletingActive {
             saveComposerState()
@@ -4058,7 +4068,7 @@ final class AgentService {
 
     @discardableResult
     func sendWorkOrder(_ function: PendingFunction, direction: String, mentions: [AgentMention]) -> Bool {
-        guard newWorkBlockReason == nil else { workOrderRefusal = sendRefusalReason; return false }
+        if let reason = workOrderStateBlockReason { workOrderRefusal = reason; return false }
         workOrderRefusal = nil
         if let replyID = function.replyToMessageID {
             guard messages.contains(where: { $0.id == replyID && $0.role == .assistant }) else { return false }
@@ -4105,7 +4115,7 @@ final class AgentService {
     /// `taskActivity` names the phase a control turn works on, so Production shows that phase as running.
     @discardableResult
     func send(controlTurn: AgentControlTurn, taskActivity: AgentTurnActivity? = nil) -> Bool {
-        guard newWorkBlockReason == nil else { workOrderRefusal = sendRefusalReason; return false }
+        if let reason = workOrderStateBlockReason { workOrderRefusal = reason; return false }
         workOrderRefusal = nil
         let accepted = send(
             text: controlTurn.command,
