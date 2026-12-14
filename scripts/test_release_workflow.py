@@ -68,7 +68,8 @@ def matching_shell_lines(step, prefix):
     return [line.strip() for line in step.splitlines() if line.strip().startswith(prefix)]
 
 
-def condition_enabled(condition, artifact_only, dry_run, resumed=False, *, needs_results=None, ancestry_success=True, compiled_targets="", component_continuation=False, cohort_pack_reuse=False, defer_private_audio=False, internal_image_only=False, two_submissions=False):
+def condition_enabled(condition, artifact_only, dry_run, resumed=False, *, needs_results=None, ancestry_success=True, compiled_targets="", component_continuation=False, cohort_pack_reuse=False, defer_private_audio=False, internal_image_only=False, two_submissions=False,
+                      tests_only=False, test_run="", proof=""):
     expression = str(condition or "true").removeprefix("${{").removesuffix("}}").strip()
     legacy = bool(compiled_targets or component_continuation or cohort_pack_reuse)
     if not ancestry_success and not re.search(r"\b(?:always|cancelled|success|failure)\(\)", expression):
@@ -77,6 +78,9 @@ def condition_enabled(condition, artifact_only, dry_run, resumed=False, *, needs
         "inputs.artifact_only": artifact_only,
         "inputs.defer_private_audio": defer_private_audio,
         "inputs.internal_image_only": internal_image_only,
+        "inputs.internal_tests_only": tests_only,
+        "inputs.internal_release_tests_run_id": test_run,
+        "needs.release-gate.outputs.test-proof": proof,
         "inputs.compiled_app_targets_json": compiled_targets,
         "inputs.compiler_checkpoint_run_id": "",
         "needs.bpy-source.result": "success",
@@ -583,6 +587,31 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
                 result = subprocess.run(['bash', '-c', validate], env={**os.environ, **inputs, **change},
                                         capture_output=True, text=True, timeout=5)
                 self.assertEqual(result.returncode == 0, not change, result.stdout + result.stderr)
+
+    def test_internal_test_producer_cannot_sign_or_publish(self):
+        jobs = self.workflow()['jobs']
+        for internal, artifact, dry in [(True, True, True), (False, False, False)]:
+            for name in ('release-gate', 'release-build', 'release-tests', 'release', 'candidate-seal', 'publish'):
+                with self.subTest(job=name, internal=internal):
+                    self.assertEqual(condition_enabled(jobs[name]['if'], artifact, dry, tests_only=True,
+                                     internal_image_only=internal, needs_results={'release-gate': 'skipped'}),
+                                     name == 'release-tests')
+
+    def test_internal_tests_require_gate_proof_and_fresh_product(self):
+        jobs = self.workflow()['jobs']
+        settings = dict(internal_image_only=True, test_run='345', proof='a' * 64)
+        self.assertFalse(condition_enabled(jobs['release-tests']['if'], True, True, **settings))
+        self.assertTrue(condition_enabled(jobs['release']['if'], True, True, **settings))
+        for delta in ({}, {'proof': ''}, {'test_run': ''}, {'internal_image_only': False},
+                      {'needs_results': {'release-tests': 'failure'}},
+                      {'needs_results': {'release-tests': 'skipped', 'release': 'failure'}}):
+            options = dict(settings, needs_results={'release-tests': 'skipped'}) | delta
+            with self.subTest(change=delta):
+                self.assertEqual(condition_enabled(jobs['candidate-seal']['if'], True, True, **options), not delta)
+        for job in ('release-tests', 'release'):
+            build = next(s for s in jobs[job]['steps'] if s.get('name') == 'Build file dialog XCTest')
+            self.assertEqual(condition_enabled(build.get('if'), True, True), job == 'release-tests')
+            self.assertFalse(condition_enabled(build.get('if'), True, True, tests_only=True))
 
     def test_internal_image_stays_pending_after_packaging(self):
         jobs = self.workflow()['jobs']

@@ -473,8 +473,10 @@ def internal_image_evidence(run, jobs, source, *, harness_paths=None):
         from candidate_seal import SEAL_LABELS, verify_record
         seal = verify_record(original(SEAL_JOB, SEAL_ARTIFACT, SEAL_RECORD, SIGNED_MANIFEST_MAX_BYTES,
                                       labels=SEAL_LABELS), source, run_id)
-        require(seal['tests']['schema'] == 'fresh-release-tests/v1' and seal['tests'].get('origin', {}).get('runID') == run_id,
-                'Fresh Release tests of this exact run required')
+        from internal_release_tests import SCHEMA as INTERNAL_TESTS
+        if seal['tests']['schema'] != INTERNAL_TESTS:
+            require(seal['tests']['schema'] == 'fresh-release-tests/v1' and seal['tests'].get('origin', {}).get('runID') == run_id,
+                    'Fresh Release tests of this exact run required')
         manifest = verify_manifest(original('release', 'release-signed-input-' + source + '-proof', 'manifest.json',
                                             SIGNED_MANIFEST_MAX_BYTES), source, run_id)
         require(manifest['nativeEvidence']['schema'] == SEALED_TESTS and manifest['identity'] == seal['identity']
