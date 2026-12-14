@@ -352,8 +352,16 @@ final class ProductionVisualSourcesDriver {
 
     private func wheelCandidates(in clip: NSClipView) -> [NSPoint] {
         let visible = clip.visibleRect
-        return Self.wheelRows.flatMap { y in
+        let interior = Self.wheelRows.flatMap { y in
             Self.wheelColumns.map { x in NSPoint(x: visible.minX + visible.width * x, y: visible.minY + visible.height * y) }
+        }
+        // A nested horizontal strip may leave only the dialog's side padding for vertical scrolling.
+        let inset = AppTheme.Spacing.md / 2
+        guard visible.width > 2 * inset else { return interior }
+        return interior + Self.wheelRows.flatMap { y in
+            [visible.minX + inset, visible.maxX - inset].map { x in
+                NSPoint(x: x, y: visible.minY + visible.height * y)
+            }
         }
     }
 
