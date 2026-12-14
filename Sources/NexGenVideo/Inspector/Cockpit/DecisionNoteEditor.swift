@@ -75,6 +75,8 @@ struct DecisionNoteEditor: View {
     var cancel: () -> Void
     var submit: () async -> Void
     @FocusState private var focused: Bool
+    @State private var returnMonitor: Any?
+    @Environment(EditorViewModel.self) private var editor
     @State private var contentHeight: CGFloat?
     @State private var actionsHeight: CGFloat?
     @Environment(\.generationDecisionMaximumHeight) private var availableHeight
@@ -128,7 +130,24 @@ struct DecisionNoteEditor: View {
         }
         .interfaceFont(size: AppTheme.Typography.ui)
         .frame(height: editorHeight)
-        .onAppear { focused = true }
+        .onAppear {
+            focused = true
+            guard returnMonitor == nil else { return }
+            returnMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [editor, focus = $focused] event in
+                guard event.keyCode == 36 || event.keyCode == 76,
+                      event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+                      let window = event.window, window.isKeyWindow,
+                      (window.windowController as? EditorWindowController)?.editorViewModel === editor,
+                      focus.wrappedValue, let field = window.firstResponder as? NSTextView,
+                      field.isFieldEditor, field.isEditable, !field.hasMarkedText() else { return event }
+                field.insertNewlineIgnoringFieldEditor(nil)
+                return nil
+            }
+        }
+        .onDisappear {
+            if let returnMonitor { NSEvent.removeMonitor(returnMonitor) }
+            returnMonitor = nil
+        }
     }
 
     private func send() {

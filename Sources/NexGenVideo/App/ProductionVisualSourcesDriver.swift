@@ -1276,8 +1276,7 @@ final class ProductionVisualSourcesDriver {
         try await wait("clear " + id) { evidence("clear"); return ownership() && editor?.string == "" }
         for character in value {
             if character == "\n", owner is NSTextField {
-                // Return commits an AppKit field. Option-Return inserts a line break.
-                try key(36, "\r", modifiers: .option, in: target)
+                try key(36, "\r", in: target)
             } else {
                 try key(0, String(character), in: target)
             }
@@ -3217,6 +3216,7 @@ enum NativeAcceptancePointer {
         if let hover, let buttonReadiness {
             hover.observation.targetIsCurrent = {
                 guard let sample = try? target(probe, window: window, fraction: fraction, editing: editing,
+                                               requireButton: !buttonReadiness.allowsGestureSurface,
                                                windowFailure: { _ in }, accessibilityFailure: { _ in }) else { return false }
                 var comparisons: [String: Bool] = [:]
                 return buttonReadiness.matches(sample) && same(original, sample, comparisons: &comparisons)
