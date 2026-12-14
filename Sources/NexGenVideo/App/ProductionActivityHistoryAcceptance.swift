@@ -199,7 +199,7 @@ enum ProductionActivityHistoryAcceptance {
             try await driver.reveal(disclosure, in: window)
             try driver.visible([disclosure], in: window)
             for state in ["expanded", "collapsed"] {
-                try await driver.clickButton(disclosure, title: title, in: window, settledTarget: .hoveredButton)
+                try await driver.clickButton(disclosure, title: title, in: window, settledTarget: .hoveredPublicButton)
                 try await driver.wait("diagnostic check " + state) { driver.text(disclosure, in: window) == state }
             }
         }

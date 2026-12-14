@@ -11,7 +11,8 @@ enum ProductionFramesOwnerAcceptance {
     static func run(output: URL) async throws -> [String: Any] {
         guard WorkspaceUIAcceptance.isRequested else { throw failed("Explicit native acceptance is required.") }
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        let generation = try ProductionV2GenerationAcceptance(modelID: "bytedance/seedance-2.5/image-to-video")
+        // Frame package validation resolves the model through the application's shared catalog.
+        let generation = try ProductionV2GenerationAcceptance(modelID: "bytedance/seedance-2.5/image-to-video", catalog: .shared)
         defer { generation.close() }
         let runtime = ProductionV2RecordingRuntime()
         let original = try await ProductionPlanningAcceptanceFixture.makeScript(agentService: runtime.service())
@@ -54,6 +55,10 @@ enum ProductionFramesOwnerAcceptance {
             try await ProductionPlanningAcceptanceFixture.run("run_phase", args: ["phase": "frames"], in: context)
             try await ProductionV2PlanningAcceptance.selectPhase("frames", context: context, driver: driver)
             let images = try await fixtureImages(source: source, output: output)
+            guard generation.catalog === ModelCatalog.shared, generation.catalog.image.contains(where: { $0.id == imageModel }) else {
+                throw failed("The isolated discovery did not provide the frame model to the package validator.")
+            }
+            try driver.record("shared frame catalog", fields: ["model": imageModel, "liveProvider": false])
             let first = try await GenerationBatchBusyOwnerAcceptance.generateFrame(shotID: shot.id, role: "start", image: images[0], context: context, generation: generation, driver: driver)
             let end = try await generate(shotID: shot.id, role: "end", image: images[3], context: context, generation: generation, driver: driver)
             let evidenceRoot = context.dataRoot

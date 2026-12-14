@@ -10,6 +10,7 @@ final class ProductionVisualSourcesDriver {
         case button
         case buttonOrGestureSurface
         case hoveredButton
+        case hoveredPublicButton
         case hoveredGestureSurface
     }
 
@@ -858,7 +859,7 @@ final class ProductionVisualSourcesDriver {
         }
         stage = "click " + id
         let readiness: NativeAcceptancePointer.LocalButtonReadiness?
-        let hovered = localButton.map { [.hoveredButton, .hoveredGestureSurface].contains($0.target) } == true
+        let hovered = localButton.map { [.hoveredButton, .hoveredPublicButton, .hoveredGestureSurface].contains($0.target) } == true
         let observation = hovered ? NativeAcceptancePointer.HoverObservation() : nil
         defer { observation?.close() }
         let view: NSView, frame: NSRect, point: NSPoint, hit: NSView?, windowPoint: NSPoint
@@ -922,6 +923,9 @@ final class ProductionVisualSourcesDriver {
         defer { NativeAcceptancePointer.release(transaction) }
         let fraction: NSPoint
         if settledTarget != nil {
+            if settledTarget == .hoveredPublicButton {
+                _ = try await publicButtonFraction(id, title: title, in: target, transaction: transaction)
+            }
             fraction = NSPoint(x: 0.5, y: 0.5)
         } else {
             fraction = try await publicButtonFraction(id, title: title, in: target, transaction: transaction)
@@ -2735,7 +2739,8 @@ enum NativeAcceptancePointer {
         kAXSliderRole, kAXDisclosureTriangleRole, kAXIncrementorRole, kAXColorWellRole]
 
     // A SwiftUI scroll receiver can return the scroll area itself for a hit on a child button.
-    static func scrollButton(in children: [Any], at point: NSPoint, trace: inout [[String: Any]]) throws -> AnyObject {
+    static func scrollButton(in children: [Any], at point: NSPoint, trace: inout [[String: Any]],
+                             hosting: NSView? = nil) throws -> AnyObject {
         var pending = children
         var visited = Set<ObjectIdentifier>()
         var buttons: [AnyObject] = []
@@ -2754,6 +2759,11 @@ enum NativeAcceptancePointer {
             }
             let descendants: (@MainActor () -> [Any]?)? = element.accessibilityChildren
             if let values = descendants?() { pending.append(contentsOf: values) }
+        }
+        // SwiftUI can expose a scroll row under the owning host instead of the native scroll area.
+        if buttons.isEmpty, let hosting {
+            trace.append(["scrollDescendants": visited.count, "searchingOwnedHost": true])
+            return try scrollButton(in: hosting.accessibilityChildren() ?? [], at: point, trace: &trace)
         }
         guard buttons.count == 1, let button = buttons.first else {
             throw GateBlocked("The scroll area has no unique accessibility button at the pointer.")
@@ -3014,7 +3024,8 @@ enum NativeAcceptancePointer {
                                                          trace: &accessibilityTrace)
                     if nested === scroll, local.control == nil, local.surface?.1.rawValue == kAXScrollAreaRole,
                        probe.enclosingScrollView === scroll {
-                        let button = try scrollButton(in: scroll.accessibilityChildren() ?? [], at: appKitPoint, trace: &accessibilityTrace)
+                        let button = try scrollButton(in: scroll.accessibilityChildren() ?? [], at: appKitPoint,
+                                                      trace: &accessibilityTrace, hosting: hosting)
                         local = try accessibilityControl(from: button, receiver: hit, window: window, point: appKitPoint,
                                                          trace: &accessibilityTrace)
                     }

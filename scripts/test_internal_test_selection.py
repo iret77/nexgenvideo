@@ -1,5 +1,6 @@
 import copy
 import os
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -29,6 +30,24 @@ class InternalTestSelectionTests(unittest.TestCase):
 
     def select(self):
         return selection.select(self.inventory, self.changes, self.producer)
+
+    def test_native_only_requires_an_exact_driver_without_test_callers_in_either_tree(self):
+        path = 'Sources/NexGenVideo/App/FramesAcceptance.swift'
+        evidence = dict(symbols=['FramesAcceptance'], cases=['frames'], blob='a' * 40, reason='Native driver')
+        blob = '100644 blob ' + evidence['blob'] + '\t' + path
+        absent = subprocess.CompletedProcess([], 1, b'', b'')
+        caller = subprocess.CompletedProcess([], 0, b'Tests/Consumer.swift', b'')
+        for results, valid in (([absent, absent], True), ([caller], False), ([absent, caller], False),
+                               ([subprocess.CompletedProcess([], 128, b'', b'failure')], False)):
+            with patch.object(selection, 'git', side_effect=['case "frames":', blob, 'enum FramesAcceptance {}']), \
+                    patch.object(selection.subprocess, 'run', side_effect=results):
+                if valid:
+                    selection.check_native_harness('current', 'original', {path: evidence})
+                else:
+                    with self.assertRaises(ValueError):
+                        selection.check_native_harness('current', 'original', {path: evidence})
+        with patch.object(selection, 'git', side_effect=['case "frames":', blob]), self.assertRaises(ValueError):
+            selection.check_native_harness('current', 'original', {path: dict(evidence, blob='b' * 40)})
 
     def test_select_independent_tests_and_keep_prior_skips_out_of_passes(self):
         phases = self.select()
