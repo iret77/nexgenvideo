@@ -408,6 +408,6 @@ class CoverDialogBindingTests(unittest.TestCase):
 
     def test_recorded_dialog_must_be_a_dialog_uuid(self):
         event = self.decisions()[0]
-        for value in ("cover", event["dialogID"].lower(), None):
+        for value in ("cover", str(_uuid.UUID(int=(1 << 128) - 1)), None):
             event["dialogID"] = value
             self.change_selections(lambda v: v[0].update(subject="dialog:" + str(value))); self.assertFalse(self.check())

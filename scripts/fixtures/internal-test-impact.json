@@ -223,7 +223,7 @@
     "scripts/run_macos_tests.py": "3cd5a5e808ce72222841410bb30f46e05c0225b1",
     "scripts/test_internal_test_selection.py": "8ed990a8b57233270e837e4f769aa19fe1a3548e",
     "scripts/test_native_test_python_workflow.py": "82139f4e215fdf4b51d808cbfe77d9dcb533cca9",
-    "scripts/test_production_cover_owner_evidence.py": "d36123a0625d15b601f812539d867becd3763f71",
+    "scripts/test_production_cover_owner_evidence.py": "7f20f563abbec11daeeb386e33bb25229e45ed96",
     "scripts/test_run_macos_tests.py": "b339be4ff6ad4379eaf351520b2c98eb654b5c4f",
     "scripts/test_swiftpm_dependency_cache.py": "56ef183f71bd27b30cd2b50d262a1c5244523e18"
   },
