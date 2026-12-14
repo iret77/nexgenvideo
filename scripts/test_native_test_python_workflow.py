@@ -62,6 +62,7 @@ class NativeTestPythonWorkflowTests(unittest.TestCase):
             ("diagnostic-acceptance.yml", "ci-app-test"),
             ("diagnostic-acceptance.yml", "ci-app-retained-replay"),
             ("native-acceptance-probes.yml", "owned-child"),
+            ("native-acceptance-probes.yml", "viewer-shortcuts"),
         })
         packaging_callers = {
             "release.yml": {"diagnostic-acceptance"},
