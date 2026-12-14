@@ -268,7 +268,7 @@
       "reason": "Only the acceptance probe reports the expanded flag as text. The button and prompt rendering are identical, and no unit test mounts a prompt probe."
     },
     "Sources/NexGenVideo/App/ArtifactDocumentAcceptance.swift": {
-      "blob": "7dff5f56ec4c1fe0591c1fc1e8c43cb18269ecd9",
+      "blob": "a41354fb5136e40b25cfe29a6ffa19fe680c6c5d",
       "symbols": [
         "notesElements"
       ],

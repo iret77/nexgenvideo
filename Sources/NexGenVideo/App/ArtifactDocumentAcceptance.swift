@@ -105,7 +105,7 @@ enum ArtifactDocumentAcceptance {
                 throw GateBlocked("Reading the documents or displaying the Brief changed its stored values or drafts.")
             }
             let result: [String: Any] = ["scale": scale, "viewport": viewport, "shownModels": shownRows,
-                "mission": "Single release", "mode": "Standard", "notesHeadings": notesHeadings,
+                "mission": "Single release", "mode": "Standard", "notesHeadings": notesHeadings.matches.count,
                 "findings": expectedConcerns.components(separatedBy: "\n"), "shownTimes": expectedTimes,
                 "clickedPassage": ProductionPlanningAcceptanceFixture.actions[1],
                 "passageFrame": ["x": target.minX, "y": target.minY, "width": target.width, "height": target.height],
