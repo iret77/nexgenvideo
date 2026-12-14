@@ -166,44 +166,7 @@ enum ProductionDecisionOwnerAcceptance {
         let detailIDs = batch.payload.items.map { "generation-batch.details." + $0.id }
         for (index, item) in batch.payload.items.enumerated() {
             let id = detailIDs[index]
-            // A lazy request row has no probe until a wheel gesture brings it near the viewport.
-            for _ in 0..<45 {
-                guard let root = sheet.contentView else { throw GateBlocked("The batch sheet closed.") }
-                if WorkspaceUIAcceptance.findProbe(in: root, identifier: id) != nil { break }
-                let list = "generation-batch.list"
-                try await driver.waitForPresentation(of: sheet, control: list)
-                if WorkspaceUIAcceptance.findProbe(in: root, identifier: id) != nil { break }
-                guard let screen = NSScreen.screens.first, root.window === sheet,
-                      let scroll = WorkspaceUIAcceptance.findProbe(in: root, identifier: list)?.enclosingScrollView else {
-                    throw GateBlocked("The batch request list disappeared: " + id)
-                }
-                let clip = scroll.contentView, viewport = clip.visibleRect
-                let visible = detailIDs.indices.filter { position in
-                    guard let row = WorkspaceUIAcceptance.findProbe(in: root, identifier: detailIDs[position]),
-                          row.enclosingScrollView === scroll else { return false }
-                    return row.convert(row.bounds, to: clip).intersects(viewport)
-                }
-                let wheelPoint = ([0.5, 0.25, 0.75] as [CGFloat]).lazy.map { fraction in
-                    NSPoint(x: viewport.midX, y: viewport.minY + viewport.height * fraction)
-                }.first { point in
-                    guard let hit = root.hitTest(clip.convert(point, to: root.superview)) else { return false }
-                    return ProductionVisualSourcesDriver.ownsWheelHit(hit, scroll: scroll)
-                }
-                guard let first = visible.first, let last = visible.last, index < first || index > last,
-                      let wheelPoint else { throw GateBlocked("No visible batch request to scroll from: " + id) }
-                let forward = index > last, before = clip.bounds.minY
-                let amount = Int32(min(72, max(1, viewport.height * 0.125)))
-                let point = sheet.convertPoint(toScreen: clip.convert(wheelPoint, to: nil))
-                try await driver.postWheel(delta: forward ? -amount : amount,
-                    at: CGPoint(x: point.x, y: screen.frame.maxY - point.y), in: sheet)
-                try await driver.wait("wheel towards " + id, seconds: 3) {
-                    let arrived = WorkspaceUIAcceptance.findProbe(in: root, identifier: id)?.enclosingScrollView === scroll
-                    let movement = clip.bounds.minY - before
-                    return arrived || (forward == clip.isFlipped ? movement : -movement) > 0
-                }
-                try driver.record("native batch list scroll", fields: ["id": id, "forward": forward,
-                    "before": before, "after": clip.bounds.minY])
-            }
+            try await driver.realizeLazyControl(id, order: detailIDs, in: sheet)
             try await driver.reveal(id, in: sheet)
             try await driver.click(id, in: sheet)
             try await driver.wait("request details") {

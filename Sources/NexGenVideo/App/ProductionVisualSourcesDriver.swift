@@ -392,6 +392,46 @@ final class ProductionVisualSourcesDriver {
         return direction * Int32(magnitude.rounded(.down))
     }
 
+    // Lazy rows need a wheel approach from a visible neighbour before reveal can measure the target.
+    func realizeLazyControl(_ id: String, order: [String], in target: NSWindow) async throws {
+        guard let index = order.firstIndex(of: id), Set(order).count == order.count else {
+            throw GateBlocked("Unknown or ambiguous list control: " + id)
+        }
+        for _ in 0..<45 {
+            if probe(id, in: target) != nil { return }
+            try await waitForPresentation(of: target)
+            if probe(id, in: target) != nil { return }
+            guard let root = target.contentView, let screen = NSScreen.screens.first else {
+                throw GateBlocked("The native list window closed: " + id)
+            }
+            let realized = order.indices.compactMap { position -> (Int, NSScrollView, Bool)? in
+                guard let row = shownProbe(order[position], root: root, window: target),
+                      let scroll = row.enclosingScrollView else { return nil }
+                return (position, scroll, row.convert(row.bounds, to: scroll.contentView).intersects(scroll.contentView.visibleRect))
+            }
+            let visible = realized.filter { $0.2 }
+            let rows = visible.isEmpty ? realized : visible
+            guard let (first, scroll, _) = rows.first, let last = rows.last?.0,
+                  realized.allSatisfy({ $0.1 === scroll }), index < first || index > last,
+                  let wheelPoint = exposedWheelPoint(in: scroll.contentView, scroll: scroll, root: root, window: target) else {
+                throw GateBlocked("No unambiguous visible neighbour for native scrolling: " + id)
+            }
+            let clip = scroll.contentView, forward = index > last, before = clip.bounds.minY
+            let amount = Int32(min(72, max(1, clip.visibleRect.height / 8)))
+            let point = target.convertPoint(toScreen: clip.convert(wheelPoint, to: nil))
+            try await postWheel(delta: forward ? -amount : amount,
+                at: CGPoint(x: point.x, y: screen.frame.maxY - point.y), in: target)
+            try await wait("wheel towards " + id, seconds: 3) {
+                let movement = clip.bounds.minY - before
+                return self.probe(id, in: target)?.enclosingScrollView === scroll
+                    || (forward == clip.isFlipped ? movement : -movement) > 0
+            }
+            try record("native list scroll", fields: ["id": id, "forward": forward,
+                "before": before, "after": clip.bounds.minY])
+        }
+        guard probe(id, in: target) != nil else { throw GateBlocked("Native scrolling did not reach " + id) }
+    }
+
     func reveal(_ id: String, in target: NSWindow, transaction: UUID? = nil) async throws {
         try await wait("locate " + id) { self.probe(id, in: target) != nil }
         guard let root = target.contentView else { throw GateBlocked("The native content view disappeared.") }
