@@ -398,9 +398,9 @@ final class ProductionVisualSourcesDriver {
             throw GateBlocked("Unknown or ambiguous list control: " + id)
         }
         for _ in 0..<45 {
-            if probe(id, in: target) != nil { return }
+            if settledProbe(id, in: target) != nil { return }
             try await waitForPresentation(of: target)
-            if probe(id, in: target) != nil { return }
+            if settledProbe(id, in: target) != nil { return }
             guard let root = target.contentView, let screen = NSScreen.screens.first else {
                 throw GateBlocked("The native list window closed: " + id)
             }
@@ -423,13 +423,13 @@ final class ProductionVisualSourcesDriver {
                 at: CGPoint(x: point.x, y: screen.frame.maxY - point.y), in: target)
             try await wait("wheel towards " + id, seconds: 3) {
                 let movement = clip.bounds.minY - before
-                return self.probe(id, in: target)?.enclosingScrollView === scroll
+                return self.settledProbe(id, in: target)?.enclosingScrollView === scroll
                     || (forward == clip.isFlipped ? movement : -movement) > 0
             }
             try record("native list scroll", fields: ["id": id, "forward": forward,
                 "before": before, "after": clip.bounds.minY])
         }
-        guard probe(id, in: target) != nil else { throw GateBlocked("Native scrolling did not reach " + id) }
+        guard settledProbe(id, in: target) != nil else { throw GateBlocked("Native scrolling did not reach " + id) }
     }
 
     func reveal(_ id: String, in target: NSWindow, transaction: UUID? = nil) async throws {
