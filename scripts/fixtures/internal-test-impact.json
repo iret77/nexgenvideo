@@ -219,11 +219,11 @@
     ".github/workflows/release.yml": "8bc7b86d1bcf27e25c058056a7979948bf1d996a",
     "scripts/internal_release_tests.py": "78c064113f046451c26613cb9992ea1a396192e8",
     "scripts/internal_test_selection.py": "d8c56ac0c452184fec1f89a4cd8b36cc362d4500",
-    "scripts/production_cover_owner_evidence.py": "dcc770058cab99b24e52508405ea16a542f9c904",
+    "scripts/production_cover_owner_evidence.py": "58127b53546ec5823ed0b4c6620cb86afb622508",
     "scripts/run_macos_tests.py": "3cd5a5e808ce72222841410bb30f46e05c0225b1",
     "scripts/test_internal_test_selection.py": "8ed990a8b57233270e837e4f769aa19fe1a3548e",
     "scripts/test_native_test_python_workflow.py": "82139f4e215fdf4b51d808cbfe77d9dcb533cca9",
-    "scripts/test_production_cover_owner_evidence.py": "826dd181cc3fe8bb06f88034a44b38911972db75",
+    "scripts/test_production_cover_owner_evidence.py": "d36123a0625d15b601f812539d867becd3763f71",
     "scripts/test_run_macos_tests.py": "b339be4ff6ad4379eaf351520b2c98eb654b5c4f",
     "scripts/test_swiftpm_dependency_cache.py": "56ef183f71bd27b30cd2b50d262a1c5244523e18"
   },
@@ -348,6 +348,16 @@
         "filmreview"
       ],
       "reason": "Overview rows are clicked only after their status and frame held still, and a gate is approved only while no phase run holds it, stable before and at Down."
+    },
+    "Sources/NexGenVideo/App/ProductionV2CoverAcceptance.swift": {
+      "blob": "f7b5630e44324c7dc3523f45ff642f81233694d0",
+      "symbols": [
+        "ProductionV2CoverAcceptance"
+      ],
+      "cases": [
+        "filmreview"
+      ],
+      "reason": "Each native cover decision also records the ID of the dialog shown before its answer, so the validator binds the answer subject to it."
     }
   }
 }

@@ -12,8 +12,8 @@ from production_technical_owner_evidence import digest, read, states
 FORMATS = [("square", "1:1", 640, 640), ("landscape", "16:9", 640, 360), ("portrait", "9:16", 360, 640)]
 KEYS = ["square-clean", "landscape-clean", "landscape-typography", "portrait-clean"]
 PROMPT_RECORD = re.compile(r"execution/compiled-prompts/[0-9a-f]{64}\.v1\.json")
-# A generic show_dialog answer names its dialog by the dialog's UUID, written by Swift in upper case.
-DIALOG_SUBJECT = re.compile(r"dialog:[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}")
+# A generic show_dialog is identified by UUID().uuidString, which Swift writes in upper case.
+DIALOG_ID = re.compile(r"[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}")
 MODEL_LABELS = {"fal-ai/flux/schnell": "FLUX.1 [schnell]", "fal-ai/gemini-25-flash-image/edit": "Nano Banana (Gemini 2.5 Flash)"}
 
 
@@ -161,6 +161,10 @@ def validate(native, directory, cover):
         message_ids = set()
         for decision, (_, _, labels, _) in zip(decisions, specs):
             if decision["labels"] != labels: return False
+        # The driver records each shown dialog's own ID before its answer; every decision is its own dialog.
+        dialog_ids = [decision["dialogID"] for decision in decisions]
+        if (not all(isinstance(value, str) and DIALOG_ID.fullmatch(value) for value in dialog_ids)
+            or len(set(dialog_ids)) != len(dialog_ids)): return False
         expected_titles = {decision["messageID"]: spec[3] for decision, spec in zip(decisions, specs)}
         for decision in decisions + wordings:
             raw = read(directory, "cover-evidence/" + decision["turn"]["turnFile"])
@@ -175,8 +179,8 @@ def validate(native, directory, cover):
                 # The answer names its question and its dialog; exactly these four fields, all required.
                 if (not isinstance(selection, dict) or set(selection) != {"label", "values", "questionKey", "subject"}
                     or selection["label"] != expected_titles[decision["messageID"]] or selection["values"] != decision["labels"]
-                    or selection["questionKey"] != decision["section"] or not isinstance(selection["subject"], str)
-                    or not DIALOG_SUBJECT.fullmatch(selection["subject"])): return False
+                    or selection["questionKey"] != decision["section"]
+                    or selection["subject"] != "dialog:" + decision["dialogID"]): return False
             elif message["userPresentation"]["typedText"] != decision["value"]: return False
         expected_reopened = {key + suffix for key in KEYS for suffix in ("-reopened.json", "-reopened.png")}
         if {path.name for path in (directory / "cover-evidence").glob("*-reopened.*")} != expected_reopened: return False

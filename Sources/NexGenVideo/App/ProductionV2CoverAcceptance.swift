@@ -253,7 +253,8 @@ enum ProductionV2CoverAcceptance {
             origin: .inAppChat(sessionID: session), toolUseID: "native-cover-" + UUID().uuidString)
         guard !result.isError else { throw GateBlocked("The genuine cover dialog tool rejected its decision.") }
         try await driver.wait("cover decision visible") { driver.text("agent.dialog.title", in: driver.window) == title }
-        guard let shown = service.pendingDialog?.sections.first(where: { $0.id == section }),
+        // The shown dialog's own identity, recorded before the answer, binds the answer's subject.
+        guard let dialog = service.pendingDialog, let shown = dialog.sections.first(where: { $0.id == section }),
               case .choices(let shownOptions, _) = shown.kind,
               shownOptions.map(\.id) == options.map(\.0), shownOptions.map(\.label) == options.map(\.1),
               shortLabel == nil || shown.shortLabel == shortLabel else {
@@ -274,7 +275,8 @@ enum ProductionV2CoverAcceptance {
             throw GateBlocked("The native cover answer did not reach the actual conversation as its structured choice.")
         }
         let retained = try await ProductionCoverOwnerEvidence.turn(user, output: driver.output)
-        try driver.record("native cover decision", fields: ["section": section, "selected": selected, "labels": labels, "messageID": user.id.uuidString, "turn": retained])
+        try driver.record("native cover decision", fields: ["section": section, "selected": selected, "labels": labels, "messageID": user.id.uuidString, "turn": retained,
+            "dialogID": dialog.id])
         return answer.selections.contains(where: { $0.label == shown.shortLabel && $0.values == labels })
     }
 }

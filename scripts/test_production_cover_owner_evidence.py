@@ -354,7 +354,7 @@ class CoverSelectionIdentityTests(unittest.TestCase):
         self.change_selections(lambda v: v[0].update(questionKey="review")); self.assertFalse(self.check())
 
     def test_subject_must_name_a_dialog_by_its_uuid(self):
-        identifier = str(_uuid.UUID(int=99))
+        identifier = str(_uuid.UUID(int=(1 << 128) - 1))
         for subject in ("dialog:" + identifier, "dialog:" + identifier.upper() + "0", "dialog:", "cover", identifier.upper(), None):
             self.change_selections(lambda v: v[0].update(subject=subject)); self.assertFalse(self.check())
 
@@ -363,3 +363,51 @@ class CoverSelectionIdentityTests(unittest.TestCase):
 
     def test_second_selection_is_rejected(self):
         self.change_selections(lambda v: v.append(dict(v[0]))); self.assertFalse(self.check())
+
+
+_cover_fixture_without_dialog_record = cover_fixture
+
+
+def cover_fixture(directory, native):
+    """The driver records each shown dialog's ID, which its answer then names as its subject."""
+    result = _cover_fixture_without_dialog_record(directory, native)
+    folder = Path(directory) / "cover-evidence"
+    for row in native["interactions"]:
+        if row.get("kind") != "verified-state" or row.get("label") != "native cover decision": continue
+        event = row["evidence"]
+        subject = json.loads((folder / event["turn"]["turnFile"]).read_bytes())["userPresentation"]["choiceRecord"]["selections"][0]["subject"]
+        event["dialogID"] = subject.removeprefix("dialog:")
+    return result
+
+
+class CoverDialogBindingTests(unittest.TestCase):
+    setUp, check, change_selections = (CoverSelectionIdentityTests.setUp, CoverSelectionIdentityTests.check,
+                                       CoverSelectionIdentityTests.change_selections)
+
+    def decisions(self):
+        return [v["evidence"] for v in self.native["interactions"] if v.get("label") == "native cover decision"]
+
+    def test_recorded_dialog_binding_is_accepted(self): self.assertTrue(self.check())
+
+    def test_a_valid_uuid_of_another_dialog_is_rejected(self):
+        other = "dialog:" + self.decisions()[1]["dialogID"]
+        self.change_selections(lambda v: v[0].update(subject=other)); self.assertFalse(self.check())
+
+    def test_an_invented_uuid_is_rejected(self):
+        invented = "dialog:" + str(_uuid.UUID(int=(1 << 127) + 5)).upper()
+        self.change_selections(lambda v: v[0].update(subject=invented)); self.assertFalse(self.check())
+
+    def test_one_dialog_cannot_answer_two_decisions(self):
+        first, second = self.decisions()[:2]
+        second["dialogID"] = first["dialogID"]
+        self.change_selections(lambda v: v[0].update(subject="dialog:" + first["dialogID"]), which=1)
+        self.assertFalse(self.check())
+
+    def test_dialog_record_is_required(self):
+        self.decisions()[0].pop("dialogID"); self.assertFalse(self.check())
+
+    def test_recorded_dialog_must_be_a_dialog_uuid(self):
+        event = self.decisions()[0]
+        for value in ("cover", event["dialogID"].lower(), None):
+            event["dialogID"] = value
+            self.change_selections(lambda v: v[0].update(subject="dialog:" + str(value))); self.assertFalse(self.check())
