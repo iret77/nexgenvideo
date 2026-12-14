@@ -304,7 +304,10 @@ final class ProductionVisualSourcesDriver {
     private func exposedWheelPoint(in clip: NSClipView, scroll: NSScrollView, root: NSView, window: NSWindow,
                                    travel: CGFloat = 0, horizontal: Bool = false) -> NSPoint? {
         let owned = wheelCandidates(in: clip).lazy.filter { self.ownsWheel(at: $0, clip: clip, scroll: scroll, root: root, window: window) }
-        guard travel != 0 else { return owned.first }
+        func marginPoint() -> NSPoint? {
+            wheelMarginCandidates(in: clip).first { ownsWheel(at: $0, clip: clip, scroll: scroll, root: root, window: window) }
+        }
+        guard travel != 0 else { return owned.first ?? marginPoint() }
         let players = playerFrames(in: scroll, clip: clip)
         let sign: CGFloat = travel > 0 ? 1 : -1
         let reach = travel + sign * (horizontal ? clip.bounds.width : clip.bounds.height)
@@ -319,7 +322,7 @@ final class ProductionVisualSourcesDriver {
         }
         let beside = playerGapCandidates(in: clip, players: players, horizontal: horizontal).lazy
             .filter { self.ownsWheel(at: $0, clip: clip, scroll: scroll, root: root, window: window) }
-        return owned.first(where: clear) ?? beside.first(where: clear) ?? owned.first
+        return owned.first(where: clear) ?? beside.first(where: clear) ?? owned.first ?? marginPoint()
     }
 
     // A player spanning every grid column still leaves the strips beside it as a path the player never crosses.
@@ -352,13 +355,17 @@ final class ProductionVisualSourcesDriver {
 
     private func wheelCandidates(in clip: NSClipView) -> [NSPoint] {
         let visible = clip.visibleRect
-        let interior = Self.wheelRows.flatMap { y in
+        return Self.wheelRows.flatMap { y in
             Self.wheelColumns.map { x in NSPoint(x: visible.minX + visible.width * x, y: visible.minY + visible.height * y) }
         }
-        // A nested horizontal strip may leave only the dialog's side padding for vertical scrolling.
+    }
+
+    // A nested horizontal strip may leave only the dialog's side padding for vertical scrolling.
+    private func wheelMarginCandidates(in clip: NSClipView) -> [NSPoint] {
+        let visible = clip.visibleRect
         let inset = AppTheme.Spacing.md / 2
-        guard visible.width > 2 * inset else { return interior }
-        return interior + Self.wheelRows.flatMap { y in
+        guard visible.width > 2 * inset else { return [] }
+        return Self.wheelRows.flatMap { y in
             [visible.minX + inset, visible.maxX - inset].map { x in
                 NSPoint(x: x, y: visible.minY + visible.height * y)
             }
@@ -366,7 +373,7 @@ final class ProductionVisualSourcesDriver {
     }
 
     private func wheelCandidateEvidence(in clip: NSClipView, scroll: NSScrollView, root: NSView, window: NSWindow) -> [[String: Any]] {
-        wheelCandidates(in: clip).map { point in
+        (wheelCandidates(in: clip) + wheelMarginCandidates(in: clip)).map { point in
             var fields: [String: Any] = ["point": [Double(point.x), Double(point.y)], "inBounds": clip.bounds.contains(point)]
             guard let hit = root.hitTest(clip.convert(point, to: root.superview)) else { fields["hit"] = NSNull(); return fields }
             var player = false
