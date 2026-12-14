@@ -145,7 +145,7 @@ class ReleaseTestIsolation(unittest.TestCase):
         path = 'Sources/NexGenVideo/App/' + symbol + '.swift'
         source = ('import AppKit\n@MainActor\nenum ' + symbol + ' {\n'
                   '    static func run(output: URL, scale: Double) async throws -> [String: Any] {\n'
-                  '        try await click()\n        return [:]\n    }\n}\n').encode()
+                  '        try await click()\n        return [:]\n    }\n\n    private static func check() {}\n}\n').encode()
         changed = source.replace(b'click()', b'reveal()')
         for bad in (b'extension Field {}', b'func exposed() {}', b'}', b'#if DEBUG', b'/* hidden */'):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
