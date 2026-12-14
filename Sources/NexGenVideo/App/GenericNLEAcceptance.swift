@@ -40,7 +40,6 @@ enum GenericNLEAcceptance {
                 return abs(host.bounds.width - 960) < 1 && abs(host.bounds.height - 640) < 1
                     && AppTheme.Typography.validatedScale(UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey)) == scale
             }
-            let titleBar = try await titleBarChrome(editor: editor, window: window, driver: driver)
             try await workspace(.media, editor: editor, window: window, driver: driver)
             try await driver.chooseFile(source, in: window, trigger: "media.action.Import")
             try await driver.wait("actual media import", seconds: 30) {
@@ -217,6 +216,19 @@ enum GenericNLEAcceptance {
             lut["nativeSaveAndReopen"] = reopenedLUTSHA == lutSHA && reopenedEditor.timeline == finished
             let persisted = try PipelineDeliveryStore.loadAttempt(id: job.id, dataRoot: reopenedRoot)
             guard persisted == receipt else { throw GateBlocked("The delivery receipt did not survive Save and reopen.") }
+            guard let restoredWindow = reopened.windowControllers.first?.window else {
+                throw GateBlocked("The reopened editing window is unavailable.")
+            }
+            reopened.showWindows()
+            restoredWindow.setContentSize(requestedViewport)
+            restoredWindow.makeKeyAndOrderFront(nil)
+            try await driver.waitForPresentation(of: restoredWindow, requiredViewport: requestedViewport) {
+                restoredWindow.isKeyWindow
+            }
+            if reopenedEditor.workspaceFocus != .production {
+                try await workspace(.production, editor: reopenedEditor, window: restoredWindow, driver: driver)
+            }
+            let titleBar = try await titleBarChrome(editor: reopenedEditor, window: restoredWindow, driver: driver)
             reopened.close(); reopenedClosed = true
             let originalPackageTimeline = try Data(contentsOf: package.appendingPathComponent(Project.timelineFilename))
             lut["legacyRecovery"] = try await NativeLUTRecoveryAcceptance.run(savedProject: package,
@@ -273,27 +285,42 @@ enum GenericNLEAcceptance {
         }
     }
 
+    static var titleBarMouseDown: ((NSEvent) -> Void)?
+
     // Window moves happen in the window server, so only HID input proves title-bar dragging.
     static func titleBarChrome(editor: EditorViewModel, window: NSWindow,
                                driver: ProductionVisualSourcesDriver) async throws -> [String: Any] {
         try await driver.waitForPresentation(of: window)
         let original = window.frame
         guard let viewport = window.contentView?.bounds.size else { throw GateBlocked("The plain editing window has no content.") }
-        var point = try titleBarDragPoint(in: window)
-        if point == nil, let visible = window.screen?.visibleFrame {
-            var wide = original
-            wide.size.width = min(visible.width, original.width + titleBarDragWidening)
-            wide.origin.x = max(visible.minX, min(original.minX, visible.maxX - wide.width))
-            window.setFrame(wide, display: true)
-            try await driver.waitForPresentation(of: window) { window.frame == wide }
-            point = try titleBarDragPoint(in: window)
-        }
-        guard let point else { throw GateBlocked("The title bar shows no empty area to drag at this scale.") }
-        let before = window.frame
         let delta = CGSize(width: 60, height: 40)
-        try await hidDrag(from: point, by: delta, window: window, driver: driver)
+        guard let visible = window.screen?.visibleFrame else { throw GateBlocked("The plain editing window has no screen.") }
+        var start = original
+        if try titleBarDragPoint(in: window) == nil {
+            start.size.width = min(visible.width - delta.width, original.width + titleBarDragWidening)
+        }
+        // Keep both ends of the drag on screen so the window server cannot clamp the measured travel.
+        start.origin.x = floor(visible.midX - (start.width + delta.width) / 2)
+        start.origin.y = ceil(visible.midY - (start.height - delta.height) / 2)
+        guard start.width >= original.width, visible.contains(start),
+              visible.contains(start.offsetBy(dx: delta.width, dy: -delta.height)) else {
+            throw GateBlocked("The screen cannot fit the full title bar drag.")
+        }
+        window.setFrame(start, display: true)
+        try await driver.waitForPresentation(of: window) { window.isKeyWindow && window.frame == start }
+        guard let point = try titleBarDragPoint(in: window) else {
+            throw GateBlocked("The title bar shows no empty area to drag at this scale.")
+        }
+        let before = window.frame
+        try driver.capture("title-bar-start", target: window)
+        try await hidDrag(from: point, by: delta, window: window, driver: driver, titleBar: true)
+        var observed = [String]()
+        defer { try? driver.record("title bar movement", fields: ["before": NSStringFromRect(before),
+            "visibleFrame": NSStringFromRect(visible), "observed": observed]) }
         // Quartz y grows downward, Cocoa y upward; the gesture may start after a few points of travel.
         try await driver.wait("title bar drag moves the window") {
+            let frame = NSStringFromRect(window.frame)
+            if frame != observed.last { observed.append(frame) }
             let moved = CGSize(width: window.frame.minX - before.minX, height: before.minY - window.frame.minY)
             return window.frame.size == before.size
                 && (delta.width - titleBarDragSlop...delta.width + 2).contains(moved.width)
@@ -353,40 +380,105 @@ enum GenericNLEAcceptance {
     }
 
     static func hidDrag(from location: CGPoint, by delta: CGSize, window: NSWindow,
-                        driver: ProductionVisualSourcesDriver) async throws {
+                        driver: ProductionVisualSourcesDriver, titleBar: Bool = false) async throws {
         let transaction = try NativeAcceptancePointer.claim()
         defer { NativeAcceptancePointer.release(transaction) }
         try await ProductionNativeReadingAcceptance.movePointer(to: location, window: window, driver: driver, transaction: transaction)
-        guard let source = CGEventSource(stateID: .combinedSessionState) else { throw GateBlocked("No native event source for the drag.") }
-        let steps = 12
-        var pressed = false
+        guard let screen = NSScreen.screens.first, let root = window.contentView else {
+            throw GateBlocked("The native drag window is unavailable.")
+        }
+        let global = NSPoint(x: location.x, y: screen.frame.maxY - location.y)
+        let local = window.convertPoint(fromScreen: global)
+        let hit = root.hitTest(root.superview?.convert(local, from: nil) ?? local)
+        let tag = Int64.random(in: 1...Int64.max)
+        let number = window.windowNumber
+        let down = titleBar ? DispatchSemaphore(value: 0) : nil
+        var received = false
+        if let down {
+            titleBarMouseDown = { event in
+                guard event.window === window, event.clickCount == 1,
+                      event.cgEvent?.getIntegerValueField(.eventSourceUserData) == tag else { return }
+                received = true
+                down.signal()
+            }
+        }
+        defer { titleBarMouseDown = nil }
+        func record(_ frames: [CGRect]) throws {
+            try driver.record("native HID drag", fields: ["from": [location.x, location.y],
+                "delta": [delta.width, delta.height], "window": number, "hit": hit.map { String(describing: type(of: $0)) } ?? "none",
+                "titleBarMouseDown": received, "serverFrames": frames.map(NSStringFromRect), "after": NSStringFromRect(window.frame)])
+        }
+        guard window.isKeyWindow, NSWindow.windowNumber(at: global, belowWindowWithWindowNumber: 0) == number,
+              !CGEventSource.buttonState(.combinedSessionState, button: .left) else {
+            throw GateBlocked("The native drag no longer owns its starting point.")
+        }
+        // AppKit can track the mouse synchronously until Up, so the poster must run independently.
+        try Task.checkCancellation()
+        let poster = Task.detached {
+            try postDrag(from: location, by: delta, tag: tag, window: number, titleDown: down)
+        }
         do {
-            for step in 0...(steps + 1) {
-                let fraction = CGFloat(min(step, steps)) / CGFloat(steps)
-                let point = CGPoint(x: location.x + delta.width * fraction, y: location.y + delta.height * fraction)
-                let type: CGEventType = step == 0 ? .leftMouseDown : step == steps + 1 ? .leftMouseUp : .leftMouseDragged
-                guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point,
-                                          mouseButton: .left) else { throw GateBlocked("The native drag event is unavailable.") }
-                event.setIntegerValueField(.mouseEventClickState, value: 1)
-                event.post(tap: .cghidEventTap)
-                pressed = type != .leftMouseUp
-                try await Task.sleep(for: .milliseconds(30))
-            }
+            let frames = try await withTaskCancellationHandler {
+                try await poster.value
+            } onCancel: { poster.cancel() }
+            try record(frames)
         } catch {
-            if pressed, let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp,
-                                         mouseCursorPosition: location, mouseButton: .left) {
-                up.post(tap: .cghidEventTap)
-            }
+            try? record([])
             throw error
         }
-        try driver.record("native HID drag", fields: ["from": [location.x, location.y],
-            "delta": [delta.width, delta.height], "window": window.windowNumber])
+    }
+
+    private nonisolated static func postDrag(from location: CGPoint, by delta: CGSize, tag: Int64,
+                                             window: Int, titleDown: DispatchSemaphore?) throws -> [CGRect] {
+        guard let source = CGEventSource(stateID: .combinedSessionState) else { throw GateBlocked("No native event source for the drag.") }
+        let steps = 12
+        var frames: [CGRect] = []
+        var previous = location
+        var pressed = false
+        defer {
+            if pressed, let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp,
+                                         mouseCursorPosition: previous, mouseButton: .left) {
+                up.setIntegerValueField(.eventSourceUserData, value: tag)
+                up.post(tap: .cghidEventTap)
+            }
+        }
+        for step in 0...(steps + 1) {
+            try Task.checkCancellation()
+            let fraction = CGFloat(min(step, steps)) / CGFloat(steps)
+            let point = CGPoint(x: location.x + (delta.width * fraction).rounded(), y: location.y + (delta.height * fraction).rounded())
+            let type: CGEventType = step == 0 ? .leftMouseDown : step == steps + 1 ? .leftMouseUp : .leftMouseDragged
+            guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point,
+                                      mouseButton: .left) else { throw GateBlocked("The native drag event is unavailable.") }
+            event.setIntegerValueField(.eventSourceUserData, value: tag)
+            event.setIntegerValueField(.mouseEventClickState, value: 1)
+            event.setIntegerValueField(.mouseEventDeltaX, value: Int64(point.x - previous.x))
+            event.setIntegerValueField(.mouseEventDeltaY, value: Int64(point.y - previous.y))
+            event.post(tap: .cghidEventTap)
+            pressed = type != .leftMouseUp
+            previous = point
+            if step == 0, let titleDown, titleDown.wait(timeout: .now() + 2) != .success {
+                throw GateBlocked("The title bar did not receive the tagged mouse-down.")
+            }
+            Thread.sleep(forTimeInterval: 0.03)
+            if titleDown != nil, let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(window)) as? [[String: Any]],
+               let raw = rows.first?[kCGWindowBounds as String] as? [String: Any],
+               let bounds = CGRect(dictionaryRepresentation: raw as CFDictionary) {
+                frames.append(bounds)
+            }
+        }
+        return frames
     }
 
     static func hidDoubleClick(at location: CGPoint, window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
         let transaction = try NativeAcceptancePointer.claim()
         defer { NativeAcceptancePointer.release(transaction) }
         try await ProductionNativeReadingAcceptance.movePointer(to: location, window: window, driver: driver, transaction: transaction)
+        try Task.checkCancellation()
+        try await Task.detached { try postDoubleClick(at: location) }.value
+        try driver.record("native HID double-click", fields: ["at": [location.x, location.y], "window": window.windowNumber])
+    }
+
+    private nonisolated static func postDoubleClick(at location: CGPoint) throws {
         guard let source = CGEventSource(stateID: .combinedSessionState) else { throw GateBlocked("No native event source for the double-click.") }
         for click in 1...2 {
             for type in [CGEventType.leftMouseDown, .leftMouseUp] {
@@ -394,10 +486,9 @@ enum GenericNLEAcceptance {
                                           mouseButton: .left) else { throw GateBlocked("The native click event is unavailable.") }
                 event.setIntegerValueField(.mouseEventClickState, value: Int64(click))
                 event.post(tap: .cghidEventTap)
-                try await Task.sleep(for: .milliseconds(40))
+                Thread.sleep(forTimeInterval: 0.04)
             }
         }
-        try driver.record("native HID double-click", fields: ["at": [location.x, location.y], "window": window.windowNumber])
     }
 
     // A real clip drag must move the clip, never the window (background dragging stays off).

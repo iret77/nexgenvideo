@@ -85,9 +85,12 @@ def timeout_for(case):
     # Each backend runs a 34-shot review with preparation, cancellation and a 300-second context stall limit.
     if case == 'hoststates':
         return 1800
+    # Native editing and export precede the rendered adjustment and undo comparisons.
+    if case == 'genericnle':
+        return 1200
     if case in {'modelchoice', 'filmflow', 'analysis', 'ledger', 'captionrevision', 'exportformats', 'aienhanced', 'framecontinuation',
                 'nativeextension', 'animatedstill', 'frames', 'performance', 'performanceroles',
-                'storyboard', 'genericnle'}:
+                'storyboard'}:
         return 600
     if case in {'embeddedtools', 'layeredtimeline', 'timelineediting', 'chronologynegative', 'sanitynegative', 'manualvideomodes',
                 'sourceoperations', 'appnle', 'animationaudio', 'manualgeneration', 'textcaptions'}:
