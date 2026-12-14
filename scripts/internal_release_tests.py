@@ -30,6 +30,11 @@ def dispatch(inputs, producing):
     require(selector == '' if producing else re.fullmatch('[1-9][0-9]*', selector),
             'Select either the original tests or their verified result')
     allowed = set(expected) | {'version', 'verified_pr_run_id', 'internal_release_tests_run_id'}
+    baseline = inputs.get('internal_test_baseline_id', '')
+    if baseline:
+        require(producing and re.fullmatch('[1-9][0-9]*', baseline),
+                'Only a tests-only producer can select an original test baseline')
+        allowed.add('internal_test_baseline_id')
     require(not any(value for key, value in inputs.items() if key not in allowed),
             'Additional release or recovery inputs are not eligible')
     return int(inputs['verified_pr_run_id']), int(selector) if selector else int(os.environ['GITHUB_RUN_ID'])
@@ -84,7 +89,12 @@ def verify_binding(proof, source, run_id, identity):
         require(tested == dict(inputs, **{key: tested[key] for key in ('sourceSHA', 'prRunID', 'checkoutSHA', 'treeSHA')})
                 and retained['comparison'] == verify_delta(tested, inputs),
                 'Sealed Release test comparison differs')
-    verify_suite(proof['suite'], tested['sourceSHA'])
+    if 'selection' in proof['suite']:
+        from internal_test_selection import verify_selected
+        require('carryOver' not in proof, 'Selected tests require the exact verified tree')
+        verify_selected(proof['suite'], tested)
+    else:
+        verify_suite(proof['suite'], tested['sourceSHA'])
 
 
 def completed(job, names):
@@ -123,7 +133,12 @@ def bind(expected, source, run_id):
     else:
         require(original == expected, 'Original Release test inputs differ')
     files, origin = acquire(run, tester, TESTS_RESULT, ({'suite.json'},))
-    verify_suite(files['suite.json'], head)
+    if 'selection' in files['suite.json']:
+        from internal_test_selection import verify_selected
+        require(not extra, 'Selected tests cannot cross another source change')
+        verify_selected(files['suite.json'], original, authenticate=True)
+    else:
+        verify_suite(files['suite.json'], head)
     return {'schema': SCHEMA, 'sourceSHA': source, 'runID': run_id, 'inputs': expected,
             'inputOrigin': dict(inputs, runID=test_id), 'origin': dict(origin, runID=test_id), 'suite': files['suite.json'], **extra}
 
@@ -169,6 +184,9 @@ def main():
                 and os.environ['GITHUB_REF_NAME'] == BASE, 'Verified PR composition differs')
         receipt = verified['originalReceipt']
     expected = test_inputs(receipt, pr_id, test_id, inputs['version'])
+    if producing and inputs.get('internal_test_baseline_id'):
+        from internal_test_selection import prepare
+        write(args.output.with_name('internal-test-plan.json'), prepare(expected, inputs['internal_test_baseline_id']))
     write(args.output, expected if producing else bind(expected, source, run_id))
 
 
