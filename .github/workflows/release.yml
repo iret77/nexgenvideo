@@ -39,9 +39,13 @@ on:
         type: boolean
         default: false
       internal_tests_only:
-        description: Run only the full Release tests on a reviewed PR head for an internal image
+        description: Run Release tests on a reviewed PR head for an internal image
         type: boolean
         default: false
+      internal_test_baseline_id:
+        description: Sealed original run for the reviewed tests-only change selection
+        type: string
+        default: ''
       internal_release_tests_run_id:
         description: Original successful internal test run on the identical verified PR tree
         type: string
@@ -151,6 +155,7 @@ jobs:
           COMPILER_CHECKPOINT_RUN: ${{ inputs.compiler_checkpoint_run_id }}
           INTERNAL_IMAGE_ONLY: ${{ inputs.internal_image_only }}
           INTERNAL_TEST_RUN: ${{ inputs.internal_release_tests_run_id }}
+          INTERNAL_TEST_BASELINE: ${{ inputs.internal_test_baseline_id }}
           DEFER_PRIVATE_AUDIO: ${{ inputs.defer_private_audio }}
           RELEASE_TEST_RUN: ${{ inputs.completed_release_tests_run_id }}
           RELEASE_ENGINE_RUN: ${{ inputs.completed_engine_tests_run_id }}
@@ -165,6 +170,10 @@ jobs:
           PRIOR_PACKAGING_DIGEST: ${{ inputs.prior_packaging_provenance_artifact_sha256 }}
         run: |
           set -euo pipefail
+          if [ -n "${INTERNAL_TEST_BASELINE:-}" ]; then
+            echo "::error::Select a test baseline only on the tests-only PR producer"
+            exit 1
+          fi
           echo "$REL_VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' \
             || { echo "::error::version must be X.Y.Z"; exit 1; }
           if [ -n "${COMPILER_CHECKPOINT_RUN:-}" ] && { [ "$COMPILER_CHECKPOINT_RUN" != 45207102608 ] || [ "${INTERNAL_IMAGE_ONLY:-false}" != true ] || [ -n "${SIGNED_BUILD_RUN:-}${NOTARY_PROGRESS_RUN:-}" ]; }; then
@@ -1340,14 +1349,23 @@ jobs:
         env:
           HOME: ${{ runner.temp }}/nexgenvideo-test-home
           CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
+          INTERNAL_TEST_BASELINE: ${{ inputs.internal_test_baseline_id }}
         run: |
           set -euo pipefail
           export SWIFT_BACKTRACE=enable=yes,interactive=no,demangle=yes,cache=no
+          selection=(--serialize-app-tests)
+          if [ -n "${INTERNAL_TEST_BASELINE:-}" ]; then
+            selection+=(--internal-selection "$RUNNER_TEMP/internal-test-plan.json")
+          fi
           python3 scripts/run_macos_tests.py --cache-path "$NGV_SWIFTPM_CACHE_PATH" \
             -c release --scratch-path "$RUNNER_TEMP/release-tests" --swiftc-flag=-enable-testing \
-            --serialize-app-tests \
+            "${selection[@]}" \
             --evidence "$RUNNER_TEMP/release-test-evidence" 2>&1 | tee release-test.log
-          python3 scripts/verify_swift_test_output.py --log release-test.log --swift-testing-runs 2 --xctest-runs 2
+          if [ -n "${INTERNAL_TEST_BASELINE:-}" ]; then
+            python3 scripts/internal_test_selection.py "$RUNNER_TEMP/release-test-evidence/suite.json" release-test.log
+          else
+            python3 scripts/verify_swift_test_output.py --log release-test.log --swift-testing-runs 2 --xctest-runs 2
+          fi
 
       - name: Record every available native product after success or failure
         if: always()
