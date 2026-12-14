@@ -206,7 +206,7 @@ enum NativeButtonAccessibility {
               }),
               uniqueCGWindow(snapshot.cgWindows, request: snapshot.request),
               snapshot.reportedWindowCount == snapshot.windows.count,
-              snapshot.windows.allSatisfy({ knownWindow($0, pid: snapshot.request.pid) }),
+              snapshot.windows.allSatisfy({ knownWindowEntry($0, pid: snapshot.request.pid) }),
               snapshot.windows.filter({ $0.frame?.matches(snapshot.request.windowFrame) == true }).count == 1,
               snapshot.nodes.allSatisfy({ knownDiscoveryNode($0, pid: snapshot.request.pid) }) else { return [] }
         return snapshot.nodes.filter { node in
@@ -245,7 +245,16 @@ enum NativeButtonAccessibility {
     }
 
     private static func knownWindow(_ node: Node, pid: pid_t) -> Bool {
-        node.pid == pid && node.role == kAXWindowRole && node.frame?.known == true
+        node.role == kAXWindowRole && readableWindowEntry(node, pid: pid)
+    }
+
+    // A hovered control's own tooltip is listed as an app window; it is never a target window.
+    private static func knownWindowEntry(_ node: Node, pid: pid_t) -> Bool {
+        knownWindow(node, pid: pid) || (node.role == "AXHelpTag" && readableWindowEntry(node, pid: pid))
+    }
+
+    private static func readableWindowEntry(_ node: Node, pid: pid_t) -> Bool {
+        node.pid == pid && node.frame?.known == true
             && ["pid", kAXRoleAttribute, kAXPositionAttribute, kAXSizeAttribute]
                 .allSatisfy { node.statuses[$0] == AXError.success.rawValue }
     }
@@ -482,7 +491,7 @@ enum NativeButtonAccessibility {
             let frame = reader.frame(entry, statuses: &statuses)
             result.windows.append(Node(parent: nil, pid: pid ?? 0, role: role, title: nil, label: nil,
                 enabled: nil, frame: frame, statuses: statuses, childTypes: []))
-            guard let observed = result.windows.last, knownWindow(observed, pid: request.pid), reader.available() else {
+            guard let observed = result.windows.last, knownWindowEntry(observed, pid: request.pid), reader.available() else {
                 result.failure = reader.failure ?? "unreadable-AX-window"
                 return result
             }

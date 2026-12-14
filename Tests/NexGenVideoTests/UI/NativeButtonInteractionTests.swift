@@ -3607,3 +3607,29 @@ struct ProductionImageShortcutTests {
         try await driver.wait("Command zero restores Sidebar") { editor.isSidebarPresented == originalSidebar }
     }
 }
+
+extension NativeButtonInteractionTests {
+    @Test func onlyAReadableOwnTooltipMayAccompanyTheTargetWindow() {
+        let tooltip = Query.Frame(CGRect(x: 200, y: 40, width: 200, height: 21))
+        var hovered = snapshot([node()])
+        hovered.windows.append(node(role: "AXHelpTag", frame: tooltip))
+        hovered.reportedWindowCount = 2
+        #expect(Query.buttons(hovered, title: "Undo", inside: probe).count == 1)
+        for role in ["AXSheet", "AXDrawer", kAXUnknownRole] {
+            var value = snapshot([node()])
+            value.windows.append(node(role: role, frame: tooltip))
+            value.reportedWindowCount = 2
+            #expect(Query.buttons(value, title: "Undo", inside: probe).isEmpty)
+        }
+        for attribute in ["pid", kAXRoleAttribute, kAXPositionAttribute, kAXSizeAttribute] {
+            var value = snapshot([node()])
+            value.windows.append(node(role: "AXHelpTag", frame: tooltip, failure: attribute))
+            value.reportedWindowCount = 2
+            #expect(Query.buttons(value, title: "Undo", inside: probe).isEmpty)
+        }
+        var foreign = snapshot([node()])
+        foreign.windows.append(node(role: "AXHelpTag", frame: tooltip, pid: getpid() + 1))
+        foreign.reportedWindowCount = 2
+        #expect(Query.buttons(foreign, title: "Undo", inside: probe).isEmpty)
+    }
+}

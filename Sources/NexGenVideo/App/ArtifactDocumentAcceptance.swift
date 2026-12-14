@@ -90,8 +90,12 @@ enum ArtifactDocumentAcceptance {
             try await driver.reveal("brief.notes.block.1", in: window)
             try driver.visible(["brief.notes.block.1"], in: window)
             guard let content = window.contentView else { throw GateBlocked("The Brief window disappeared.") }
-            let notesHeadings = countNotes(in: content)
-            guard notesHeadings == 1 else { throw GateBlocked("The actual Brief accessibility tree does not contain exactly one Notes heading.") }
+            let notesHeadings = notesElements(in: content)
+            guard notesHeadings.matches.count == 1 else {
+                try driver.record("Brief Notes headings", fields: ["count": notesHeadings.matches.count,
+                    "matches": notesHeadings.matches, "visited": notesHeadings.visited])
+                throw GateBlocked("The actual Brief accessibility tree does not contain exactly one Notes heading.")
+            }
             try driver.capture("brief-notes", target: window)
             let viewport = try ProductionV2OwnerAcceptance.actualViewport(window)
             guard try Data(contentsOf: root.appendingPathComponent("treatment/v1.md")) == treatmentBytes,
@@ -113,16 +117,21 @@ enum ArtifactDocumentAcceptance {
         } catch { driver.failure(error); throw error }
     }
 
-    private static func countNotes(in root: NSView) -> Int {
-        var pending: [any NSAccessibilityProtocol] = [root], visited = Set<ObjectIdentifier>(), count = 0
+    private static func notesElements(in root: NSView) -> (matches: [[String: Any]], visited: Int) {
+        var pending: [any NSAccessibilityProtocol] = [root], visited = Set<ObjectIdentifier>(), matches: [[String: Any]] = []
         while let item = pending.popLast(), visited.count < 8192 {
             guard visited.insert(ObjectIdentifier(item)).inserted else { continue }
             if item.accessibilityRole() == .staticText {
                 let text = item.accessibilityValue() as? String ?? item.accessibilityLabel() ?? item.accessibilityTitle() ?? ""
-                if text.caseInsensitiveCompare("Notes") == .orderedSame { count += 1 }
+                if text.caseInsensitiveCompare("Notes") == .orderedSame {
+                    let frame = item.accessibilityFrame()
+                    matches.append(["text": text, "class": String(describing: type(of: item)),
+                        "screenFrame": [Double(frame.minX), Double(frame.minY), Double(frame.width), Double(frame.height)],
+                        "parentClass": item.accessibilityParent().map { String(describing: type(of: $0)) } ?? "none"])
+                }
             }
             pending += (item.accessibilityChildren() ?? []).compactMap { $0 as? any NSAccessibilityProtocol }
         }
-        return count
+        return (matches, visited.count)
     }
 }

@@ -3411,7 +3411,7 @@ extension WorkspaceUIAcceptance {
             let reading = try recognizedStoryboardText(in: pixels.image, correctingLanguage: false)
             var recognition = reading.evidence
             let identifiers = try NativeIdentifierRecognition.read(pixels.image, capture: region,
-                leading: frame.minX - region.minX, scale: scale)
+                leading: frame.minX - region.minX, scale: scale, label: "Storyboard settings")
             recognition["identifierRecognition"] = identifiers.evidence
             recognition["input"] = inputName + ".png"
             recognition["frame"] = frameDescription(frame)

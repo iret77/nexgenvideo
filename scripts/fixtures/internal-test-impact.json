@@ -80,15 +80,18 @@
       ]
     },
     "Tests/NexGenVideoTests/UI/NativeButtonInteractionTests.swift": {
-      "blob": "a0ca2fc9743c4afe9a963f92cf00ba3e60c532c9",
+      "blob": "27754f1c7c92442f029c0963dd6072bcf3f0d387",
       "symbols": [
-        "ProductionImageShortcutTests"
+        "ProductionImageShortcutTests",
+        "onlyAReadableOwnTooltipMayAccompanyTheTargetWindow"
       ],
-      "reason": "Append a new suite without changing any prior declaration or shared fixture.",
+      "reason": "Append new test declarations after every prior declaration without changing a shared fixture.",
       "suites": [
+        "NativeButtonInteractionTests",
         "ProductionImageShortcutTests"
       ],
       "adds": [
+        "NexGenVideoTests.NativeButtonInteractionTests/onlyAReadableOwnTooltipMayAccompanyTheTargetWindow()/NativeButtonInteractionTests.swift:3612:6",
         "NexGenVideoTests.ProductionImageShortcutTests/commandZeroFitsInViewerAndTogglesSidebarAfterDismissal()/NativeButtonInteractionTests.swift:3554:6"
       ]
     },
@@ -125,6 +128,46 @@
       "tests": [
         "NexGenVideoTests.NativePointerInteractionTests/viewportWidthPreservesFieldAndNativeWheelAcrossScrollerStyles()/NativeButtonInteractionTests.swift:1517:6"
       ]
+    },
+    "Sources/NexGenVideo/App/NativeButtonAccessibility.swift": {
+      "blob": "45f1ab94c9ca859b148eaedd4662b46d613f1af4",
+      "symbols": [
+        "knownWindowEntry",
+        "readableWindowEntry"
+      ],
+      "testReferences": [
+        "NativeButtonAccessibility"
+      ],
+      "testFiles": [
+        "Tests/NexGenVideoTests/UI/NativeButtonInteractionTests.swift"
+      ],
+      "suites": [
+        "NativeButtonInteractionTests"
+      ],
+      "reason": "The public AX window inventory also accepts a fully readable own AXHelpTag as a non-target window. Window qualification is covered by the NativeButtonInteractionTests suite."
+    },
+    "Sources/NexGenVideo/Agent/Panel/ChatHistoryList.swift": {
+      "blob": "11d9d19e4dce8793aa8e859275ba8b29d432f062",
+      "symbols": [
+        "contentShape",
+        "onSelect"
+      ],
+      "testReferences": [
+        "selectSession"
+      ],
+      "testFiles": [
+        "Tests/NexGenVideoTests/Agent/ChatSessionStoreTests.swift"
+      ],
+      "suites": [
+        "ChatSessionStoreTests"
+      ],
+      "exclusions": {
+        "Tests/NexGenVideoTests/Generation/CostGuardTests.swift": {
+          "blob": "5b25a0d10d9938cd1c69bcf46a260b80f5a1591c",
+          "reason": "Switches sessions only to scope paid-render approvals and never reaches the Sessions row."
+        }
+      },
+      "reason": "Only the hit area of the Sessions row moves onto its label. No unit test mounts the row. ChatSessionStoreTests covers the selection it triggers, and native storyboard, corefilmreview and filmreview click the row."
     }
   },
   "reviewedTooling": {
@@ -173,14 +216,14 @@
       "reason": "The real application menu is installed temporarily for native typed References inspection."
     },
     "Sources/NexGenVideo/App/ProductionFramesOwnerAcceptance.swift": {
-      "blob": "1bb0ea2cae7e6e2f789a0c619aeaebde2f157183",
+      "blob": "4c65ff8f35323cbc4f3f7b4a9cca003a0c03e9ca",
       "symbols": [
         "ProductionFramesOwnerAcceptance"
       ],
       "cases": [
         "frames"
       ],
-      "reason": "The isolated Frames scenario supplies its discovered catalog to the package validator."
+      "reason": "The isolated Frames scenario supplies its discovered catalog to the package validator and reads the suspended batch result as a tool result."
     },
     "Sources/NexGenVideo/App/ProductionV2GenerationAcceptance.swift": {
       "blob": "d0322a6a46cb070ba404ba8aac2ce5fee0a067e5",
@@ -193,7 +236,7 @@
       "reason": "Only the Frames driver passes an explicit shared catalog. Other callers still create a private catalog."
     },
     "Sources/NexGenVideo/App/WorkspaceUIAcceptance.swift": {
-      "blob": "337441e64dbb6a5a7f29454e8fe7597c5c8f7a01",
+      "blob": "d117653360464478554f55bf12333e8000b71ae3",
       "symbols": [
         "captureLegacyLocationMapping"
       ],
@@ -203,14 +246,14 @@
       "reason": "Only captureLegacyLocationMapping reads the optical identifier evidence. Unit fixtures use unchanged probe and pointer helpers."
     },
     "Sources/NexGenVideo/App/NativeIdentifierRecognition.swift": {
-      "blob": "8c4b4c0bf176fc5ca1edf93b27fa8ea522bcc727",
+      "blob": "2e936180ce30046749bd577fccc54bcf11d322d2",
       "symbols": [
         "NativeIdentifierRecognition"
       ],
       "cases": [
         "planning"
       ],
-      "reason": "Only native location mapping reads the captured monospaced identifier rows."
+      "reason": "Only native location mapping reads the captured label and monospaced identifier rows glyph by glyph."
     },
     "Sources/NexGenVideo/Inspector/Components/AssetProvenanceSection.swift": {
       "blob": "3ba5603240679dc085c823a701bb38a710ce5e24",
@@ -223,6 +266,16 @@
         "filmreview"
       ],
       "reason": "Only the acceptance probe reports the expanded flag as text. The button and prompt rendering are identical, and no unit test mounts a prompt probe."
+    },
+    "Sources/NexGenVideo/App/ArtifactDocumentAcceptance.swift": {
+      "blob": "7dff5f56ec4c1fe0591c1fc1e8c43cb18269ecd9",
+      "symbols": [
+        "notesElements"
+      ],
+      "cases": [
+        "planning"
+      ],
+      "reason": "Only the Brief Notes heading check records its matched accessibility elements when it fails."
     }
   }
 }

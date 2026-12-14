@@ -171,10 +171,11 @@ enum ProductionFramesOwnerAcceptance {
         let plan = try await PipelineProductionPromptCompiler.framePlan(shotID: shotID, modelID: imageModel, dataRoot: root, catalog: generation.catalog, frameRole: role)
         let referenceBytes = try await Task.detached { try plan.bindings.map { try Data(contentsOf: ProjectLocalFile.requireHash($0.sha256, at: $0.path, dataRoot: root)) } }.value
         try MusicvideoGenerationHTTP.installFrameImage(endpoint: imageModel, output: image, referenceCount: referenceBytes.count)
-        _ = try await tool("prepare_generation_batch", args: ["requestID": UUID().uuidString,
+        _ = try await ProductionStoryboardGenerationAcceptance.result("prepare_generation_batch", args: ["requestID": UUID().uuidString,
             "items": [["tool": "generate_image", "purpose": "Generate the exact planned " + role + " frame",
                 "request": ["prompt": prompt, "compileToken": token, "shotId": shotID, "model": imageModel,
-                    "aspectRatio": "16:9", "numImages": 1, "name": "Isolated provider · " + role + " frame"]]]], context: context)
+                    "aspectRatio": "16:9", "numImages": 1, "name": "Isolated provider · " + role + " frame"]]]],
+            context: context, session: session)
         guard let batch = editor.generationBatchCoordinator.pending, let item = batch.payload.items.first,
               batch.payload.phase == "frames", batch.payload.items.count == 1,
               item.package.payload.generationInput.frameReferencePlan == plan,
