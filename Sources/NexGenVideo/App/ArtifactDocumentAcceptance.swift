@@ -100,11 +100,14 @@ enum ArtifactDocumentAcceptance {
                 notesReads += 1
                 notesComplete = notesRead.snapshot.map(NativeButtonAccessibility.qualified) ?? false
                 notesReadable = notesRead.snapshot.map(NativeButtonAccessibility.staticTextsReadable) ?? false
-                notesHeadings = notesRead.snapshot.map { NativeButtonAccessibility.staticTexts($0, text: "Notes") } ?? []
-                if notesComplete && notesHeadings.count == 1 { break }
+                // Only an unusable read is repeated; the first complete, readable read decides the count.
+                if notesComplete && notesReadable {
+                    notesHeadings = notesRead.snapshot.map { NativeButtonAccessibility.staticTexts($0, text: "Notes") } ?? []
+                    break
+                }
                 try await Task.sleep(for: .milliseconds(50))
             } while ProcessInfo.processInfo.systemUptime < notesDeadline
-            let notesFound = notesComplete && notesHeadings.count == 1
+            let notesFound = notesComplete && notesReadable && notesHeadings.count == 1
             var notesFields: [String: Any] = ["count": notesHeadings.count, "matches": notesHeadings.map(\.evidence),
                 "visited": notesRead.snapshot?.nodes.count ?? 0, "complete": notesComplete,
                 "staticTextsReadable": notesReadable, "reads": notesReads, "found": notesFound,
