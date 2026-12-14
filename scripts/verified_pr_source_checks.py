@@ -162,12 +162,7 @@ def test_completion(raw):
     return {"tests": counts[0], "summary": finals[0]}
 
 
-def prepare(run_id, root):
-    require(run_id > 0 and os.environ["GITHUB_REPOSITORY"] == REPOSITORY, "Invalid original run or repository")
-    head = os.environ["GITHUB_SHA"]
-    require(git("rev-parse", "HEAD") == head and not git("status", "--porcelain", "--untracked-files=no"),
-            "Core source checkout differs")
-    root.mkdir(parents=True, exist_ok=False)
+def original_checks(run_id):
     run = api(f"actions/runs/{run_id}")
     jobs = api(f"actions/runs/{run_id}/attempts/1/jobs?per_page=100")
     job = verify_run_identity(run, jobs, run_id)
@@ -180,6 +175,16 @@ def prepare(run_id, root):
     raw = read_api(f"actions/artifacts/{artifact['id']}/zip", 100_000)
     receipt = original_receipt(artifact, raw, run)
     step_proof = verify_steps(job, receipt)
+    return run, jobs, job, artifact, raw, receipt, step_proof
+
+
+def prepare(run_id, root):
+    require(run_id > 0 and os.environ["GITHUB_REPOSITORY"] == REPOSITORY, "Invalid original run or repository")
+    head = os.environ["GITHUB_SHA"]
+    require(git("rev-parse", "HEAD") == head and not git("status", "--porcelain", "--untracked-files=no"),
+            "Core source checkout differs")
+    root.mkdir(parents=True, exist_ok=False)
+    run, jobs, job, artifact, raw, receipt, step_proof = original_checks(run_id)
     pr = api(f"pulls/{receipt['pullRequest']}")
     commit = api(f"git/commits/{receipt['checkoutSHA']}")
     verify_tree(receipt, pr, commit, head, git("rev-parse", "HEAD^{tree}"), os.environ["GITHUB_REF_NAME"])

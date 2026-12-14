@@ -38,6 +38,14 @@ on:
         description: Prepare a private test image with runtime and GUI acceptance pending
         type: boolean
         default: false
+      internal_tests_only:
+        description: Run only the full Release tests on a reviewed PR head for an internal image
+        type: boolean
+        default: false
+      internal_release_tests_run_id:
+        description: Original successful internal test run on the identical verified PR tree
+        type: string
+        default: ''
       defer_private_audio:
         description: "Keep private audio pending while producing an unpublished candidate; requires artifact_only and dry_run"
         type: boolean
@@ -116,6 +124,7 @@ permissions: {}
 
 jobs:
   release-gate:
+    if: inputs.internal_tests_only == false
     env:
       GH_TOKEN: ${{ github.token }}
     runs-on: macrunner
@@ -124,6 +133,7 @@ jobs:
       publication-resumed: ${{ steps.publication-state.outputs.resumed }}
       pipeline: ${{ steps.pipeline.outputs.pipeline }}
       expected-build: ${{ steps.expected-build.outputs.build }}
+      test-proof: ${{ steps.internal-proof.outputs.artifact-digest }}
       restored-build-run: ${{ steps.prior-notary.outputs.build_run_id }}
       product-source-sha: ${{ steps.retained-product.outputs.product_source_sha || github.sha }}
     permissions:
@@ -140,6 +150,7 @@ jobs:
           COMPILED_APP_TARGETS: ${{ inputs.compiled_app_targets_json }}
           COMPILER_CHECKPOINT_RUN: ${{ inputs.compiler_checkpoint_run_id }}
           INTERNAL_IMAGE_ONLY: ${{ inputs.internal_image_only }}
+          INTERNAL_TEST_RUN: ${{ inputs.internal_release_tests_run_id }}
           DEFER_PRIVATE_AUDIO: ${{ inputs.defer_private_audio }}
           RELEASE_TEST_RUN: ${{ inputs.completed_release_tests_run_id }}
           RELEASE_ENGINE_RUN: ${{ inputs.completed_engine_tests_run_id }}
@@ -160,9 +171,15 @@ jobs:
             echo "::error::Compiler recovery requires its original producer and an internal build"
             exit 1
           fi
+          if [ -n "${INTERNAL_TEST_RUN:-}" ]; then
+            if [ "${INTERNAL_IMAGE_ONLY:-false}" != true ] || ! [[ "$INTERNAL_TEST_RUN" =~ ^[1-9][0-9]*$ ]] || [ -n "${COMPILER_CHECKPOINT_RUN:-}${SIGNED_BUILD_RUN:-}${NOTARY_PROGRESS_RUN:-}" ]; then
+              echo "::error::Retained internal tests require a new internal image and an original test run"
+              exit 1
+            fi
+          fi
           if [ "${INTERNAL_IMAGE_ONLY:-false}" = true ]; then
             if [ -n "${COMPILED_APP_TARGETS:-}${RETAINED_PRODUCT_SOURCE:-}${RELEASE_TEST_RUN:-}${RELEASE_ENGINE_RUN:-}" ]; then
-              echo "::error::Internal images require fresh product sources and their release tests"
+              echo "::error::Internal images require fresh product sources and the full Release suite"
               exit 1
             fi
             if [ "$ARTIFACT_ONLY" != true ] || [ "$DRY_RUN" != true ] || [ "$DEFER_PRIVATE_AUDIO" = true ] || [ -z "$VERIFIED_PR_RUN" ] || [ "$GITHUB_REF_NAME" != iret77/rc-delivery-base-795 ]; then
@@ -225,6 +242,8 @@ jobs:
           fetch-depth: 0
 
       - uses: ./.github/actions/setup-macos-source
+      - uses: ./.github/actions/setup-xcode-27
+        if: inputs.internal_release_tests_run_id != ''
       - name: Derive the expected build number from the source tree
         id: expected-build
         run: |
@@ -328,6 +347,22 @@ jobs:
         run: |
           python3 scripts/verified_pr_source_checks.py prepare --run-id "$VERIFIED_PR_RUN" \
             --output "$RUNNER_TEMP/release-pr-source"
+
+      - name: Verify the original internal Release test run against the merged PR
+        if: inputs.internal_release_tests_run_id != ''
+        run: |
+          python3 scripts/internal_release_tests.py bind --source "$RUNNER_TEMP/release-pr-source/receipt.json" \
+            --output "$RUNNER_TEMP/internal-tests.json"
+
+      - name: Retain the verified internal Release test binding
+        id: internal-proof
+        if: inputs.internal_release_tests_run_id != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: internal-test-binding
+          path: ${{ runner.temp }}/internal-tests.json
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Bind retained product packaging
         id: retained-product
@@ -1175,7 +1210,7 @@ jobs:
 
   release-tests:
     needs: release-gate
-    if: ${{ !cancelled() && needs.release-gate.result == 'success' && needs.release-gate.outputs.pipeline == 'parallel' && needs.release-gate.outputs.publication-resumed != 'true' }}
+    if: ${{ !cancelled() && ((inputs.internal_tests_only && needs.release-gate.result == 'skipped') || (inputs.internal_release_tests_run_id == '' && needs.release-gate.result == 'success' && needs.release-gate.outputs.pipeline == 'parallel' && needs.release-gate.outputs.publication-resumed != 'true')) }}
     # Native tests run on the second macrunner VM while the release job signs and notarizes.
     runs-on: macrunner
     timeout-minutes: 120
@@ -1190,7 +1225,14 @@ jobs:
       - uses: ./.github/actions/setup-native-test-python
       - uses: ./.github/actions/setup-xcode-27
 
+      - name: Bind original internal test inputs
+        if: inputs.internal_tests_only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/internal_release_tests.py record --output "$RUNNER_TEMP/internal-test-inputs.json"
+
       - name: Build file dialog XCTest
+        if: inputs.internal_tests_only == false
         uses: ./.github/actions/file-dialog-products
         with:
           mode: build
@@ -1359,6 +1401,15 @@ jobs:
           retention-days: 14
 
 
+      - name: Retain original internal test inputs
+        if: inputs.internal_tests_only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: internal-test-inputs
+          path: ${{ runner.temp }}/internal-test-inputs.json
+          if-no-files-found: error
+          retention-days: 14
+
   release:
     env:
       GH_TOKEN: ${{ github.token }}
@@ -1391,6 +1442,12 @@ jobs:
 
       - uses: ./.github/actions/setup-native-test-python
       - uses: ./.github/actions/setup-xcode-27
+
+      - name: Build file dialog XCTest
+        if: inputs.internal_release_tests_run_id != ''
+        uses: ./.github/actions/file-dialog-products
+        with:
+          mode: build
 
       - name: Bind retained product before signing credentials
         if: inputs.retained_product_source_sha != ''
@@ -2541,7 +2598,7 @@ jobs:
 
   candidate-seal:
     needs: [release-gate, release-tests, release]
-    if: ${{ !cancelled() && needs.release-gate.result == 'success' && needs.release.result == 'success' && (needs.release-tests.result == 'success' || (needs.release-tests.result == 'skipped' && needs.release-gate.outputs.pipeline != 'parallel')) }}
+    if: ${{ !cancelled() && needs.release-gate.result == 'success' && needs.release.result == 'success' && (needs.release-tests.result == 'success' || (needs.release-tests.result == 'skipped' && (needs.release-gate.outputs.pipeline != 'parallel' || (inputs.internal_image_only && inputs.internal_release_tests_run_id != '' && needs.release-gate.outputs.test-proof != '')))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -2551,6 +2608,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Seal the signed product with its native Release tests
         env:
+          INTERNAL_TEST_RUN: ${{ inputs.internal_release_tests_run_id }}
+          INTERNAL_TEST_PROOF: ${{ needs.release-gate.outputs.test-proof }}
+          INTERNAL_PR_RUN: ${{ inputs.verified_pr_run_id }}
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/candidate_seal.py --output "$RUNNER_TEMP/candidate-seal"
       - name: Retain the candidate seal
