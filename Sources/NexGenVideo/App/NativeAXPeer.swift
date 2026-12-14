@@ -169,7 +169,7 @@ enum NativeAXPeer {
         }
         func node(_ value: Any?) throws {
             let value = try shape(value, required: ["pid", "statuses", "childTypes"],
-                optional: ["parent", "role", "title", "label", "enabled", "frame", "scopeExclusion", "chromeMatches"])
+                optional: ["parent", "role", "title", "label", "enabled", "frame", "scopeExclusion", "chromeMatches", "value"])
             if let value = value["frame"] { try frame(value) }
             if let matches = value["chromeMatches"] {
                 guard let matches = matches as? [String], matches.count <= 7,

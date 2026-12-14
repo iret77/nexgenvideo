@@ -303,3 +303,63 @@ class CoverEvidenceTests(unittest.TestCase):
     def test_extra_reopened_artifact_is_rejected(self):
         (self.root / "cover-evidence/unknown-reopened.json").write_bytes(b"{}")
         self.assertFalse(self.check())
+
+
+import uuid as _uuid
+
+_cover_fixture_without_question_identity = cover_fixture
+
+
+def cover_fixture(directory, native):
+    """Structured dialog answers also name their question key and their dialog, as the app records them."""
+    result = _cover_fixture_without_question_identity(directory, native)
+    folder = Path(directory) / "cover-evidence"
+    decisions = [row["evidence"] for row in native["interactions"]
+                 if row.get("kind") == "verified-state" and row.get("label") == "native cover decision"]
+    for index, event in enumerate(decisions):
+        path = folder / event["turn"]["turnFile"]
+        value = json.loads(path.read_bytes())
+        value["userPresentation"]["choiceRecord"]["selections"][0].update(
+            questionKey=event["section"], subject="dialog:" + str(_uuid.UUID(int=index + 1)).upper())
+        raw = data(value); path.write_bytes(raw); event["turn"]["turnSHA256"] = digest(raw)
+    return result
+
+
+class CoverSelectionIdentityTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name); self.native = {"interactions": [], "screenshots": []}
+        self.cover = cover_fixture(self.root, self.native)
+
+    def check(self): return validate(self.native, self.root, self.cover)
+
+    def change_selections(self, change, which=0):
+        event = [v["evidence"] for v in self.native["interactions"] if v.get("label") == "native cover decision"][which]
+        path = self.root / "cover-evidence" / event["turn"]["turnFile"]
+        value = json.loads(path.read_bytes()); change(value["userPresentation"]["choiceRecord"]["selections"])
+        raw = data(value); path.write_bytes(raw); event["turn"]["turnSHA256"] = digest(raw)
+
+    def test_recorded_question_and_dialog_are_accepted(self): self.assertTrue(self.check())
+
+    def test_selection_without_question_and_dialog_is_rejected(self):
+        self.change_selections(lambda v: (v[0].pop("questionKey"), v[0].pop("subject"))); self.assertFalse(self.check())
+
+    def test_question_key_is_required(self):
+        self.change_selections(lambda v: v[0].pop("questionKey")); self.assertFalse(self.check())
+
+    def test_subject_is_required(self):
+        self.change_selections(lambda v: v[0].pop("subject"), which=-1); self.assertFalse(self.check())
+
+    def test_question_key_must_name_the_decided_section(self):
+        self.change_selections(lambda v: v[0].update(questionKey="review")); self.assertFalse(self.check())
+
+    def test_subject_must_name_a_dialog_by_its_uuid(self):
+        identifier = str(_uuid.UUID(int=99))
+        for subject in ("dialog:" + identifier, "dialog:" + identifier.upper() + "0", "dialog:", "cover", identifier.upper(), None):
+            self.change_selections(lambda v: v[0].update(subject=subject)); self.assertFalse(self.check())
+
+    def test_unreviewed_selection_field_is_rejected(self):
+        self.change_selections(lambda v: v[0].update(userText="Square")); self.assertFalse(self.check())
+
+    def test_second_selection_is_rejected(self):
+        self.change_selections(lambda v: v.append(dict(v[0]))); self.assertFalse(self.check())

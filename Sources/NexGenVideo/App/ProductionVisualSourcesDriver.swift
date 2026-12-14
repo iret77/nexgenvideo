@@ -413,10 +413,14 @@ final class ProductionVisualSourcesDriver {
         guard let index = order.firstIndex(of: id), Set(order).count == order.count else {
             throw GateBlocked("Unknown or ambiguous list control: " + id)
         }
+        // A wheel step keeps the clip moving after the row appears; callers measure only a settled list.
+        func presented() async throws {
+            try await waitForPresentation(of: target, control: id)
+        }
         for _ in 0..<45 {
-            if settledProbe(id, in: target) != nil { return }
+            if settledProbe(id, in: target) != nil { try await presented(); return }
             try await waitForPresentation(of: target)
-            if settledProbe(id, in: target) != nil { return }
+            if settledProbe(id, in: target) != nil { try await presented(); return }
             guard let root = target.contentView, let screen = NSScreen.screens.first else {
                 throw GateBlocked("The native list window closed: " + id)
             }
@@ -446,6 +450,7 @@ final class ProductionVisualSourcesDriver {
                 "before": before, "after": clip.bounds.minY])
         }
         guard settledProbe(id, in: target) != nil else { throw GateBlocked("Native scrolling did not reach " + id) }
+        try await presented()
     }
 
     func reveal(_ id: String, in target: NSWindow, transaction: UUID? = nil) async throws {
@@ -1077,14 +1082,7 @@ final class ProductionVisualSourcesDriver {
         var evidence: [String: Any] = ["kind": "button-accessibility", "id": id, "item": title, "window": target.windowNumber]
         guard target.isKeyWindow, let root = target.contentView, let view = probe(id, in: target),
               view.window === target, fullyVisible(view, root: root), let screen = NSScreen.screens.first else { return ([], evidence) }
-        let windowFrame = target.frame
-        let publicWindow = NSRect(x: windowFrame.minX, y: screen.frame.maxY - windowFrame.maxY,
-                                  width: windowFrame.width, height: windowFrame.height)
-        let contentScreen = target.convertToScreen(root.convert(root.bounds, to: nil))
-        let publicContent = NSRect(x: contentScreen.minX, y: screen.frame.maxY - contentScreen.maxY,
-                                   width: contentScreen.width, height: contentScreen.height)
-        let request = NativeButtonAccessibility.Request(pid: getpid(), windowNumber: target.windowNumber,
-            windowFrame: .init(publicWindow), contentFrame: .init(publicContent))
+        let (request, windowFrame, contentScreen) = publicAccessibilityRequest(target, root: root, screen: screen)
         let snapshot: NativeButtonAccessibility.Snapshot
         do {
             let result = try await NativeAXPeer.withSession { session in
@@ -1125,6 +1123,51 @@ final class ProductionVisualSourcesDriver {
         evidence["elements"] = observed
         evidence["probeBounds"] = rect(view.bounds)
         return (snapshot.complete ? frames : [], evidence)
+    }
+
+    private func publicAccessibilityRequest(_ target: NSWindow, root: NSView, screen: NSScreen)
+        -> (request: NativeButtonAccessibility.Request, windowFrame: NSRect, contentScreen: NSRect) {
+        let windowFrame = target.frame
+        let publicWindow = NSRect(x: windowFrame.minX, y: screen.frame.maxY - windowFrame.maxY,
+                                  width: windowFrame.width, height: windowFrame.height)
+        let contentScreen = target.convertToScreen(root.convert(root.bounds, to: nil))
+        let publicContent = NSRect(x: contentScreen.minX, y: screen.frame.maxY - contentScreen.maxY,
+                                   width: contentScreen.width, height: contentScreen.height)
+        let request = NativeButtonAccessibility.Request(pid: getpid(), windowNumber: target.windowNumber,
+            windowFrame: .init(publicWindow), contentFrame: .init(publicContent))
+        return (request, windowFrame, contentScreen)
+    }
+
+    /// Reads the window's public accessibility tree out of process, starting from its AX window element.
+    /// The snapshot is nil when the reader failed or the window moved or changed its content view during the read.
+    func publicAccessibility(of target: NSWindow) async -> (snapshot: NativeButtonAccessibility.Snapshot?, evidence: [String: Any]) {
+        var evidence: [String: Any] = ["kind": "public-accessibility", "window": target.windowNumber]
+        guard target.isVisible, let root = target.contentView, let screen = NSScreen.screens.first else {
+            evidence["failure"] = "window-unavailable"
+            return (nil, evidence)
+        }
+        let (request, windowFrame, contentScreen) = publicAccessibilityRequest(target, root: root, screen: screen)
+        let snapshot: NativeButtonAccessibility.Snapshot
+        do {
+            let result = try await NativeAXPeer.withSession { session in
+                await NativeButtonAccessibility.read(request, using: session)
+            }
+            snapshot = result.0
+            evidence["readerLifecycle"] = result.1.evidence
+        } catch {
+            evidence["readerFailure"] = String(describing: error)
+            return (nil, evidence)
+        }
+        evidence["publicAX"] = snapshot.evidence
+        evidence["visited"] = snapshot.nodes.count
+        evidence["truncated"] = !snapshot.complete
+        evidence["failure"] = snapshot.failure as Any? ?? NSNull()
+        guard target.isVisible, target.frame == windowFrame, target.contentView === root,
+              target.convertToScreen(root.convert(root.bounds, to: nil)) == contentScreen else {
+            evidence["failure"] = "window-changed-during-read"
+            return (nil, evidence)
+        }
+        return (snapshot, evidence)
     }
 
     func drag(_ id: String, from start: NSPoint, to end: NSPoint, in target: NSWindow) async throws {

@@ -81,6 +81,13 @@ enum ProductionV2PlanningAcceptance {
     static func clickOverviewRow(_ phase: String, in window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
         let id = "pipeline.overview.select." + phase
         try await driver.wait("Workflow overview lists " + phase, seconds: 30) { driver.text(id, in: window) != nil }
+        // A phase change re-lays out the overview rows; approach only a row whose status and frame held still.
+        var shownStatus = driver.text(id, in: window)
+        try await driver.waitForPresentation(of: window, control: id) {
+            let status = driver.text(id, in: window)
+            defer { shownStatus = status }
+            return status != nil && status == shownStatus
+        }
         try await driver.click(id, in: window, enabled: false)
     }
 
@@ -107,17 +114,22 @@ enum ProductionV2PlanningAcceptance {
             }
             try await driver.click("agent.gate.show-phase", in: driver.window)
         }
-        try await driver.wait("ready native approval " + phase) {
+        // A phase run (such as a review surface reloading after a state revision) holds the gate disabled until it ends.
+        func approvalReady() -> Bool {
             context.editor.agentService.pendingGateApproval?.id == approval.id && context.editor.shownProductionPhase == phase
                 && driver.text("agent.gate.decline", in: driver.window) == "Later"
                 && driver.state("agent.gate.approve", in: driver.window) == true
                 && driver.state("agent.gate.changes", in: driver.window) == true
                 && WorkspaceUIAcceptance.probeFrame(identifier: "agent.gate.show-phase", in: driver.window) == nil
+                && !busy(context.editor)
         }
+        try await driver.wait("ready native approval " + phase) { approvalReady() }
         try await driver.reveal("agent.gate.approve", in: driver.window)
+        // Every sample of the stability window must see the gate ready; the Down is refused if it changed since.
+        try await driver.waitForPresentation(of: driver.window, control: "agent.gate.approve", ready: approvalReady)
         try driver.visible(["agent.gate.decline", "agent.gate.approve"], in: driver.window)
         try driver.capture("approve-" + phase, target: driver.window)
-        try await driver.click("agent.gate.approve", in: driver.window)
+        try await driver.click("agent.gate.approve", in: driver.window, preDown: approvalReady)
         try await driver.wait("approved " + phase) {
             context.editor.agentService.pendingGateApproval == nil
                 && context.editor.projectState?.phases.first(where: { $0.phase == phase })?.approved == true

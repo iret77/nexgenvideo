@@ -12,6 +12,8 @@ from production_technical_owner_evidence import digest, read, states
 FORMATS = [("square", "1:1", 640, 640), ("landscape", "16:9", 640, 360), ("portrait", "9:16", 360, 640)]
 KEYS = ["square-clean", "landscape-clean", "landscape-typography", "portrait-clean"]
 PROMPT_RECORD = re.compile(r"execution/compiled-prompts/[0-9a-f]{64}\.v1\.json")
+# A generic show_dialog answer names its dialog by the dialog's UUID, written by Swift in upper case.
+DIALOG_SUBJECT = re.compile(r"dialog:[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}")
 MODEL_LABELS = {"fal-ai/flux/schnell": "FLUX.1 [schnell]", "fal-ai/gemini-25-flash-image/edit": "Nano Banana (Gemini 2.5 Flash)"}
 
 
@@ -167,8 +169,14 @@ def validate(native, directory, cover):
             message_ids.add(message["id"])
             if "section" in decision:
                 presentation = message["userPresentation"]["choiceRecord"]
-                if presentation["confirmed"] is not False or presentation["selections"] != [
-                    {"label": expected_titles[decision["messageID"]], "values": decision["labels"]}]: return False
+                selections = presentation["selections"]
+                if presentation["confirmed"] is not False or not isinstance(selections, list) or len(selections) != 1: return False
+                selection = selections[0]
+                # The answer names its question and its dialog; exactly these four fields, all required.
+                if (not isinstance(selection, dict) or set(selection) != {"label", "values", "questionKey", "subject"}
+                    or selection["label"] != expected_titles[decision["messageID"]] or selection["values"] != decision["labels"]
+                    or selection["questionKey"] != decision["section"] or not isinstance(selection["subject"], str)
+                    or not DIALOG_SUBJECT.fullmatch(selection["subject"])): return False
             elif message["userPresentation"]["typedText"] != decision["value"]: return False
         expected_reopened = {key + suffix for key in KEYS for suffix in ("-reopened.json", "-reopened.png")}
         if {path.name for path in (directory / "cover-evidence").glob("*-reopened.*")} != expected_reopened: return False

@@ -89,13 +89,19 @@ enum ArtifactDocumentAcceptance {
             try driver.capture("brief-models", target: window)
             try await driver.reveal("brief.notes.block.1", in: window)
             try driver.visible(["brief.notes.block.1"], in: window)
-            guard let content = window.contentView else { throw GateBlocked("The Brief window disappeared.") }
-            let notesHeadings = notesElements(in: content)
-            guard notesHeadings.matches.count == 1 else {
-                try driver.record("Brief Notes headings", fields: ["count": notesHeadings.matches.count,
-                    "matches": notesHeadings.matches, "visited": notesHeadings.visited])
+            // SwiftUI text is visible only to a public accessibility client, which starts from the AX window element.
+            let notesRead = await driver.publicAccessibility(of: window)
+            let notesHeadings = notesRead.snapshot.map { NativeButtonAccessibility.staticTexts($0, text: "Notes") } ?? []
+            let notesComplete = notesRead.snapshot.map { $0.complete && $0.failure == nil
+                && NativeButtonAccessibility.qualified($0) } ?? false
+            let notesFields: [String: Any] = ["count": notesHeadings.count, "matches": notesHeadings.map(\.evidence),
+                "visited": notesRead.snapshot?.nodes.count ?? 0, "complete": notesComplete,
+                "failure": notesRead.evidence["readerFailure"] ?? notesRead.evidence["failure"] ?? NSNull()]
+            guard notesComplete, notesHeadings.count == 1 else {
+                try driver.record("Brief Notes headings", fields: notesFields.merging(["reader": notesRead.evidence]) { _, new in new })
                 throw GateBlocked("The actual Brief accessibility tree does not contain exactly one Notes heading.")
             }
+            try driver.record("Brief Notes heading", fields: notesFields)
             try driver.capture("brief-notes", target: window)
             let viewport = try ProductionV2OwnerAcceptance.actualViewport(window)
             guard try Data(contentsOf: root.appendingPathComponent("treatment/v1.md")) == treatmentBytes,
@@ -105,7 +111,7 @@ enum ArtifactDocumentAcceptance {
                 throw GateBlocked("Reading the documents or displaying the Brief changed its stored values or drafts.")
             }
             let result: [String: Any] = ["scale": scale, "viewport": viewport, "shownModels": shownRows,
-                "mission": "Single release", "mode": "Standard", "notesHeadings": notesHeadings.matches.count,
+                "mission": "Single release", "mode": "Standard", "notesHeadings": notesHeadings.count,
                 "findings": expectedConcerns.components(separatedBy: "\n"), "shownTimes": expectedTimes,
                 "clickedPassage": ProductionPlanningAcceptanceFixture.actions[1],
                 "passageFrame": ["x": target.minX, "y": target.minY, "width": target.width, "height": target.height],
@@ -115,23 +121,5 @@ enum ArtifactDocumentAcceptance {
                 .write(to: output.appendingPathComponent("result.json"), options: .atomic)
             return result
         } catch { driver.failure(error); throw error }
-    }
-
-    private static func notesElements(in root: NSView) -> (matches: [[String: Any]], visited: Int) {
-        var pending: [any NSAccessibilityProtocol] = [root], visited = Set<ObjectIdentifier>(), matches: [[String: Any]] = []
-        while let item = pending.popLast(), visited.count < 8192 {
-            guard visited.insert(ObjectIdentifier(item)).inserted else { continue }
-            if item.accessibilityRole() == .staticText {
-                let text = item.accessibilityValue() as? String ?? item.accessibilityLabel() ?? item.accessibilityTitle() ?? ""
-                if text.caseInsensitiveCompare("Notes") == .orderedSame {
-                    let frame = item.accessibilityFrame()
-                    matches.append(["text": text, "class": String(describing: type(of: item)),
-                        "screenFrame": [Double(frame.minX), Double(frame.minY), Double(frame.width), Double(frame.height)],
-                        "parentClass": item.accessibilityParent().map { String(describing: type(of: $0)) } ?? "none"])
-                }
-            }
-            pending += (item.accessibilityChildren() ?? []).compactMap { $0 as? any NSAccessibilityProtocol }
-        }
-        return (matches, visited.count)
     }
 }

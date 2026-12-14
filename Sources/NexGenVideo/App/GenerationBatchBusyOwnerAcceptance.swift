@@ -78,12 +78,21 @@ enum GenerationBatchBusyOwnerAcceptance {
                 guard paused == approved, pausedBytes == approvedBytes, editor.generationLog.spendEvents == spendBefore,
                       MusicvideoGenerationHTTP.requests.isEmpty else { throw GateBlocked("A busy host changed the approved execution or submitted provider work.") }
                 let control = "generation-batch.continue." + batchID
+                // Continue exists only in the lazy "Generation batches" history, ordered by approval time like the store.
+                try await driver.wait("paused batch listed in the generation history") {
+                    coordinator.snapshots.contains { $0.batch.id == batchID && $0.batch.payload.projectKey == editor.projectId }
+                }
+                let history = coordinator.snapshots.filter { $0.batch.payload.projectKey == editor.projectId }
+                    .flatMap { ["generation-batch.summary." + $0.batch.id] + ($0.batch.id == batchID ? [control] : []) }
+                try await driver.realizeLazyControl(control, order: history, in: driver.window)
                 try await driver.wait("busy Continue is disabled") { driver.state(control, in: driver.window) == false }
                 let busyState = driver.state(control, in: driver.window)
                 try await driver.reveal(control, in: driver.window)
                 try driver.capture("batch-paused-host-busy", target: driver.window)
                 editor.pipelinePhaseRunCoordinator.endMutation(projectRoot: context.dataRoot, id: lease)
                 holdsLease = false
+                // Continue is also unavailable while an agent stream runs, such as the answer sent after batch approval.
+                try await driver.wait("agent received the batch approval answer") { !editor.agentService.isStreaming }
                 try await driver.wait("idle Continue is enabled") { driver.state(control, in: driver.window) == true }
                 let idleState = driver.state(control, in: driver.window)
                 try await Task.sleep(for: .milliseconds(250))
