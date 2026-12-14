@@ -209,6 +209,7 @@ struct ProductionImageViewer: View {
             .padding(AppTheme.Spacing.sm)
         }
         .background(AppTheme.Background.previewCanvasColor)
+        .background(ImageViewerDisplayScale(changed: { backingScale = $0 }, fit: fit))
         .focusable().focused($focused)
         .onKeyPress(.escape) { close(); return .handled }
         .onKeyPress(.leftArrow) { step(-1); return .handled }
@@ -245,13 +246,19 @@ struct ProductionImageViewer: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private func fit() {
+        zoom = 1
+        offset = .zero
+        comparing = false
+    }
+
     private var navigation: some View {
         WrapLayout(spacing: AppTheme.Spacing.sm) {
             Button("Previous") { step(-1) }.disabled(index == 0)
                 .reviewAcceptanceProbe("production.image.previous", state: index > 0)
             Button("Next") { step(1) }.disabled(index + 1 == presentation.images.count)
                 .reviewAcceptanceProbe("production.image.next", state: index + 1 < presentation.images.count)
-            Button("Fit") { zoom = 1; offset = .zero; comparing = false }
+            Button("Fit", action: fit)
                 .keyboardShortcut("0", modifiers: .command).reviewAcceptanceProbe("production.image.fit")
             Button("100%") { comparing = false; zoom = oneToOne; offset = .zero }
                 .keyboardShortcut("1", modifiers: .command).disabled(pixels.width <= 0)
@@ -295,7 +302,6 @@ struct ProductionImageViewer: View {
         .simultaneousGesture(MagnifyGesture().updating($magnification) { value, state, _ in state = value.magnification }
             .onEnded { value in zoom = max(0.01, zoom * value.magnification) })
         .onChange(of: size, initial: true) { _, value in viewport = value }
-        .background(ImageViewerDisplayScale { backingScale = $0 })
     }
 
     private func step(_ delta: Int) {
@@ -307,11 +313,40 @@ struct ProductionImageViewer: View {
 
 private struct ImageViewerDisplayScale: NSViewRepresentable {
     let changed: (CGFloat) -> Void
-    func makeNSView(context: Context) -> Surface { let view = Surface(); view.changed = changed; return view }
-    func updateNSView(_ view: Surface, context: Context) { view.changed = changed }
+    let fit: () -> Void
+    func makeNSView(context: Context) -> Surface { Surface() }
+    func updateNSView(_ view: Surface, context: Context) {
+        view.changed = changed
+        view.fit = fit
+    }
+    static func dismantleNSView(_ view: Surface, coordinator: ()) { view.stopMonitoring() }
+
     final class Surface: NSView {
         var changed: ((CGFloat) -> Void)?
-        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); report() }
+        var fit: (() -> Void)?
+        private var monitor: Any?
+
+        func stopMonitoring() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stopMonitoring()
+            guard window != nil else { return }
+            report()
+            // Handle Fit before the application menu can route the same shortcut to Sidebar.
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, let window = self.window, event.window === window, window.isKeyWindow,
+                      window.attachedSheet == nil, !self.isHiddenOrHasHiddenAncestor, !self.visibleRect.isEmpty,
+                      event.charactersIgnoringModifiers == "0",
+                      event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+                      let fit = self.fit else { return event }
+                fit()
+                return nil
+            }
+        }
         override func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); report() }
         private func report() {
             let scale = window?.backingScaleFactor ?? 1
