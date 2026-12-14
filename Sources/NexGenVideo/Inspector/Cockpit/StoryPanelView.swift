@@ -490,7 +490,6 @@ struct StoryPanelView: View {
             .interfaceFont(size: AppTheme.Typography.metadata, weight: AppTheme.FontWeight.semibold)
             .tracking(AppTheme.Tracking.wide)
             .foregroundStyle(AppTheme.Text.mutedColor)
-            .accessibilityAddTraits(.isHeader)
     }
 
     /// Assisted prose: the field sends a structured command; the agent (and the engine phase behind

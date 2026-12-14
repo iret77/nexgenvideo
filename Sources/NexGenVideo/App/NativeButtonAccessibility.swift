@@ -210,8 +210,7 @@ enum NativeButtonAccessibility {
               uniqueCGWindow(snapshot.cgWindows, request: snapshot.request),
               snapshot.reportedWindowCount == snapshot.windows.count,
               snapshot.windows.allSatisfy({ knownWindowEntry($0, pid: snapshot.request.pid) }),
-              snapshot.windows.filter({ $0.role == kAXWindowRole && $0.frame?.matches(snapshot.request.windowFrame) == true })
-                .count == 1,
+              snapshot.windows.filter({ $0.frame?.matches(snapshot.request.windowFrame) == true }).count == 1,
               snapshot.nodes.allSatisfy({ knownDiscoveryNode($0, pid: snapshot.request.pid) }) else { return false }
         return true
     }
@@ -229,28 +228,18 @@ enum NativeButtonAccessibility {
         }
     }
 
-    /// Static texts and headings, the roles whose AXValue the reader keeps.
-    static let textRoles: Set<String> = [kAXStaticTextRole, kAXHeadingRole]
-
-    /// Whether every static text or heading of the read has a readable value and name.
-    static func staticTextsReadable(_ snapshot: Snapshot) -> Bool {
-        snapshot.nodes.allSatisfy { !textRoles.contains($0.role ?? "") || knownStaticText($0, pid: snapshot.request.pid) }
-    }
-
-    /// Static texts and headings of the qualified window whose shown text (value, else title, else description) equals
-    /// `text`, ignoring case; a match inside a matching heading is that heading. An unreadable text disqualifies the read.
+    /// Static texts of the qualified window whose shown text (value, else title, else description) equals `text`,
+    /// ignoring case. A static text with an unreadable value or name could hide a match, so it disqualifies the read.
     static func staticTexts(_ snapshot: Snapshot, text: String) -> [Node] {
-        guard qualified(snapshot), !text.isEmpty, staticTextsReadable(snapshot) else { return [] }
-        let matches = Set(snapshot.nodes.indices.filter { index in
-            let node = snapshot.nodes[index]
-            guard node.pid == snapshot.request.pid, textRoles.contains(node.role ?? ""),
+        guard qualified(snapshot), !text.isEmpty,
+              snapshot.nodes.allSatisfy({ $0.role != kAXStaticTextRole || knownStaticText($0, pid: snapshot.request.pid) }) else {
+            return []
+        }
+        return snapshot.nodes.filter { node in
+            guard node.pid == snapshot.request.pid, node.role == kAXStaticTextRole,
                   let shown = node.value ?? node.title ?? node.label else { return false }
             return shown.caseInsensitiveCompare(text) == .orderedSame
-        })
-        return matches.sorted().filter { index in
-            guard let parent = snapshot.nodes[index].parent, parent != index else { return true }
-            return !(matches.contains(parent) && snapshot.nodes[parent].role == kAXHeadingRole)
-        }.map { snapshot.nodes[$0] }
+        }
     }
 
     private static func knownStaticText(_ node: Node, pid: pid_t) -> Bool {
@@ -492,17 +481,8 @@ enum NativeButtonAccessibility {
             .allSatisfy { node.statuses[$0] == AXError.success.rawValue }
     }
 
-    // A window entry that is gone from a fresh AXWindows read closed mid-read, such as a tooltip.
-    private static func vanished(_ entry: AXUIElement, pid: pid_t, deadline: Double, cancelled: @escaping () -> Bool) -> Bool {
-        let reader = Reader(deadline: deadline, cancelled: cancelled)
-        var statuses: [String: Int32] = [:]
-        guard let raw = reader.value(AXUIElementCreateApplication(pid), kAXWindowsAttribute, statuses: &statuses),
-              reader.available(), let entries = raw as? [AXUIElement], entries.count <= 128 else { return false }
-        return !entries.contains { CFEqual($0, entry) }
-    }
-
     private static func inspect(_ request: Request, nodeLimit: Int, deadline: Double,
-                                cancelled: @escaping () -> Bool, attempts: Int = 3) -> Snapshot {
+                                cancelled: @escaping () -> Bool) -> Snapshot {
         var result = Snapshot(request: request)
         let remaining = deadline - result.started
         guard CommandLine.arguments.dropFirst().first == NativeAXPeer.flag, request.pid == getppid(),
@@ -550,9 +530,6 @@ enum NativeButtonAccessibility {
             result.windows.append(Node(parent: nil, pid: pid ?? 0, role: role, title: nil, label: nil,
                 enabled: nil, frame: frame, statuses: statuses, childTypes: []))
             guard let observed = result.windows.last, knownWindowEntry(observed, pid: request.pid), reader.available() else {
-                if attempts > 1, vanished(entry, pid: request.pid, deadline: deadline, cancelled: cancelled) {
-                    return inspect(request, nodeLimit: nodeLimit, deadline: deadline, cancelled: cancelled, attempts: attempts - 1)
-                }
                 result.failure = reader.failure ?? "unreadable-AX-window"
                 return result
             }
@@ -656,7 +633,7 @@ enum NativeButtonAccessibility {
         }
         var pending: [(AXUIElement, Int?)] = [(content, nil)], visited: [AXUIElement] = []
         let leafRoles: Set<String> = [kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole,
-            kAXStaticTextRole, kAXHeadingRole, kAXTextFieldRole, kAXTextAreaRole, kAXImageRole,
+            kAXStaticTextRole, kAXTextFieldRole, kAXTextAreaRole, kAXImageRole,
             kAXSliderRole, kAXProgressIndicatorRole, kAXValueIndicatorRole,
             kAXScrollBarRole, kAXPopUpButtonRole, kAXSplitterRole]
         while !pending.isEmpty {
@@ -670,7 +647,8 @@ enum NativeButtonAccessibility {
             var statuses: [String: Int32] = [:]
             let pid = reader.pid(element, statuses: &statuses) ?? 0
             let values = reader.values(element, [kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute,
-                kAXEnabledAttribute, kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute], statuses: &statuses)
+                kAXEnabledAttribute, kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute, kAXValueAttribute],
+                tolerating: [kAXValueAttribute], statuses: &statuses)
             let role = reader.string(values[kAXRoleAttribute], attribute: kAXRoleAttribute)
             let title = reader.string(values[kAXTitleAttribute], attribute: kAXTitleAttribute)
             let label = reader.string(values[kAXDescriptionAttribute], attribute: kAXDescriptionAttribute)
@@ -678,10 +656,8 @@ enum NativeButtonAccessibility {
             let enabled = rawEnabled.flatMap { CFGetTypeID($0) == CFBooleanGetTypeID() ? $0 as? Bool : nil }
             if rawEnabled != nil && enabled == nil { reader.failure = "AX-invalid-enabled-value" }
             let frame = reader.frame(position: values[kAXPositionAttribute], size: values[kAXSizeAttribute])
-            // Only a static text or heading reads its value, and only a string value; another type never fails the read.
-            let rawValue = textRoles.contains(role ?? "")
-                ? reader.values(element, [kAXValueAttribute], tolerating: [kAXValueAttribute], statuses: &statuses)[kAXValueAttribute]
-                : nil
+            // Only a static text keeps its value, and only a string value; another type never fails the read.
+            let rawValue = role == kAXStaticTextRole ? values[kAXValueAttribute] : nil
             let value = rawValue.flatMap { CFGetTypeID($0) == CFStringGetTypeID() ? $0 as? String : nil }
             let children = values[kAXChildrenAttribute]
             var types: [UInt] = [], descendants: [AXUIElement] = []

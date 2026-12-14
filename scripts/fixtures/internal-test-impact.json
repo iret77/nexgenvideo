@@ -80,15 +80,12 @@
       ]
     },
     "Tests/NexGenVideoTests/UI/NativeButtonInteractionTests.swift": {
-      "blob": "eb91d0fad597fc28a3995ba7ea0799ecd7e698d9",
+      "blob": "f52237287eea908318458dfa9db25b84d4a32fc5",
       "symbols": [
         "ProductionImageShortcutTests",
-        "aHelpTagAtTheWindowFrameIsNeverTheTargetWindow",
         "aNotesHeadingIsExactlyOneReadableStaticTextOfACompleteRead",
-        "aNotesHeadingRoleCountsOnceWithItsOwnText",
         "aStaticTextValueCrossesThePeerWire",
-        "onlyAReadableOwnTooltipMayAccompanyTheTargetWindow",
-        "onlyATolerantAttributeKeepsItsFailedStatusWithoutFailingTheBatch"
+        "onlyAReadableOwnTooltipMayAccompanyTheTargetWindow"
       ],
       "reason": "Append new test declarations after every prior declaration without changing a shared fixture.",
       "suites": [
@@ -96,12 +93,9 @@
         "ProductionImageShortcutTests"
       ],
       "adds": [
-        "NexGenVideoTests.NativeButtonInteractionTests/aHelpTagAtTheWindowFrameIsNeverTheTargetWindow()/NativeButtonInteractionTests.swift:3694:6",
         "NexGenVideoTests.NativeButtonInteractionTests/aNotesHeadingIsExactlyOneReadableStaticTextOfACompleteRead()/NativeButtonInteractionTests.swift:3648:6",
-        "NexGenVideoTests.NativeButtonInteractionTests/aNotesHeadingRoleCountsOnceWithItsOwnText()/NativeButtonInteractionTests.swift:3712:6",
         "NexGenVideoTests.NativeButtonInteractionTests/aStaticTextValueCrossesThePeerWire()/NativeButtonInteractionTests.swift:3670:6",
         "NexGenVideoTests.NativeButtonInteractionTests/onlyAReadableOwnTooltipMayAccompanyTheTargetWindow()/NativeButtonInteractionTests.swift:3612:6",
-        "NexGenVideoTests.NativeButtonInteractionTests/onlyATolerantAttributeKeepsItsFailedStatusWithoutFailingTheBatch()/NativeButtonInteractionTests.swift:3680:6",
         "NexGenVideoTests.ProductionImageShortcutTests/commandZeroFitsInViewerAndTogglesSidebarAfterDismissal()/NativeButtonInteractionTests.swift:3554:6"
       ]
     },
@@ -143,7 +137,7 @@
       ]
     },
     "Sources/NexGenVideo/App/NativeButtonAccessibility.swift": {
-      "blob": "65832af04c4530be9c2570873d68f23d328537ec",
+      "blob": "765fb71ae70513ba2bf7190cf8bedede81d737cb",
       "symbols": [
         "knownWindowEntry",
         "readableWindowEntry",
@@ -352,30 +346,6 @@
       "reason": "Take references scroll with the sheet instead of a capped nested scroll view. No unit test mounts the sheet; native filmreview opens every reference at 100, 125 and 150 percent.",
       "blob": "b1f841364ab75fe6955040e7271c46cf5107d137"
     },
-    "Sources/NexGenVideo/Inspector/Cockpit/StoryPanelView.swift": {
-      "symbols": [
-        "sectionHeader"
-      ],
-      "testReferences": [
-        "StoryPanelView"
-      ],
-      "testFiles": [],
-      "exclusions": {
-        "Tests/NexGenVideoTests/Agent/AgentServiceRuntimeContractTests.swift": {
-          "blob": "51e44a73e58470ef4bc98e06ed31e96fab6c6a2a",
-          "reason": "Calls the static Brief turn builders only and never renders a section heading."
-        },
-        "Tests/NexGenVideoTests/Agent/DialogChoiceRecordTests.swift": {
-          "blob": "da71216c29b673409768a80f4f9a6afd83f3f5ab",
-          "reason": "Calls the static Brief turn builders only and never renders a section heading."
-        }
-      },
-      "suites": [
-        "NativeButtonInteractionTests"
-      ],
-      "reason": "Section headings gain the header accessibility trait without a visual change. Native planning reads the Notes heading through the public accessibility peer.",
-      "blob": "06abcf33e8fae034e4e8fa31409ea785bb75e841"
-    },
     "Tests/NexGenVideoTests/Agent/PipelineRenderReviewSnapshotCheckTests.swift": {
       "symbols": [
         "recordedInspectionKeepsShownInputsCurrentUntilAnInputChanges"
@@ -490,7 +460,7 @@
       "reason": "Only the acceptance probe reports the expanded flag as text. The button and prompt rendering are identical, and no unit test mounts a prompt probe."
     },
     "Sources/NexGenVideo/App/ArtifactDocumentAcceptance.swift": {
-      "blob": "55a343ee6dd87538b25b9cdd992ec988a6843823",
+      "blob": "9f3321b725b3c4da9996ca404a201c29b94739cb",
       "symbols": [
         "ArtifactDocumentAcceptance"
       ],

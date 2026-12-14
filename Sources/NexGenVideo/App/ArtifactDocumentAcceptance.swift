@@ -90,30 +90,18 @@ enum ArtifactDocumentAcceptance {
             try await driver.reveal("brief.notes.block.1", in: window)
             try driver.visible(["brief.notes.block.1"], in: window)
             // SwiftUI text is visible only to a public accessibility client, which starts from the AX window element.
-            var notesRead: (snapshot: NativeButtonAccessibility.Snapshot?, evidence: [String: Any]) = (nil, [:])
-            var notesHeadings: [NativeButtonAccessibility.Node] = []
-            var notesComplete = false, notesReadable = false, notesReads = 0
-            let notesDeadline = ProcessInfo.processInfo.systemUptime + 10
-            repeat {
-                try Task.checkCancellation()
-                notesRead = await driver.publicAccessibility(of: window)
-                notesReads += 1
-                notesComplete = notesRead.snapshot.map(NativeButtonAccessibility.qualified) ?? false
-                notesReadable = notesRead.snapshot.map(NativeButtonAccessibility.staticTextsReadable) ?? false
-                notesHeadings = notesRead.snapshot.map { NativeButtonAccessibility.staticTexts($0, text: "Notes") } ?? []
-                if notesComplete && notesHeadings.count == 1 { break }
-                try await Task.sleep(for: .milliseconds(50))
-            } while ProcessInfo.processInfo.systemUptime < notesDeadline
-            let notesFound = notesComplete && notesHeadings.count == 1
-            var notesFields: [String: Any] = ["count": notesHeadings.count, "matches": notesHeadings.map(\.evidence),
+            let notesRead = await driver.publicAccessibility(of: window)
+            let notesHeadings = notesRead.snapshot.map { NativeButtonAccessibility.staticTexts($0, text: "Notes") } ?? []
+            let notesComplete = notesRead.snapshot.map { $0.complete && $0.failure == nil
+                && NativeButtonAccessibility.qualified($0) } ?? false
+            let notesFields: [String: Any] = ["count": notesHeadings.count, "matches": notesHeadings.map(\.evidence),
                 "visited": notesRead.snapshot?.nodes.count ?? 0, "complete": notesComplete,
-                "staticTextsReadable": notesReadable, "reads": notesReads, "found": notesFound,
                 "failure": notesRead.evidence["readerFailure"] ?? notesRead.evidence["failure"] ?? NSNull()]
-            if !notesFound { notesFields["reader"] = notesRead.evidence }
-            try driver.record("Brief Notes heading", fields: notesFields)
-            guard notesFound else {
+            guard notesComplete, notesHeadings.count == 1 else {
+                try driver.record("Brief Notes headings", fields: notesFields.merging(["reader": notesRead.evidence]) { _, new in new })
                 throw GateBlocked("The actual Brief accessibility tree does not contain exactly one Notes heading.")
             }
+            try driver.record("Brief Notes heading", fields: notesFields)
             try driver.capture("brief-notes", target: window)
             let viewport = try ProductionV2OwnerAcceptance.actualViewport(window)
             guard try Data(contentsOf: root.appendingPathComponent("treatment/v1.md")) == treatmentBytes,
