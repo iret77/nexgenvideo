@@ -58,9 +58,15 @@ enum ProductionMediaImageAcceptance {
               !driver.shown("asset.\(actual.id).origin.Prompt revision", in: window) else {
             throw GateBlocked("Technical identifiers leaked into the default Media details.")
         }
-        try await driver.reveal("media.asset.prompt.expand", in: window)
-        try await driver.click("media.asset.prompt.expand", in: window)
-        try await driver.wait("Show all expands the submitted prompt") { driver.state("media.asset.prompt.expand", in: window) == true }
+        let promptToggle = "media.asset.prompt.expand"
+        try await driver.reveal(promptToggle, in: window)
+        guard driver.text(promptToggle, in: window) == "collapsed" else {
+            throw GateBlocked("The submitted prompt was not initially collapsed.")
+        }
+        try await driver.click(promptToggle, in: window)
+        try await driver.wait("Show all expands the submitted prompt") {
+            driver.state(promptToggle, in: window) == true && driver.text(promptToggle, in: window) == "expanded"
+        }
         try driver.capture("media-generated-image-details", target: window)
         try await driver.reveal("media.asset.technical", in: window)
         try await driver.click("media.asset.technical", in: window)

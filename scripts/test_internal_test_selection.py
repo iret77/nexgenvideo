@@ -31,6 +31,14 @@ class InternalTestSelectionTests(unittest.TestCase):
     def select(self):
         return selection.select(self.inventory, self.changes, self.producer)
 
+    def test_expansion_probe_keeps_the_same_identity_and_state_without_changing_the_control(self):
+        before = 'Button("Open") {}\n  .reviewAcceptanceProbe("details.toggle", state: expanded)'
+        after = before.replace('state: expanded', 'text: expanded ? "expanded" : "collapsed"')
+        self.assertTrue(selection.probe_only(before, after))
+        for edit in (after.replace('Open', 'Hide'), after.replace('details', 'other'),
+                     after.replace('expanded ?', 'other ?'), after + '.disabled(true)', before):
+            self.assertFalse(selection.probe_only(before, edit))
+
     def test_native_only_requires_an_exact_driver_without_test_callers_in_either_tree(self):
         path = 'Sources/NexGenVideo/App/FramesAcceptance.swift'
         evidence = dict(symbols=['FramesAcceptance'], cases=['frames'], blob='a' * 40, reason='Native driver')

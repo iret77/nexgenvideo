@@ -131,14 +131,25 @@
     ".github/workflows/native-acceptance-probes.yml": "0a7b4163cb22f3726cd78d0bffdb9e43f275872e",
     ".github/workflows/release.yml": "8bc7b86d1bcf27e25c058056a7979948bf1d996a",
     "scripts/internal_release_tests.py": "78c064113f046451c26613cb9992ea1a396192e8",
-    "scripts/internal_test_selection.py": "a44e989665b2422ae376658eeb130610918cdc7a",
+    "scripts/internal_test_selection.py": "d8c56ac0c452184fec1f89a4cd8b36cc362d4500",
     "scripts/run_macos_tests.py": "3cd5a5e808ce72222841410bb30f46e05c0225b1",
-    "scripts/test_internal_test_selection.py": "cfca3789a68a13e6bd6c290d483ff15e451b2b59",
+    "scripts/test_internal_test_selection.py": "8ed990a8b57233270e837e4f769aa19fe1a3548e",
     "scripts/test_native_test_python_workflow.py": "82139f4e215fdf4b51d808cbfe77d9dcb533cca9",
     "scripts/test_run_macos_tests.py": "b339be4ff6ad4379eaf351520b2c98eb654b5c4f",
     "scripts/test_swiftpm_dependency_cache.py": "56ef183f71bd27b30cd2b50d262a1c5244523e18"
   },
   "nativeHarness": {
+    "Sources/NexGenVideo/App/ProductionMediaImageAcceptance.swift": {
+      "blob": "70ca8397ce3ad5ae3d7eada52db173b90f89c1ab",
+      "symbols": [
+        "ProductionMediaImageAcceptance"
+      ],
+      "cases": [
+        "corefilmreview",
+        "filmreview"
+      ],
+      "reason": "The media inspection driver verifies both ends of a native prompt expansion without bypassing the enabled flag."
+    },
     "Sources/NexGenVideo/App/ProductionActivityHistoryAcceptance.swift": {
       "blob": "65a156d071231bf8c7182b8aff363c20470a88d2",
       "symbols": [
@@ -200,6 +211,18 @@
         "planning"
       ],
       "reason": "Only native location mapping reads the captured monospaced identifier rows."
+    },
+    "Sources/NexGenVideo/Inspector/Components/AssetProvenanceSection.swift": {
+      "blob": "3ba5603240679dc085c823a701bb38a710ce5e24",
+      "symbols": [
+        "AssetProvenanceSection",
+        "expandedPrompt"
+      ],
+      "cases": [
+        "corefilmreview",
+        "filmreview"
+      ],
+      "reason": "Only the acceptance probe reports the expanded flag as text. The button and prompt rendering are identical, and no unit test mounts a prompt probe."
     }
   }
 }

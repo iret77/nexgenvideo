@@ -63,7 +63,7 @@ struct AssetProvenanceSection: View {
                             .reviewAcceptanceProbe("media.asset.prompt", text: prompt)
                         Button(expandedPrompt ? "Show less" : "Show all") { expandedPrompt.toggle() }
                             .buttonStyle(InlineActionButtonStyle())
-                            .reviewAcceptanceProbe("media.asset.prompt.expand", state: expandedPrompt)
+                            .reviewAcceptanceProbe("media.asset.prompt.expand", text: expandedPrompt ? "expanded" : "collapsed")
                     }
                 }
                 if let loadFailure {

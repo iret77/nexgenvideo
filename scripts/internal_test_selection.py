@@ -135,14 +135,27 @@ def select(inventory, changes, producer):
     return result
 
 
+def probe_only(before, after):
+    probe = re.compile(r'^(\s*\.reviewAcceptanceProbe\("[.\w]+"), '
+                       r'(?:state: (\w+)|text: (\w+) \? "expanded" : "collapsed")\)$')
+    original, updated = before.splitlines(), after.splitlines()
+    if len(original) != len(updated):
+        return False
+    edits = [(probe.fullmatch(a), probe.fullmatch(b)) for a, b in zip(original, updated) if a != b]
+    return bool(edits) and all(a and b and a[1] == b[1] and a[2] == b[3] for a, b in edits)
+
+
 def check_native_harness(tree, head, harness):
     entry = git('show', tree + ':Sources/NexGenVideo/App/WorkspaceUIAcceptance.swift')
     for path, evidence in harness.items():
         symbols, cases = evidence['symbols'], evidence['cases']
-        require(re.fullmatch(r'Sources/NexGenVideo/App/\w+(?:Acceptance|Recognition)\.swift', path)
+        probe = path == 'Sources/NexGenVideo/Inspector/Components/AssetProvenanceSection.swift'
+        require((probe or re.fullmatch(r'Sources/NexGenVideo/App/\w+(?:Acceptance|Recognition)\.swift', path))
                 and git('ls-tree', tree, '--', path) == '100644 blob ' + evidence['blob'] + '\t' + path,
                 'Unreviewed native harness: ' + path)
         source = git('show', tree + ':' + path)
+        if probe:
+            require(probe_only(git('show', head + ':' + path), source), 'Changed product behavior: ' + path)
         require(evidence['reason'].strip() and cases and all('case "' + case + '"' in entry for case in cases)
                 and symbols and all(re.fullmatch(r'\w+', symbol) and symbol in source for symbol in symbols),
                 'Missing native case or harness dependency: ' + path)
