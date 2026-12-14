@@ -140,10 +140,10 @@ struct ChatHistoryList: View {
                             .accessibilityLabel("Current")
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
             .accessibilityLabel(
                 [session.title, updated, isCurrent ? "Current" : nil, cue?.label]
                     .compactMap { $0 }
