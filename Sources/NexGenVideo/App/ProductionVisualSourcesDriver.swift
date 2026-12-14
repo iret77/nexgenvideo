@@ -392,6 +392,42 @@ final class ProductionVisualSourcesDriver {
         return direction * Int32(magnitude.rounded(.down))
     }
 
+    func revealBatchDetails(_ id: String, order: [String], in sheet: NSWindow) async throws {
+        let list = "generation-batch.list"
+        guard let index = order.firstIndex(of: id) else { throw GateBlocked("Unknown batch request: " + id) }
+        // A lazy request row may have no probe until a wheel gesture brings it near the viewport.
+        for _ in 0..<45 {
+            if probe(id, in: sheet) != nil { break }
+            try await waitForPresentation(of: sheet, control: list)
+            if probe(id, in: sheet) != nil { break }
+            guard let root = sheet.contentView, let screen = NSScreen.screens.first,
+                  let scroll = probe(list, in: sheet)?.enclosingScrollView else {
+                throw GateBlocked("The batch request list disappeared: " + id)
+            }
+            let clip = scroll.contentView, viewport = clip.visibleRect
+            let visible = order.indices.filter { position in
+                guard let row = probe(order[position], in: sheet), row.enclosingScrollView === scroll else { return false }
+                return row.convert(row.bounds, to: clip).intersects(viewport)
+            }
+            guard let first = visible.first, let last = visible.last, index < first || index > last,
+                  let wheelPoint = exposedWheelPoint(in: clip, scroll: scroll, root: root, window: sheet) else {
+                throw GateBlocked("Cannot locate the missing request from visible details: " + id)
+            }
+            let forward = index > last, before = clip.bounds.minY
+            let amount = Int32(min(72, max(1, viewport.height / 8)))
+            let point = sheet.convertPoint(toScreen: clip.convert(wheelPoint, to: nil))
+            try await postWheel(delta: forward ? -amount : amount,
+                at: CGPoint(x: point.x, y: screen.frame.maxY - point.y), in: sheet)
+            try await wait("wheel towards " + id, seconds: 3) {
+                self.probe(id, in: sheet)?.enclosingScrollView === scroll
+                    || (clip.bounds.minY - before) * (forward == clip.isFlipped ? 1 : -1) > 0
+            }
+            try record("native batch list scroll", fields: ["id": id, "forward": forward,
+                "before": before, "after": clip.bounds.minY])
+        }
+        try await reveal(id, in: sheet)
+    }
+
     func reveal(_ id: String, in target: NSWindow, transaction: UUID? = nil) async throws {
         try await wait("locate " + id) { self.probe(id, in: target) != nil }
         guard let root = target.contentView else { throw GateBlocked("The native content view disappeared.") }

@@ -163,15 +163,20 @@ enum ProductionDecisionOwnerAcceptance {
         try await driver.click("generation-batch.review.open", in: window)
         let sheet = try await driver.sheet("generation-batch.review", parent: window)
         var reached: [String] = []
+        let detailIDs = batch.payload.items.map { "generation-batch.details." + $0.id }
         for item in batch.payload.items {
             let id = "generation-batch.details." + item.id
-            try await driver.reveal(id, in: sheet)
+            try await driver.revealBatchDetails(id, order: detailIDs, in: sheet)
             try await driver.click(id, in: sheet)
             try await driver.wait("request details") {
                 WorkspaceUIAcceptance.probeFrame(identifier: "generation-batch.expanded." + item.id, in: sheet) != nil
             }
             reached.append(item.id)
             try await driver.click(id, in: sheet)
+            try await driver.wait("request details close") {
+                guard let root = sheet.contentView else { return false }
+                return WorkspaceUIAcceptance.findProbe(in: root, identifier: "generation-batch.expanded." + item.id) == nil
+            }
         }
         try driver.capture("all-request-review", target: sheet)
         try await driver.click("generation-batch.review.close", in: sheet)
