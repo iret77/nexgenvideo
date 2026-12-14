@@ -80,9 +80,11 @@
       ]
     },
     "Tests/NexGenVideoTests/UI/NativeButtonInteractionTests.swift": {
-      "blob": "27754f1c7c92442f029c0963dd6072bcf3f0d387",
+      "blob": "f52237287eea908318458dfa9db25b84d4a32fc5",
       "symbols": [
         "ProductionImageShortcutTests",
+        "aNotesHeadingIsExactlyOneReadableStaticTextOfACompleteRead",
+        "aStaticTextValueCrossesThePeerWire",
         "onlyAReadableOwnTooltipMayAccompanyTheTargetWindow"
       ],
       "reason": "Append new test declarations after every prior declaration without changing a shared fixture.",
@@ -91,17 +93,22 @@
         "ProductionImageShortcutTests"
       ],
       "adds": [
+        "NexGenVideoTests.NativeButtonInteractionTests/aNotesHeadingIsExactlyOneReadableStaticTextOfACompleteRead()/NativeButtonInteractionTests.swift:3648:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/aStaticTextValueCrossesThePeerWire()/NativeButtonInteractionTests.swift:3670:6",
         "NexGenVideoTests.NativeButtonInteractionTests/onlyAReadableOwnTooltipMayAccompanyTheTargetWindow()/NativeButtonInteractionTests.swift:3612:6",
         "NexGenVideoTests.ProductionImageShortcutTests/commandZeroFitsInViewerAndTogglesSidebarAfterDismissal()/NativeButtonInteractionTests.swift:3554:6"
       ]
     },
     "Sources/NexGenVideo/App/ProductionVisualSourcesDriver.swift": {
-      "blob": "89460a3dbd6a6094873813c7eacfc8df8e3124dc",
+      "blob": "6d06399af9d167170fe7faa40353b8e28f0bd0a0",
       "symbols": [
         "exposedWheelPoint",
-        "wheelMarginCandidates",
+        "hoveredPublicButton",
+        "publicAccessibility",
+        "publicAccessibilityRequest",
+        "realizeLazyControl",
         "scrollButton",
-        "hoveredPublicButton"
+        "wheelMarginCandidates"
       ],
       "testReferences": [
         "ProductionVisualSourcesDriver",
@@ -121,7 +128,7 @@
           "reason": "Exercises segment bounds and coverage without the wheel search or a hovered scroll button."
         }
       },
-      "reason": "The viewport test reaches the changed wheel search via the lazy-row reveal. NativeScrollButtonTests calls scrollButton directly. Other pointer fixtures do not use the new hoveredPublicButton route or reach the changed fallback. The full Diagnostics disclosure runs in native storyboard acceptance.",
+      "reason": "The viewport test reaches the changed wheel search via the lazy-row reveal. NativeScrollButtonTests calls scrollButton directly. Other pointer fixtures do not use the new hoveredPublicButton route or reach the changed fallback. The full Diagnostics disclosure runs in native storyboard acceptance. realizeLazyControl now ends with a stable presentation of the reached row, and publicAccessibility reads the window through the same public AX request as the unchanged button query; no unit test calls either, and native planning, frames, corefilmreview and filmreview reach them.",
       "suites": [
         "NativeScrollButtonTests"
       ],
@@ -130,10 +137,14 @@
       ]
     },
     "Sources/NexGenVideo/App/NativeButtonAccessibility.swift": {
-      "blob": "45f1ab94c9ca859b148eaedd4662b46d613f1af4",
+      "blob": "765fb71ae70513ba2bf7190cf8bedede81d737cb",
       "symbols": [
         "knownWindowEntry",
-        "readableWindowEntry"
+        "readableWindowEntry",
+        "qualified",
+        "staticTexts",
+        "knownStaticText",
+        "decodeAttributes"
       ],
       "testReferences": [
         "NativeButtonAccessibility"
@@ -144,7 +155,7 @@
       "suites": [
         "NativeButtonInteractionTests"
       ],
-      "reason": "The public AX window inventory also accepts a fully readable own AXHelpTag as a non-target window. Window qualification is covered by the NativeButtonInteractionTests suite."
+      "reason": "The public AX window inventory also accepts a fully readable own AXHelpTag as a non-target window. The read also carries the string AXValue of static texts without failing on another value or a failed value read, and staticTexts finds a text in a qualified read whose static texts are all readable. Window qualification, the batch decoder and the text query are covered by the NativeButtonInteractionTests suite."
     },
     "Sources/NexGenVideo/Agent/Panel/ChatHistoryList.swift": {
       "blob": "11d9d19e4dce8793aa8e859275ba8b29d432f062",
@@ -168,6 +179,39 @@
         }
       },
       "reason": "Only the hit area of the Sessions row moves onto its label. No unit test mounts the row. ChatSessionStoreTests covers the selection it triggers, and native storyboard, corefilmreview and filmreview click the row."
+    },
+    "Sources/NexGenVideo/App/NativeAXPeer.swift": {
+      "blob": "1542ad10f3cbdce4daf1c233a83fe089eb592066",
+      "symbols": [
+        "validateWireShape"
+      ],
+      "testReferences": [
+        "NativeAXPeer"
+      ],
+      "testFiles": [
+        "Tests/NexGenVideoTests/UI/NativeButtonInteractionTests.swift"
+      ],
+      "suites": [
+        "NativeButtonInteractionTests"
+      ],
+      "reason": "Only the reply shape check admits the optional static text value of a node. NativeButtonInteractionTests covers the wire shape and the actual reader."
+    },
+    "Sources/NexGenVideo/App/ProductionImageViewerAcceptance.swift": {
+      "blob": "67ab2e9d3768c073ee6f9c29776b5e0dbe8f3a03",
+      "symbols": [
+        "inspect",
+        "waitForPresentation"
+      ],
+      "testReferences": [
+        "ProductionImageViewerAcceptance"
+      ],
+      "testFiles": [
+        "Tests/NexGenVideoTests/UI/NativeButtonInteractionTests.swift"
+      ],
+      "suites": [
+        "ProductionImageShortcutTests"
+      ],
+      "reason": "Only inspect reads the grid scroll position after the tile presentation is stable. ProductionImageShortcutTests calls the unchanged measure and probe helpers; native corefilmreview and filmreview open and close the image viewer."
     }
   },
   "reviewedTooling": {
@@ -175,9 +219,11 @@
     ".github/workflows/release.yml": "8bc7b86d1bcf27e25c058056a7979948bf1d996a",
     "scripts/internal_release_tests.py": "78c064113f046451c26613cb9992ea1a396192e8",
     "scripts/internal_test_selection.py": "d8c56ac0c452184fec1f89a4cd8b36cc362d4500",
+    "scripts/production_cover_owner_evidence.py": "dcc770058cab99b24e52508405ea16a542f9c904",
     "scripts/run_macos_tests.py": "3cd5a5e808ce72222841410bb30f46e05c0225b1",
     "scripts/test_internal_test_selection.py": "8ed990a8b57233270e837e4f769aa19fe1a3548e",
     "scripts/test_native_test_python_workflow.py": "82139f4e215fdf4b51d808cbfe77d9dcb533cca9",
+    "scripts/test_production_cover_owner_evidence.py": "826dd181cc3fe8bb06f88034a44b38911972db75",
     "scripts/test_run_macos_tests.py": "b339be4ff6ad4379eaf351520b2c98eb654b5c4f",
     "scripts/test_swiftpm_dependency_cache.py": "56ef183f71bd27b30cd2b50d262a1c5244523e18"
   },
@@ -268,14 +314,40 @@
       "reason": "Only the acceptance probe reports the expanded flag as text. The button and prompt rendering are identical, and no unit test mounts a prompt probe."
     },
     "Sources/NexGenVideo/App/ArtifactDocumentAcceptance.swift": {
-      "blob": "a41354fb5136e40b25cfe29a6ffa19fe680c6c5d",
+      "blob": "9f3321b725b3c4da9996ca404a201c29b94739cb",
       "symbols": [
-        "notesElements"
+        "ArtifactDocumentAcceptance",
+        "publicAccessibility"
       ],
       "cases": [
         "planning"
       ],
-      "reason": "Only the Brief Notes heading check records its matched accessibility elements when it fails."
+      "reason": "The Brief Notes heading check reads the public accessibility tree out of process and requires a complete read with exactly one Notes static text."
+    },
+    "Sources/NexGenVideo/App/GenerationBatchBusyOwnerAcceptance.swift": {
+      "blob": "a3b10cdf799a62235351404549d1053712cb7817",
+      "symbols": [
+        "GenerationBatchBusyOwnerAcceptance"
+      ],
+      "cases": [
+        "frames"
+      ],
+      "reason": "The paused batch scenario scrolls the lazy batch history to Continue and waits for the agent stream to end before the idle check."
+    },
+    "Sources/NexGenVideo/App/ProductionV2PlanningAcceptance.swift": {
+      "blob": "39b795697774c743b66e784ee7a7ff4af75b69f4",
+      "symbols": [
+        "ProductionV2PlanningAcceptance",
+        "clickOverviewRow"
+      ],
+      "cases": [
+        "storyboard",
+        "planning",
+        "frames",
+        "corefilmreview",
+        "filmreview"
+      ],
+      "reason": "Overview rows are clicked only after their status and frame held still, and a gate is approved only while no phase run holds it, stable before and at Down."
     }
   }
 }
