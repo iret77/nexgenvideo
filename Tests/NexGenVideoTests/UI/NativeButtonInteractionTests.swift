@@ -3548,3 +3548,62 @@ extension NativePointerInteractionTests {
         #expect(dropped.wheels.count >= 2 && dropped.wheels.last?["controlLost"] as? Bool == false)
     }
 }
+
+@MainActor
+struct ProductionImageShortcutTests {
+    @Test func commandZeroFitsInViewerAndTogglesSidebarAfterDismissal() async throws {
+        let events = try #require(ProcessInfo.processInfo.environment["NGV_APPKIT_TEST_EVENTS"])
+        let folder = URL(fileURLWithPath: events).deletingLastPathComponent()
+            .appendingPathComponent("image-shortcuts-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let bytes = try ProductionPlanningAcceptanceFixture.imageBytes(index: 0)
+        let bitmap = try #require(NSBitmapImageRep(data: bytes))
+        let image = ProductionImage(id: "first", home: folder, root: folder, path: "first.png", title: "First", group: "Images")
+        try bytes.write(to: folder.appendingPathComponent(image.path))
+        let presentation = ProductionImagePresentation(home: folder, generation: nil, phase: nil,
+            backLabel: "Images", images: [image], selectedID: image.id)
+
+        let application = try await NativePointerApplicationLease.acquire()
+        defer { NSApp.mainMenu = application.menu; application.close() }
+        NSApp.mainMenu = MainMenuBuilder.buildMenu()
+        let editor = EditorViewModel(agentService: AgentService(refreshBackendStatusOnInit: false))
+        editor.setWorkspaceFocus(.production)
+        let window = EditorWindow(contentRect: NSRect(x: 100, y: 100, width: 640, height: 480),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let controller = EditorWindowController(editorViewModel: editor, window: window)
+        window.delegate = controller
+        controller.installKeyMonitor()
+        defer { controller.close() }
+        let driver = ProductionVisualSourcesDriver(window: window, output: folder, name: "shortcuts")
+        let viewer = ProductionImageViewer(presentation: presentation) { [weak window] in
+            window?.contentView = NSView()
+        }
+        window.contentView = NSHostingView(rootView: viewer.environment(editor).environment(\.pipelineAcceptanceProbes, true))
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+
+        func measured(oneToOne: Bool) -> Bool {
+            (try? ProductionImageViewerAcceptance.measure(window: window, bitmap: bitmap, oneToOne: oneToOne)) != nil
+        }
+        try await driver.wait("visible image fitted to a viewport distinct from the source pixels") {
+            NSApp.isActive && window.isKeyWindow && driver.state("production.image.rendered", in: window) == true
+                && measured(oneToOne: false) && !measured(oneToOne: true)
+        }
+        let originalSidebar = editor.isSidebarPresented
+        try driver.pressKey(18, characters: "1", modifiers: .command, in: window)
+        try await driver.wait("actual source pixels") { measured(oneToOne: true) && !measured(oneToOne: false) }
+        try driver.pressKey(29, characters: "0", modifiers: .command, in: window)
+        try await driver.wait("Command zero fits the image") { measured(oneToOne: false) && !measured(oneToOne: true) }
+        #expect(editor.isSidebarPresented == originalSidebar)
+
+        try driver.pressKey(53, characters: "\u{1B}", in: window)
+        try await driver.wait("Escape dismisses the viewer") {
+            ProductionImageViewerAcceptance.probe("production.image.viewport", window) == nil
+        }
+        try driver.pressKey(29, characters: "0", modifiers: .command, in: window)
+        try await driver.wait("Command zero toggles Sidebar") { editor.isSidebarPresented != originalSidebar }
+        try driver.pressKey(29, characters: "0", modifiers: .command, in: window)
+        try await driver.wait("Command zero restores Sidebar") { editor.isSidebarPresented == originalSidebar }
+    }
+}
