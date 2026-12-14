@@ -1,0 +1,107 @@
+{
+  "schema": "internal-test-impact/v1",
+  "producer": {
+    "runID": 49269722921,
+    "jobID": 151585113063,
+    "sourceSHA": "0a15d51d126a6b61f1f219f88a5bec394f45cd6e",
+    "treeSHA": "82dca3ed6827c1cb0689491e2a7baba11a5788d1",
+    "version": "1.8.0",
+    "seal": {
+      "artifactID": 16747705895,
+      "sha256": "47d0b449f8d1b4ff28dfc9ec0d016e2c65619b0dd357293e84b34e6a481a2df6"
+    },
+    "result": {
+      "artifactID": 16746926309,
+      "sha256": "1d23bf28f97e80a7921c73eff55b87c8fc8988e58e7bc8e9ef3742f5fac6d04e"
+    },
+    "logs": {
+      "artifactID": 16746846306,
+      "sha256": "5b80913c08c416bb0b0f653eedc93ce32e7c6927c313198cf0c3d60e2e53ac62"
+    },
+    "toolchain": {
+      "machine": "arm64",
+      "python": "3.13.17",
+      "os": "26B123",
+      "swift": "Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)\nTarget: arm64-apple-macosx27.2.0",
+      "xcode": "Xcode 27.2\nBuild version 27B52",
+      "sdk": "26B118"
+    },
+    "inventory": {
+      "xctest": {
+        "passed": "872e737809a4a5187f3ad0132742525710b05fea1e3c62ffc8a99c8fcece8297",
+        "skipped": null
+      },
+      "engine-swift-testing": {
+        "passed": "c42f8431e5f5504ddd9134fdf07c34ec9378c91227025fe6ee88616d9b7e8916",
+        "skipped": "d1f0adf88d92385e0e88d07f422034daccc4febf2911ca32c2e769abaae9e6f0"
+      },
+      "app-swift-testing": {
+        "passed": "2887e6f3cc35acd37bee5b8caeeb11a5142ab10bbb95c98eef9c396fe68d42b5",
+        "skipped": "b2638f6ed2917cc9610e45aa2fbf9c434235e3f5cf0db78d63c15ce44e248b18"
+      }
+    }
+  },
+  "changes": {
+    "Sources/NexGenVideo/Preview/ProductionImageViewer.swift": {
+      "blob": "229abfe591e61aead94320e3c0202ecc253025fa",
+      "symbols": [
+        "ProductionImageViewer",
+        "ImageViewerDisplayScale"
+      ],
+      "testReferences": [
+        "ProductionImageViewer",
+        "ImageViewerDisplayScale",
+        "ProductionImageViewerHost",
+        "showProductionImages",
+        "openMediaImageViewer",
+        "productionImagePresenter",
+        "ProductionImageThumbnail",
+        "MediaInspectorImagePreview",
+        "openReferencePreview",
+        "productionImagePresentation",
+        "imagePresentation"
+      ],
+      "testFiles": [
+        "Tests/NexGenVideoTests/UI/NativeButtonInteractionTests.swift"
+      ],
+      "exclusions": {
+        "Tests/NexGenVideoTests/Cockpit/ProjectReferenceImageTests.swift": {
+          "blob": "651e6a1d8db6acfcc88347903d684bb04b0ef85b",
+          "reason": "selectionAndHistory calls openReferencePreview on a standalone model with no window or hosting view."
+        },
+        "Tests/NexGenVideoTests/Generation/GeneratedImageQuestionTests.swift": {
+          "blob": "9d48b16483cb2f68073ea4a141c658e606bf225c",
+          "reason": "workspaceChangeClearsImageRoutingBeforeHostsDetach assigns presentation state and resets it without mounting the viewer."
+        }
+      },
+      "reason": "Fit is installed only inside the viewer. ProjectCockpitView, TakeReviewView and MediaImageWorkspace reach it through ProductionImageViewerHost with a current presentation. Constructing an editor alone never installs the monitor. The only test entering this surface is the new shortcut case.",
+      "suites": [
+        "ProductionImageShortcutTests"
+      ]
+    },
+    "Tests/NexGenVideoTests/UI/NativeButtonInteractionTests.swift": {
+      "blob": "a0ca2fc9743c4afe9a963f92cf00ba3e60c532c9",
+      "symbols": [
+        "ProductionImageShortcutTests"
+      ],
+      "reason": "Append a new suite without changing any prior declaration or shared fixture.",
+      "suites": [
+        "ProductionImageShortcutTests"
+      ],
+      "adds": [
+        "NexGenVideoTests.ProductionImageShortcutTests/commandZeroFitsInViewerAndTogglesSidebarAfterDismissal()/NativeButtonInteractionTests.swift:3554:6"
+      ]
+    }
+  },
+  "reviewedTooling": {
+    ".github/workflows/native-acceptance-probes.yml": "0a7b4163cb22f3726cd78d0bffdb9e43f275872e",
+    ".github/workflows/release.yml": "8bc7b86d1bcf27e25c058056a7979948bf1d996a",
+    "scripts/internal_release_tests.py": "78c064113f046451c26613cb9992ea1a396192e8",
+    "scripts/internal_test_selection.py": "a697182fc389e4ed869f9c0040d861c79c76b30b",
+    "scripts/run_macos_tests.py": "3cd5a5e808ce72222841410bb30f46e05c0225b1",
+    "scripts/test_internal_test_selection.py": "561ed9e7061f4b9f043b92291656acc3971933e8",
+    "scripts/test_native_test_python_workflow.py": "82139f4e215fdf4b51d808cbfe77d9dcb533cca9",
+    "scripts/test_run_macos_tests.py": "b339be4ff6ad4379eaf351520b2c98eb654b5c4f",
+    "scripts/test_swiftpm_dependency_cache.py": "56ef183f71bd27b30cd2b50d262a1c5244523e18"
+  }
+}

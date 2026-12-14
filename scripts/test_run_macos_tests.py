@@ -160,7 +160,7 @@ raise SystemExit(7)
                receipt_change=None, query_error=None, capture_error=None, watchdog_error=None, preflight_error=None,
                app_diagnostic=None, diagnostic_status="verified", product_source_sha=None, checkout_source=None,
                retained=False, output_capture=None, retained_engine=None, function_counts=None, serialize_app=False,
-               configuration=None):
+               configuration=None, internal_plan=None):
         binary_root = root / "built products"
         binary_root.mkdir(exist_ok=True)
         host = binary_root / "NexGenVideoAppKitTestHost"
@@ -225,6 +225,10 @@ raise SystemExit(7)
             return (exits or {}).get(name, 0), 123
 
         actions_environment = {"GITHUB_SHA": "a" * 40}
+        if internal_plan:
+            args.internal_selection = root / "internal-test-plan.json"
+            args.internal_selection.write_text(json.dumps(internal_plan))
+            actions_environment.update(GITHUB_JOB="release-tests", GITHUB_RUN_ID="123")
         if retained_engine:
             actions_environment.update(GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="1", GITHUB_REPOSITORY="iret77/nexgenvideo")
         with patch.dict(os.environ, actions_environment, clear=True), \
@@ -243,6 +247,26 @@ raise SystemExit(7)
         self.watchdog_calls = watchdog.call_args_list
         self.preflight_calls = preflight.call_args_list
         return code, json.loads((args.evidence / "suite.json").read_text()), calls, queries
+
+    def test_selected_release_tests_launch_only_the_reviewed_app_filter(self):
+        import internal_test_selection as selection
+        inventory = {name: dict(passed=['original-' + name], skipped=[]) for name in selection.PHASES}
+        inventory['app-swift-testing']['passed'].insert(0, 'opaque identity')
+        producer = dict(inventory={name: dict(passed=selection.canonical(record['passed']),
+                                              skipped=None if name == 'xctest' else selection.canonical([]))
+                                   for name, record in inventory.items()})
+        impact = dict(producer=producer, changes={'Sources/Viewer.swift': dict(
+            symbols=['Viewer'], reason='View changed', suites=['opaque'])})
+        plan = selection.plan(dict(sourceSHA='a' * 40, runID=123), impact, inventory)
+        with patch.object(selection, 'reviewed_delta', return_value=impact), tempfile.TemporaryDirectory() as directory:
+            code, result, calls, _ = self.invoke(Path(directory), serialize_app=True, internal_plan=plan)
+            self.assertEqual(code, 0, result)
+            self.assertEqual([name for name, _, _ in calls], ['app-swift-testing'])
+            self.assertEqual(calls[0][1][-3:], ['--filter', 'opaque', '--no-parallel'])
+            self.assertEqual((result['freshTestExecutions'], result['reusedTestExecutions']), (1, 3))
+            self.assertEqual(result['combinedFrameworks']['completedRuns'], {'xctest': 0, 'swiftTesting': 1})
+            with self.assertRaises(ValueError):
+                selection.verify_selected(result, dict(sourceSHA='b' * 40, runID=123))
 
     def test_release_engine_proof_failure_never_falls_back_to_native_execution(self):
         with tempfile.TemporaryDirectory() as directory, \
