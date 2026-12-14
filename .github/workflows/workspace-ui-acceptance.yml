@@ -34,7 +34,7 @@ on:
         type: string
         default: ''
       acceptance_case:
-        description: Optional comma-separated cases within the selected scope
+        description: Comma-separated cases or exact job IDs such as planning-100,decisions-125 within the scope
         type: string
         default: ''
       acceptance_scale:

@@ -3379,10 +3379,17 @@ extension WorkspaceUIAcceptance {
             let probe = "bible.location-mapping." + id
             try await driver.reveal(probe, in: window)
             try driver.visible(["bible.section", probe], in: window)
-            guard let frame = probeFrame(identifier: probe, in: window), host.bounds.contains(frame),
-                  let pixels = storyboardCardPixels(in: host, frame: frame) else {
+            guard let frame = probeFrame(identifier: probe, in: window), host.bounds.contains(frame) else {
                 throw ToolError("The References mapping is clipped in the minimum window: " + id)
             }
+            // Vision needs real background around the first glyph and the last baseline.
+            let margin = AppTheme.Spacing.sm
+            let region = frame.insetBy(dx: -margin, dy: -margin).integral.intersection(host.bounds)
+            guard region.contains(frame), let pixels = storyboardCardPixels(in: host, frame: region, multiplier: 4) else {
+                throw ToolError("The visible References mapping could not be captured: " + id)
+            }
+            let inputName = "scale-\(scaleLabel(scale))-legacy-locations-" + id + "-ocr"
+            try pixels.png.write(to: evidenceURL.appendingPathComponent(inputName + ".png"), options: .atomic)
             let screenshot = "scale-\(scaleLabel(scale))-legacy-locations-" + id + ".png"
             guard snapshot(host, at: evidenceURL.appendingPathComponent(screenshot)) else { throw ToolError("References mapping screenshot failed.") }
             let expected = (1...(index == 2 ? 8 : 9)).map { "\(id)_angle_\($0)" }
@@ -3401,7 +3408,16 @@ extension WorkspaceUIAcceptance {
                 ])
                 throw error
             }
-            let text = try recognizedStoryboardText(in: pixels.image, correctingLanguage: false).text
+            let reading = try recognizedStoryboardText(in: pixels.image, correctingLanguage: false)
+            var recognition = reading.evidence
+            recognition["input"] = inputName + ".png"
+            recognition["frame"] = frameDescription(frame)
+            recognition["capture"] = frameDescription(region)
+            recognition["pixelWidth"] = pixels.image.width
+            recognition["pixelHeight"] = pixels.image.height
+            try JSONSerialization.data(withJSONObject: recognition, options: [.sortedKeys])
+                .write(to: evidenceURL.appendingPathComponent(inputName + ".json"), options: .atomic)
+            let text = reading.text
             let compact = text.filter { !$0.isWhitespace && $0 != "_" }.lowercased()
             guard compact.contains("storyboardsettings"), expected.allSatisfy({ compact.contains($0.replacingOccurrences(of: "_", with: "")) }) else {
                 throw ToolError("The rendered References mapping omits its label or a setting: \(id). Recognized: \(text)")
@@ -4474,10 +4490,10 @@ extension WorkspaceUIAcceptance {
         return view.subviews.lazy.compactMap { panelView(in: $0, identifier: identifier) }.first
     }
 
-    private static func storyboardCardPixels(in view: NSView, frame: NSRect) -> (image: CGImage, png: Data)? {
+    private static func storyboardCardPixels(in view: NSView, frame: NSRect, multiplier: Int = 2) -> (image: CGImage, png: Data)? {
         guard let native = view.bitmapImageRepForCachingDisplay(in: frame),
               let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil,
-                pixelsWide: native.pixelsWide * 2, pixelsHigh: native.pixelsHigh * 2,
+                pixelsWide: native.pixelsWide * multiplier, pixelsHigh: native.pixelsHigh * multiplier,
                 bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                 colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
         bitmap.size = frame.size

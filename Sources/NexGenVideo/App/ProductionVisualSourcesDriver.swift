@@ -392,6 +392,46 @@ final class ProductionVisualSourcesDriver {
         return direction * Int32(magnitude.rounded(.down))
     }
 
+    // Lazy rows need a wheel approach from a visible neighbour before reveal can measure the target.
+    func realizeLazyControl(_ id: String, order: [String], in target: NSWindow) async throws {
+        guard let index = order.firstIndex(of: id), Set(order).count == order.count else {
+            throw GateBlocked("Unknown or ambiguous list control: " + id)
+        }
+        for _ in 0..<45 {
+            if settledProbe(id, in: target) != nil { return }
+            try await waitForPresentation(of: target)
+            if settledProbe(id, in: target) != nil { return }
+            guard let root = target.contentView, let screen = NSScreen.screens.first else {
+                throw GateBlocked("The native list window closed: " + id)
+            }
+            let realized = order.indices.compactMap { position -> (Int, NSScrollView, Bool)? in
+                guard let row = shownProbe(order[position], root: root, window: target),
+                      let scroll = row.enclosingScrollView else { return nil }
+                return (position, scroll, row.convert(row.bounds, to: scroll.contentView).intersects(scroll.contentView.visibleRect))
+            }
+            let visible = realized.filter { $0.2 }
+            let rows = visible.isEmpty ? realized : visible
+            guard let (first, scroll, _) = rows.first, let last = rows.last?.0,
+                  realized.allSatisfy({ $0.1 === scroll }), index < first || index > last,
+                  let wheelPoint = exposedWheelPoint(in: scroll.contentView, scroll: scroll, root: root, window: target) else {
+                throw GateBlocked("No unambiguous visible neighbour for native scrolling: " + id)
+            }
+            let clip = scroll.contentView, forward = index > last, before = clip.bounds.minY
+            let amount = Int32(min(72, max(1, clip.visibleRect.height / 8)))
+            let point = target.convertPoint(toScreen: clip.convert(wheelPoint, to: nil))
+            try await postWheel(delta: forward ? -amount : amount,
+                at: CGPoint(x: point.x, y: screen.frame.maxY - point.y), in: target)
+            try await wait("wheel towards " + id, seconds: 3) {
+                let movement = clip.bounds.minY - before
+                return self.settledProbe(id, in: target)?.enclosingScrollView === scroll
+                    || (forward == clip.isFlipped ? movement : -movement) > 0
+            }
+            try record("native list scroll", fields: ["id": id, "forward": forward,
+                "before": before, "after": clip.bounds.minY])
+        }
+        guard settledProbe(id, in: target) != nil else { throw GateBlocked("Native scrolling did not reach " + id) }
+    }
+
     func reveal(_ id: String, in target: NSWindow, transaction: UUID? = nil) async throws {
         try await wait("locate " + id) { self.probe(id, in: target) != nil }
         guard let root = target.contentView else { throw GateBlocked("The native content view disappeared.") }
@@ -2675,6 +2715,37 @@ enum NativeAcceptancePointer {
 
     static let opaqueProviderGroupRole = "AXOpaqueProviderGroup"
 
+    private static let controlRoles: Set<String> = [kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole, kAXTextFieldRole,
+        kAXTextAreaRole, kAXPopUpButtonRole, kAXMenuButtonRole, kAXMenuItemRole, kAXComboBoxRole,
+        kAXSliderRole, kAXDisclosureTriangleRole, kAXIncrementorRole, kAXColorWellRole]
+
+    // A SwiftUI scroll receiver can return the scroll area itself for a hit on a child button.
+    static func scrollButton(in children: [Any], at point: NSPoint, trace: inout [[String: Any]]) throws -> AnyObject {
+        var pending = children
+        var visited = Set<ObjectIdentifier>()
+        var buttons: [AnyObject] = []
+        defer { trace.append(["scrollDescendants": visited.count, "buttonsAtPoint": buttons.count]) }
+        while let child = pending.popLast() {
+            let element = child as AnyObject
+            guard visited.insert(ObjectIdentifier(element)).inserted else { continue }
+            guard visited.count <= 1024 else { throw GateBlocked("The scroll accessibility tree is too large to verify.") }
+            if let role = element.accessibilityRole?(), controlRoles.contains(role.rawValue) {
+                let frame: (@MainActor () -> NSRect)? = element.accessibilityFrame
+                guard let bounds = frame?() else { throw GateBlocked("The scroll control has no accessibility frame.") }
+                if bounds.contains(point) {
+                    guard role == .button else { throw GateBlocked("Another scroll control occupies the pointer location.") }
+                    buttons.append(element)
+                }
+            }
+            let descendants: (@MainActor () -> [Any]?)? = element.accessibilityChildren
+            if let values = descendants?() { pending.append(contentsOf: values) }
+        }
+        guard buttons.count == 1, let button = buttons.first else {
+            throw GateBlocked("The scroll area has no unique accessibility button at the pointer.")
+        }
+        return button
+    }
+
     static func accessibilityControl(from leaf: AnyObject, receiver: NSView, window: NSWindow, point: NSPoint,
                                              trace: inout [[String: Any]]) throws -> AccessibilityAncestry {
         var element: AnyObject? = leaf
@@ -2683,9 +2754,7 @@ enum NativeAcceptancePointer {
         var visited = Set<ObjectIdentifier>()
         var originalWindow = false
         var steppedOverReceiver = false
-        let roles: Set<String> = [kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole, kAXTextFieldRole,
-            kAXTextAreaRole, kAXPopUpButtonRole, kAXMenuButtonRole, kAXMenuItemRole, kAXComboBoxRole,
-            kAXSliderRole, kAXDisclosureTriangleRole, kAXIncrementorRole, kAXColorWellRole]
+        let roles = controlRoles
         let surfaces: Set<String> = [kAXGroupRole, kAXStaticTextRole, kAXImageRole, kAXScrollAreaRole,
             kAXSplitGroupRole, kAXListRole, kAXRowRole, kAXCellRole, kAXTableRole, kAXColumnRole,
             kAXOutlineRole, kAXToolbarRole, kAXHeadingRole, kAXTabGroupRole, kAXRadioGroupRole,
@@ -2926,8 +2995,14 @@ enum NativeAcceptancePointer {
                    let scroll = hit.enclosingScrollView, scroll.window === window, let hosting,
                    scroll.isDescendant(of: hosting), hit !== hosting {
                     let nested = try accessibilityHit(hit.accessibilityHitTest(appKitPoint))
-                    let local = try accessibilityControl(from: nested, receiver: hit, window: window, point: appKitPoint,
+                    var local = try accessibilityControl(from: nested, receiver: hit, window: window, point: appKitPoint,
                                                          trace: &accessibilityTrace)
+                    if nested === scroll, local.control == nil, local.surface?.1.rawValue == kAXScrollAreaRole,
+                       probe.enclosingScrollView === scroll {
+                        let button = try scrollButton(in: scroll.accessibilityChildren() ?? [], at: appKitPoint, trace: &accessibilityTrace)
+                        local = try accessibilityControl(from: button, receiver: hit, window: window, point: appKitPoint,
+                                                         trace: &accessibilityTrace)
+                    }
                     let probeScreen = window.convertToScreen(probe.convert(probe.bounds, to: nil))
                     guard let button = local.control, button.1 == .button,
                           probeScreen.insetBy(dx: -1, dy: -1).contains(button.2) else {

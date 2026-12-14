@@ -89,11 +89,15 @@ struct ProjectCockpitView: View {
         let sharedDockHeight = contentHeight * AppTheme.Layout.productionDockMaximumFraction
         let noteOpen = shownPhase.map { editor.decisionNoteDraft(phase: $0, action: .changes).isOpen
             || editor.decisionNoteDraft(phase: $0, action: .direction).isOpen } ?? false
-        let needsDecisionHeight = dockOwner == .dialog || dockOwner == .gateApproval
+        let reviewsImages = dockOwner == .dialog && editor.agentService.pendingDialog?.generatedImageQuestion != nil
+        let needsDecisionHeight = (dockOwner == .dialog && !reviewsImages) || dockOwner == .gateApproval
             || (!hostDecisionPending && (noteOpen || showsPhasePlaceholder))
         let dockMaximumHeight = needsDecisionHeight
             ? max(sharedDockHeight, contentHeight - AppTheme.Layout.productionSurfaceMinimumHeight * interfaceScale)
             : sharedDockHeight
+        // Image review shares the pane with the viewer and has no separate status row.
+        let dockInsets = AppTheme.Spacing.md * 2 + AppTheme.Spacing.xs
+            + (reviewsImages ? AppTheme.Spacing.xs : AppTheme.Layout.productionDockStatusLineHeight * interfaceScale + AppTheme.Spacing.sm)
         VStack(spacing: AppTheme.Spacing.none) {
             if production {
                 HStack(spacing: AppTheme.Spacing.smMd) {
@@ -199,8 +203,7 @@ struct ProjectCockpitView: View {
                     PipelinePanelView(presentation: .dock)
                         .environment(\.productionDecisionCompact, true)
                         .environment(\.generationDecisionMaximumHeight,
-                            max(AppTheme.Spacing.none, dockMaximumHeight - AppTheme.Layout.productionDockStatusLineHeight * interfaceScale
-                                - AppTheme.Spacing.md - AppTheme.Spacing.md - AppTheme.Spacing.sm - AppTheme.Spacing.xs))
+                            max(AppTheme.Spacing.none, dockMaximumHeight - dockInsets))
                         .fixedSize(horizontal: false, vertical: true)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { dockContentHeight = $0 }
                 }

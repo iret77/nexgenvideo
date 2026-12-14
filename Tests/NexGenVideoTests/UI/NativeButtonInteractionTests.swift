@@ -1672,6 +1672,7 @@ struct NativePointerInteractionTests {
         var frame: NSRect
         var parent: AnyObject
         var enabled = true
+        var children: [Any] = []
 
         init(role: NSAccessibility.Role, frame: NSRect, parent: AnyObject) {
             self.role = role
@@ -1683,6 +1684,29 @@ struct NativePointerInteractionTests {
         @objc func accessibilityFrame() -> NSRect { frame }
         @objc func accessibilityParent() -> Any? { parent }
         @objc func isAccessibilityEnabled() -> Bool { enabled }
+        @objc func accessibilityChildren() -> [Any]? { children }
+    }
+
+    @Test func scrollHitRequiresOneActualButtonAtThePointer() throws {
+        let frame = NSRect(x: 10, y: 30, width: 140, height: 24)
+        let point = NSPoint(x: frame.midX, y: frame.midY)
+        let parent = NSObject()
+        let group = MethodBasedAXElement(role: .group, frame: frame, parent: parent)
+        let button = MethodBasedAXElement(role: .button, frame: frame, parent: parent)
+        let sibling = MethodBasedAXElement(role: .button, frame: frame.offsetBy(dx: 0, dy: 28), parent: parent)
+        var trace: [[String: Any]] = []
+        func hit() throws -> AnyObject {
+            try NativeAcceptancePointer.scrollButton(in: [group], at: point, trace: &trace)
+        }
+        group.children = [sibling]
+        #expect(throws: GateBlocked.self) { _ = try hit() }
+        group.children.append(button)
+        let actual = try hit()
+        #expect(actual === button)
+        sibling.frame = frame
+        #expect(throws: GateBlocked.self) { _ = try hit() }
+        sibling.role = .checkBox
+        #expect(throws: GateBlocked.self) { _ = try hit() }
     }
 
     @MainActor private final class IncompleteAXElement {

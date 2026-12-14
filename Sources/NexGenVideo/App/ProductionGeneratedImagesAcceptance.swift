@@ -19,8 +19,12 @@ enum ProductionGeneratedImagesAcceptance {
         try await driver.wait("seven images attached to the dialog") { driver.text("agent.dialog.images", in: window) == "7" }
         let titles = BiblePanelView.Section.allCases.map { $0 == .locations ? "Locations (7 pending)" : $0.rawValue }
         try await driver.choice("bible.section", title: "Locations (7 pending)", titles: titles, in: window)
+        let pending = question.outputs.sorted {
+            ($0.subject?.name ?? $0.image.group) < ($1.subject?.name ?? $1.image.group)
+        }.map { "bible.pending.sheet." + $0.id }
         for output in question.outputs {
             let control = "bible.pending.sheet." + output.id
+            try await driver.realizeLazyControl(control, order: pending, in: window)
             try await ProductionImageViewerAcceptance.inspect(control: control, image: output.image, driver: driver, in: window)
         }
         guard let first = question.outputs.first else { throw GateBlocked("The image strip is empty.") }

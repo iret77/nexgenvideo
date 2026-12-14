@@ -405,6 +405,19 @@ class NativeQualificationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ci.selection('all', 'planning,embeddedtools', '1')
 
+    def test_explicit_native_jobs_skip_unchanged_scales_without_claiming_full_coverage(self):
+        labels = ['decisions-125', 'planning-100', 'planning-125', 'planning-150']
+        plan = ci.selection('all', ','.join(labels))
+        self.assertEqual([row['id'] for row in plan['matrix']['include']], labels)
+        self.assertEqual(plan['cases'], ['decisions', 'planning'])
+        self.assertFalse(plan['batch'])
+        self.assertFalse(plan['fullWorkspaceRequested'])
+        for args in [('all', 'decisions-125', '1.25'), ('all', 'decisions-125,decisions-125'),
+                     ('planning', 'decisions-125'), ('all', 'planning,decisions-125'),
+                     ('all', 'embeddedtools-100'), ('all', 'generationbatch-150'), ('all', 'planning-120')]:
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                ci.selection(*args)
+
     def test_artifact_identity_rejects_other_source_repository_and_workflow(self):
         run = {'id': 77, 'repository': {'full_name': 'iret77/nexgenvideo'}, 'head_sha': 'a' * 40,
                'event': 'workflow_dispatch', 'path': '.github/workflows/ci-batch.yml'}
