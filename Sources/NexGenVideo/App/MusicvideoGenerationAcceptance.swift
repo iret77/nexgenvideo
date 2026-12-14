@@ -737,7 +737,8 @@ final class MusicvideoGenerationHTTP: URLProtocol, @unchecked Sendable {
             fixtures.responses[response] = try json(["images": [["url": media, "content_type": "image/png"]]])
             fixtures.responses[media] = Response(method: "GET", type: "image/png", bytes: output)
         }
-        state.withLock { $0 = fixtures }
+        let installedState = fixtures
+        state.withLock { $0 = installedState }
     }
 
     static func installImageCatalog(textToImage: [String], imageToImage: [String]) throws {
