@@ -160,8 +160,8 @@
     "Sources/NexGenVideo/Agent/Panel/ChatHistoryList.swift": {
       "blob": "11d9d19e4dce8793aa8e859275ba8b29d432f062",
       "symbols": [
-        "contentShape",
-        "onSelect"
+        "onSelect",
+        "row"
       ],
       "testReferences": [
         "selectSession"
@@ -199,8 +199,7 @@
     "Sources/NexGenVideo/App/ProductionImageViewerAcceptance.swift": {
       "blob": "67ab2e9d3768c073ee6f9c29776b5e0dbe8f3a03",
       "symbols": [
-        "inspect",
-        "waitForPresentation"
+        "inspect"
       ],
       "testReferences": [
         "ProductionImageViewerAcceptance"
@@ -316,8 +315,7 @@
     "Sources/NexGenVideo/App/ArtifactDocumentAcceptance.swift": {
       "blob": "9f3321b725b3c4da9996ca404a201c29b94739cb",
       "symbols": [
-        "ArtifactDocumentAcceptance",
-        "publicAccessibility"
+        "ArtifactDocumentAcceptance"
       ],
       "cases": [
         "planning"

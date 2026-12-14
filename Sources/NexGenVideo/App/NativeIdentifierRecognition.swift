@@ -39,6 +39,7 @@ enum NativeIdentifierRecognition {
 
     static func read(_ image: CGImage, capture: NSRect, leading: CGFloat, scale: Double, label: String) throws
         -> (text: String, evidence: [String: Any]) {
+        guard !label.isEmpty else { throw ToolError("The expected label is empty.") }
         let recognition = try NativeTextRecognition.recognize(image, correctingLanguage: true)
         let lines = recognition.observations.sorted { $0.boundingBox.midY > $1.boundingBox.midY }
         guard let title = lines.first?.topCandidates(1).first?.string, lines.count > 1 else {

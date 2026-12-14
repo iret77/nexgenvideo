@@ -409,7 +409,7 @@ final class ProductionVisualSourcesDriver {
     }
 
     // Lazy rows need a wheel approach from a visible neighbour before reveal can measure the target.
-    func realizeLazyControl(_ id: String, order: [String], in target: NSWindow) async throws {
+    func realizeLazyControl(_ id: String, order: [String], in target: NSWindow, verifyOrder: Bool = false) async throws {
         guard let index = order.firstIndex(of: id), Set(order).count == order.count else {
             throw GateBlocked("Unknown or ambiguous list control: " + id)
         }
@@ -417,6 +417,8 @@ final class ProductionVisualSourcesDriver {
         func presented() async throws {
             try await waitForPresentation(of: target, control: id)
         }
+        // Rows without a listed probe can fill the viewport; the last anchor's list and direction still lead to the target.
+        var lastAnchor: (scroll: NSScrollView, forward: Bool, id: String)?
         for _ in 0..<45 {
             if settledProbe(id, in: target) != nil { try await presented(); return }
             try await waitForPresentation(of: target)
@@ -424,19 +426,45 @@ final class ProductionVisualSourcesDriver {
             guard let root = target.contentView, let screen = NSScreen.screens.first else {
                 throw GateBlocked("The native list window closed: " + id)
             }
-            let realized = order.indices.compactMap { position -> (Int, NSScrollView, Bool)? in
+            let realized = order.indices.compactMap { position -> (position: Int, scroll: NSScrollView, frame: NSRect, visible: Bool)? in
                 guard let row = shownProbe(order[position], root: root, window: target),
                       let scroll = row.enclosingScrollView else { return nil }
-                return (position, scroll, row.convert(row.bounds, to: scroll.contentView).intersects(scroll.contentView.visibleRect))
+                let frame = row.convert(row.bounds, to: scroll.contentView)
+                return (position, scroll, frame, frame.intersects(scroll.contentView.visibleRect))
             }
-            let visible = realized.filter { $0.2 }
+            let visible = realized.filter { $0.visible }
             let rows = visible.isEmpty ? realized : visible
-            guard let (first, scroll, _) = rows.first, let last = rows.last?.0,
-                  realized.allSatisfy({ $0.1 === scroll }), index < first || index > last,
-                  let wheelPoint = exposedWheelPoint(in: scroll.contentView, scroll: scroll, root: root, window: target) else {
+            let scroll: NSScrollView, forward: Bool, anchor: String, carried: Bool
+            if let first = rows.first, let last = rows.last {
+                guard realized.allSatisfy({ $0.scroll === first.scroll }), index < first.position || index > last.position else {
+                    throw GateBlocked("No unambiguous visible neighbour for native scrolling: " + id)
+                }
+                if verifyOrder {
+                    let flipped = first.scroll.contentView.isFlipped
+                    let downward = visible.map { flipped ? $0.frame.minY : -$0.frame.maxY }
+                    guard zip(downward, downward.dropFirst()).allSatisfy({ $0.0 < $0.1 }) else {
+                        try record("native list order differs", fields: ["id": id, "visible": visible.map { order[$0.position] },
+                            "frames": visible.map { rect($0.frame) }, "flipped": flipped])
+                        throw GateBlocked("The native list shows its rows in a different order than expected: " + id)
+                    }
+                }
+                forward = index > last.position
+                scroll = first.scroll
+                anchor = order[forward ? last.position : first.position]
+                carried = false
+                lastAnchor = (scroll, forward, anchor)
+            } else if let previous = lastAnchor, previous.scroll.window === target {
+                scroll = previous.scroll
+                forward = previous.forward
+                anchor = previous.id
+                carried = true
+            } else {
                 throw GateBlocked("No unambiguous visible neighbour for native scrolling: " + id)
             }
-            let clip = scroll.contentView, forward = index > last, before = clip.bounds.minY
+            guard let wheelPoint = exposedWheelPoint(in: scroll.contentView, scroll: scroll, root: root, window: target) else {
+                throw GateBlocked("No unambiguous visible neighbour for native scrolling: " + id)
+            }
+            let clip = scroll.contentView, before = clip.bounds.minY
             let amount = Int32(min(72, max(1, clip.visibleRect.height / 8)))
             let point = target.convertPoint(toScreen: clip.convert(wheelPoint, to: nil))
             try await postWheel(delta: forward ? -amount : amount,
@@ -447,7 +475,7 @@ final class ProductionVisualSourcesDriver {
                     || (forward == clip.isFlipped ? movement : -movement) > 0
             }
             try record("native list scroll", fields: ["id": id, "forward": forward,
-                "before": before, "after": clip.bounds.minY])
+                "before": before, "after": clip.bounds.minY, "anchor": anchor, "anchorCarried": carried])
         }
         guard settledProbe(id, in: target) != nil else { throw GateBlocked("Native scrolling did not reach " + id) }
         try await presented()

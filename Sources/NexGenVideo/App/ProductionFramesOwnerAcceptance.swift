@@ -192,6 +192,20 @@ enum ProductionFramesOwnerAcceptance {
             guard let state = try? GenerationBatchStore.load(id: batch.id, home: home).journal.executions.first?.state else { return false }
             return [.complete, .blocked, .failed, .canceled].contains(state) && editor.generationBatchCoordinator.activeBatchID == nil && !editor.agentService.isStreaming
         }
+        // The batch suspended this chat turn; its tools run again only from the host follow-up turn.
+        let followUpPrefix = "Host generation result: Generation batch " + batch.id + " "
+        var followUpMessageID: UUID?
+        try await driver.wait("Frames host follow-up turn finished", seconds: 30) {
+            let service = editor.agentService
+            guard service.currentSessionId == session else { return false }
+            followUpMessageID = service.messages.last(where: { message in
+                message.role == .user && message.hidden && message.blocks.contains { block in
+                    if case .text(let text) = block { return text.hasPrefix(followUpPrefix) }
+                    return false
+                }
+            })?.id
+            return followUpMessageID != nil && !service.isStreaming
+        }
         let stored = try GenerationBatchStore.load(id: batch.id, home: home)
         let puts = MusicvideoGenerationHTTP.requests.filter { $0.method == "PUT" }
         guard stored.authorityAvailable, stored.journal.executions.first?.state == .complete,
@@ -214,7 +228,8 @@ enum ProductionFramesOwnerAcceptance {
             "referenceSHA256": plan.bindings.map(\.sha256), "uploadedSHA256": puts.map { FileDigest.sha256(of: $0.body) },
             "providerRequestID": MusicvideoGenerationHTTP.requestID, "modelEndpoint": item.package.payload.target.endpoint,
             "itemID": item.id, "requestsBeforeApproval": requestsBeforeApproval,
-            "approvedUnpricedItemIDs": stored.journal.pricingOverrideItemIDs ?? [], "liveProvider": false])
+            "approvedUnpricedItemIDs": stored.journal.pricingOverrideItemIDs ?? [],
+            "hostFollowUpMessageID": followUpMessageID?.uuidString ?? "", "liveProvider": false])
         return value
     }
 

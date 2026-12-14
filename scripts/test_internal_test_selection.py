@@ -38,6 +38,7 @@ class InternalTestSelectionTests(unittest.TestCase):
         for edit in (after.replace('Open', 'Hide'), after.replace('details', 'other'),
                      after.replace('expanded ?', 'other ?'), after + '.disabled(true)', before):
             self.assertFalse(selection.probe_only(before, edit))
+        self.assertFalse(selection.probe_only(after, before))
 
     def test_native_only_requires_an_exact_driver_without_test_callers_in_either_tree(self):
         path = 'Sources/NexGenVideo/App/FramesAcceptance.swift'
@@ -56,6 +57,18 @@ class InternalTestSelectionTests(unittest.TestCase):
                         selection.check_native_harness('current', 'original', {path: evidence})
         with patch.object(selection, 'git', side_effect=['case "frames":', blob]), self.assertRaises(ValueError):
             selection.check_native_harness('current', 'original', {path: dict(evidence, blob='b' * 40)})
+        caller = 'enum FramesAcceptance { func run() { driver.publicAccessibility() } }'
+        with patch.object(selection, 'git', side_effect=['case "frames":', blob, caller]), \
+                self.assertRaises(ValueError):
+            selection.check_native_harness('current', 'original', {path: dict(
+                evidence, symbols=['FramesAcceptance', 'publicAccessibility'])})
+
+    def test_a_listed_symbol_is_declared_by_its_file_not_only_called(self):
+        source = 'struct Viewer {\n    let onSelect: () -> Void\n    private func row() { waitForPresentation() }\n}'
+        for symbol in ('Viewer', 'onSelect', 'row'):
+            self.assertTrue(selection.declares(source, symbol))
+        for symbol in ('waitForPresentation', 'ro', 'View'):
+            self.assertFalse(selection.declares(source, symbol))
 
     def test_select_independent_tests_and_keep_prior_skips_out_of_passes(self):
         phases = self.select()

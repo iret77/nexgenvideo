@@ -501,6 +501,7 @@ enum AppTheme {
         static let activityFlyoutWidth: CGFloat = 480
         static let activityFlyoutHeight: CGFloat = 560
         static let productionDockMaximumFraction: CGFloat = 0.5
+        static let productionDockImageViewerFraction: CGFloat = 0.35
         static let productionDockStatusLineHeight: CGFloat = 20
         static let productionSurfaceMinimumHeight: CGFloat = 48
         static let productionDecisionReviewWidth: CGFloat = 720

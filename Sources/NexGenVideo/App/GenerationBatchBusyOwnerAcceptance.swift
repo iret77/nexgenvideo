@@ -78,23 +78,33 @@ enum GenerationBatchBusyOwnerAcceptance {
                 guard paused == approved, pausedBytes == approvedBytes, editor.generationLog.spendEvents == spendBefore,
                       MusicvideoGenerationHTTP.requests.isEmpty else { throw GateBlocked("A busy host changed the approved execution or submitted provider work.") }
                 let control = "generation-batch.continue." + batchID
-                // Continue exists only in the lazy "Generation batches" history, ordered by approval time like the store.
+                // Continue exists only in the lazy "Generation batches" history of the AI activity panel.
                 try await driver.wait("paused batch listed in the generation history") {
-                    coordinator.snapshots.contains { $0.batch.id == batchID && $0.batch.payload.projectKey == editor.projectId }
+                    historySnapshots(editor).contains { $0.batch.id == batchID }
                 }
-                let history = coordinator.snapshots.filter { $0.batch.payload.projectKey == editor.projectId }
-                    .flatMap { ["generation-batch.summary." + $0.batch.id] + ($0.batch.id == batchID ? [control] : []) }
-                try await driver.realizeLazyControl(control, order: history, in: driver.window)
-                try await driver.wait("busy Continue is disabled") { driver.state(control, in: driver.window) == false }
+                try await driver.realizeLazyControl(control, order: historyRows(editor), in: driver.window, verifyOrder: true)
+                let label = "Isolated competing native edit"
+                // An agent stream also disables Continue; it may end only if it does not wait for this lease.
+                guard editor.pipelinePhaseRunCoordinator.holdsMutation(projectRoot: context.dataRoot, id: lease),
+                      editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: context.dataRoot) == label,
+                      !awaitsToolResult(editor.agentService) else {
+                    throw GateBlocked("The agent stream depends on the competing lease, so the busy sample cannot be isolated.")
+                }
+                try await driver.wait("busy Continue is disabled by the lease alone") {
+                    !editor.agentService.isStreaming && driver.state(control, in: driver.window) == false
+                }
                 let busyState = driver.state(control, in: driver.window)
+                let busyStreaming = editor.agentService.isStreaming
                 try await driver.reveal(control, in: driver.window)
                 try driver.capture("batch-paused-host-busy", target: driver.window)
                 editor.pipelinePhaseRunCoordinator.endMutation(projectRoot: context.dataRoot, id: lease)
                 holdsLease = false
                 // Continue is also unavailable while an agent stream runs, such as the answer sent after batch approval.
-                try await driver.wait("agent received the batch approval answer") { !editor.agentService.isStreaming }
-                try await driver.wait("idle Continue is enabled") { driver.state(control, in: driver.window) == true }
+                try await driver.wait("idle Continue is enabled") {
+                    !editor.agentService.isStreaming && driver.state(control, in: driver.window) == true
+                }
                 let idleState = driver.state(control, in: driver.window)
+                let idleStreaming = editor.agentService.isStreaming
                 try await Task.sleep(for: .milliseconds(250))
                 guard coordinator.activeBatchID == nil, MusicvideoGenerationHTTP.requests.isEmpty,
                       try GenerationBatchStore.load(id: batchID, home: home) == approved else {
@@ -111,6 +121,7 @@ enum GenerationBatchBusyOwnerAcceptance {
                     "requestCountBeforeContinue": MusicvideoGenerationHTTP.requests.count,
                     "spendEventCountBefore": spendBefore.count, "spendEventCountPaused": editor.generationLog.spendEvents.count,
                     "continueEnabledWhileBusy": busyState ?? true, "continueEnabledWhenIdle": idleState ?? false,
+                    "agentStreamingWhileBusy": busyStreaming, "agentStreamingWhenIdle": idleStreaming,
                     "activeBatchBeforeRelease": activeBatchBeforeRelease ?? "", "catalogBarrierResumed": barrier.resumed,
                     "catalogWaiterCount": barrier.waiterCount, "pauseReason": pause.reason.rawValue,
                     "pauseLabel": pause.detail, "idleSettleMilliseconds": 250,
@@ -140,6 +151,33 @@ enum GenerationBatchBusyOwnerAcceptance {
             "outputSHA256": item.candidate.usage.outputSHA256, "liveProvider": false])
         completed = true
         return item
+    }
+
+    // The same project-filtered snapshots, in the same order, that the activity panel's batch history renders.
+    private static func historySnapshots(_ editor: EditorViewModel) -> [GenerationBatchStore.Snapshot] {
+        editor.generationBatchCoordinator.snapshots.filter { $0.batch.payload.projectKey == editor.projectId }
+    }
+
+    // Every probed row of that history in view order; a row the view omits is never realized and is skipped.
+    private static func historyRows(_ editor: EditorViewModel) -> [String] {
+        historySnapshots(editor).flatMap { snapshot -> [String] in
+            let id = snapshot.batch.id
+            let items = snapshot.batch.payload.items.flatMap { item -> [String] in
+                let outputs = snapshot.journal.executions.first { $0.itemID == item.id }?.outputAssetIDs ?? []
+                return ["generation-batch.state." + item.id] + outputs.map { "generation-batch.open." + $0 }
+            }
+            return ["generation-batch.summary." + id, "generation-batch.authority-missing." + id] + items
+                + ["generation-batch.paused." + id, "generation-batch.continue." + id, "generation-batch.resume." + id,
+                   "generation-batch.cancel-remaining." + id]
+        }
+    }
+
+    private static func awaitsToolResult(_ service: AgentService) -> Bool {
+        guard service.isStreaming, let last = service.messages.last, last.role == .assistant else { return false }
+        return last.blocks.contains { block in
+            if case .toolUse = block { return true }
+            return false
+        }
     }
 
     private static func save(_ data: Data, name: String, driver: ProductionVisualSourcesDriver) throws {

@@ -88,7 +88,8 @@ enum ProductionV2PlanningAcceptance {
             defer { shownStatus = status }
             return status != nil && status == shownStatus
         }
-        try await driver.click(id, in: window, enabled: false)
+        let settled = shownStatus
+        try await driver.click(id, in: window, enabled: false, preDown: { driver.text(id, in: window) == settled })
     }
 
     static func approve(_ phase: String, artifact: String, next: String?, context: ProductionPlanningAcceptanceFixture.Context,
@@ -114,14 +115,15 @@ enum ProductionV2PlanningAcceptance {
             }
             try await driver.click("agent.gate.show-phase", in: driver.window)
         }
-        // A phase run (such as a review surface reloading after a state revision) holds the gate disabled until it ends.
+        // The gate is held by any operation on its project; a review surface that has not loaded this revision is about to start one.
         func approvalReady() -> Bool {
             context.editor.agentService.pendingGateApproval?.id == approval.id && context.editor.shownProductionPhase == phase
                 && driver.text("agent.gate.decline", in: driver.window) == "Later"
                 && driver.state("agent.gate.approve", in: driver.window) == true
                 && driver.state("agent.gate.changes", in: driver.window) == true
                 && WorkspaceUIAcceptance.probeFrame(identifier: "agent.gate.show-phase", in: driver.window) == nil
-                && !busy(context.editor)
+                && !AgentSurfaceState.Input.current(editor: context.editor).gateApprovalBlocked
+                && !busy(context.editor) && reviewSurfaceSettled(context.editor, in: driver.window)
         }
         try await driver.wait("ready native approval " + phase) { approvalReady() }
         try await driver.reveal("agent.gate.approve", in: driver.window)
@@ -510,6 +512,13 @@ enum ProductionV2PlanningAcceptance {
             context.editor.engineStateRevision > revision && !busy(context.editor)
                 && driver.state("shot-planning.apply." + id, in: driver.window) == false
         }
+    }
+
+    private static func reviewSurfaceSettled(_ editor: EditorViewModel, in window: NSWindow) -> Bool {
+        let id = "render-review.loaded"
+        guard WorkspaceUIAcceptance.probeFrame(identifier: id, in: window) != nil else { return true }
+        return WorkspaceUIAcceptance.probeState(identifier: id, in: window) == true
+            && WorkspaceUIAcceptance.probeText(identifier: id, in: window) == String(editor.engineStateRevision)
     }
 
     private static func busy(_ editor: EditorViewModel) -> Bool {
