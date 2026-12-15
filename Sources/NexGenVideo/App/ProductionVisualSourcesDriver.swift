@@ -419,8 +419,12 @@ final class ProductionVisualSourcesDriver {
         }
         // Rows without a listed probe can fill the viewport; the last anchor's list and direction still lead to the target.
         var lastAnchor: (scroll: NSScrollView, forward: Bool, id: String)?
-        for _ in 0..<45 {
+        // Each step must move the list towards the target, so a finite list ends the loop without a step budget;
+        // the overall limit only guards against a hang.
+        let hangLimit = ProcessInfo.processInfo.systemUptime + 60
+        while true {
             if settledProbe(id, in: target) != nil { try await presented(); return }
+            guard ProcessInfo.processInfo.systemUptime < hangLimit else { throw GateBlocked("Native scrolling did not reach " + id) }
             try await waitForPresentation(of: target)
             if settledProbe(id, in: target) != nil { try await presented(); return }
             guard let root = target.contentView, let screen = NSScreen.screens.first else {
@@ -477,8 +481,6 @@ final class ProductionVisualSourcesDriver {
             try record("native list scroll", fields: ["id": id, "forward": forward,
                 "before": before, "after": clip.bounds.minY, "anchor": anchor, "anchorCarried": carried])
         }
-        guard settledProbe(id, in: target) != nil else { throw GateBlocked("Native scrolling did not reach " + id) }
-        try await presented()
     }
 
     func reveal(_ id: String, in target: NSWindow, transaction: UUID? = nil) async throws {

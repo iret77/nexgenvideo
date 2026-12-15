@@ -100,7 +100,7 @@
       ]
     },
     "Sources/NexGenVideo/App/ProductionVisualSourcesDriver.swift": {
-      "blob": "283857e5772c7439ea23c6e76b93d532afc764a8",
+      "blob": "5e670f325713834ac46906576ab6e2c658d930bc",
       "symbols": [
         "exposedWheelPoint",
         "hoveredPublicButton",
@@ -128,7 +128,7 @@
           "reason": "Exercises segment bounds and coverage without the wheel search or a hovered scroll button."
         }
       },
-      "reason": "The viewport test reaches the changed wheel search via the lazy-row reveal. NativeScrollButtonTests calls scrollButton directly. Other pointer fixtures do not use the new hoveredPublicButton route or reach the changed fallback. The full Diagnostics disclosure runs in native storyboard acceptance. realizeLazyControl now ends with a stable presentation of the reached row, and publicAccessibility reads the window through the same public AX request as the unchanged button query; no unit test calls either, and native planning, frames, corefilmreview and filmreview reach them.",
+      "reason": "The viewport test reaches the changed wheel search via the lazy-row reveal. NativeScrollButtonTests calls scrollButton directly. Other pointer fixtures do not use the new hoveredPublicButton route or reach the changed fallback. The full Diagnostics disclosure runs in native storyboard acceptance. realizeLazyControl now ends with a stable presentation of the reached row and scrolls for as long as every step moves the list towards the target, and publicAccessibility reads the window through the same public AX request as the unchanged button query; no unit test calls either, and native planning, frames, corefilmreview and filmreview reach them.",
       "suites": [
         "NativeScrollButtonTests"
       ],
