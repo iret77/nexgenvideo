@@ -168,6 +168,20 @@ enum ProductionBibleEntityAcceptance {
             return executions.count == 7 && executions.allSatisfy { [.complete, .blocked, .failed, .canceled].contains($0.state) }
                 && editor.generationBatchCoordinator.activeBatchID == nil && !editor.agentService.isStreaming
         }
+        // The batch suspended this chat turn; the Bible phase settles only after the host follow-up turn.
+        let followUpPrefix = "Host generation result: Generation batch " + batch.id + " "
+        var followUpMessageID: UUID?
+        try await driver.wait("Bible host follow-up turn finished", seconds: 30) {
+            let service = editor.agentService
+            guard service.currentSessionId == session else { return false }
+            followUpMessageID = service.messages.last(where: { message in
+                message.role == .user && message.hidden && message.blocks.contains { block in
+                    if case .text(let text) = block { return text.hasPrefix(followUpPrefix) }
+                    return false
+                }
+            })?.id
+            return followUpMessageID != nil && !service.isStreaming
+        }
         let loaded = try GenerationBatchStore.load(id: batch.id, home: home)
         let submitted = try MusicvideoGenerationHTTP.requests.filter { $0.method == "POST" }.map { request -> String in
             guard request.url == "https://queue.fal.run/" + model,
@@ -194,7 +208,8 @@ enum ProductionBibleEntityAcceptance {
         try JSONSerialization.data(withJSONObject: httpRequests, options: [.prettyPrinted, .sortedKeys])
             .write(to: output.appendingPathComponent("bible-typed-http.json"))
         try driver.record("actual generated Bible reference", fields: ["assetID": id, "batchID": batch.id,
-            "packageID": receipt.package.id, "imageSHA256": receipt.output.sha256, "path": path, "liveProvider": false])
+            "packageID": receipt.package.id, "imageSHA256": receipt.output.sha256, "path": path,
+            "hostFollowUpMessageID": followUpMessageID?.uuidString ?? "", "liveProvider": false])
         try await ProductionGeneratedImagesAcceptance.inspectQuestion(batchID: batch.id, context: context,
             driver: driver, session: session)
         return .init(id: id, role: "bible.reference", path: path, sha256: receipt.output.sha256)

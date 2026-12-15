@@ -396,7 +396,7 @@
       "reason": "Only the Diagnostics disclosure interaction in the native Activity history driver changes."
     },
     "Sources/NexGenVideo/App/ProductionBibleEntityAcceptance.swift": {
-      "blob": "52d3040c3fe595d2b11843dc00bd2c9f9bcb6e85",
+      "blob": "c38dcf2fa921940816e2fb099481d6458c37331d",
       "symbols": [
         "ProductionBibleEntityAcceptance"
       ],
@@ -405,7 +405,7 @@
         "performanceroles",
         "filmreview"
       ],
-      "reason": "The real application menu is installed temporarily for native typed References inspection."
+      "reason": "The real application menu is installed temporarily for native typed References inspection. The Bible image batch waits for its host follow-up turn before the References row is selected."
     },
     "Sources/NexGenVideo/App/ProductionFramesOwnerAcceptance.swift": {
       "blob": "e68a7e06173458f46a6257e009ef741f3f117c74",
