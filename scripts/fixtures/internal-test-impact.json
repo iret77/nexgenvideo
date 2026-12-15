@@ -375,7 +375,7 @@
   },
   "nativeHarness": {
     "Sources/NexGenVideo/App/ProductionMediaImageAcceptance.swift": {
-      "blob": "70ca8397ce3ad5ae3d7eada52db173b90f89c1ab",
+      "blob": "589cadca568942eef0168f69eea4e5a3b1c69697",
       "symbols": [
         "ProductionMediaImageAcceptance"
       ],
@@ -383,7 +383,7 @@
         "corefilmreview",
         "filmreview"
       ],
-      "reason": "The media inspection driver verifies both ends of a native prompt expansion without bypassing the enabled flag."
+      "reason": "The media inspection driver verifies both ends of a native prompt expansion without bypassing the enabled flag, and closes the image viewer by Escape only after it shows its image, then waits until it is gone."
     },
     "Sources/NexGenVideo/App/ProductionActivityHistoryAcceptance.swift": {
       "blob": "65a156d071231bf8c7182b8aff363c20470a88d2",

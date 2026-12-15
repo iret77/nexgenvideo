@@ -36,12 +36,14 @@ enum ProductionMediaImageAcceptance {
             driver: driver, in: window)
         try await driver.click("media.asset." + id, in: window)
         try driver.pressKey(49, characters: " ", in: window)
+        // Escape reaches the viewer only once it shows the image it took focus for.
         try await driver.wait("Space opens the selected Media image") {
             driver.text("production.image.rendered", in: window)?.hasPrefix(id + "|") == true
+                && driver.state("production.image.rendered", in: window) == true
         }
         try driver.pressKey(53, characters: "\u{1b}", in: window)
-        try await driver.wait("Escape restores Media selection") {
-            driver.state("production.image.rendered", in: window) != true && editor.selectedMediaAssetIds == [id]
+        try await driver.wait("Escape closes the viewer and restores Media selection") {
+            driver.text("production.image.rendered", in: window) == nil && editor.selectedMediaAssetIds == [id]
         }
         guard let generated = editor.generatedImageQuestion?.outputs.first,
            let actual = editor.mediaAssets.first(where: { $0.id == generated.id }) else {
