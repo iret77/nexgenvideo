@@ -73,23 +73,30 @@ enum ProductionV2PlanningAcceptance {
 
     static func selectPhase(_ phase: String, context: ProductionPlanningAcceptanceFixture.Context,
                             driver: ProductionVisualSourcesDriver) async throws {
-        try await clickOverviewRow(phase, in: driver.window, driver: driver)
+        try await clickOverviewRow(phase, in: driver.window, editor: context.editor, driver: driver)
         try await driver.wait("selected phase " + phase) { context.editor.productionSelectedPhase == phase }
     }
 
     // The Workflow overview loads when it first appears; its rows exist only once that load ends.
-    static func clickOverviewRow(_ phase: String, in window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
+    static func clickOverviewRow(_ phase: String, in window: NSWindow, editor: EditorViewModel,
+                                 driver: ProductionVisualSourcesDriver) async throws {
         let id = "pipeline.overview.select." + phase
         try await driver.wait("Workflow overview lists " + phase, seconds: 30) { driver.text(id, in: window) != nil }
-        // A phase change re-lays out the overview rows; approach only a row whose status and frame held still.
+        // A phase change re-lays out the overview rows; approach only a row whose status and frame held still
+        // after the shared readiness check of the current engine revision has finished.
+        func readinessSettled() -> Bool {
+            let readiness = editor.phaseApprovalReadiness
+            return !readiness.isRefreshing && readiness.revision == editor.engineStateRevision
+        }
         var shownStatus = driver.text(id, in: window)
         try await driver.waitForPresentation(of: window, control: id) {
             let status = driver.text(id, in: window)
             defer { shownStatus = status }
-            return status != nil && status == shownStatus
+            return readinessSettled() && status != nil && status == shownStatus
         }
         let settled = shownStatus
-        try await driver.click(id, in: window, enabled: false, preDown: { driver.text(id, in: window) == settled })
+        try await driver.click(id, in: window, enabled: false,
+                               preDown: { readinessSettled() && driver.text(id, in: window) == settled })
     }
 
     static func approve(_ phase: String, artifact: String, next: String?, context: ProductionPlanningAcceptanceFixture.Context,

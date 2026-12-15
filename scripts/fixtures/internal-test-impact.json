@@ -480,7 +480,7 @@
       "reason": "The paused batch scenario scrolls the lazy batch history to Continue and waits for the agent stream to end before the idle check."
     },
     "Sources/NexGenVideo/App/ProductionV2PlanningAcceptance.swift": {
-      "blob": "542f2d727c2263e02d22bb29919ccfb95e300402",
+      "blob": "d3eab411bc844b030c96602a50dac0a1ef28ba83",
       "symbols": [
         "ProductionV2PlanningAcceptance",
         "clickOverviewRow"
@@ -492,7 +492,7 @@
         "corefilmreview",
         "filmreview"
       ],
-      "reason": "Overview rows are clicked only after their status and frame held still, and a gate is approved only while no phase run holds it, stable before and at Down."
+      "reason": "Overview rows are clicked only after their status and frame held still, and a gate is approved only while no phase run holds it, stable before and at Down. An overview row is settled only after the shared readiness check of the current engine revision has finished."
     },
     "Sources/NexGenVideo/App/ProductionV2CoverAcceptance.swift": {
       "blob": "f7b5630e44324c7dc3523f45ff642f81233694d0",
@@ -503,6 +503,29 @@
         "filmreview"
       ],
       "reason": "Each native cover decision also records the ID of the dialog shown before its answer, so the validator binds the answer subject to it."
+    },
+    "Sources/NexGenVideo/App/PatternRecommendationsAcceptance.swift": {
+      "blob": "2e0655b9465f9bb8456b08458a1a414812ab6d7e",
+      "symbols": [
+        "PatternRecommendationsAcceptance"
+      ],
+      "cases": [
+        "filmreview",
+        "performance"
+      ],
+      "reason": "Passes its editor to the overview row selection, which waits for the readiness check of the current revision."
+    },
+    "Sources/NexGenVideo/App/ProductionObjectContextAcceptance.swift": {
+      "blob": "fc6921e53bd3e8b6bd840adeedbba529b659ecd7",
+      "symbols": [
+        "ProductionObjectContextAcceptance"
+      ],
+      "cases": [
+        "corefilmreview",
+        "filmreview",
+        "performance"
+      ],
+      "reason": "Passes its editor to the overview row selection, which waits for the readiness check of the current revision."
     }
   }
 }
