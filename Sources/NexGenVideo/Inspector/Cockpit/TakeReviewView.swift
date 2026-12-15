@@ -70,18 +70,17 @@ struct TakeReviewView: View {
                         .reviewAcceptanceProbe("take.preview.player")
                     TakeRangeReviewView(snapshot: snapshot, wholeTakePlayer: player, canWrite: canWrite, fitsScrollViewport: false).id(snapshot.take.id)
                     TakeRepairView(snapshot: snapshot, canWrite: canWrite).id(snapshot.take.id)
+                    // Scrolls with the sheet: a capped nested region is shorter than one tile at 150 %.
                     DisclosureSection("Submitted direction and image references", probe: "take.references") {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-                                Text(snapshot.take.generationInput.prompt).textSelection(.enabled)
-                                ForEach(Array(snapshot.referenceImages.enumerated()), id: \.offset) { index, reference in
-                                    let images = ProductionImage.takeReferences(snapshot)
+                        VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+                            Text(snapshot.take.generationInput.prompt).textSelection(.enabled)
+                            ForEach(Array(snapshot.referenceImages.enumerated()), id: \.offset) { index, reference in
+                                let images = ProductionImage.takeReferences(snapshot)
                                 ProductionImageThumbnail(image: images[index], images: images, backLabel: "Take review",
                                     tileHeight: AppTheme.ComponentSize.toolImagePreviewMaxHeight,
                                     probe: "take.reference.open.\(index)")
-                                }
                             }
-                        }.frame(maxHeight: AppTheme.ComponentSize.productionStyleReviewMaxHeight)
+                        }
                     }
                     Button("Use reviewed take") {
                         busy = true

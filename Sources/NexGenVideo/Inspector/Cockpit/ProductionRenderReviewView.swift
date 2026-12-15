@@ -129,8 +129,8 @@ struct ProductionRenderReviewView: View {
             }
         }
         .reviewAcceptanceProbe("render-review.workspace", text: current?.fingerprint)
-        // Its preparation holds a mutation lease, so a gate waits until this revision's load is done.
-        .reviewAcceptanceProbe("render-review.loaded", state: !loading, text: handledRevision.map(String.init))
+        // Recording refreshes the engine state before the reload; a gate waits until this revision's load is done.
+        .reviewAcceptanceProbe("render-review.loaded", state: !loading && !saving, text: handledRevision.map(String.init))
     }
 
     private func shotCard(_ shot: PipelineRenderReviewWriter.CapturedShot, number: Int, root: URL,
@@ -269,12 +269,19 @@ struct ProductionRenderReviewView: View {
         let home = editor.workingRoot, targetDraft = draft
         loading = true; failure = nil
         if loadedHome != home { loadedHome = home; snapshot = nil; review = nil; accepting = nil }
+        let shown = editor.projectState?.nextPhaseName == "render_review" ? snapshot : nil
         let task = Task { @MainActor in
             await previous?.value
             guard !Task.isCancelled, generation == token, editor.workingRoot == home,
                   let home, let root = DataRootResolver.dataRoot(of: home) else { return }
             do {
-                let value = try await PipelineRenderReviewWriter.capture(editor: editor)
+                // Preparing inputs holds a mutation lease; a state change that left the shown inputs current must not take it.
+                let value: PipelineRenderReviewWriter.Snapshot
+                if let shown, await PipelineRenderReviewWriter.isStillCurrent(shown, editor: editor) {
+                    value = shown
+                } else {
+                    value = try await PipelineRenderReviewWriter.capture(editor: editor)
+                }
                 let stored = try await Task.detached(priority: .userInitiated) {
                     let review = try PipelineRenderReviewWriter.loadIfPresent(dataRoot: root)
                     let isCurrent = review.map { (try? PipelineRenderReviewWriter.requireCurrent($0, root, approval: false)) != nil } ?? false

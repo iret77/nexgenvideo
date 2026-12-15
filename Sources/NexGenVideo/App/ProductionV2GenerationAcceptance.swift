@@ -4,15 +4,16 @@ import NexGenEngine
 
 @MainActor
 final class ProductionV2GenerationAcceptance {
-    let catalog = ModelCatalog()
+    let catalog: ModelCatalog
     let activation = ProviderActivation(active: [.init(provider: .fal, transport: .api)])
     let modelID: String
     let session: URLSession
     private(set) var nativeBatchApprovals: [Bool] = []
     var candidates: [CatalogProductionRouteCandidate] { catalog.productionRouteCandidates(activation: activation).filter { $0.modelID == modelID } }
 
-    init(modelID: String = "bytedance/seedance-2.5/reference-to-video") throws {
+    init(modelID: String = "bytedance/seedance-2.5/reference-to-video", catalog: ModelCatalog = ModelCatalog()) throws {
         self.modelID = modelID
+        self.catalog = catalog
         guard WorkspaceUIAcceptance.isRequested || MusicvideoHostFlowAcceptance.isRequested else { throw GateBlocked("The HTTP simulator requires explicit native UI acceptance.") }
         catalog.load(entries: ModelCatalog.launchEntries)
         let configuration = URLSessionConfiguration.ephemeral

@@ -12,6 +12,8 @@ enum ProductionImageViewerAcceptance {
             throw GateBlocked("The image acceptance needs independently readable source pixels.")
         }
         let dockWasVisible = driver.shown("production.dock", in: window)
+        // The grid position Back must restore is read only once the tile and its clipping scroll stopped moving.
+        try await driver.waitForPresentation(of: window, control: control)
         let scroll = probe(control, window)?.enclosingScrollView
         let before = scroll?.contentView.bounds.origin
         try await driver.click(control, in: window)

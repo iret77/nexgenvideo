@@ -73,15 +73,30 @@ enum ProductionV2PlanningAcceptance {
 
     static func selectPhase(_ phase: String, context: ProductionPlanningAcceptanceFixture.Context,
                             driver: ProductionVisualSourcesDriver) async throws {
-        try await clickOverviewRow(phase, in: driver.window, driver: driver)
+        try await clickOverviewRow(phase, in: driver.window, editor: context.editor, driver: driver)
         try await driver.wait("selected phase " + phase) { context.editor.productionSelectedPhase == phase }
     }
 
     // The Workflow overview loads when it first appears; its rows exist only once that load ends.
-    static func clickOverviewRow(_ phase: String, in window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
+    static func clickOverviewRow(_ phase: String, in window: NSWindow, editor: EditorViewModel,
+                                 driver: ProductionVisualSourcesDriver) async throws {
         let id = "pipeline.overview.select." + phase
         try await driver.wait("Workflow overview lists " + phase, seconds: 30) { driver.text(id, in: window) != nil }
-        try await driver.click(id, in: window, enabled: false)
+        // A phase change re-lays out the overview rows; approach only a row whose status and frame held still
+        // after the shared readiness check of the current engine revision has finished.
+        func readinessSettled() -> Bool {
+            let readiness = editor.phaseApprovalReadiness
+            return !readiness.isRefreshing && readiness.revision == editor.engineStateRevision
+        }
+        var shownStatus = driver.text(id, in: window)
+        try await driver.waitForPresentation(of: window, control: id) {
+            let status = driver.text(id, in: window)
+            defer { shownStatus = status }
+            return readinessSettled() && status != nil && status == shownStatus
+        }
+        let settled = shownStatus
+        try await driver.click(id, in: window, enabled: false,
+                               preDown: { readinessSettled() && driver.text(id, in: window) == settled })
     }
 
     static func approve(_ phase: String, artifact: String, next: String?, context: ProductionPlanningAcceptanceFixture.Context,
@@ -107,17 +122,23 @@ enum ProductionV2PlanningAcceptance {
             }
             try await driver.click("agent.gate.show-phase", in: driver.window)
         }
-        try await driver.wait("ready native approval " + phase) {
+        // The gate is held by any operation on its project; a review surface that has not loaded this revision is about to start one.
+        func approvalReady() -> Bool {
             context.editor.agentService.pendingGateApproval?.id == approval.id && context.editor.shownProductionPhase == phase
                 && driver.text("agent.gate.decline", in: driver.window) == "Later"
                 && driver.state("agent.gate.approve", in: driver.window) == true
                 && driver.state("agent.gate.changes", in: driver.window) == true
                 && WorkspaceUIAcceptance.probeFrame(identifier: "agent.gate.show-phase", in: driver.window) == nil
+                && !AgentSurfaceState.Input.current(editor: context.editor).gateApprovalBlocked
+                && !busy(context.editor) && reviewSurfaceSettled(context.editor, in: driver.window)
         }
+        try await driver.wait("ready native approval " + phase) { approvalReady() }
         try await driver.reveal("agent.gate.approve", in: driver.window)
+        // Every sample of the stability window must see the gate ready; the Down is refused if it changed since.
+        try await driver.waitForPresentation(of: driver.window, control: "agent.gate.approve", ready: approvalReady)
         try driver.visible(["agent.gate.decline", "agent.gate.approve"], in: driver.window)
         try driver.capture("approve-" + phase, target: driver.window)
-        try await driver.click("agent.gate.approve", in: driver.window)
+        try await driver.click("agent.gate.approve", in: driver.window, preDown: approvalReady)
         try await driver.wait("approved " + phase) {
             context.editor.agentService.pendingGateApproval == nil
                 && context.editor.projectState?.phases.first(where: { $0.phase == phase })?.approved == true
@@ -498,6 +519,13 @@ enum ProductionV2PlanningAcceptance {
             context.editor.engineStateRevision > revision && !busy(context.editor)
                 && driver.state("shot-planning.apply." + id, in: driver.window) == false
         }
+    }
+
+    private static func reviewSurfaceSettled(_ editor: EditorViewModel, in window: NSWindow) -> Bool {
+        let id = "render-review.loaded"
+        guard WorkspaceUIAcceptance.probeFrame(identifier: id, in: window) != nil else { return true }
+        return WorkspaceUIAcceptance.probeState(identifier: id, in: window) == true
+            && WorkspaceUIAcceptance.probeText(identifier: id, in: window) == String(editor.engineStateRevision)
     }
 
     private static func busy(_ editor: EditorViewModel) -> Bool {

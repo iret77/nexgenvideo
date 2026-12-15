@@ -7,11 +7,14 @@ import UniformTypeIdentifiers
 @MainActor
 enum ProductionFramesOwnerAcceptance {
     private static let imageModel = "fal-ai/gemini-25-flash-image/edit"
+    // Provider file URLs and the reference bytes uploaded to them by earlier generations of this app run.
+    private static var uploadedFrameInputs: [String: Set<String>] = [:]
 
     static func run(output: URL) async throws -> [String: Any] {
         guard WorkspaceUIAcceptance.isRequested else { throw failed("Explicit native acceptance is required.") }
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        let generation = try ProductionV2GenerationAcceptance(modelID: "bytedance/seedance-2.5/image-to-video")
+        // Frame package validation resolves the model through the application's shared catalog.
+        let generation = try ProductionV2GenerationAcceptance(modelID: "bytedance/seedance-2.5/image-to-video", catalog: .shared)
         defer { generation.close() }
         let runtime = ProductionV2RecordingRuntime()
         let original = try await ProductionPlanningAcceptanceFixture.makeScript(agentService: runtime.service())
@@ -54,6 +57,10 @@ enum ProductionFramesOwnerAcceptance {
             try await ProductionPlanningAcceptanceFixture.run("run_phase", args: ["phase": "frames"], in: context)
             try await ProductionV2PlanningAcceptance.selectPhase("frames", context: context, driver: driver)
             let images = try await fixtureImages(source: source, output: output)
+            guard generation.catalog === ModelCatalog.shared, generation.catalog.image.contains(where: { $0.id == imageModel }) else {
+                throw failed("The isolated discovery did not provide the frame model to the package validator.")
+            }
+            try driver.record("shared frame catalog", fields: ["model": imageModel, "liveProvider": false])
             let first = try await GenerationBatchBusyOwnerAcceptance.generateFrame(shotID: shot.id, role: "start", image: images[0], context: context, generation: generation, driver: driver)
             let end = try await generate(shotID: shot.id, role: "end", image: images[3], context: context, generation: generation, driver: driver)
             let evidenceRoot = context.dataRoot
@@ -166,10 +173,11 @@ enum ProductionFramesOwnerAcceptance {
         let plan = try await PipelineProductionPromptCompiler.framePlan(shotID: shotID, modelID: imageModel, dataRoot: root, catalog: generation.catalog, frameRole: role)
         let referenceBytes = try await Task.detached { try plan.bindings.map { try Data(contentsOf: ProjectLocalFile.requireHash($0.sha256, at: $0.path, dataRoot: root)) } }.value
         try MusicvideoGenerationHTTP.installFrameImage(endpoint: imageModel, output: image, referenceCount: referenceBytes.count)
-        _ = try await tool("prepare_generation_batch", args: ["requestID": UUID().uuidString,
+        _ = try await ProductionStoryboardGenerationAcceptance.result("prepare_generation_batch", args: ["requestID": UUID().uuidString,
             "items": [["tool": "generate_image", "purpose": "Generate the exact planned " + role + " frame",
                 "request": ["prompt": prompt, "compileToken": token, "shotId": shotID, "model": imageModel,
-                    "aspectRatio": "16:9", "numImages": 1, "name": "Isolated provider · " + role + " frame"]]]], context: context)
+                    "aspectRatio": "16:9", "numImages": 1, "name": "Isolated provider · " + role + " frame"]]]],
+            context: context, session: session)
         guard let batch = editor.generationBatchCoordinator.pending, let item = batch.payload.items.first,
               batch.payload.phase == "frames", batch.payload.items.count == 1,
               item.package.payload.generationInput.frameReferencePlan == plan,
@@ -186,18 +194,51 @@ enum ProductionFramesOwnerAcceptance {
             guard let state = try? GenerationBatchStore.load(id: batch.id, home: home).journal.executions.first?.state else { return false }
             return [.complete, .blocked, .failed, .canceled].contains(state) && editor.generationBatchCoordinator.activeBatchID == nil && !editor.agentService.isStreaming
         }
+        // The batch suspended this chat turn; its tools run again only from the host follow-up turn.
+        let followUpPrefix = "Host generation result: Generation batch " + batch.id + " "
+        var followUpMessageID: UUID?
+        try await driver.wait("Frames host follow-up turn finished", seconds: 30) {
+            let service = editor.agentService
+            guard service.currentSessionId == session else { return false }
+            followUpMessageID = service.messages.last(where: { message in
+                message.role == .user && message.hidden && message.blocks.contains { block in
+                    if case .text(let text) = block { return text.hasPrefix(followUpPrefix) }
+                    return false
+                }
+            })?.id
+            return followUpMessageID != nil && !service.isStreaming
+        }
         let stored = try GenerationBatchStore.load(id: batch.id, home: home)
         let puts = MusicvideoGenerationHTTP.requests.filter { $0.method == "PUT" }
         guard stored.authorityAvailable, stored.journal.executions.first?.state == .complete,
-              stored.journal.pricingOverrideItemIDs == [item.id], let id = stored.journal.executions.first?.outputAssetIDs.first,
-              let asset = editor.mediaAssets.first(where: { $0.id == id }), try FileDigest.sha256(of: asset.url) == FileDigest.sha256(of: image),
-              puts.map(\.body) == referenceBytes, MusicvideoGenerationHTTP.submittedPrompt == prompt,
-              MusicvideoGenerationHTTP.unexpectedRequests.isEmpty,
-              let body = MusicvideoGenerationHTTP.requests.first(where: { $0.method == "POST" && $0.url == "https://queue.fal.run/" + imageModel })?.body,
-              let request = try JSONSerialization.jsonObject(with: body) as? [String: Any],
-              request["image_urls"] as? [String] == referenceBytes.indices.map({ "https://media.invalid/frame-input-\($0).png" }) else {
-            throw failed(stored.journal.executions.first?.detail ?? "The actual provider upload or result differs from the reviewed package.")
+              let id = stored.journal.executions.first?.outputAssetIDs.first else {
+            throw failed(stored.journal.executions.first?.detail ?? "The approved frame batch did not complete with an output.")
         }
+        guard stored.journal.pricingOverrideItemIDs == [item.id] else { throw failed("The approval did not record exactly the unpriced frame item.") }
+        guard let asset = editor.mediaAssets.first(where: { $0.id == id }), try FileDigest.sha256(of: asset.url) == FileDigest.sha256(of: image) else {
+            throw failed("The imported frame differs from the provider result.")
+        }
+        guard MusicvideoGenerationHTTP.submittedPrompt == prompt else { throw failed("The provider received a different prompt than the reviewed package.") }
+        let unexpected = MusicvideoGenerationHTTP.unexpectedRequests
+        guard unexpected.isEmpty else { throw failed("The provider received unplanned requests: " + unexpected.joined(separator: ", ")) }
+        guard let body = MusicvideoGenerationHTTP.requests.first(where: { $0.method == "POST" && $0.url == "https://queue.fal.run/" + imageModel })?.body,
+              let request = try JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let inputs = request["image_urls"] as? [String], inputs.count == referenceBytes.count else {
+            throw failed("The provider request does not carry one input per reviewed reference.")
+        }
+        // References upload concurrently and a fresh earlier upload of the same bytes is reused,
+        // so each request position is bound to its reviewed reference by content, not by arrival order.
+        var uploaded: [String: Data] = [:]
+        for put in puts { uploaded[put.url.replacingOccurrences(of: "https://upload.invalid/", with: "https://media.invalid/")] = put.body }
+        for (index, input) in inputs.enumerated() {
+            let reviewed = FileDigest.sha256(of: referenceBytes[index])
+            let current = uploaded[input].map { FileDigest.sha256(of: $0) }
+            guard current == reviewed || (current == nil && uploadedFrameInputs[input]?.contains(reviewed) == true) else {
+                throw failed("Provider input \(index + 1) is not the reviewed reference \(index + 1).")
+            }
+        }
+        guard Set(uploaded.keys).isSubset(of: Set(inputs)) else { throw failed("An uploaded reference is not used by the provider request.") }
+        for (file, bytes) in uploaded { uploadedFrameInputs[file, default: []].insert(FileDigest.sha256(of: bytes)) }
         _ = try await ProductionStoryboardGenerationAcceptance.result("record_render", args: ["phase": "frames", "shot_id": shotID,
             "role": role, "status": "rendered", "output": id], context: context, session: session)
         let after = try await snapshot(shotID: shotID, role: role, context: context)
@@ -208,7 +249,8 @@ enum ProductionFramesOwnerAcceptance {
             "referenceSHA256": plan.bindings.map(\.sha256), "uploadedSHA256": puts.map { FileDigest.sha256(of: $0.body) },
             "providerRequestID": MusicvideoGenerationHTTP.requestID, "modelEndpoint": item.package.payload.target.endpoint,
             "itemID": item.id, "requestsBeforeApproval": requestsBeforeApproval,
-            "approvedUnpricedItemIDs": stored.journal.pricingOverrideItemIDs ?? [], "liveProvider": false])
+            "approvedUnpricedItemIDs": stored.journal.pricingOverrideItemIDs ?? [],
+            "hostFollowUpMessageID": followUpMessageID?.uuidString ?? "", "liveProvider": false])
         return value
     }
 

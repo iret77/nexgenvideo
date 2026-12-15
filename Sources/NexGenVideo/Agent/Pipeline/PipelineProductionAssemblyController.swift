@@ -109,6 +109,8 @@ enum PipelineProductionAssemblyController {
                 guard current.nextPhase == "render" else { throw changed() }
                 state = .ready; message = String(localized: "The selected production sources are ready to build the cut.")
             }
+        } catch is ProjectLocalFileError {
+            state = .blocked; message = changed().localizedDescription
         } catch {
             state = .blocked; message = error.localizedDescription
         }

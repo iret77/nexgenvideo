@@ -135,6 +135,42 @@ def select(inventory, changes, producer):
     return result
 
 
+def declares(source, symbol):
+    return re.search(r'\b(?:func|var|let|case|struct|enum|class|actor|protocol|extension|typealias)\s+'
+                     + re.escape(symbol) + r'\b', source) is not None
+
+
+def probe_only(before, after):
+    probe = re.compile(r'^(\s*\.reviewAcceptanceProbe\("[.\w]+"), '
+                       r'(?:state: (\w+)|text: (\w+) \? "expanded" : "collapsed")\)$')
+    original, updated = before.splitlines(), after.splitlines()
+    if len(original) != len(updated):
+        return False
+    edits = [(probe.fullmatch(a), probe.fullmatch(b)) for a, b in zip(original, updated) if a != b]
+    return bool(edits) and all(a and b and a[1] == b[1] and a[2] is not None and a[2] == b[3] for a, b in edits)
+
+
+def check_native_harness(tree, head, harness):
+    entry = git('show', tree + ':Sources/NexGenVideo/App/WorkspaceUIAcceptance.swift')
+    for path, evidence in harness.items():
+        symbols, cases = evidence['symbols'], evidence['cases']
+        probe = path == 'Sources/NexGenVideo/Inspector/Components/AssetProvenanceSection.swift'
+        require((probe or re.fullmatch(r'Sources/NexGenVideo/App/\w+(?:Acceptance|Recognition)\.swift', path))
+                and git('ls-tree', tree, '--', path) == '100644 blob ' + evidence['blob'] + '\t' + path,
+                'Unreviewed native harness: ' + path)
+        source = git('show', tree + ':' + path)
+        if probe:
+            require(probe_only(git('show', head + ':' + path), source), 'Changed product behavior: ' + path)
+        require(evidence['reason'].strip() and cases and all('case "' + case + '"' in entry for case in cases)
+                and symbols and all(re.fullmatch(r'\w+', symbol) and declares(source, symbol) for symbol in symbols),
+                'Missing native case or harness dependency: ' + path)
+        for revision in (head, tree):
+            matches = subprocess.run(['git', 'grep', '-l', '-E', '|'.join(symbols), revision, '--', 'Tests'],
+                                     capture_output=True, timeout=30)
+            require(matches.returncode == 1 and not matches.stderr and not matches.stdout,
+                    'Native harness has a possible unit test consumer: ' + path)
+
+
 def reviewed_delta(inputs):
     tree = inputs['treeSHA']
     require(re.fullmatch('[a-f0-9]{40}', tree) and git('cat-file', '-t', tree) == 'tree',
@@ -152,8 +188,11 @@ def reviewed_delta(inputs):
     changed = set(filter(None, git('diff', '--no-renames', '--name-only', '-z', head, tree, '--').split('\0')))
     changes = impact['changes']
     approved = impact['reviewedTooling']
-    require(not set(changes).intersection(approved) and changed == set(changes) | set(approved) | {IMPACT},
-            'Unreviewed Release test delta: ' + str(sorted(changed ^ (set(changes) | set(approved) | {IMPACT}))))
+    harness = impact.get('nativeHarness', {})
+    classified = set(changes) | set(approved) | set(harness) | {IMPACT}
+    require(len(classified) == len(changes) + len(approved) + len(harness) + 1 and changed == classified,
+            'Unreviewed Release test delta: ' + str(sorted(changed ^ classified)))
+    check_native_harness(tree, head, harness)
     for path, digest in approved.items():
         require(path.startswith(('scripts/', '.github/workflows/'))
                 and git('rev-parse', tree + ':' + path) == digest, 'Unreviewed tooling change: ' + path)
@@ -162,7 +201,7 @@ def reviewed_delta(inputs):
                 and git('ls-tree', tree, '--', path) == '100644 blob ' + change['blob'] + '\t' + path,
                 'Unreviewed source change: ' + path)
         source = git('show', tree + ':' + path)
-        require(all(symbol in source for symbol in change['symbols']), 'Missing affected symbol: ' + path)
+        require(all(declares(source, symbol) for symbol in change['symbols']), 'Missing affected symbol: ' + path)
         if path.startswith('Tests/'):
             before = (subprocess.check_output(['git', 'show', head + ':' + path], timeout=30)
                       if git('ls-tree', head, '--', path) else b'')
@@ -203,6 +242,8 @@ def prepare(inputs, run_id):
     impact = reviewed_delta(inputs)
     require(str(impact['producer']['runID']) == run_id, 'Unexpected test baseline')
     selection = plan(inputs, impact, baseline(impact['producer']))
+    for path, evidence in impact.get('nativeHarness', {}).items():
+        print(path, ', '.join(evidence['symbols']), '=> native only', ', '.join(evidence['cases']), evidence['reason'])
     for path, change in impact['changes'].items():
         print(path, ', '.join(change['symbols']), '=>', ', '.join(change['suites'] + change.get('tests', [])), change['reason'])
         for excluded, record in change.get('exclusions', {}).items():

@@ -6,6 +6,7 @@ from pathlib import Path
 import struct
 import tempfile
 import unittest
+import uuid
 import zlib
 
 from production_cover_owner_evidence import FORMATS, KEYS, digest, validate
@@ -45,16 +46,21 @@ def cover_fixture(directory, native):
     def record(label, value):
         rows.append({"kind": "verified-state", "label": label, "evidence": value})
     def pointer(name): rows.append({"kind": "pointer", "id": name})
-    def turn(value, label, typed=False):
+    def turn(value, label, typed=False, question=None):
         identifier = "message-" + str(len(rows))
-        message = {"id": identifier, "role": "user", "userPresentation": {"typedText": value} if typed else {"choiceRecord": {"confirmed": False, "selections": [{"label": label, "values": value}]}}}
+        selection = {"label": label, "values": value}
+        if question: selection.update(questionKey=question[0], subject="dialog:" + question[1])
+        message = {"id": identifier, "role": "user", "userPresentation": {"typedText": value} if typed else {"choiceRecord": {"confirmed": False, "selections": [selection]}}}
         raw = data(message); name = "turn-" + identifier + ".json"
         return identifier, {"turnFile": name, "turnSHA256": write(name, raw)}
+    dialogs = []
     def decision(section, selected, title, labels):
         for value in selected: pointer("agent.dialog.choice." + section + "." + value)
         pointer("agent.dialog.confirm")
-        identifier, files = turn(labels, title)
-        record("native cover decision", {"section": section, "selected": selected, "labels": labels, "messageID": identifier, "turn": files})
+        dialog = str(uuid.UUID(int=len(dialogs) + 1)).upper(); dialogs.append(dialog)
+        identifier, files = turn(labels, title, question=(section, dialog))
+        record("native cover decision", {"section": section, "selected": selected, "labels": labels, "messageID": identifier, "turn": files,
+            "dialogID": dialog})
     pipeline = {name: write("before/" + name, raw) for name, raw in {"gates.yaml": b"render: approved\n", "lineage.json": b"{}",
         "project.yaml": b"name: fixture\n", "brief.yaml": b"story: fixture\n", "planning/storyboard.v1.json": b"{\"revision\":1}"}.items()}
     for name in pipeline: write("after/" + name, (folder / ("before/" + name)).read_bytes())
@@ -303,3 +309,76 @@ class CoverEvidenceTests(unittest.TestCase):
     def test_extra_reopened_artifact_is_rejected(self):
         (self.root / "cover-evidence/unknown-reopened.json").write_bytes(b"{}")
         self.assertFalse(self.check())
+
+
+class CoverSelectionIdentityTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name); self.native = {"interactions": [], "screenshots": []}
+        self.cover = cover_fixture(self.root, self.native)
+
+    def check(self): return validate(self.native, self.root, self.cover)
+
+    def change_selections(self, change, which=0):
+        event = [v["evidence"] for v in self.native["interactions"] if v.get("label") == "native cover decision"][which]
+        path = self.root / "cover-evidence" / event["turn"]["turnFile"]
+        value = json.loads(path.read_bytes()); change(value["userPresentation"]["choiceRecord"]["selections"])
+        raw = data(value); path.write_bytes(raw); event["turn"]["turnSHA256"] = digest(raw)
+
+    def test_recorded_question_and_dialog_are_accepted(self): self.assertTrue(self.check())
+
+    def test_selection_without_question_and_dialog_is_rejected(self):
+        self.change_selections(lambda v: (v[0].pop("questionKey"), v[0].pop("subject"))); self.assertFalse(self.check())
+
+    def test_question_key_is_required(self):
+        self.change_selections(lambda v: v[0].pop("questionKey")); self.assertFalse(self.check())
+
+    def test_subject_is_required(self):
+        self.change_selections(lambda v: v[0].pop("subject"), which=-1); self.assertFalse(self.check())
+
+    def test_question_key_must_name_the_decided_section(self):
+        self.change_selections(lambda v: v[0].update(questionKey="review")); self.assertFalse(self.check())
+
+    def test_subject_must_name_a_dialog_by_its_uuid(self):
+        identifier = str(uuid.UUID(int=(1 << 128) - 1))
+        for subject in ("dialog:" + identifier, "dialog:" + identifier.upper() + "0", "dialog:", "cover", identifier.upper(), None):
+            self.change_selections(lambda v: v[0].update(subject=subject)); self.assertFalse(self.check())
+
+    def test_unreviewed_selection_field_is_rejected(self):
+        self.change_selections(lambda v: v[0].update(userText="Square")); self.assertFalse(self.check())
+
+    def test_second_selection_is_rejected(self):
+        self.change_selections(lambda v: v.append(dict(v[0]))); self.assertFalse(self.check())
+
+
+class CoverDialogBindingTests(unittest.TestCase):
+    setUp, check, change_selections = (CoverSelectionIdentityTests.setUp, CoverSelectionIdentityTests.check,
+                                       CoverSelectionIdentityTests.change_selections)
+
+    def decisions(self):
+        return [v["evidence"] for v in self.native["interactions"] if v.get("label") == "native cover decision"]
+
+    def test_recorded_dialog_binding_is_accepted(self): self.assertTrue(self.check())
+
+    def test_a_valid_uuid_of_another_dialog_is_rejected(self):
+        other = "dialog:" + self.decisions()[1]["dialogID"]
+        self.change_selections(lambda v: v[0].update(subject=other)); self.assertFalse(self.check())
+
+    def test_an_invented_uuid_is_rejected(self):
+        invented = "dialog:" + str(uuid.UUID(int=(1 << 127) + 5)).upper()
+        self.change_selections(lambda v: v[0].update(subject=invented)); self.assertFalse(self.check())
+
+    def test_one_dialog_cannot_answer_two_decisions(self):
+        first, second = self.decisions()[:2]
+        second["dialogID"] = first["dialogID"]
+        self.change_selections(lambda v: v[0].update(subject="dialog:" + first["dialogID"]), which=1)
+        self.assertFalse(self.check())
+
+    def test_dialog_record_is_required(self):
+        self.decisions()[0].pop("dialogID"); self.assertFalse(self.check())
+
+    def test_recorded_dialog_must_be_a_dialog_uuid(self):
+        event = self.decisions()[0]
+        for value in ("cover", str(uuid.UUID(int=(1 << 128) - 1)), None):
+            event["dialogID"] = value
+            self.change_selections(lambda v: v[0].update(subject="dialog:" + str(value))); self.assertFalse(self.check())

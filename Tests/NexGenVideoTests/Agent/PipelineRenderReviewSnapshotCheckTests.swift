@@ -80,3 +80,24 @@ struct PipelineRenderReviewSnapshotCheckTests {
     }
 
 }
+
+extension PipelineRenderReviewSnapshotCheckTests {
+    @Test func recordedInspectionKeepsShownInputsCurrentUntilAnInputChanges() async throws {
+        let context = try await ProductionPlanningAcceptanceFixture.makeImportedAssembly(presentation: .editorSession) { context in
+            let snapshot = try await PipelineRenderReviewWriter.capture(editor: context.editor)
+            _ = try await PipelineRenderReviewWriter.recordNativeReview(snapshot: snapshot, findings: [], editor: context.editor)
+            await context.editor.refreshEngineState()
+            #expect(await PipelineRenderReviewWriter.isStillCurrent(snapshot, editor: context.editor))
+            let source = try #require(snapshot.shots.first?.sourceInput)
+            let url = try ProjectLocalFile.resolve(source.path, dataRoot: context.dataRoot)
+            let original = try Data(contentsOf: url)
+            defer { try? original.write(to: url, options: .atomic) }
+            var changed = original
+            let index = try #require(changed.indices.last)
+            changed[index] ^= 1
+            try changed.write(to: url, options: .atomic)
+            #expect(!(await PipelineRenderReviewWriter.isStillCurrent(snapshot, editor: context.editor)))
+        }
+        context.document.close()
+    }
+}

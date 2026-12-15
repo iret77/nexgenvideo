@@ -86,10 +86,13 @@ struct ProjectCockpitView: View {
         return GeometryReader { geometry in
         let contentHeight = max(AppTheme.Spacing.none, geometry.size.height
             - AppTheme.Layout.workspaceHeaderHeight * interfaceScale - AppTheme.BorderWidth.thin)
-        let sharedDockHeight = contentHeight * AppTheme.Layout.productionDockMaximumFraction
         let noteOpen = shownPhase.map { editor.decisionNoteDraft(phase: $0, action: .changes).isOpen
             || editor.decisionNoteDraft(phase: $0, action: .direction).isOpen } ?? false
         let reviewsImages = dockOwner == .dialog && editor.agentService.pendingDialog?.generatedImageQuestion != nil
+        // The large image viewer needs the height; the image question keeps its title and actions.
+        let viewsImageInReview = reviewsImages && editor.productionImagePresentation?.isCurrent(editor) == true
+        let sharedDockHeight = contentHeight * (viewsImageInReview
+            ? AppTheme.Layout.productionDockImageViewerFraction : AppTheme.Layout.productionDockMaximumFraction)
         let needsDecisionHeight = (dockOwner == .dialog && !reviewsImages) || dockOwner == .gateApproval
             || (!hostDecisionPending && (noteOpen || showsPhasePlaceholder))
         let dockMaximumHeight = needsDecisionHeight

@@ -69,6 +69,16 @@ enum PipelineRenderReviewWriter {
         let reason: String
     }
 
+    /// Read-only: whether shown inputs still match the project, so showing them again needs no preparation lease.
+    static func isStillCurrent(_ snapshot: Snapshot, editor: EditorViewModel) async -> Bool {
+        guard editor.projectId == snapshot.projectKey,
+              let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return false }
+        let check = Task.detached(priority: .userInitiated) {
+            (try? PipelineRenderReviewSnapshotCheck.capture(snapshot, root: root)) != nil
+        }
+        return await withTaskCancellationHandler { await check.value } onCancel: { check.cancel() }
+    }
+
     static func capture(editor: EditorViewModel,
                         revalidate: (@MainActor @Sendable () throws -> Void)? = nil) async throws -> Snapshot {
         captureDiagnostic("capture.enter")

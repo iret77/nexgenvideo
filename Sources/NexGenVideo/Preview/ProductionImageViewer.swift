@@ -70,11 +70,17 @@ extension EditorViewModel {
 struct ProductionImageViewerHost: ViewModifier {
     @Environment(EditorViewModel.self) private var editor
     @Binding var presentation: ProductionImagePresentation?
+    @State private var hiddenContentHeight: CGFloat?
 
     func body(content: Content) -> some View {
         let current = presentation.flatMap { $0.isCurrent(editor) ? $0 : nil }
         ZStack {
-            content.opacity(current == nil ? AppTheme.Opacity.opaque : AppTheme.Opacity.transparent)
+            // A dock that yields height to the viewer must not clamp the hidden grid's scroll position.
+            content.frame(height: current == nil ? nil : hiddenContentHeight)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if current == nil { hiddenContentHeight = $0 } }
+                .frame(minHeight: current == nil ? nil : AppTheme.Spacing.none,
+                       maxHeight: current == nil ? nil : .infinity, alignment: .top)
+                .opacity(current == nil ? AppTheme.Opacity.opaque : AppTheme.Opacity.transparent)
                 .allowsHitTesting(current == nil).accessibilityHidden(current != nil)
             if let current {
                 ProductionImageViewer(presentation: current) {
@@ -177,11 +183,14 @@ struct ProductionImageViewer: View {
     var body: some View {
         VStack(spacing: AppTheme.Spacing.none) {
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: AppTheme.Spacing.sm) { back; identity; navigation }
+                HStack(spacing: AppTheme.Spacing.sm) {
+                    back; identity
+                    WrapLayout(spacing: AppTheme.Spacing.sm) { navigation }.buttonStyle(.capsule(.secondary))
+                }
+                // Back shares the control rows so a narrow pane above the dock keeps height for the image.
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-                    HStack { back; Spacer(minLength: AppTheme.Spacing.none) }
+                    WrapLayout(spacing: AppTheme.Spacing.sm) { back; navigation }.buttonStyle(.capsule(.secondary))
                     identity
-                    navigation
                 }
             }
             .padding(AppTheme.Spacing.md)
@@ -252,22 +261,20 @@ struct ProductionImageViewer: View {
         comparing = false
     }
 
-    private var navigation: some View {
-        WrapLayout(spacing: AppTheme.Spacing.sm) {
-            Button("Previous") { step(-1) }.disabled(index == 0)
-                .reviewAcceptanceProbe("production.image.previous", state: index > 0)
-            Button("Next") { step(1) }.disabled(index + 1 == presentation.images.count)
-                .reviewAcceptanceProbe("production.image.next", state: index + 1 < presentation.images.count)
-            Button("Fit", action: fit)
-                .keyboardShortcut("0", modifiers: .command).reviewAcceptanceProbe("production.image.fit")
-            Button("100%") { comparing = false; zoom = oneToOne; offset = .zero }
-                .keyboardShortcut("1", modifiers: .command).disabled(pixels.width <= 0)
-                .reviewAcceptanceProbe("production.image.actual", state: pixels.width > 0)
-            if comparison.count > 1 {
-                Button(comparing ? "Single image" : "Compare views") { comparing.toggle() }
-                    .reviewAcceptanceProbe("production.image.compare")
-            }
-        }.buttonStyle(.capsule(.secondary))
+    @ViewBuilder private var navigation: some View {
+        Button("Previous") { step(-1) }.disabled(index == 0)
+            .reviewAcceptanceProbe("production.image.previous", state: index > 0)
+        Button("Next") { step(1) }.disabled(index + 1 == presentation.images.count)
+            .reviewAcceptanceProbe("production.image.next", state: index + 1 < presentation.images.count)
+        Button("Fit", action: fit)
+            .keyboardShortcut("0", modifiers: .command).reviewAcceptanceProbe("production.image.fit")
+        Button("100%") { comparing = false; zoom = oneToOne; offset = .zero }
+            .keyboardShortcut("1", modifiers: .command).disabled(pixels.width <= 0)
+            .reviewAcceptanceProbe("production.image.actual", state: pixels.width > 0)
+        if comparison.count > 1 {
+            Button(comparing ? "Single image" : "Compare views") { comparing.toggle() }
+                .reviewAcceptanceProbe("production.image.compare")
+        }
     }
 
     @State private var viewport = CGSize.zero

@@ -10,6 +10,7 @@ final class ProductionVisualSourcesDriver {
         case button
         case buttonOrGestureSurface
         case hoveredButton
+        case hoveredPublicButton
         case hoveredGestureSurface
     }
 
@@ -304,7 +305,10 @@ final class ProductionVisualSourcesDriver {
     private func exposedWheelPoint(in clip: NSClipView, scroll: NSScrollView, root: NSView, window: NSWindow,
                                    travel: CGFloat = 0, horizontal: Bool = false) -> NSPoint? {
         let owned = wheelCandidates(in: clip).lazy.filter { self.ownsWheel(at: $0, clip: clip, scroll: scroll, root: root, window: window) }
-        guard travel != 0 else { return owned.first }
+        func marginPoint() -> NSPoint? {
+            wheelMarginCandidates(in: clip).first { ownsWheel(at: $0, clip: clip, scroll: scroll, root: root, window: window) }
+        }
+        guard travel != 0 else { return owned.first ?? marginPoint() }
         let players = playerFrames(in: scroll, clip: clip)
         let sign: CGFloat = travel > 0 ? 1 : -1
         let reach = travel + sign * (horizontal ? clip.bounds.width : clip.bounds.height)
@@ -319,7 +323,7 @@ final class ProductionVisualSourcesDriver {
         }
         let beside = playerGapCandidates(in: clip, players: players, horizontal: horizontal).lazy
             .filter { self.ownsWheel(at: $0, clip: clip, scroll: scroll, root: root, window: window) }
-        return owned.first(where: clear) ?? beside.first(where: clear) ?? owned.first
+        return owned.first(where: clear) ?? beside.first(where: clear) ?? owned.first ?? marginPoint()
     }
 
     // A player spanning every grid column still leaves the strips beside it as a path the player never crosses.
@@ -357,8 +361,20 @@ final class ProductionVisualSourcesDriver {
         }
     }
 
+    // A nested horizontal strip may leave only the dialog's side padding for vertical scrolling.
+    private func wheelMarginCandidates(in clip: NSClipView) -> [NSPoint] {
+        let visible = clip.visibleRect
+        let inset = AppTheme.Spacing.md / 2
+        guard visible.width > 2 * inset else { return [] }
+        return Self.wheelRows.flatMap { y in
+            [visible.minX + inset, visible.maxX - inset].map { x in
+                NSPoint(x: x, y: visible.minY + visible.height * y)
+            }
+        }
+    }
+
     private func wheelCandidateEvidence(in clip: NSClipView, scroll: NSScrollView, root: NSView, window: NSWindow) -> [[String: Any]] {
-        wheelCandidates(in: clip).map { point in
+        (wheelCandidates(in: clip) + wheelMarginCandidates(in: clip)).map { point in
             var fields: [String: Any] = ["point": [Double(point.x), Double(point.y)], "inBounds": clip.bounds.contains(point)]
             guard let hit = root.hitTest(clip.convert(point, to: root.superview)) else { fields["hit"] = NSNull(); return fields }
             var player = false
@@ -393,30 +409,66 @@ final class ProductionVisualSourcesDriver {
     }
 
     // Lazy rows need a wheel approach from a visible neighbour before reveal can measure the target.
-    func realizeLazyControl(_ id: String, order: [String], in target: NSWindow) async throws {
+    func realizeLazyControl(_ id: String, order: [String], in target: NSWindow, verifyOrder: Bool = false) async throws {
         guard let index = order.firstIndex(of: id), Set(order).count == order.count else {
             throw GateBlocked("Unknown or ambiguous list control: " + id)
         }
-        for _ in 0..<45 {
-            if settledProbe(id, in: target) != nil { return }
+        // A wheel step keeps the clip moving after the row appears; callers measure only a settled list.
+        func presented() async throws {
+            try await waitForPresentation(of: target, control: id)
+        }
+        // Rows without a listed probe can fill the viewport; the last anchor's list and direction still lead to the target.
+        var lastAnchor: (scroll: NSScrollView, forward: Bool, id: String)?
+        // Each step must move the list towards the target, so a finite list ends the loop without a step budget;
+        // the overall limit only guards against a hang.
+        let hangLimit = ProcessInfo.processInfo.systemUptime + 60
+        while true {
+            if settledProbe(id, in: target) != nil { try await presented(); return }
+            guard ProcessInfo.processInfo.systemUptime < hangLimit else { throw GateBlocked("Native scrolling did not reach " + id) }
             try await waitForPresentation(of: target)
-            if settledProbe(id, in: target) != nil { return }
+            if settledProbe(id, in: target) != nil { try await presented(); return }
             guard let root = target.contentView, let screen = NSScreen.screens.first else {
                 throw GateBlocked("The native list window closed: " + id)
             }
-            let realized = order.indices.compactMap { position -> (Int, NSScrollView, Bool)? in
+            let realized = order.indices.compactMap { position -> (position: Int, scroll: NSScrollView, frame: NSRect, visible: Bool)? in
                 guard let row = shownProbe(order[position], root: root, window: target),
                       let scroll = row.enclosingScrollView else { return nil }
-                return (position, scroll, row.convert(row.bounds, to: scroll.contentView).intersects(scroll.contentView.visibleRect))
+                let frame = row.convert(row.bounds, to: scroll.contentView)
+                return (position, scroll, frame, frame.intersects(scroll.contentView.visibleRect))
             }
-            let visible = realized.filter { $0.2 }
+            let visible = realized.filter { $0.visible }
             let rows = visible.isEmpty ? realized : visible
-            guard let (first, scroll, _) = rows.first, let last = rows.last?.0,
-                  realized.allSatisfy({ $0.1 === scroll }), index < first || index > last,
-                  let wheelPoint = exposedWheelPoint(in: scroll.contentView, scroll: scroll, root: root, window: target) else {
+            let scroll: NSScrollView, forward: Bool, anchor: String, carried: Bool
+            if let first = rows.first, let last = rows.last {
+                guard realized.allSatisfy({ $0.scroll === first.scroll }), index < first.position || index > last.position else {
+                    throw GateBlocked("No unambiguous visible neighbour for native scrolling: " + id)
+                }
+                if verifyOrder {
+                    let flipped = first.scroll.contentView.isFlipped
+                    let downward = visible.map { flipped ? $0.frame.minY : -$0.frame.maxY }
+                    guard zip(downward, downward.dropFirst()).allSatisfy({ $0.0 < $0.1 }) else {
+                        try record("native list order differs", fields: ["id": id, "visible": visible.map { order[$0.position] },
+                            "frames": visible.map { rect($0.frame) }, "flipped": flipped])
+                        throw GateBlocked("The native list shows its rows in a different order than expected: " + id)
+                    }
+                }
+                forward = index > last.position
+                scroll = first.scroll
+                anchor = order[forward ? last.position : first.position]
+                carried = false
+                lastAnchor = (scroll, forward, anchor)
+            } else if let previous = lastAnchor, previous.scroll.window === target {
+                scroll = previous.scroll
+                forward = previous.forward
+                anchor = previous.id
+                carried = true
+            } else {
                 throw GateBlocked("No unambiguous visible neighbour for native scrolling: " + id)
             }
-            let clip = scroll.contentView, forward = index > last, before = clip.bounds.minY
+            guard let wheelPoint = exposedWheelPoint(in: scroll.contentView, scroll: scroll, root: root, window: target) else {
+                throw GateBlocked("No unambiguous visible neighbour for native scrolling: " + id)
+            }
+            let clip = scroll.contentView, before = clip.bounds.minY
             let amount = Int32(min(72, max(1, clip.visibleRect.height / 8)))
             let point = target.convertPoint(toScreen: clip.convert(wheelPoint, to: nil))
             try await postWheel(delta: forward ? -amount : amount,
@@ -427,9 +479,8 @@ final class ProductionVisualSourcesDriver {
                     || (forward == clip.isFlipped ? movement : -movement) > 0
             }
             try record("native list scroll", fields: ["id": id, "forward": forward,
-                "before": before, "after": clip.bounds.minY])
+                "before": before, "after": clip.bounds.minY, "anchor": anchor, "anchorCarried": carried])
         }
-        guard settledProbe(id, in: target) != nil else { throw GateBlocked("Native scrolling did not reach " + id) }
     }
 
     func reveal(_ id: String, in target: NSWindow, transaction: UUID? = nil) async throws {
@@ -843,7 +894,7 @@ final class ProductionVisualSourcesDriver {
         }
         stage = "click " + id
         let readiness: NativeAcceptancePointer.LocalButtonReadiness?
-        let hovered = localButton.map { [.hoveredButton, .hoveredGestureSurface].contains($0.target) } == true
+        let hovered = localButton.map { [.hoveredButton, .hoveredPublicButton, .hoveredGestureSurface].contains($0.target) } == true
         let observation = hovered ? NativeAcceptancePointer.HoverObservation() : nil
         defer { observation?.close() }
         let view: NSView, frame: NSRect, point: NSPoint, hit: NSView?, windowPoint: NSPoint
@@ -907,6 +958,9 @@ final class ProductionVisualSourcesDriver {
         defer { NativeAcceptancePointer.release(transaction) }
         let fraction: NSPoint
         if settledTarget != nil {
+            if settledTarget == .hoveredPublicButton {
+                _ = try await publicButtonFraction(id, title: title, in: target, transaction: transaction)
+            }
             fraction = NSPoint(x: 0.5, y: 0.5)
         } else {
             fraction = try await publicButtonFraction(id, title: title, in: target, transaction: transaction)
@@ -1058,14 +1112,7 @@ final class ProductionVisualSourcesDriver {
         var evidence: [String: Any] = ["kind": "button-accessibility", "id": id, "item": title, "window": target.windowNumber]
         guard target.isKeyWindow, let root = target.contentView, let view = probe(id, in: target),
               view.window === target, fullyVisible(view, root: root), let screen = NSScreen.screens.first else { return ([], evidence) }
-        let windowFrame = target.frame
-        let publicWindow = NSRect(x: windowFrame.minX, y: screen.frame.maxY - windowFrame.maxY,
-                                  width: windowFrame.width, height: windowFrame.height)
-        let contentScreen = target.convertToScreen(root.convert(root.bounds, to: nil))
-        let publicContent = NSRect(x: contentScreen.minX, y: screen.frame.maxY - contentScreen.maxY,
-                                   width: contentScreen.width, height: contentScreen.height)
-        let request = NativeButtonAccessibility.Request(pid: getpid(), windowNumber: target.windowNumber,
-            windowFrame: .init(publicWindow), contentFrame: .init(publicContent))
+        let (request, windowFrame, contentScreen) = publicAccessibilityRequest(target, root: root, screen: screen)
         let snapshot: NativeButtonAccessibility.Snapshot
         do {
             let result = try await NativeAXPeer.withSession { session in
@@ -1106,6 +1153,51 @@ final class ProductionVisualSourcesDriver {
         evidence["elements"] = observed
         evidence["probeBounds"] = rect(view.bounds)
         return (snapshot.complete ? frames : [], evidence)
+    }
+
+    private func publicAccessibilityRequest(_ target: NSWindow, root: NSView, screen: NSScreen)
+        -> (request: NativeButtonAccessibility.Request, windowFrame: NSRect, contentScreen: NSRect) {
+        let windowFrame = target.frame
+        let publicWindow = NSRect(x: windowFrame.minX, y: screen.frame.maxY - windowFrame.maxY,
+                                  width: windowFrame.width, height: windowFrame.height)
+        let contentScreen = target.convertToScreen(root.convert(root.bounds, to: nil))
+        let publicContent = NSRect(x: contentScreen.minX, y: screen.frame.maxY - contentScreen.maxY,
+                                   width: contentScreen.width, height: contentScreen.height)
+        let request = NativeButtonAccessibility.Request(pid: getpid(), windowNumber: target.windowNumber,
+            windowFrame: .init(publicWindow), contentFrame: .init(publicContent))
+        return (request, windowFrame, contentScreen)
+    }
+
+    /// Reads the window's public accessibility tree out of process, starting from its AX window element.
+    /// The snapshot is nil when the reader failed or the window moved or changed its content view during the read.
+    func publicAccessibility(of target: NSWindow) async -> (snapshot: NativeButtonAccessibility.Snapshot?, evidence: [String: Any]) {
+        var evidence: [String: Any] = ["kind": "public-accessibility", "window": target.windowNumber]
+        guard target.isVisible, let root = target.contentView, let screen = NSScreen.screens.first else {
+            evidence["failure"] = "window-unavailable"
+            return (nil, evidence)
+        }
+        let (request, windowFrame, contentScreen) = publicAccessibilityRequest(target, root: root, screen: screen)
+        let snapshot: NativeButtonAccessibility.Snapshot
+        do {
+            let result = try await NativeAXPeer.withSession { session in
+                await NativeButtonAccessibility.read(request, using: session)
+            }
+            snapshot = result.0
+            evidence["readerLifecycle"] = result.1.evidence
+        } catch {
+            evidence["readerFailure"] = String(describing: error)
+            return (nil, evidence)
+        }
+        evidence["publicAX"] = snapshot.evidence
+        evidence["visited"] = snapshot.nodes.count
+        evidence["truncated"] = !snapshot.complete
+        evidence["failure"] = snapshot.failure as Any? ?? NSNull()
+        guard target.isVisible, target.frame == windowFrame, target.contentView === root,
+              target.convertToScreen(root.convert(root.bounds, to: nil)) == contentScreen else {
+            evidence["failure"] = "window-changed-during-read"
+            return (nil, evidence)
+        }
+        return (snapshot, evidence)
     }
 
     func drag(_ id: String, from start: NSPoint, to end: NSPoint, in target: NSWindow) async throws {
@@ -2720,7 +2812,8 @@ enum NativeAcceptancePointer {
         kAXSliderRole, kAXDisclosureTriangleRole, kAXIncrementorRole, kAXColorWellRole]
 
     // A SwiftUI scroll receiver can return the scroll area itself for a hit on a child button.
-    static func scrollButton(in children: [Any], at point: NSPoint, trace: inout [[String: Any]]) throws -> AnyObject {
+    static func scrollButton(in children: [Any], at point: NSPoint, trace: inout [[String: Any]],
+                             hosting: NSView? = nil) throws -> AnyObject {
         var pending = children
         var visited = Set<ObjectIdentifier>()
         var buttons: [AnyObject] = []
@@ -2739,6 +2832,11 @@ enum NativeAcceptancePointer {
             }
             let descendants: (@MainActor () -> [Any]?)? = element.accessibilityChildren
             if let values = descendants?() { pending.append(contentsOf: values) }
+        }
+        // SwiftUI can expose a scroll row under the owning host instead of the native scroll area.
+        if buttons.isEmpty, let hosting {
+            trace.append(["scrollDescendants": visited.count, "searchingOwnedHost": true])
+            return try scrollButton(in: hosting.accessibilityChildren() ?? [], at: point, trace: &trace)
         }
         guard buttons.count == 1, let button = buttons.first else {
             throw GateBlocked("The scroll area has no unique accessibility button at the pointer.")
@@ -2999,7 +3097,8 @@ enum NativeAcceptancePointer {
                                                          trace: &accessibilityTrace)
                     if nested === scroll, local.control == nil, local.surface?.1.rawValue == kAXScrollAreaRole,
                        probe.enclosingScrollView === scroll {
-                        let button = try scrollButton(in: scroll.accessibilityChildren() ?? [], at: appKitPoint, trace: &accessibilityTrace)
+                        let button = try scrollButton(in: scroll.accessibilityChildren() ?? [], at: appKitPoint,
+                                                      trace: &accessibilityTrace, hosting: hosting)
                         local = try accessibilityControl(from: button, receiver: hit, window: window, point: appKitPoint,
                                                          trace: &accessibilityTrace)
                     }

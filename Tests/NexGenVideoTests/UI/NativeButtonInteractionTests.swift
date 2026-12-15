@@ -3607,3 +3607,71 @@ struct ProductionImageShortcutTests {
         try await driver.wait("Command zero restores Sidebar") { editor.isSidebarPresented == originalSidebar }
     }
 }
+
+extension NativeButtonInteractionTests {
+    @Test func onlyAReadableOwnTooltipMayAccompanyTheTargetWindow() {
+        let tooltip = Query.Frame(CGRect(x: 200, y: 40, width: 200, height: 21))
+        var hovered = snapshot([node()])
+        hovered.windows.append(node(role: "AXHelpTag", frame: tooltip))
+        hovered.reportedWindowCount = 2
+        #expect(Query.buttons(hovered, title: "Undo", inside: probe).count == 1)
+        for role in ["AXSheet", "AXDrawer", kAXUnknownRole] {
+            var value = snapshot([node()])
+            value.windows.append(node(role: role, frame: tooltip))
+            value.reportedWindowCount = 2
+            #expect(Query.buttons(value, title: "Undo", inside: probe).isEmpty)
+        }
+        for attribute in ["pid", kAXRoleAttribute, kAXPositionAttribute, kAXSizeAttribute] {
+            var value = snapshot([node()])
+            value.windows.append(node(role: "AXHelpTag", frame: tooltip, failure: attribute))
+            value.reportedWindowCount = 2
+            #expect(Query.buttons(value, title: "Undo", inside: probe).isEmpty)
+        }
+        var foreign = snapshot([node()])
+        foreign.windows.append(node(role: "AXHelpTag", frame: tooltip, pid: getpid() + 1))
+        foreign.reportedWindowCount = 2
+        #expect(Query.buttons(foreign, title: "Undo", inside: probe).isEmpty)
+    }
+}
+
+extension NativeButtonInteractionTests {
+    private func staticText(_ value: String?, title: String? = nil, pid: pid_t? = nil,
+                            valueStatus: AXError = .success) -> Query.Node {
+        let statuses: [String: Int32] = ["pid": 0, kAXRoleAttribute: 0, kAXPositionAttribute: 0, kAXSizeAttribute: 0,
+            kAXValueAttribute: valueStatus.rawValue,
+            kAXTitleAttribute: title == nil ? AXError.noValue.rawValue : AXError.success.rawValue,
+            kAXDescriptionAttribute: AXError.noValue.rawValue]
+        return Query.Node(parent: 0, pid: pid ?? getpid(), role: kAXStaticTextRole, title: title, label: nil,
+            enabled: nil, frame: frame, statuses: statuses, childTypes: [], value: valueStatus == .success ? value : nil)
+    }
+
+    @Test func aNotesHeadingIsExactlyOneReadableStaticTextOfACompleteRead() {
+        let heading = staticText("NOTES")
+        #expect(Query.staticTexts(snapshot([node(), heading]), text: "Notes").count == 1)
+        #expect(Query.staticTexts(snapshot([staticText(nil, title: "Notes")]), text: "Notes").count == 1)
+        // Zero: other text, a button with the same name, an empty query.
+        #expect(Query.staticTexts(snapshot([node(), staticText("Notes and more")]), text: "Notes").isEmpty)
+        #expect(Query.staticTexts(snapshot([node(label: "Notes")]), text: "Notes").isEmpty)
+        #expect(Query.staticTexts(snapshot([heading]), text: "").isEmpty)
+        // Two matches stay two; the caller requires exactly one.
+        #expect(Query.staticTexts(snapshot([heading, staticText("notes")]), text: "Notes").count == 2)
+        // A foreign process, an incomplete or failed read and an unreadable value disqualify the whole read.
+        #expect(Query.staticTexts(snapshot([staticText("NOTES", pid: getpid() + 1)]), text: "Notes").isEmpty)
+        #expect(Query.staticTexts(snapshot([heading, staticText("Other", pid: getpid() + 1)]), text: "Notes").isEmpty)
+        var incomplete = snapshot([heading]); incomplete.complete = false
+        #expect(Query.staticTexts(incomplete, text: "Notes").isEmpty)
+        var failed = snapshot([heading]); failed.failure = "AX-node-budget"
+        #expect(Query.staticTexts(failed, text: "Notes").isEmpty)
+        #expect(Query.staticTexts(snapshot([heading, staticText(nil, valueStatus: .cannotComplete)]), text: "Notes").isEmpty)
+        // A readable value that is not a string is known not to be text.
+        #expect(Query.staticTexts(snapshot([heading, staticText(nil)]), text: "Notes").count == 1)
+    }
+
+    @Test func aStaticTextValueCrossesThePeerWire() throws {
+        let data = try JSONEncoder().encode(snapshot([staticText("NOTES")]))
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        try NativeAXPeer.validateWireShape(["snapshot": object])
+        let decoded = try JSONDecoder().decode(Query.Snapshot.self, from: data)
+        #expect(decoded.nodes.map(\.value) == ["NOTES"])
+    }
+}

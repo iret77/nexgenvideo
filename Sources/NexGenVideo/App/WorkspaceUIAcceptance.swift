@@ -3410,6 +3410,9 @@ extension WorkspaceUIAcceptance {
             }
             let reading = try recognizedStoryboardText(in: pixels.image, correctingLanguage: false)
             var recognition = reading.evidence
+            let identifiers = try NativeIdentifierRecognition.read(pixels.image, capture: region,
+                leading: frame.minX - region.minX, scale: scale, label: "Storyboard settings")
+            recognition["identifierRecognition"] = identifiers.evidence
             recognition["input"] = inputName + ".png"
             recognition["frame"] = frameDescription(frame)
             recognition["capture"] = frameDescription(region)
@@ -3417,10 +3420,11 @@ extension WorkspaceUIAcceptance {
             recognition["pixelHeight"] = pixels.image.height
             try JSONSerialization.data(withJSONObject: recognition, options: [.sortedKeys])
                 .write(to: evidenceURL.appendingPathComponent(inputName + ".json"), options: .atomic)
-            let text = reading.text
-            let compact = text.filter { !$0.isWhitespace && $0 != "_" }.lowercased()
-            guard compact.contains("storyboardsettings"), expected.allSatisfy({ compact.contains($0.replacingOccurrences(of: "_", with: "")) }) else {
-                throw ToolError("The rendered References mapping omits its label or a setting: \(id). Recognized: \(text)")
+            guard let text = [reading.text, identifiers.text].first(where: { value in
+                let compact = value.filter { !$0.isWhitespace && $0 != "_" }.lowercased()
+                return compact.contains("storyboardsettings") && expected.allSatisfy { compact.contains($0.replacingOccurrences(of: "_", with: "")) }
+            }) else {
+                throw ToolError("The rendered References mapping omits its label or a setting: \(id). Recognized: \(reading.text) / \(identifiers.text)")
             }
             captures.append(screenshot)
             rendered.append(["location": id, "settings": expected, "recognizedText": text, "frame": frameDescription(frame)])
