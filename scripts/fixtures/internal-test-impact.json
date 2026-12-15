@@ -408,14 +408,14 @@
       "reason": "The real application menu is installed temporarily for native typed References inspection. The Bible image batch waits for its host follow-up turn before the References row is selected."
     },
     "Sources/NexGenVideo/App/ProductionFramesOwnerAcceptance.swift": {
-      "blob": "e68a7e06173458f46a6257e009ef741f3f117c74",
+      "blob": "82bbca3a3e17fbf6b4bb23429d7bdbf6ac1a01ea",
       "symbols": [
         "ProductionFramesOwnerAcceptance"
       ],
       "cases": [
         "frames"
       ],
-      "reason": "The isolated Frames scenario supplies its discovered catalog to the package validator and reads the suspended batch result as a tool result."
+      "reason": "The isolated Frames scenario supplies its discovered catalog to the package validator and reads the suspended batch result as a tool result; every frame generation binds each provider input to its reviewed reference by content and checks prompt, pricing, result and unplanned requests one by one."
     },
     "Sources/NexGenVideo/App/ProductionV2GenerationAcceptance.swift": {
       "blob": "d0322a6a46cb070ba404ba8aac2ce5fee0a067e5",

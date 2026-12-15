@@ -7,6 +7,8 @@ import UniformTypeIdentifiers
 @MainActor
 enum ProductionFramesOwnerAcceptance {
     private static let imageModel = "fal-ai/gemini-25-flash-image/edit"
+    // Provider file URLs and the reference bytes uploaded to them by earlier generations of this app run.
+    private static var uploadedFrameInputs: [String: Set<String>] = [:]
 
     static func run(output: URL) async throws -> [String: Any] {
         guard WorkspaceUIAcceptance.isRequested else { throw failed("Explicit native acceptance is required.") }
@@ -209,15 +211,34 @@ enum ProductionFramesOwnerAcceptance {
         let stored = try GenerationBatchStore.load(id: batch.id, home: home)
         let puts = MusicvideoGenerationHTTP.requests.filter { $0.method == "PUT" }
         guard stored.authorityAvailable, stored.journal.executions.first?.state == .complete,
-              stored.journal.pricingOverrideItemIDs == [item.id], let id = stored.journal.executions.first?.outputAssetIDs.first,
-              let asset = editor.mediaAssets.first(where: { $0.id == id }), try FileDigest.sha256(of: asset.url) == FileDigest.sha256(of: image),
-              puts.map(\.body) == referenceBytes, MusicvideoGenerationHTTP.submittedPrompt == prompt,
-              MusicvideoGenerationHTTP.unexpectedRequests.isEmpty,
-              let body = MusicvideoGenerationHTTP.requests.first(where: { $0.method == "POST" && $0.url == "https://queue.fal.run/" + imageModel })?.body,
-              let request = try JSONSerialization.jsonObject(with: body) as? [String: Any],
-              request["image_urls"] as? [String] == referenceBytes.indices.map({ "https://media.invalid/frame-input-\($0).png" }) else {
-            throw failed(stored.journal.executions.first?.detail ?? "The actual provider upload or result differs from the reviewed package.")
+              let id = stored.journal.executions.first?.outputAssetIDs.first else {
+            throw failed(stored.journal.executions.first?.detail ?? "The approved frame batch did not complete with an output.")
         }
+        guard stored.journal.pricingOverrideItemIDs == [item.id] else { throw failed("The approval did not record exactly the unpriced frame item.") }
+        guard let asset = editor.mediaAssets.first(where: { $0.id == id }), try FileDigest.sha256(of: asset.url) == FileDigest.sha256(of: image) else {
+            throw failed("The imported frame differs from the provider result.")
+        }
+        guard MusicvideoGenerationHTTP.submittedPrompt == prompt else { throw failed("The provider received a different prompt than the reviewed package.") }
+        let unexpected = MusicvideoGenerationHTTP.unexpectedRequests
+        guard unexpected.isEmpty else { throw failed("The provider received unplanned requests: " + unexpected.joined(separator: ", ")) }
+        guard let body = MusicvideoGenerationHTTP.requests.first(where: { $0.method == "POST" && $0.url == "https://queue.fal.run/" + imageModel })?.body,
+              let request = try JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let inputs = request["image_urls"] as? [String], inputs.count == referenceBytes.count else {
+            throw failed("The provider request does not carry one input per reviewed reference.")
+        }
+        // References upload concurrently and a fresh earlier upload of the same bytes is reused,
+        // so each request position is bound to its reviewed reference by content, not by arrival order.
+        var uploaded: [String: Data] = [:]
+        for put in puts { uploaded[put.url.replacingOccurrences(of: "https://upload.invalid/", with: "https://media.invalid/")] = put.body }
+        for (index, input) in inputs.enumerated() {
+            let reviewed = FileDigest.sha256(of: referenceBytes[index])
+            let current = uploaded[input].map { FileDigest.sha256(of: $0) }
+            guard current == reviewed || (current == nil && uploadedFrameInputs[input]?.contains(reviewed) == true) else {
+                throw failed("Provider input \(index + 1) is not the reviewed reference \(index + 1).")
+            }
+        }
+        guard Set(uploaded.keys).isSubset(of: Set(inputs)) else { throw failed("An uploaded reference is not used by the provider request.") }
+        for (file, bytes) in uploaded { uploadedFrameInputs[file, default: []].insert(FileDigest.sha256(of: bytes)) }
         _ = try await ProductionStoryboardGenerationAcceptance.result("record_render", args: ["phase": "frames", "shot_id": shotID,
             "role": role, "status": "rendered", "output": id], context: context, session: session)
         let after = try await snapshot(shotID: shotID, role: role, context: context)
