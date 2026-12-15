@@ -37,7 +37,12 @@ final class ProductionVisualSourcesDriver {
     func wait(_ label: String, seconds: Double = 10, _ ready: () -> Bool) async throws {
         stage = label
         try persist()
-        let deadline = ProcessInfo.processInfo.systemUptime + seconds
+        let start = ProcessInfo.processInfo.systemUptime, deadline = start + seconds
+        // Long waits are logged so case durations can be attributed per step.
+        defer {
+            let elapsed = ProcessInfo.processInfo.systemUptime - start
+            if elapsed >= 2 { FileHandle.standardError.write(Data("[acceptance-wait] \(String(format: "%.1f", elapsed))s \(label)\n".utf8)) }
+        }
         while ProcessInfo.processInfo.systemUptime < deadline {
             if ready() { return }
             try await Task.sleep(for: .milliseconds(50))
@@ -832,12 +837,14 @@ final class ProductionVisualSourcesDriver {
                 if !refused.isEmpty, let index = interactions[start...].lastIndex(where: {
                     $0["kind"] as? String == "pointer" && $0["id"] as? String == id
                 }) {
+                    amended(index)
                     interactions[index]["refusedApproaches"] = refused
                     try persist()
                 }
                 return
             } catch is NativeAcceptancePointer.MovedBeforeDown {
                 refused.append(["attempt": refused.count + 1, "interactions": Array(interactions[start...])])
+                amended(start)
                 interactions.removeSubrange(start...)
                 guard refused.count < 3 else {
                     interactions.append(["kind": "pointer-refused", "id": id, "refusedApproaches": refused])
@@ -934,6 +941,7 @@ final class ProductionVisualSourcesDriver {
         do {
             try await NativeAcceptancePointer.click(view, window: target, fraction: fraction, token: transaction,
                                                     buttonReadiness: readiness, editing: editing, fieldPresentation: fieldPresentation, preDown: preDown) { evidence in
+                self.amended(index)
                 self.interactions[index]["nativeInput"] = evidence
                 self.interactions[index]["localMonitorEvents"] = (evidence["received"] as? [[String: Any]])?.filter {
                     [NSEvent.EventType.leftMouseDown.rawValue, NSEvent.EventType.leftMouseUp.rawValue].contains($0["type"] as? UInt ?? 0)
@@ -944,6 +952,7 @@ final class ProductionVisualSourcesDriver {
             }
         } catch {
             if interactions[index]["nativeInput"] == nil {
+                amended(index)
                 interactions[index]["nativeInput"] = ["status": "refused: " + String(describing: error),
                     "posted": [], "received": [], "ownedDownPosted": false, "ownedUpPosted": false]
             }
@@ -2212,14 +2221,38 @@ final class ProductionVisualSourcesDriver {
         try persist()
     }
 
+    /// Writes the whole progress document now, for a process that is stopped from outside instead of exiting.
+    func writeProgress() throws { try journal?.flush() }
+
+    private var journal: NativeProgressJournal?
+    private var journaled = 0, journaledScreenshots = 0
+    private var journaledField: NSDictionary?, journaledDiagnostic: String?
+
+    // An interaction changed in place is journaled again from its index.
+    private func amended(_ index: Int) { journaled = min(journaled, index) }
+
     private func persist(failure: String? = nil) throws {
+        let summary = diagnostic()
         let value: [String: Any] = ["schema": "native-visual-source-progress/v1", "stage": stage,
             "interactions": interactions, "screenshots": screenshots, "latestField": latestField,
-            "diagnostic": diagnostic(), "failure": failure as Any? ?? NSNull()]
-        let document = try JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys])
-        let file = output.appendingPathComponent(name + ".json")
-        try document.write(to: file, options: .atomic)
-        NativeAcceptanceStallGuard.persisted(document, to: file)
+            "diagnostic": summary, "failure": failure as Any? ?? NSNull()]
+        let journal = self.journal ?? NativeProgressJournal(file: output.appendingPathComponent(name + ".json"))
+        self.journal = journal
+        if failure != nil {
+            try journal.write(value)
+        } else {
+            let from = min(journaled, interactions.count), field = latestField as NSDictionary
+            var line: [String: Any] = ["stage": stage, "from": from, "interactions": Array(interactions[from...])]
+            if journaledScreenshots < screenshots.count { line["screenshots"] = Array(screenshots[journaledScreenshots...]) }
+            if journaledField?.isEqual(field) != true { line["latestField"] = latestField }
+            if journaledDiagnostic != summary { line["diagnostic"] = summary }
+            try journal.append(JSONSerialization.data(withJSONObject: line) + Data([10]), value: value)
+            journaled = interactions.count
+            journaledScreenshots = screenshots.count
+            journaledField = field
+            journaledDiagnostic = summary
+        }
+        NativeAcceptanceStallGuard.persisted(journal)
     }
 
     private func diagnostic() -> String {

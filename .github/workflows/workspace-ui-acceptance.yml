@@ -110,9 +110,8 @@ jobs:
     runs-on: macrunner
     timeout-minutes: 5
     outputs:
-      matrix: ${{ steps.plan.outputs.matrix }}
+      lanes: ${{ steps.plan.outputs.lanes }}
       native: ${{ steps.plan.outputs.native }}
-      batch: ${{ steps.plan.outputs.batch }}
       source_artifact_id: ${{ steps.source_proof.outputs.artifact-id }}
       source_proof_sha: ${{ steps.pr_source.outputs.source_proof_sha }}
     steps:
@@ -153,7 +152,7 @@ jobs:
           path: ${{ runner.temp }}/native-source-checks/*
           if-no-files-found: error
           retention-days: 14
-      - name: Validate and select independent case/scale jobs
+      - name: Validate, select and assign case/scale entries to lanes
         id: plan
         env:
           NGV_ACCEPTANCE_SCOPE: ${{ inputs.acceptance_scope }}
@@ -327,38 +326,27 @@ jobs:
           if-no-files-found: ignore
           retention-days: 90
 
-  bpy-source:
-    needs: source
-    if: inputs.runtime_artifact == '' && inputs.runtime_run_id == ''
-    uses: ./.github/workflows/bpy-qualified-source.yml
-
   build:
-    needs: [source, bpy-source]
+    needs: source
     if: inputs.runtime_artifact == '' && inputs.runtime_run_id == ''
     runs-on: macrunner
     timeout-minutes: 45
     outputs:
-      app_ready: ${{ steps.upload_app.outcome == 'success' && steps.upload_app.outputs.artifact-id != '' }}
+      app_ready: ${{ steps.upload_app.outcome == 'success' && steps.upload_app.outputs.artifact-id != '' && steps.upload_receipts.outputs.artifact-id != '' }}
       app_artifact_id: ${{ steps.upload_app.outputs.artifact-id }}
+      receipts_artifact_id: ${{ steps.upload_receipts.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-native-test-python
       - uses: ./.github/actions/setup-xcode-27
       - uses: ./.github/actions/cache-swiftpm-dependencies
-      - uses: actions/download-artifact@v4
-        with:
-          name: managed-bpy-source-receipt-${{ github.sha }}
-          path: .build/bpy-source
-      - uses: ./.github/actions/prepare-bpy-source
-        with:
-          directory: .build/bpy-source
-          receipt: .build/bpy-source/bpy-source-receipt.json
-      - name: Stage verified runtime
+      - name: Acquire and validate the original qualified bpy source alongside the compile
         run: |
-          python3 scripts/verify_bpy_distributable_source.py \
-            .build/bpy-source/NexGenVideo-bpy-5.2.2-corresponding-source.tar \
-            .build/bpy-source/NexGenVideo-bpy-5.2.2-corresponding-source.manifest.json
-          scripts/stage_bpy_runtime.sh .build/bpy-runtime
+          nohup python3 scripts/workspace_native_ci.py acquire-source .build/bpy-source "$RUNNER_TEMP/bpy-source-status.json" \
+            > "$RUNNER_TEMP/bpy-source.log" 2>&1 < /dev/null &
+          echo "$!" > "$RUNNER_TEMP/bpy-source.pid"
+      - name: Stage verified runtime
+        run: scripts/stage_bpy_runtime.sh .build/bpy-runtime
       - name: Build file dialog XCTest
         uses: ./.github/actions/file-dialog-products
         with:
@@ -369,6 +357,15 @@ jobs:
         run: |
           swift package --cache-path "$NGV_SWIFTPM_CACHE_PATH" --force-resolved-versions resolve
           git diff --exit-code -- Package.swift Package.resolved
+
+      - name: Compile the acceptance app products
+        run: swift build --cache-path "$NGV_SWIFTPM_CACHE_PATH" -c debug
+
+      - name: Require the fully validated original bpy source pair
+        timeout-minutes: 30
+        run: |
+          python3 scripts/workspace_native_ci.py wait-source "$RUNNER_TEMP/bpy-source-status.json" \
+            "$RUNNER_TEMP/bpy-source.log" "$RUNNER_TEMP/bpy-source.pid"
 
       - name: Build acceptance app
         run: |
@@ -396,6 +393,16 @@ jobs:
         with:
           name: workspace-ui-app
           path: ${{ runner.temp }}/workspace-transfer/*
+          if-no-files-found: error
+          retention-days: 3
+      - name: Upload acceptance app receipts
+        id: upload_receipts
+        uses: actions/upload-artifact@v4
+        with:
+          name: workspace-ui-receipts
+          path: |
+            ${{ runner.temp }}/workspace-transfer/workspace-ui-input.json
+            ${{ runner.temp }}/workspace-transfer/bpy-source-receipt.json
           if-no-files-found: error
           retention-days: 3
       - name: Prepare the job-local temporary test home
@@ -452,6 +459,7 @@ jobs:
           NGV_RUNTIME_RUN: ${{ inputs.runtime_run_id || github.run_id }}
           NGV_RUNTIME_ARTIFACT: ${{ inputs.runtime_artifact || 'workspace-ui-app' }}
           NGV_RUNTIME_ARTIFACT_ID: ${{ needs.build.outputs.app_artifact_id }}
+          NGV_RUNTIME_RECEIPTS_ID: ${{ needs.build.outputs.receipts_artifact_id }}
           NGV_PRODUCT_SOURCE: ${{ inputs.runtime_source_sha }}
           NGV_PR_SOURCE_RUN: ${{ inputs.verified_pr_run_id }}
           NGV_SOURCE_PROOF_SHA: ${{ needs.source.outputs.source_proof_sha }}
@@ -461,6 +469,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/native-identity"
           args=()
           if [ -n "$NGV_RUNTIME_ARTIFACT_ID" ]; then args+=(--artifact-id "$NGV_RUNTIME_ARTIFACT_ID"); fi
+          if [ -n "$NGV_RUNTIME_RECEIPTS_ID" ]; then args+=(--receipts-artifact-id "$NGV_RUNTIME_RECEIPTS_ID"); fi
           if [ -n "$NGV_PRODUCT_SOURCE" ]; then args+=(--product-source "$NGV_PRODUCT_SOURCE"); fi
           if [ -n "$NGV_PR_SOURCE_RUN" ]; then
             args+=(--source-proof "$RUNNER_TEMP/native-source-checks" --source-proof-sha "$NGV_SOURCE_PROOF_SHA"
@@ -504,14 +513,14 @@ jobs:
     needs: [source, runtime]
     if: ${{ !cancelled() && needs.source.result == 'success' && needs.runtime.result == 'success' && needs.source.outputs.native == 'true' }}
     strategy:
-      # Independent case/scale qualifications survive other failures and never start dependent native groups.
+      # Each lane runs its entries one after another; a failed entry never stops the other entries or lane.
       fail-fast: false
-      max-parallel: 3
-      matrix: ${{ fromJSON(needs.source.outputs.matrix) }}
-    name: Native ${{ matrix.id }}
+      max-parallel: 2
+      matrix: ${{ fromJSON(needs.source.outputs.lanes) }}
+    name: Native lane ${{ matrix.lane }}
     runs-on: macrunner
-    # Runtime restore (20) + setup (8) + model install (20) ceilings + the longest case's inner limit with teardown.
-    timeout-minutes: 91
+    # Runtime restore, setup and parser preparation plus every entry's model, inner and teardown ceiling.
+    timeout-minutes: ${{ matrix.timeout }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -526,101 +535,37 @@ jobs:
           identity-artifact-id: ${{ needs.runtime.outputs.identity_artifact_id }}
           identity-sha: ${{ needs.runtime.outputs.identity_sha }}
       - name: Restore the app producer’s file dialog XCTest
-        if: contains(fromJSON('["analysis","appnle","corefilmreview","filmreview","frames","genericnle","hoststates","performance","performanceroles"]'), matrix.case)
+        if: matrix.dialog
         uses: ./.github/actions/file-dialog-products
         with:
           mode: restore
           app-source: ${{ inputs.runtime_source_sha }}
           app-run: ${{ needs.runtime.outputs.runtime_run_id }}
-
-      - name: Prepare the job-local temporary test home
-        run: mkdir -p "$RUNNER_TEMP/nexgenvideo-test-home"
-      - name: Install the pinned on-device analysis models
-        if: contains(fromJSON('["filmreview","performance"]'), matrix.case)
-        timeout-minutes: 20
-        run: python3 scripts/analysis_models.py provide "$RUNNER_TEMP/nexgenvideo-test-home"
-      - name: Exercise one native case and interface scale
+      - name: Prepare the typed Bible parser
+        if: matrix.bible
+        timeout-minutes: 8
+        run: |
+          python3 -m venv "$RUNNER_TEMP/bible-parser"
+          "$RUNNER_TEMP/bible-parser/bin/python" -m pip install --quiet PyYAML==6.0.3
+      - name: Exercise every native case and interface scale of this lane
         env:
-          HOME: ${{ runner.temp }}/nexgenvideo-test-home
-          CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
           NGV_NATIVE_EXECUTABLE: ${{ steps.runtime.outputs.executable }}
-          NGV_NATIVE_CASE: ${{ matrix.case }}
-          NGV_NATIVE_SCALE: ${{ matrix.scale }}
+          NGV_NATIVE_IDENTITY_SHA: ${{ needs.runtime.outputs.identity_sha }}
+          NGV_NATIVE_LANE: ${{ matrix.lane }}
+          NGV_NATIVE_ENTRIES: ${{ matrix.entries }}
+          NGV_NATIVE_BIBLE: ${{ matrix.bible }}
         run: |
-          evidence_python=python3
-          case "$NGV_NATIVE_CASE" in
-            embeddedtools|corefilmreview|filmreview|performance|performanceroles)
-              python3 -m venv "$RUNNER_TEMP/bible-parser"
-              "$RUNNER_TEMP/bible-parser/bin/python" -m pip install --quiet PyYAML==6.0.3
-              evidence_python="$RUNNER_TEMP/bible-parser/bin/python"
-              ;;
-          esac
-          "$evidence_python" scripts/workspace_ui_acceptance.py "$NGV_NATIVE_EXECUTABLE" "$RUNNER_TEMP/native-evidence" \
-            --case "$NGV_NATIVE_CASE" --scale "$NGV_NATIVE_SCALE"
-      - name: Preserve every synthetic evidence file and partial failure log
-        id: evidence
-        if: ${{ always() && steps.runtime.outcome == 'success' }}
-        env:
-          NGV_NATIVE_CASE: ${{ matrix.case }}
-          NGV_NATIVE_SCALE: ${{ matrix.scale }}
-        run: |
-          python3 scripts/workspace_native_ci.py archive "$RUNNER_TEMP/native-evidence" \
-            "$NGV_NATIVE_IDENTITY_FILE" "$NGV_NATIVE_CASE" "$NGV_NATIVE_SCALE" "$RUNNER_TEMP/native-publication"
+          bible=()
+          if [ "$NGV_NATIVE_BIBLE" = true ]; then bible=(--bible-python "$RUNNER_TEMP/bible-parser/bin/python"); fi
+          python3 scripts/workspace_native_ci.py run-lane --plan "$RUNNER_TEMP/native-identity/plan.json" \
+            --identity "$NGV_NATIVE_IDENTITY_FILE" --identity-sha "$NGV_NATIVE_IDENTITY_SHA" \
+            --lane "$NGV_NATIVE_LANE" --entries "$NGV_NATIVE_ENTRIES" --executable "$NGV_NATIVE_EXECUTABLE" \
+            --output "$RUNNER_TEMP/native-lane" --publication "$RUNNER_TEMP/native-lane-publication" ${bible[@]+"${bible[@]}"}
       - uses: actions/upload-artifact@v4
-        if: ${{ always() && steps.evidence.outcome == 'success' }}
-        with:
-          name: native-evidence-${{ matrix.id }}-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/native-publication/*
-          if-no-files-found: error
-          retention-days: 14
-          compression-level: 0
-      - name: Retain separately acquired original component evidence
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with:
-          name: retained-origin-workspace-ui-acceptance-${{ github.job }}-${{ strategy.job-index || 0 }}-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/retained-packaging-supplements/
-          if-no-files-found: ignore
-          retention-days: 90
-
-  batch-review:
-    name: Native generationbatch
-    needs: [source, runtime]
-    if: ${{ !cancelled() && needs.source.result == 'success' && needs.runtime.result == 'success' && needs.source.outputs.batch == 'true' }}
-    runs-on: macrunner
-    timeout-minutes: 36
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup-native-test-python
-      - uses: ./.github/actions/prepare-native-runtime
-        timeout-minutes: 20
-        id: runtime
-        with:
-          artifact-id: ${{ needs.runtime.outputs.artifact_id }}
-          run-id: ${{ needs.runtime.outputs.runtime_run_id }}
-          identity-artifact-id: ${{ needs.runtime.outputs.identity_artifact_id }}
-          identity-sha: ${{ needs.runtime.outputs.identity_sha }}
-      - name: Prepare the job-local temporary test home
-        run: mkdir -p "$RUNNER_TEMP/nexgenvideo-test-home"
-      - name: Verify generation batch pointer and keyboard review
-        env:
-          HOME: ${{ runner.temp }}/nexgenvideo-test-home
-          CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
-          NGV_NATIVE_EXECUTABLE: ${{ steps.runtime.outputs.executable }}
-        run: |
-          defaults write -g AppleKeyboardUIMode -int 2
-          python3 scripts/workspace_native_case.py "$NGV_NATIVE_EXECUTABLE" "$RUNNER_TEMP/native-evidence"
-      - name: Preserve batch evidence including failures
-        id: evidence
         if: ${{ always() && steps.runtime.outcome == 'success' }}
-        run: |
-          python3 scripts/workspace_native_ci.py archive "$RUNNER_TEMP/native-evidence" \
-            "$NGV_NATIVE_IDENTITY_FILE" generationbatch 0 "$RUNNER_TEMP/native-publication"
-      - uses: actions/upload-artifact@v4
-        if: ${{ always() && steps.evidence.outcome == 'success' }}
         with:
-          name: native-evidence-generationbatch-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/native-publication/*
+          name: native-lane-${{ matrix.lane }}-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-lane-publication/
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
@@ -634,7 +579,7 @@ jobs:
           retention-days: 90
 
   qualification:
-    needs: [source, runtime, acceptance, batch-review]
+    needs: [source, runtime, acceptance]
     if: ${{ always() && needs.source.result == 'success' && needs.runtime.result == 'success' }}
     runs-on: macrunner
     timeout-minutes: 15
