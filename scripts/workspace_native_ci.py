@@ -812,6 +812,16 @@ def run_lane(plan_file, identity_file, expected_identity_sha, lane, listed, exec
     return 0 if all(row['exitCode'] == 0 and row['manifestSHA256'] for row in record['entries']) else 1
 
 
+# A failed-only rerun lists each passed job again under the new attempt, with a new job ID and that attempt as
+# run_attempt, but with the runner, start, end and result of the job that ran: such a copy keeps its origin.
+EXECUTION = ('runner_id', 'runner_name', 'started_at', 'completed_at', 'conclusion', 'head_sha')
+
+
+def copied_job(job, previous):
+    return (previous is not None and previous[1].get('started_at') and previous[1].get('runner_id') is not None
+            and all(job.get(field) == previous[1].get(field) for field in EXECUTION))
+
+
 def latest_lane_jobs(lanes):
     names = {f'Native lane {lane}': lane for lane in lanes}
     latest = {}
@@ -833,6 +843,8 @@ def latest_lane_jobs(lanes):
                     raise ValueError('Duplicate native job for one lane')
                 seen.add(key)
                 previous = latest.get(key)
+                if origin == attempt and copied_job(job, previous):
+                    continue
                 if previous and previous[0] == origin and previous[1]['id'] != job['id']:
                     raise ValueError('Conflicting native jobs for one origin attempt')
                 if not previous or previous[0] <= origin:
