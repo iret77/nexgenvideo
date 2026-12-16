@@ -1,5 +1,6 @@
 import copy
 import os
+import re
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -30,6 +31,108 @@ class InternalTestSelectionTests(unittest.TestCase):
 
     def select(self):
         return selection.select(self.inventory, self.changes, self.producer)
+
+    story = 'Sources/NexGenVideo/Inspector/Cockpit/StoryPanelView.swift'
+    peer = 'Sources/NexGenVideo/App/NativeAXPeer.swift'
+    document = 'Sources/NexGenVideo/App/ArtifactDocumentAcceptance.swift'
+    planning = ['planning-100', 'planning-125', 'planning-150']
+
+    def app(self, **fields):
+        return {self.story: dict(dict(symbols=['body'], reason='Header trait', suites=['SidebarTests'],
+                                      nativeCases=['planning'], nativeReason='Planning reads the Notes heading'),
+                                 **fields)}
+
+    def shared(self, **fields):
+        return {self.peer: dict(dict(symbols=['NativeAXPeer'], reason='Reply shape', suites=['SidebarTests'],
+                                     role='harness'), **fields)}
+
+    def driver(self, **fields):
+        return {self.document: dict(dict(symbols=['ArtifactDocumentAcceptance'], cases=['planning'],
+                                         reason='Notes heading check'), **fields)}
+
+    def native(self, changes=(), harness=(), sources=()):
+        files = {
+            self.peer: '@MainActor\nenum NativeAXPeer {\n    static func read() {}\n}\n',
+            self.document: '@MainActor\nenum ArtifactDocumentAcceptance {\n    static func run() { NativeAXPeer.read() }\n}\n',
+            'Sources/NexGenVideo/App/WorkspaceUIAcceptance.swift':
+                'enum WorkspaceUIAcceptance {\n    static func planning() { ArtifactDocumentAcceptance.run() }\n}\n',
+            self.story: 'struct StoryPanelView {\n    var body: Text { Text("Notes").accessibilityAddTraits(.isHeader) }\n}\n',
+        }
+        files.update(sources)
+
+        def git(*args):
+            if args[0] == 'ls-tree':
+                return '\n'.join(sorted(files))
+            self.assertEqual(args[0], 'show')
+            return files[args[1].split(':', 1)[1]]
+
+        def run(command, **_):
+            self.assertEqual(command[:5], ['git', 'grep', '-l', '-w', '-E'])
+            pattern = re.compile(r'\b(?:' + command[5] + r')\b')
+            hits = ''.join('tree:' + path + '\n' for path, source in sorted(files.items()) if pattern.search(source))
+            return subprocess.CompletedProcess(command, 0 if hits else 1, hits, '')
+        impact = dict(changes=dict(changes), nativeHarness=dict(harness))
+        with patch.object(selection, 'git', side_effect=git), patch.object(selection.subprocess, 'run', side_effect=run):
+            return selection.native_selection('tree', impact)
+
+    def test_an_app_change_selects_exactly_its_native_cases(self):
+        result = self.native(self.app())
+        self.assertEqual(result['cases'], self.planning)
+        self.assertEqual(result['byPath'], {self.story: dict(role='app', cases=['planning'],
+                                                             reason='Planning reads the Notes heading')})
+        self.assertEqual(self.native(self.app(nativeCases=['planning', 'embeddedtools']))['cases'],
+                         ['embeddedtools-150'] + self.planning)
+        self.assertEqual(self.native(self.app(nativeCases=[]))['cases'], [])
+
+    def test_a_shared_harness_change_selects_no_case_and_only_its_unit_suites(self):
+        result = self.native(self.shared())
+        self.assertEqual(result['cases'], [])
+        self.assertEqual(result['byPath'][self.peer], dict(role='harness', cases=[], reason='Reply shape'))
+        phases = selection.select(self.inventory, self.shared(), self.producer)
+        self.assertEqual(selection.phase_filters(dict(phases=phases)), {'app-swift-testing': 'SidebarTests'})
+
+    def test_a_harness_file_whose_own_case_driver_changes_selects_that_case(self):
+        self.assertEqual(self.native(harness=self.driver())['cases'], self.planning)
+        changed = self.shared(nativeCases=['planning'], nativeReason='The planning reply check changes')
+        self.assertEqual(self.native(changed)['cases'], self.planning)
+        with self.assertRaises(ValueError):
+            self.native(self.shared(nativeCases=['planning']))
+        result = self.native({**self.app(), **self.shared()}, self.driver())
+        self.assertEqual(result['cases'], self.planning)
+        self.assertEqual({path: record['role'] for path, record in result['byPath'].items()},
+                         {self.story: 'app', self.peer: 'harness', self.document: 'harness'})
+
+    def test_a_harness_claim_with_an_app_consumer_fails(self):
+        consumer = {self.story: 'struct StoryPanelView {\n    var body: Text { Text(NativeAXPeer.read()) }\n}\n'}
+        with self.assertRaisesRegex(ValueError, 'app consumer: ' + self.peer + ' via ' + self.story):
+            self.native(self.shared(), sources=consumer)
+        with self.assertRaisesRegex(ValueError, 'app consumer: ' + self.document + ' via ' + self.story):
+            self.native(harness=self.driver(), sources={self.story: 'let story = ArtifactDocumentAcceptance.self\n'})
+        self.native(harness=self.driver(role='app'), sources={self.story: 'let story = ArtifactDocumentAcceptance.self\n'})
+        extension = {self.peer: 'extension NSView {\n    func peerFrame() {}\n}\n'}
+        self.assertEqual(self.native(self.shared(), sources=extension)['cases'], [])
+        with self.assertRaisesRegex(ValueError, 'app consumer: ' + self.peer + ' via ' + self.story):
+            self.native(self.shared(), sources={**extension, self.story: 'let frame = view.peerFrame()\n'})
+        self.assertEqual(selection.harness_names(
+            '@MainActor\nfinal class Driver {}\nprivate protocol Surface {}\nextension NSHostingView: Surface {}\n'
+            'extension Driver {\n    func own() {}\n}\nextension NSView {\n    func peerFrame() {}\n'
+            '    private func hiddenFrame() {}\n}\n'), {'Driver', 'peerFrame'})
+
+    def test_an_app_change_needs_native_cases_and_a_reason(self):
+        for field in ('nativeCases', 'nativeReason'):
+            change = self.app()
+            del change[self.story][field]
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'without native cases'):
+                self.native(change)
+        with self.assertRaises(ValueError):
+            self.native(self.app(nativeReason=' '))
+
+    def test_an_unknown_native_case_fails(self):
+        for changes, harness in ((self.app(nativeCases=['nocase']), {}), (self.app(nativeCases=['planning'] * 2), {}),
+                                 (self.shared(nativeCases=['nocase'], nativeReason='Own check'), {}),
+                                 ({}, self.driver(cases=['nocase']))):
+            with self.subTest(changes=changes, harness=harness), self.assertRaisesRegex(ValueError, 'Unknown native case'):
+                self.native(changes, harness)
 
     def test_expansion_probe_keeps_the_same_identity_and_state_without_changing_the_control(self):
         before = 'Button("Open") {}\n  .reviewAcceptanceProbe("details.toggle", state: expanded)'
