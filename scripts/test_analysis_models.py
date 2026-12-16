@@ -159,20 +159,14 @@ class AnalysisModelWorkflowTests(unittest.TestCase):
         cases = set(re.findall(r'case "(\w+)": await captureProductionOwner\(kind: \.musicvideo\b',
                                (ROOT / 'Sources/NexGenVideo/App/WorkspaceUIAcceptance.swift').read_text()))
         self.assertEqual(cases, {'filmreview', 'performance'})
-        workspace = (ROOT / '.github/workflows/workspace-ui-acceptance.yml').read_text()
-        job = workspace.split('\n  acceptance:\n', 1)[1].split('\n  batch-review:\n', 1)[0]
-        steps = re.split(r'(?m)^      - ', job)
-        names = [re.match(r'name: (.*)', step).group(1) if step.startswith('name: ') else None for step in steps]
-        install = names.index('Install the pinned on-device analysis models')
-        self.assertEqual(names[install - 1], 'Prepare the job-local temporary test home')
-        self.assertEqual(names[install + 1], 'Exercise one native case and interface scale')
-        step = steps[install]
-        listed = set(re.search(r"if: contains\(fromJSON\('(\[.*\])'\), matrix\.case\)", step).group(1)
-                     .strip('[]').replace('"', '').split(','))
-        self.assertEqual(listed, cases)
-        self.assertIn('run: python3 scripts/analysis_models.py provide "$RUNNER_TEMP/nexgenvideo-test-home"', step)
-        self.assertRegex(step, r'(?m)^        timeout-minutes: \d+$')
-        self.assertIn('HOME: ${{ runner.temp }}/nexgenvideo-test-home', steps[install + 1])
+        import workspace_native_ci as native
+        self.assertEqual(set(native.MODEL_CASES), cases)
+        runner = (ROOT / 'scripts/workspace_native_ci.py').read_text()
+        entry = runner.split('def run_entry(', 1)[1].split('\ndef ', 1)[0]
+        self.assertLess(entry.index('provide_models(cache, home, MODEL_LIMIT_SECONDS)'), entry.index('subprocess.Popen('))
+        self.assertIn("'HOME': str(home), 'CFFIXED_USER_HOME': str(home)", entry)
+        provide = runner.split('def provide_models(', 1)[1].split('\ndef ', 1)[0]
+        self.assertIn("str(ROOT / 'scripts/analysis_models.py'), 'provide', str(home)]", provide)
 
 
 if __name__ == '__main__':

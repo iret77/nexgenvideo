@@ -68,7 +68,7 @@ class RetainedPackagingTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1] / '.github/workflows'
         callers = {'release': ['release-gate', 'release', 'diagnostic-acceptance'], 'diagnostic-acceptance': ['source', 'transport-fixture', 'acceptance'],
                    'bpy-runtime-acceptance': ['runtime'], 'external-gui-acceptance': ['cases', 'test-runtime', 'acceptance'],
-                   'workspace-ui-acceptance': ['source', 'runtime', 'acceptance', 'batch-review'],
+                   'workspace-ui-acceptance': ['source', 'runtime', 'acceptance'],
                    'settings-owner-acceptance': ['cases', 'acceptance'], 'chat-hang-replay': ['source', 'replay'],
                    'private-example-analysis': ['source-gate', 'analyze'], 'ci-batch': ['validate'],
                    'retained-runtime-failure-diagnostic': ['measurement']}

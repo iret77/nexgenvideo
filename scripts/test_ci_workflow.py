@@ -70,7 +70,7 @@ class CIWorkflowTests(unittest.TestCase):
             block = text.split(section, 1)[1].split('\npermissions:', 1)[0]
             self.assertIn('verified_pr_run_id:', block)
             self.assertIn('runtime_source_sha:', block)
-        source = text.split('  source:\n', 1)[1].split('  bpy-source:\n', 1)[0]
+        source = text.split('  source:\n', 1)[1].split('  build:\n', 1)[0]
         self.assertLess(source.index('Bind complete original PR source checks'), source.index('Verify case isolation'))
         self.assertIn('scripts/verified_pr_source_checks.py prepare --run-id "$NGV_PR_SOURCE_RUN"', source)
         self.assertIn('native-source-checks/receipt.json', source)
@@ -80,7 +80,7 @@ class CIWorkflowTests(unittest.TestCase):
         self.assertGreater(len(subset), 20)
         for step in subset:
             self.assertIn("if: inputs.verified_pr_run_id == ''", step)
-        plan = next(step for step in steps if step.startswith('name: Validate and select'))
+        plan = next(step for step in steps if step.startswith('name: Validate, select and assign'))
         distribution = next(step for step in steps if step.startswith('name: Require distributable'))
         self.assertNotIn('if:', plan); self.assertNotIn('if:', distribution)
         runtime = text.split('  runtime:\n', 1)[1].split('  acceptance:\n', 1)[0]
@@ -306,16 +306,20 @@ class CIWorkflowTests(unittest.TestCase):
 
     def test_generation_review_is_independent_and_uses_the_same_immutable_runtime(self):
         workspace = (WORKFLOWS / "workspace-ui-acceptance.yml").read_text()
-        batch = workspace.split("  batch-review:\n", 1)[1].split("  qualification:\n", 1)[0]
-        self.assertIn("needs: [source, runtime]", batch)
-        self.assertNotIn("needs: acceptance", batch)
-        self.assertIn("runs-on: macrunner", batch)
-        self.assertIn("uses: ./.github/actions/prepare-native-runtime", batch)
-        self.assertIn("artifact-id: ${{ needs.runtime.outputs.artifact_id }}", batch)
-        self.assertIn("scripts/workspace_native_case.py", batch)
-        self.assertIn("scripts/workspace_native_ci.py archive", batch)
-        self.assertIn("always() && steps.runtime.outcome == 'success'", batch)
-        self.assertNotIn("continue-on-error", batch)
+        self.assertNotIn("  batch-review:\n", workspace)
+        lanes = workspace.split("\n  acceptance:\n", 1)[1].split("\n  qualification:\n", 1)[0]
+        self.assertIn("needs: [source, runtime]", lanes)
+        self.assertIn("runs-on: macrunner", lanes)
+        self.assertIn("uses: ./.github/actions/prepare-native-runtime", lanes)
+        self.assertIn("artifact-id: ${{ needs.runtime.outputs.artifact_id }}", lanes)
+        self.assertIn("scripts/workspace_native_ci.py run-lane", lanes)
+        self.assertNotIn("continue-on-error", lanes)
+        runner = (ROOT / "scripts/workspace_native_ci.py").read_text()
+        entry = runner.split("def run_entry(", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn("scripts/workspace_native_case.py", entry)
+        self.assertIn("'defaults', 'write', '-g', 'AppleKeyboardUIMode', '-int', '2'", entry)
+        self.assertLess(entry.index("if case == 'generationbatch':"), entry.index("AppleKeyboardUIMode"))
+        self.assertIn("archive_evidence(evidence, identity_file, case, float(scale)", entry)
         driver = (ROOT / "scripts/workspace_native_case.py").read_text()
         self.assertIn("NGV_SELFTEST_GENERATION_BATCH_REVIEW", driver)
         self.assertIn("SELFTEST_GENERATION_BATCH_REVIEW_OK", driver)
@@ -325,6 +329,7 @@ class CIWorkflowTests(unittest.TestCase):
         import math
         import export_recovery_acceptance as export
         import generation_recovery_acceptance as generation
+        import workspace_native_ci as native
         from workspace_native_case import BATCH_LIMIT_SECONDS, timeout_for
         from workspace_ui_acceptance import ALL_CASES
         workspace = (WORKFLOWS / "workspace-ui-acceptance.yml").read_text()
@@ -332,21 +337,29 @@ class CIWorkflowTests(unittest.TestCase):
             return workspace.split("\n  " + name + ":\n", 1)[1].split("\n  " + following + ":\n", 1)[0]
         def minutes(block):
             return int(re.search(r"^    timeout-minutes: (\d+)$", block, re.MULTILINE).group(1))
-        def install(block):
-            step = re.search(r"\n      - name: Install the pinned on-device analysis models\n((?:        .*\n)+)", block)
-            return int(re.search(r"^        timeout-minutes: (\d+)$", step.group(1), re.MULTILINE).group(1)) if step else 0
         # Largest retained runtime download observed on macrunner: 873 s for 1.68 GB; teardown is terminate plus kill.
-        restore, setup, teardown = 20, 8, 20
+        restore, setup, teardown, install = 20, 8, 20, 20
         self.assertGreater(restore * 60, 873)
         limits = {case: timeout_for(case) + teardown for case in ALL_CASES}
         limits["generationrecovery"] = len(generation.STAGES) * (generation.STAGE_LIMIT_SECONDS + teardown)
         limits["exportrecovery"] = export.PREPARE_LIMIT_SECONDS + export.STAGE_LIMIT_SECONDS + len(export.STAGES) * teardown
-        for name, following, inner in (("acceptance", "batch-review", max(limits.values())),
-                                       ("batch-review", "qualification", BATCH_LIMIT_SECONDS + teardown)):
-            with self.subTest(job=name):
-                block = job(name, following)
-                self.assertIn("      - uses: ./.github/actions/prepare-native-runtime\n        timeout-minutes: %d\n" % restore, block)
-                self.assertGreaterEqual(minutes(block), restore + setup + install(block) + math.ceil(inner / 60) + 2)
+        limits["generationbatch"] = BATCH_LIMIT_SECONDS + teardown
+        lanes = job("acceptance", "qualification")
+        self.assertIn("      - uses: ./.github/actions/prepare-native-runtime\n        timeout-minutes: %d\n" % restore, lanes)
+        self.assertIn("    timeout-minutes: ${{ matrix.timeout }}\n", lanes)
+        self.assertIn("matrix: ${{ fromJSON(needs.source.outputs.lanes) }}", lanes)
+        for args in [("all",), ("all", "filmreview,performance,generationbatch"), ("hoststates",)]:
+            plan = native.native_plan(*args)
+            for lane in plan["lanes"]:
+                with self.subTest(plan=args, lane=lane["lane"]):
+                    inner = 0
+                    for row in lane["entries"]:
+                        # The lane's own per-entry guard never cuts an entry before its inner limit and teardown.
+                        self.assertGreaterEqual(native.inner_limit(row["case"]), limits[row["case"]])
+                        self.assertLessEqual(native.inner_limit(row["case"]), limits[row["case"]])
+                        inner += limits[row["case"]] + (install * 60 if row["case"] in {"filmreview", "performance"} else 0)
+                    self.assertGreaterEqual(lane["timeoutMinutes"], restore + setup + math.ceil(inner / 60) + 2)
+                    self.assertEqual(native.lane_matrix(plan)["include"][plan["lanes"].index(lane)]["timeout"], lane["timeoutMinutes"])
         runtime = job("runtime", "acceptance")
         self.assertIn("      - name: Download and require the exact GitHub artifact digest\n        timeout-minutes: %d\n" % restore, runtime)
         self.assertGreater(minutes(runtime), restore + setup)
@@ -377,13 +390,51 @@ class CIWorkflowTests(unittest.TestCase):
         build = workspace.split("  build:\n", 1)[1].split("  runtime:\n", 1)[0]
         runtime = workspace.split("  runtime:\n", 1)[1].split("  acceptance:\n", 1)[0]
         self.assertLess(build.index("name: Build acceptance app"), build.index("name: Upload acceptance app"))
-        self.assertLess(build.index("name: Upload acceptance app"), build.index("name: Run selected unit regressions"))
+        self.assertLess(build.index("name: Upload acceptance app"), build.index("name: Upload acceptance app receipts"))
+        self.assertLess(build.index("name: Upload acceptance app receipts"), build.index("name: Run selected unit regressions"))
         self.assertIn("app_artifact_id: ${{ steps.upload_app.outputs.artifact-id }}", build)
+        self.assertIn("receipts_artifact_id: ${{ steps.upload_receipts.outputs.artifact-id }}", build)
+        self.assertIn("steps.upload_receipts.outputs.artifact-id != ''", build)
+        receipts = build.split("      - name: Upload acceptance app receipts\n", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("name: workspace-ui-receipts", receipts)
+        self.assertIn("${{ runner.temp }}/workspace-transfer/workspace-ui-input.json", receipts)
+        self.assertIn("${{ runner.temp }}/workspace-transfer/bpy-source-receipt.json", receipts)
+        self.assertNotIn("workspace-ui.tar.gz", receipts)
         self.assertIn("needs.build.outputs.app_ready == 'true'", runtime)
         self.assertIn("NGV_RUNTIME_ARTIFACT_ID: ${{ needs.build.outputs.app_artifact_id }}", runtime)
+        self.assertIn("NGV_RUNTIME_RECEIPTS_ID: ${{ needs.build.outputs.receipts_artifact_id }}", runtime)
+        self.assertIn('--receipts-artifact-id "$NGV_RUNTIME_RECEIPTS_ID"', runtime)
         self.assertIn("scripts/workspace_native_ci.py download-runtime", runtime)
         self.assertIn("identity_sha: ${{ steps.prepare.outputs.identity_sha256 }}", runtime)
         self.assertNotIn("continue-on-error", build)
+
+    def test_workspace_build_validates_the_bpy_source_pair_alongside_the_compile(self):
+        workspace = (WORKFLOWS / "workspace-ui-acceptance.yml").read_text()
+        self.assertNotIn("bpy-qualified-source.yml", workspace)
+        self.assertNotIn("managed-bpy-source-receipt-", workspace)
+        build = workspace.split("\n  build:\n", 1)[1].split("\n  runtime:\n", 1)[0]
+        self.assertIn("    needs: source\n", build)
+        order = ["name: Acquire and validate the original qualified bpy source alongside the compile",
+                 "name: Stage verified runtime", "name: Compile the acceptance app products",
+                 "name: Require the fully validated original bpy source pair", "name: Build acceptance app"]
+        self.assertEqual([build.index(name) for name in order], sorted(build.index(name) for name in order))
+        start = build.split(order[0], 1)[1].split("      - name:", 1)[0]
+        self.assertIn("nohup python3 scripts/workspace_native_ci.py acquire-source .build/bpy-source", start)
+        self.assertIn("< /dev/null &", start)
+        wait = build.split(order[3], 1)[1].split("      - name:", 1)[0]
+        self.assertRegex(wait, r"(?m)^        timeout-minutes: \d+$")
+        self.assertIn("scripts/workspace_native_ci.py wait-source", wait)
+        self.assertIn('swift build --cache-path "$NGV_SWIFTPM_CACHE_PATH" -c debug', build.split(order[2], 1)[1].split("      - name:", 1)[0])
+        self.assertIn("cp .build/bpy-source/bpy-source-receipt.json", build.split(order[4], 1)[1])
+        runner = (ROOT / "scripts/workspace_native_ci.py").read_text()
+        acquire = runner.split("def acquire_source(", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn("consume_bpy_distributable_source.py", acquire)
+        self.assertNotIn("--receipt", acquire)
+        self.assertIn("verify_bpy_distributable_source.py", acquire)
+        self.assertLess(acquire.index("consume_bpy_distributable_source.py"), acquire.index("verify_bpy_distributable_source.py"))
+        self.assertIn("timeout=SOURCE_LIMIT_SECONDS", acquire)
+        waiter = runner.split("def wait_source(", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn("record.get('exitCode') == 0", waiter)
 
     def test_workspace_case_and_scale_are_validated_before_any_native_launch(self):
         workspace = (WORKFLOWS / "workspace-ui-acceptance.yml").read_text()
@@ -392,15 +443,25 @@ class CIWorkflowTests(unittest.TestCase):
         self.assertIn("test_workspace_native_ci.py", source)
         self.assertIn("test_generation_batch_busy_evidence.py", source)
         self.assertIn("NGV_ACCEPTANCE_CASE: ${{ inputs.acceptance_case }}", source)
-        native = workspace.split("  acceptance:\n", 1)[1].split("  batch-review:\n", 1)[0]
+        self.assertIn("lanes: ${{ steps.plan.outputs.lanes }}", source)
+        native = workspace.split("\n  acceptance:\n", 1)[1].split("\n  qualification:\n", 1)[0]
         self.assertIn("needs: [source, runtime]", native)
-        self.assertIn("max-parallel: 3", native)
-        self.assertIn("matrix: ${{ fromJSON(needs.source.outputs.matrix) }}", native)
-        self.assertIn('--case "$NGV_NATIVE_CASE" --scale "$NGV_NATIVE_SCALE"', native)
-        self.assertIn("native-evidence-${{ matrix.id }}-a${{ github.run_attempt }}", native)
+        self.assertIn("max-parallel: 2", native)
+        self.assertIn("fail-fast: false", native)
+        self.assertIn("matrix: ${{ fromJSON(needs.source.outputs.lanes) }}", native)
+        self.assertIn("name: Native lane ${{ matrix.lane }}", native)
+        self.assertIn('--lane "$NGV_NATIVE_LANE" --entries "$NGV_NATIVE_ENTRIES"', native)
+        self.assertIn('--plan "$RUNNER_TEMP/native-identity/plan.json"', native)
+        self.assertIn('--identity "$NGV_NATIVE_IDENTITY_FILE" --identity-sha "$NGV_NATIVE_IDENTITY_SHA"', native)
+        upload = native.split("      - uses: actions/upload-artifact@v4\n", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("name: native-lane-${{ matrix.lane }}-a${{ github.run_attempt }}", upload)
+        self.assertIn("if: ${{ always() && steps.runtime.outcome == 'success' }}", upload)
+        self.assertIn("compression-level: 0", upload)
+        self.assertIn("if: matrix.dialog", native)
+        self.assertIn("if: matrix.bible", native)
         self.assertNotIn("/evidence/scale-*", native)
-        gate = workspace.split("  qualification:\n", 1)[1]
-        self.assertIn("needs: [source, runtime, acceptance, batch-review]", gate)
+        gate = workspace.split("\n  qualification:\n", 1)[1]
+        self.assertIn("needs: [source, runtime, acceptance]", gate)
         self.assertIn("scripts/workspace_native_ci.py summary", gate)
         self.assertIn('"$NGV_NATIVE_IDENTITY_SHA" --remote', gate)
         self.assertIn("GH_TOKEN: ${{ github.token }}", gate)

@@ -16,18 +16,15 @@ enum NativeAcceptanceStallGuard {
     // Bounds the captures, so the run ends even if a capture never returns.
     private static let exitDeadlineSeconds: TimeInterval = 25
 
-    private struct Progress: Sendable {
-        let file: URL
-        let document: Data
-    }
-
     private struct State: Sendable {
         var evidence: URL?
         var scale = 0.0
         var stage = "start"
         var step: String?
         var detail: String?
-        var progress: Progress?
+        var progress: NativeProgressJournal?
+        var journals: [String: NativeProgressJournal] = [:]
+        var terminationHooked = false
         var probes = MainThreadHangProbeState(stallThreshold: NativeAcceptanceStallGuard.limitSeconds,
                                               monitorSuspensionThreshold: NativeAcceptanceStallGuard.suspensionSeconds)
         var fired = false
@@ -41,7 +38,7 @@ enum NativeAcceptanceStallGuard {
         let stage: String
         let step: String?
         let detail: String?
-        let progress: Progress?
+        let progress: NativeProgressJournal?
 
         var location: String {
             ([stage, step, detail].compactMap { $0 }).joined(separator: " › ")
@@ -60,6 +57,7 @@ enum NativeAcceptanceStallGuard {
 
     private static let state = OSAllocatedUnfairLock(initialState: State())
     private static let queue = DispatchQueue(label: "de.h5ventures.nexgenvideo.acceptance-stall", qos: .userInitiated)
+    nonisolated(unsafe) private static var termination: (any DispatchSourceSignal)?
 
     /// Starts once per process on the main thread, which the stack capture needs to identify.
     static func start(evidence: URL, scale: Double) {
@@ -93,9 +91,35 @@ enum NativeAcceptanceStallGuard {
         state.withLock { $0.detail = name }
     }
 
-    /// The progress document a driver last wrote; a stall records its failure there.
-    static func persisted(_ document: Data, to file: URL) {
-        state.withLock { $0.progress = Progress(file: file, document: document) }
+    /// The progress journal a driver last wrote; a stall records its failure in that journal's document.
+    static func persisted(_ journal: NativeProgressJournal) {
+        let hooks = state.withLock { current -> Bool in
+            current.progress = journal
+            current.journals[journal.file.standardizedFileURL.path] = journal
+            let first = !current.terminationHooked
+            current.terminationHooked = true
+            return first
+        }
+        if hooks { hookTermination() }
+    }
+
+    /// Writes every driver's whole progress document when the process exits or is terminated.
+    private static func hookTermination() {
+        atexit { NativeAcceptanceStallGuard.finishJournals() }
+        // A caught signal, unlike an ignored one, is reset to the default in spawned children.
+        signal(SIGTERM) { _ in }
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: queue)
+        source.setEventHandler {
+            NativeAcceptanceStallGuard.finishJournals()
+            signal(SIGTERM, SIG_DFL)
+            raise(SIGTERM)
+        }
+        source.resume()
+        termination = source
+    }
+
+    private static func finishJournals() {
+        for journal in state.withLock({ Array($0.journals.values) }) { journal.finish() }
     }
 
     private static func tick() {
@@ -166,11 +190,8 @@ enum NativeAcceptanceStallGuard {
 
     // The driver's own progress file names the failure and the stage it stopped in.
     private static func markFailure(_ stall: Stall) {
-        guard let progress = stall.progress,
-              var document = try? JSONSerialization.jsonObject(with: progress.document) as? [String: Any] else { return }
-        document["failure"] = stall.reason
-        document["stage"] = stall.stage
-        write(document, to: progress.file)
+        stall.progress?.finish(failure: stall.reason, stage: stall.stage)
+        finishJournals()
     }
 
     private static func record(_ stall: Stall, stacks: [[String: Any]], sample: String) -> [String: Any] {
@@ -189,5 +210,72 @@ enum NativeAcceptanceStallGuard {
     private static func write(_ value: [String: Any], to url: URL) {
         guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys]) else { return }
         try? data.write(to: url, options: .atomic)
+    }
+}
+
+/// A native driver's progress document, kept current in O(new data): each persist appends only the changed interactions
+/// as one JSON line, and the whole document is written from the last persisted value when it is flushed, at exit,
+/// on termination or on a stall. The lines hold what the document on disk does not yet contain.
+final class NativeProgressJournal: @unchecked Sendable {
+    let file: URL
+    private let lines: URL
+    private let lock = NSLock()
+    private var handle: FileHandle?
+    private var latest: [String: Any]?
+    private var dirty = false
+
+    init(file: URL) {
+        self.file = file
+        lines = file.deletingPathExtension().appendingPathExtension("journal.jsonl")
+    }
+
+    /// Records the value a driver just persisted and appends the line describing its change.
+    func append(_ line: Data, value: [String: Any]) throws {
+        lock.lock(); defer { lock.unlock() }
+        latest = value
+        dirty = true
+        if handle == nil {
+            guard FileManager.default.createFile(atPath: lines.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
+            handle = try FileHandle(forWritingTo: lines)
+        }
+        try handle?.write(contentsOf: line)
+    }
+
+    /// Records and writes a whole value at once, as a driver's own failure does.
+    func write(_ value: [String: Any]) throws {
+        lock.lock(); defer { lock.unlock() }
+        latest = value
+        dirty = true
+        try writeDocument(latest)
+    }
+
+    func flush() throws {
+        lock.lock(); defer { lock.unlock() }
+        try writeDocument(latest)
+    }
+
+    /// The process ends; a lock held by a stuck writer is not waited for, so the run still ends.
+    func finish(failure: String? = nil, stage: String? = nil) {
+        guard lock.lock(before: Date(timeIntervalSinceNow: 5)) else { return }
+        defer { lock.unlock() }
+        var value = latest
+        if let failure, let stage {
+            value?["failure"] = failure
+            value?["stage"] = stage
+            dirty = true
+        }
+        try? writeDocument(value)
+    }
+
+    private func writeDocument(_ value: [String: Any]?) throws {
+        guard let value else { return }
+        if dirty {
+            let document = try JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys])
+            try document.write(to: file, options: .atomic)
+            dirty = false
+        }
+        try? handle?.close()
+        handle = nil
+        try? FileManager.default.removeItem(at: lines)
     }
 }

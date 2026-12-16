@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath
 import re
 import stat
 import subprocess
+import sys
 import tarfile
 import tempfile
 import urllib.request
@@ -81,6 +82,70 @@ def selection(scope, case='', scale='all'):
         raise ValueError('The selected scale omits a requested native case')
     return {'matrix': {'include': entries}, 'batch': batch, 'fullWorkspaceRequested': full,
             'scope': scope, 'cases': list(cases), 'scales': list(scales)}
+
+
+LANES = 2
+# Median exercise seconds per case measured in run 49534902196; they only order and balance lanes.
+MEASURED_SECONDS = {'filmreview': 1611, 'hoststates': 1052, 'corefilmreview': 803, 'performance': 491,
+                    'frames': 490, 'performanceroles': 369, 'storyboard': 80, 'generationbatch': 60,
+                    'decisions': 40, 'planning': 37, 'aienhanced': 37, 'animatedstill': 35,
+                    'framecontinuation': 35, 'nativeextension': 35, 'medialibrary': 33, 'embeddedtools': 22}
+DIALOG_CASES = frozenset({'analysis', 'appnle', 'corefilmreview', 'filmreview', 'frames', 'genericnle', 'hoststates',
+                          'performance', 'performanceroles'})
+BIBLE_CASES = frozenset({'embeddedtools', 'corefilmreview', 'filmreview', 'performance', 'performanceroles'})
+MODEL_CASES = frozenset({'filmreview', 'performance'})
+TEARDOWN_SECONDS = 20
+# Crash reports (45 s), unified log (60 s), file dialog start (90 s) and finish (50 s) around the inner limit.
+ENTRY_GRACE_SECONDS = 300
+MODEL_LIMIT_SECONDS = 1200
+# Runtime restore (20), setup (8), file dialog restore and parser environment (10), upload (2).
+LANE_PREPARATION_MINUTES = 40
+
+
+def inner_limit(case):
+    from workspace_native_case import BATCH_LIMIT_SECONDS, timeout_for
+    if case == 'generationbatch':
+        return BATCH_LIMIT_SECONDS + TEARDOWN_SECONDS
+    if case == 'generationrecovery':
+        import generation_recovery_acceptance as generation
+        return len(generation.STAGES) * (generation.STAGE_LIMIT_SECONDS + TEARDOWN_SECONDS)
+    if case == 'exportrecovery':
+        import export_recovery_acceptance as export
+        return export.PREPARE_LIMIT_SECONDS + export.STAGE_LIMIT_SECONDS + len(export.STAGES) * TEARDOWN_SECONDS
+    return timeout_for(case) + TEARDOWN_SECONDS
+
+
+def entry_ceiling(case):
+    return inner_limit(case) + ENTRY_GRACE_SECONDS + (MODEL_LIMIT_SECONDS if case in MODEL_CASES else 0)
+
+
+def assign_lanes(value, count=LANES):
+    rows = [dict(row) for row in value['matrix']['include']]
+    if value['batch']:
+        rows.append({'id': 'generationbatch', 'case': 'generationbatch', 'scale': 0})
+    # Longest first onto the least loaded lane; an unmeasured case counts with its whole ceiling.
+    estimate = lambda row: MEASURED_SECONDS.get(row['case'], inner_limit(row['case']))
+    loads = [[0, number, []] for number in range(1, count + 1)]
+    for row in sorted(rows, key=lambda row: (-estimate(row), row['id'])):
+        lane = min(loads, key=lambda item: (item[0], item[1]))
+        lane[0] += estimate(row); lane[2].append(row)
+    return [{'lane': number, 'entries': entries, 'estimatedSeconds': load,
+             'timeoutMinutes': LANE_PREPARATION_MINUTES + -(-sum(entry_ceiling(row['case']) for row in entries) // 60)}
+            for load, number, entries in loads if entries]
+
+
+def native_plan(scope, case='', scale='all'):
+    value = selection(scope, case, scale)
+    value['lanes'] = assign_lanes(value)
+    return value
+
+
+def lane_matrix(value):
+    return {'include': [{'lane': lane['lane'], 'entries': ','.join(row['id'] for row in lane['entries']),
+                         'timeout': lane['timeoutMinutes'],
+                         'dialog': any(row['case'] in DIALOG_CASES for row in lane['entries']),
+                         'bible': any(row['case'] in BIBLE_CASES for row in lane['entries'])}
+                        for lane in value['lanes']]}
 
 
 def api(path):
@@ -176,8 +241,21 @@ def execution_source(identity):
     return identity['sourceSHA']
 
 
+RECEIPTS_ARTIFACT = 'workspace-ui-receipts'
+
+
+def require_receipts_artifact(artifact, source_sha, run_id):
+    if (artifact.get('name') != RECEIPTS_ARTIFACT or artifact.get('expired') is not False
+        or run_id != int(os.environ['GITHUB_RUN_ID'])
+        or artifact.get('workflow_run', {}).get('id') != run_id
+        or artifact.get('workflow_run', {}).get('head_sha') != source_sha
+        or not re.fullmatch(r'sha256:[0-9a-f]{64}', artifact.get('digest', ''))
+        or type(artifact.get('id')) is not int or artifact['id'] <= 0):
+        raise ValueError('Runtime receipts must come from this run and source')
+
+
 def resolve(run_id, name, artifact_id, destination, *, product_source='', proof_directory=None,
-            proof_sha='', source_run=0, source_artifact=0, packaging=None):
+            proof_sha='', source_run=0, source_artifact=0, packaging=None, receipts_artifact_id=0):
     harness = os.environ['GITHUB_SHA']
     source_sha = product_source or harness
     if not re.fullmatch(r'[0-9a-f]{40}', source_sha):
@@ -216,6 +294,13 @@ def resolve(run_id, name, artifact_id, destination, *, product_source='', proof_
                 'runtimeArtifactName': name, 'validatorSHA256': fingerprint()}
     if composition is not None:
         identity['sourceComposition'] = composition
+    if receipts_artifact_id:
+        # Only an app built in this run hands over its receipts; the lanes bind the large bytes to them.
+        if product_source or packaging_binding is not None or name != 'workspace-ui-app':
+            raise ValueError('Runtime receipts are only valid for an app built in this run')
+        receipts = api('/actions/artifacts/' + str(receipts_artifact_id))
+        require_receipts_artifact(receipts, source_sha, run_id)
+        identity.update(runtimeReceiptsArtifactID=receipts['id'], runtimeReceiptsArtifactDigest=receipts['digest'])
     if product_source:
         from verify_diagnostic_candidate import verify_signed_desktop
         if name != 'workspace-ui-app':
@@ -333,35 +418,49 @@ def download_artifact(artifact_id, expected_digest, archive):
         raise ValueError('The GitHub artifact digest does not match its exact bytes')
 
 
-def extract_transfer(archive, directory, expected):
+def extract_transfer(archive, directory, expected, *, required=None):
     with zipfile.ZipFile(archive) as bundle:
-        members = bundle.infolist()
-        if len(members) != len(expected) or {item.filename for item in members} != expected:
+        members = [item for item in bundle.infolist()
+                   if not (item.is_dir() and any(name.startswith(item.filename) for name in expected))]
+        names = [item.filename for item in members]
+        if (len(set(names)) != len(names) or not set(names) <= expected
+                or not (required if required is not None else expected) <= set(names)):
             raise ValueError('The artifact transfer contains unexpected files')
         for member in members:
             if member.is_dir() or stat.S_IFMT(member.external_attr >> 16) not in {0, stat.S_IFREG}:
                 raise ValueError('The artifact transfer contains a link or special member')
-            with bundle.open(member) as source, (directory / member.filename).open('xb') as sink:
+            target = directory / relative(member.filename)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with bundle.open(member) as source, target.open('xb') as sink:
                 for block in iter(lambda: source.read(1024 * 1024), b''):
                     sink.write(block)
+
+
+RUNTIME_FILES = frozenset({'workspace-ui.tar.gz', 'workspace-ui-input.json', 'bpy-source-receipt.json'})
+RECEIPT_FILES = frozenset({'workspace-ui-input.json', 'bpy-source-receipt.json'})
 
 
 def download_runtime(identity_file, directory):
     identity = json.loads(identity_file.read_text())
     directory.mkdir(parents=True, exist_ok=True)
     archive = directory.parent / 'native-runtime-transfer.zip'
+    if 'runtimeReceiptsArtifactID' in identity:
+        # The app bytes stay with the build artifact; every lane binds them to these receipts.
+        download_artifact(identity['runtimeReceiptsArtifactID'], identity['runtimeReceiptsArtifactDigest'], archive)
+        extract_transfer(archive, directory, set(RECEIPT_FILES))
+        runtime_receipt(directory, identity, archive=False)
+        return
     download_artifact(identity['runtimeArtifactID'], identity['runtimeArtifactDigest'], archive)
-    extract_transfer(archive, directory, {'workspace-ui.tar.gz', 'workspace-ui-input.json',
-                                        'bpy-source-receipt.json'})
+    extract_transfer(archive, directory, set(RUNTIME_FILES))
     runtime_receipt(directory, identity)
 
 
-def runtime_receipt(directory, identity):
+def runtime_receipt(directory, identity, archive=True):
     receipt = json.loads((directory / 'workspace-ui-input.json').read_text())
     if identity.get('packaging') is not None:
         from retained_packaging import validate_runtime_receipt
         validate_runtime_receipt(receipt, identity['sourceSHA'], identity['packaging'])
-        if receipt['archiveSHA256'] != sha(directory / 'workspace-ui.tar.gz'):
+        if not archive or receipt['archiveSHA256'] != sha(directory / 'workspace-ui.tar.gz'):
             raise ValueError('Packaging runtime archive bytes changed')
         return receipt
     if (not isinstance(receipt, dict)
@@ -370,30 +469,58 @@ def runtime_receipt(directory, identity):
         or receipt['sourceSHA'] != identity['sourceSHA']
         or not all(isinstance(receipt[key], str) and re.fullmatch('[a-f0-9]{64}', receipt[key])
                    for key in ('archiveSHA256', 'appTreeSHA256'))
-        or receipt['archiveSHA256'] != sha(directory / 'workspace-ui.tar.gz')):
+        or (archive and receipt['archiveSHA256'] != sha(directory / 'workspace-ui.tar.gz'))):
         raise ValueError('The runtime producer receipt does not bind this source and archive')
     return receipt
 
 
+def in_run_source(directory, identity, identity_file):
+    """Carry over the build job's full validation of the pinned source pair in this run."""
+    from consume_bpy_distributable_source import LOCK_PATH, public_asset, qualified_handoff
+    if identity.get('schema') != 'nexgenvideo/native-input/1' or 'packaging' in identity or 'retainedRelease' in identity:
+        raise ValueError('Only an app built in this run carries its source validation over')
+    raw = (directory / 'bpy-source-receipt.json').read_bytes()
+    public = public_asset(json.loads(LOCK_PATH.read_text()))
+    receipt = qualified_handoff(json.loads(raw), public, identity['sourceSHA'])
+    evidence = {'schema': 'nexgenvideo/bpy-source-in-run/1', 'state': 'VALIDATED_BY_RUN_BUILD',
+                'semanticSourceValidationPerformed': True, 'consumerSourceSHA': identity['sourceSHA'],
+                'receiptSHA256': hashlib.sha256(raw).hexdigest(), 'publicSourceAsset': public,
+                'validation': receipt['validation'], 'origin': receipt['origin'],
+                'receiptsArtifactID': identity['runtimeReceiptsArtifactID'],
+                'receiptsArtifactDigest': identity['runtimeReceiptsArtifactDigest'],
+                'runID': os.environ['GITHUB_RUN_ID'], 'attempt': os.environ['GITHUB_RUN_ATTEMPT']}
+    path = identity_file.parent / 'bpy-source-in-run.json'
+    if path.exists() or path.is_symlink():
+        raise ValueError('Source validation evidence destination is occupied')
+    atomic_json(path, evidence)
+    identity['sourceReuse'] = evidence
+    identity['sourceReuseSHA256'] = sha(path)
+    return receipt
+
+
 def prepare(directory, identity_file):
-    from consume_bpy_distributable_source import consume
     identity = json.loads(identity_file.read_text())
-    from compiled_app_release import consume_packaging_source
-    reused = consume_packaging_source(directory / 'qualified-source', identity['sourceSHA'],
-        directory / 'bpy-source-receipt.json', identity.get('packaging'), context='workspace-source-preflight',
-        evidence=identity_file.parent / 'bpy-source-consumer-reused.json')
-    qualified = reused['receipt'] if reused is not None else consume(
-        directory / 'qualified-source', identity['sourceSHA'], directory / 'bpy-source-receipt.json')
-    if reused is not None:
-        identity['sourceReuse'] = reused['reuse']
-        identity['sourceReuseSHA256'] = reused['evidenceSHA256']
-    elif (directory / 'qualified-source/bpy-source-consumer-reused.json').exists():
-        from consume_bpy_distributable_source import verify_reuse
-        path = identity_file.parent / 'bpy-source-consumer-reused.json'
-        identity['sourceReuse'] = verify_reuse(directory / 'qualified-source', identity['sourceSHA'], path)
-        identity['sourceReuseSHA256'] = sha(path)
+    folded = 'runtimeReceiptsArtifactID' in identity
+    if folded:
+        qualified = in_run_source(directory, identity, identity_file)
+    else:
+        from consume_bpy_distributable_source import consume
+        from compiled_app_release import consume_packaging_source
+        reused = consume_packaging_source(directory / 'qualified-source', identity['sourceSHA'],
+            directory / 'bpy-source-receipt.json', identity.get('packaging'), context='workspace-source-preflight',
+            evidence=identity_file.parent / 'bpy-source-consumer-reused.json')
+        qualified = reused['receipt'] if reused is not None else consume(
+            directory / 'qualified-source', identity['sourceSHA'], directory / 'bpy-source-receipt.json')
+        if reused is not None:
+            identity['sourceReuse'] = reused['reuse']
+            identity['sourceReuseSHA256'] = reused['evidenceSHA256']
+        elif (directory / 'qualified-source/bpy-source-consumer-reused.json').exists():
+            from consume_bpy_distributable_source import verify_reuse
+            path = identity_file.parent / 'bpy-source-consumer-reused.json'
+            identity['sourceReuse'] = verify_reuse(directory / 'qualified-source', identity['sourceSHA'], path)
+            identity['sourceReuseSHA256'] = sha(path)
     validation = qualified['validation']
-    receipt = runtime_receipt(directory, identity)
+    receipt = runtime_receipt(directory, identity, archive=not folded)
     identity.update(planSHA256=sha(identity_file.parent / 'plan.json'),
                     archiveSHA256=receipt['archiveSHA256'], appTreeSHA256=receipt['appTreeSHA256'],
                     runtimeInputSHA256=sha(directory / 'workspace-ui-input.json'),
@@ -416,8 +543,17 @@ def verify_runtime(directory, identity_file, expected_identity_sha):
     identity = json.loads(identity_file.read_text())
     if execution_source(identity) != os.environ['GITHUB_SHA'] or identity['validatorSHA256'] != fingerprint():
         raise ValueError('The runtime or validator input changed')
+    present = list(directory.iterdir())
+    if ({path.name for path in present} != RUNTIME_FILES
+            or any(path.is_symlink() or not path.is_file() for path in present)):
+        raise ValueError('The native runtime transfer contains unexpected files')
     if sha(directory / 'workspace-ui.tar.gz') != identity['archiveSHA256']:
         raise ValueError('The immutable native runtime changed')
+    if (sha(directory / 'workspace-ui-input.json') != identity['runtimeInputSHA256']
+            or sha(directory / 'bpy-source-receipt.json') != identity['sourceReceiptSHA256']):
+        raise ValueError('The native runtime receipts changed')
+    if runtime_receipt(directory, identity)['appTreeSHA256'] != identity['appTreeSHA256']:
+        raise ValueError('The native runtime receipt names another app tree')
 
 
 def verify_installed_runtime(directory, identity_file):
@@ -517,9 +653,167 @@ def verify_result(record, root, expected_identity, case, scale):
             and validate_case(case, rows, root, scale)[0])
 
 
-def latest_native_jobs(expected):
-    names = {('Native generationbatch' if case == 'generationbatch'
-              else f'Native {case}-{round(scale * 100)}'): (case, scale) for case, scale in expected}
+def lane_processes(roots):
+    """Processes of this lane's app, XCTest or entry paths, never this runner itself or its ancestors."""
+    listing = subprocess.run(['/bin/ps', '-axww', '-o', 'pid=,ppid=,command='], stdin=subprocess.DEVNULL,
+                             capture_output=True, text=True, timeout=30, check=True).stdout
+    parents, rows = {}, []
+    for line in listing.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            parents[int(parts[0])] = int(parts[1]); rows.append((int(parts[0]), parts[2]))
+    ancestors, cursor = set(), os.getpid()
+    while cursor > 0 and cursor not in ancestors:
+        ancestors.add(cursor); cursor = parents.get(cursor, 0)
+    return [(pid, command) for pid, command in rows
+            if pid not in ancestors and any(root in command for root in roots)]
+
+
+def stop_leftovers(roots, phase):
+    import signal
+    import time
+    found = lane_processes(roots)
+    records = [{'pid': pid, 'command': command[:400], 'phase': phase, 'signal': 'TERM'} for pid, command in found]
+    for record in records:
+        try:
+            os.kill(record['pid'], signal.SIGTERM)
+        except ProcessLookupError:
+            record['signal'] = None
+    deadline = time.monotonic() + 10
+    remaining = [record for record in records if record['signal']]
+    while remaining and time.monotonic() < deadline:
+        time.sleep(0.2)
+        alive = {pid for pid, _ in lane_processes(roots)}
+        remaining = [record for record in remaining if record['pid'] in alive]
+    for record in remaining:
+        try:
+            os.kill(record['pid'], signal.SIGKILL); record['signal'] = 'KILL'
+        except ProcessLookupError:
+            pass
+    if lane_processes(roots):
+        raise RuntimeError('A native process of this lane survived SIGKILL')
+    return records
+
+
+def provide_models(cache, home, limit):
+    import shutil
+    import time
+    deadline = time.monotonic() + limit
+    left = lambda: max(1, deadline - time.monotonic())
+    if not (cache / 'Library').exists():
+        cache.mkdir(parents=True, exist_ok=True)
+        subprocess.run([sys.executable, str(ROOT / 'scripts/analysis_models.py'), 'provide', str(cache)],
+                       stdin=subprocess.DEVNULL, check=True, timeout=left())
+    try:
+        subprocess.run(['/bin/cp', '-c', '-R', str(cache / 'Library'), str(home)], stdin=subprocess.DEVNULL,
+                       check=True, timeout=left())
+    except (OSError, subprocess.SubprocessError):
+        shutil.rmtree(home / 'Library', ignore_errors=True)
+        shutil.copytree(cache / 'Library', home / 'Library')
+    # The installer accepts the copies only after their pinned size and SHA-256 check in this home.
+    subprocess.run([sys.executable, str(ROOT / 'scripts/analysis_models.py'), 'provide', str(home)],
+                   stdin=subprocess.DEVNULL, check=True, timeout=left())
+
+
+def run_entry(row, executable, identity_file, root, publication, bible_python, cache, roots):
+    import shutil
+    import signal
+    import time
+    case, scale = row['case'], row['scale']
+    base = root / row['id']
+    home, evidence = base / 'home', base / 'evidence'
+    home.mkdir(parents=True); evidence.mkdir()
+    temporary = Path(tempfile.mkdtemp(prefix='ngv-', dir='/tmp'))
+    scoped = [*roots, str(home), str(temporary), str(evidence)]
+    result = {'id': row['id'], 'case': case, 'scale': scale, 'exitCode': None, 'elapsedSeconds': None,
+              'manifestSHA256': None, 'leftoverProcesses': []}
+    started = time.monotonic()
+    environment = {**os.environ, 'HOME': str(home), 'CFFIXED_USER_HOME': str(home), 'TMPDIR': str(temporary) + '/',
+                   'NGV_NATIVE_IDENTITY_FILE': str(identity_file)}
+    try:
+        result['leftoverProcesses'] += stop_leftovers(scoped, 'before')
+        if case in MODEL_CASES:
+            provide_models(cache, home, MODEL_LIMIT_SECONDS)
+        if case == 'generationbatch':
+            subprocess.run(['defaults', 'write', '-g', 'AppleKeyboardUIMode', '-int', '2'], env=environment,
+                           stdin=subprocess.DEVNULL, check=True, timeout=60)
+            command = [sys.executable, str(ROOT / 'scripts/workspace_native_case.py'), str(executable), str(evidence)]
+        else:
+            python = bible_python if case in BIBLE_CASES else sys.executable
+            if case in BIBLE_CASES and not python:
+                raise ValueError('The typed Bible parser environment is required for ' + case)
+            command = [str(python), str(ROOT / 'scripts/workspace_ui_acceptance.py'), str(executable), str(evidence),
+                       '--case', case, '--scale', str(scale)]
+        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, env=environment, start_new_session=True)
+        try:
+            result['exitCode'] = process.wait(timeout=inner_limit(case) + ENTRY_GRACE_SECONDS)
+        except subprocess.TimeoutExpired:
+            for sent in (signal.SIGTERM, signal.SIGKILL):
+                try:
+                    os.killpg(process.pid, sent)
+                except ProcessLookupError:
+                    break
+                try:
+                    process.wait(timeout=10); break
+                except subprocess.TimeoutExpired:
+                    continue
+            result['exitCode'] = 124
+    except Exception as error:  # One entry's failure must never stop the lane's other entries.
+        result['error'] = str(error)
+        if result['exitCode'] in (None, 0):
+            result['exitCode'] = 1
+    for step in ('after', 'archive'):
+        try:
+            if step == 'after':
+                result['leftoverProcesses'] += stop_leftovers(scoped, 'after')
+            else:
+                archive_evidence(evidence, identity_file, case, float(scale), publication / row['id'])
+                result['manifestSHA256'] = sha(publication / row['id'] / 'evidence-manifest.json')
+        except Exception as error:
+            result['error'] = (result.get('error', '') + ' ' + str(error)).strip()
+            result['exitCode'] = result['exitCode'] or 1
+    result['elapsedSeconds'] = round(time.monotonic() - started, 1)
+    for path in (base, temporary):
+        shutil.rmtree(path, ignore_errors=True)
+    return result
+
+
+def run_lane(plan_file, identity_file, expected_identity_sha, lane, listed, executable, output, publication,
+             bible_python=None):
+    if sha(identity_file) != expected_identity_sha:
+        raise ValueError('The runtime qualification identity changed')
+    identity = json.loads(identity_file.read_text())
+    plan = json.loads(plan_file.read_text())
+    if sha(plan_file) != identity.get('planSHA256') or plan.get('lanes') != assign_lanes(plan):
+        raise ValueError('The lane plan changed')
+    selected = [item for item in plan['lanes'] if item['lane'] == lane]
+    if len(selected) != 1 or ','.join(row['id'] for row in selected[0]['entries']) != listed:
+        raise ValueError('The lane entries differ from the frozen plan')
+    if any(name.startswith('NGV_EXAMPLE_') for name in os.environ):
+        raise ValueError('Private example inputs cannot enter public native evidence')
+    output.mkdir(parents=True, exist_ok=False); publication.mkdir(parents=True, exist_ok=False)
+    runner = Path(os.environ['RUNNER_TEMP'])
+    roots = sorted({str(Path(executable).parents[2]), str(Path(executable).resolve().parents[2]),
+                    str(runner / 'file-dialog-ui'), str((runner / 'file-dialog-ui').resolve())})
+    record = {'schema': 'nexgenvideo/native-lane/1', 'lane': lane, 'runID': int(os.environ['GITHUB_RUN_ID']),
+              'attempt': int(os.environ['GITHUB_RUN_ATTEMPT']), 'identitySHA256': expected_identity_sha,
+              'planSHA256': identity['planSHA256'], 'entries': []}
+    for row in selected[0]['entries']:
+        record['entries'].append(run_entry(row, executable, identity_file, output, publication, bible_python,
+                                           output / 'analysis-models', roots))
+        atomic_json(publication / 'lane-result.json', record)
+        print(json.dumps(record['entries'][-1], sort_keys=True), flush=True)
+    atomic_json(publication / 'lane-result.json', record)
+    if target := os.environ.get('GITHUB_STEP_SUMMARY'):
+        with open(target, 'a') as stream:
+            stream.write(f'| Lane {lane} entry | Exit | Elapsed s | Leftover processes |\n|---|---:|---:|---:|\n')
+            for row in record['entries']:
+                stream.write(f"| {row['id']} | {row['exitCode']} | {row['elapsedSeconds']} | {len(row['leftoverProcesses'])} |\n")
+    return 0 if all(row['exitCode'] == 0 and row['manifestSHA256'] for row in record['entries']) else 1
+
+
+def latest_lane_jobs(lanes):
+    names = {f'Native lane {lane}': lane for lane in lanes}
     latest = {}
     for attempt in range(1, int(os.environ['GITHUB_RUN_ATTEMPT']) + 1):
         page = 1
@@ -536,7 +830,7 @@ def latest_native_jobs(expected):
                     or type(job.get('id')) is not int or job['id'] <= 0):
                     raise ValueError('Native job has an invalid origin attempt or job identity')
                 if key in seen:
-                    raise ValueError('Duplicate native job for one case and scale')
+                    raise ValueError('Duplicate native job for one lane')
                 seen.add(key)
                 previous = latest.get(key)
                 if previous and previous[0] == origin and previous[1]['id'] != job['id']:
@@ -547,6 +841,21 @@ def latest_native_jobs(expected):
                 break
             page += 1
     return latest
+
+
+def lane_entries(record, lane, plan_lane, attempt):
+    if (not isinstance(record, dict) or record.get('schema') != 'nexgenvideo/native-lane/1'
+            or record.get('lane') != lane or record.get('runID') != int(os.environ['GITHUB_RUN_ID'])
+            or record.get('attempt') != attempt or not isinstance(record.get('entries'), list)):
+        raise ValueError('Lane result belongs to another lane, run or attempt')
+    expected = {row['id']: row for row in plan_lane['entries']}
+    rows = {}
+    for row in record['entries']:
+        if (not isinstance(row, dict) or row.get('id') not in expected or row['id'] in rows
+                or row.get('case') != expected[row['id']]['case'] or row.get('scale') != expected[row['id']]['scale']):
+            raise ValueError('Lane result lists an unexpected or repeated entry')
+        rows[row['id']] = row
+    return rows
 
 
 def summarize(artifacts, output, plan_file, identity_file, expected_identity_sha, remote=False):
@@ -562,73 +871,91 @@ def summarize(artifacts, output, plan_file, identity_file, expected_identity_sha
     expected = {(entry['case'], entry['scale']) for entry in plan['matrix']['include']}
     if plan['batch']:
         expected.add(('generationbatch', 0))
+    lanes = {item['lane']: item for item in plan.get('lanes', [])}
+    placed = [(row['case'], row['scale']) for item in lanes.values() for row in item['entries']]
+    if plan.get('lanes') != assign_lanes(plan) or len(placed) != len(set(placed)) or set(placed) != expected:
+        raise ValueError('The lane plan does not place every expected entry exactly once')
     latest = {}
     errors = []
     output.mkdir(parents=True, exist_ok=True)
-    names = {('native-evidence-generationbatch' if case == 'generationbatch'
-              else f'native-evidence-{case}-{round(scale * 100)}'): (case, scale) for case, scale in expected}
     if remote:
         sources = []
         page = 1
         while True:
             batch = api(f'/actions/runs/{os.environ["GITHUB_RUN_ID"]}/artifacts?per_page=100&page={page}')['artifacts']
-            sources += [item for item in batch if item['name'].startswith('native-evidence-')]
+            sources += [item for item in batch if item['name'].startswith('native-lane-')]
             if len(batch) < 100:
                 break
             page += 1
     else:
         sources = [{'name': path.name, 'path': path} for path in sorted(artifacts.iterdir()) if path.is_dir()]
     for source in sources:
-        match = re.fullmatch(r'(.+)-a([1-9][0-9]*)', source['name'])
-        if match is None or match[1] not in names or int(match[2]) > int(os.environ['GITHUB_RUN_ATTEMPT']):
+        match = re.fullmatch(r'native-lane-([1-9][0-9]*)-a([1-9][0-9]*)', source['name'])
+        if match is None or int(match[1]) not in lanes or int(match[2]) > int(os.environ['GITHUB_RUN_ATTEMPT']):
             errors.append('Unexpected evidence artifact: ' + source['name'])
             continue
-        key, attempt = names[match[1]], int(match[2])
+        key, attempt = int(match[1]), int(match[2])
         if key in latest and latest[key][0] == attempt:
             errors.append('Duplicate qualification: ' + source['name'])
         elif key not in latest or latest[key][0] < attempt:
             latest[key] = (attempt, source)
-    jobs = latest_native_jobs(expected) if remote else {}
-    results = []
-    for case, scale in sorted(expected):
-        item = latest.get((case, scale))
-        valid = False
-        job = jobs.get((case, scale))
+    jobs = latest_lane_jobs(set(lanes)) if remote else {}
+    outcome = {}
+    for lane, plan_lane in sorted(lanes.items()):
+        item, job = latest.get(lane), jobs.get(lane)
+        ids = [row['id'] for row in plan_lane['entries']]
+        for row in plan_lane['entries']:
+            outcome[row['id']] = {'case': row['case'], 'scale': row['scale'], 'completed': False,
+                                  'originAttempt': item[0] if item else None,
+                                  'originRunID': int(os.environ['GITHUB_RUN_ID']),
+                                  'originJobID': job[1].get('id') if job else None}
         try:
             if remote and (not job or not item or job[0] != item[0]
                 or job[1].get('run_id') != int(os.environ['GITHUB_RUN_ID'])
-                or job[1].get('head_sha') != harness or job[1].get('status') != 'completed'
-                or job[1].get('conclusion') != 'success'):
-                raise ValueError('The latest native job did not pass with this exact evidence attempt')
-            if item:
-                with tempfile.TemporaryDirectory(prefix='native-case-', dir=output) as temporary:
-                    temporary = Path(temporary)
-                    source = item[1]
-                    if remote:
-                        if (source.get('expired') is not False
-                            or source.get('workflow_run', {}).get('id') != int(os.environ['GITHUB_RUN_ID'])
-                            or source.get('workflow_run', {}).get('head_sha') != harness
-                            or type(source.get('id')) is not int or source['id'] <= 0
-                            or not re.fullmatch(r'sha256:[0-9a-f]{64}', source.get('digest', ''))):
-                            raise ValueError('Evidence artifact has a different source or is expired')
-                        archive = temporary / 'transfer.zip'
-                        download_artifact(source['id'], source['digest'], archive)
-                        publication = temporary / 'publication'; publication.mkdir()
-                        extract_transfer(archive, publication, {'evidence.tar.gz', 'evidence-manifest.json'})
-                    else:
-                        publication = source['path']
-                    target = temporary / 'extracted'
-                    manifest = unpack_evidence(publication, target)
-                    if (manifest['case'] != case or manifest['scale'] != scale or manifest['identity'] != identity
-                        or manifest['runID'] != int(os.environ['GITHUB_RUN_ID']) or manifest['attempt'] != item[0]):
-                        raise ValueError('Evidence has a different case, runtime or origin attempt')
-                    record = json.loads((target / 'case-result.json').read_text())
-                    valid = verify_result(record, target, identity, case, scale)
+                or job[1].get('head_sha') != harness or job[1].get('status') != 'completed'):
+                raise ValueError('The latest lane job did not complete with this exact evidence attempt')
+            if not item:
+                raise ValueError('Missing lane evidence')
+            with tempfile.TemporaryDirectory(prefix='native-lane-', dir=output) as temporary:
+                temporary = Path(temporary)
+                source = item[1]
+                if remote:
+                    if (source.get('expired') is not False
+                        or source.get('workflow_run', {}).get('id') != int(os.environ['GITHUB_RUN_ID'])
+                        or source.get('workflow_run', {}).get('head_sha') != harness
+                        or type(source.get('id')) is not int or source['id'] <= 0
+                        or not re.fullmatch(r'sha256:[0-9a-f]{64}', source.get('digest', ''))):
+                        raise ValueError('Evidence artifact has a different source or is expired')
+                    archive = temporary / 'transfer.zip'
+                    download_artifact(source['id'], source['digest'], archive)
+                    publication = temporary / 'publication'; publication.mkdir()
+                    extract_transfer(archive, publication, {'lane-result.json'} | {
+                        entry + '/' + name for entry in ids for name in ('evidence.tar.gz', 'evidence-manifest.json')},
+                        required={'lane-result.json'})
+                else:
+                    publication = source['path']
+                rows = lane_entries(json.loads((publication / 'lane-result.json').read_text()), lane, plan_lane, item[0])
+                for row in plan_lane['entries']:
+                    case, scale = row['case'], row['scale']
+                    try:
+                        recorded = rows.get(row['id'])
+                        if recorded is None or recorded.get('exitCode') != 0:
+                            raise ValueError('The lane did not record a passing exit for this entry')
+                        folder = publication / row['id']
+                        if recorded.get('manifestSHA256') != sha(folder / 'evidence-manifest.json'):
+                            raise ValueError('Entry evidence differs from its lane record')
+                        target = temporary / ('extracted-' + row['id'])
+                        manifest = unpack_evidence(folder, target)
+                        if (manifest['case'] != case or manifest['scale'] != scale or manifest['identity'] != identity
+                            or manifest['runID'] != int(os.environ['GITHUB_RUN_ID']) or manifest['attempt'] != item[0]):
+                            raise ValueError('Evidence has a different case, runtime or origin attempt')
+                        record = json.loads((target / 'case-result.json').read_text())
+                        outcome[row['id']]['completed'] = verify_result(record, target, identity, case, scale)
+                    except (KeyError, ValueError, OSError, TypeError, tarfile.TarError) as error:
+                        errors.append(f'{case}/{scale}: {error}')
         except (KeyError, ValueError, OSError, TypeError, tarfile.TarError, zipfile.BadZipFile) as error:
-            errors.append(f'{case}/{scale}: {error}')
-        results.append({'case': case, 'scale': scale, 'completed': valid,
-                        'originAttempt': item[0] if item else None, 'originRunID': int(os.environ['GITHUB_RUN_ID']),
-                        'originJobID': job[1].get('id') if job else None})
+            errors += [f'{row["case"]}/{row["scale"]}: {error}' for row in plan_lane['entries']]
+    results = sorted(outcome.values(), key=lambda row: (row['case'], row['scale']))
     complete = not errors and len(results) == len(expected) and all(row['completed'] for row in results)
     report = {'schema': 'nexgenvideo/native-summary/1', 'identity': identity, 'completed': complete,
               'fullWorkspaceAcceptance': plan['fullWorkspaceRequested'] and complete, 'results': results, 'errors': errors}
@@ -641,6 +968,49 @@ def summarize(artifacts, output, plan_file, identity_file, expected_identity_sha
     return 0 if complete else 1
 
 
+SOURCE_LIMIT_SECONDS = 900
+
+
+def acquire_source(directory, status):
+    """Run the full pinned source acquisition and validation detached from the app compile."""
+    import time
+    started = time.monotonic()
+    record = {'exitCode': None}
+    try:
+        record['exitCode'] = subprocess.run(
+            [sys.executable, str(ROOT / 'scripts/consume_bpy_distributable_source.py'), '--output-directory',
+             str(directory), '--source-sha', os.environ['GITHUB_SHA']], stdin=subprocess.DEVNULL,
+            timeout=SOURCE_LIMIT_SECONDS, check=False).returncode
+        if record['exitCode'] == 0:
+            subprocess.run([sys.executable, str(ROOT / 'scripts/verify_bpy_distributable_source.py'),
+                            str(directory / 'NexGenVideo-bpy-5.2.2-corresponding-source.tar'),
+                            str(directory / 'NexGenVideo-bpy-5.2.2-corresponding-source.manifest.json')],
+                           stdin=subprocess.DEVNULL, timeout=SOURCE_LIMIT_SECONDS, check=True)
+    except (OSError, subprocess.SubprocessError) as error:
+        record.update(exitCode=1, error=str(error))
+    record['elapsedSeconds'] = round(time.monotonic() - started, 1)
+    atomic_json(status, record)
+
+
+def wait_source(status, log, process, limit=SOURCE_LIMIT_SECONDS * 2):
+    import time
+    def alive():
+        try:
+            os.kill(int(process.read_text()), 0)
+            return True
+        except ProcessLookupError:
+            return False
+    deadline = time.monotonic() + limit
+    while not status.exists() and time.monotonic() < deadline and alive():
+        time.sleep(1)
+    print(log.read_text(errors='replace') if log.exists() else 'No source acquisition log')
+    if not status.exists():
+        raise ValueError('The qualified bpy source acquisition did not finish')
+    record = json.loads(status.read_text())
+    print(json.dumps(record, sort_keys=True))
+    return 0 if record.get('exitCode') == 0 else 1
+
+
 def main():
     from retained_packaging import consumer_arguments, argument_selectors
     parser = argparse.ArgumentParser(description=__doc__)
@@ -649,6 +1019,7 @@ def main():
     plan.add_argument('--scale', default='all'); plan.add_argument('--output', type=Path, required=True)
     resolver = sub.add_parser('resolve'); resolver.add_argument('--run-id', type=int, required=True)
     resolver.add_argument('--artifact', default='workspace-ui-app'); resolver.add_argument('--artifact-id', type=int)
+    resolver.add_argument('--receipts-artifact-id', type=int, default=0)
     resolver.add_argument('--identity', type=Path, required=True)
     resolver.add_argument('--product-source', default=''); resolver.add_argument('--source-proof', type=Path)
     resolver.add_argument('--source-proof-sha', default=''); resolver.add_argument('--source-run', type=int, default=0)
@@ -665,23 +1036,37 @@ def main():
         if name == 'verify-runtime': command.add_argument('identity_sha')
     pack = sub.add_parser('archive'); pack.add_argument('directory', type=Path); pack.add_argument('identity', type=Path)
     pack.add_argument('case'); pack.add_argument('scale', type=float); pack.add_argument('destination', type=Path)
+    lane = sub.add_parser('run-lane'); lane.add_argument('--plan', type=Path, required=True)
+    lane.add_argument('--identity', type=Path, required=True); lane.add_argument('--identity-sha', required=True)
+    lane.add_argument('--lane', type=int, required=True); lane.add_argument('--entries', required=True)
+    lane.add_argument('--executable', type=Path, required=True); lane.add_argument('--output', type=Path, required=True)
+    lane.add_argument('--publication', type=Path, required=True); lane.add_argument('--bible-python', default='')
+    acquire = sub.add_parser('acquire-source'); acquire.add_argument('directory', type=Path); acquire.add_argument('status', type=Path)
+    waiter = sub.add_parser('wait-source'); waiter.add_argument('status', type=Path); waiter.add_argument('log', type=Path)
+    waiter.add_argument('process', type=Path)
     summary = sub.add_parser('summary'); summary.add_argument('artifacts', type=Path); summary.add_argument('output', type=Path)
     summary.add_argument('plan', type=Path); summary.add_argument('identity', type=Path); summary.add_argument('identity_sha'); summary.add_argument('--remote', action='store_true')
     args = parser.parse_args()
     if args.command == 'plan':
-        value = selection(args.scope, args.case, args.scale); atomic_json(args.output, value)
-        outputs({'matrix': value['matrix'], 'native': bool(value['matrix']['include']), 'batch': value['batch']})
+        value = native_plan(args.scope, args.case, args.scale); atomic_json(args.output, value)
+        outputs({'lanes': lane_matrix(value), 'native': bool(value['lanes'])})
     elif args.command == 'validate-inputs': validate_inputs(args.artifact, args.run_id, args.product_source, args.source_run, args.unit_filter,
                                                          packaging=argument_selectors(args))
     elif args.command == 'resolve': resolve(args.run_id, args.artifact, args.artifact_id, args.identity,
         product_source=args.product_source, proof_directory=args.source_proof, proof_sha=args.source_proof_sha,
-        source_run=args.source_run, source_artifact=args.source_artifact, packaging=argument_selectors(args))
+        source_run=args.source_run, source_artifact=args.source_artifact, packaging=argument_selectors(args),
+        receipts_artifact_id=args.receipts_artifact_id)
     elif args.command == 'resolve-bpy-followup': resolve_bpy_followup(args.run_id, args.identity)
     elif args.command == 'prepare': prepare(args.directory, args.identity)
     elif args.command == 'verify-runtime': verify_runtime(args.directory, args.identity, args.identity_sha)
     elif args.command == 'verify-installed-runtime': verify_installed_runtime(args.directory, args.identity)
     elif args.command == 'download-runtime': download_runtime(args.identity, args.directory)
     elif args.command == 'archive': archive_evidence(args.directory, args.identity, args.case, args.scale, args.destination)
+    elif args.command == 'run-lane':
+        return run_lane(args.plan, args.identity, args.identity_sha, args.lane, args.entries, args.executable,
+                        args.output, args.publication, args.bible_python or None)
+    elif args.command == 'acquire-source': acquire_source(args.directory, args.status)
+    elif args.command == 'wait-source': return wait_source(args.status, args.log, args.process)
     else: return summarize(args.artifacts, args.output, args.plan, args.identity, args.identity_sha, args.remote)
     return 0
 

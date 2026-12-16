@@ -81,6 +81,7 @@ enum AgentReviewChildOwnerAcceptance {
             try await driver.wait("actual committed page held before shutdown completion", seconds: 120) {
                 transport.shutdownHeld || editor.renderReviewRun.state == .failed
             }
+            let heldAt = ProcessInfo.processInfo.systemUptime
             guard editor.renderReviewRun.state == .running, editor.renderReviewRun.completedPages >= 2,
                   transport.shutdownHeld, let held = transport.heldRequest,
                   service.reviewChildRegistry.activeRunID != nil,
@@ -107,6 +108,9 @@ enum AgentReviewChildOwnerAcceptance {
                 "shutdownHeld": transport.shutdownHeld, "phaseLeaseHeld": editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) != nil]
             try driver.record("actual committed page before cancellation", fields: checkpointFields)
             try driver.capture("committed-page-shutdown-held", target: window)
+            try await driver.wait("UI heartbeat sampled while the held child is in flight") {
+                heartbeat.sampledRunning(after: heldAt) && transport.shutdownHeld
+            }
             try await driver.click("render-review.agent.cancel", in: window)
             try await driver.wait("Cancel retains ownership until held shutdown finishes") {
                 editor.renderReviewRun.state == .stopping && service.reviewChildRegistry.activeRunID != nil
@@ -221,6 +225,9 @@ enum AgentReviewChildOwnerAcceptance {
         }
         func stop() { task?.cancel(); task = nil }
         func mark(_ label: String) { boundaries.append(["label": label, "time": ProcessInfo.processInfo.systemUptime]) }
+        func sampledRunning(after time: TimeInterval) -> Bool {
+            samples.contains { ($0["time"] as? Double ?? 0) > time && $0["state"] as? String == "running" }
+        }
         func result() throws -> [String: Any] {
             guard samples.count >= 2, maximumGap.isFinite, maximumGap <= 0.5,
                   samples.contains(where: { $0["state"] as? String == "running" }) else {

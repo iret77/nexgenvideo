@@ -224,7 +224,7 @@ class CompletedAppRecoveryTests(unittest.TestCase):
     def test_native_reuse_runs_after_skip_but_stops_failed_selected_tests(self):
         text = (ROOT / '.github/workflows/workspace-ui-acceptance.yml').read_text()
         expressions = {}
-        for job in ('runtime', 'acceptance', 'batch-review'):
+        for job in ('runtime', 'acceptance'):
             section = text.split('  ' + job + ':\n', 1)[1]
             expression = section.split('    if: ${{ ', 1)[1].split(' }}', 1)[0]
             self.assertIn('!cancelled()', expression)
@@ -243,7 +243,7 @@ class CompletedAppRecoveryTests(unittest.TestCase):
             with self.subTest(build=build, ready=ready, reuse=reuse):
                 actual = evaluate('runtime', build, ready, reuse)
                 self.assertEqual(actual, expected)
-                for job in ('acceptance', 'batch-review'):
+                for job in ('acceptance',):
                     self.assertEqual(evaluate(job, build, ready, reuse, 'success' if actual else 'skipped'), expected)
                     self.assertFalse(evaluate(job, build, ready, reuse, cancelled=True))
 

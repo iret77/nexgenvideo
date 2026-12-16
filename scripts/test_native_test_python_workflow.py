@@ -68,7 +68,7 @@ class NativeTestPythonWorkflowTests(unittest.TestCase):
             "release.yml": {"diagnostic-acceptance"},
             "bpy-runtime-acceptance.yml": {"runtime"},
             "diagnostic-acceptance.yml": {"acceptance", "transport-fixture"},
-            "workspace-ui-acceptance.yml": {"acceptance", "batch-review"},
+            "workspace-ui-acceptance.yml": {"acceptance"},
             "settings-owner-acceptance.yml": {"acceptance"},
         }
         for name, jobs in packaging_callers.items():

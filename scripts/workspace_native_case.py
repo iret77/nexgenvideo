@@ -189,8 +189,11 @@ def run_case(executable, output, case, scale):
                         code = 124
                     finally:
                         if process.poll() is None:
-                            process.kill()
-                            process.wait(timeout=10)
+                            process.terminate()
+                            try:
+                                process.wait(timeout=10)
+                            except subprocess.TimeoutExpired:
+                                process.kill(); process.wait(timeout=10)
             text = log_path.read_text(errors='replace')
         rows = parse_events(text)
         valid, images = validate_case(case, rows, output, scale)
