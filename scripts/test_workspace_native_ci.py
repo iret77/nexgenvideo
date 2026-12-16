@@ -1004,6 +1004,27 @@ class NativeQualificationTests(unittest.TestCase):
                 'jobs': [{**unstarted, 'id': 100, 'run_attempt': 2} if '/attempts/2/' in path else unstarted]}):
             self.assertEqual(ci.latest_lane_jobs({1})[1][0], 2)
 
+    def test_the_recorded_failed_only_rerun_keeps_lane_origins(self):
+        recorded = json.loads((Path(__file__).parent / 'fixtures/native-failed-only-rerun-jobs.json').read_text())['attempts']
+
+        def response(attempts):
+            return lambda path: {'jobs': attempts[path.split('/attempts/')[1].split('/')[0]]}
+        with patch.dict(os.environ, {'GITHUB_RUN_ATTEMPT': '2'}), patch.object(ci, 'api', side_effect=response(recorded)):
+            jobs = ci.latest_lane_jobs({1, 2})
+        first = {job['name']: job for job in recorded['1']}
+        second = {job['name']: job for job in recorded['2']}
+        # Lane 1 passed in attempt 1 and was only copied; lane 2 ran again in attempt 2.
+        self.assertEqual(jobs[1], (1, first['Native lane 1']))
+        self.assertEqual(jobs[2], (2, second['Native lane 2']))
+        stale = copy.deepcopy(recorded)
+        for job in stale['2']:
+            if job['name'] == 'Native lane 1':
+                job.update(started_at='2026-12-16T01:44:07Z', completed_at='2026-12-16T01:58:30Z')
+        with patch.dict(os.environ, {'GITHUB_RUN_ATTEMPT': '2'}), patch.object(ci, 'api', side_effect=response(stale)):
+            origin, job = ci.latest_lane_jobs({1, 2})[1]
+        # A lane 1 job that ran again leaves the attempt-1 evidence stale, which the summary refuses.
+        self.assertEqual((origin, job['id']), (2, second['Native lane 1']['id']))
+
     def test_later_listing_of_old_job_cannot_hide_newer_failure(self):
         old = {'id': 99, 'name': 'Native lane 1', 'run_attempt': 1, 'conclusion': 'success'}
         failed = {**old, 'id': 100, 'run_attempt': 2, 'conclusion': 'failure'}
