@@ -48,6 +48,16 @@ from postproduction_rendered_evidence import validate as rendered_postproduction
 from model_choice_evidence import model_choice_evidence
 
 ALL_CASES = ("embeddedtools", "phasestates", "decisions", "modelchoice", "filmflow", "ledger", "captionrevision", "exportformats", "exportrecovery", "workspace", "cards", "analysis", "provenance", "musicvideo", "hoststates", "storyboard", "filmreview", "planning", "genericnle", "corefilmreview", "medialibrary", "animationaudio", "manualgeneration", "performance", "performanceroles", "textcaptions", "generationrecovery", "appnle", "mediabrowser", "sourceoperations", "manualvideomodes", "frames", "chronologynegative", "sanitynegative", "animatedstill", "aienhanced", "framecontinuation", "nativeextension", "timelineediting", "layeredtimeline")
+# Long cases run at 150 and 100 %; 125 % never caught a defect of its own there.
+LONG_CASES = frozenset({"filmreview", "hoststates", "corefilmreview", "performance", "frames", "performanceroles"})
+
+
+def case_scales(case):
+    if case == "embeddedtools":
+        return (1.5,)
+    return (1.0, 1.5) if case in LONG_CASES else SCALES
+
+
 ACCEPTANCE_SCOPES = {"embeddedtools": ("embeddedtools",), "phasestates": ("phasestates",), "decisions": ("decisions",), "modelchoice": ("modelchoice",), "filmflow": ("filmflow",), "ledger": ("ledger",), "captionrevision": ("captionrevision",), "exportformats": ("exportformats",), "exportrecovery": ("exportrecovery",), "layeredtimeline": ("layeredtimeline",), "aienhanced": ("aienhanced",), "framecontinuation": ("framecontinuation",), "nativeextension": ("nativeextension",), "all": ALL_CASES, "timelineediting": ("timelineediting",), "chronologynegative": ("chronologynegative",), "sanitynegative": ("sanitynegative",), "animatedstill": ("animatedstill",), "frames": ("frames",), "filmreview": ("filmreview",), "activity": ("storyboard",), "planning": ("planning",), "genericnle": ("genericnle",), "corefilmreview": ("corefilmreview",), "medialibrary": ("medialibrary",), "animationaudio": ("animationaudio",), "manualgeneration": ("manualgeneration",), "performance": ("performance",), "performanceroles": ("performanceroles",), "textcaptions": ("textcaptions",), "generationrecovery": ("generationrecovery",), "appnle": ("appnle",), "mediabrowser": ("mediabrowser",), "sourceoperations": ("sourceoperations",), "manualvideomodes": ("manualvideomodes",)}
 MUSICVIDEO_PHASES = ["project_init", "analysis", "brief", "production_design", "treatment",
                     "storyboard", "bible", "shotlist", "sanity", "frames", "render"]
@@ -1831,7 +1841,7 @@ def run_scale(executable, output, scale, scope="all"):
     case_results = []
     output_chunks = []
     for scenario in ACCEPTANCE_SCOPES[scope]:
-        if scenario == "embeddedtools" and scale != 1.5:
+        if scale not in case_scales(scenario):
             continue
         case_started = time.monotonic()
         try:
@@ -1922,7 +1932,7 @@ def main(argv=None):
     if any(name.startswith("NGV_EXAMPLE_") for name in os.environ):
         raise ValueError("Private example inputs cannot enter public native evidence")
     results = [run_scale(args.executable, output, scale, args.scope) for scale in SCALES
-               if args.scope != "embeddedtools" or scale == 1.5]
+               if any(scale in case_scales(name) for name in ACCEPTANCE_SCOPES[args.scope])]
     completed = all(item["completed"] for item in results)
     result = {
         "completed": completed,

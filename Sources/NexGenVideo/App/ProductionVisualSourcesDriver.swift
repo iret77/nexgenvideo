@@ -44,10 +44,16 @@ final class ProductionVisualSourcesDriver {
             if elapsed >= 2 { FileHandle.standardError.write(Data("[acceptance-wait] \(String(format: "%.1f", elapsed))s \(label)\n".utf8)) }
         }
         while ProcessInfo.processInfo.systemUptime < deadline {
+            let polled = ProcessInfo.processInfo.systemUptime
             if ready() { return }
-            try await Task.sleep(for: .milliseconds(50))
+            try await Self.pollPause(after: ProcessInfo.processInfo.systemUptime - polled)
         }
         guard ready() else { throw GateBlocked("Native visual sources: " + label + "; " + diagnostic()) }
+    }
+
+    // The next poll follows after at least as long as the last one took, and never later than the former fixed 50 ms.
+    private static func pollPause(after cost: TimeInterval) async throws {
+        try await Task.sleep(for: .milliseconds(Int((min(0.05, max(0.015, cost)) * 1000).rounded(.up))))
     }
 
     func waitForPresentation(of window: NSWindow, control id: String? = nil, requiredViewport: NSSize? = nil,
@@ -130,11 +136,20 @@ final class ProductionVisualSourcesDriver {
         var deadline = began + settleLimit
         var settling = NativeInputSettling()
         var reveals: [[String: Any]] = []
-        var sample = settleSample(id, in: target, fraction: fraction, at: point)
+        // Time spent sampling, so the settle can be attributed to the driver or to the app.
+        var sampleSeconds = 0.0
+        func sampled() -> NativeInputSettling.Sample {
+            let start = ProcessInfo.processInfo.systemUptime
+            defer { sampleSeconds += ProcessInfo.processInfo.systemUptime - start }
+            return settleSample(id, in: target, fraction: fraction, at: point)
+        }
+        var polled = ProcessInfo.processInfo.systemUptime
+        var sample = sampled()
         var verdict = "", lastWait = ""
         func evidence() -> [String: Any] {
             var value: [String: Any] = ["id": label, "window": target.windowNumber, "verdict": verdict, "lastWait": lastWait,
                 "waitedSeconds": ProcessInfo.processInfo.systemUptime - began, "samples": settling.samples,
+                "sampleSeconds": sampleSeconds,
                 "stableSeconds": settling.stableFor, "changes": settling.changes, "reveals": reveals]
             if verdict != "settled" || settling.changes > 0 || !reveals.isEmpty {
                 value["transitions"] = settling.transitions
@@ -156,7 +171,8 @@ final class ProductionVisualSourcesDriver {
                     stage = "settle " + label
                     try prepare()
                     settling.reset()
-                    sample = settleSample(id, in: target, fraction: fraction, at: point)
+                    polled = ProcessInfo.processInfo.systemUptime
+                    sample = sampled()
                     continue
                 }
                 verdict = "clipped"
@@ -174,8 +190,9 @@ final class ProductionVisualSourcesDriver {
                 }
             }
             if verdict.isEmpty {
-                try await Task.sleep(for: .milliseconds(50))
-                sample = settleSample(id, in: target, fraction: fraction, at: point)
+                try await Self.pollPause(after: ProcessInfo.processInfo.systemUptime - polled)
+                polled = ProcessInfo.processInfo.systemUptime
+                sample = sampled()
             }
         }
         stage = outer
@@ -760,10 +777,11 @@ final class ProductionVisualSourcesDriver {
         guard CGPreflightPostEventAccess() else { throw GateBlocked("Native wheel input needs event-posting permission.") }
         try await ProductionNativeReadingAcceptance.movePointer(to: location, window: target, driver: self, transaction: token)
         guard try ifNeeded() else { return false }
-        for event in try HangDiagnosticReplay.scrollGestureEvents(delta: delta, location: location, horizontal: horizontal) {
+        // Each phase gets time to be processed before the next; callers await the scroll's effect after the last one.
+        for (index, event) in try HangDiagnosticReplay.scrollGestureEvents(delta: delta, location: location, horizontal: horizontal).enumerated() {
             guard let input = event.cgEvent else { throw GateBlocked("The native wheel event is unavailable.") }
+            if index > 0 { try await Task.sleep(for: .milliseconds(30)) }
             input.post(tap: .cghidEventTap)
-            try await Task.sleep(for: .milliseconds(30))
         }
         return true
     }
@@ -2212,12 +2230,15 @@ final class ProductionVisualSourcesDriver {
 
     func capture(_ label: String, target: NSWindow) throws {
         guard let content = target.contentView else { throw GateBlocked("No native window image is available.") }
+        let began = ProcessInfo.processInfo.systemUptime
         content.layoutSubtreeIfNeeded(); target.displayIfNeeded()
         let filename = name + "-" + String(screenshots.count) + "-" + label + ".png"
         guard WorkspaceUIAcceptance.snapshot(content, at: output.appendingPathComponent(filename)) else {
             throw GateBlocked("Could not capture the actual native window: " + label)
         }
-        screenshots.append(filename); try persist()
+        screenshots.append(filename)
+        screenshotUptimes.append([began, ProcessInfo.processInfo.systemUptime])
+        try persist()
     }
 
     func failure(_ error: Error) {
@@ -2238,7 +2259,7 @@ final class ProductionVisualSourcesDriver {
 
     func record(_ label: String, fields: [String: Any]) throws {
         stage = label
-        interactions.append(["kind": "verified-state", "label": label, "evidence": fields])
+        interactions.append(["kind": "verified-state", "label": label, "uptime": ProcessInfo.processInfo.systemUptime, "evidence": fields])
         try persist()
     }
 
@@ -2247,6 +2268,7 @@ final class ProductionVisualSourcesDriver {
 
     private var journal: NativeProgressJournal?
     private var journaled = 0, journaledScreenshots = 0
+    private var screenshotUptimes: [[TimeInterval]] = []
     private var journaledField: NSDictionary?, journaledDiagnostic: String?
 
     // An interaction changed in place is journaled again from its index.
@@ -2254,17 +2276,21 @@ final class ProductionVisualSourcesDriver {
 
     private func persist(failure: String? = nil) throws {
         let summary = diagnostic()
-        let value: [String: Any] = ["schema": "native-visual-source-progress/v1", "stage": stage,
-            "interactions": interactions, "screenshots": screenshots, "latestField": latestField,
-            "diagnostic": summary, "failure": failure as Any? ?? NSNull()]
+        let persisted = ProcessInfo.processInfo.systemUptime
+        let value: [String: Any] = ["schema": "native-visual-source-progress/v1", "stage": stage, "persistedUptime": persisted,
+            "interactions": interactions, "screenshots": screenshots, "screenshotUptimes": screenshotUptimes,
+            "latestField": latestField, "diagnostic": summary, "failure": failure as Any? ?? NSNull()]
         let journal = self.journal ?? NativeProgressJournal(file: output.appendingPathComponent(name + ".json"))
         self.journal = journal
         if failure != nil {
             try journal.write(value)
         } else {
             let from = min(journaled, interactions.count), field = latestField as NSDictionary
-            var line: [String: Any] = ["stage": stage, "from": from, "interactions": Array(interactions[from...])]
-            if journaledScreenshots < screenshots.count { line["screenshots"] = Array(screenshots[journaledScreenshots...]) }
+            var line: [String: Any] = ["stage": stage, "uptime": persisted, "from": from, "interactions": Array(interactions[from...])]
+            if journaledScreenshots < screenshots.count {
+                line["screenshots"] = Array(screenshots[journaledScreenshots...])
+                line["screenshotUptimes"] = Array(screenshotUptimes[journaledScreenshots...])
+            }
             if journaledField?.isEqual(field) != true { line["latestField"] = latestField }
             if journaledDiagnostic != summary { line["diagnostic"] = summary }
             try journal.append(JSONSerialization.data(withJSONObject: line) + Data([10]), value: value)
@@ -2324,7 +2350,15 @@ final class ProductionVisualSourcesDriver {
         return matches.count == 1 ? matches.first : nil
     }
 
-    private func views(_ root: NSView) -> [NSView] { [root] + root.subviews.flatMap(views) }
+    // Pre-order, as the recursive form returned it, without building one array per view.
+    private func views(_ root: NSView) -> [NSView] {
+        var result: [NSView] = [], pending = [root]
+        while let view = pending.popLast() {
+            result.append(view)
+            pending.append(contentsOf: view.subviews.reversed())
+        }
+        return result
+    }
     private func rect(_ value: NSRect) -> [Double] { [value.minX, value.minY, value.width, value.height].map(Double.init) }
     func shown(_ id: String, in target: NSWindow) -> Bool {
         guard let root = target.contentView, let view = probe(id, in: target) else { return false }

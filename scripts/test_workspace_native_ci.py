@@ -17,7 +17,7 @@ from unittest.mock import patch
 import workspace_native_ci as ci
 from workspace_native_case import validate_processes
 from workspace_native_evidence import validate_case
-from workspace_ui_acceptance import ALL_CASES
+from workspace_ui_acceptance import ALL_CASES, LONG_CASES
 
 
 class NativeQualificationTests(unittest.TestCase):
@@ -424,8 +424,9 @@ class NativeQualificationTests(unittest.TestCase):
         entries = plan['matrix']['include']
         self.assertEqual({(row['case'], row['scale']) for row in entries},
                          {(name, scale) for name in ALL_CASES for scale in (1, 1.25, 1.5)
-                          if name != "embeddedtools" or scale == 1.5})
-        self.assertEqual(len(entries), len(ALL_CASES) * 3 - 2)
+                          if name != "embeddedtools" or scale == 1.5} - {(name, 1.25) for name in LONG_CASES})
+        self.assertEqual(len(entries), len(ALL_CASES) * 3 - 2 - 6)
+        self.assertEqual(LONG_CASES, {'filmreview', 'hoststates', 'corefilmreview', 'performance', 'frames', 'performanceroles'})
         self.assertTrue(plan['batch']); self.assertTrue(plan['fullWorkspaceRequested'])
         narrow = ci.selection('all', 'frames', '1.5')
         self.assertEqual(narrow['matrix']['include'], [{'id': 'frames-150', 'case': 'frames', 'scale': 1.5}])
@@ -437,7 +438,7 @@ class NativeQualificationTests(unittest.TestCase):
         subset = ci.selection('all', 'planning, frames,generationbatch')
         self.assertEqual(subset['cases'], ['planning', 'frames'])
         self.assertEqual([row['id'] for row in subset['matrix']['include']],
-                         ['planning-100', 'planning-125', 'planning-150', 'frames-100', 'frames-125', 'frames-150'])
+                         ['planning-100', 'planning-125', 'planning-150', 'frames-100', 'frames-150'])
         self.assertTrue(subset['batch'])
         self.assertFalse(subset['fullWorkspaceRequested'])
         for selected in ['planning,', 'frames, frames', 'planning,unknown']:
@@ -455,7 +456,8 @@ class NativeQualificationTests(unittest.TestCase):
         self.assertFalse(plan['fullWorkspaceRequested'])
         for args in [('all', 'decisions-125', '1.25'), ('all', 'decisions-125,decisions-125'),
                      ('planning', 'decisions-125'), ('all', 'planning,decisions-125'),
-                     ('all', 'embeddedtools-100'), ('all', 'generationbatch-150'), ('all', 'planning-120')]:
+                     ('all', 'embeddedtools-100'), ('all', 'generationbatch-150'), ('all', 'planning-120'),
+                     ('all', 'filmreview-125'), ('all', 'hoststates', '1.25'), ('hoststates', '', '1.25')]:
             with self.subTest(args=args), self.assertRaises(ValueError):
                 ci.selection(*args)
 
@@ -485,8 +487,8 @@ class NativeQualificationTests(unittest.TestCase):
         plan = ci.native_plan('all', 'filmreview,planning')
         first, second = plan['lanes']
         self.assertEqual([row['id'] for row in first['entries']][:1], ['filmreview-100'])
-        self.assertEqual([row['id'] for row in second['entries']][:1], ['filmreview-125'])
-        self.assertEqual(sum(row['case'] == 'filmreview' for row in first['entries'] + second['entries']), 3)
+        self.assertEqual([row['id'] for row in second['entries']][:1], ['filmreview-150'])
+        self.assertEqual(sum(row['case'] == 'filmreview' for row in first['entries'] + second['entries']), 2)
         self.assertEqual(ci.native_plan('all', 'planning', '1')['lanes'][0]['entries'],
                          [{'id': 'planning-100', 'case': 'planning', 'scale': 1.0}])
         self.assertEqual(ci.inner_limit('filmreview'), 2400 + ci.TEARDOWN_SECONDS)
@@ -1417,23 +1419,23 @@ class NativeLaneRunnerTests(unittest.TestCase):
         return code, run, leftovers, models, killpg
 
     def test_lane_runs_every_entry_isolated_and_archives_each_after_failures(self):
-        self.assertEqual([row['id'] for row in self.lane(2)['entries']],
-                         ['performance-125', 'generationbatch', 'planning-100', 'planning-125', 'planning-150'])
+        self.assertEqual([row['id'] for row in self.lane(1)['entries']], ['performance-100', 'generationbatch', 'planning-150'])
+        self.assertEqual([row['id'] for row in self.lane(2)['entries']], ['performance-150', 'planning-100', 'planning-125'])
         launched = []
-        code, run, leftovers, models, killpg = self.run_lane(2, launched, {'planning-125': 1, 'planning-100': 'hang'})
+        code, run, leftovers, models, killpg = self.run_lane(1, launched, {'performance-100': 1, 'planning-150': 'hang'})
         self.assertEqual(code, 1)
         publication = self.runner / 'native-lane-publication'
         record = json.loads((publication / 'lane-result.json').read_text())
-        self.assertEqual((record['lane'], record['runID'], record['attempt']), (2, 77, 2))
-        self.assertEqual([row['id'] for row in record['entries']], [row['id'] for row in self.lane(2)['entries']])
+        self.assertEqual((record['lane'], record['runID'], record['attempt']), (1, 77, 2))
+        self.assertEqual([row['id'] for row in record['entries']], [row['id'] for row in self.lane(1)['entries']])
         self.assertEqual({row['id']: row['exitCode'] for row in record['entries']},
-                         {'performance-125': 0, 'generationbatch': 0, 'planning-100': 124, 'planning-125': 1, 'planning-150': 0})
+                         {'performance-100': 1, 'generationbatch': 0, 'planning-150': 124})
         import signal
         killpg.assert_called_once_with(4002, signal.SIGTERM)
         homes = [item['env']['HOME'] for item in launched]
         temporaries = [item['env']['TMPDIR'] for item in launched]
-        self.assertEqual(len(set(homes)), 5); self.assertEqual(len(set(temporaries)), 5)
-        self.assertEqual(len({item['evidence'] for item in launched}), 5)
+        self.assertEqual(len(set(homes)), 3); self.assertEqual(len(set(temporaries)), 3)
+        self.assertEqual(len({item['evidence'] for item in launched}), 3)
         for item, row in zip(launched, record['entries']):
             self.assertEqual(item['env']['CFFIXED_USER_HOME'], item['env']['HOME'])
             self.assertTrue(Path(item['env']['HOME']).is_relative_to(self.runner))
@@ -1446,22 +1448,22 @@ class NativeLaneRunnerTests(unittest.TestCase):
         commands = {row['id']: item['command'] for item, row in zip(launched, record['entries'])}
         self.assertEqual(commands['generationbatch'][1:], [str(ci.ROOT / 'scripts/workspace_native_case.py'),
                          str(self.executable), str(launched[1]['evidence'])])
-        self.assertEqual(commands['performance-125'][0], str(self.root / 'bible/bin/python'))
-        self.assertEqual(commands['performance-125'][4:], ['--case', 'performance', '--scale', '1.25'])
+        self.assertEqual(commands['performance-100'][0], str(self.root / 'bible/bin/python'))
+        self.assertEqual(commands['performance-100'][4:], ['--case', 'performance', '--scale', '1.0'])
         self.assertEqual(commands['planning-150'][0], sys.executable)
         run.assert_called_once()
         self.assertEqual(run.call_args.args[0], ['defaults', 'write', '-g', 'AppleKeyboardUIMode', '-int', '2'])
         self.assertEqual(run.call_args.kwargs['env']['HOME'], homes[1])
         models.assert_called_once()
         self.assertEqual(str(models.call_args.args[1]), homes[0])
-        self.assertEqual([call.args[1] for call in leftovers.call_args_list], ['before', 'after'] * 5)
+        self.assertEqual([call.args[1] for call in leftovers.call_args_list], ['before', 'after'] * 3)
         self.assertTrue(all(str(self.executable.parents[2]) in call.args[0] for call in leftovers.call_args_list))
         summary = self.summary.read_text()
         for row in record['entries']:
             self.assertIn('| ' + row['id'] + ' |', summary)
 
     def test_lane_refuses_entries_or_plan_other_than_the_frozen_identity(self):
-        for listed in ('planning-100', 'performance-125,generationbatch,planning-100,planning-150,planning-125', ''):
+        for listed in ('planning-100', 'planning-125,performance-150,planning-100', ''):
             with self.subTest(listed=listed), self.assertRaisesRegex(ValueError, 'frozen plan'):
                 self.run_lane(2, [], {}, listed=listed)
         with self.assertRaisesRegex(ValueError, 'identity changed'):
