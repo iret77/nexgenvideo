@@ -488,6 +488,15 @@ class NativeQualificationTests(unittest.TestCase):
         first, second = plan['lanes']
         self.assertEqual([row['id'] for row in first['entries']][:1], ['filmreview-150'])
         self.assertEqual([row['id'] for row in second['entries']][:1], ['filmreview-100'])
+        self.assertEqual(sum(row['case'] == 'filmreview' for row in first['entries'] + second['entries']), 2)
+        self.assertEqual(ci.native_plan('all', 'planning', '1')['lanes'][0]['entries'],
+                         [{'id': 'planning-100', 'case': 'planning', 'scale': 1.0}])
+        self.assertEqual(ci.inner_limit('filmreview'), 2400 + ci.TEARDOWN_SECONDS)
+        import re
+        driver = (ci.ROOT / 'scripts/workspace_native_case.py').read_text()
+        scenarios = re.search(r"scenario = case if case in \{([^}]*)\}", driver).group(1)
+        self.assertEqual(set(re.findall(r"'(\w+)'", scenarios)), set(ci.DIALOG_CASES))
+        self.assertEqual(ci.entry_ceiling('filmreview'), ci.inner_limit('filmreview') + ci.ENTRY_GRACE_SECONDS + ci.MODEL_LIMIT_SECONDS)
 
     def worst_case(self):
         cases = sorted(case for case in ci.MEASURED_SECONDS if case != 'generationbatch')
@@ -529,15 +538,6 @@ class NativeQualificationTests(unittest.TestCase):
         entries = ci.selection('all', 'filmreview-150,hoststates-150')['matrix']['include']
         with patch.dict(ci.ENTRY_SECONDS, {'filmreview-150': ci.RUN_BUDGET_SECONDS}), self.assertRaises(ValueError):
             ci.split_runs(entries)
-        self.assertEqual(sum(row['case'] == 'filmreview' for row in first['entries'] + second['entries']), 2)
-        self.assertEqual(ci.native_plan('all', 'planning', '1')['lanes'][0]['entries'],
-                         [{'id': 'planning-100', 'case': 'planning', 'scale': 1.0}])
-        self.assertEqual(ci.inner_limit('filmreview'), 2400 + ci.TEARDOWN_SECONDS)
-        import re
-        driver = (ci.ROOT / 'scripts/workspace_native_case.py').read_text()
-        scenarios = re.search(r"scenario = case if case in \{([^}]*)\}", driver).group(1)
-        self.assertEqual(set(re.findall(r"'(\w+)'", scenarios)), set(ci.DIALOG_CASES))
-        self.assertEqual(ci.entry_ceiling('filmreview'), ci.inner_limit('filmreview') + ci.ENTRY_GRACE_SECONDS + ci.MODEL_LIMIT_SECONDS)
 
     def test_artifact_identity_rejects_other_source_repository_and_workflow(self):
         run = {'id': 77, 'repository': {'full_name': 'iret77/nexgenvideo'}, 'head_sha': 'a' * 40,
@@ -1460,17 +1460,17 @@ class NativeLaneRunnerTests(unittest.TestCase):
         return code, run, leftovers, models, killpg
 
     def test_lane_runs_every_entry_isolated_and_archives_each_after_failures(self):
-        self.assertEqual([row['id'] for row in self.lane(1)['entries']], ['performance-100', 'generationbatch', 'planning-150'])
-        self.assertEqual([row['id'] for row in self.lane(2)['entries']], ['performance-150', 'planning-100', 'planning-125'])
+        self.assertEqual([row['id'] for row in self.lane(1)['entries']], ['performance-100', 'generationbatch', 'planning-100'])
+        self.assertEqual([row['id'] for row in self.lane(2)['entries']], ['performance-150', 'planning-150', 'planning-125'])
         launched = []
-        code, run, leftovers, models, killpg = self.run_lane(1, launched, {'performance-100': 1, 'planning-150': 'hang'})
+        code, run, leftovers, models, killpg = self.run_lane(1, launched, {'performance-100': 1, 'planning-100': 'hang'})
         self.assertEqual(code, 1)
         publication = self.runner / 'native-lane-publication'
         record = json.loads((publication / 'lane-result.json').read_text())
         self.assertEqual((record['lane'], record['runID'], record['attempt']), (1, 77, 2))
         self.assertEqual([row['id'] for row in record['entries']], [row['id'] for row in self.lane(1)['entries']])
         self.assertEqual({row['id']: row['exitCode'] for row in record['entries']},
-                         {'performance-100': 1, 'generationbatch': 0, 'planning-150': 124})
+                         {'performance-100': 1, 'generationbatch': 0, 'planning-100': 124})
         import signal
         killpg.assert_called_once_with(4002, signal.SIGTERM)
         homes = [item['env']['HOME'] for item in launched]
@@ -1491,7 +1491,7 @@ class NativeLaneRunnerTests(unittest.TestCase):
                          str(self.executable), str(launched[1]['evidence'])])
         self.assertEqual(commands['performance-100'][0], str(self.root / 'bible/bin/python'))
         self.assertEqual(commands['performance-100'][4:], ['--case', 'performance', '--scale', '1.0'])
-        self.assertEqual(commands['planning-150'][0], sys.executable)
+        self.assertEqual(commands['planning-100'][0], sys.executable)
         run.assert_called_once()
         self.assertEqual(run.call_args.args[0], ['defaults', 'write', '-g', 'AppleKeyboardUIMode', '-int', '2'])
         self.assertEqual(run.call_args.kwargs['env']['HOME'], homes[1])
