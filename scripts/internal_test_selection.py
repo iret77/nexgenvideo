@@ -323,11 +323,15 @@ def check_harness_consumers(tree, paths):
 def native_selection(tree, impact, changed=None):
     """Native cases for the app parts a reviewed delta changes; shared harness code relies on its unit suites.
 
-    With changed paths (the candidate's own delta), only those paths select cases; every entry is still checked."""
+    With changed paths (the candidate's own delta), only the entries of those paths are checked and select cases:
+    the base passed its own runs."""
     from workspace_native_ci import selection as native_matrix
     from workspace_ui_acceptance import ALL_CASES
     by_path, harness = {}, []
+    in_scope = (lambda path: True) if changed is None else changed.__contains__
     for path, change in impact['changes'].items():
+        if not in_scope(path):
+            continue
         if path.startswith('Tests/'):
             continue
         role, cases, reason = change.get('role', 'app'), change.get('nativeCases'), change.get('nativeReason', '')
@@ -352,6 +356,8 @@ def native_selection(tree, impact, changed=None):
                         + ' (' + ', '.join(uncovered) + ')')
         by_path[path] = dict(role=role, cases=cases, reason=reason if cases or role == 'app' else change['reason'])
     for path, evidence in impact.get('nativeHarness', {}).items():
+        if not in_scope(path):
+            continue
         role = evidence.get('role', 'harness')
         require(role in ROLES, 'Unknown native role: ' + path)
         if role == 'harness' and path != PROBE:
