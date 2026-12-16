@@ -85,7 +85,7 @@ def selection(scope, case='', scale='all'):
 
 
 LANES = 2
-# Median exercise seconds per case measured in run 49534902196; they only order and balance lanes.
+# Median exercise seconds per case measured in run 49534902196, for entries without a measurement of their own.
 MEASURED_SECONDS = {'filmreview': 1611, 'hoststates': 1052, 'corefilmreview': 803, 'performance': 491,
                     'frames': 490, 'performanceroles': 369, 'storyboard': 80, 'generationbatch': 60,
                     'decisions': 40, 'planning': 37, 'aienhanced': 37, 'animatedstill': 35,
@@ -119,12 +119,37 @@ def entry_ceiling(case):
     return inner_limit(case) + ENTRY_GRACE_SECONDS + (MODEL_LIMIT_SECONDS if case in MODEL_CASES else 0)
 
 
+# Entry seconds measured with the current code: 150 % in run 49781740883, the other scales in run 49689865214.
+ENTRY_SECONDS = {'filmreview-150': 1215, 'hoststates-150': 866, 'performanceroles-150': 349,
+                 'performanceroles-100': 333, 'planning-100': 31, 'planning-125': 38, 'planning-150': 50}
+# A long case at 100 % without its own measurement: its 150 % time scaled as performanceroles measured (333 / 359).
+LONG_100_RATIO = 0.925
+# Source, build with a unit filter, runtime and qualification (run 49781740883: 15.5 min).
+CHAIN_SECONDS = 930
+# Lane runner, restore and upload around its entries (measured 2.5 to 5 min).
+LANE_OVERHEAD_SECONDS = 300
+ENTRY_OVERHEAD_SECONDS = 13
+RUN_BUDGET_SECONDS = 3600
+
+
+def entry_seconds(row):
+    """Expected seconds of one entry: its own measurement, else its case's; an unmeasured case counts with its ceiling."""
+    from workspace_ui_acceptance import LONG_CASES
+    if row['id'] in ENTRY_SECONDS:
+        return ENTRY_SECONDS[row['id']]
+    if row['case'] in LONG_CASES and row['scale'] == 1.0 and row['case'] + '-150' in ENTRY_SECONDS:
+        return round(ENTRY_SECONDS[row['case'] + '-150'] * LONG_100_RATIO)
+    if row['case'] + '-150' in ENTRY_SECONDS:
+        return ENTRY_SECONDS[row['case'] + '-150']
+    return MEASURED_SECONDS.get(row['case'], inner_limit(row['case']))
+
+
 def assign_lanes(value, count=LANES):
     rows = [dict(row) for row in value['matrix']['include']]
     if value['batch']:
         rows.append({'id': 'generationbatch', 'case': 'generationbatch', 'scale': 0})
     # Longest first onto the least loaded lane; an unmeasured case counts with its whole ceiling.
-    estimate = lambda row: MEASURED_SECONDS.get(row['case'], inner_limit(row['case']))
+    estimate = entry_seconds
     loads = [[0, number, []] for number in range(1, count + 1)]
     for row in sorted(rows, key=lambda row: (-estimate(row), row['id'])):
         lane = min(loads, key=lambda item: (item[0], item[1]))
@@ -132,6 +157,37 @@ def assign_lanes(value, count=LANES):
     return [{'lane': number, 'entries': entries, 'estimatedSeconds': load,
              'timeoutMinutes': LANE_PREPARATION_MINUTES + -(-sum(entry_ceiling(row['case']) for row in entries) // 60)}
             for load, number, entries in loads if entries]
+
+
+def run_seconds(entries, batch=False):
+    """Expected wall seconds of one run of these entries: the chain plus its longest lane, filled as the lane plan fills it."""
+    if not entries and not batch:
+        return 0
+    lanes = assign_lanes({'matrix': {'include': entries}, 'batch': batch})
+    return CHAIN_SECONDS + max(LANE_OVERHEAD_SECONDS + sum(entry_seconds(row) + ENTRY_OVERHEAD_SECONDS
+                                                           for row in lane['entries']) for lane in lanes)
+
+
+def split_runs(entries, batch=False, budget=RUN_BUDGET_SECONDS):
+    """Consecutive runs of at most the budget each, 150 % entries first; a selection within the budget stays one run.
+
+    An entry that cannot fit any run within the budget on its own fails the selection instead of producing an over-budget run."""
+    order = sorted(entries, key=lambda row: (row['scale'] != 1.5, -entry_seconds(row), row['id']))
+    if run_seconds(entries, batch) <= budget:
+        runs = [dict(entries=order, batch=batch)]
+    else:
+        # The batch runs with the first run; every later run starts only where the one before it is full.
+        runs = [dict(entries=[], batch=batch)]
+        for row in order:
+            if run_seconds(runs[-1]['entries'] + [row], runs[-1]['batch']) > budget:
+                if run_seconds([row]) > budget:
+                    raise ValueError('The native entry ' + row['id'] + ' alone exceeds the run budget')
+                runs.append(dict(entries=[], batch=False))
+            runs[-1]['entries'].append(row)
+    return [dict(run=number, entries=[row['id'] for row in run['entries']] + (['generationbatch'] if run['batch'] else []),
+                 expectedSeconds=run_seconds(run['entries'], run['batch']),
+                 expectedMinutes=round(run_seconds(run['entries'], run['batch']) / 60, 1))
+            for number, run in enumerate(runs, 1)]
 
 
 def native_plan(scope, case='', scale='all'):

@@ -486,8 +486,8 @@ class NativeQualificationTests(unittest.TestCase):
                 self.assertEqual(plan['lanes'], ci.assign_lanes(json.loads(json.dumps(plan))))
         plan = ci.native_plan('all', 'filmreview,planning')
         first, second = plan['lanes']
-        self.assertEqual([row['id'] for row in first['entries']][:1], ['filmreview-100'])
-        self.assertEqual([row['id'] for row in second['entries']][:1], ['filmreview-150'])
+        self.assertEqual([row['id'] for row in first['entries']][:1], ['filmreview-150'])
+        self.assertEqual([row['id'] for row in second['entries']][:1], ['filmreview-100'])
         self.assertEqual(sum(row['case'] == 'filmreview' for row in first['entries'] + second['entries']), 2)
         self.assertEqual(ci.native_plan('all', 'planning', '1')['lanes'][0]['entries'],
                          [{'id': 'planning-100', 'case': 'planning', 'scale': 1.0}])
@@ -497,6 +497,47 @@ class NativeQualificationTests(unittest.TestCase):
         scenarios = re.search(r"scenario = case if case in \{([^}]*)\}", driver).group(1)
         self.assertEqual(set(re.findall(r"'(\w+)'", scenarios)), set(ci.DIALOG_CASES))
         self.assertEqual(ci.entry_ceiling('filmreview'), ci.inner_limit('filmreview') + ci.ENTRY_GRACE_SECONDS + ci.MODEL_LIMIT_SECONDS)
+
+    def worst_case(self):
+        cases = sorted(case for case in ci.MEASURED_SECONDS if case != 'generationbatch')
+        return ci.selection('all', ','.join(cases))['matrix']['include']
+
+    def test_a_selection_within_the_budget_stays_one_run(self):
+        entries = ci.selection('all', 'filmreview-150,hoststates-150,performanceroles-150')['matrix']['include']
+        runs = ci.split_runs(entries)
+        self.assertEqual(len(runs), 1)
+        self.assertEqual(sorted(runs[0]['entries']), ['filmreview-150', 'hoststates-150', 'performanceroles-150'])
+        self.assertEqual(runs[0]['expectedSeconds'], ci.run_seconds(entries))
+        self.assertLessEqual(runs[0]['expectedSeconds'], ci.RUN_BUDGET_SECONDS)
+        # Chain, lane overhead and the longest lane: filmreview-150 alone against hoststates-150 and performanceroles-150.
+        self.assertEqual(runs[0]['expectedSeconds'], ci.CHAIN_SECONDS + ci.LANE_OVERHEAD_SECONDS
+                         + 866 + 349 + 2 * ci.ENTRY_OVERHEAD_SECONDS)
+
+    def test_the_layout_worst_case_splits_into_runs_within_the_budget_with_150_first(self):
+        entries = self.worst_case()
+        self.assertTrue({1.0, 1.5} <= {row['scale'] for row in entries if row['case'] in LONG_CASES})
+        self.assertGreater(ci.run_seconds(entries, True), ci.RUN_BUDGET_SECONDS)
+        runs = ci.split_runs(entries, True)
+        self.assertGreater(len(runs), 1)
+        self.assertEqual([run['run'] for run in runs], list(range(1, len(runs) + 1)))
+        by_id = {row['id']: row for row in entries}
+        for run in runs:
+            rows = [by_id[name] for name in run['entries'] if name != 'generationbatch']
+            self.assertEqual(run['expectedSeconds'], ci.run_seconds(rows, 'generationbatch' in run['entries']))
+            self.assertLessEqual(run['expectedSeconds'], ci.RUN_BUDGET_SECONDS)
+        flat = [name for run in runs for name in run['entries']]
+        self.assertEqual(sorted(flat), sorted(list(by_id) + ['generationbatch']))
+        self.assertIn('generationbatch', runs[0]['entries'])
+        scales = [by_id[name]['scale'] for name in flat if name != 'generationbatch']
+        self.assertEqual(scales, sorted(scales, key=lambda scale: scale != 1.5))
+        self.assertTrue(all(by_id[name]['scale'] == 1.5 for name in runs[0]['entries'] if name != 'generationbatch'))
+        logic = [row for row in entries if row['case'] not in LONG_CASES or row['scale'] == 1.5]
+        self.assertTrue(all(run['expectedSeconds'] <= ci.RUN_BUDGET_SECONDS for run in ci.split_runs(logic, True)))
+
+    def test_an_entry_over_the_budget_on_its_own_fails_the_split(self):
+        entries = ci.selection('all', 'filmreview-150,hoststates-150')['matrix']['include']
+        with patch.dict(ci.ENTRY_SECONDS, {'filmreview-150': ci.RUN_BUDGET_SECONDS}), self.assertRaises(ValueError):
+            ci.split_runs(entries)
 
     def test_artifact_identity_rejects_other_source_repository_and_workflow(self):
         run = {'id': 77, 'repository': {'full_name': 'iret77/nexgenvideo'}, 'head_sha': 'a' * 40,
@@ -1419,17 +1460,17 @@ class NativeLaneRunnerTests(unittest.TestCase):
         return code, run, leftovers, models, killpg
 
     def test_lane_runs_every_entry_isolated_and_archives_each_after_failures(self):
-        self.assertEqual([row['id'] for row in self.lane(1)['entries']], ['performance-100', 'generationbatch', 'planning-150'])
-        self.assertEqual([row['id'] for row in self.lane(2)['entries']], ['performance-150', 'planning-100', 'planning-125'])
+        self.assertEqual([row['id'] for row in self.lane(1)['entries']], ['performance-100', 'generationbatch', 'planning-100'])
+        self.assertEqual([row['id'] for row in self.lane(2)['entries']], ['performance-150', 'planning-150', 'planning-125'])
         launched = []
-        code, run, leftovers, models, killpg = self.run_lane(1, launched, {'performance-100': 1, 'planning-150': 'hang'})
+        code, run, leftovers, models, killpg = self.run_lane(1, launched, {'performance-100': 1, 'planning-100': 'hang'})
         self.assertEqual(code, 1)
         publication = self.runner / 'native-lane-publication'
         record = json.loads((publication / 'lane-result.json').read_text())
         self.assertEqual((record['lane'], record['runID'], record['attempt']), (1, 77, 2))
         self.assertEqual([row['id'] for row in record['entries']], [row['id'] for row in self.lane(1)['entries']])
         self.assertEqual({row['id']: row['exitCode'] for row in record['entries']},
-                         {'performance-100': 1, 'generationbatch': 0, 'planning-150': 124})
+                         {'performance-100': 1, 'generationbatch': 0, 'planning-100': 124})
         import signal
         killpg.assert_called_once_with(4002, signal.SIGTERM)
         homes = [item['env']['HOME'] for item in launched]
@@ -1450,7 +1491,7 @@ class NativeLaneRunnerTests(unittest.TestCase):
                          str(self.executable), str(launched[1]['evidence'])])
         self.assertEqual(commands['performance-100'][0], str(self.root / 'bible/bin/python'))
         self.assertEqual(commands['performance-100'][4:], ['--case', 'performance', '--scale', '1.0'])
-        self.assertEqual(commands['planning-150'][0], sys.executable)
+        self.assertEqual(commands['planning-100'][0], sys.executable)
         run.assert_called_once()
         self.assertEqual(run.call_args.args[0], ['defaults', 'write', '-g', 'AppleKeyboardUIMode', '-int', '2'])
         self.assertEqual(run.call_args.kwargs['env']['HOME'], homes[1])
