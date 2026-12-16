@@ -33,11 +33,12 @@ final class FileDialogTests: XCTestCase {
         if !condition { throw Failure(reason) }
     }
 
-    private func wait(_ reason: String, seconds: Double = 20, _ ready: () throws -> Bool) throws {
+    // Accessibility queries keep the 0.1 s pause; file handoffs from the app are cheap to poll.
+    private func wait(_ reason: String, seconds: Double = 20, poll: TimeInterval = 0.1, _ ready: () throws -> Bool) throws {
         let end = ProcessInfo.processInfo.systemUptime + seconds
         repeat {
             if try ready() { return }
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: poll))
         } while ProcessInfo.processInfo.systemUptime < end
         throw Failure(reason)
     }
@@ -192,7 +193,7 @@ final class FileDialogTests: XCTestCase {
         }
         // The supervisor starts the selected executable and retains its actual exit status.
         try Data().write(to: fixture.report.appendingPathComponent("dialog-test-ready"), options: .withoutOverwriting)
-        try wait("The supervised application was not started") { FileManager.default.fileExists(atPath: pidFile.path) }
+        try wait("The supervised application was not started", poll: 0.02) { FileManager.default.fileExists(atPath: pidFile.path) }
         let pid = try XCTUnwrap(Int32(String(contentsOf: pidFile, encoding: .utf8)))
         func isTarget() -> Bool {
             let running = NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
@@ -239,11 +240,25 @@ final class FileDialogTests: XCTestCase {
             to: fixture.report.appendingPathComponent("dialog-activation.json"), options: .withoutOverwriting)
         let steps = try scenario(fixture)
         let sheets = app.sheets.matching(identifier: "GoToWindow")
+        // Alerts or `sheets` in one query; the five properties are those `matching(identifier:)` compares.
+        let goTo = "GoToWindow"
+        let interruptions = app.descendants(matching: .any).matching(NSPredicate(
+            format: "elementType == %@ OR (elementType == %@ AND (identifier == %@ OR title == %@ OR label == %@ OR value == %@ OR placeholderValue == %@))",
+            NSNumber(value: XCUIElement.ElementType.alert.rawValue), NSNumber(value: XCUIElement.ElementType.sheet.rawValue),
+            goTo, goTo, goTo, goTo, goTo))
+        func activeTargetWithoutPathEditor(_ reason: String) throws {
+            try require(isTarget() && app.state == .runningForeground,
+                        "The intended foreground application or modal context changed; registered: [\(registrations())]")
+            if interruptions.count != 0 {
+                try activeTarget()
+                throw Failure(reason)
+            }
+        }
         for (offset, step) in steps.enumerated() {
             let index = offset + 1
             let prefix = "file-panel-\(index)-"
             func file(_ name: String) -> URL { fixture.report.appendingPathComponent(prefix + name) }
-            try wait("The expected native file panel did not appear", seconds: 1800) {
+            try wait("The expected native file panel did not appear", seconds: 1800, poll: 0.02) {
                 if FileManager.default.fileExists(atPath: file("visible.json").path) { return true }
                 if let status = exited() { throw Failure("The supervised application exited before the next panel: " + status) }
                 return false
@@ -274,8 +289,7 @@ final class FileDialogTests: XCTestCase {
             try require(receipt["pid"] as? Int == Int(pid) && receipt["step"] as? Int == index
                         && receipt["action"] as? String == action && (receipt["window"] as? Int ?? 0) > 0,
                         "The native panel does not match the fixed scenario")
-            try activeTarget()
-            try require(sheets.count == 0, "Unexpected Go to Folder sheet")
+            try activeTargetWithoutPathEditor("Unexpected Go to Folder sheet")
             if let url {
                 if isSave {
                     let names = app.textFields.matching(identifier: "saveAsNameTextField")
@@ -289,8 +303,8 @@ final class FileDialogTests: XCTestCase {
                         return name == url.lastPathComponent || name == url.deletingPathExtension().lastPathComponent
                     }
                     receipt["filename"] = url.lastPathComponent
+                    try activeTarget()
                 }
-                try activeTarget()
                 app.typeKey("g", modifierFlags: [.command, .shift])
                 let fields = sheets.descendants(matching: .textField).matching(identifier: "PathTextField")
                 try wait("Missing unique native Go to Folder editor") { sheets.count == 1 && fields.count == 1 && fields.element.isHittable }
@@ -302,17 +316,17 @@ final class FileDialogTests: XCTestCase {
                 let board = NSPasteboard.general
                 var pasteChange: Int?
                 defer { if let pasteChange, board.changeCount == pasteChange { board.clearContents() } }
-                if isSave {
-                    field.typeText(path)
-                } else {
-                    board.clearContents()
-                    try require(board.setString(path, forType: .string), "The native file path could not be copied")
-                    pasteChange = board.changeCount
-                    try activeTarget()
-                    field.typeKey("v", modifierFlags: .command)
-                }
+                board.clearContents()
+                try require(board.setString(path, forType: .string), "The native file path could not be copied")
+                pasteChange = board.changeCount
+                try activeTarget()
+                field.typeKey("v", modifierFlags: .command)
+                var shown: (any XCUIElementSnapshot)?
                 do {
-                    try wait("The native path editor shows a different value") { field.value as? String == path }
+                    try wait("The native path editor shows a different value") {
+                        shown = try? field.snapshot()
+                        return shown?.value as? String == path
+                    }
                 } catch {
                     let value = field.value
                     let failure: [String: Any] = ["pid": Int(pid), "step": index, "window": try XCTUnwrap(receipt["window"] as? Int),
@@ -321,16 +335,15 @@ final class FileDialogTests: XCTestCase {
                     try JSONSerialization.data(withJSONObject: failure).write(to: file("path-failure.json"), options: .atomic)
                     throw error
                 }
-                receipt["typed"] = try XCTUnwrap(field.value as? String)
-                receipt["pathField"] = field.identifier
-                receipt["pathInput"] = isSave ? "typeText" : "commandV"
+                let editor = try XCTUnwrap(shown)
+                receipt["typed"] = try XCTUnwrap(editor.value as? String)
+                receipt["pathField"] = editor.identifier
+                receipt["pathInput"] = "commandV"
                 field.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
                 try wait("The Go to Folder editor did not close") { sheets.count == 0 }
             }
             try JSONSerialization.data(withJSONObject: receipt).write(to: file("input.json"), options: .atomic)
-            try wait("The app did not observe the expected selection") { FileManager.default.fileExists(atPath: file("observed").path) }
-            try activeTarget()
-            try require(sheets.count == 0, "The path editor is still open")
+            try wait("The app did not observe the expected selection", poll: 0.02) { FileManager.default.fileExists(atPath: file("observed").path) }
             if !isSave {
                 let observed = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file("observed"))) as? [String: Any])
                 let panelNumber = try XCTUnwrap(receipt["window"] as? Int)
@@ -342,8 +355,7 @@ final class FileDialogTests: XCTestCase {
                 } else {
                     try require(observed["selected"] == nil && receipt["typed"] == nil, "Unexpected input for Cancel")
                 }
-                try activeTarget()
-                try require(sheets.count == 0, "A new path editor appeared before the file panel action")
+                try activeTargetWithoutPathEditor("A path editor is open before the file panel action")
                 let windows = try XCTUnwrap(CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                                                        kCGNullWindowID) as? [[String: Any]])
                 let targetWindows = windows.filter {
@@ -360,6 +372,7 @@ final class FileDialogTests: XCTestCase {
                 try require(current, "The observed file panel is no longer the frontmost target window")
                 continue
             }
+            try activeTargetWithoutPathEditor("The path editor is still open")
             let buttons = app.windows.descendants(matching: .button)
             func visibleButtons() -> [XCUIElement] {
                 buttons.matching(identifier: "Save").allElementsBoundByIndex.filter { $0.isEnabled && $0.isHittable }
