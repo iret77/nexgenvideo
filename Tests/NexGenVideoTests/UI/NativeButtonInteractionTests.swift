@@ -2962,6 +2962,23 @@ extension NativePointerInteractionTests {
         restarted.reset()
         #expect(restarted.observe(sample([], at: target), at: 0.31) == .wait(Settling.changing))
         #expect(restarted.observe(sample([], at: target), at: 0.6) == .settled)
+
+        // Two unchanged display cycles without a layer animation settle early; an animation keeps the 0.25 s window.
+        func quiet(_ samples: [(TimeInterval, Settling.Sample)]) -> [Settling.Decision] {
+            var settling = Settling()
+            return samples.map { settling.observe($0.1, at: $0.0, displayFrame: 1.0 / 60) }
+        }
+        #expect(quiet([(0, sample([], at: target)), (0.02, sample([], at: target)), (0.034, sample([], at: target))])
+                == [.wait(Settling.changing), .wait(Settling.changing), .settled])
+        var animated = sample([], at: target)
+        animated.animating = true
+        #expect(quiet([(0, animated), (0.05, animated), (0.2, animated), (0.25, animated)])
+                == [.wait(Settling.changing), .wait(Settling.changing), .wait(Settling.changing), .settled])
+        #expect(quiet([(0, animated), (0.05, sample([], at: target)), (0.07, sample([], at: target)), (0.084, sample([], at: target))])
+                == [.wait(Settling.changing), .wait(Settling.changing), .wait(Settling.changing), .settled])
+        #expect(quiet([(0, sample([], at: target)), (0.02, sample([], at: target, clipped: true)), (0.04, sample([], at: target))])
+                == [.wait(Settling.changing), .wait(Settling.changing), .wait(Settling.changing)])
+        #expect(quiet([(0, sample([], at: sheet)), (0.04, sample([], at: sheet))]).last == .covered(sheet))
     }
 
     @MainActor private final class ClosingWindow: NSWindow {

@@ -135,6 +135,7 @@ final class ProductionVisualSourcesDriver {
         let began = ProcessInfo.processInfo.systemUptime
         var deadline = began + settleLimit
         var settling = NativeInputSettling()
+        let displayFrame = NativeInputSettling.displayFrame(of: target)
         var reveals: [[String: Any]] = []
         // Time spent sampling, so the settle can be attributed to the driver or to the app.
         var sampleSeconds = 0.0
@@ -149,7 +150,7 @@ final class ProductionVisualSourcesDriver {
         func evidence() -> [String: Any] {
             var value: [String: Any] = ["id": label, "window": target.windowNumber, "verdict": verdict, "lastWait": lastWait,
                 "waitedSeconds": ProcessInfo.processInfo.systemUptime - began, "samples": settling.samples,
-                "sampleSeconds": sampleSeconds,
+                "sampleSeconds": sampleSeconds, "displayFrame": displayFrame, "quiet": settling.quiet,
                 "stableSeconds": settling.stableFor, "changes": settling.changes, "reveals": reveals]
             if verdict != "settled" || settling.changes > 0 || !reveals.isEmpty {
                 value["transitions"] = settling.transitions
@@ -159,7 +160,7 @@ final class ProductionVisualSourcesDriver {
         }
         while verdict.isEmpty {
             let now = ProcessInfo.processInfo.systemUptime
-            switch settling.observe(sample, at: now) {
+            switch settling.observe(sample, at: now, displayFrame: displayFrame) {
             case .settled:
                 if ready?() ?? true { verdict = "settled" } else if now >= deadline { verdict = "unready" } else { lastWait = "target readiness" }
             case .reveal:
@@ -220,6 +221,11 @@ final class ProductionVisualSourcesDriver {
                 sample.geometry = [root.bounds, view.convert(view.bounds, to: root)]
                     + NativeAcceptancePointer.ClipGeometry.ancestors(of: view).flatMap { [$0.bounds, $0.probeFrame, $0.documentFrame ?? .null] }
                 sample.clipped = !fullyVisible(view, root: root)
+                var animated: NSView? = view
+                while let current = animated, !sample.animating {
+                    sample.animating = (current === view || current is NSClipView) && current.layer?.animationKeys()?.isEmpty == false
+                    animated = current.superview
+                }
                 if point == nil {
                     let local = NSPoint(x: view.bounds.minX + view.bounds.width * fraction.x,
                                         y: view.bounds.minY + view.bounds.height * fraction.y)
@@ -2230,12 +2236,15 @@ final class ProductionVisualSourcesDriver {
 
     func capture(_ label: String, target: NSWindow) throws {
         guard let content = target.contentView else { throw GateBlocked("No native window image is available.") }
+        let began = ProcessInfo.processInfo.systemUptime
         content.layoutSubtreeIfNeeded(); target.displayIfNeeded()
         let filename = name + "-" + String(screenshots.count) + "-" + label + ".png"
         guard WorkspaceUIAcceptance.snapshot(content, at: output.appendingPathComponent(filename)) else {
             throw GateBlocked("Could not capture the actual native window: " + label)
         }
-        screenshots.append(filename); try persist()
+        screenshots.append(filename)
+        screenshotUptimes.append([began, ProcessInfo.processInfo.systemUptime])
+        try persist()
     }
 
     func failure(_ error: Error) {
@@ -2256,7 +2265,7 @@ final class ProductionVisualSourcesDriver {
 
     func record(_ label: String, fields: [String: Any]) throws {
         stage = label
-        interactions.append(["kind": "verified-state", "label": label, "evidence": fields])
+        interactions.append(["kind": "verified-state", "label": label, "uptime": ProcessInfo.processInfo.systemUptime, "evidence": fields])
         try persist()
     }
 
@@ -2265,6 +2274,7 @@ final class ProductionVisualSourcesDriver {
 
     private var journal: NativeProgressJournal?
     private var journaled = 0, journaledScreenshots = 0
+    private var screenshotUptimes: [[TimeInterval]] = []
     private var journaledField: NSDictionary?, journaledDiagnostic: String?
 
     // An interaction changed in place is journaled again from its index.
@@ -2281,8 +2291,12 @@ final class ProductionVisualSourcesDriver {
             try journal.write(value)
         } else {
             let from = min(journaled, interactions.count), field = latestField as NSDictionary
-            var line: [String: Any] = ["stage": stage, "from": from, "interactions": Array(interactions[from...])]
-            if journaledScreenshots < screenshots.count { line["screenshots"] = Array(screenshots[journaledScreenshots...]) }
+            var line: [String: Any] = ["stage": stage, "uptime": ProcessInfo.processInfo.systemUptime, "from": from,
+                                       "interactions": Array(interactions[from...])]
+            if journaledScreenshots < screenshots.count {
+                line["screenshots"] = Array(screenshots[journaledScreenshots...])
+                line["screenshotUptimes"] = Array(screenshotUptimes[journaledScreenshots...])
+            }
             if journaledField?.isEqual(field) != true { line["latestField"] = latestField }
             if journaledDiagnostic != summary { line["diagnostic"] = summary }
             try journal.append(JSONSerialization.data(withJSONObject: line) + Data([10]), value: value)
@@ -3712,6 +3726,8 @@ struct NativeInputSettling {
         var probe: ObjectIdentifier?
         var geometry: [CGRect] = []
         var clipped = false
+        // A layer animation on the target or a clip ancestor moves what is shown while its frame stays put.
+        var animating = false
 
         var leavingCover: Int? {
             guard let covering = pointWindow, covering != targetWindow, pointWindowOwned,
@@ -3729,7 +3745,7 @@ struct NativeInputSettling {
             return ["windows": listed,
                     "targetWindow": targetWindow, "targetFrame": rect(targetFrame), "targetActive": targetActive,
                     "windowAtPoint": pointWindow ?? -1, "windowAtPointOwned": pointWindowOwned,
-                    "probeFound": probe != nil, "geometry": geometry.map(rect), "clipped": clipped]
+                    "probeFound": probe != nil, "geometry": geometry.map(rect), "clipped": clipped, "animating": animating]
         }
     }
 
@@ -3742,7 +3758,9 @@ struct NativeInputSettling {
         case missing
     }
 
+    // Sufficient on its own as before, so a target whose layer animates without end still settles instead of timing out.
     static let stableSeconds: TimeInterval = 0.25
+    static let quietDisplayCycles = 2.0
     static let limitSeconds: TimeInterval = 10
     static let revealLimit = 2
     static let leavingCover = "a closing window of this app covers the input point"
@@ -3754,14 +3772,21 @@ struct NativeInputSettling {
     private(set) var samples = 0
     private(set) var changes = 0
     private(set) var stableFor: TimeInterval = 0
+    private(set) var quiet = false
     private(set) var transitions: [[String: Any]] = []
+
+    @MainActor static func displayFrame(of window: NSWindow) -> TimeInterval {
+        1 / Double(max(window.screen?.maximumFramesPerSecond ?? 60, 1))
+    }
 
     mutating func reset() {
         previous = nil
         stableFor = 0
+        quiet = false
     }
 
-    mutating func observe(_ sample: Sample, at now: TimeInterval) -> Decision {
+    /// Without a display frame only the 0.25 s window settles; with one, so does an unchanged, unanimated sample over two cycles.
+    mutating func observe(_ sample: Sample, at now: TimeInterval, displayFrame: TimeInterval? = nil) -> Decision {
         samples += 1
         if let previous, previous == sample {
             stableFor = now - stableSince
@@ -3779,7 +3804,8 @@ struct NativeInputSettling {
             reportedCover = covering
             return .wait(Self.leavingCover)
         }
-        guard stableFor >= Self.stableSeconds else { return .wait(Self.changing) }
+        quiet = displayFrame.map { !sample.animating && stableFor >= Self.quietDisplayCycles * $0 } ?? false
+        guard quiet || stableFor >= Self.stableSeconds else { return .wait(Self.changing) }
         if sample.probeExpected && sample.probe == nil { return .missing }
         if let covering = sample.pointWindow, covering != sample.targetWindow { return .covered(covering) }
         if !sample.targetActive { return .inactive }
