@@ -498,7 +498,7 @@ final class ProductionVisualSourcesDriver {
         // A lazy stack drops a row a step scrolled past; its last document frame stays the target of the next step.
         var lost: (scroll: NSScrollView, document: NSView, frame: NSRect)?
         var windowSettle: [String: Any]?, unreportedSettle: [String: Any]?
-        var awaitedLayout = false
+        var awaitedLayout = false, awaitedRow = false
         for _ in 0..<45 {
             root.layoutSubtreeIfNeeded()
             let view = probe(id, in: target)
@@ -532,6 +532,12 @@ final class ProductionVisualSourcesDriver {
             let vertical = frame.maxY > clip.bounds.maxY || frame.minY < clip.bounds.minY
             let horizontal = !vertical && (frame.maxX > clip.bounds.maxX || frame.minX < clip.bounds.minX)
             let distance = vertical ? frame.midY - clip.bounds.midY : frame.midX - clip.bounds.midX
+            // The lazy stack dropped the row while its last frame already lies in the viewport: wait until it lays the row out again.
+            if view == nil, !vertical, !horizontal, !awaitedRow {
+                awaitedRow = true
+                try await wait("lay out the revealed row of " + id) { self.probe(id, in: target) != nil }
+                continue
+            }
             guard distance.isFinite, vertical || horizontal else {
                 let targetInWindow: [Double] = view.map { rect($0.convert($0.bounds, to: nil)) } ?? []
                 try record("unreachable scroll target", fields: ["id": id, "window": target.windowNumber,
