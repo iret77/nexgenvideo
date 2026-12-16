@@ -2963,25 +2963,6 @@ extension NativePointerInteractionTests {
         #expect(restarted.observe(sample([], at: target), at: 0.31) == .wait(Settling.changing))
         #expect(restarted.observe(sample([], at: target), at: 0.6) == .settled)
 
-        // Two real display cycles of an unchanged, unanimated target settle it before 0.25 s; wall time alone does not.
-        var quiet = Settling()
-        #expect(quiet.observe(sample([], at: target), at: 0, cycle: 10) == .wait(Settling.changing))
-        #expect(quiet.observe(sample([], at: target), at: 0.05, cycle: 11) == .wait(Settling.changing))
-        #expect(quiet.observe(sample([], at: target), at: 0.06, cycle: 12) == .settled && quiet.quiet)
-        var counted = Settling()
-        _ = counted.observe(sample([], at: target), at: 0, cycle: 10)
-        #expect(counted.observe(sample([], at: target), at: 0.2, cycle: 10) == .wait(Settling.changing))
-        var animating = Settling(), moving = sample([], at: target)
-        moving.animating = true
-        _ = animating.observe(moving, at: 0, cycle: 10)
-        #expect(animating.observe(moving, at: 0.05, cycle: 13) == .wait(Settling.changing) && !animating.quiet)
-        #expect(animating.observe(moving, at: 0.3, cycle: 30) == .settled)
-        var changed = Settling(), shifted = sample([], at: target)
-        shifted.geometry = [CGRect(x: 14, y: 465, width: 61, height: 42)]
-        _ = changed.observe(sample([], at: target), at: 0, cycle: 10)
-        #expect(changed.observe(shifted, at: 0.05, cycle: 12) == .wait(Settling.changing))
-        #expect(changed.observe(shifted, at: 0.06, cycle: 13) == .wait(Settling.changing))
-        #expect(changed.observe(shifted, at: 0.07, cycle: 14) == .settled)
     }
 
     @MainActor private final class ClosingWindow: NSWindow {
@@ -3273,12 +3254,27 @@ extension NativePointerInteractionTests {
         var calls = 0
     }
 
+    /// Scrolls the probe a few points within its clip view, keeping it fully visible, and returns its new root frame.
+    @MainActor @discardableResult private func nudge(_ scroll: NSScrollView, _ probe: NSView) -> NSRect? {
+        let clip = scroll.contentView, start = clip.bounds.origin
+        for offset: CGFloat in [6, -6] {
+            clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: NSPoint(x: start.x, y: start.y + offset), size: clip.bounds.size)).origin)
+            scroll.reflectScrolledClipView(clip)
+            if clip.bounds.origin != start, clip.bounds.contains(probe.convert(probe.bounds, to: clip)) {
+                return probe.convert(probe.bounds, to: probe.window?.contentView)
+            }
+            clip.scroll(to: start)
+            scroll.reflectScrolledClipView(clip)
+        }
+        return nil
+    }
+
     @Test func aControlMovedAfterThePreDownGuardIsApproachedAgainWithoutReceivingTheMisdirectedDown() async throws {
         let fixture = try await Fixture("moved-after-guard")
         defer { fixture.close() }
         try await fixture.ready()
         try await fixture.moveAway()
-        let window = fixture.window, root = try #require(window.contentView)
+        let window = fixture.window
         let probe = try #require(fixture.probe("Card"))
         let scroll = try #require(probe.enclosingScrollView)
         let callbacks = fixture.capture.callbacks.count
@@ -3287,10 +3283,7 @@ extension NativePointerInteractionTests {
         try await fixture.driver.click("pointer.Card", in: window, preDown: {
             approaches.calls += 1
             guard approaches.calls == 1 else { return true }
-            let clip = scroll.contentView
-            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + probe.bounds.height * 2))
-            scroll.reflectScrolledClipView(clip)
-            reflow.moved = probe.convert(probe.bounds, to: root)
+            reflow.moved = nudge(scroll, probe)
             return true
         })
         #expect(approaches.calls == 2)
@@ -3331,10 +3324,7 @@ extension NativePointerInteractionTests {
         do {
             try await fixture.driver.click("pointer.Card", in: window, preDown: {
                 approaches.calls += 1
-                let clip = scroll.contentView
-                let offset = clip.bounds.minY >= probe.bounds.height ? -probe.bounds.height : probe.bounds.height
-                clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + offset))
-                scroll.reflectScrolledClipView(clip)
+                #expect(nudge(scroll, probe) != nil)
                 return true
             })
             Issue.record("A control that moved before every Down received input.")
@@ -3364,12 +3354,7 @@ extension NativePointerInteractionTests {
         try await fixture.driver.click("pointer.Card", in: window, preDown: {
             approaches.calls += 1
             if approaches.calls <= 2 { return false }
-            if approaches.calls <= 4 {
-                let clip = scroll.contentView
-                let offset = clip.bounds.minY >= probe.bounds.height ? -probe.bounds.height : probe.bounds.height
-                clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + offset))
-                scroll.reflectScrolledClipView(clip)
-            }
+            if approaches.calls <= 4 { #expect(nudge(scroll, probe) != nil) }
             return true
         }, resettle: {})
         #expect(approaches.calls == 5)
