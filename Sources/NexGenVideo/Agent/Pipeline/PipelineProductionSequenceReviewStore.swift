@@ -93,10 +93,11 @@ enum PipelineProductionSequenceReviewStore {
                   resolver.projectHome == home, let root = DataRootResolver.dataRoot(of: home) else { throw changed() }
             let frozen = resolver.snapshot()
             let current = try await background {
-                let original = try readInputs(dataRoot: root, timeline: timeline, resolver: originalResolver)
+                let assembly = try PipelineProductionAssemblyWriter.verifyCurrent(dataRoot: root)
+                let original = try readInputs(dataRoot: root, timeline: timeline, resolver: originalResolver, assembly: assembly)
                 guard original == expected else { throw changed() }
                 try requireSourceSnapshots(expected.sources, dataRoot: root)
-                return try readInputs(dataRoot: root, timeline: timeline, resolver: frozen, sourceOrigins: expected.sources)
+                return try readInputs(dataRoot: root, timeline: timeline, resolver: frozen, sourceOrigins: expected.sources, assembly: assembly)
             }
             guard current == expected else { throw changed() }
         }
@@ -347,8 +348,10 @@ enum PipelineProductionSequenceReviewStore {
         editor.onPipelineChanged?()
     }
 
-    nonisolated static func requireCurrent(dataRoot: URL, timeline: Timeline, resolver: MediaResolver? = nil) throws -> ProductionSequenceReviewV2 {
-        try requireCurrent(dataRoot: dataRoot, timeline: timeline, resolver: resolver, rejectBlocking: true)
+    /// `assembly` is the caller's verification from the same synchronous checkpoint; nil verifies here.
+    nonisolated static func requireCurrent(dataRoot: URL, timeline: Timeline, resolver: MediaResolver? = nil,
+                                           assembly: PipelineProductionAssemblyWriter.Verified? = nil) throws -> ProductionSequenceReviewV2 {
+        try requireCurrent(dataRoot: dataRoot, timeline: timeline, resolver: resolver, rejectBlocking: true, assembly: assembly)
     }
 
     nonisolated static func artifactReference(dataRoot: URL) throws -> CanonicalArtifactReferenceV1 {
@@ -409,9 +412,10 @@ enum PipelineProductionSequenceReviewStore {
     }
 
     nonisolated private static func requireCurrent(dataRoot: URL, timeline: Timeline, resolver: MediaResolver?,
-                                                  rejectBlocking: Bool, sourceOrigins: [SourceSnapshot]? = nil) throws -> ProductionSequenceReviewV2 {
+                                                  rejectBlocking: Bool, sourceOrigins: [SourceSnapshot]? = nil,
+                                                  assembly: PipelineProductionAssemblyWriter.Verified? = nil) throws -> ProductionSequenceReviewV2 {
         guard let resolver else { throw GateBlocked("Restore the current film's media before validating its native review.") }
-        let inputs = try readInputs(dataRoot: dataRoot, timeline: timeline, resolver: resolver, sourceOrigins: sourceOrigins)
+        let inputs = try readInputs(dataRoot: dataRoot, timeline: timeline, resolver: resolver, sourceOrigins: sourceOrigins, assembly: assembly)
         let bytes = try Data(contentsOf: ProjectLocalFile.resolve(ProductionSequenceReviewV2.relativePath, dataRoot: dataRoot))
         return try requireReview(bytes: bytes, inputs: inputs, dataRoot: dataRoot, rejectBlocking: rejectBlocking)
     }
@@ -488,7 +492,8 @@ enum PipelineProductionSequenceReviewStore {
         }
     }
 
-    nonisolated private static func readInputs(dataRoot: URL, timeline: Timeline, resolver: MediaResolver, sourceOrigins: [SourceSnapshot]? = nil) throws -> Inputs {
+    nonisolated private static func readInputs(dataRoot: URL, timeline: Timeline, resolver: MediaResolver, sourceOrigins: [SourceSnapshot]? = nil,
+                                               assembly verifiedAssembly: PipelineProductionAssemblyWriter.Verified? = nil) throws -> Inputs {
         let home = FrameInventory.projectHome(of: dataRoot)
         guard let trusted = resolver.trustedProductionDeclaration else { throw GateBlocked("Reopen the project to restore its trusted production workflow.") }
         _ = try ProjectPackGate.requireMutation(projectURL: home, declaredPack: trusted.packName,
@@ -501,11 +506,12 @@ enum PipelineProductionSequenceReviewStore {
         guard let lineage = try PhaseContractRuntime.lineageProvider(workflow: workflow, phase: "render", registry: registry) else { throw changed() }
         try PipelineLineageStore.requireCurrent(phase: "render", snapshot: lineage(dataRoot), dataRoot: dataRoot)
         let projection = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot)
-        let assembly = try PipelineProductionAssemblyWriter.requireCurrent(dataRoot: dataRoot)
+        let verified = try verifiedAssembly ?? PipelineProductionAssemblyWriter.verifyCurrent(dataRoot: dataRoot)
+        let assembly = verified.proof
         let mediaIDs = Set(timeline.tracks.flatMap(\.clips).filter { $0.mediaType != .text }.map(\.mediaRef))
         let urls = resolver.expectedURLMap(for: mediaIDs)
         let sourceFence = try SourceFileFence.capture(Array(urls.values))
-        try PipelineProductionAssemblyWriter.requireExportTimeline(dataRoot: dataRoot, timeline: timeline, mediaURLs: urls)
+        try PipelineProductionAssemblyWriter.requireExportTimeline(verified, dataRoot: dataRoot, timeline: timeline, mediaURLs: urls)
         let board = try PlanningWriterIO.storyboard(dataRoot: dataRoot)
         let output = try ProductionPlanAssemblyV1.outputInterval(proof: assembly, timing: board.timing)
         let frameRate = Int64(timeline.fps).multipliedReportingOverflow(by: assembly.timebase.fpsDenominator)
@@ -515,7 +521,7 @@ enum PipelineProductionSequenceReviewStore {
         let outputEndFrame = startFrame.addingReportingOverflow(Int64(frames))
         guard !outputEndFrame.overflow, let firstFrame = Int(exactly: startFrame),
               let endFrame = Int(exactly: outputEndFrame.partialValue) else { throw changed() }
-        var refs = try PipelineProductionAssemblyWriter.artifactReferences(dataRoot: dataRoot)
+        var refs = verified.references
         let musicRequirements: [ProductionMusicCoverageRequirementV2]
         if workflow.packID == "musicvideo" {
             let music = try MusicvideoProductionExtensionStoreV2.requireCurrent(projection: projection, dataRoot: dataRoot)
