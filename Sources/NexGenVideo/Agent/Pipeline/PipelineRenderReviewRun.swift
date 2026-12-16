@@ -41,6 +41,8 @@ final class PipelineRenderReviewRun {
     private var preparationTask: Task<Proposal, Error>?
     @ObservationIgnored private var registry: AgentReviewChildRegistry?
     @ObservationIgnored private var activeRunID: UUID?
+    // The last snapshot check that a full capture verified during the active run.
+    @ObservationIgnored private var verifiedSnapshot: (runID: UUID, check: PipelineRenderReviewSnapshotCheck)?
     @ObservationIgnored private var automaticStartAttempted = false
 
     var isPreparingInputs: Bool { preparationTask != nil || preparationID != nil }
@@ -257,9 +259,10 @@ final class PipelineRenderReviewRun {
             guard state == .running, activeRunID == initialJournal.runID else { throw CancellationError() }
             if let grant, !editor.phaseSpendApproval.isActive(grant, editor: editor) { throw PhaseSpendApprovalEnded() }
         }
+        verifiedSnapshot = nil
         defer {
             editor.pipelinePhaseRunCoordinator.endMutation(projectRoot: root, id: binding.mutationLeaseID)
-            task = nil; activeRunID = nil; self.registry = nil
+            task = nil; activeRunID = nil; self.registry = nil; verifiedSnapshot = nil
             editor.onPipelineChanged?()
         }
         do {
@@ -353,6 +356,31 @@ final class PipelineRenderReviewRun {
         try check.requireCurrent()
     }
 
+    /// Within one run, a check that a full capture verified is reused while it provably still holds; otherwise the full
+    /// capture runs as before, with the same errors, and becomes the verified check.
+    private func checkSnapshot(_ snapshot: PipelineRenderReviewWriter.Snapshot, root: URL, runID: UUID,
+                               revalidate: @MainActor @Sendable () throws -> Void) async throws {
+        if let verified = verifiedSnapshot, verified.runID == runID {
+            let check = verified.check
+            let proving = Task.detached(priority: .userInitiated) { check.stillHolds(snapshot, root: root) }
+            let holds = await withTaskCancellationHandler { await proving.value } onCancel: { proving.cancel() }
+            try Task.checkCancellation()
+            if holds {
+                try revalidate()
+                try check.requireCurrent(excludingRunProgress: true)
+                return
+            }
+        }
+        verifiedSnapshot = nil
+        let checking = Task.detached(priority: .userInitiated) {
+            try PipelineRenderReviewSnapshotCheck.capture(snapshot, root: root)
+        }
+        let check = try await withTaskCancellationHandler { try await checking.value } onCancel: { checking.cancel() }
+        try revalidate()
+        try check.requireCurrent()
+        verifiedSnapshot = (runID, check)
+    }
+
     private func child(kind: AgentReviewChildKind, pageID: String, itemIDs: [String], shotIDs: [String],
                        sources: [CanonicalArtifactReferenceV1], summary: PipelineRenderReviewSummary.Context?,
                        prepared: Prepared, binding: AgentReviewChildBinding,
@@ -362,7 +390,8 @@ final class PipelineRenderReviewRun {
                        validate: @escaping @MainActor @Sendable () throws -> Void) async throws -> CanonicalArtifactReferenceV1 {
         try validate()
         let root = binding.dataRoot
-        try await Self.checkSnapshot(prepared.manifest.snapshot, root: root, revalidate: validate)
+        let runID = journal.runID
+        try await checkSnapshot(prepared.manifest.snapshot, root: root, runID: runID, revalidate: validate)
         for reference in journal.children {
             let page = try PipelineRenderReviewRunStore.read(PipelineRenderReviewRunReceipt.Page.self, reference, dataRoot: root)
             guard page.submission.pageID == pageID else { continue }
@@ -398,7 +427,7 @@ final class PipelineRenderReviewRun {
                     let result = try await withTaskCancellationHandler { try await reading.value } onCancel: { reading.cancel() }
                     try validate()
                     try editor.agentService.reviewChildRegistry.requireCurrent(evidence)
-                    try await Self.checkSnapshot(manifest.snapshot, root: root, revalidate: validate)
+                    try await self.checkSnapshot(manifest.snapshot, root: root, runID: runID, revalidate: validate)
                     try editor.agentService.reviewChildRegistry.requireCurrent(evidence)
                     let images: [PipelineRenderReviewRunReceipt.DeliveredImage]
                     if kind == .page {
@@ -431,7 +460,7 @@ final class PipelineRenderReviewRun {
                     shotIDs: Set(shotIDs), references: manifest.snapshot.references, kind: kind)
                 try validate()
                 try editor.agentService.reviewChildRegistry.requireCurrent(evidence)
-                try await Self.checkSnapshot(manifest.snapshot, root: root, revalidate: validate)
+                try await self.checkSnapshot(manifest.snapshot, root: root, runID: runID, revalidate: validate)
                 try editor.agentService.reviewChildRegistry.requireCurrent(evidence)
                 let page = PipelineRenderReviewRunReceipt.Page(schema: "render-review-child-page/v2", authorization: authorizationReference,
                     delivery: delivery, submission: submission, writeEvidence: evidence)
@@ -446,7 +475,7 @@ final class PipelineRenderReviewRun {
                 if progress.stage == .stopping { self.currentStage = "Finish review context" }
             })
         try validate()
-        try await Self.checkSnapshot(manifest.snapshot, root: root, revalidate: validate)
+        try await self.checkSnapshot(manifest.snapshot, root: root, runID: runID, revalidate: validate)
         guard let reference = receipts.page, receipts.journal.modelID == completion.modelID else {
             throw GateBlocked("The completed review context has no exact model receipt.")
         }
