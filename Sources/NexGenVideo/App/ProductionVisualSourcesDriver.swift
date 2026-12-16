@@ -864,6 +864,7 @@ final class ProductionVisualSourcesDriver {
                 try persist()
             } catch let error as GateBlocked where resettle != nil && error == NativeAcceptancePointer.actionNotReady {
                 refused.append(["attempt": refused.count + 1, "refusal": "actionReady", "interactions": Array(interactions[start...])])
+                amended(start)
                 interactions.removeSubrange(start...)
                 guard ProcessInfo.processInfo.systemUptime - began < NativeAcceptancePointer.reapproachLimitSeconds else {
                     interactions.append(["kind": "pointer-refused", "id": id, "refusedApproaches": refused])
