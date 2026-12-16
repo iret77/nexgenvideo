@@ -2962,6 +2962,26 @@ extension NativePointerInteractionTests {
         restarted.reset()
         #expect(restarted.observe(sample([], at: target), at: 0.31) == .wait(Settling.changing))
         #expect(restarted.observe(sample([], at: target), at: 0.6) == .settled)
+
+        // Two real display cycles of an unchanged, unanimated target settle it before 0.25 s; wall time alone does not.
+        var quiet = Settling()
+        #expect(quiet.observe(sample([], at: target), at: 0, cycle: 10) == .wait(Settling.changing))
+        #expect(quiet.observe(sample([], at: target), at: 0.05, cycle: 11) == .wait(Settling.changing))
+        #expect(quiet.observe(sample([], at: target), at: 0.06, cycle: 12) == .settled && quiet.quiet)
+        var counted = Settling()
+        _ = counted.observe(sample([], at: target), at: 0, cycle: 10)
+        #expect(counted.observe(sample([], at: target), at: 0.2, cycle: 10) == .wait(Settling.changing))
+        var animating = Settling(), moving = sample([], at: target)
+        moving.animating = true
+        _ = animating.observe(moving, at: 0, cycle: 10)
+        #expect(animating.observe(moving, at: 0.05, cycle: 13) == .wait(Settling.changing) && !animating.quiet)
+        #expect(animating.observe(moving, at: 0.3, cycle: 30) == .settled)
+        var changed = Settling(), shifted = sample([], at: target)
+        shifted.geometry = [CGRect(x: 14, y: 465, width: 61, height: 42)]
+        _ = changed.observe(sample([], at: target), at: 0, cycle: 10)
+        #expect(changed.observe(shifted, at: 0.05, cycle: 12) == .wait(Settling.changing))
+        #expect(changed.observe(shifted, at: 0.06, cycle: 13) == .wait(Settling.changing))
+        #expect(changed.observe(shifted, at: 0.07, cycle: 14) == .settled)
     }
 
     @MainActor private final class ClosingWindow: NSWindow {
@@ -3249,7 +3269,11 @@ extension NativePointerInteractionTests {
         var moved: NSRect?
     }
 
-    @Test func aControlMovedAfterThePreDownGuardNeverReceivesTheDown() async throws {
+    @MainActor private final class Approaches {
+        var calls = 0
+    }
+
+    @Test func aControlMovedAfterThePreDownGuardIsApproachedAgainWithoutReceivingTheMisdirectedDown() async throws {
         let fixture = try await Fixture("moved-after-guard")
         defer { fixture.close() }
         try await fixture.ready()
@@ -3258,33 +3282,103 @@ extension NativePointerInteractionTests {
         let probe = try #require(fixture.probe("Card"))
         let scroll = try #require(probe.enclosingScrollView)
         let callbacks = fixture.capture.callbacks.count
-        let reflow = LateReflow()
-        // Reproduces a host reflow that lands after the guard passed and before AppKit dispatches the press.
-        do {
-            try await fixture.driver.click("pointer.Card", in: window, preDown: {
-                let clip = scroll.contentView
-                clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + probe.bounds.height * 2))
-                scroll.reflectScrolledClipView(clip)
-                reflow.moved = probe.convert(probe.bounds, to: root)
-                return true
-            })
-            Issue.record("A control that moved after the pre-Down guard let its old point receive the press.")
-        } catch {
-            #expect((error as? GateBlocked)?.message == "The verified control moved before AppKit dispatched the Down.")
-        }
-        let input = try fixture.input("Card")
-        let refusal = try #require(input["downTargetRefusal"] as? [String: Any])
-        let original = try #require((input["preDownGuard"] as? [String: Any])?["originalTarget"] as? [String: Any])
+        let reflow = LateReflow(), approaches = Approaches()
+        // Reproduces a host reflow that lands after the guard passed and before AppKit dispatches the press, once.
+        try await fixture.driver.click("pointer.Card", in: window, preDown: {
+            approaches.calls += 1
+            guard approaches.calls == 1 else { return true }
+            let clip = scroll.contentView
+            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + probe.bounds.height * 2))
+            scroll.reflectScrolledClipView(clip)
+            reflow.moved = probe.convert(probe.bounds, to: root)
+            return true
+        })
+        #expect(approaches.calls == 2)
+        let pointer = try #require(fixture.driver.interactions.last { $0["id"] as? String == "pointer.Card" && $0["kind"] as? String == "pointer" })
+        #expect(pointer["movedApproaches"] as? Int == 1 && pointer["readinessApproaches"] as? Int == 0)
+        let refused = try #require(pointer["refusedApproaches"] as? [[String: Any]])
+        #expect(refused.count == 1 && refused[0]["refusal"] as? String == "moved" && refused[0]["stage"] as? String == "Down dispatch")
+        let first = try #require((refused[0]["interactions"] as? [[String: Any]])?.last { $0["kind"] as? String == "pointer" })
+        let firstInput = try #require(first["nativeInput"] as? [String: Any])
+        let refusal = try #require(firstInput["downTargetRefusal"] as? [String: Any])
+        let original = try #require((firstInput["preDownGuard"] as? [String: Any])?["originalTarget"] as? [String: Any])
         let moved = try #require(reflow.moved)
         #expect((refusal["comparisons"] as? [String: Bool])?["probeFrame"] == false)
+        #expect((refusal["comparisons"] as? [String: Bool])?["probeInWindow"] == true)
         #expect(refusal["originalProbeFrame"] as? [CGFloat] == original["probeFrame"] as? [CGFloat])
         #expect(refusal["probeFrame"] as? [CGFloat] == [moved.minX, moved.minY, moved.width, moved.height])
-        #expect(input["ownedDownPosted"] as? Bool == true && input["localMonitorDownObserved"] as? Bool == true)
-        #expect((input["status"] as? String)?.hasPrefix("failed:") == true)
+        #expect(firstInput["ownedDownPosted"] as? Bool == true && firstInput["localMonitorDownObserved"] as? Bool == true)
+        #expect(firstInput["localMonitorUpObserved"] as? Bool == false)
+        let input = try fixture.input("Card")
+        #expect(input["status"] as? String == "delivered" && input["downTargetRefusal"] == nil)
+        try await Task.sleep(for: .milliseconds(200))
+        // The misdirected press reached nothing; only the second approach pressed the control, once.
+        #expect(fixture.capture.callbacks.count == callbacks + 1)
+        #expect(!CGEventSource.buttonState(.combinedSessionState, button: .left))
+        try fixture.record("moved-after-guard", ["pointer": pointer, "callbacks": fixture.capture.callbacks])
+    }
+
+    @Test func aControlThatMovesBeforeEveryDownIsRefusedAfterItsApproachLimit() async throws {
+        let fixture = try await Fixture("moved-every-approach")
+        defer { fixture.close() }
+        try await fixture.ready()
+        try await fixture.moveAway()
+        let window = fixture.window
+        let probe = try #require(fixture.probe("Card"))
+        let scroll = try #require(probe.enclosingScrollView)
+        let callbacks = fixture.capture.callbacks.count
+        let approaches = Approaches()
+        do {
+            try await fixture.driver.click("pointer.Card", in: window, preDown: {
+                approaches.calls += 1
+                let clip = scroll.contentView
+                let offset = clip.bounds.minY >= probe.bounds.height ? -probe.bounds.height : probe.bounds.height
+                clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + offset))
+                scroll.reflectScrolledClipView(clip)
+                return true
+            })
+            Issue.record("A control that moved before every Down received input.")
+        } catch {
+            #expect((error as? GateBlocked)?.message == "The actual system pointer or original control changed before Down.")
+        }
+        #expect(approaches.calls == NativeAcceptancePointer.movedApproachLimit)
+        let refused = try #require(fixture.driver.interactions.last { $0["kind"] as? String == "pointer-refused" && $0["id"] as? String == "pointer.Card" })
+        #expect(refused["movedApproaches"] as? Int == NativeAcceptancePointer.movedApproachLimit)
+        #expect((refused["refusedApproaches"] as? [[String: Any]])?.allSatisfy { $0["stage"] as? String == "Down dispatch" } == true)
         try await Task.sleep(for: .milliseconds(200))
         #expect(fixture.capture.callbacks.count == callbacks)
         #expect(!CGEventSource.buttonState(.combinedSessionState, button: .left))
-        try fixture.record("moved-after-guard", ["input": input, "callbacks": fixture.capture.callbacks])
+    }
+
+    @Test func unreadyActionsDoNotSpendTheMovedControlApproaches() async throws {
+        let fixture = try await Fixture("unready-then-moved")
+        defer { fixture.close() }
+        try await fixture.ready()
+        try await fixture.moveAway()
+        let window = fixture.window
+        let probe = try #require(fixture.probe("Card"))
+        let scroll = try #require(probe.enclosingScrollView)
+        let callbacks = fixture.capture.callbacks.count
+        let approaches = Approaches()
+        // Two unready actions, then two late moves: before, the third refusal of either kind failed the click.
+        try await fixture.driver.click("pointer.Card", in: window, preDown: {
+            approaches.calls += 1
+            if approaches.calls <= 2 { return false }
+            if approaches.calls <= 4 {
+                let clip = scroll.contentView
+                let offset = clip.bounds.minY >= probe.bounds.height ? -probe.bounds.height : probe.bounds.height
+                clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + offset))
+                scroll.reflectScrolledClipView(clip)
+            }
+            return true
+        }, resettle: {})
+        #expect(approaches.calls == 5)
+        let pointer = try #require(fixture.driver.interactions.last { $0["id"] as? String == "pointer.Card" && $0["kind"] as? String == "pointer" })
+        #expect(pointer["readinessApproaches"] as? Int == 2 && pointer["movedApproaches"] as? Int == 2)
+        #expect((pointer["refusedApproaches"] as? [[String: Any]])?.map { $0["refusal"] as? String ?? "" }
+                == ["actionReady", "actionReady", "moved", "moved"])
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(fixture.capture.callbacks.count == callbacks + 1)
     }
 }
 

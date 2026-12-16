@@ -25,6 +25,8 @@ final class ProductionVisualSourcesDriver {
     private var latestField: [String: Any] = [:]
     private var accessibilityFailure: String?
     var settleLimit = NativeInputSettling.limitSeconds
+    // Bounds all re-approaches of one click together, including the settles and waits between them.
+    var reapproachLimit = NativeAcceptancePointer.reapproachLimitSeconds
     // A window may render from an injected defaults store instead of the standard one.
     var interfaceScale: @MainActor () -> Double = {
         AppTheme.Typography.validatedScale(UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey))
@@ -124,9 +126,12 @@ final class ProductionVisualSourcesDriver {
 
     /// Waits until this app's windows over the target, the window at the input point and the target's layout are settled.
     /// Permanent covers, inactive windows and lasting clipping end the wait and are left to the binding guards.
+    /// With `quietCycles`, an unchanged, unanimated target settles after two real display cycles instead of 0.25 s; only
+    /// plain clicks pass it, because a control that moves before any button input reaches the app is approached again.
     @discardableResult
     func settle(_ id: String?, in target: NSWindow, fraction: NSPoint = NSPoint(x: 0.5, y: 0.5), at point: NSPoint? = nil,
-                transaction: UUID? = nil, prepare: () throws -> Void = {}, ready: (() -> Bool)? = nil) async throws -> [String: Any] {
+                transaction: UUID? = nil, quietCycles: Bool = false, prepare: () throws -> Void = {},
+                ready: (() -> Bool)? = nil) async throws -> [String: Any] {
         let label = id ?? "window " + String(target.windowNumber)
         let outer = stage
         stage = "settle " + label
@@ -135,6 +140,8 @@ final class ProductionVisualSourcesDriver {
         let began = ProcessInfo.processInfo.systemUptime
         var deadline = began + settleLimit
         var settling = NativeInputSettling()
+        let cycles = quietCycles ? target.contentView.map { NativeDisplayCycles($0) } : nil
+        defer { cycles?.stop() }
         var reveals: [[String: Any]] = []
         // Time spent sampling, so the settle can be attributed to the driver or to the app.
         var sampleSeconds = 0.0
@@ -149,7 +156,7 @@ final class ProductionVisualSourcesDriver {
         func evidence() -> [String: Any] {
             var value: [String: Any] = ["id": label, "window": target.windowNumber, "verdict": verdict, "lastWait": lastWait,
                 "waitedSeconds": ProcessInfo.processInfo.systemUptime - began, "samples": settling.samples,
-                "sampleSeconds": sampleSeconds,
+                "sampleSeconds": sampleSeconds, "displayCycles": cycles?.count ?? -1, "quiet": settling.quiet,
                 "stableSeconds": settling.stableFor, "changes": settling.changes, "reveals": reveals]
             if verdict != "settled" || settling.changes > 0 || !reveals.isEmpty {
                 value["transitions"] = settling.transitions
@@ -159,7 +166,7 @@ final class ProductionVisualSourcesDriver {
         }
         while verdict.isEmpty {
             let now = ProcessInfo.processInfo.systemUptime
-            switch settling.observe(sample, at: now) {
+            switch settling.observe(sample, at: now, cycle: cycles?.count) {
             case .settled:
                 if ready?() ?? true { verdict = "settled" } else if now >= deadline { verdict = "unready" } else { lastWait = "target readiness" }
             case .reveal:
@@ -220,6 +227,11 @@ final class ProductionVisualSourcesDriver {
                 sample.geometry = [root.bounds, view.convert(view.bounds, to: root)]
                     + NativeAcceptancePointer.ClipGeometry.ancestors(of: view).flatMap { [$0.bounds, $0.probeFrame, $0.documentFrame ?? .null] }
                 sample.clipped = !fullyVisible(view, root: root)
+                var animated: NSView? = view
+                while let current = animated, !sample.animating {
+                    sample.animating = (current === view || current is NSClipView) && current.layer?.animationKeys()?.isEmpty == false
+                    animated = current.superview
+                }
                 if point == nil {
                     let local = NSPoint(x: view.bounds.minX + view.bounds.width * fraction.x,
                                         y: view.bounds.minY + view.bounds.height * fraction.y)
@@ -854,9 +866,12 @@ final class ProductionVisualSourcesDriver {
                        fraction: NSPoint = .init(x: 0.5, y: 0.5), transaction: UUID,
                        localButton: (title: String, target: LocalButtonTarget)? = nil, editingText: Bool = false,
                        preDown: (() -> Bool)? = nil, resettle: (() async throws -> Void)? = nil) async throws {
-        // Late asynchronous layout can move a settled control before Down; nothing was pressed, so approach it again.
+        // Late asynchronous layout can move a settled control before any button input reaches the app; nothing was
+        // pressed, so approach it again. Moves and unready actions count separately and share one overall limit.
         var refused: [[String: Any]] = []
+        var moved = 0, unready = 0
         let began = ProcessInfo.processInfo.systemUptime
+        func counts() -> [String: Any] { ["refusedApproaches": refused, "movedApproaches": moved, "readinessApproaches": unready] }
         while true {
             let start = interactions.count
             do {
@@ -866,26 +881,31 @@ final class ProductionVisualSourcesDriver {
                     $0["kind"] as? String == "pointer" && $0["id"] as? String == id
                 }) {
                     amended(index)
-                    interactions[index]["refusedApproaches"] = refused
+                    interactions[index].merge(counts()) { _, new in new }
                     try persist()
                 }
                 return
-            } catch is NativeAcceptancePointer.MovedBeforeDown {
-                refused.append(["attempt": refused.count + 1, "interactions": Array(interactions[start...])])
+            } catch let error as NativeAcceptancePointer.MovedBeforeDown {
+                moved += 1
+                refused.append(["attempt": refused.count + 1, "refusal": "moved", "stage": error.stage,
+                                "uptime": ProcessInfo.processInfo.systemUptime, "interactions": Array(interactions[start...])])
                 amended(start)
                 interactions.removeSubrange(start...)
-                guard refused.count < 3 else {
-                    interactions.append(["kind": "pointer-refused", "id": id, "refusedApproaches": refused])
+                guard moved < NativeAcceptancePointer.movedApproachLimit,
+                      ProcessInfo.processInfo.systemUptime - began < reapproachLimit else {
+                    interactions.append(refusal(id, counts()))
                     try persist()
                     throw GateBlocked("The actual system pointer or original control changed before Down.")
                 }
                 try persist()
             } catch let error as GateBlocked where resettle != nil && error == NativeAcceptancePointer.actionNotReady {
-                refused.append(["attempt": refused.count + 1, "refusal": "actionReady", "interactions": Array(interactions[start...])])
+                unready += 1
+                refused.append(["attempt": refused.count + 1, "refusal": "actionReady",
+                                "uptime": ProcessInfo.processInfo.systemUptime, "interactions": Array(interactions[start...])])
                 amended(start)
                 interactions.removeSubrange(start...)
-                guard ProcessInfo.processInfo.systemUptime - began < NativeAcceptancePointer.reapproachLimitSeconds else {
-                    interactions.append(["kind": "pointer-refused", "id": id, "refusedApproaches": refused])
+                guard ProcessInfo.processInfo.systemUptime - began < reapproachLimit else {
+                    interactions.append(refusal(id, counts()))
                     try persist()
                     throw error
                 }
@@ -893,6 +913,11 @@ final class ProductionVisualSourcesDriver {
                 try await resettle?()
             }
         }
+    }
+
+    private func refusal(_ id: String, _ counts: [String: Any]) -> [String: Any] {
+        let value: [String: Any] = ["kind": "pointer-refused", "id": id]
+        return value.merging(counts) { _, new in new }
     }
 
     private func clickAttempt(_ id: String, in target: NSWindow, enabled: Bool,
@@ -910,7 +935,8 @@ final class ProductionVisualSourcesDriver {
         var presentation = NativeAcceptancePointer.FieldPresentation(sheetParent: sheetParent)
         let settled: [String: Any]
         do {
-            settled = try await settle(id, in: target, fraction: fraction, transaction: transaction, prepare: {
+            settled = try await settle(id, in: target, fraction: fraction, transaction: transaction,
+                                       quietCycles: localButton == nil && !editingText, prepare: {
                 guard editingText else { return }
                 guard let current = self.probe(id, in: target) else { throw GateBlocked("The native text field disappeared: " + id) }
                 marker = current
@@ -2521,8 +2547,7 @@ final class NativePointerPoster: @unchecked Sendable {
         let downObserved = observed() && CGEventSource.buttonState(.combinedSessionState, button: .left)
         put("buttonDownObserved", downObserved)
         if !downObserved { put("error", "Tagged local Down and OS Down were not both observed.") }
-        let releaseAt = ProcessInfo.processInfo.systemUptime + 0.03
-        while !stopped() && ProcessInfo.processInfo.systemUptime < releaseAt { Thread.sleep(forTimeInterval: 0.002) }
+        // The Up follows as soon as AppKit dispatched the Down, so layout has no fixed hold in which to move the pressed control.
         post(up, type: .leftMouseUp)
         awaitRelease()
         if CGEventSource.buttonState(.combinedSessionState, button: .left) {
@@ -2542,9 +2567,14 @@ enum NativeAcceptancePointer {
     static let actionNotReady = GateBlocked("The expected workspace state changed before Down.")
     // Bounds every re-approach after a refused action readiness, including the waits between them.
     static let reapproachLimitSeconds: TimeInterval = 60
+    // A control that moves before Down on every approach is refused after this many approaches.
+    static let movedApproachLimit = 3
 
+    /// The original control moved before any button input reached the app, so it can be approached again.
     struct MovedBeforeDown: LocalizedError, CustomStringConvertible {
-        var description: String { "The original control moved before Down; no button input was posted." }
+        static let geometry: Set<String> = ["probeFrame", "point", "cgFrame", "accessibilityFrame"]
+        var stage = "pre-Down guard"
+        var description: String { "The original control moved before Down (" + stage + "); the app received no button input." }
         var errorDescription: String? { description }
     }
 
@@ -3296,6 +3326,12 @@ enum NativeAcceptancePointer {
                 "probeFrame": rect(frame), "originalProbeFrame": rect(original.probeFrame)]
     }
 
+    fileprivate static func onlyGeometryChanged(_ first: Target, _ next: Target) -> Bool {
+        var comparisons: [String: Bool] = [:]
+        guard !same(first, next, comparisons: &comparisons) else { return false }
+        return Set(comparisons.filter { !$0.value }.keys).isSubset(of: MovedBeforeDown.geometry)
+    }
+
     private static func same(_ first: Target, _ next: Target, comparisons: inout [String: Bool]) -> Bool {
         comparisons = ["window": first.window === next.window, "root": first.root === next.root,
             "probe": first.probe === next.probe, "hit": first.hit === next.hit,
@@ -3347,6 +3383,13 @@ enum NativeAcceptancePointer {
                   previous.screenPoint == sample.screenPoint else { return false }
             var comparisons: [String: Bool] = [:]
             return NativeAcceptancePointer.same(previous, sample, comparisons: &comparisons)
+        }
+
+        /// The same field in the same window, with only its geometry changed since it was settled.
+        fileprivate func movedOnly(_ sample: Target) -> Bool {
+            guard let previous, hasOriginalParent(sample.window), previous.fieldOwner === sample.fieldOwner,
+                  previous.fieldEditor === sample.fieldEditor else { return false }
+            return NativeAcceptancePointer.onlyGeometryChanged(previous, sample)
         }
     }
 
@@ -3417,6 +3460,13 @@ enum NativeAcceptancePointer {
             return unchanged(target, from: baseline.target, windowNumber: baseline.windowNumber)
         }
 
+        /// The same accepted button in the same window, with only its geometry changed since it was settled.
+        fileprivate func movedOnly(_ target: Target) -> Bool {
+            guard let baseline, target.window.windowNumber == baseline.windowNumber,
+                  accepts(target, names: names(of: target)) else { return false }
+            return NativeAcceptancePointer.onlyGeometryChanged(baseline.target, target)
+        }
+
         private func accepts(_ sample: Target, names: [String]) -> Bool {
             if sample.accessibilityRole == .button { return names.contains(title) }
             guard allowsGestureSurface, sample.kind == "gesture-surface" else { return false }
@@ -3470,12 +3520,14 @@ enum NativeAcceptancePointer {
                                   requireButton: buttonReadiness?.allowsGestureSurface == false, windowFailure: reportWindowFailure,
                                   accessibilityFailure: reportAccessibilityFailure)
         if let fieldPresentation, !fieldPresentation.matches(original) {
+            if fieldPresentation.movedOnly(original) { throw MovedBeforeDown(stage: "settled text field") }
             throw GateBlocked("The settled text field changed before movement.")
         }
         if let buttonReadiness, !buttonReadiness.matches(original) {
             try record(["kind": "native-pointer", "status": "refused-unsettled-button",
                 "settledButton": buttonReadiness.evidence, "originalTarget": original.evidence,
                 "posted": [], "received": [], "ownedDownPosted": false, "ownedUpPosted": false])
+            if buttonReadiness.movedOnly(original) { throw MovedBeforeDown(stage: "settled local button") }
             throw GateBlocked("The settled local button changed before movement.")
         }
         let hover = buttonReadiness?.hover
@@ -3505,6 +3557,7 @@ enum NativeAcceptancePointer {
             var down = false
             var up = false
             var refusedDown: [String: Any]?
+            var movedDuringPress: [String: Any]?
         }
         let poster = NativePointerPoster(source: source, down: down, up: up, point: original.quartzPoint,
                                          window: window.windowNumber, windowBounds: original.cgFrame,
@@ -3545,6 +3598,8 @@ enum NativeAcceptancePointer {
                 if type == .leftMouseUp {
                     if delivery.refusedDown != nil { return false }
                     if inPlace && !pressed { delivery.up = true }
+                    // Recorded only: the app already received the press, so the click's own assertions decide.
+                    if delivery.down { delivery.movedDuringPress = downTargetChange(hit, original: original, probe: probe, window: window) }
                     return true
                 }
                 return true
@@ -3606,6 +3661,7 @@ enum NativeAcceptancePointer {
             if let windowGuardFailure { value["windowGuardFailure"] = windowGuardFailure }
             if let accessibilityGuardFailure { value["accessibilityGuardFailure"] = accessibilityGuardFailure }
             if let refusedDown = delivery.refusedDown { value["downTargetRefusal"] = refusedDown }
+            if let movedDuringPress = delivery.movedDuringPress { value["movedDuringPress"] = movedDuringPress }
             return value
         }
 
@@ -3615,6 +3671,10 @@ enum NativeAcceptancePointer {
                 let next = try resample()
                 movementTarget = next.evidence
                 guard same(original, next, comparisons: &movementTargetComparisons) else {
+                    // As before Down: only the same control's geometry moved and no button input was posted.
+                    if Set(movementTargetComparisons.filter { !$0.value }.keys).isSubset(of: MovedBeforeDown.geometry) {
+                        throw MovedBeforeDown(stage: "pointer movement")
+                    }
                     throw GateBlocked("The original native pointer target changed before movement.")
                 }
             }
@@ -3630,9 +3690,11 @@ enum NativeAcceptancePointer {
                 delivery.events = (movement["received"] as? [[String: Any]] ?? []).filter { $0["tagMatches"] as? Bool == true }
                 guard hover.probe === probe, arrival.transaction == token, arrival.window === window,
                       arrival.root === original.root, arrival.windowFrame == original.windowFrame,
-                      arrival.point == original.quartzPoint, hover.observation.valid else {
+                      hover.observation.valid else {
                     throw GateBlocked("The delivered hover changed before button input.")
                 }
+                // The hover arrived where the control was; it has moved since, before any button input.
+                if arrival.point != original.quartzPoint { throw MovedBeforeDown(stage: "hover arrival") }
                 try validateMovementTarget()
             } else {
                 NativeAcceptanceStallGuard.step("pointer move")
@@ -3653,7 +3715,7 @@ enum NativeAcceptancePointer {
             guard preDownClause("originalTarget", try originalTargetUnchanged()) else {
                 let changed = Set(preDownTargetComparisons.filter { !$0.value }.keys)
                 // Only the same control's geometry moved; any identity change stays a refusal.
-                if hover == nil, !changed.isEmpty, changed.isSubset(of: ["probeFrame", "point", "cgFrame", "accessibilityFrame"]) {
+                if !changed.isEmpty, changed.isSubset(of: MovedBeforeDown.geometry) {
                     throw MovedBeforeDown()
                 }
                 throw GateBlocked("The actual system pointer or original control changed before Down.")
@@ -3677,12 +3739,24 @@ enum NativeAcceptancePointer {
                 throw GateBlocked(cleanupFailure!)
             }
             try Task.checkCancellation()
+            // The poster's last check refused the Down: nothing was pressed, so a control that only moved is approached again.
+            if state["ownedDownPosted"] as? Bool != true, !CGEventSource.buttonState(.combinedSessionState, button: .left),
+               let next = try? resample() {
+                var comparisons: [String: Bool] = [:]
+                let changed = same(original, next, comparisons: &comparisons) ? [] : Set(comparisons.filter { !$0.value }.keys)
+                if !changed.isEmpty, changed.isSubset(of: MovedBeforeDown.geometry) { throw MovedBeforeDown(stage: "Down post") }
+            }
             guard state["buttonDownObserved"] as? Bool == true,
                   state["buttonReleased"] as? Bool == true,
                   state["error"] == nil, delivery.down else {
                 throw GateBlocked("The native pointer transaction lacks a verified OS button lifecycle.")
             }
             if let refusal = delivery.refusedDown {
+                // The monitor swallowed the Down and its Up, so the app received no button input: approach the control again
+                // if it is still in this window.
+                if (refusal["comparisons"] as? [String: Bool])?["probeInWindow"] == true, !delivery.up {
+                    throw MovedBeforeDown(stage: "Down dispatch")
+                }
                 throw GateBlocked(refusal["reason"] as? String ?? "AppKit refused the tagged Down.")
             }
             // The OS releases the button before AppKit dispatches the Up to the local monitor.
@@ -3720,6 +3794,8 @@ struct NativeInputSettling {
         var probe: ObjectIdentifier?
         var geometry: [CGRect] = []
         var clipped = false
+        // A layer animation on the target or a clip ancestor moves what is shown while its frame stays put.
+        var animating = false
 
         var leavingCover: Int? {
             guard let covering = pointWindow, covering != targetWindow, pointWindowOwned,
@@ -3737,7 +3813,7 @@ struct NativeInputSettling {
             return ["windows": listed,
                     "targetWindow": targetWindow, "targetFrame": rect(targetFrame), "targetActive": targetActive,
                     "windowAtPoint": pointWindow ?? -1, "windowAtPointOwned": pointWindowOwned,
-                    "probeFound": probe != nil, "geometry": geometry.map(rect), "clipped": clipped]
+                    "probeFound": probe != nil, "geometry": geometry.map(rect), "clipped": clipped, "animating": animating]
         }
     }
 
@@ -3750,7 +3826,9 @@ struct NativeInputSettling {
         case missing
     }
 
+    // Sufficient on its own as before, so a target whose layer animates without end still settles instead of timing out.
     static let stableSeconds: TimeInterval = 0.25
+    static let quietDisplayCycles = 2
     static let limitSeconds: TimeInterval = 10
     static let revealLimit = 2
     static let leavingCover = "a closing window of this app covers the input point"
@@ -3758,18 +3836,24 @@ struct NativeInputSettling {
 
     private var previous: Sample?
     private var stableSince: TimeInterval = 0
+    private var stableCycle: Int?
     private var reportedCover: Int?
     private(set) var samples = 0
     private(set) var changes = 0
     private(set) var stableFor: TimeInterval = 0
+    private(set) var quiet = false
     private(set) var transitions: [[String: Any]] = []
 
     mutating func reset() {
         previous = nil
         stableFor = 0
+        stableCycle = nil
+        quiet = false
     }
 
-    mutating func observe(_ sample: Sample, at now: TimeInterval) -> Decision {
+    /// Without a display cycle count only the 0.25 s window settles; with one, so does a sample that stayed unchanged and
+    /// unanimated while two display cycles passed.
+    mutating func observe(_ sample: Sample, at now: TimeInterval, cycle: Int? = nil) -> Decision {
         samples += 1
         if let previous, previous == sample {
             stableFor = now - stableSince
@@ -3780,6 +3864,7 @@ struct NativeInputSettling {
             }
             previous = sample
             stableSince = now
+            stableCycle = cycle
             stableFor = 0
         }
         if let covering = sample.leavingCover {
@@ -3787,7 +3872,8 @@ struct NativeInputSettling {
             reportedCover = covering
             return .wait(Self.leavingCover)
         }
-        guard stableFor >= Self.stableSeconds else { return .wait(Self.changing) }
+        if let cycle, let stableCycle { quiet = !sample.animating && cycle - stableCycle >= Self.quietDisplayCycles } else { quiet = false }
+        guard quiet || stableFor >= Self.stableSeconds else { return .wait(Self.changing) }
         if sample.probeExpected && sample.probe == nil { return .missing }
         if let covering = sample.pointWindow, covering != sample.targetWindow { return .covered(covering) }
         if !sample.targetActive { return .inactive }
@@ -3811,5 +3897,24 @@ struct NativeInputSettling {
         let after = Dictionary(new.windows.map { ($0.number, $0) }, uniquingKeysWith: { first, _ in first })
         let moved = Set(before.keys).union(after.keys).filter { before[$0] != after[$0] }.sorted()
         return ["changed": changed, "windows": moved, "windowAtPoint": new.pointWindow ?? -1, "clipped": new.clipped]
+    }
+}
+
+/// Counts real display cycles of a window; a settle reads the count and never waits on it, so no cycle means no early end.
+@MainActor final class NativeDisplayCycles: NSObject {
+    private var link: CADisplayLink?
+    private(set) var count = 0
+
+    init(_ view: NSView) {
+        super.init()
+        link = view.displayLink(target: self, selector: #selector(cycle(_:)))
+        link?.add(to: .main, forMode: .common)
+    }
+
+    @objc private func cycle(_ link: CADisplayLink) { count += 1 }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
     }
 }
