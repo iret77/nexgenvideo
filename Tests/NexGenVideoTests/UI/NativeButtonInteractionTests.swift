@@ -2963,22 +2963,25 @@ extension NativePointerInteractionTests {
         #expect(restarted.observe(sample([], at: target), at: 0.31) == .wait(Settling.changing))
         #expect(restarted.observe(sample([], at: target), at: 0.6) == .settled)
 
-        // Two unchanged display cycles without a layer animation settle early; an animation keeps the 0.25 s window.
-        func quiet(_ samples: [(TimeInterval, Settling.Sample)]) -> [Settling.Decision] {
+        // Two real display cycles without a change or a layer animation settle early; elapsed time alone does not.
+        func quiet(_ samples: [(TimeInterval, Int, Settling.Sample)]) -> [Settling.Decision] {
             var settling = Settling()
-            return samples.map { settling.observe($0.1, at: $0.0, displayFrame: 1.0 / 60) }
+            return samples.map { settling.observe($0.2, at: $0.0, cycle: $0.1) }
         }
-        #expect(quiet([(0, sample([], at: target)), (0.02, sample([], at: target)), (0.034, sample([], at: target))])
+        let still = sample([], at: target)
+        #expect(quiet([(0, 0, still), (0.02, 1, still), (0.034, 2, still)])
                 == [.wait(Settling.changing), .wait(Settling.changing), .settled])
-        var animated = sample([], at: target)
+        #expect(quiet([(0, 5, still), (0.1, 6, still), (0.2, 6, still), (0.25, 6, still)])
+                == [.wait(Settling.changing), .wait(Settling.changing), .wait(Settling.changing), .settled])
+        var animated = still
         animated.animating = true
-        #expect(quiet([(0, animated), (0.05, animated), (0.2, animated), (0.25, animated)])
+        #expect(quiet([(0, 0, animated), (0.05, 3, animated), (0.2, 12, animated), (0.25, 15, animated)])
                 == [.wait(Settling.changing), .wait(Settling.changing), .wait(Settling.changing), .settled])
-        #expect(quiet([(0, animated), (0.05, sample([], at: target)), (0.07, sample([], at: target)), (0.084, sample([], at: target))])
+        #expect(quiet([(0, 0, animated), (0.05, 3, still), (0.07, 4, still), (0.084, 5, still)])
                 == [.wait(Settling.changing), .wait(Settling.changing), .wait(Settling.changing), .settled])
-        #expect(quiet([(0, sample([], at: target)), (0.02, sample([], at: target, clipped: true)), (0.04, sample([], at: target))])
-                == [.wait(Settling.changing), .wait(Settling.changing), .wait(Settling.changing)])
-        #expect(quiet([(0, sample([], at: sheet)), (0.04, sample([], at: sheet))]).last == .covered(sheet))
+        #expect(quiet([(0, 0, still), (0.02, 1, sample([], at: target, clipped: true)), (0.04, 2, still), (0.05, 3, still)])
+                == [.wait(Settling.changing), .wait(Settling.changing), .wait(Settling.changing), .wait(Settling.changing)])
+        #expect(quiet([(0, 0, sample([], at: sheet)), (0.04, 2, sample([], at: sheet))]).last == .covered(sheet))
     }
 
     @MainActor private final class ClosingWindow: NSWindow {

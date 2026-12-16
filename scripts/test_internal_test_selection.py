@@ -92,8 +92,8 @@ class InternalTestSelectionTests(unittest.TestCase):
     def test_a_shared_harness_change_selects_no_case_and_only_its_unit_suites(self):
         result = self.native(self.shared())
         self.assertEqual(result['cases'], [])
-        self.assertEqual(result['byPath'][self.peer], dict(role='harness', cases=[], reason='Reply shape', layout=False,
-                                                           layoutReason=selection.layout_class('Sources/A.swift', '')[1]))
+        self.assertEqual(result['byPath'][self.peer], dict(role='harness', cases=[], reason='Reply shape', layout=True,
+                                                           layoutReason='in doubt: no rule names it logic'))
         phases = selection.select(self.inventory, self.shared(), self.producer)
         self.assertEqual(selection.phase_filters(dict(phases=phases)), {'app-swift-testing': 'SidebarTests'})
 
@@ -110,7 +110,7 @@ class InternalTestSelectionTests(unittest.TestCase):
                         sources={self.peer: 'enum NativeAXPeer {\n    static func read() { entry() }\n    static func entry() {}\n}\n'})
         covered = self.shared(symbols=['NativeAXPeer', 'clickOverviewRow'], nativeCases=['embeddedtools', 'performanceroles'],
                               nativeReason='The overview click race occurred in these cases')
-        self.assertEqual(self.native(covered)['cases'], ['embeddedtools-150', 'performanceroles-150'])
+        self.assertEqual(self.native(covered)['cases'], ['embeddedtools-150', 'performanceroles-100', 'performanceroles-150'])
 
     long_view = 'Sources/NexGenVideo/Inspector/Cockpit/ReviewPanelView.swift'
     long_store = 'Sources/NexGenVideo/Agent/Pipeline/PipelineReviewStore.swift'
@@ -128,7 +128,8 @@ class InternalTestSelectionTests(unittest.TestCase):
         self.assertEqual(result['cases'], ['filmreview-100', 'filmreview-150'])
         reasons = {entry['id']: entry['reason'] for entry in result['entries']}
         self.assertEqual(reasons['filmreview-150'], 'long case: 150 % always runs; selected by ' + self.long_view)
-        self.assertEqual(reasons['filmreview-100'], 'long case: 100 % for layout-relevant ' + self.long_view + ' (imports SwiftUI)')
+        self.assertEqual(reasons['filmreview-100'],
+                         'long case: 100 % because the change touches layout-relevant ' + self.long_view + ' (imports SwiftUI)')
         self.assertEqual([(entry['case'], entry['scale']) for entry in result['entries']],
                          [('filmreview', 1.0), ('filmreview', 1.5)])
         self.assertTrue(result['byPath'][self.long_view]['layout'])
@@ -137,10 +138,10 @@ class InternalTestSelectionTests(unittest.TestCase):
         result = self.native(self.long_change(self.long_store, ('filmreview', 'hoststates')), sources=self.long_sources())
         self.assertEqual(result['cases'], ['filmreview-150', 'hoststates-150'])
         self.assertFalse(result['byPath'][self.long_store]['layout'])
-        # One layout-relevant path among the selecting ones adds 100 % only for the long cases it selects.
-        both = {**self.long_change(self.long_store, ('filmreview', 'hoststates')), **self.long_change(self.long_view)}
+        # One layout-relevant file in the change adds 100 % to every selected long case, also one it does not select.
+        both = {**self.long_change(self.long_store, ('filmreview', 'hoststates')), **self.long_change(self.long_view, ('planning',))}
         self.assertEqual(self.native(both, sources=self.long_sources())['cases'],
-                         ['filmreview-100', 'filmreview-150', 'hoststates-150'])
+                         ['filmreview-100', 'filmreview-150', 'hoststates-100', 'hoststates-150'] + self.planning)
         for long_case in ('filmreview', 'hoststates', 'corefilmreview', 'performance', 'frames', 'performanceroles'):
             with self.subTest(case=long_case):
                 selected = self.native(self.long_change(self.long_view, (long_case,)), sources=self.long_sources())
@@ -162,12 +163,18 @@ class InternalTestSelectionTests(unittest.TestCase):
                   'Sources/NexGenVideo/Inspector/Row.swift': '@preconcurrency import AppKit\n',
                   'Sources/NexGenVideo/Agent/Panel/Label.swift': 'let title = String(localized: "Review")\n',
                   'Sources/NexGenVideo/Timeline/Lane.swift': 'func lane() -> CGRect { .zero }\n',
-                  'Sources/NexGenVideo/Editor/Padding.swift': 'let inset = AppTheme.Spacing.md\n'}
+                  'Sources/NexGenVideo/Editor/Padding.swift': 'let inset = AppTheme.Spacing.md\n',
+                  'Sources/NexGenVideo/Utilities/Constants.swift': 'enum AutoScroll {\n    static let edge: CGFloat = 56\n}\n',
+                  'Sources/NexGenVideo/Models/Timeline.swift': 'struct Track {\n    static let displayHeight: CGFloat = 50\n}\n',
+                  'Sources/NexGenVideo/Utilities/Plain.swift': 'import Foundation\nenum Plain {}\n'}
         for path, source in layout.items():
             with self.subTest(path=path):
                 self.assertTrue(selection.layout_class(path, source)[0])
+        self.assertEqual(selection.layout_class('Sources/NexGenVideo/Utilities/Plain.swift', 'enum Plain {}\n'),
+                         (True, 'in doubt: no rule names it logic'))
         for path, source in {'Engine/Sources/NexGenEngine/Timing.swift': 'import Foundation\nstruct Timing {}\n',
-                             'Sources/NexGenVideo/Agent/Pipeline/Writer.swift': 'import AVFoundation\nenum Writer {}\n'}.items():
+                             'Sources/NexGenVideo/Agent/Pipeline/Writer.swift': 'import AVFoundation\nenum Writer {}\n',
+                             'Sources/NexGenVideo/Export/PipelineDeliveryStore.swift': 'enum PipelineDeliveryStore {}\n'}.items():
             with self.subTest(path=path):
                 self.assertFalse(selection.layout_class(path, source)[0])
 

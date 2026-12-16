@@ -27,7 +27,13 @@ ROLES = ('app', 'harness')
 LAYOUT_PATHS = ('Sources/NexGenVideo/UI/',)
 LAYOUT_RESOURCES = ('.ttf', '.otf', '.png', '.jpg', '.pdf', '.svg', '.icns', '.strings', '.stringsdict', '.xcstrings')
 UI_IMPORT = re.compile(r'^[ \t]*(?:@\w+[ \t]+)*import[ \t]+(?:\w+[ \t]+)?(SwiftUI|AppKit|Cocoa|AVKit|QuartzCore|CoreText|MetalKit|SceneKit|SpriteKit|WebKit|PDFKit|UIKit)\b', re.M)
-LAYOUT_SYMBOL = re.compile(r'\bAppTheme\b|\bsome View\b|:\s*View\b|\bViewModifier\b|@ViewBuilder\b|\bNS[A-Z]\w*(?:View|Window|Panel|Font|Color|Image|Layout\w*)\b'
+# Only these are logic, and only without a layout symbol: engine, packs, processes, models, pipeline, generation, stores.
+LOGIC_PATHS = ('Engine/', 'Sources/MusicvideoPlugin/', 'Sources/FixtureFictionPlugin/', 'Sources/Bpy', 'Sources/NexGenVideoBpy',
+               'Sources/HangDiagnostics/', 'Sources/HangStackSampler/', 'Sources/NexGenVideoDiagnostics/',
+               'Sources/NexGenVideo/Models/', 'Sources/NexGenVideo/Agent/Pipeline/', 'Sources/NexGenVideo/Generation/',
+               'Sources/NexGenVideo/Audio/', 'Sources/NexGenVideo/Transcription/', 'Sources/NexGenVideo/Telemetry/')
+LOGIC_FILE = re.compile(r'\w*(?:Store|Writer|Service|Client|Schema|Contract)(?:\+\w+)?\.swift')
+LAYOUT_SYMBOL = re.compile(r'\bAppTheme\b|\bCGFloat\b|\bEdgeInsets\b|\bsome View\b|:\s*View\b|\bViewModifier\b|@ViewBuilder\b|\bNS[A-Z]\w*(?:View|Window|Panel|Font|Color|Image|Layout\w*)\b'
                            r'|\bCALayer\b|\b(?:CG|NS)(?:Rect|Size|Point|EdgeInsets)\b|\bString\(localized:|\bNSLocalizedString\b'
                            r'|\bLocalizedString(?:Key|Resource)\b|\bAttributedString\b')
 ATTRIBUTES = r'(?:@\w+(?:\([^)\n]*\))?\s+)*'
@@ -339,7 +345,9 @@ def layout_class(path, source):
         return True, 'imports ' + found[1]
     if found := LAYOUT_SYMBOL.search(source):
         return True, 'uses ' + found[0].strip(': ')
-    return False, 'no UI framework, view, theme, font, geometry or on-screen text'
+    if path.startswith(LOGIC_PATHS) or LOGIC_FILE.fullmatch(path.rsplit('/', 1)[-1]):
+        return False, 'logic: no UI framework, view, theme, font, geometry or on-screen text'
+    return True, 'in doubt: no rule names it logic'
 
 
 def native_entries(by_path, native_matrix):
@@ -349,9 +357,10 @@ def native_entries(by_path, native_matrix):
     for path, record in sorted(by_path.items()):
         for case in record['cases']:
             selecting.setdefault(case, []).append(path)
+    # The change, not only the paths selecting a case, decides 100 %: one layout-relevant file adds it to every long case.
+    layout = sorted(path for path, record in by_path.items() if record['layout'])
     reasons = {}
     for case, paths in sorted(selecting.items()):
-        layout = [path for path in paths if by_path[path]['layout']]
         for scale in case_scales(case):
             label = case + '-' + str(round(scale * 100))
             if case not in LONG_CASES:
@@ -359,7 +368,7 @@ def native_entries(by_path, native_matrix):
             elif scale == 1.5:
                 reasons[label] = 'long case: 150 % always runs; selected by ' + ', '.join(paths)
             elif layout:
-                reasons[label] = 'long case: 100 % for layout-relevant ' + ', '.join(
+                reasons[label] = 'long case: 100 % because the change touches layout-relevant ' + ', '.join(
                     path + ' (' + by_path[path]['layoutReason'] + ')' for path in layout)
     entries = native_matrix('all', ','.join(sorted(reasons)))['matrix']['include'] if reasons else []
     return sorted((dict(entry, reason=reasons[entry['id']]) for entry in entries), key=lambda entry: entry['id'])
