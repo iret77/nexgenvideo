@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -333,36 +334,76 @@ class NativeQualificationTests(unittest.TestCase):
                 ci.resolve(12, 'workspace-ui-app', 34, self.identity_file, product_source=producer.source,
                     proof_directory=directory, proof_sha=ci.sha(directory / 'receipt.json'), source_run=100, source_artifact=600)
 
-    def test_retained_worker_checks_product_harness_validator_and_archive_independently(self):
+    def runtime_directory(self, identity):
         runtime = self.root / 'runtime'; runtime.mkdir()
         archive = runtime / 'workspace-ui.tar.gz'; archive.write_bytes(b'exact-product-app')
-        identity = self.retained_identity(); identity['archiveSHA256'] = ci.sha(archive)
+        receipt = {'schema': 'nexgenvideo/workspace-ui-input/1', 'sourceSHA': identity['sourceSHA'],
+                   'archiveSHA256': ci.sha(archive), 'appTreeSHA256': 'd' * 64}
+        (runtime / 'workspace-ui-input.json').write_text(json.dumps(receipt))
+        (runtime / 'bpy-source-receipt.json').write_text('{"source": "receipt"}')
+        identity.update(archiveSHA256=ci.sha(archive), appTreeSHA256='d' * 64,
+                        runtimeInputSHA256=ci.sha(runtime / 'workspace-ui-input.json'),
+                        sourceReceiptSHA256=ci.sha(runtime / 'bpy-source-receipt.json'))
+        return runtime, archive
+
+    def test_retained_worker_checks_product_harness_validator_and_archive_independently(self):
+        identity = self.retained_identity()
+        runtime, archive = self.runtime_directory(identity)
         self.identity_file.write_text(json.dumps(identity))
         with patch.dict(os.environ, {'GITHUB_SHA': identity['harnessSourceSHA']}), \
              patch.object(ci, 'fingerprint', return_value=identity['validatorSHA256']):
             ci.verify_runtime(runtime, self.identity_file, ci.sha(self.identity_file))
             for changed in ({'harnessSourceSHA': 'f' * 40}, {'sourceSHA': identity['harnessSourceSHA']},
                             {'validatorSHA256': 'd' * 64}, {'retainedRelease': {}},
-                            {'sourceComposition': {}}, {'schema': 'nexgenvideo/native-input/1'}):
+                            {'sourceComposition': {}}, {'schema': 'nexgenvideo/native-input/1'},
+                            {'runtimeInputSHA256': 'f' * 64}, {'sourceReceiptSHA256': 'f' * 64},
+                            {'appTreeSHA256': 'f' * 64}):
                 self.identity_file.write_text(json.dumps({**identity, **changed}))
                 with self.subTest(changed=changed), self.assertRaises(ValueError):
                     ci.verify_runtime(runtime, self.identity_file, ci.sha(self.identity_file))
             self.identity_file.write_text(json.dumps(identity)); archive.write_bytes(b'changed-app')
             with self.assertRaises(ValueError): ci.verify_runtime(runtime, self.identity_file, ci.sha(self.identity_file))
 
-    def test_retained_summary_requires_harness_job_and_evidence_origins(self):
-        self.identity = self.retained_identity()
-        plan = self.root / 'plan.json'; plan.write_text(json.dumps(ci.selection('all', 'cards', '1')))
-        self.identity['planSHA256'] = ci.sha(plan); self.identity_file.write_text(json.dumps(self.identity))
-        evidence = self.root / 'case'; self.cards(evidence)
-        publication = self.root / 'publication'; ci.archive_evidence(evidence, self.identity_file, 'cards', 1, publication)
+    def lane_publication(self, destination, plan, lane, entries, attempt):
+        """entries: id -> (evidence directory, recorded exit code); archives them exactly as a lane does."""
+        destination.mkdir(parents=True)
+        rows = []
+        with patch.dict(os.environ, {'GITHUB_RUN_ATTEMPT': str(attempt)}):
+            for item in next(value for value in plan['lanes'] if value['lane'] == lane)['entries']:
+                if item['id'] not in entries:
+                    continue
+                evidence, code = entries[item['id']]
+                ci.archive_evidence(evidence, self.identity_file, item['case'], float(item['scale']), destination / item['id'])
+                rows.append({'id': item['id'], 'case': item['case'], 'scale': item['scale'], 'exitCode': code,
+                             'elapsedSeconds': 1.0, 'leftoverProcesses': [],
+                             'manifestSHA256': ci.sha(destination / item['id'] / 'evidence-manifest.json')})
+        (destination / 'lane-result.json').write_text(json.dumps({'schema': 'nexgenvideo/native-lane/1', 'lane': lane,
+            'runID': 77, 'attempt': attempt, 'identitySHA256': ci.sha(self.identity_file),
+            'planSHA256': self.identity['planSHA256'], 'entries': rows}))
+        return destination
+
+    def lane_zip(self, publication):
         stream = io.BytesIO()
         with zipfile.ZipFile(stream, 'w') as bundle:
-            for path in publication.iterdir(): bundle.writestr(path.name, path.read_bytes())
-        payload = stream.getvalue(); harness = self.identity['harnessSourceSHA']
-        artifact = {'id': 3, 'name': 'native-evidence-cards-100-a2', 'expired': False,
+            for path in sorted(publication.rglob('*')):
+                if path.is_file(): bundle.writestr(str(path.relative_to(publication)), path.read_bytes())
+        return stream.getvalue()
+
+    def cards_plan(self):
+        plan = self.root / 'plan.json'; plan.write_text(json.dumps(ci.native_plan('all', 'cards', '1')))
+        self.identity['planSHA256'] = ci.sha(plan); self.identity_file.write_text(json.dumps(self.identity))
+        return plan
+
+    def test_retained_summary_requires_harness_job_and_evidence_origins(self):
+        self.identity = self.retained_identity()
+        plan = self.cards_plan()
+        evidence = self.root / 'case'; self.cards(evidence)
+        publication = self.lane_publication(self.root / 'publication', json.loads(plan.read_text()), 1,
+                                            {'cards-100': (evidence, 0)}, 2)
+        payload = self.lane_zip(publication); harness = self.identity['harnessSourceSHA']
+        artifact = {'id': 3, 'name': 'native-lane-1-a2', 'expired': False,
             'workflow_run': {'id': 77, 'head_sha': harness}, 'digest': 'sha256:' + hashlib.sha256(payload).hexdigest()}
-        job = {'id': 99, 'name': 'Native cards-100', 'run_id': 77, 'run_attempt': 2,
+        job = {'id': 99, 'name': 'Native lane 1', 'run_id': 77, 'run_attempt': 2,
             'head_sha': harness, 'status': 'completed', 'conclusion': 'success'}
         def response(path):
             if '/artifacts?' in path: return {'artifacts': [artifact]}
@@ -417,6 +458,43 @@ class NativeQualificationTests(unittest.TestCase):
                      ('all', 'embeddedtools-100'), ('all', 'generationbatch-150'), ('all', 'planning-120')]:
             with self.subTest(args=args), self.assertRaises(ValueError):
                 ci.selection(*args)
+
+    def test_lanes_place_every_selected_entry_once_longest_first_with_summed_ceilings(self):
+        for args in [('all',), ('all', 'planning, frames,generationbatch'), ('all', 'decisions-125,planning-100'),
+                     ('generationbatch',), ('filmreview', '', '1.5')]:
+            with self.subTest(args=args):
+                plan = ci.native_plan(*args)
+                expected = [(row['case'], row['scale']) for row in plan['matrix']['include']]
+                if plan['batch']: expected.append(('generationbatch', 0))
+                placed = [(row['case'], row['scale']) for lane in plan['lanes'] for row in lane['entries']]
+                self.assertEqual(sorted(placed), sorted(expected))
+                self.assertEqual(len(placed), len(set(placed)))
+                self.assertLessEqual(len(plan['lanes']), ci.LANES)
+                self.assertTrue(all(lane['entries'] for lane in plan['lanes']))
+                for lane in plan['lanes']:
+                    ceiling = sum(ci.entry_ceiling(row['case']) for row in lane['entries'])
+                    self.assertGreaterEqual(lane['timeoutMinutes'] * 60, ceiling + ci.LANE_PREPARATION_MINUTES * 60)
+                    self.assertTrue(all(ci.entry_ceiling(row['case']) > ci.inner_limit(row['case']) for row in lane['entries']))
+                matrix = ci.lane_matrix(plan)['include']
+                self.assertEqual([row['entries'].split(',') for row in matrix],
+                                 [[row['id'] for row in lane['entries']] for lane in plan['lanes']])
+                for row, lane in zip(matrix, plan['lanes']):
+                    self.assertEqual(row['dialog'], any(item['case'] in ci.DIALOG_CASES for item in lane['entries']))
+                    self.assertEqual(row['bible'], any(item['case'] in ci.BIBLE_CASES for item in lane['entries']))
+                self.assertEqual(plan['lanes'], ci.assign_lanes(json.loads(json.dumps(plan))))
+        plan = ci.native_plan('all', 'filmreview,planning')
+        first, second = plan['lanes']
+        self.assertEqual([row['id'] for row in first['entries']][:1], ['filmreview-100'])
+        self.assertEqual([row['id'] for row in second['entries']][:1], ['filmreview-125'])
+        self.assertEqual(sum(row['case'] == 'filmreview' for row in first['entries'] + second['entries']), 3)
+        self.assertEqual(ci.native_plan('all', 'planning', '1')['lanes'][0]['entries'],
+                         [{'id': 'planning-100', 'case': 'planning', 'scale': 1.0}])
+        self.assertEqual(ci.inner_limit('filmreview'), 2400 + ci.TEARDOWN_SECONDS)
+        import re
+        driver = (ci.ROOT / 'scripts/workspace_native_case.py').read_text()
+        scenarios = re.search(r"scenario = case if case in \{([^}]*)\}", driver).group(1)
+        self.assertEqual(set(re.findall(r"'(\w+)'", scenarios)), set(ci.DIALOG_CASES))
+        self.assertEqual(ci.entry_ceiling('filmreview'), ci.inner_limit('filmreview') + ci.ENTRY_GRACE_SECONDS + ci.MODEL_LIMIT_SECONDS)
 
     def test_artifact_identity_rejects_other_source_repository_and_workflow(self):
         run = {'id': 77, 'repository': {'full_name': 'iret77/nexgenvideo'}, 'head_sha': 'a' * 40,
@@ -499,6 +577,91 @@ class NativeQualificationTests(unittest.TestCase):
                                  {'workspace-ui.tar.gz', 'workspace-ui-input.json', 'bpy-source-receipt.json'})
                 self.assertEqual((destination / 'workspace-ui.tar.gz').read_bytes(), b'workspace-ui.tar.gz')
 
+    def receipts_zip(self):
+        stream = io.BytesIO()
+        receipt = {'schema': 'nexgenvideo/workspace-ui-input/1', 'sourceSHA': self.identity['sourceSHA'],
+                   'archiveSHA256': hashlib.sha256(b'workspace-ui.tar.gz').hexdigest(), 'appTreeSHA256': 'd' * 64}
+        with zipfile.ZipFile(stream, 'w') as bundle:
+            bundle.writestr('workspace-ui-input.json', json.dumps(receipt))
+            bundle.writestr('bpy-source-receipt.json', b'bpy-source-receipt.json')
+        return stream.getvalue()
+
+    def test_app_built_in_this_run_hands_over_receipts_without_the_large_bytes(self):
+        payload, receipts = self.runtime_zip(), self.receipts_zip()
+        run = {'id': 77, 'repository': {'full_name': 'iret77/nexgenvideo'}, 'head_sha': 'a' * 40,
+               'event': 'workflow_dispatch', 'path': '.github/workflows/workspace-ui-acceptance.yml'}
+        artifact = {'id': 8, 'name': 'workspace-ui-app', 'expired': False,
+                    'digest': 'sha256:' + hashlib.sha256(payload).hexdigest(), 'workflow_run': {'id': 77, 'head_sha': 'a' * 40}}
+        handed = {'id': 9, 'name': 'workspace-ui-receipts', 'expired': False,
+                  'digest': 'sha256:' + hashlib.sha256(receipts).hexdigest(), 'workflow_run': {'id': 77, 'head_sha': 'a' * 40}}
+        with patch.dict(os.environ, {'GITHUB_SHA': 'a' * 40}), patch.object(ci, 'outputs'), \
+             patch.object(ci, 'api', side_effect=[run, artifact, handed]) as api:
+            ci.resolve(77, 'workspace-ui-app', 8, self.identity_file, receipts_artifact_id=9)
+        self.assertEqual(api.call_args_list[-1].args[0], '/actions/artifacts/9')
+        identity = json.loads(self.identity_file.read_text())
+        self.assertEqual((identity['runtimeArtifactID'], identity['runtimeReceiptsArtifactID']), (8, 9))
+        self.assertEqual(identity['runtimeReceiptsArtifactDigest'], handed['digest'])
+        destination = self.root / 'folded'
+        with patch.object(ci, 'download_artifact', side_effect=lambda _, __, path: path.write_bytes(receipts)) as download:
+            ci.download_runtime(self.identity_file, destination)
+        download.assert_called_once_with(9, handed['digest'], self.root / 'native-runtime-transfer.zip')
+        self.assertEqual({path.name for path in destination.iterdir()}, {'workspace-ui-input.json', 'bpy-source-receipt.json'})
+        for changed in ({'name': 'workspace-ui-app'}, {'expired': True}, {'digest': 'sha256:'},
+                        {'workflow_run': {'id': 78, 'head_sha': 'a' * 40}}, {'workflow_run': {'id': 77, 'head_sha': 'd' * 40}}):
+            with self.subTest(changed=changed), patch.dict(os.environ, {'GITHUB_SHA': 'a' * 40}), patch.object(ci, 'outputs'), \
+                 patch.object(ci, 'api', side_effect=[run, artifact, {**handed, **changed}]), self.assertRaises(ValueError):
+                ci.resolve(77, 'workspace-ui-app', 8, self.identity_file, receipts_artifact_id=9)
+        retained = {**run, 'id': 55, 'path': '.github/workflows/ci-batch.yml'}
+        with patch.dict(os.environ, {'GITHUB_SHA': 'a' * 40}), patch.object(ci, 'outputs'), \
+             patch.object(ci, 'api', side_effect=[retained, {**artifact, 'workflow_run': {'id': 55, 'head_sha': 'a' * 40}},
+                                                  {**handed, 'workflow_run': {'id': 55, 'head_sha': 'a' * 40}}]), \
+             self.assertRaisesRegex(ValueError, 'this run'):
+            ci.resolve(55, 'workspace-ui-app', 8, self.identity_file, receipts_artifact_id=9)
+
+    def test_folded_preparation_carries_the_run_build_validation_without_reacquiring(self):
+        import consume_bpy_distributable_source as consume
+        runtime = self.root / 'runtime'; runtime.mkdir()
+        receipt = {'schema': 'nexgenvideo/workspace-ui-input/1', 'sourceSHA': 'a' * 40,
+                   'archiveSHA256': 'e' * 64, 'appTreeSHA256': 'd' * 64}
+        (runtime / 'workspace-ui-input.json').write_text(json.dumps(receipt))
+        validation = {'archiveSHA256': '1' * 64, 'manifestSHA256': '2' * 64, 'closure': 'complete'}
+        source = {'schema': 'nexgenvideo/bpy-source-receipt/1', 'validation': validation, 'origin': {'kind': 'actions'}}
+        (runtime / 'bpy-source-receipt.json').write_text(json.dumps(source))
+        (self.root / 'plan.json').write_text(json.dumps(ci.native_plan('all', 'cards', '1')))
+        identity = {'schema': 'nexgenvideo/native-input/1', 'sourceSHA': 'a' * 40, 'runtimeArtifactID': 8,
+                    'runtimeReceiptsArtifactID': 9, 'runtimeReceiptsArtifactDigest': 'sha256:' + 'f' * 64}
+        self.identity_file.write_text(json.dumps(identity))
+        with patch.object(consume, 'public_asset', return_value={'pinned': True}), \
+             patch.object(consume, 'qualified_handoff', return_value=source) as handoff, \
+             patch.object(consume, 'consume', side_effect=AssertionError('reacquired')), patch.object(ci, 'outputs'):
+            ci.prepare(runtime, self.identity_file)
+        self.assertEqual(handoff.call_args.args[1:], ({'pinned': True}, 'a' * 40))
+        frozen = json.loads(self.identity_file.read_text())
+        self.assertEqual(frozen['sourceClosure'], validation)
+        self.assertEqual((frozen['sourceArchiveSHA256'], frozen['sourceManifestSHA256']), ('1' * 64, '2' * 64))
+        self.assertEqual(frozen['archiveSHA256'], 'e' * 64)
+        self.assertEqual(frozen['sourceReceiptSHA256'], ci.sha(runtime / 'bpy-source-receipt.json'))
+        self.assertEqual(frozen['runtimeInputSHA256'], ci.sha(runtime / 'workspace-ui-input.json'))
+        self.assertEqual(frozen['planSHA256'], ci.sha(self.root / 'plan.json'))
+        self.assertEqual(frozen['sourceReuse']['state'], 'VALIDATED_BY_RUN_BUILD')
+        self.assertTrue(frozen['sourceReuse']['semanticSourceValidationPerformed'])
+        self.assertEqual(frozen['sourceReuseSHA256'], ci.sha(self.root / 'bpy-source-in-run.json'))
+        (self.root / 'bpy-source-in-run.json').unlink()
+        for changed in ({'schema': 'nexgenvideo/native-input/2'}, {'packaging': {}}, {'retainedRelease': {}}):
+            self.identity_file.write_text(json.dumps({**identity, **changed}))
+            with self.subTest(changed=changed), patch.object(consume, 'qualified_handoff', return_value=source), \
+                 patch.object(ci, 'outputs'), self.assertRaises(ValueError):
+                ci.prepare(runtime, self.identity_file)
+        self.identity_file.write_text(json.dumps(identity))
+        with patch.object(consume, 'qualified_handoff', side_effect=ValueError('not the qualified pair')), \
+             patch.object(ci, 'outputs'), self.assertRaisesRegex(ValueError, 'qualified pair'):
+            ci.prepare(runtime, self.identity_file)
+        receipt['sourceSHA'] = 'e' * 40
+        (runtime / 'workspace-ui-input.json').write_text(json.dumps(receipt))
+        with patch.object(consume, 'public_asset', return_value={}), patch.object(consume, 'qualified_handoff', return_value=source), \
+             patch.object(ci, 'outputs'), self.assertRaisesRegex(ValueError, 'does not bind'):
+            ci.prepare(runtime, self.identity_file)
+
     def test_runtime_transfer_requires_server_digest_before_extracting(self):
         payload = self.runtime_zip()
         with patch.dict(os.environ, {'GH_TOKEN': 'fixture-token'}), patch.object(ci.urllib.request, 'build_opener') as opener:
@@ -555,9 +718,7 @@ class NativeQualificationTests(unittest.TestCase):
                 ci.extract_transfer(stream, Path(target), set(names))
 
     def test_native_worker_requires_exact_identity_and_app_bytes(self):
-        runtime = self.root / 'runtime'; runtime.mkdir()
-        archive = runtime / 'workspace-ui.tar.gz'; archive.write_bytes(b'exact-app')
-        self.identity['archiveSHA256'] = ci.sha(archive)
+        runtime, archive = self.runtime_directory(self.identity)
         self.identity_file.write_text(json.dumps(self.identity))
         expected = ci.sha(self.identity_file)
         with patch.dict(os.environ, {'GITHUB_SHA': self.identity['sourceSHA']}), \
@@ -568,6 +729,28 @@ class NativeQualificationTests(unittest.TestCase):
                 ci.verify_runtime(runtime, self.identity_file, expected)
             self.identity_file.write_text(json.dumps({**self.identity, 'sourceSHA': 'e' * 40}))
             with self.assertRaisesRegex(ValueError, 'identity changed'):
+                ci.verify_runtime(runtime, self.identity_file, expected)
+
+    def test_native_worker_binds_every_transferred_file_to_the_frozen_identity(self):
+        runtime, archive = self.runtime_directory(self.identity)
+        self.identity_file.write_text(json.dumps(self.identity))
+        expected = ci.sha(self.identity_file)
+        with patch.dict(os.environ, {'GITHUB_SHA': self.identity['sourceSHA']}), \
+             patch.object(ci, 'fingerprint', return_value=self.identity['validatorSHA256']):
+            ci.verify_runtime(runtime, self.identity_file, expected)
+            for name in ('workspace-ui-input.json', 'bpy-source-receipt.json'):
+                original = (runtime / name).read_bytes()
+                (runtime / name).write_bytes(original + b' ')
+                with self.subTest(changed=name), self.assertRaisesRegex(ValueError, 'receipts changed'):
+                    ci.verify_runtime(runtime, self.identity_file, expected)
+                (runtime / name).write_bytes(original)
+            (runtime / 'extra').write_bytes(b'unbound')
+            with self.assertRaisesRegex(ValueError, 'unexpected files'):
+                ci.verify_runtime(runtime, self.identity_file, expected)
+            (runtime / 'extra').unlink()
+            (runtime / 'bpy-source-receipt.json').unlink()
+            (runtime / 'bpy-source-receipt.json').symlink_to(runtime / 'workspace-ui-input.json')
+            with self.assertRaisesRegex(ValueError, 'unexpected files'):
                 ci.verify_runtime(runtime, self.identity_file, expected)
 
     def test_full_evidence_tree_preserves_nested_media_and_hidden_proof(self):
@@ -644,15 +827,11 @@ class NativeQualificationTests(unittest.TestCase):
         self.assertFalse(ci.verify_result(record, root, self.identity, 'cards', 1))
 
     def test_summary_requires_all_expected_keys_and_does_not_use_an_older_success(self):
-        plan_file = self.root / 'plan.json'; plan_file.write_text(json.dumps(ci.selection('all', 'cards', '1')))
-        self.identity['planSHA256'] = ci.sha(plan_file)
-        self.identity_file.write_text(json.dumps(self.identity))
+        plan_file = self.cards_plan(); plan = json.loads(plan_file.read_text())
         artifacts = self.root / 'artifacts'; artifacts.mkdir()
         for attempt, completed in ((1, True), (2, False)):
             evidence = self.root / ('attempt-' + str(attempt)); self.cards(evidence, completed=completed)
-            with patch.dict(os.environ, {'GITHUB_RUN_ATTEMPT': str(attempt)}):
-                ci.archive_evidence(evidence, self.identity_file, 'cards', 1,
-                                    artifacts / ('native-evidence-cards-100-a' + str(attempt)))
+            self.lane_publication(artifacts / ('native-lane-1-a' + str(attempt)), plan, 1, {'cards-100': (evidence, 0)}, attempt)
         self.assertEqual(ci.summarize(artifacts, self.root / 'summary', plan_file, self.identity_file, ci.sha(self.identity_file)), 1)
         report = json.loads((self.root / 'summary/result.json').read_text())
         self.assertFalse(report['completed']); self.assertFalse(report['fullWorkspaceAcceptance'])
@@ -660,34 +839,79 @@ class NativeQualificationTests(unittest.TestCase):
         empty = self.root / 'empty'; empty.mkdir()
         self.assertEqual(ci.summarize(empty, self.root / 'missing-summary', plan_file, self.identity_file, ci.sha(self.identity_file)), 1)
 
+    def test_summary_requires_each_entry_exit_and_evidence_independently_within_a_lane(self):
+        plan_file = self.root / 'plan.json'
+        plan = ci.native_plan('all', 'cards'); plan_file.write_text(json.dumps(plan))
+        self.identity['planSHA256'] = ci.sha(plan_file); self.identity_file.write_text(json.dumps(self.identity))
+        def publish(name, codes, change=None):
+            artifacts = self.root / name; artifacts.mkdir()
+            for lane in plan['lanes']:
+                entries = {}
+                for row in lane['entries']:
+                    evidence = self.root / (name + '-' + row['id']); self.cards(evidence)
+                    log = [dict(item, scale=row['scale']) for item in json.loads((evidence / 'case-result.json').read_text())['events']]
+                    (evidence / f"scale-{round(row['scale'] * 100)}.log").write_text('\n'.join(json.dumps(item) for item in log))
+                    if row['scale'] != 1:
+                        (evidence / 'scale-100.log').unlink()
+                    record = json.loads((evidence / 'case-result.json').read_text()); record.update(scale=row['scale'], events=log)
+                    (evidence / 'case-result.json').write_text(json.dumps(record))
+                    entries[row['id']] = (evidence, codes.get(row['id'], 0))
+                folder = self.lane_publication(artifacts / f"native-lane-{lane['lane']}-a2", plan, lane['lane'], entries, 2)
+                if change: change(folder)
+            return artifacts
+        def results(artifacts):
+            code = ci.summarize(artifacts, self.root / ('out-' + artifacts.name), plan_file, self.identity_file, ci.sha(self.identity_file))
+            return code, {(row['case'], row['scale']): row['completed']
+                          for row in json.loads((self.root / ('out-' + artifacts.name) / 'result.json').read_text())['results']}
+        code, rows = results(publish('passing', {}))
+        self.assertEqual(code, 0); self.assertTrue(all(rows.values())); self.assertEqual(len(rows), 3)
+        code, rows = results(publish('one-failed', {'cards-125': 1}))
+        self.assertEqual(code, 1)
+        self.assertEqual(rows, {('cards', 1.0): True, ('cards', 1.25): False, ('cards', 1.5): True})
+        def other_attempt(folder):
+            record = json.loads((folder / 'lane-result.json').read_text()); record['attempt'] = 1
+            (folder / 'lane-result.json').write_text(json.dumps(record))
+        def repeated(folder):
+            record = json.loads((folder / 'lane-result.json').read_text()); record['entries'].append(record['entries'][0])
+            (folder / 'lane-result.json').write_text(json.dumps(record))
+        def swapped(folder):
+            record = json.loads((folder / 'lane-result.json').read_text()); record['entries'][0]['manifestSHA256'] = '0' * 64
+            (folder / 'lane-result.json').write_text(json.dumps(record))
+        for name, change in (('attempt', other_attempt), ('repeated', repeated), ('swapped', swapped)):
+            with self.subTest(change=name):
+                code, rows = results(publish(name, {}, change))
+                self.assertEqual(code, 1); self.assertFalse(all(rows.values()))
+        extra = publish('extra', {}); (extra / 'native-lane-9-a1').mkdir()
+        self.assertEqual(results(extra)[0], 1)
+
     def test_summary_refuses_a_narrowed_plan_or_replaced_identity(self):
-        plan = self.root / 'plan.json'; plan.write_text(json.dumps(ci.selection('all')))
+        plan = self.root / 'plan.json'; plan.write_text(json.dumps(ci.native_plan('all')))
         self.identity['planSHA256'] = ci.sha(plan)
         self.identity_file.write_text(json.dumps(self.identity))
         expected = ci.sha(self.identity_file)
-        plan.write_text(json.dumps(ci.selection('all', 'cards', '1')))
+        plan.write_text(json.dumps(ci.native_plan('all', 'cards', '1')))
         with self.assertRaisesRegex(ValueError, 'plan changed'):
             ci.summarize(self.root, self.root / 'summary', plan, self.identity_file, expected)
         self.identity_file.write_text(json.dumps({**self.identity, 'planSHA256': ci.sha(plan)}))
         with self.assertRaisesRegex(ValueError, 'identity changed'):
             ci.summarize(self.root, self.root / 'summary', plan, self.identity_file, expected)
+        value = ci.native_plan('all', 'cards'); moved = value['lanes'][1]['entries'].pop()
+        value['lanes'][0]['entries'].append(moved); plan.write_text(json.dumps(value))
+        self.identity_file.write_text(json.dumps({**self.identity, 'planSHA256': ci.sha(plan)}))
+        with self.assertRaisesRegex(ValueError, 'exactly once'):
+            ci.summarize(self.root, self.root / 'summary', plan, self.identity_file, ci.sha(self.identity_file))
 
     def test_remote_summary_checks_latest_job_and_releases_each_extracted_tree(self):
-        plan = self.root / 'plan.json'; plan.write_text(json.dumps(ci.selection('all', 'cards', '1')))
-        self.identity['planSHA256'] = ci.sha(plan)
-        self.identity_file.write_text(json.dumps(self.identity))
+        plan = self.cards_plan()
         evidence = self.root / 'case'; self.cards(evidence)
-        publication = self.root / 'publication'
-        ci.archive_evidence(evidence, self.identity_file, 'cards', 1, publication)
-        stream = io.BytesIO()
-        with zipfile.ZipFile(stream, 'w') as bundle:
-            for path in publication.iterdir(): bundle.writestr(path.name, path.read_bytes())
-        payload = stream.getvalue()
-        artifact = {'id': 3, 'name': 'native-evidence-cards-100-a2', 'expired': False,
+        publication = self.lane_publication(self.root / 'publication', json.loads(plan.read_text()), 1,
+                                            {'cards-100': (evidence, 0)}, 2)
+        payload = self.lane_zip(publication)
+        artifact = {'id': 3, 'name': 'native-lane-1-a2', 'expired': False,
                     'workflow_run': {'id': 77, 'head_sha': self.identity['sourceSHA']},
                     'digest': 'sha256:' + hashlib.sha256(payload).hexdigest()}
-        job = {'id': 99, 'name': 'workspace-ui-acceptance / Native cards-100', 'run_id': 77, 'run_attempt': 2,
-               'head_sha': self.identity['sourceSHA'], 'status': 'completed', 'conclusion': 'success'}
+        job = {'id': 99, 'name': 'workspace-ui-acceptance / Native lane 1', 'run_id': 77, 'run_attempt': 2,
+               'head_sha': self.identity['sourceSHA'], 'status': 'completed', 'conclusion': 'failure'}
 
         def response(path):
             if '/artifacts?' in path: return {'artifacts': [artifact]}
@@ -703,19 +927,27 @@ class NativeQualificationTests(unittest.TestCase):
             self.assertEqual([path.name for path in target.iterdir()], ['result.json'])
             report = json.loads((target / 'result.json').read_text())
             self.assertEqual(report['results'][0]['originJobID'], 99)
-            job['conclusion'] = 'failure'
-            self.assertEqual(ci.summarize(self.root, self.root / 'failed-job', plan, self.identity_file,
+            job['status'] = 'in_progress'
+            self.assertEqual(ci.summarize(self.root, self.root / 'running-job', plan, self.identity_file,
                                           ci.sha(self.identity_file), remote=True), 1)
+            job['status'] = 'completed'
+            for name, extra in (('stray', b'unbound'), ('cards-100/extra', b'unbound')):
+                stream = io.BytesIO()
+                with zipfile.ZipFile(stream, 'w') as bundle, zipfile.ZipFile(io.BytesIO(payload)) as original:
+                    for item in original.infolist(): bundle.writestr(item, original.read(item))
+                    bundle.writestr(name, extra)
+                changed = stream.getvalue()
+                with self.subTest(extra=name), patch.object(ci, 'download_artifact', side_effect=lambda _, __, path: path.write_bytes(changed)):
+                    self.assertEqual(ci.summarize(self.root, self.root / ('extra-' + name.replace('/', '-')), plan,
+                                                  self.identity_file, ci.sha(self.identity_file), remote=True), 1)
 
     def test_newer_failed_job_without_an_artifact_overrides_prior_success(self):
-        plan = self.root / 'plan.json'; plan.write_text(json.dumps(ci.selection('all', 'cards', '1')))
-        self.identity['planSHA256'] = ci.sha(plan)
-        self.identity_file.write_text(json.dumps(self.identity))
-        artifact = {'name': 'native-evidence-cards-100-a1'}
+        plan = self.cards_plan()
+        artifact = {'name': 'native-lane-1-a1'}
         def response(path):
             if '/artifacts?' in path: return {'artifacts': [artifact]}
             attempt = 2 if '/attempts/2/' in path else 1
-            return {'jobs': [{'name': 'Native cards-100', 'id': attempt, 'run_id': 77, 'run_attempt': attempt,
+            return {'jobs': [{'name': 'Native lane 1', 'id': attempt, 'run_id': 77, 'run_attempt': attempt,
                              'head_sha': self.identity['sourceSHA'], 'status': 'completed',
                              'conclusion': 'failure' if attempt == 2 else 'success'}]}
         with patch.object(ci, 'api', side_effect=response), patch.object(ci, 'download_artifact') as download:
@@ -724,21 +956,15 @@ class NativeQualificationTests(unittest.TestCase):
             download.assert_not_called()
 
     def test_failed_only_resume_preserves_the_actual_older_success_attempt(self):
-        plan = self.root / 'plan.json'; plan.write_text(json.dumps(ci.selection('all', 'cards', '1')))
-        self.identity['planSHA256'] = ci.sha(plan)
-        self.identity_file.write_text(json.dumps(self.identity))
+        plan = self.cards_plan()
         evidence = self.root / 'case'; self.cards(evidence)
-        publication = self.root / 'publication'
-        with patch.dict(os.environ, {'GITHUB_RUN_ATTEMPT': '1'}):
-            ci.archive_evidence(evidence, self.identity_file, 'cards', 1, publication)
-        stream = io.BytesIO()
-        with zipfile.ZipFile(stream, 'w') as bundle:
-            for path in publication.iterdir(): bundle.writestr(path.name, path.read_bytes())
-        payload = stream.getvalue()
-        artifact = {'id': 3, 'name': 'native-evidence-cards-100-a1', 'expired': False,
+        publication = self.lane_publication(self.root / 'publication', json.loads(plan.read_text()), 1,
+                                            {'cards-100': (evidence, 0)}, 1)
+        payload = self.lane_zip(publication)
+        artifact = {'id': 3, 'name': 'native-lane-1-a1', 'expired': False,
                     'workflow_run': {'id': 77, 'head_sha': self.identity['sourceSHA']},
                     'digest': 'sha256:' + hashlib.sha256(payload).hexdigest()}
-        job = {'id': 99, 'name': 'workspace-ui-acceptance / Native cards-100', 'run_id': 77, 'run_attempt': 1,
+        job = {'id': 99, 'name': 'workspace-ui-acceptance / Native lane 1', 'run_id': 77, 'run_attempt': 1,
                'head_sha': self.identity['sourceSHA'], 'status': 'completed', 'conclusion': 'success'}
         for carried_over in (False, True):
             def response(path):
@@ -759,26 +985,26 @@ class NativeQualificationTests(unittest.TestCase):
                 self.assertEqual(report['results'][0]['originJobID'], 99)
 
     def test_later_listing_of_old_job_cannot_hide_newer_failure(self):
-        old = {'id': 99, 'name': 'Native cards-100', 'run_attempt': 1, 'conclusion': 'success'}
+        old = {'id': 99, 'name': 'Native lane 1', 'run_attempt': 1, 'conclusion': 'success'}
         failed = {**old, 'id': 100, 'run_attempt': 2, 'conclusion': 'failure'}
         def response(path):
             return {'jobs': [failed if '/attempts/2/' in path else old]}
         with patch.dict(os.environ, {'GITHUB_RUN_ATTEMPT': '3'}), patch.object(ci, 'api', side_effect=response):
-            self.assertEqual(ci.latest_native_jobs({('cards', 1)})[('cards', 1)], (2, failed))
+            self.assertEqual(ci.latest_lane_jobs({1})[1], (2, failed))
 
     def test_job_origin_is_strict_and_cannot_claim_a_future_attempt(self):
         for origin in (None, False, 0, -1, 1.0, '1', 2):
-            job = {'id': 99, 'name': 'Native cards-100', 'run_attempt': origin}
+            job = {'id': 99, 'name': 'Native lane 1', 'run_attempt': origin}
             with self.subTest(origin=origin), patch.object(ci, 'api', return_value={'jobs': [job]}), \
                  self.assertRaisesRegex(ValueError, 'invalid origin'):
-                ci.latest_native_jobs({('cards', 1)})
+                ci.latest_lane_jobs({1})
 
     def test_one_origin_attempt_cannot_acquire_a_different_job_identity(self):
         def response(path):
             return {'jobs': [{'id': 99 if '/attempts/1/' in path else 100,
-                             'name': 'Native cards-100', 'run_attempt': 1}]}
+                             'name': 'Native lane 1', 'run_attempt': 1}]}
         with patch.object(ci, 'api', side_effect=response), self.assertRaisesRegex(ValueError, 'Conflicting'):
-            ci.latest_native_jobs({('cards', 1)})
+            ci.latest_lane_jobs({1})
 
 
 class LegacyCaseObservationTests(unittest.TestCase):
@@ -1095,6 +1321,180 @@ class BpyFollowupBindingTests(unittest.TestCase):
         self.assertEqual(result['runtimeArtifactID'], 8)
 
 
+
+
+class NativeLaneRunnerTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.runner = self.root / 'runner'; self.runner.mkdir()
+        self.plan_file = self.root / 'plan.json'
+        self.plan = ci.native_plan('all', 'planning,performance,generationbatch')
+        self.plan_file.write_text(json.dumps(self.plan))
+        self.identity = {'sourceSHA': 'a' * 40, 'archiveSHA256': 'b' * 64, 'validatorSHA256': 'c' * 64,
+                         'planSHA256': ci.sha(self.plan_file)}
+        self.identity_file = self.root / 'identity.json'; self.identity_file.write_text(json.dumps(self.identity))
+        self.executable = self.runner / 'native-runtime/NexGenVideo.app/Contents/MacOS/NexGenVideo'
+        self.summary = self.root / 'summary.md'
+        self.environment = patch.dict(os.environ, {'GITHUB_RUN_ID': '77', 'GITHUB_RUN_ATTEMPT': '2',
+            'RUNNER_TEMP': str(self.runner), 'GITHUB_STEP_SUMMARY': str(self.summary)})
+        self.environment.start()
+
+    def tearDown(self):
+        self.environment.stop(); self.temp.cleanup()
+
+    def lane(self, number):
+        return next(lane for lane in self.plan['lanes'] if lane['lane'] == number)
+
+    def run_lane(self, number, launched, codes, listed=None, sha=None):
+        lane = self.lane(number)
+        test = self
+
+        class Process:
+            def __init__(self, command, env, **kwargs):
+                test.assertTrue(kwargs['start_new_session']); test.assertIs(kwargs['stdin'], subprocess.DEVNULL)
+                self.pid = 4000 + len(launched); self.command = command; self.calls = 0
+                evidence = Path(command[3])
+                test.assertEqual(list(evidence.iterdir()), [])
+                (evidence / 'case-result.json').write_text(json.dumps({'command': command[1]}))
+                launched.append({'command': command, 'env': env, 'evidence': evidence})
+
+            def wait(self, timeout):
+                self.calls += 1
+                code = codes.get(Path(self.command[3]).parent.name, 0)
+                if code == 'hang' and self.calls == 1:
+                    raise subprocess.TimeoutExpired(self.command, timeout)
+                return -15 if code == 'hang' else code
+
+        with patch.object(ci.subprocess, 'Popen', Process), patch.object(ci.subprocess, 'run') as run, \
+             patch.object(ci, 'stop_leftovers', return_value=[]) as leftovers, \
+             patch.object(ci, 'provide_models') as models, patch.object(ci.os, 'killpg') as killpg:
+            code = ci.run_lane(self.plan_file, self.identity_file, sha or ci.sha(self.identity_file), number,
+                               listed if listed is not None else ','.join(row['id'] for row in lane['entries']),
+                               self.executable, self.runner / 'native-lane', self.runner / 'native-lane-publication',
+                               str(self.root / 'bible/bin/python'))
+        return code, run, leftovers, models, killpg
+
+    def test_lane_runs_every_entry_isolated_and_archives_each_after_failures(self):
+        self.assertEqual([row['id'] for row in self.lane(2)['entries']],
+                         ['performance-125', 'generationbatch', 'planning-100', 'planning-125', 'planning-150'])
+        launched = []
+        code, run, leftovers, models, killpg = self.run_lane(2, launched, {'planning-125': 1, 'planning-100': 'hang'})
+        self.assertEqual(code, 1)
+        publication = self.runner / 'native-lane-publication'
+        record = json.loads((publication / 'lane-result.json').read_text())
+        self.assertEqual((record['lane'], record['runID'], record['attempt']), (2, 77, 2))
+        self.assertEqual([row['id'] for row in record['entries']], [row['id'] for row in self.lane(2)['entries']])
+        self.assertEqual({row['id']: row['exitCode'] for row in record['entries']},
+                         {'performance-125': 0, 'generationbatch': 0, 'planning-100': 124, 'planning-125': 1, 'planning-150': 0})
+        import signal
+        killpg.assert_called_once_with(4002, signal.SIGTERM)
+        homes = [item['env']['HOME'] for item in launched]
+        temporaries = [item['env']['TMPDIR'] for item in launched]
+        self.assertEqual(len(set(homes)), 5); self.assertEqual(len(set(temporaries)), 5)
+        self.assertEqual(len({item['evidence'] for item in launched}), 5)
+        for item, row in zip(launched, record['entries']):
+            self.assertEqual(item['env']['CFFIXED_USER_HOME'], item['env']['HOME'])
+            self.assertTrue(Path(item['env']['HOME']).is_relative_to(self.runner))
+            self.assertTrue(item['env']['TMPDIR'].startswith('/tmp/ngv-'))
+            self.assertFalse(Path(item['env']['HOME']).exists()); self.assertFalse(Path(item['env']['TMPDIR']).exists())
+            manifest = publication / row['id'] / 'evidence-manifest.json'
+            self.assertEqual(row['manifestSHA256'], ci.sha(manifest))
+            restored = ci.unpack_evidence(publication / row['id'], self.root / ('restored-' + row['id']))
+            self.assertEqual((restored['case'], restored['scale'], restored['attempt']), (row['case'], row['scale'], 2))
+        commands = {row['id']: item['command'] for item, row in zip(launched, record['entries'])}
+        self.assertEqual(commands['generationbatch'][1:], [str(ci.ROOT / 'scripts/workspace_native_case.py'),
+                         str(self.executable), str(launched[1]['evidence'])])
+        self.assertEqual(commands['performance-125'][0], str(self.root / 'bible/bin/python'))
+        self.assertEqual(commands['performance-125'][4:], ['--case', 'performance', '--scale', '1.25'])
+        self.assertEqual(commands['planning-150'][0], sys.executable)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0], ['defaults', 'write', '-g', 'AppleKeyboardUIMode', '-int', '2'])
+        self.assertEqual(run.call_args.kwargs['env']['HOME'], homes[1])
+        models.assert_called_once()
+        self.assertEqual(str(models.call_args.args[1]), homes[0])
+        self.assertEqual([call.args[1] for call in leftovers.call_args_list], ['before', 'after'] * 5)
+        self.assertTrue(all(str(self.executable.parents[2]) in call.args[0] for call in leftovers.call_args_list))
+        summary = self.summary.read_text()
+        for row in record['entries']:
+            self.assertIn('| ' + row['id'] + ' |', summary)
+
+    def test_lane_refuses_entries_or_plan_other_than_the_frozen_identity(self):
+        for listed in ('planning-100', 'performance-125,generationbatch,planning-100,planning-150,planning-125', ''):
+            with self.subTest(listed=listed), self.assertRaisesRegex(ValueError, 'frozen plan'):
+                self.run_lane(2, [], {}, listed=listed)
+        with self.assertRaisesRegex(ValueError, 'identity changed'):
+            self.run_lane(2, [], {}, sha='0' * 64)
+        self.plan_file.write_text(json.dumps({**self.plan, 'lanes': self.plan['lanes'][:1]}))
+        self.identity_file.write_text(json.dumps({**self.identity, 'planSHA256': ci.sha(self.plan_file)}))
+        with self.assertRaisesRegex(ValueError, 'lane plan changed'):
+            self.run_lane(1, [], {})
+        self.assertFalse((self.runner / 'native-lane').exists())
+
+    def test_leftover_detection_spares_the_runner_and_kills_only_lane_processes(self):
+        root = str(self.executable.parents[2])
+        listing = (f'{os.getpid()} {os.getppid()} python3 run-lane --executable {self.executable}\n'
+                   f'{os.getppid()} 1 /bin/bash {root}/step.sh\n'
+                   f'501 1 {self.executable} -ApplePersistenceIgnoreState YES\n'
+                   f'502 501 {root}/Contents/Helpers/NexGenVideoBpyService\n'
+                   '503 1 /usr/bin/xcodebuild test-without-building -xctestrun /elsewhere/other.xctestrun\n'
+                   'malformed line\n')
+        with patch.object(ci.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, listing, '')):
+            self.assertEqual([pid for pid, _ in ci.lane_processes([root])], [501, 502])
+        with patch.object(ci, 'lane_processes', side_effect=[[(7, 'app')], [(7, 'app')], []]), \
+             patch('time.monotonic', side_effect=[0, 5, 11]), patch('time.sleep'), patch.object(ci.os, 'kill') as kill:
+            records = ci.stop_leftovers([root], 'after')
+        import signal
+        self.assertEqual([call.args for call in kill.call_args_list], [(7, signal.SIGTERM), (7, signal.SIGKILL)])
+        self.assertEqual(records, [{'pid': 7, 'command': 'app', 'phase': 'after', 'signal': 'KILL'}])
+        with patch.object(ci, 'lane_processes', side_effect=[[(8, 'app')], [], [(8, 'app')]]), \
+             patch('time.sleep'), patch.object(ci.os, 'kill'), self.assertRaisesRegex(RuntimeError, 'survived'):
+            ci.stop_leftovers([root], 'before')
+
+
+class BuildSourceAcquisitionTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.environment = patch.dict(os.environ, {'GITHUB_SHA': 'a' * 40}); self.environment.start()
+
+    def tearDown(self):
+        self.environment.stop(); self.temp.cleanup()
+
+    def test_background_acquisition_requires_full_consumption_then_pair_validation(self):
+        directory = self.root / 'source'
+        for consumed, verified, expected in ((0, None, 0), (3, None, 3), (0, subprocess.CalledProcessError(1, 'verify'), 1)):
+            status = self.root / f'status-{consumed}-{bool(verified)}.json'
+            results = [subprocess.CompletedProcess([], consumed)] + ([verified] if verified else [subprocess.CompletedProcess([], 0)])
+            with self.subTest(consumed=consumed, verified=verified), patch.object(ci.subprocess, 'run', side_effect=results) as run:
+                ci.acquire_source(directory, status)
+            record = json.loads(status.read_text())
+            self.assertEqual(record['exitCode'], expected)
+            calls = [call.args[0] for call in run.call_args_list]
+            self.assertEqual(calls[0][1:], [str(ci.ROOT / 'scripts/consume_bpy_distributable_source.py'), '--output-directory',
+                                            str(directory), '--source-sha', 'a' * 40])
+            self.assertNotIn('--receipt', calls[0])
+            self.assertEqual(len(calls), 1 if consumed else 2)
+            if not consumed:
+                self.assertEqual(calls[1][1], str(ci.ROOT / 'scripts/verify_bpy_distributable_source.py'))
+            self.assertEqual(run.call_args_list[0].kwargs['timeout'], ci.SOURCE_LIMIT_SECONDS)
+        with patch.object(ci.subprocess, 'run', side_effect=subprocess.TimeoutExpired('consume', 1)):
+            ci.acquire_source(directory, self.root / 'timeout.json')
+        self.assertEqual(json.loads((self.root / 'timeout.json').read_text())['exitCode'], 1)
+
+    def test_compile_waits_only_for_a_finished_successful_acquisition(self):
+        log = self.root / 'source.log'; log.write_text('acquired')
+        process = self.root / 'source.pid'; process.write_text(str(os.getpid()))
+        status = self.root / 'status.json'
+        for code, expected in ((0, 0), (1, 1), (None, 1)):
+            status.write_text(json.dumps({'exitCode': code}))
+            with self.subTest(code=code):
+                self.assertEqual(ci.wait_source(status, log, process), expected)
+        status.unlink()
+        finished = subprocess.run([sys.executable, '-c', 'import os; print(os.getpid())'], capture_output=True, text=True, check=True)
+        process.write_text(finished.stdout.strip())
+        with self.assertRaisesRegex(ValueError, 'did not finish'):
+            ci.wait_source(status, log, process, limit=30)
 
 
 class NativeIdleWatchdogTests(unittest.TestCase):

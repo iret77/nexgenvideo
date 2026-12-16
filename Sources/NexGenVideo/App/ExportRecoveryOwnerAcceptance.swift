@@ -125,6 +125,7 @@ enum ExportRecoveryOwnerAcceptance {
         try JSONEncoder().encode(state).write(to: context.directory.appendingPathComponent("restart-state.json"), options: .atomic)
         try driver.record("real encoder interrupted before publication", fields: ["jobID": interrupted.id, "processID": state.processID,
             "progress": state.progress, "partialExists": partialBefore, "snapshotExists": snapshotBefore, "published": publishedBefore])
+        try driver.writeProgress()
         try Data("ready\n".utf8).write(to: context.directory.appendingPathComponent("process-stop-ready"), options: .atomic)
         raise(SIGSTOP)
     }

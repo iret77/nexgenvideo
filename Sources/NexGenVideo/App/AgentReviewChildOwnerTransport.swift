@@ -124,7 +124,7 @@ final class AgentReviewChildOwnerTransport {
             task = Task { @MainActor in
                 do {
                     @MainActor func call(_ tool: String, input: String) async throws -> ToolResult {
-                        try await Task.sleep(for: .milliseconds(150)); try revalidate()
+                        try Task.checkCancellation(); try revalidate()
                         let id = UUID().uuidString, message = UUID().uuidString
                         let line = try AgentReviewChildOwnerTransport.toolUseLine(tool: tool, input: input, id: id, message: message)
                         owner?.cliLines.append(line)
@@ -189,7 +189,7 @@ final class AgentReviewChildOwnerHTTP: URLProtocol, @unchecked Sendable {
     func startOwnedLoading() -> Task<Void, Never> {
         let load: @Sendable () async -> Void = { [self] in
             do {
-                try await Task.sleep(for: .milliseconds(150))
+                try Task.checkCancellation()
                 guard request.url?.absoluteString == "https://api.anthropic.com/v1/messages",
                       request.value(forHTTPHeaderField: "x-api-key") == Self.key else {
                     throw ToolError("The isolated API fixture refused an unexpected endpoint or credential.")
