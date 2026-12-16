@@ -22,6 +22,10 @@ enum ProductionImageViewerAcceptance {
                 && driver.text("production.image.rendered", in: window)?.hasPrefix(image.id + "|") == true
         }
         try driver.visible(["production.image.rendered", "production.image.back"], in: window)
+        // The rendered state flips before the image has its fitted size; read the size once it has it, as for one-to-one pixels.
+        try await driver.wait("rendered image fills the viewport") {
+            (try? measure(window: window, bitmap: bitmap, oneToOne: false)) != nil
+        }
         let fit = try measure(window: window, bitmap: bitmap, oneToOne: false)
         if dockWasVisible { try driver.visible(["production.dock"], in: window) }
         try driver.capture(captureLabel, target: window)
