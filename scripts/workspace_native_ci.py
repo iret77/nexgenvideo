@@ -17,7 +17,7 @@ import zipfile
 
 from workspace_native_case import atomic_json, validate_processes
 from workspace_native_evidence import validate_case
-from workspace_ui_acceptance import ALL_CASES, ACCEPTANCE_SCOPES, SCALES, parse_events
+from workspace_ui_acceptance import ALL_CASES, ACCEPTANCE_SCOPES, SCALES, case_scales, parse_events
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = 'iret77/nexgenvideo'
@@ -77,7 +77,7 @@ def selection(scope, case='', scale='all'):
         batch = 'generationbatch' in selected
         cases = tuple(name for name in selected if name != 'generationbatch')
     entries = [{'id': name + '-' + str(round(value * 100)), 'case': name, 'scale': value}
-               for name in cases for value in scales if name != 'embeddedtools' or value == 1.5]
+               for name in cases for value in scales if value in case_scales(name)]
     if (cases and not entries) or (case and set(cases) != {entry['case'] for entry in entries}):
         raise ValueError('The selected scale omits a requested native case')
     return {'matrix': {'include': entries}, 'batch': batch, 'fullWorkspaceRequested': full,

@@ -23,6 +23,13 @@ PROBE = 'Sources/NexGenVideo/Inspector/Components/AssetProvenanceSection.swift'
 HARNESS_FILE = re.compile(r'Sources/NexGenVideo/App/\w+(?:Acceptance|Recognition)\.swift')
 HARNESS_DRIVER = 'Sources/NexGenVideo/App/ProductionVisualSourcesDriver.swift'
 ROLES = ('app', 'harness')
+# A change lays out the screen when it is view code, a design token, a font, geometry or text shown on screen.
+LAYOUT_PATHS = ('Sources/NexGenVideo/UI/',)
+LAYOUT_RESOURCES = ('.ttf', '.otf', '.png', '.jpg', '.pdf', '.svg', '.icns', '.strings', '.stringsdict', '.xcstrings')
+UI_IMPORT = re.compile(r'^[ \t]*(?:@\w+[ \t]+)*import[ \t]+(?:\w+[ \t]+)?(SwiftUI|AppKit|Cocoa|AVKit|QuartzCore|CoreText|MetalKit|SceneKit|SpriteKit|WebKit|PDFKit|UIKit)\b', re.M)
+LAYOUT_SYMBOL = re.compile(r'\bAppTheme\b|\bsome View\b|:\s*View\b|\bViewModifier\b|@ViewBuilder\b|\bNS[A-Z]\w*(?:View|Window|Panel|Font|Color|Image|Layout\w*)\b'
+                           r'|\bCALayer\b|\b(?:CG|NS)(?:Rect|Size|Point|EdgeInsets)\b|\bString\(localized:|\bNSLocalizedString\b'
+                           r'|\bLocalizedString(?:Key|Resource)\b|\bAttributedString\b')
 ATTRIBUTES = r'(?:@\w+(?:\([^)\n]*\))?\s+)*'
 TOP_LEVEL = re.compile('^' + ATTRIBUTES + r'((?:(?:public|private|fileprivate|internal|open|final|indirect|nonisolated)\s+)*)'
                        r'(struct|enum|class|actor|protocol|extension|typealias)\s+(\w+)', re.M)
@@ -320,6 +327,44 @@ def check_harness_consumers(tree, paths):
             require(consumer in harness, 'Harness code has an app consumer: ' + path + ' via ' + consumer)
 
 
+def layout_class(path, source):
+    """Whether a changed app file can change what is laid out on screen, and why; a file without a rule fails."""
+    require(path.startswith(('Sources/', 'Engine/')), 'No layout rule for a non-app file: ' + path)
+    if path.endswith(LAYOUT_RESOURCES):
+        return True, 'on-screen resource (font, image or text)'
+    require(path.endswith('.swift'), 'No layout rule for app file ' + path + ': classify its type before it selects native scales')
+    if path.startswith(LAYOUT_PATHS):
+        return True, 'design system'
+    if found := UI_IMPORT.search(source):
+        return True, 'imports ' + found[1]
+    if found := LAYOUT_SYMBOL.search(source):
+        return True, 'uses ' + found[0].strip(': ')
+    return False, 'no UI framework, view, theme, font, geometry or on-screen text'
+
+
+def native_entries(by_path, native_matrix):
+    """Case x scale entries with the reason for each scale: a long case runs at 100 % only for a layout-relevant change."""
+    from workspace_ui_acceptance import LONG_CASES, case_scales
+    selecting = {}
+    for path, record in sorted(by_path.items()):
+        for case in record['cases']:
+            selecting.setdefault(case, []).append(path)
+    reasons = {}
+    for case, paths in sorted(selecting.items()):
+        layout = [path for path in paths if by_path[path]['layout']]
+        for scale in case_scales(case):
+            label = case + '-' + str(round(scale * 100))
+            if case not in LONG_CASES:
+                reasons[label] = 'short case: every scale it runs at; selected by ' + ', '.join(paths)
+            elif scale == 1.5:
+                reasons[label] = 'long case: 150 % always runs; selected by ' + ', '.join(paths)
+            elif layout:
+                reasons[label] = 'long case: 100 % for layout-relevant ' + ', '.join(
+                    path + ' (' + by_path[path]['layoutReason'] + ')' for path in layout)
+    entries = native_matrix('all', ','.join(sorted(reasons)))['matrix']['include'] if reasons else []
+    return sorted((dict(entry, reason=reasons[entry['id']]) for entry in entries), key=lambda entry: entry['id'])
+
+
 def native_selection(tree, impact, changed=None):
     """Native cases for the app parts a reviewed delta changes; shared harness code relies on its unit suites.
 
@@ -369,12 +414,16 @@ def native_selection(tree, impact, changed=None):
         record['cases'] = sorted(record['cases'])
     check_harness_consumers(tree, harness)
     if changed is not None:
+        for path in sorted(changed):
+            if path.startswith(('Sources/', 'Engine/')) and not path.endswith('.swift'):
+                layout_class(path, '')
         require(all(path in by_path or not path.startswith(('Sources/', 'Engine/')) or not path.endswith('.swift')
                     for path in changed), 'Unclassified candidate change')
         by_path = {path: record for path, record in by_path.items() if path in changed}
-    names = sorted({case for record in by_path.values() for case in record['cases']})
-    entries = native_matrix('all', ','.join(names))['matrix']['include'] if names else []
-    return dict(cases=sorted(entry['id'] for entry in entries), byPath=dict(sorted(by_path.items())))
+    for path, record in by_path.items():
+        record['layout'], record['layoutReason'] = layout_class(path, git('show', tree + ':' + path))
+    entries = native_entries(by_path, native_matrix)
+    return dict(cases=[entry['id'] for entry in entries], entries=entries, byPath=dict(sorted(by_path.items())))
 
 
 def native_cases(tree, base=None):

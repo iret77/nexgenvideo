@@ -9,7 +9,7 @@ import sys
 import time
 
 from file_dialog_ui import session, wait_for_native
-from workspace_ui_acceptance import ALL_CASES, SCALES, parse_events
+from workspace_ui_acceptance import ALL_CASES, case_scales, parse_events
 from workspace_native_evidence import validate_case
 
 
@@ -133,7 +133,7 @@ def validate_processes(case, rows, scale):
 
 
 def run_case(executable, output, case, scale):
-    if case not in ALL_CASES or scale not in SCALES or (case == 'embeddedtools' and scale != 1.5):
+    if case not in ALL_CASES or scale not in case_scales(case):
         raise ValueError('Unknown native case or scale')
     if any(name.startswith('NGV_EXAMPLE_') for name in os.environ):
         raise ValueError('Private example inputs cannot enter public native evidence')

@@ -414,7 +414,7 @@ class FilmReviewEvidenceTests(unittest.TestCase):
     def write_film_images(self):
         owner_fixture(self.output)
 
-    def test_film_scope_runs_all_scales_without_claiming_full_workspace_acceptance(self):
+    def test_film_scope_runs_its_long_case_scales_without_claiming_full_workspace_acceptance(self):
         self.output = self.output / "fresh-scope"
         def launch(command, **kwargs):
             self.assertEqual(command, ["fixture-app", "-ApplePersistenceIgnoreState", "YES",
@@ -427,14 +427,14 @@ class FilmReviewEvidenceTests(unittest.TestCase):
 
         with patch("workspace_ui_acceptance.subprocess.run", side_effect=launch) as process, patch("sys.stdout", new=io.StringIO()):
             self.assertEqual(main(["fixture-app", str(self.output), "--scope", "filmreview"]), 0)
-        self.assertEqual(process.call_count, 3)
+        self.assertEqual(process.call_count, 2)
         report = json.loads((self.output / "result.json").read_text())
         self.assertTrue(report["completed"])
         self.assertFalse(report["fullWorkspaceAcceptance"])
         self.assertEqual(report["scope"], "filmreview")
         self.assertEqual(report["selectedCases"], ["filmreview"])
         self.assertEqual(report["unexecutedCases"], [case for case in ALL_CASES if case != "filmreview"])
-        self.assertEqual([run["scale"] for run in report["runs"]], [1.0, 1.25, 1.5])
+        self.assertEqual([run["scale"] for run in report["runs"]], [1.0, 1.5])
         for run in report["runs"]:
             self.assertEqual(run["scope"], "filmreview")
             self.assertGreaterEqual(len(run["screenshots"]), 43)
