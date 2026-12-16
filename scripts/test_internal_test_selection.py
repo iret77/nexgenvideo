@@ -71,7 +71,9 @@ class InternalTestSelectionTests(unittest.TestCase):
         def run(command, **_):
             self.assertEqual(command[:5], ['git', 'grep', '-l', '-w', '-E'])
             pattern = re.compile(r'\b(?:' + command[5] + r')\b')
-            hits = ''.join('tree:' + path + '\n' for path, source in sorted(files.items()) if pattern.search(source))
+            roots = tuple(root.rstrip('/') + '/' for root in command[command.index('--') + 1:])
+            hits = ''.join('tree:' + path + '\n' for path, source in sorted(files.items())
+                           if path.startswith(roots) and pattern.search(source))
             return subprocess.CompletedProcess(command, 0 if hits else 1, hits, '')
         impact = dict(changes=dict(changes), nativeHarness=dict(harness))
         with patch.object(selection, 'git', side_effect=git), patch.object(selection.subprocess, 'run', side_effect=run):
@@ -147,7 +149,7 @@ class InternalTestSelectionTests(unittest.TestCase):
     def test_a_candidate_scope_reviews_only_its_own_changes(self):
         impact = dict(producer=dict(sourceSHA='a' * 40, treeSHA='b' * 40), changes={}, nativeHarness={},
                       reviewedTooling={'scripts/tool.py': 'e' * 40})
-        answers = {'rev-parse': 'b' * 40, 'diff': 'Sources/Base.swift\0scripts/tool.py\0scripts/fixtures/internal-test-impact.json\0'}
+        answers = {'rev-parse': 'b' * 40, 'show': '', 'diff': 'Sources/Base.swift\0scripts/tool.py\0scripts/fixtures/internal-test-impact.json\0'}
         with patch.object(selection, 'git', side_effect=lambda *args: answers[args[0]]), \
                 patch.object(selection.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)):
             with self.assertRaisesRegex(ValueError, r"Unreviewed Release test delta: \['Sources/Base.swift'\]"):
