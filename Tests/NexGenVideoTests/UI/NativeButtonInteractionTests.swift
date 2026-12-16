@@ -3675,3 +3675,52 @@ extension NativeButtonInteractionTests {
         #expect(decoded.nodes.map(\.value) == ["NOTES"])
     }
 }
+
+extension NativeButtonInteractionTests {
+    @Test func onlyATolerantAttributeKeepsItsFailedStatusWithoutFailingTheBatch() throws {
+        var denied = AXError.cannotComplete
+        let failed = try #require(AXValueCreate(.axError, &denied))
+        let tolerated = Query.decodeAttributes(["Notes" as NSString, failed], attributes: [kAXTitleAttribute, kAXValueAttribute],
+            tolerating: [kAXValueAttribute])
+        #expect(tolerated.failure == nil && tolerated.values[kAXValueAttribute] == nil)
+        #expect((tolerated.values[kAXTitleAttribute] as? String) == "Notes")
+        #expect(tolerated.statuses[kAXValueAttribute] == AXError.cannotComplete.rawValue)
+        let untolerated = Query.decodeAttributes(["Notes" as NSString, failed], attributes: [kAXTitleAttribute, kAXValueAttribute],
+            tolerating: [kAXTitleAttribute])
+        #expect(untolerated.failure != nil && untolerated.values.isEmpty)
+        #expect(untolerated.statuses[kAXValueAttribute] == AXError.cannotComplete.rawValue)
+    }
+
+    @Test func aHelpTagAtTheWindowFrameIsNeverTheTargetWindow() {
+        let elsewhere = Query.Frame(CGRect(x: 200, y: 40, width: 200, height: 21))
+        var value = snapshot([node()])
+        value.windows = [node(role: "AXHelpTag", frame: value.request.windowFrame), node(role: kAXWindowRole, frame: elsewhere)]
+        value.reportedWindowCount = 2
+        #expect(Query.buttons(value, title: "Undo", inside: probe).isEmpty)
+        value.windows[1] = node(role: kAXWindowRole, frame: value.request.windowFrame)
+        #expect(Query.buttons(value, title: "Undo", inside: probe).count == 1)
+    }
+
+    private func textNode(_ role: String, _ value: String?, parent: Int, valueStatus: AXError = .success) -> Query.Node {
+        let statuses: [String: Int32] = ["pid": 0, kAXRoleAttribute: 0, kAXPositionAttribute: 0, kAXSizeAttribute: 0,
+            kAXValueAttribute: valueStatus.rawValue, kAXTitleAttribute: AXError.noValue.rawValue,
+            kAXDescriptionAttribute: AXError.noValue.rawValue]
+        return Query.Node(parent: parent, pid: getpid(), role: role, title: nil, label: nil, enabled: nil, frame: frame,
+            statuses: statuses, childTypes: [], value: valueStatus == .success ? value : nil)
+    }
+
+    @Test func aNotesHeadingRoleCountsOnceWithItsOwnText() {
+        let heading = textNode(kAXHeadingRole, "NOTES", parent: 0)
+        let found = Query.staticTexts(snapshot([node(), heading]), text: "Notes")
+        #expect(found.map(\.role) == [kAXHeadingRole])
+        #expect(Query.staticTexts(snapshot([node(), heading, textNode(kAXStaticTextRole, "NOTES", parent: 1)]), text: "Notes")
+            .map(\.role) == [kAXHeadingRole])
+        #expect(Query.staticTexts(snapshot([node(), textNode(kAXHeadingRole, nil, parent: 0),
+            textNode(kAXStaticTextRole, "NOTES", parent: 1)]), text: "Notes").map(\.role) == [kAXStaticTextRole])
+        #expect(Query.staticTexts(snapshot([node(), heading, textNode(kAXStaticTextRole, "notes", parent: 0)]), text: "Notes").count == 2)
+        let unreadable = snapshot([node(), heading, textNode(kAXHeadingRole, nil, parent: 0, valueStatus: .cannotComplete)])
+        #expect(!Query.staticTextsReadable(unreadable))
+        #expect(Query.staticTexts(unreadable, text: "Notes").isEmpty)
+        #expect(Query.staticTextsReadable(snapshot([node(), heading])))
+    }
+}

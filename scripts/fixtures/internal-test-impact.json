@@ -80,12 +80,15 @@
       ]
     },
     "Tests/NexGenVideoTests/UI/NativeButtonInteractionTests.swift": {
-      "blob": "f52237287eea908318458dfa9db25b84d4a32fc5",
+      "blob": "eb91d0fad597fc28a3995ba7ea0799ecd7e698d9",
       "symbols": [
         "ProductionImageShortcutTests",
+        "aHelpTagAtTheWindowFrameIsNeverTheTargetWindow",
         "aNotesHeadingIsExactlyOneReadableStaticTextOfACompleteRead",
+        "aNotesHeadingRoleCountsOnceWithItsOwnText",
         "aStaticTextValueCrossesThePeerWire",
-        "onlyAReadableOwnTooltipMayAccompanyTheTargetWindow"
+        "onlyAReadableOwnTooltipMayAccompanyTheTargetWindow",
+        "onlyATolerantAttributeKeepsItsFailedStatusWithoutFailingTheBatch"
       ],
       "reason": "Append new test declarations after every prior declaration without changing a shared fixture.",
       "suites": [
@@ -93,14 +96,17 @@
         "ProductionImageShortcutTests"
       ],
       "adds": [
+        "NexGenVideoTests.NativeButtonInteractionTests/aHelpTagAtTheWindowFrameIsNeverTheTargetWindow()/NativeButtonInteractionTests.swift:3694:6",
         "NexGenVideoTests.NativeButtonInteractionTests/aNotesHeadingIsExactlyOneReadableStaticTextOfACompleteRead()/NativeButtonInteractionTests.swift:3648:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/aNotesHeadingRoleCountsOnceWithItsOwnText()/NativeButtonInteractionTests.swift:3712:6",
         "NexGenVideoTests.NativeButtonInteractionTests/aStaticTextValueCrossesThePeerWire()/NativeButtonInteractionTests.swift:3670:6",
         "NexGenVideoTests.NativeButtonInteractionTests/onlyAReadableOwnTooltipMayAccompanyTheTargetWindow()/NativeButtonInteractionTests.swift:3612:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/onlyATolerantAttributeKeepsItsFailedStatusWithoutFailingTheBatch()/NativeButtonInteractionTests.swift:3680:6",
         "NexGenVideoTests.ProductionImageShortcutTests/commandZeroFitsInViewerAndTogglesSidebarAfterDismissal()/NativeButtonInteractionTests.swift:3554:6"
       ]
     },
     "Sources/NexGenVideo/App/ProductionVisualSourcesDriver.swift": {
-      "blob": "5e670f325713834ac46906576ab6e2c658d930bc",
+      "blob": "a2965d4d04569306f0de43cc27521ba7a35af81e",
       "symbols": [
         "exposedWheelPoint",
         "hoveredPublicButton",
@@ -108,7 +114,9 @@
         "publicAccessibilityRequest",
         "realizeLazyControl",
         "scrollButton",
-        "wheelMarginCandidates"
+        "wheelMarginCandidates",
+        "actionNotReady",
+        "reapproachLimitSeconds"
       ],
       "testReferences": [
         "ProductionVisualSourcesDriver",
@@ -134,10 +142,16 @@
       ],
       "tests": [
         "NexGenVideoTests.NativePointerInteractionTests/viewportWidthPreservesFieldAndNativeWheelAcrossScrollerStyles()/NativeButtonInteractionTests.swift:1517:6"
-      ]
+      ],
+      "role": "harness",
+      "nativeCases": [
+        "embeddedtools",
+        "performanceroles"
+      ],
+      "nativeReason": "A click whose action readiness fails before Down settles again through its caller and approaches the control anew, within an overall limit. Only clickOverviewRow passes a resettle; the race it closes occurred in embeddedtools at 150 percent and performanceroles at 125 percent, and no unit test reaches a refused Down."
     },
     "Sources/NexGenVideo/App/NativeButtonAccessibility.swift": {
-      "blob": "765fb71ae70513ba2bf7190cf8bedede81d737cb",
+      "blob": "65832af04c4530be9c2570873d68f23d328537ec",
       "symbols": [
         "knownWindowEntry",
         "readableWindowEntry",
@@ -155,7 +169,8 @@
       "suites": [
         "NativeButtonInteractionTests"
       ],
-      "reason": "The public AX window inventory also accepts a fully readable own AXHelpTag as a non-target window. The read also carries the string AXValue of static texts without failing on another value or a failed value read, and staticTexts finds a text in a qualified read whose static texts are all readable. Window qualification, the batch decoder and the text query are covered by the NativeButtonInteractionTests suite."
+      "reason": "The public AX window inventory also accepts a fully readable own AXHelpTag as a non-target window. The read also carries the string AXValue of static texts without failing on another value or a failed value read, and staticTexts finds a text in a qualified read whose static texts are all readable. Window qualification, the batch decoder and the text query are covered by the NativeButtonInteractionTests suite.",
+      "role": "harness"
     },
     "Sources/NexGenVideo/Agent/Panel/ChatHistoryList.swift": {
       "blob": "11d9d19e4dce8793aa8e859275ba8b29d432f062",
@@ -346,6 +361,34 @@
       "reason": "Take references scroll with the sheet instead of a capped nested scroll view. No unit test mounts the sheet; native filmreview opens every reference at 100, 125 and 150 percent.",
       "blob": "b1f841364ab75fe6955040e7271c46cf5107d137"
     },
+    "Sources/NexGenVideo/Inspector/Cockpit/StoryPanelView.swift": {
+      "symbols": [
+        "sectionHeader"
+      ],
+      "testReferences": [
+        "StoryPanelView"
+      ],
+      "testFiles": [],
+      "exclusions": {
+        "Tests/NexGenVideoTests/Agent/AgentServiceRuntimeContractTests.swift": {
+          "blob": "51e44a73e58470ef4bc98e06ed31e96fab6c6a2a",
+          "reason": "Calls the static Brief turn builders only and never renders a section heading."
+        },
+        "Tests/NexGenVideoTests/Agent/DialogChoiceRecordTests.swift": {
+          "blob": "da71216c29b673409768a80f4f9a6afd83f3f5ab",
+          "reason": "Calls the static Brief turn builders only and never renders a section heading."
+        }
+      },
+      "suites": [
+        "NativeButtonInteractionTests"
+      ],
+      "reason": "Section headings gain the header accessibility trait without a visual change. Native planning reads the Notes heading through the public accessibility peer.",
+      "blob": "06abcf33e8fae034e4e8fa31409ea785bb75e841",
+      "nativeCases": [
+        "planning"
+      ],
+      "nativeReason": "Native planning reads the Brief Notes heading, which gains the header trait, through the public accessibility peer."
+    },
     "Tests/NexGenVideoTests/Agent/PipelineRenderReviewSnapshotCheckTests.swift": {
       "symbols": [
         "recordedInspectionKeepsShownInputsCurrentUntilAnInputChanges"
@@ -460,7 +503,7 @@
       "reason": "Only the acceptance probe reports the expanded flag as text. The button and prompt rendering are identical, and no unit test mounts a prompt probe."
     },
     "Sources/NexGenVideo/App/ArtifactDocumentAcceptance.swift": {
-      "blob": "9f3321b725b3c4da9996ca404a201c29b94739cb",
+      "blob": "e50fadce0f0bc9e401e055b41e9cbaa9c2ba843a",
       "symbols": [
         "ArtifactDocumentAcceptance"
       ],
@@ -480,19 +523,17 @@
       "reason": "The paused batch scenario scrolls the lazy batch history to Continue and waits for the agent stream to end before the idle check."
     },
     "Sources/NexGenVideo/App/ProductionV2PlanningAcceptance.swift": {
-      "blob": "d3eab411bc844b030c96602a50dac0a1ef28ba83",
+      "blob": "a0a173b9dcc448c248613c411756f811a689edbb",
       "symbols": [
         "ProductionV2PlanningAcceptance",
         "clickOverviewRow"
       ],
       "cases": [
-        "storyboard",
         "planning",
-        "frames",
-        "corefilmreview",
-        "filmreview"
+        "embeddedtools",
+        "performanceroles"
       ],
-      "reason": "Overview rows are clicked only after their status and frame held still, and a gate is approved only while no phase run holds it, stable before and at Down. An overview row is settled only after the shared readiness check of the current engine revision has finished."
+      "reason": "clickOverviewRow settles the overview row again and approaches it anew when its readiness check restarts between the settle and Down, with the same strict state guard. The race occurred in embeddedtools (150 percent) and performanceroles (125 percent); planning drives the same overview. The storyboard, frames, corefilmreview and filmreview cases of the earlier change of this file ran on the base."
     },
     "Sources/NexGenVideo/App/ProductionV2CoverAcceptance.swift": {
       "blob": "f7b5630e44324c7dc3523f45ff642f81233694d0",
