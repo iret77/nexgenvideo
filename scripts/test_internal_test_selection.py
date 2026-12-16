@@ -50,7 +50,7 @@ class InternalTestSelectionTests(unittest.TestCase):
         return {self.document: dict(dict(symbols=['ArtifactDocumentAcceptance'], cases=['planning'],
                                          reason='Notes heading check'), **fields)}
 
-    def native(self, changes=(), harness=(), sources=()):
+    def native(self, changes=(), harness=(), sources=(), changed=None):
         files = {
             self.peer: '@MainActor\nenum NativeAXPeer {\n    static func read() {}\n}\n',
             self.document: '@MainActor\nenum ArtifactDocumentAcceptance {\n    static func run() { NativeAXPeer.read() }\n}\n',
@@ -73,7 +73,7 @@ class InternalTestSelectionTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0 if hits else 1, hits, '')
         impact = dict(changes=dict(changes), nativeHarness=dict(harness))
         with patch.object(selection, 'git', side_effect=git), patch.object(selection.subprocess, 'run', side_effect=run):
-            return selection.native_selection('tree', impact)
+            return selection.native_selection('tree', impact, changed)
 
     def test_an_app_change_selects_exactly_its_native_cases(self):
         result = self.native(self.app())
@@ -117,6 +117,22 @@ class InternalTestSelectionTests(unittest.TestCase):
             '@MainActor\nfinal class Driver {}\nprivate protocol Surface {}\nextension NSHostingView: Surface {}\n'
             'extension Driver {\n    func own() {}\n}\nextension NSView {\n    func peerFrame() {}\n'
             '    private func hiddenFrame() {}\n}\n'), {'Driver', 'peerFrame'})
+
+    def test_a_helper_used_only_by_harness_code_joins_the_harness(self):
+        helper = 'Sources/NexGenVideo/App/RecordingRuntime.swift'
+        sources = {helper: 'enum RecordingRuntime {\n    static func run() { NativeAXPeer.read() }\n}\n',
+                   self.document: 'enum ArtifactDocumentAcceptance {\n    static func run() { RecordingRuntime.run() }\n}\n'}
+        self.assertEqual(self.native(self.shared(), sources=sources)['cases'], [])
+        sources[self.story] = 'struct StoryPanelView {\n    var body: Text { Text(RecordingRuntime.run()) }\n}\n'
+        with self.assertRaisesRegex(ValueError, 'app consumer: ' + self.peer + ' via ' + helper):
+            self.native(self.shared(), sources=sources)
+
+    def test_only_the_candidates_own_changes_select_cases(self):
+        both = {**self.app(), **self.shared(nativeCases=['storyboard'], nativeReason='Own storyboard check')}
+        self.assertEqual(self.native(both, changed={self.peer})['cases'], ['storyboard-100', 'storyboard-125', 'storyboard-150'])
+        self.assertEqual(self.native(both, changed={self.story, 'scripts/tool.py'})['cases'], self.planning)
+        with self.assertRaisesRegex(ValueError, 'Unclassified candidate change'):
+            self.native(both, changed={'Sources/NexGenVideo/UI/Other.swift'})
 
     def test_an_app_change_needs_native_cases_and_a_reason(self):
         for field in ('nativeCases', 'nativeReason'):

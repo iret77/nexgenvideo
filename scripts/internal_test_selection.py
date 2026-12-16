@@ -283,11 +283,29 @@ def consumers(tree, names):
     return [line.split(':', 1)[1] for line in result.stdout.splitlines()]
 
 
+def acceptance_only(tree, paths):
+    """Harness files plus every App file whose visible names only harness files use, grown until it is closed."""
+    files = git('ls-tree', '-r', '--name-only', tree, '--', 'Sources', 'Engine').splitlines()
+    harness = set(paths) | {path for path in files if HARNESS_FILE.fullmatch(path)} | {HARNESS_DRIVER}
+    candidates = {path for path in files if path.startswith('Sources/NexGenVideo/App/') and path.endswith('.swift')}
+    users = {}
+    for path in sorted(candidates - harness):
+        names = harness_names(git('show', tree + ':' + path))
+        users[path] = set(consumers(tree, names)) - {path} if names else set()
+    grown = True
+    while grown:
+        grown = False
+        for path, found in users.items():
+            if path not in harness and found and found <= harness:
+                harness.add(path)
+                grown = True
+    return harness
+
+
 def check_harness_consumers(tree, paths):
     if not paths:
         return
-    files = git('ls-tree', '-r', '--name-only', tree, '--', 'Sources', 'Engine').splitlines()
-    harness = set(paths) | {path for path in files if HARNESS_FILE.fullmatch(path)} | {HARNESS_DRIVER}
+    harness = acceptance_only(tree, paths)
     for path in sorted(paths):
         names = harness_names(git('show', tree + ':' + path))
         require(names, 'Harness declares no type: ' + path)
@@ -295,8 +313,10 @@ def check_harness_consumers(tree, paths):
             require(consumer in harness, 'Harness code has an app consumer: ' + path + ' via ' + consumer)
 
 
-def native_selection(tree, impact):
-    """Native cases for the app parts a reviewed delta changes; shared harness code relies on its unit suites."""
+def native_selection(tree, impact, changed=None):
+    """Native cases for the app parts a reviewed delta changes; shared harness code relies on its unit suites.
+
+    With changed paths (the candidate's own delta), only those paths select cases; every entry is still checked."""
     from workspace_native_ci import selection as native_matrix
     from workspace_ui_acceptance import ALL_CASES
     by_path, harness = {}, []
@@ -323,15 +343,26 @@ def native_selection(tree, impact):
                 and set(record['cases']) <= set(ALL_CASES), 'Unknown native case: ' + path)
         record['cases'] = sorted(record['cases'])
     check_harness_consumers(tree, harness)
+    if changed is not None:
+        require(all(path in by_path or not path.startswith(('Sources/', 'Engine/')) or not path.endswith('.swift')
+                    for path in changed), 'Unclassified candidate change')
+        by_path = {path: record for path, record in by_path.items() if path in changed}
     names = sorted({case for record in by_path.values() for case in record['cases']})
     entries = native_matrix('all', ','.join(names))['matrix']['include'] if names else []
     return dict(cases=sorted(entry['id'] for entry in entries), byPath=dict(sorted(by_path.items())))
 
 
-def native_cases(tree):
+def native_cases(tree, base=None):
     impact = impact_at(tree)
     review_tree(tree, impact)
-    return native_selection(tree, impact)
+    changed = None
+    if base:
+        require(re.fullmatch('[a-f0-9]{40}', base) and subprocess.run(
+            ['git', 'merge-base', '--is-ancestor', impact['producer']['sourceSHA'], base]).returncode == 0,
+            'The candidate base must descend from the reviewed test baseline')
+        changed = set(filter(None, git('diff', '--no-renames', '--name-only', '-z', base, tree, '--').split('\0')))
+        changed.discard(IMPACT)
+    return native_selection(tree, impact, changed)
 
 
 def plan(inputs, impact, inventory):
@@ -415,7 +446,9 @@ def main():
     if sys.argv[1:2] == ['native-cases']:
         native = argparse.ArgumentParser(prog='internal_test_selection.py native-cases', allow_abbrev=False)
         native.add_argument('--tree', required=True)
-        selected = native_cases(native.parse_args(sys.argv[2:]).tree)
+        native.add_argument('--base', help='The commit the candidate branched from; only its own changes select cases')
+        options = native.parse_args(sys.argv[2:])
+        selected = native_cases(options.tree, options.base)
         print(json.dumps(selected, indent=2))
         print(','.join(selected['cases']))
         return
