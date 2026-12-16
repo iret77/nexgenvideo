@@ -205,7 +205,7 @@ def review_tree(tree, impact):
     require(re.fullmatch('[a-f0-9]{40}', head), 'Invalid original source')
     if subprocess.run(['git', 'cat-file', '-e', head + '^{tree}'], stderr=subprocess.DEVNULL).returncode:
         subprocess.run(['git', 'fetch', '--no-tags', '--depth=1', 'origin', head], check=True, timeout=90)
-    require(git('rev-parse', head + '^{tree}') == producer['treeSHA'], 'Original test checkout differs')
+    require(git('rev-parse', head + '^{tree}') == impact['producer']['treeSHA'], 'Original test checkout differs')
     changed = set(filter(None, git('diff', '--no-renames', '--name-only', '-z', head, tree, '--').split('\0')))
     changes = impact['changes']
     approved = impact['reviewedTooling']
@@ -362,6 +362,7 @@ def native_cases(tree, base=None):
             'The candidate base must descend from the reviewed test baseline')
         changed = set(filter(None, git('diff', '--no-renames', '--name-only', '-z', base, tree, '--').split('\0')))
         changed.discard(IMPACT)
+        require(changed, 'The candidate base already contains the candidate')
     return native_selection(tree, impact, changed)
 
 

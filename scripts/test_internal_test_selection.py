@@ -118,6 +118,22 @@ class InternalTestSelectionTests(unittest.TestCase):
             'extension Driver {\n    func own() {}\n}\nextension NSView {\n    func peerFrame() {}\n'
             '    private func hiddenFrame() {}\n}\n'), {'Driver', 'peerFrame'})
 
+    def test_the_reviewed_tree_binds_the_original_checkout(self):
+        impact = dict(producer=dict(sourceSHA='a' * 40, treeSHA='b' * 40), changes={}, reviewedTooling={})
+        answers = {'rev-parse': 'c' * 40}
+        with patch.object(selection, 'git', side_effect=lambda *args: answers[args[0]]), \
+                patch.object(selection.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)), \
+                self.assertRaisesRegex(ValueError, 'Original test checkout differs'):
+            selection.review_tree('tree', impact)
+
+    def test_a_base_without_candidate_changes_fails(self):
+        impact = dict(producer=dict(sourceSHA='a' * 40), changes={}, nativeHarness={})
+        with patch.object(selection, 'impact_at', return_value=impact), patch.object(selection, 'review_tree'), \
+                patch.object(selection, 'git', return_value='scripts/fixtures/internal-test-impact.json\0'), \
+                patch.object(selection.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)), \
+                self.assertRaisesRegex(ValueError, 'already contains the candidate'):
+            selection.native_cases('tree', 'd' * 40)
+
     def test_a_helper_used_only_by_harness_code_joins_the_harness(self):
         helper = 'Sources/NexGenVideo/App/RecordingRuntime.swift'
         sources = {helper: 'enum RecordingRuntime {\n    static func run() { NativeAXPeer.read() }\n}\n',
