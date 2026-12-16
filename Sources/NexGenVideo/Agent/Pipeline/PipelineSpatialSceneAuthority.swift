@@ -196,9 +196,12 @@ final class PipelineSpatialSceneAuthority: SpatialSceneAuthority {
             return result
         }
 
-        func requireUnchanged() throws {
+        /// With `excluding`, the paths at and below that directory are not compared; every other fenced path still is.
+        func requireUnchanged(excluding excluded: URL? = nil) throws {
+            let prefix = excluded.map { $0.standardizedFileURL.path }
             for (path, expected) in paths {
                 try Task.checkCancellation()
+                if let prefix, path.path == prefix || path.path.hasPrefix(prefix + "/") { continue }
                 guard try Self.stamp(path, identityOnly: expected.identityOnly) == expected else { throw SpatialSceneError.changed }
             }
         }
