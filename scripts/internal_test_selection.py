@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import zipfile
 
@@ -18,6 +19,16 @@ from verify_swift_test_output import assess_output
 IMPACT = 'scripts/fixtures/internal-test-impact.json'
 SCHEMA = 'internal-release-selection/v1'
 XCTEST = PHASES[0]
+PROBE = 'Sources/NexGenVideo/Inspector/Components/AssetProvenanceSection.swift'
+HARNESS_FILE = re.compile(r'Sources/NexGenVideo/App/\w+(?:Acceptance|Recognition)\.swift')
+HARNESS_DRIVER = 'Sources/NexGenVideo/App/ProductionVisualSourcesDriver.swift'
+ROLES = ('app', 'harness')
+ATTRIBUTES = r'(?:@\w+(?:\([^)\n]*\))?\s+)*'
+TOP_LEVEL = re.compile('^' + ATTRIBUTES + r'((?:(?:public|private|fileprivate|internal|open|final|indirect|nonisolated)\s+)*)'
+                       r'(struct|enum|class|actor|protocol|extension|typealias)\s+(\w+)', re.M)
+MEMBER = re.compile('^    ' + ATTRIBUTES + r'((?:(?:public|private|fileprivate|internal|open|final|static|class|override|'
+                    r'nonisolated|mutating|nonmutating|lazy|weak|unowned|convenience|required|dynamic)\s+)*)'
+                    r'(?:func|var|let|subscript|typealias|struct|enum|class|actor)\s+(\w+)', re.M)
 
 
 def xctest_ids(lines):
@@ -171,20 +182,30 @@ def check_native_harness(tree, head, harness):
                     'Native harness has a possible unit test consumer: ' + path)
 
 
-def reviewed_delta(inputs):
-    tree = inputs['treeSHA']
+def impact_at(tree):
     require(re.fullmatch('[a-f0-9]{40}', tree) and git('cat-file', '-t', tree) == 'tree',
             'Selection source tree differs')
     impact = json.loads(git('show', tree + ':' + IMPACT))
+    require(impact['schema'] == 'internal-test-impact/v1', 'Release test environment changed')
+    return impact
+
+
+def reviewed_delta(inputs):
+    tree = inputs['treeSHA']
+    impact = impact_at(tree)
     producer = impact['producer']
-    require(impact['schema'] == 'internal-test-impact/v1' and producer['runID'] != inputs['runID']
-            and inputs['toolchain'] == producer['toolchain'] and inputs['version'] == producer['version'],
-            'Release test environment changed')
-    head = producer['sourceSHA']
+    require(producer['runID'] != inputs['runID'] and inputs['toolchain'] == producer['toolchain']
+            and inputs['version'] == producer['version'], 'Release test environment changed')
+    review_tree(tree, impact)
+    return impact
+
+
+def review_tree(tree, impact):
+    head = impact['producer']['sourceSHA']
     require(re.fullmatch('[a-f0-9]{40}', head), 'Invalid original source')
     if subprocess.run(['git', 'cat-file', '-e', head + '^{tree}'], stderr=subprocess.DEVNULL).returncode:
         subprocess.run(['git', 'fetch', '--no-tags', '--depth=1', 'origin', head], check=True, timeout=90)
-    require(git('rev-parse', head + '^{tree}') == producer['treeSHA'], 'Original test checkout differs')
+    require(git('rev-parse', head + '^{tree}') == impact['producer']['treeSHA'], 'Original test checkout differs')
     changed = set(filter(None, git('diff', '--no-renames', '--name-only', '-z', head, tree, '--').split('\0')))
     changes = impact['changes']
     approved = impact['reviewedTooling']
@@ -228,7 +249,133 @@ def reviewed_delta(inputs):
                 tests = git('show', tree + ':' + test_file)
                 affected = change['suites'] + [suite_name(identity) for identity in change.get('tests', [])]
                 require(any(suite in tests for suite in affected), 'Unknown test consumer: ' + test_file)
-    return impact
+
+
+def hidden(modifiers):
+    return re.search(r'\b(?:private|fileprivate)\b', modifiers) is not None
+
+
+def harness_names(source):
+    """Names a file makes visible to other files: its top-level types and members it adds to outside types."""
+    declared, names, extensions = set(), set(), []
+    for match in TOP_LEVEL.finditer(source):
+        if match[2] == 'extension':
+            extensions.append(match)
+            continue
+        declared.add(match[3])
+        if not hidden(match[1]):
+            names.add(match[3])
+    for match in extensions:
+        line_end = source.find('\n', match.start())
+        line_end = len(source) if line_end < 0 else line_end
+        if match[3] in declared or hidden(match[1]) or source[match.start():line_end].rstrip().endswith('}'):
+            continue
+        end = source.find('\n}', line_end)
+        body = source[line_end:len(source) if end < 0 else end]
+        names.update(member[2] for member in MEMBER.finditer(body) if not hidden(member[1]))
+    return names
+
+
+def consumers(tree, names):
+    result = subprocess.run(['git', 'grep', '-l', '-w', '-E', '|'.join(sorted(names)), tree, '--', 'Sources', 'Engine'],
+                            capture_output=True, text=True, timeout=30)
+    require(result.returncode in (0, 1) and not result.stderr, 'Harness consumer search failed')
+    return [line.split(':', 1)[1] for line in result.stdout.splitlines()]
+
+
+def acceptance_only(tree, paths):
+    """Harness files plus every App file whose visible names only harness files use, grown until it is closed."""
+    files = git('ls-tree', '-r', '--name-only', tree, '--', 'Sources', 'Engine').splitlines()
+    harness = set(paths) | {path for path in files if HARNESS_FILE.fullmatch(path)} | {HARNESS_DRIVER}
+    candidates = {path for path in files if path.startswith('Sources/NexGenVideo/App/') and path.endswith('.swift')}
+    users = {}
+    for path in sorted(candidates - harness):
+        names = harness_names(git('show', tree + ':' + path))
+        users[path] = set(consumers(tree, names)) - {path} if names else set()
+    grown = True
+    while grown:
+        grown = False
+        for path, found in users.items():
+            if path not in harness and found and found <= harness:
+                harness.add(path)
+                grown = True
+    return harness
+
+
+def check_harness_consumers(tree, paths):
+    if not paths:
+        return
+    harness = acceptance_only(tree, paths)
+    for path in sorted(paths):
+        names = harness_names(git('show', tree + ':' + path))
+        require(names, 'Harness declares no type: ' + path)
+        for consumer in consumers(tree, names):
+            require(consumer in harness, 'Harness code has an app consumer: ' + path + ' via ' + consumer)
+
+
+def native_selection(tree, impact, changed=None):
+    """Native cases for the app parts a reviewed delta changes; shared harness code relies on its unit suites.
+
+    With changed paths (the candidate's own delta), only those paths select cases; every entry is still checked."""
+    from workspace_native_ci import selection as native_matrix
+    from workspace_ui_acceptance import ALL_CASES
+    by_path, harness = {}, []
+    for path, change in impact['changes'].items():
+        if path.startswith('Tests/'):
+            continue
+        role, cases, reason = change.get('role', 'app'), change.get('nativeCases'), change.get('nativeReason', '')
+        require(role in ROLES, 'Unknown native role: ' + path)
+        if role == 'app':
+            require(isinstance(cases, list) and reason.strip(), 'App change without native cases: ' + path)
+        else:
+            harness.append(path)
+            cases = cases or []
+            require(not cases or reason.strip(), 'Harness case without reason: ' + path)
+            if not cases:
+                # Without a native case, every changed harness symbol must be exercised by the unit tests that select it.
+                # A private symbol is reached only through the file's own entry points, which its unit tests call.
+                tests = '\n'.join(git('show', tree + ':' + test) for test in change.get('testFiles', []))
+                source = git('show', tree + ':' + path)
+                uncovered = [symbol for symbol in change['symbols']
+                             if not re.search(r'\b' + re.escape(symbol) + r'\b', tests)
+                             and not re.search(r'\b(?:private|fileprivate)\b[^\n{=]*\b(?:func|var|let|case|struct|enum|class)\s+'
+                                               + re.escape(symbol) + r'\b', source)]
+                require(tests, 'Harness change without unit coverage needs native cases: ' + path)
+                require(not uncovered, 'Harness change without unit coverage needs native cases: ' + path
+                        + ' (' + ', '.join(uncovered) + ')')
+        by_path[path] = dict(role=role, cases=cases, reason=reason if cases or role == 'app' else change['reason'])
+    for path, evidence in impact.get('nativeHarness', {}).items():
+        role = evidence.get('role', 'harness')
+        require(role in ROLES, 'Unknown native role: ' + path)
+        if role == 'harness' and path != PROBE:
+            harness.append(path)
+        by_path[path] = dict(role=role, cases=evidence['cases'], reason=evidence['reason'])
+    for path, record in by_path.items():
+        require(isinstance(record['cases'], list) and len(set(record['cases'])) == len(record['cases'])
+                and set(record['cases']) <= set(ALL_CASES), 'Unknown native case: ' + path)
+        record['cases'] = sorted(record['cases'])
+    check_harness_consumers(tree, harness)
+    if changed is not None:
+        require(all(path in by_path or not path.startswith(('Sources/', 'Engine/')) or not path.endswith('.swift')
+                    for path in changed), 'Unclassified candidate change')
+        by_path = {path: record for path, record in by_path.items() if path in changed}
+    names = sorted({case for record in by_path.values() for case in record['cases']})
+    entries = native_matrix('all', ','.join(names))['matrix']['include'] if names else []
+    return dict(cases=sorted(entry['id'] for entry in entries), byPath=dict(sorted(by_path.items())))
+
+
+def native_cases(tree, base=None):
+    impact = impact_at(tree)
+    review_tree(tree, impact)
+    changed = None
+    if base:
+        require(re.fullmatch('[a-f0-9]{40}', base) and subprocess.run(
+            ['git', 'merge-base', '--is-ancestor', impact['producer']['sourceSHA'], base]).returncode == 0,
+            'The candidate base must descend from the reviewed test baseline')
+        changed = set(filter(None, git('diff', '--no-renames', '--name-only', '-z', base, tree, '--').split('\0')))
+        changed.discard(IMPACT)
+        require(changed, 'The candidate base already contains the candidate')
+    return native_selection(tree, impact, changed)
 
 
 def plan(inputs, impact, inventory):
@@ -309,6 +456,15 @@ def verify_selected(suite, inputs, *, authenticate=False):
 
 
 def main():
+    if sys.argv[1:2] == ['native-cases']:
+        native = argparse.ArgumentParser(prog='internal_test_selection.py native-cases', allow_abbrev=False)
+        native.add_argument('--tree', required=True)
+        native.add_argument('--base', help='The commit the candidate branched from; only its own changes select cases')
+        options = native.parse_args(sys.argv[2:])
+        selected = native_cases(options.tree, options.base)
+        print(json.dumps(selected, indent=2))
+        print(','.join(selected['cases']))
+        return
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument('--preview', action='store_true')
     parser.add_argument('suite', type=Path, nargs='?')
