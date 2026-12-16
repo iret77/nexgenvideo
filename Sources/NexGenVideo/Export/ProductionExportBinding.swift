@@ -47,9 +47,10 @@ enum ProductionExportBinding {
             guard gates.get("render").approved else {
                 throw ToolError("Approve Render and review the finished cut before exporting the production.")
             }
-            try PipelineProductionAssemblyWriter.requireExportTimeline(dataRoot: root, timeline: timeline, mediaURLs: urls)
-            let range = try PipelineProductionAssemblyWriter.exportRange(dataRoot: root, timeline: timeline)
-            let references = try PipelineProductionAssemblyWriter.artifactReferences(dataRoot: root)
+            let assembly = try PipelineProductionAssemblyWriter.verifyCurrent(dataRoot: root)
+            try PipelineProductionAssemblyWriter.requireExportTimeline(assembly, dataRoot: root, timeline: timeline, mediaURLs: urls)
+            let range = try PipelineProductionAssemblyWriter.exportRange(assembly, dataRoot: root, timeline: timeline)
+            let references = assembly.references
             let fingerprint = FileDigest.sha256(of: try PlanningWriterIO.json(references))
             return Snapshot(home: home, range: range, fingerprint: fingerprint)
         }.value

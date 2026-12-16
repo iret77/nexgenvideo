@@ -607,7 +607,8 @@ enum NativeGateWriter {
                     Gates.self,
                     at: PipelineLayout.gatesFile
                 )
-                try FileDigest.$readinessCache.withValue(nil) {
+                // Fresh per commit: each file is hashed once here, and every hit re-checks its stat stamp.
+                try FileDigest.$readinessCache.withValue(FileDigestReadinessCache()) {
                     try checkApproval(context: context, gates: gates)
                 }
             }.value

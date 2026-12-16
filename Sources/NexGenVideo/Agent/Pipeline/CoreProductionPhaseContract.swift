@@ -142,7 +142,7 @@ enum HostProductionPhaseLineage {
     static func snapshot(phase: String, dataRoot: URL) throws -> PhaseLineageSnapshot {
         var base = try ProductionPlanningLineageV2.snapshot(phase: phase, dataRoot: dataRoot,
             evidenceReferences: PipelineStoryboardSketchEvidence.references,
-            bibleEvidenceReferences: PipelineProductionAssetEvidence.spatialBibleReferences)
+            bibleEvidenceReferences: PipelineProductionAssetEvidence.spatialBibleReferences, memoProfile: "host")
         if !["project_init", "analysis"].contains(phase) {
             let refs = try PipelinePatternSelectionEvidence.references(dataRoot: dataRoot)
             if !refs.isEmpty {

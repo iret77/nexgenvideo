@@ -96,8 +96,9 @@ enum PipelineProductionAssemblyController {
                     id: "host-assembly", role: "host.production-assembly", dataRoot: root))
                 let urls = Dictionary(uniqueKeysWithValues: context.media.map { ($0.id, $0.url) })
                 do {
-                    refs += try PipelineProductionAssemblyWriter.artifactReferences(dataRoot: root)
-                    try PipelineProductionAssemblyWriter.requireCurrentTimeline(dataRoot: root, timeline: context.timeline, mediaURLs: urls)
+                    let assembly = try PipelineProductionAssemblyWriter.verifyCurrent(dataRoot: root)
+                    refs += assembly.references
+                    try PipelineProductionAssemblyWriter.requireCurrentTimeline(assembly, timeline: context.timeline, mediaURLs: urls)
                     state = .assembled; message = String(localized: "The current cut matches the approved production sources.")
                 } catch {
                     state = .drifted; message = String(localized: "The production sources or assembled tracks changed. Keep the current cut, or explicitly rebuild it from the production plan.")

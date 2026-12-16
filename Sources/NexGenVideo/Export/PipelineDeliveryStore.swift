@@ -810,9 +810,10 @@ enum PipelineDeliveryStore {
 
         let assemblyIsCurrent: Bool
         if production != nil {
-            try PipelineProductionAssemblyWriter.requireExportTimeline(dataRoot: dataRoot, timeline: timeline,
+            let assembly = try PipelineProductionAssemblyWriter.verifyCurrent(dataRoot: dataRoot)
+            try PipelineProductionAssemblyWriter.requireExportTimeline(assembly, dataRoot: dataRoot, timeline: timeline,
                 mediaURLs: resolver.expectedURLMap(for: Set(timeline.tracks.flatMap(\.clips).map(\.mediaRef))))
-            assemblyIsCurrent = (try? PipelineProductionAssemblyWriter.requireCurrentTimeline(dataRoot: dataRoot, timeline: timeline,
+            assemblyIsCurrent = (try? PipelineProductionAssemblyWriter.requireCurrentTimeline(assembly, timeline: timeline,
                 mediaURLs: resolver.expectedURLMap(for: Set(timeline.tracks.flatMap(\.clips).map(\.mediaRef))))) != nil
         } else {
             let assembly = try PipelineAssemblyStore.load(dataRoot: dataRoot)
@@ -1075,11 +1076,11 @@ enum PipelineDeliveryStore {
               try Data(contentsOf: ProjectLocalFile.resolve(ProductionFinishedEvidence.archivePath(bytes: bytes), dataRoot: dataRoot)) == bytes else {
             throw ToolError("The finished production evidence changed.")
         }
-        try PipelineProductionAssemblyWriter.requireExportTimeline(dataRoot: dataRoot, timeline: timeline,
+        let assembly = try PipelineProductionAssemblyWriter.verifyCurrent(dataRoot: dataRoot)
+        try PipelineProductionAssemblyWriter.requireExportTimeline(assembly, dataRoot: dataRoot, timeline: timeline,
             mediaURLs: resolver.expectedURLMap(for: Set(timeline.tracks.flatMap(\.clips).map(\.mediaRef))))
-        let refs = try PipelineProductionAssemblyWriter.artifactReferences(dataRoot: dataRoot)
-        guard evidence.productionFingerprint == FileDigest.sha256(of: try PlanningWriterIO.json(refs)) else { throw ToolError("The finished production inputs changed.") }
-        _ = try PipelineProductionSequenceReviewStore.requireCurrent(dataRoot: dataRoot, timeline: timeline, resolver: resolver)
+        guard evidence.productionFingerprint == FileDigest.sha256(of: try PlanningWriterIO.json(assembly.references)) else { throw ToolError("The finished production inputs changed.") }
+        _ = try PipelineProductionSequenceReviewStore.requireCurrent(dataRoot: dataRoot, timeline: timeline, resolver: resolver, assembly: assembly)
         guard try PipelineProductionSequenceReviewStore.artifactReference(dataRoot: dataRoot) == evidence.review else { throw ToolError("The production film review changed.") }
         _ = try ProjectLocalFile.requireHash(evidence.review.sha256, at: evidence.review.path, dataRoot: dataRoot)
         return evidence.review
