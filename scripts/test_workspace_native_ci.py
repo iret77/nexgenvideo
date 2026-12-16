@@ -984,6 +984,26 @@ class NativeQualificationTests(unittest.TestCase):
                 self.assertEqual(report['results'][0]['originAttempt'], 1)
                 self.assertEqual(report['results'][0]['originJobID'], 99)
 
+    def test_a_failed_only_rerun_copy_keeps_the_origin_of_the_job_that_ran(self):
+        ran = {'id': 99, 'name': 'Native lane 1', 'run_attempt': 1, 'runner_id': 3936, 'runner_name': 'runner-a',
+               'started_at': '2026-12-16T01:25:44Z', 'completed_at': '2026-12-16T01:40:50Z',
+               'conclusion': 'success', 'head_sha': 'f' * 40}
+        # The copy GitHub lists under attempt 2: new ID and attempt, the execution of the job that ran.
+        copy = {**ran, 'id': 100, 'run_attempt': 2}
+        with patch.dict(os.environ, {'GITHUB_RUN_ATTEMPT': '2'}), \
+                patch.object(ci, 'api', side_effect=lambda path: {'jobs': [copy if '/attempts/2/' in path else ran]}):
+            self.assertEqual(ci.latest_lane_jobs({1})[1], (1, ran))
+        for field, value in (('runner_id', 3937), ('runner_name', 'runner-b'), ('started_at', '2026-12-16T01:44:00Z'),
+                             ('completed_at', '2026-12-16T01:59:00Z'), ('conclusion', 'failure'), ('head_sha', 'e' * 40)):
+            rerun = {**copy, field: value}
+            with self.subTest(field=field), patch.dict(os.environ, {'GITHUB_RUN_ATTEMPT': '2'}), \
+                    patch.object(ci, 'api', side_effect=lambda path: {'jobs': [rerun if '/attempts/2/' in path else ran]}):
+                self.assertEqual(ci.latest_lane_jobs({1})[1], (2, rerun))
+        unstarted = {**ran, 'started_at': None, 'completed_at': None, 'conclusion': None}
+        with patch.dict(os.environ, {'GITHUB_RUN_ATTEMPT': '2'}), patch.object(ci, 'api', side_effect=lambda path: {
+                'jobs': [{**unstarted, 'id': 100, 'run_attempt': 2} if '/attempts/2/' in path else unstarted]}):
+            self.assertEqual(ci.latest_lane_jobs({1})[1][0], 2)
+
     def test_later_listing_of_old_job_cannot_hide_newer_failure(self):
         old = {'id': 99, 'name': 'Native lane 1', 'run_attempt': 1, 'conclusion': 'success'}
         failed = {**old, 'id': 100, 'run_attempt': 2, 'conclusion': 'failure'}
