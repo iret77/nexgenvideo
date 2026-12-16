@@ -144,6 +144,19 @@ class InternalTestSelectionTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, 'Original test checkout differs'):
             selection.review_tree('tree', impact)
 
+    def test_a_candidate_scope_reviews_only_its_own_changes(self):
+        impact = dict(producer=dict(sourceSHA='a' * 40, treeSHA='b' * 40), changes={}, nativeHarness={},
+                      reviewedTooling={'scripts/tool.py': 'e' * 40})
+        answers = {'rev-parse': 'b' * 40, 'diff': 'Sources/Base.swift\0scripts/tool.py\0scripts/fixtures/internal-test-impact.json\0'}
+        with patch.object(selection, 'git', side_effect=lambda *args: answers[args[0]]), \
+                patch.object(selection.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)):
+            with self.assertRaisesRegex(ValueError, r"Unreviewed Release test delta: \['Sources/Base.swift'\]"):
+                selection.review_tree('tree', impact)
+            with self.assertRaisesRegex(ValueError, r"Unreviewed candidate change: \['Sources/Base.swift'\]"):
+                selection.review_tree('tree', impact, {'Sources/Base.swift'})
+            with self.assertRaisesRegex(ValueError, 'Unreviewed tooling change: scripts/tool.py'):
+                selection.review_tree('tree', impact, {'scripts/tool.py'})
+
     def test_a_base_without_candidate_changes_fails(self):
         impact = dict(producer=dict(sourceSHA='a' * 40), changes={}, nativeHarness={})
         with patch.object(selection, 'impact_at', return_value=impact), patch.object(selection, 'review_tree'), \

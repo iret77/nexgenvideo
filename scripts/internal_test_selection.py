@@ -200,7 +200,8 @@ def reviewed_delta(inputs):
     return impact
 
 
-def review_tree(tree, impact):
+def review_tree(tree, impact, scope=None):
+    """Checks the impact against the tree. With `scope`, only those paths: each must be classified and reviewed."""
     head = impact['producer']['sourceSHA']
     require(re.fullmatch('[a-f0-9]{40}', head), 'Invalid original source')
     if subprocess.run(['git', 'cat-file', '-e', head + '^{tree}'], stderr=subprocess.DEVNULL).returncode:
@@ -211,8 +212,14 @@ def review_tree(tree, impact):
     approved = impact['reviewedTooling']
     harness = impact.get('nativeHarness', {})
     classified = set(changes) | set(approved) | set(harness) | {IMPACT}
-    require(len(classified) == len(changes) + len(approved) + len(harness) + 1 and changed == classified,
-            'Unreviewed Release test delta: ' + str(sorted(changed ^ classified)))
+    require(len(classified) == len(changes) + len(approved) + len(harness) + 1, 'Unreviewed Release test delta: overlap')
+    if scope is None:
+        require(changed == classified, 'Unreviewed Release test delta: ' + str(sorted(changed ^ classified)))
+    else:
+        require(scope <= changed and scope <= classified, 'Unreviewed candidate change: ' + str(sorted(scope - classified)))
+        changes = {path: change for path, change in changes.items() if path in scope}
+        approved = {path: digest for path, digest in approved.items() if path in scope}
+        harness = {path: evidence for path, evidence in harness.items() if path in scope}
     check_native_harness(tree, head, harness)
     for path, digest in approved.items():
         require(path.startswith(('scripts/', '.github/workflows/'))
@@ -366,7 +373,6 @@ def native_selection(tree, impact, changed=None):
 
 def native_cases(tree, base=None):
     impact = impact_at(tree)
-    review_tree(tree, impact)
     changed = None
     if base:
         require(re.fullmatch('[a-f0-9]{40}', base) and subprocess.run(
@@ -375,6 +381,8 @@ def native_cases(tree, base=None):
         changed = set(filter(None, git('diff', '--no-renames', '--name-only', '-z', base, tree, '--').split('\0')))
         changed.discard(IMPACT)
         require(changed, 'The candidate base already contains the candidate')
+    # A base that passed its own runs is not reviewed again: only the candidate's own changes must be.
+    review_tree(tree, impact, changed)
     return native_selection(tree, impact, changed)
 
 
