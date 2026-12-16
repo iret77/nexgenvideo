@@ -231,15 +231,16 @@ enum NativeCockpitReader {
             ?? mergedPhaseOrder(activePack: activePack)
         let snapshot = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: order)
         let spend = try projectSpendSnapshot(dataRoot: dataRoot)
-        let approvalEvidence = FileDigest.$readinessCache.withValue(
-            approvalEvidenceDigests
-        ) {
-            phaseApprovalEvidence(
-                snapshot,
-                dataRoot: dataRoot,
-                activePack: activePack,
-                workflow: workflow
-            )
+        // One path memo per read pass keeps the lineage walk linear; files are still hashed per snapshot.
+        let approvalEvidence = ProductionPlanningLineageV2.$pathMemo.withValue(ProductionPlanningLineagePathMemo()) {
+            FileDigest.$readinessCache.withValue(approvalEvidenceDigests) {
+                phaseApprovalEvidence(
+                    snapshot,
+                    dataRoot: dataRoot,
+                    activePack: activePack,
+                    workflow: workflow
+                )
+            }
         }
         let recovery = ConfirmedIdentityProvenanceRecovery.status(
             dataRoot: dataRoot

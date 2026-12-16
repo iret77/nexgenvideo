@@ -202,8 +202,8 @@ struct PipelinePanelView: View {
         .task(id: editor.projectURL) { await load(keepsShownWorkflow: true) }
         // Re-read when the engine state changes (e.g. production just started) — projectURL is unchanged
         // then, so without this the panel would keep showing the stale "Start production" state.
-        .onChange(of: editor.engineStateRevision) { _, _ in
-            Task { await load(showProgress: false) }
+        .onChange(of: editor.engineStateRevision) { _, revision in
+            Task { await load(showProgress: false, revision: revision) }
         }
         .onChange(of: editor.projectURL) { _, _ in
             pendingRewind = nil
@@ -1094,7 +1094,7 @@ struct PipelinePanelView: View {
     }
 
     // A reappearing panel keeps this project's shown workflow while it refreshes instead of blanking its rows.
-    private func load(showProgress: Bool = true, keepsShownWorkflow: Bool = false) async {
+    private func load(showProgress: Bool = true, keepsShownWorkflow: Bool = false, revision: Int? = nil) async {
         if ProcessInfo.processInfo.environment["NGV_DIAGNOSTIC_REPLAY"] != nil {
             dataRoot = nil
             loadedRoot = nil
@@ -1118,7 +1118,13 @@ struct PipelinePanelView: View {
         }
         let declaration = ProjectPackGate.MutationDeclaration(packName: editor.declaredPluginName,
             binding: editor.declaredPluginBinding, productionContract: editor.declaredProductionContract)
-        let result = await CockpitDataService.projectState(projectDir: dir, declaration: declaration)
+        let result: Result<ProjectStateData?, CockpitError>
+        if let revision, let shared = editor.revisionProjectState, shared.revision == revision,
+           revision == editor.engineStateRevision, shared.root == dir, shared.declaration == declaration {
+            result = shared.result
+        } else {
+            result = await CockpitDataService.projectState(projectDir: dir, declaration: declaration)
+        }
         guard token == loadToken else { return }
         switch result {
         case .success(let data):

@@ -2,8 +2,27 @@ import Foundation
 
 public typealias BiblePlanningEvidenceReferences = @Sendable (Bible, URL) throws -> [CanonicalArtifactReferenceV1]
 
+/// Phase artifact path lists of one synchronous read pass. Only the path lists are kept: every snapshot still
+/// hashes each listed file, so a content change inside the pass still changes the fingerprint.
+public final class ProductionPlanningLineagePathMemo: @unchecked Sendable {
+    private let lock = NSLock()
+    private var paths: [String: [String]] = [:]
+
+    public init() {}
+
+    func paths(profile: String, phase: String, dataRoot: URL, compute: () throws -> [String]) throws -> [String] {
+        let key = profile + "\u{0}" + dataRoot.standardizedFileURL.path + "\u{0}" + phase
+        if let cached = lock.withLock({ paths[key] }) { return cached }
+        let value = try compute()
+        lock.withLock { paths[key] = value }
+        return value
+    }
+}
+
 public enum ProductionPlanningLineageV2 {
     private static let affectProfilePath = "analysis/affect.json"
+    /// Set only around one synchronous read pass that has no writes.
+    @TaskLocal public static var pathMemo: ProductionPlanningLineagePathMemo?
 
     public static let phases = ["project_init", "brief", "production_design", "treatment", "script", "storyboard",
                                 "shot_planning", "bible", "shotlist", "sanity", "frames", "render_review", "render"]
@@ -20,13 +39,29 @@ public enum ProductionPlanningLineageV2 {
     public static func snapshot(phase: String, dataRoot: URL,
                                 evidenceReferences: StoryboardSketchEvidenceReferences?,
                                 bibleEvidenceReferences: BiblePlanningEvidenceReferences?) throws -> PhaseLineageSnapshot {
+        try snapshot(phase: phase, dataRoot: dataRoot, evidenceReferences: evidenceReferences,
+                     bibleEvidenceReferences: bibleEvidenceReferences, memoProfile: nil)
+    }
+
+    /// `memoProfile` names the evidence closures for `pathMemo`; one profile must always mean the same closures.
+    /// Without a profile only the closure-free form uses the memo.
+    public static func snapshot(phase: String, dataRoot: URL,
+                                evidenceReferences: StoryboardSketchEvidenceReferences?,
+                                bibleEvidenceReferences: BiblePlanningEvidenceReferences?,
+                                memoProfile: String?) throws -> PhaseLineageSnapshot {
         guard let index = phases.firstIndex(of: phase) else { throw ProductionPlanningError.invalid("lineage.phase") }
-        let inputs = try phases.prefix(index).flatMap {
-            try artifactPaths(phase: $0, dataRoot: dataRoot, evidenceReferences: evidenceReferences,
-                              bibleEvidenceReferences: bibleEvidenceReferences)
+        let profile = memoProfile ?? (evidenceReferences == nil && bibleEvidenceReferences == nil ? "core" : nil)
+        let memo = ProductionPlanningLineageV2.pathMemo
+        func paths(_ phase: String) throws -> [String] {
+            func compute() throws -> [String] {
+                try ProductionPlanningLineageV2.artifactPaths(phase: phase, dataRoot: dataRoot, evidenceReferences: evidenceReferences,
+                                                              bibleEvidenceReferences: bibleEvidenceReferences)
+            }
+            guard let profile, let memo else { return try compute() }
+            return try memo.paths(profile: profile, phase: phase, dataRoot: dataRoot, compute: compute)
         }
-        let artifacts = try artifactPaths(phase: phase, dataRoot: dataRoot, evidenceReferences: evidenceReferences,
-                                          bibleEvidenceReferences: bibleEvidenceReferences)
+        let inputs = try phases.prefix(index).flatMap { try paths($0) }
+        let artifacts = try paths(phase)
         return PhaseLineageSnapshot(inputFingerprint: try fingerprint(inputs, dataRoot: dataRoot),
             artifactFingerprint: try fingerprint(artifacts, dataRoot: dataRoot))
     }

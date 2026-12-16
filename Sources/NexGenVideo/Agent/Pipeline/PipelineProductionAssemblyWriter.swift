@@ -342,16 +342,40 @@ enum PipelineProductionAssemblyWriter {
         return Prepared(proof: proof, timeline: timeline, media: preparedAssets)
     }
 
-    nonisolated static func requireCurrent(dataRoot: URL) throws -> ProductionPlanAssemblyProofV1 {
-        try ProductionPlanAssemblyV1.requireCurrent(projection: ProductionPlanningLineageV2.projection(dataRoot: dataRoot),
-            dataRoot: dataRoot, evidenceVerifier: verify)
+    /// The result of one full assembly integrity check. Helpers that take it verify nothing again, so a caller
+    /// passes it on only inside one synchronous checkpoint and verifies anew after any await.
+    struct Verified: Sendable, Equatable {
+        let proof: ProductionPlanAssemblyProofV1
+        let receipt: Receipt
+        let references: [CanonicalArtifactReferenceV1]
     }
 
-    nonisolated static func exportRange(dataRoot: URL, timeline: Timeline) throws -> CMTimeRange {
-        let proof = try requireCurrent(dataRoot: dataRoot)
-        let receipt = try PlanningWriterIO.read(Receipt.self, at: receiptPath, dataRoot: dataRoot)
+    private final class VerifiedReceipt: @unchecked Sendable {
+        var value: (receipt: Receipt, bytes: Data)?
+    }
+
+    nonisolated static func requireCurrent(dataRoot: URL) throws -> ProductionPlanAssemblyProofV1 {
+        try verifyCurrent(dataRoot: dataRoot).proof
+    }
+
+    nonisolated static func verifyCurrent(dataRoot: URL) throws -> Verified {
+        let checked = VerifiedReceipt()
+        let proof = try ProductionPlanAssemblyV1.requireCurrent(projection: ProductionPlanningLineageV2.projection(dataRoot: dataRoot),
+            dataRoot: dataRoot, evidenceVerifier: { proof, root in checked.value = try verify(proof, root) })
+        guard let receipt = checked.value?.receipt, let bytes = checked.value?.bytes else { throw changed() }
+        let receiptReference = PlanningWriterIO.reference(receiptPath, id: "host-assembly", role: "host.production-assembly", bytes: bytes)
+        // The core check does not cover the host receipt; bind it to the bytes the evidence check read.
+        guard try FileDigest.sha256(of: ProjectLocalFile.resolve(receiptPath, dataRoot: dataRoot)) == receiptReference.sha256 else { throw changed() }
+        let references = try unique(proof.artifactReferences + receipt.media.map(\.source) + [receipt.audioPreparation].compactMap { $0 }
+            + [receiptReference,
+               PlanningWriterIO.reference(ProductionPlanAssemblyProofV1.relativePath, id: "assembly", role: "core.production-assembly", dataRoot: dataRoot)])
+        return Verified(proof: proof, receipt: receipt, references: references)
+    }
+
+    nonisolated static func exportRange(_ verified: Verified, dataRoot: URL, timeline: Timeline) throws -> CMTimeRange {
+        let proof = verified.proof
         let gates = try YAMLArtifactStore(dataRoot: dataRoot).load(Gates.self, at: PipelineLayout.gatesFile)
-        try requireTimeline(receipt, timeline: timeline, mediaURLs: nil, exactVisuals: !gates.get("render").approved)
+        try requireTimeline(verified.receipt, timeline: timeline, mediaURLs: nil, exactVisuals: !gates.get("render").approved)
         let board = try PlanningWriterIO.storyboard(dataRoot: dataRoot)
         let range = try ProductionPlanAssemblyV1.outputInterval(proof: proof, timing: board.timing)
         guard proof.timebase.ticksPerSecond <= Int64(Int32.max) else { throw changed() }
@@ -360,28 +384,29 @@ enum PipelineProductionAssemblyWriter {
     }
 
     nonisolated static func requireExportTimeline(dataRoot: URL, timeline: Timeline, mediaURLs: [String: URL]) throws {
-        _ = try requireCurrent(dataRoot: dataRoot)
-        let receipt = try PlanningWriterIO.read(Receipt.self, at: receiptPath, dataRoot: dataRoot)
+        try requireExportTimeline(verifyCurrent(dataRoot: dataRoot), dataRoot: dataRoot, timeline: timeline, mediaURLs: mediaURLs)
+    }
+
+    nonisolated static func requireExportTimeline(_ verified: Verified, dataRoot: URL, timeline: Timeline, mediaURLs: [String: URL]) throws {
         let gates = try YAMLArtifactStore(dataRoot: dataRoot).load(Gates.self, at: PipelineLayout.gatesFile)
-        try requireTimeline(receipt, timeline: timeline, mediaURLs: mediaURLs, exactVisuals: !gates.get("render").approved)
+        try requireTimeline(verified.receipt, timeline: timeline, mediaURLs: mediaURLs, exactVisuals: !gates.get("render").approved)
     }
 
     nonisolated static func requireCurrentTimeline(dataRoot: URL, timeline: Timeline, mediaURLs: [String: URL]) throws {
-        _ = try requireCurrent(dataRoot: dataRoot)
-        let receipt = try PlanningWriterIO.read(Receipt.self, at: receiptPath, dataRoot: dataRoot)
-        try requireTimeline(receipt, timeline: timeline, mediaURLs: mediaURLs, exactVisuals: true)
+        try requireCurrentTimeline(verifyCurrent(dataRoot: dataRoot), timeline: timeline, mediaURLs: mediaURLs)
+    }
+
+    nonisolated static func requireCurrentTimeline(_ verified: Verified, timeline: Timeline, mediaURLs: [String: URL]) throws {
+        try requireTimeline(verified.receipt, timeline: timeline, mediaURLs: mediaURLs, exactVisuals: true)
     }
 
     nonisolated static func artifactReferences(dataRoot: URL) throws -> [CanonicalArtifactReferenceV1] {
-        let proof = try requireCurrent(dataRoot: dataRoot)
-        let receipt = try PlanningWriterIO.read(Receipt.self, at: receiptPath, dataRoot: dataRoot)
-        return try unique(proof.artifactReferences + receipt.media.map(\.source) + [receipt.audioPreparation].compactMap { $0 }
-            + [PlanningWriterIO.reference(receiptPath, id: "host-assembly", role: "host.production-assembly", dataRoot: dataRoot),
-               PlanningWriterIO.reference(ProductionPlanAssemblyProofV1.relativePath, id: "assembly", role: "core.production-assembly", dataRoot: dataRoot)])
+        try verifyCurrent(dataRoot: dataRoot).references
     }
 
-    nonisolated private static func verify(_ proof: ProductionPlanAssemblyProofV1, _ root: URL) throws {
-        let receipt = try PlanningWriterIO.read(Receipt.self, at: receiptPath, dataRoot: root)
+    nonisolated private static func verify(_ proof: ProductionPlanAssemblyProofV1, _ root: URL) throws -> (receipt: Receipt, bytes: Data) {
+        let bytes = try Data(contentsOf: ProjectLocalFile.resolve(receiptPath, dataRoot: root))
+        let receipt = try JSONDecoder().decode(Receipt.self, from: bytes)
         let home = FrameInventory.projectHome(of: root)
         let declaration = try ProjectPackGate.captureMutationDeclaration(projectURL: home)
         guard receipt.schema == "production-assembly-host/v1", receipt.projectKey == ProjectIdentity.existingUUID(for: home),
@@ -473,6 +498,7 @@ enum PipelineProductionAssemblyWriter {
                   clip.durationFrames == (try count(audio.durationTicks, timebase: proof.timebase)),
                   clip.trimStartFrame == 0, clip.speed == 1 else { throw changed() }
         }
+        return (receipt, bytes)
     }
 
     nonisolated static func requireTimeline(_ receipt: Receipt, timeline: Timeline,
