@@ -88,15 +88,21 @@ enum ProductionV2PlanningAcceptance {
             let readiness = editor.phaseApprovalReadiness
             return !readiness.isRefreshing && readiness.revision == editor.engineStateRevision
         }
-        var shownStatus = driver.text(id, in: window)
-        try await driver.waitForPresentation(of: window, control: id) {
-            let status = driver.text(id, in: window)
-            defer { shownStatus = status }
-            return readinessSettled() && status != nil && status == shownStatus
+        func settledStatus() async throws -> String? {
+            var shownStatus = driver.text(id, in: window)
+            try await driver.waitForPresentation(of: window, control: id) {
+                let status = driver.text(id, in: window)
+                defer { shownStatus = status }
+                return readinessSettled() && status != nil && status == shownStatus
+            }
+            return shownStatus
         }
-        let settled = shownStatus
+        var settled = try await settledStatus()
+        // A readiness check or revision that starts between the settle and Down refuses the click before any Down;
+        // the row is then settled again and approached anew.
         try await driver.click(id, in: window, enabled: false,
-                               preDown: { readinessSettled() && driver.text(id, in: window) == settled })
+                               preDown: { readinessSettled() && driver.text(id, in: window) == settled },
+                               resettle: { settled = try await settledStatus() })
     }
 
     static func approve(_ phase: String, artifact: String, next: String?, context: ProductionPlanningAcceptanceFixture.Context,

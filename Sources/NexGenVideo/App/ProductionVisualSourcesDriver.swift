@@ -805,11 +805,14 @@ final class ProductionVisualSourcesDriver {
         return GateBlocked(message)
     }
 
+    /// With `resettle`, a click whose `preDown` state was not ready before Down (no button input posted) waits through
+    /// `resettle` and approaches the control again, within an overall limit.
     func click(_ id: String, in target: NSWindow, enabled: Bool = true, fraction: NSPoint = .init(x: 0.5, y: 0.5),
-               preDown: (() -> Bool)? = nil) async throws {
+               preDown: (() -> Bool)? = nil, resettle: (() async throws -> Void)? = nil) async throws {
         let transaction = try NativeAcceptancePointer.claim()
         defer { NativeAcceptancePointer.release(transaction) }
-        try await click(id, in: target, enabled: enabled, fraction: fraction, transaction: transaction, preDown: preDown)
+        try await click(id, in: target, enabled: enabled, fraction: fraction, transaction: transaction, preDown: preDown,
+                        resettle: resettle)
     }
 
     func clickField(_ id: String, in target: NSWindow) async throws {
@@ -821,9 +824,10 @@ final class ProductionVisualSourcesDriver {
     private func click(_ id: String, in target: NSWindow, enabled: Bool = true,
                        fraction: NSPoint = .init(x: 0.5, y: 0.5), transaction: UUID,
                        localButton: (title: String, target: LocalButtonTarget)? = nil, editingText: Bool = false,
-                       preDown: (() -> Bool)? = nil) async throws {
+                       preDown: (() -> Bool)? = nil, resettle: (() async throws -> Void)? = nil) async throws {
         // Late asynchronous layout can move a settled control before Down; nothing was pressed, so approach it again.
         var refused: [[String: Any]] = []
+        let began = ProcessInfo.processInfo.systemUptime
         while true {
             let start = interactions.count
             do {
@@ -845,6 +849,16 @@ final class ProductionVisualSourcesDriver {
                     throw GateBlocked("The actual system pointer or original control changed before Down.")
                 }
                 try persist()
+            } catch let error as GateBlocked where resettle != nil && error == NativeAcceptancePointer.actionNotReady {
+                refused.append(["attempt": refused.count + 1, "refusal": "actionReady", "interactions": Array(interactions[start...])])
+                interactions.removeSubrange(start...)
+                guard ProcessInfo.processInfo.systemUptime - began < NativeAcceptancePointer.reapproachLimitSeconds else {
+                    interactions.append(["kind": "pointer-refused", "id": id, "refusedApproaches": refused])
+                    try persist()
+                    throw error
+                }
+                try persist()
+                try await resettle?()
             }
         }
     }
@@ -2451,6 +2465,10 @@ final class NativePointerPoster: @unchecked Sendable {
 
 @MainActor
 enum NativeAcceptancePointer {
+    static let actionNotReady = GateBlocked("The expected workspace state changed before Down.")
+    // Bounds every re-approach after a refused action readiness, including the waits between them.
+    static let reapproachLimitSeconds: TimeInterval = 60
+
     struct MovedBeforeDown: LocalizedError, CustomStringConvertible {
         var description: String { "The original control moved before Down; no button input was posted." }
         var errorDescription: String? { description }
@@ -3568,7 +3586,7 @@ enum NativeAcceptancePointer {
             }
             NativeAcceptanceStallGuard.detail("action readiness")
             if let preDown, !preDownClause("actionReady", preDown()) {
-                throw GateBlocked("The expected workspace state changed before Down.")
+                throw NativeAcceptancePointer.actionNotReady
             }
             try record(evidence("prepared"))
             try Task.checkCancellation()
