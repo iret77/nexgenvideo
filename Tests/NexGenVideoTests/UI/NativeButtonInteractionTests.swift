@@ -3308,7 +3308,7 @@ extension NativePointerInteractionTests {
         #expect(refusal["originalProbeFrame"] as? [CGFloat] == original["probeFrame"] as? [CGFloat])
         #expect(refusal["probeFrame"] as? [CGFloat] == [moved.minX, moved.minY, moved.width, moved.height])
         #expect(firstInput["ownedDownPosted"] as? Bool == true && firstInput["localMonitorDownObserved"] as? Bool == true)
-        #expect(firstInput["localMonitorUpObserved"] as? Bool == false)
+        #expect(firstInput["localMonitorUpObserved"] as? Bool == false && firstInput["localMonitorUpRefused"] as? Bool == true)
         let input = try fixture.input("Card")
         #expect(input["status"] as? String == "delivered" && input["downTargetRefusal"] == nil)
         try await Task.sleep(for: .milliseconds(200))

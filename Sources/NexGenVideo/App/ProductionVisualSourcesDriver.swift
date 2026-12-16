@@ -1092,7 +1092,8 @@ final class ProductionVisualSourcesDriver {
                 return local.observe(enabled ? self.probe(id, in: window) : nil, window: window, fraction: fraction)
             }
             if prehover, local.settledQuartzPoint != arrival.point {
-                throw GateBlocked("The hovered surface moved after its observed hover: " + title)
+                // Only hover reached the app; the surface is approached again at its new point.
+                throw NativeAcceptancePointer.MovedBeforeDown(stage: "hovered surface")
             }
         } catch {
             try record("local button readiness failed", fields: local.evidence)
@@ -3327,6 +3328,9 @@ enum NativeAcceptancePointer {
     }
 
     fileprivate static func onlyGeometryChanged(_ first: Target, _ next: Target) -> Bool {
+        // The same clip views and documents: only scroll positions and frames may differ.
+        guard first.clippingAncestors.map(\.clip) == next.clippingAncestors.map(\.clip),
+              first.clippingAncestors.map(\.document) == next.clippingAncestors.map(\.document) else { return false }
         var comparisons: [String: Bool] = [:]
         guard !same(first, next, comparisons: &comparisons) else { return false }
         return Set(comparisons.filter { !$0.value }.keys).isSubset(of: MovedBeforeDown.geometry)
@@ -3557,6 +3561,7 @@ enum NativeAcceptancePointer {
             var down = false
             var up = false
             var refusedDown: [String: Any]?
+            var refusedUp = false
             var movedDuringPress: [String: Any]?
         }
         let poster = NativePointerPoster(source: source, down: down, up: up, point: original.quartzPoint,
@@ -3596,7 +3601,10 @@ enum NativeAcceptancePointer {
                     return delivery.refusedDown == nil
                 }
                 if type == .leftMouseUp {
-                    if delivery.refusedDown != nil { return false }
+                    if delivery.refusedDown != nil {
+                        if inPlace && !pressed { delivery.refusedUp = true }
+                        return false
+                    }
                     if inPlace && !pressed { delivery.up = true }
                     // Recorded only: the app already received the press, so the click's own assertions decide.
                     if delivery.down { delivery.movedDuringPress = downTargetChange(hit, original: original, probe: probe, window: window) }
@@ -3650,6 +3658,7 @@ enum NativeAcceptancePointer {
                                        original.accessibilityFrame.width, original.accessibilityFrame.height],
                 "posted": posted + (value["posted"] as? [[String: Any]] ?? []), "received": delivery.events,
                 "localMonitorDownObserved": delivery.down, "localMonitorUpObserved": delivery.up,
+                "localMonitorUpRefused": delivery.refusedUp,
                 "upDeliveryAcknowledged": false, "movement": movement,
                 "movementTargetComparisons": movementTargetComparisons,
                 "movementTarget": movementTarget,
@@ -3739,8 +3748,14 @@ enum NativeAcceptancePointer {
                 throw GateBlocked(cleanupFailure!)
             }
             try Task.checkCancellation()
-            // The poster's last check refused the Down: nothing was pressed, so a control that only moved is approached again.
-            if state["ownedDownPosted"] as? Bool != true, !CGEventSource.buttonState(.combinedSessionState, button: .left),
+            // The poster's last check found the hovered control no longer current and posted no Down: with valid hover, no
+            // foreign input and the pointer in place, a control that only moved is approached again.
+            let pointer = NSEvent.mouseLocation
+            if state["ownedDownPosted"] as? Bool != true,
+               state["error"] as? String == "The observed input or button changed before Down.",
+               state["originalHoverValidAtDown"] as? Bool == true, state["hoverInterruptionAtDown"] == nil,
+               abs(pointer.x - original.screenPoint.x) < 0.5, abs(pointer.y - original.screenPoint.y) < 0.5,
+               !CGEventSource.buttonState(.combinedSessionState, button: .left),
                let next = try? resample() {
                 var comparisons: [String: Bool] = [:]
                 let changed = same(original, next, comparisons: &comparisons) ? [] : Set(comparisons.filter { !$0.value }.keys)
@@ -3752,9 +3767,13 @@ enum NativeAcceptancePointer {
                 throw GateBlocked("The native pointer transaction lacks a verified OS button lifecycle.")
             }
             if let refusal = delivery.refusedDown {
-                // The monitor swallowed the Down and its Up, so the app received no button input: approach the control again
-                // if it is still in this window.
-                if (refusal["comparisons"] as? [String: Bool])?["probeInWindow"] == true, !delivery.up {
+                // The monitor swallows the refused Down and its Up, so the app receives no button input. Once the Up was
+                // swallowed too, a control that only moved within this window, without hover, is approached again.
+                let upDeadline = ProcessInfo.processInfo.systemUptime + 0.5
+                while !delivery.refusedUp && ProcessInfo.processInfo.systemUptime < upDeadline { await pause() }
+                let comparisons = refusal["comparisons"] as? [String: Bool]
+                if hover == nil, delivery.refusedUp, !delivery.up, comparisons?["probeInWindow"] == true,
+                   comparisons?["probeFrame"] == false, !CGEventSource.buttonState(.combinedSessionState, button: .left) {
                     throw MovedBeforeDown(stage: "Down dispatch")
                 }
                 throw GateBlocked(refusal["reason"] as? String ?? "AppKit refused the tagged Down.")
