@@ -133,6 +133,7 @@ class InternalTestSelectionTests(unittest.TestCase):
         self.assertEqual([(entry['case'], entry['scale']) for entry in result['entries']],
                          [('filmreview', 1.0), ('filmreview', 1.5)])
         self.assertTrue(result['byPath'][self.long_view]['layout'])
+        self.assertEqual([run['entries'] for run in result['runs']], [['filmreview-150', 'filmreview-100']])
 
     def test_a_logic_only_change_selects_only_150_for_a_long_case(self):
         result = self.native(self.long_change(self.long_store, ('filmreview', 'hoststates')), sources=self.long_sources())

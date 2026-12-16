@@ -379,7 +379,7 @@ def native_selection(tree, impact, changed=None):
 
     With changed paths (the candidate's own delta), only the entries of those paths are checked and select cases:
     the base passed its own runs."""
-    from workspace_native_ci import selection as native_matrix
+    from workspace_native_ci import selection as native_matrix, split_runs
     from workspace_ui_acceptance import ALL_CASES
     by_path, harness = {}, []
     in_scope = (lambda path: True) if changed is None else changed.__contains__
@@ -432,7 +432,8 @@ def native_selection(tree, impact, changed=None):
     for path, record in by_path.items():
         record['layout'], record['layoutReason'] = layout_class(path, git('show', tree + ':' + path))
     entries = native_entries(by_path, native_matrix)
-    return dict(cases=[entry['id'] for entry in entries], entries=entries, byPath=dict(sorted(by_path.items())))
+    return dict(cases=[entry['id'] for entry in entries], entries=entries, runs=split_runs(entries),
+                byPath=dict(sorted(by_path.items())))
 
 
 def native_cases(tree, base=None):
@@ -536,6 +537,8 @@ def main():
         selected = native_cases(options.tree, options.base)
         print(json.dumps(selected, indent=2))
         print(','.join(selected['cases']))
+        for run in selected['runs']:
+            print('run', run['run'], 'of', len(selected['runs']), '(about', run['expectedMinutes'], 'min):', ','.join(run['entries']))
         return
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument('--preview', action='store_true')
