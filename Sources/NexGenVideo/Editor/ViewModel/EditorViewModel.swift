@@ -1372,23 +1372,35 @@ final class EditorViewModel {
     private(set) var projectState: ProjectStateData?
     @ObservationIgnored private var projectStateLoadToken = 0
 
-    func refreshProjectState() async {
+    /// The state read that produced `engineStateRevision`; panels that reload on that revision reuse it.
+    struct RevisionProjectState {
+        let revision: Int
+        let root: URL
+        let declaration: ProjectPackGate.MutationDeclaration
+        let result: Result<ProjectStateData?, CockpitError>
+    }
+    @ObservationIgnored private(set) var revisionProjectState: RevisionProjectState?
+
+    @discardableResult
+    func refreshProjectState() async -> (token: Int, declaration: ProjectPackGate.MutationDeclaration,
+                                         result: Result<ProjectStateData?, CockpitError>)? {
         guard let dir = workingRoot else {
             projectState = nil
-            return
+            return nil
         }
         projectStateLoadToken += 1
         let token = projectStateLoadToken
         let declaration = ProjectPackGate.MutationDeclaration(packName: declaredPluginName,
             binding: declaredPluginBinding, productionContract: declaredProductionContract)
         let result = await CockpitDataService.projectState(projectDir: dir, declaration: declaration)
-        guard token == projectStateLoadToken, workingRoot == dir else { return }
+        guard token == projectStateLoadToken, workingRoot == dir else { return nil }
         let previousPhase = projectState?.nextPhaseName
         projectState = (try? result.get()) ?? nil
         if let nextPhase = projectState?.nextPhaseName, nextPhase != previousPhase,
            productionSelectedPhase == nil || productionSelectedPhase == previousPhase {
             selectProductionPhase(nextPhase)
         }
+        return (token, declaration, result)
     }
 
     /// Best-effort snapshots of the Bible and shotlist for object inspection and name-resolved
@@ -1511,6 +1523,7 @@ final class EditorViewModel {
             brief = nil
             briefUnreadable = false
             uiContract = nil
+            revisionProjectState = nil
             engineStateRevision += 1
             await refreshProjectState()
             return
@@ -1524,8 +1537,8 @@ final class EditorViewModel {
         let declaration = ProjectPackGate.MutationDeclaration(packName: declaredPluginName,
             binding: declaredPluginBinding, productionContract: declaredProductionContract)
         async let contractResult = CockpitDataService.contract(projectDir: dir, declaration: declaration)
-        async let stateRefresh: Void = refreshProjectState()
-        let (b, s, l, br, ct, _) = await (bibleResult, shotlistResult, ledgerResult, briefResult, contractResult, stateRefresh)
+        async let stateRefresh = refreshProjectState()
+        let (b, s, l, br, ct, stateRead) = await (bibleResult, shotlistResult, ledgerResult, briefResult, contractResult, stateRefresh)
         guard token == engineArtifactsLoadToken, workingRoot == dir else { return }
         bible = (try? b.get()) ?? nil
         shotlist = (try? s.get()) ?? nil
@@ -1541,6 +1554,11 @@ final class EditorViewModel {
             briefUnreadable = !(error == .notInitialized || error == .noProject)
         }
         uiContract = (try? ct.get()) ?? nil
+        // Shared only while no newer state read started, so it equals the editor's current state.
+        if let stateRead, stateRead.token == projectStateLoadToken {
+            revisionProjectState = RevisionProjectState(revision: engineStateRevision + 1, root: dir,
+                declaration: stateRead.declaration, result: stateRead.result)
+        } else { revisionProjectState = nil }
         engineStateRevision += 1
         phaseSpendApproval.reconcile(editor: self)
         let reconciliation = pipelineAgentHarness.reconcile(editor: self)
