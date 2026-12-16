@@ -331,6 +331,18 @@ def native_selection(tree, impact, changed=None):
             harness.append(path)
             cases = cases or []
             require(not cases or reason.strip(), 'Harness case without reason: ' + path)
+            if not cases:
+                # Without a native case, every changed harness symbol must be exercised by the unit tests that select it.
+                # A private symbol is reached only through the file's own entry points, which its unit tests call.
+                tests = '\n'.join(git('show', tree + ':' + test) for test in change.get('testFiles', []))
+                source = git('show', tree + ':' + path)
+                uncovered = [symbol for symbol in change['symbols']
+                             if not re.search(r'\b' + re.escape(symbol) + r'\b', tests)
+                             and not re.search(r'\b(?:private|fileprivate)\b[^\n{=]*\b(?:func|var|let|case|struct|enum|class)\s+'
+                                               + re.escape(symbol) + r'\b', source)]
+                require(tests, 'Harness change without unit coverage needs native cases: ' + path)
+                require(not uncovered, 'Harness change without unit coverage needs native cases: ' + path
+                        + ' (' + ', '.join(uncovered) + ')')
         by_path[path] = dict(role=role, cases=cases, reason=reason if cases or role == 'app' else change['reason'])
     for path, evidence in impact.get('nativeHarness', {}).items():
         role = evidence.get('role', 'harness')

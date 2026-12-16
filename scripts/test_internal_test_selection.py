@@ -35,6 +35,7 @@ class InternalTestSelectionTests(unittest.TestCase):
     story = 'Sources/NexGenVideo/Inspector/Cockpit/StoryPanelView.swift'
     peer = 'Sources/NexGenVideo/App/NativeAXPeer.swift'
     document = 'Sources/NexGenVideo/App/ArtifactDocumentAcceptance.swift'
+    peer_tests = 'Tests/NexGenVideoTests/UI/SidebarTests.swift'
     planning = ['planning-100', 'planning-125', 'planning-150']
 
     def app(self, **fields):
@@ -44,7 +45,7 @@ class InternalTestSelectionTests(unittest.TestCase):
 
     def shared(self, **fields):
         return {self.peer: dict(dict(symbols=['NativeAXPeer'], reason='Reply shape', suites=['SidebarTests'],
-                                     role='harness'), **fields)}
+                                     testFiles=[self.peer_tests], role='harness'), **fields)}
 
     def driver(self, **fields):
         return {self.document: dict(dict(symbols=['ArtifactDocumentAcceptance'], cases=['planning'],
@@ -57,6 +58,7 @@ class InternalTestSelectionTests(unittest.TestCase):
             'Sources/NexGenVideo/App/WorkspaceUIAcceptance.swift':
                 'enum WorkspaceUIAcceptance {\n    static func planning() { ArtifactDocumentAcceptance.run() }\n}\n',
             self.story: 'struct StoryPanelView {\n    var body: Text { Text("Notes").accessibilityAddTraits(.isHeader) }\n}\n',
+            self.peer_tests: 'struct SidebarTests {\n    func reads() { NativeAXPeer.read() }\n}\n',
         }
         files.update(sources)
 
@@ -90,6 +92,22 @@ class InternalTestSelectionTests(unittest.TestCase):
         self.assertEqual(result['byPath'][self.peer], dict(role='harness', cases=[], reason='Reply shape'))
         phases = selection.select(self.inventory, self.shared(), self.producer)
         self.assertEqual(selection.phase_filters(dict(phases=phases)), {'app-swift-testing': 'SidebarTests'})
+
+    def test_a_shared_harness_change_without_unit_coverage_needs_native_cases(self):
+        uncovered = self.shared(symbols=['NativeAXPeer', 'clickOverviewRow'])
+        with self.assertRaisesRegex(ValueError, 'without unit coverage needs native cases: ' + self.peer + r' \(clickOverviewRow\)'):
+            self.native(uncovered)
+        with self.assertRaisesRegex(ValueError, 'without unit coverage'):
+            self.native(self.shared(testFiles=[]))
+        private = {self.peer: 'enum NativeAXPeer {\n    static func read() { entry() }\n    private static func entry() {}\n}\n'}
+        self.assertEqual(self.native(self.shared(symbols=['NativeAXPeer', 'entry']), sources=private)['cases'], [])
+        with self.assertRaisesRegex(ValueError, r'\(entry\)'):
+            self.native(self.shared(symbols=['NativeAXPeer', 'entry']),
+                        sources={self.peer: 'enum NativeAXPeer {\n    static func read() { entry() }\n    static func entry() {}\n}\n'})
+        covered = self.shared(symbols=['NativeAXPeer', 'clickOverviewRow'], nativeCases=['embeddedtools', 'performanceroles'],
+                              nativeReason='The overview click race occurred in these cases')
+        self.assertEqual(self.native(covered)['cases'],
+                         ['embeddedtools-150', 'performanceroles-100', 'performanceroles-125', 'performanceroles-150'])
 
     def test_a_harness_file_whose_own_case_driver_changes_selects_that_case(self):
         self.assertEqual(self.native(harness=self.driver())['cases'], self.planning)
