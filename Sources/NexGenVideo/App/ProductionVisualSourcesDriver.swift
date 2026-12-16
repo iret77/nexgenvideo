@@ -125,11 +125,8 @@ final class ProductionVisualSourcesDriver {
     /// Waits until this app's windows over the target, the window at the input point and the target's layout are settled.
     /// Permanent covers, inactive windows and lasting clipping end the wait and are left to the binding guards.
     @discardableResult
-    /// With `quietCycles`, an unchanged, unanimated target settles after two real display cycles instead of 0.25 s; only
-    /// plain clicks pass it, because their movement and pre-Down guards approach a control again that moves afterwards.
     func settle(_ id: String?, in target: NSWindow, fraction: NSPoint = NSPoint(x: 0.5, y: 0.5), at point: NSPoint? = nil,
-                transaction: UUID? = nil, quietCycles: Bool = false, prepare: () throws -> Void = {},
-                ready: (() -> Bool)? = nil) async throws -> [String: Any] {
+                transaction: UUID? = nil, prepare: () throws -> Void = {}, ready: (() -> Bool)? = nil) async throws -> [String: Any] {
         let label = id ?? "window " + String(target.windowNumber)
         let outer = stage
         stage = "settle " + label
@@ -138,8 +135,6 @@ final class ProductionVisualSourcesDriver {
         let began = ProcessInfo.processInfo.systemUptime
         var deadline = began + settleLimit
         var settling = NativeInputSettling()
-        let cycles = quietCycles ? target.contentView.map(NativeDisplayCycles.init) : nil
-        defer { cycles?.stop() }
         var reveals: [[String: Any]] = []
         // Time spent sampling, so the settle can be attributed to the driver or to the app.
         var sampleSeconds = 0.0
@@ -154,7 +149,7 @@ final class ProductionVisualSourcesDriver {
         func evidence() -> [String: Any] {
             var value: [String: Any] = ["id": label, "window": target.windowNumber, "verdict": verdict, "lastWait": lastWait,
                 "waitedSeconds": ProcessInfo.processInfo.systemUptime - began, "samples": settling.samples,
-                "sampleSeconds": sampleSeconds, "displayCycles": cycles?.count ?? -1, "quiet": settling.quiet,
+                "sampleSeconds": sampleSeconds,
                 "stableSeconds": settling.stableFor, "changes": settling.changes, "reveals": reveals]
             if verdict != "settled" || settling.changes > 0 || !reveals.isEmpty {
                 value["transitions"] = settling.transitions
@@ -164,7 +159,7 @@ final class ProductionVisualSourcesDriver {
         }
         while verdict.isEmpty {
             let now = ProcessInfo.processInfo.systemUptime
-            switch settling.observe(sample, at: now, cycle: cycles?.count) {
+            switch settling.observe(sample, at: now) {
             case .settled:
                 if ready?() ?? true { verdict = "settled" } else if now >= deadline { verdict = "unready" } else { lastWait = "target readiness" }
             case .reveal:
@@ -225,11 +220,6 @@ final class ProductionVisualSourcesDriver {
                 sample.geometry = [root.bounds, view.convert(view.bounds, to: root)]
                     + NativeAcceptancePointer.ClipGeometry.ancestors(of: view).flatMap { [$0.bounds, $0.probeFrame, $0.documentFrame ?? .null] }
                 sample.clipped = !fullyVisible(view, root: root)
-                var animated: NSView? = view
-                while let current = animated, !sample.animating {
-                    sample.animating = (current === view || current is NSClipView) && current.layer?.animationKeys()?.isEmpty == false
-                    animated = current.superview
-                }
                 if point == nil {
                     let local = NSPoint(x: view.bounds.minX + view.bounds.width * fraction.x,
                                         y: view.bounds.minY + view.bounds.height * fraction.y)
@@ -920,8 +910,7 @@ final class ProductionVisualSourcesDriver {
         var presentation = NativeAcceptancePointer.FieldPresentation(sheetParent: sheetParent)
         let settled: [String: Any]
         do {
-            settled = try await settle(id, in: target, fraction: fraction, transaction: transaction,
-                                       quietCycles: localButton == nil && !editingText, prepare: {
+            settled = try await settle(id, in: target, fraction: fraction, transaction: transaction, prepare: {
                 guard editingText else { return }
                 guard let current = self.probe(id, in: target) else { throw GateBlocked("The native text field disappeared: " + id) }
                 marker = current
@@ -2297,8 +2286,7 @@ final class ProductionVisualSourcesDriver {
             try journal.write(value)
         } else {
             let from = min(journaled, interactions.count), field = latestField as NSDictionary
-            var line: [String: Any] = ["stage": stage, "uptime": persisted, "from": from,
-                                       "interactions": Array(interactions[from...])]
+            var line: [String: Any] = ["stage": stage, "uptime": persisted, "from": from, "interactions": Array(interactions[from...])]
             if journaledScreenshots < screenshots.count {
                 line["screenshots"] = Array(screenshots[journaledScreenshots...])
                 line["screenshotUptimes"] = Array(screenshotUptimes[journaledScreenshots...])
@@ -2556,7 +2544,6 @@ enum NativeAcceptancePointer {
     static let reapproachLimitSeconds: TimeInterval = 60
 
     struct MovedBeforeDown: LocalizedError, CustomStringConvertible {
-        static let geometry: Set<String> = ["probeFrame", "point", "cgFrame", "accessibilityFrame"]
         var description: String { "The original control moved before Down; no button input was posted." }
         var errorDescription: String? { description }
     }
@@ -3628,9 +3615,6 @@ enum NativeAcceptancePointer {
                 let next = try resample()
                 movementTarget = next.evidence
                 guard same(original, next, comparisons: &movementTargetComparisons) else {
-                    let changed = Set(movementTargetComparisons.filter { !$0.value }.keys)
-                    // As before Down: only the same control's geometry moved and no button input was posted.
-                    if hover == nil, changed.isSubset(of: MovedBeforeDown.geometry) { throw MovedBeforeDown() }
                     throw GateBlocked("The original native pointer target changed before movement.")
                 }
             }
@@ -3669,7 +3653,7 @@ enum NativeAcceptancePointer {
             guard preDownClause("originalTarget", try originalTargetUnchanged()) else {
                 let changed = Set(preDownTargetComparisons.filter { !$0.value }.keys)
                 // Only the same control's geometry moved; any identity change stays a refusal.
-                if hover == nil, !changed.isEmpty, changed.isSubset(of: MovedBeforeDown.geometry) {
+                if hover == nil, !changed.isEmpty, changed.isSubset(of: ["probeFrame", "point", "cgFrame", "accessibilityFrame"]) {
                     throw MovedBeforeDown()
                 }
                 throw GateBlocked("The actual system pointer or original control changed before Down.")
@@ -3736,8 +3720,6 @@ struct NativeInputSettling {
         var probe: ObjectIdentifier?
         var geometry: [CGRect] = []
         var clipped = false
-        // A layer animation on the target or a clip ancestor moves what is shown while its frame stays put.
-        var animating = false
 
         var leavingCover: Int? {
             guard let covering = pointWindow, covering != targetWindow, pointWindowOwned,
@@ -3755,7 +3737,7 @@ struct NativeInputSettling {
             return ["windows": listed,
                     "targetWindow": targetWindow, "targetFrame": rect(targetFrame), "targetActive": targetActive,
                     "windowAtPoint": pointWindow ?? -1, "windowAtPointOwned": pointWindowOwned,
-                    "probeFound": probe != nil, "geometry": geometry.map(rect), "clipped": clipped, "animating": animating]
+                    "probeFound": probe != nil, "geometry": geometry.map(rect), "clipped": clipped]
         }
     }
 
@@ -3768,9 +3750,7 @@ struct NativeInputSettling {
         case missing
     }
 
-    // Sufficient on its own as before, so a target whose layer animates without end still settles instead of timing out.
     static let stableSeconds: TimeInterval = 0.25
-    static let quietDisplayCycles = 2
     static let limitSeconds: TimeInterval = 10
     static let revealLimit = 2
     static let leavingCover = "a closing window of this app covers the input point"
@@ -3778,25 +3758,18 @@ struct NativeInputSettling {
 
     private var previous: Sample?
     private var stableSince: TimeInterval = 0
-    private var stableCycle: Int?
     private var reportedCover: Int?
     private(set) var samples = 0
     private(set) var changes = 0
     private(set) var stableFor: TimeInterval = 0
-    private(set) var quiet = false
     private(set) var transitions: [[String: Any]] = []
-
 
     mutating func reset() {
         previous = nil
         stableFor = 0
-        stableCycle = nil
-        quiet = false
     }
 
-    /// Without a display cycle count only the 0.25 s window settles; with one, so does a sample that stayed unchanged and
-    /// unanimated while two display cycles passed.
-    mutating func observe(_ sample: Sample, at now: TimeInterval, cycle: Int? = nil) -> Decision {
+    mutating func observe(_ sample: Sample, at now: TimeInterval) -> Decision {
         samples += 1
         if let previous, previous == sample {
             stableFor = now - stableSince
@@ -3807,7 +3780,6 @@ struct NativeInputSettling {
             }
             previous = sample
             stableSince = now
-            stableCycle = cycle
             stableFor = 0
         }
         if let covering = sample.leavingCover {
@@ -3815,8 +3787,7 @@ struct NativeInputSettling {
             reportedCover = covering
             return .wait(Self.leavingCover)
         }
-        if let cycle, let stableCycle { quiet = !sample.animating && cycle - stableCycle >= Self.quietDisplayCycles } else { quiet = false }
-        guard quiet || stableFor >= Self.stableSeconds else { return .wait(Self.changing) }
+        guard stableFor >= Self.stableSeconds else { return .wait(Self.changing) }
         if sample.probeExpected && sample.probe == nil { return .missing }
         if let covering = sample.pointWindow, covering != sample.targetWindow { return .covered(covering) }
         if !sample.targetActive { return .inactive }
@@ -3840,24 +3811,5 @@ struct NativeInputSettling {
         let after = Dictionary(new.windows.map { ($0.number, $0) }, uniquingKeysWith: { first, _ in first })
         let moved = Set(before.keys).union(after.keys).filter { before[$0] != after[$0] }.sorted()
         return ["changed": changed, "windows": moved, "windowAtPoint": new.pointWindow ?? -1, "clipped": new.clipped]
-    }
-}
-
-/// Counts real display cycles of a window; a settle reads the count and never waits on it, so no cycle means no early end.
-@MainActor final class NativeDisplayCycles: NSObject {
-    private var link: CADisplayLink?
-    private(set) var count = 0
-
-    init(_ view: NSView) {
-        super.init()
-        link = view.displayLink(target: self, selector: #selector(cycle(_:)))
-        link?.add(to: .main, forMode: .common)
-    }
-
-    @objc private func cycle(_ link: CADisplayLink) { count += 1 }
-
-    func stop() {
-        link?.invalidate()
-        link = nil
     }
 }
