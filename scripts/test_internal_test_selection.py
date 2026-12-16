@@ -180,6 +180,11 @@ class InternalTestSelectionTests(unittest.TestCase):
         self.assertEqual(self.native(both, changed={self.story, 'scripts/tool.py'})['cases'], self.planning)
         with self.assertRaisesRegex(ValueError, 'Unclassified candidate change'):
             self.native(both, changed={'Sources/NexGenVideo/UI/Other.swift'})
+        # An entry of the base outside the candidate's delta is neither checked nor selecting.
+        base_only = {**self.app(nativeCases=None), **self.shared(nativeCases=['storyboard'], nativeReason='Own storyboard check')}
+        self.assertEqual(self.native(base_only, changed={self.peer})['cases'], ['storyboard-100', 'storyboard-125', 'storyboard-150'])
+        with self.assertRaisesRegex(ValueError, 'without native cases'):
+            self.native(base_only, changed={self.story})
 
     def test_an_app_change_needs_native_cases_and_a_reason(self):
         for field in ('nativeCases', 'nativeReason'):
