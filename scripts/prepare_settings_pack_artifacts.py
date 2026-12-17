@@ -10,10 +10,6 @@ from settings_owner_acceptance import pack_metadata
 
 
 STABLE_PROFILE = "stable-compatible"
-PREVIEW_PROFILE = "known-preview172-approved-resume"
-PREVIEW_RELEASE = "preview-39124049687"
-PREVIEW_COMMIT = "0b4a4e311d17c6c0673cbebd70b2c8d57531fa65"
-PREVIEW_SHA256 = "99db97945144934e1d948f487826f401018b9de689df1e43265647712c68a6de"
 STABLE_058_SHA256 = "201bcc7c300e5307338e4a020c782f914426925b85c5c9a0dfafea9956c66478"
 BASELINE_PATTERN = re.compile(r"^musicvideo-(\d+\.\d+\.\d+)\.ngvpack\.zip$")
 
@@ -30,17 +26,12 @@ def version(value):
 
 
 def baseline_assets(release, target_version, profile=STABLE_PROFILE, requested_version=None):
-    if profile not in {STABLE_PROFILE, PREVIEW_PROFILE}:
+    if profile != STABLE_PROFILE:
         raise ValueError("Unknown actual baseline profile")
-    tag = PREVIEW_RELEASE if profile == PREVIEW_PROFILE else "plugins"
-    if release.get("tag_name") != tag:
+    if release.get("tag_name") != "plugins":
         raise ValueError("The baseline came from a different release")
     if requested_version is not None:
         version(requested_version)
-    if profile == PREVIEW_PROFILE:
-        if requested_version not in (None, "0.5.16"):
-            raise ValueError("The known 1.7.2 preview requires its original 0.5.16 pack")
-        requested_version = "0.5.16"
     candidates = []
     for asset in release.get("assets", []):
         parsed = BASELINE_PATTERN.fullmatch(asset.get("name", ""))
@@ -54,16 +45,10 @@ def baseline_assets(release, target_version, profile=STABLE_PROFILE, requested_v
 
 
 def require_baseline(profile, baseline, archive_sha256):
-    if profile == PREVIEW_PROFILE:
-        expected = {"id": "musicvideo", "version": "0.5.16", "projectSchema": "musicvideo/2.0.0",
-                    "minAppVersion": "1.7.2", "engineContract": 11}
-        if any(baseline.get(key) != value for key, value in expected.items()) or archive_sha256 != PREVIEW_SHA256:
-            raise ValueError("The known preview baseline is not the exact released 1.7.2 pack")
-    elif profile == STABLE_PROFILE:
-        if baseline.get("version") == "0.5.8" and archive_sha256 != STABLE_058_SHA256:
-            raise ValueError("The original stable 0.5.8 pack bytes changed")
-    else:
+    if profile != STABLE_PROFILE:
         raise ValueError("Unknown actual baseline profile")
+    if baseline.get("version") == "0.5.8" and archive_sha256 != STABLE_058_SHA256:
+        raise ValueError("The original stable 0.5.8 pack bytes changed")
 
 
 def main():
@@ -71,7 +56,7 @@ def main():
     parser.add_argument("--current-pack", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--github-output", type=Path, required=True)
-    parser.add_argument("--baseline-profile", choices=(STABLE_PROFILE, PREVIEW_PROFILE), default=STABLE_PROFILE)
+    parser.add_argument("--baseline-profile", choices=(STABLE_PROFILE,), default=STABLE_PROFILE)
     parser.add_argument("--baseline-version")
     args = parser.parse_args()
     bundle = args.current_pack.resolve(strict=True)
@@ -89,14 +74,8 @@ def main():
     if not match:
         raise ValueError("The source has no explicit minimum pack contract")
     minimum_contract = int(match.group(1))
-    tag = PREVIEW_RELEASE if args.baseline_profile == PREVIEW_PROFILE else "plugins"
+    tag = "plugins"
     release = json.loads(command(["gh", "api", "repos/iret77/nexgenvideo/releases/tags/" + tag]))
-    source_commit = None
-    if args.baseline_profile == PREVIEW_PROFILE:
-        ref = json.loads(command(["gh", "api", "repos/iret77/nexgenvideo/git/ref/tags/" + tag]))
-        if ref.get("object", {}).get("type") != "commit" or ref["object"].get("sha") != PREVIEW_COMMIT:
-            raise ValueError("The original 1.7.2 preview source tag changed")
-        source_commit = PREVIEW_COMMIT
     for asset in baseline_assets(release, target["version"], args.baseline_profile, args.baseline_version):
         name = asset["name"]
         expected = asset.get("digest", "")
@@ -120,7 +99,7 @@ def main():
                         "targetArchiveSHA256": hashlib.sha256(target_zip.read_bytes()).hexdigest(),
                         "publishedBaseline": {"repository": "iret77/nexgenvideo", "releaseTag": tag,
                             "releaseID": release["id"], "assetID": asset["id"], "assetName": name,
-                            "digest": expected, "sourceCommit": source_commit}}
+                            "digest": expected, "sourceCommit": None}}
             (output / "pack-pair.json").write_text(json.dumps(evidence, indent=2))
             with args.github_output.open("a") as stream:
                 stream.write("baseline=" + str(archive) + "\n")

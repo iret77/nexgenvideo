@@ -96,8 +96,8 @@ def session(app, environment, evidence, scenario, *, report=None, scale=None, pr
         raise ValueError("Unexpected file dialog fixture or product root")
     if report is None:
         report = evidence / ("dialogs-" + scenario)
-        report.mkdir(exist_ok=scenario == "packresume-finish")
-    if (scenario != "packresume-finish" and any(report.glob("file-panel-*"))) or (report / "dialog-native.pid").exists():
+        report.mkdir()
+    if any(report.glob("file-panel-*")) or (report / "dialog-native.pid").exists():
         raise ValueError("The dialog test requires fresh evidence")
     app = app.resolve(strict=True)
     if app.name != "NexGenVideo.app":
