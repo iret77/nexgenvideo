@@ -311,6 +311,14 @@ def review_tree(tree, impact, scope=None):
                 require(before and after != before and change['rewritten'] == declared
                         and sorted(change['suites']) == sorted({suite_name(identity) for identity in declared + original}),
                         'Rewritten test declarations differ: ' + path)
+                # Nothing it declares visibly may be used by another test file, whose retained results would go stale.
+                names = harness_names(before.decode()) | harness_names(after.decode())
+                for revision in (head, tree):
+                    users = subprocess.run(['git', 'grep', '-l', '-w', '-E', '|'.join(sorted(names)), revision, '--', 'Tests'],
+                                           capture_output=True, text=True, timeout=30)
+                    require(names and users.returncode in (0, 1) and not users.stderr
+                            and set(users.stdout.splitlines()) <= {revision + ':' + path},
+                            'Rewritten test file has another test consumer: ' + path)
                 continue
             require(after.startswith(before) and change.get('adds'), 'Existing test source must remain unchanged')
             for identity in change['adds']:

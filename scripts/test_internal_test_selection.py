@@ -286,7 +286,7 @@ class InternalTestSelectionTests(unittest.TestCase):
             selection.select(inventory, {'Tests/App/Sidebar.swift': dict(changes['Tests/App/Sidebar.swift'], suites=['MenuTests'])},
                              producer)
 
-    def rewritten(self, change, before=None):
+    def rewritten(self, change, before=None, users=''):
         path = 'Tests/App/Sidebar.swift'
         sources = {'a' * 40: before or 'struct SidebarTests {\n    @Test func show() {}\n    @Test func hide() {}\n}\n',
                    'tree': 'struct SidebarTests {\n    // Moved\n    @Test func show() {}\n}\n'}
@@ -299,9 +299,15 @@ class InternalTestSelectionTests(unittest.TestCase):
                 return sources[args[1].split(':', 1)[0]]
             return {'rev-parse': 'b' * 40, 'ls-tree': '100644 blob ' + 'f' * 40 + '\t' + path,
                     'diff': path + '\0' + selection.IMPACT + '\0'}[args[0]]
+        def run(command, **_):
+            if command[:2] != ['git', 'grep']:
+                return subprocess.CompletedProcess(command, 0)
+            revision = command[command.index('--') - 1]
+            hits = revision + ':' + path + '\n' + ''.join(revision + ':' + user + '\n' for user in users.split())
+            return subprocess.CompletedProcess(command, 0, hits, '')
         with patch.object(selection, 'git', side_effect=git), \
                 patch.object(selection.subprocess, 'check_output', side_effect=lambda command, **_: git(*command[1:]).encode()), \
-                patch.object(selection.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)):
+                patch.object(selection.subprocess, 'run', side_effect=run):
             selection.review_tree('tree', impact)
 
     def test_only_a_listed_rewritten_test_file_may_change_in_place(self):
@@ -318,6 +324,8 @@ class InternalTestSelectionTests(unittest.TestCase):
             self.rewritten(dict(adds=[shifted]))
         with self.assertRaisesRegex(ValueError, 'Unreviewed source change'):
             self.rewritten(dict(rewritten=[shifted], blob='e' * 40))
+        with self.assertRaisesRegex(ValueError, 'Rewritten test file has another test consumer'):
+            self.rewritten(dict(rewritten=[shifted]), users='Tests/App/Menu.swift')
 
     def test_a_base_without_candidate_changes_fails(self):
         impact = dict(producer=dict(sourceSHA='a' * 40), changes={}, nativeHarness={})
