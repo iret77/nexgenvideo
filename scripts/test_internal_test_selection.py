@@ -234,6 +234,91 @@ class InternalTestSelectionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Unreviewed tooling change: scripts/tool.py'):
                 selection.review_tree('tree', impact, {'scripts/tool.py'})
 
+    plist = ('<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict>\n'
+             '\t<key>CFBundleShortVersionString</key>\n\t<string>1.8.0</string>\n'
+             '\t<key>CFBundleVersion</key>\n\t<string>{}</string>\n</dict>\n</plist>\n')
+
+    def build_base(self, after, base=None, built='176'):
+        path = selection.BUILD_BASE
+        impact = dict(producer=dict(sourceSHA='a' * 40, treeSHA='b' * 40, build=built), changes={}, nativeHarness={},
+                      reviewedTooling={}, buildBase={path: 'f' * 40} if base is None else base)
+        sources = {'a' * 40: self.plist.format(175), 'tree': after}
+
+        def git(*args):
+            if args[0] == 'show':
+                return sources[args[1].split(':', 1)[0]]
+            return {'rev-parse': 'b' * 40, 'ls-tree': '100644 blob ' + 'f' * 40 + '\t' + path,
+                    'diff': path + '\0' + selection.IMPACT + '\0'}[args[0]]
+        with patch.object(selection, 'git', side_effect=git), \
+                patch.object(selection.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)):
+            selection.review_tree('tree', impact)
+
+    def test_a_follow_up_build_base_passes_only_as_the_producer_build(self):
+        self.build_base(self.plist.format(176))
+        for after in (self.plist.format(177), self.plist.format(175), self.plist.format('176 '),
+                      self.plist.format(176).replace('1.8.0', '1.8.1')):
+            with self.assertRaisesRegex(ValueError, 'Build base differs from the producer build'):
+                self.build_base(after)
+        with self.assertRaisesRegex(ValueError, 'Build base differs from the producer build'):
+            self.build_base(self.plist.format(177), built='177')
+        with self.assertRaisesRegex(ValueError, 'Build base differs from the producer build'):
+            self.build_base(self.plist.format(176).replace('</dict>', '\t<key>LSUIElement</key>\n\t<true/>\n</dict>'))
+        with self.assertRaisesRegex(ValueError, r"Unreviewed Release test delta: \['Sources/NexGenVideo/Resources/Info.plist'\]"):
+            self.build_base(self.plist.format(176), base={})
+        with self.assertRaisesRegex(ValueError, 'Unreviewed build base'):
+            self.build_base(self.plist.format(176), base={selection.BUILD_BASE: 'e' * 40})
+
+    def test_a_rewritten_test_file_runs_its_suites_fresh_at_their_new_positions(self):
+        inventory = dict(self.inventory, **{'app-swift-testing': dict(
+            passed=['App.MenuTests/open()/Menu.swift:3:6', 'App.SidebarTests/extra()/SidebarExtra.swift:2:6',
+                    'App.SidebarTests/hide()/Sidebar.swift:9:6', 'App.SidebarTests/show()/Sidebar.swift:5:6'],
+            skipped=[])})
+        producer = dict(inventory={name: dict(passed=selection.canonical(record['passed']),
+                                              skipped=None if name == 'xctest' else selection.canonical(record['skipped']))
+                                   for name, record in inventory.items()})
+        shifted = 'App.SidebarTests/show()/Sidebar.swift:7:6'
+        changes = {'Tests/App/Sidebar.swift': dict(symbols=['SidebarTests'], reason='Moved control', suites=['SidebarTests'],
+                                                   rewritten=[shifted])}
+        app = selection.select(inventory, changes, producer)['app-swift-testing']
+        self.assertEqual(app['execute'], ['App.SidebarTests/extra()/SidebarExtra.swift:2:6', shifted])
+        self.assertEqual(app['retain'], ['App.MenuTests/open()/Menu.swift:3:6'])
+        with self.assertRaisesRegex(ValueError, 'Unexpected rewritten test file'):
+            selection.select(inventory, {'Tests/App/Sidebar.swift': dict(changes['Tests/App/Sidebar.swift'], suites=['MenuTests'])},
+                             producer)
+
+    def rewritten(self, change, before=None):
+        path = 'Tests/App/Sidebar.swift'
+        sources = {'a' * 40: before or 'struct SidebarTests {\n    @Test func show() {}\n    @Test func hide() {}\n}\n',
+                   'tree': 'struct SidebarTests {\n    // Moved\n    @Test func show() {}\n}\n'}
+        impact = dict(producer=dict(sourceSHA='a' * 40, treeSHA='b' * 40), nativeHarness={}, reviewedTooling={},
+                      changes={path: dict(dict(blob='f' * 40, symbols=['SidebarTests'], reason='Moved control',
+                                               suites=['SidebarTests']), **change)})
+
+        def git(*args):
+            if args[0] == 'show':
+                return sources[args[1].split(':', 1)[0]]
+            return {'rev-parse': 'b' * 40, 'ls-tree': '100644 blob ' + 'f' * 40 + '\t' + path,
+                    'diff': path + '\0' + selection.IMPACT + '\0'}[args[0]]
+        with patch.object(selection, 'git', side_effect=git), \
+                patch.object(selection.subprocess, 'check_output', side_effect=lambda command, **_: git(*command[1:]).encode()), \
+                patch.object(selection.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)):
+            selection.review_tree('tree', impact)
+
+    def test_only_a_listed_rewritten_test_file_may_change_in_place(self):
+        shifted = 'App.SidebarTests/show()/Sidebar.swift:3:6'
+        self.rewritten(dict(rewritten=[shifted]))
+        with self.assertRaisesRegex(ValueError, 'Rewritten test declarations differ'):
+            self.rewritten(dict(rewritten=['App.SidebarTests/show()/Sidebar.swift:2:6']))
+        with self.assertRaisesRegex(ValueError, 'Rewritten test declarations differ'):
+            self.rewritten(dict(rewritten=[shifted, 'App.SidebarTests/hide()/Sidebar.swift:4:6']))
+        with self.assertRaisesRegex(ValueError, 'Rewritten test declarations differ'):
+            self.rewritten(dict(rewritten=[shifted]), before='struct SidebarTests {\n    @Test func show() {}\n}\n'
+                           'struct GoneTests {\n    @Test func gone() {}\n}\n')
+        with self.assertRaisesRegex(ValueError, 'Existing test source must remain unchanged'):
+            self.rewritten(dict(adds=[shifted]))
+        with self.assertRaisesRegex(ValueError, 'Unreviewed source change'):
+            self.rewritten(dict(rewritten=[shifted], blob='e' * 40))
+
     def test_a_base_without_candidate_changes_fails(self):
         impact = dict(producer=dict(sourceSHA='a' * 40), changes={}, nativeHarness={})
         with patch.object(selection, 'impact_at', return_value=impact), patch.object(selection, 'review_tree'), \

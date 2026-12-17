@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import subprocess
 import sys
@@ -22,6 +23,7 @@ XCTEST = PHASES[0]
 PROBE = 'Sources/NexGenVideo/Inspector/Components/AssetProvenanceSection.swift'
 HARNESS_FILE = re.compile(r'Sources/NexGenVideo/App/\w+(?:Acceptance|Recognition)\.swift')
 HARNESS_DRIVER = 'Sources/NexGenVideo/App/ProductionVisualSourcesDriver.swift'
+BUILD_BASE = 'Sources/NexGenVideo/Resources/Info.plist'
 ROLES = ('app', 'harness')
 # A change lays out the screen when it is view code, a design token, a font, geometry or text shown on screen.
 LAYOUT_PATHS = ('Sources/NexGenVideo/UI/',)
@@ -37,6 +39,10 @@ LAYOUT_SYMBOL = re.compile(r'\bAppTheme\b|\bCGFloat\b|\bEdgeInsets\b|\bsome View
                            r'|\bCALayer\b|\b(?:CG|NS)(?:Rect|Size|Point|EdgeInsets)\b|\bString\(localized:|\bNSLocalizedString\b'
                            r'|\bLocalizedString(?:Key|Resource)\b|\bAttributedString\b')
 ATTRIBUTES = r'(?:@\w+(?:\([^)\n]*\))?\s+)*'
+# Declarations a rewritten test file may use: a test function without parameters as a member of a top-level type.
+TEST_TYPE = re.compile('^' + ATTRIBUTES + r'(?:(?:public|private|fileprivate|internal|open|final)\s+)*(?:struct|class|extension|enum|actor)\s+(\w+)([^{\n]*)')
+SWIFT_TEST = re.compile('^    ' + ATTRIBUTES + r'(@Test)\s+(?:(?:@\w+|static|nonisolated|private|fileprivate)\s+)*func\s+(\w+)\(\)')
+XC_TEST = re.compile(r'^    (?:(?:@\w+|override|final|nonisolated)\s+)*func\s+(test\w*)\(\)')
 TOP_LEVEL = re.compile('^' + ATTRIBUTES + r'((?:(?:public|private|fileprivate|internal|open|final|indirect|nonisolated)\s+)*)'
                        r'(struct|enum|class|actor|protocol|extension|typealias)\s+(\w+)', re.M)
 MEMBER = re.compile('^    ' + ATTRIBUTES + r'((?:(?:public|private|fileprivate|internal|open|final|static|class|override|'
@@ -107,6 +113,7 @@ def baseline(producer):
     require(seal_origin == dict(producer['seal'], jobID=sealer['id'])
             and origin == dict(producer['result'], jobID=tester['id'])
             and seal['sourceSHA'] == head and seal['identity']['version'] == producer['version']
+            and seal['identity']['build'] == producer['build']
             and tests['schema'] == 'fresh-release-tests/v1' and tests['origin'] == dict(origin, runID=run_id)
             and tests['suite'] == suite, 'Original test artifacts do not match the candidate seal')
     verify_suite(suite, head)
@@ -121,14 +128,44 @@ def suite_name(identity):
     return identity.split('/')[0].split(' ')[0].split('.')[-1]
 
 
+def declared_tests(path, source):
+    """Every test identity a test file declares, by suite, function, file, line and column; other forms fail."""
+    module, name = path.split('/')[1], Path(path).name
+    suite, case_class, found = None, False, []
+    for number, line in enumerate(source.splitlines(), 1):
+        if declaration := TEST_TYPE.match(line):
+            suite, case_class = declaration[1], 'XCTestCase' in declaration[2]
+        if test := SWIFT_TEST.match(line):
+            found.append(module + '.' + suite + '/' + test[2] + '()/' + name + ':' + str(number) + ':' + str(test.start(1) + 2))
+        elif case_class and (test := XC_TEST.match(line)):
+            found.append(module + '.' + suite + ' ' + test[1])
+    require(suite and source.count('@Test') == sum('/' in identity for identity in found)
+            and len(set(found)) == len(found), 'Unsupported test declaration in rewritten file: ' + path)
+    return sorted(found)
+
+
+def replaced(identity, rewritten):
+    """Whether a producer identity belongs to a rewritten test file and so leaves the retained results."""
+    if ' ' in identity:
+        return any(suite_name(identity) in change['suites'] for change in rewritten.values())
+    return identity.rsplit('/', 1)[-1].split(':')[0] in rewritten
+
+
 def select(inventory, changes, producer):
     require(set(inventory) == set(PHASES), 'Incomplete original test phases')
-    suites, individual, added = set(), set(), set()
+    suites, individual, added, rewritten = set(), set(), set(), {}
     for path, change in changes.items():
         require(change['symbols'] and change['reason'].strip() and (change['suites'] or change.get('tests')),
                 'Missing reviewed dependency or test selection for ' + path)
         suites.update(change['suites'])
         individual.update(change.get('tests', []))
+        if 'rewritten' in change:
+            require(path.startswith('Tests/') and change['rewritten'] and not change.get('adds')
+                    and {suite_name(identity) for identity in change['rewritten']} <= set(change['suites'])
+                    and Path(path).name not in rewritten and not added.intersection(change['rewritten']),
+                    'Unexpected rewritten test file: ' + path)
+            rewritten[Path(path).name] = change
+            added.update(change['rewritten'])
         for identity in change.get('adds', []):
             require(path.startswith('Tests/') and suite_name(identity) in change['suites'] and identity not in added,
                     'Unexpected new test identity')
@@ -142,10 +179,11 @@ def select(inventory, changes, producer):
                 and producer['inventory'][name] == dict(passed=canonical(passed),
                                                         skipped=None if name == XCTEST else canonical(skips)),
                 'Original test inventory differs for ' + name)
-        selected = sorted(identity for identity in passed if suite_name(identity) in suites or identity in individual)
+        current = [identity for identity in passed if not replaced(identity, rewritten)]
+        selected = sorted(identity for identity in current if suite_name(identity) in suites or identity in individual)
         require(not any(suite_name(identity) in suites for identity in skips),
                 'A selected suite contains a previously skipped test and requires explicit qualification')
-        result[name] = dict(execute=selected, retain=sorted(set(passed) - set(selected)), skipped=skips)
+        result[name] = dict(execute=selected, retain=sorted(set(current) - set(selected)), skipped=skips)
     for identity in added:
         require(not any(identity in group for phase in result.values() for group in phase.values()),
                 'New test already exists')
@@ -172,6 +210,22 @@ def probe_only(before, after):
         return False
     edits = [(probe.fullmatch(a), probe.fullmatch(b)) for a, b in zip(original, updated) if a != b]
     return bool(edits) and all(a and b and a[1] == b[1] and a[2] is not None and a[2] == b[3] for a, b in edits)
+
+
+def check_build_base(tree, head, base, built):
+    """A follow-up build's only plist change: CFBundleVersion raised from the producer's base to the number it built."""
+    for path, blob in base.items():
+        require(path == BUILD_BASE and git('ls-tree', tree, '--', path) == '100644 blob ' + blob + '\t' + path,
+                'Unreviewed build base: ' + path)
+        before, after = git('show', head + ':' + path), git('show', tree + ':' + path)
+        old, new = plistlib.loads(before.encode()), plistlib.loads(after.encode())
+        require(isinstance(built, str) and re.fullmatch('[1-9][0-9]*', built)
+                and old.get('CFBundleVersion') == str(int(built) - 1) and new.get('CFBundleVersion') == built
+                and dict(old, CFBundleVersion=built) == new, 'Build base differs from the producer build: ' + path)
+        edits = [(a, b) for a, b in zip(before.splitlines(), after.splitlines()) if a != b]
+        require(len(before.splitlines()) == len(after.splitlines()) and len(edits) == 1
+                and edits[0][0].replace('<string>' + old['CFBundleVersion'] + '</string>', '<string>' + built + '</string>') == edits[0][1],
+                'Build base differs from the producer build: ' + path)
 
 
 def check_native_harness(tree, head, harness):
@@ -224,8 +278,10 @@ def review_tree(tree, impact, scope=None):
     changes = impact['changes']
     approved = impact['reviewedTooling']
     harness = impact.get('nativeHarness', {})
-    classified = set(changes) | set(approved) | set(harness) | {IMPACT}
-    require(len(classified) == len(changes) + len(approved) + len(harness) + 1, 'Unreviewed Release test delta: overlap')
+    base = impact.get('buildBase', {})
+    classified = set(changes) | set(approved) | set(harness) | set(base) | {IMPACT}
+    require(len(classified) == len(changes) + len(approved) + len(harness) + len(base) + 1,
+            'Unreviewed Release test delta: overlap')
     if scope is None:
         require(changed == classified, 'Unreviewed Release test delta: ' + str(sorted(changed ^ classified)))
     else:
@@ -233,7 +289,9 @@ def review_tree(tree, impact, scope=None):
         changes = {path: change for path, change in changes.items() if path in scope}
         approved = {path: digest for path, digest in approved.items() if path in scope}
         harness = {path: evidence for path, evidence in harness.items() if path in scope}
+        base = {path: blob for path, blob in base.items() if path in scope}
     check_native_harness(tree, head, harness)
+    check_build_base(tree, head, base, impact['producer'].get('build'))
     for path, digest in approved.items():
         require(path.startswith(('scripts/', '.github/workflows/'))
                 and git('rev-parse', tree + ':' + path) == digest, 'Unreviewed tooling change: ' + path)
@@ -247,6 +305,13 @@ def review_tree(tree, impact, scope=None):
             before = (subprocess.check_output(['git', 'show', head + ':' + path], timeout=30)
                       if git('ls-tree', head, '--', path) else b'')
             after = subprocess.check_output(['git', 'show', tree + ':' + path], timeout=30)
+            if 'rewritten' in change:
+                # An existing test file changed in place: all its suites run fresh at the positions the tree declares.
+                declared, original = declared_tests(path, after.decode()), declared_tests(path, before.decode()) if before else []
+                require(before and after != before and change['rewritten'] == declared
+                        and sorted(change['suites']) == sorted({suite_name(identity) for identity in declared + original}),
+                        'Rewritten test declarations differ: ' + path)
+                continue
             require(after.startswith(before) and change.get('adds'), 'Existing test source must remain unchanged')
             for identity in change['adds']:
                 filename, number, column = identity.split('/')[-1].split(':')
