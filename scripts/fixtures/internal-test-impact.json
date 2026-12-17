@@ -1,22 +1,23 @@
 {
   "schema": "internal-test-impact/v1",
   "producer": {
-    "runID": 49269722921,
-    "jobID": 151585113063,
-    "sourceSHA": "0a15d51d126a6b61f1f219f88a5bec394f45cd6e",
-    "treeSHA": "82dca3ed6827c1cb0689491e2a7baba11a5788d1",
+    "runID": 49618346027,
+    "jobID": 152807164774,
+    "sourceSHA": "03ca197eb53c09b2f7f66fa61ee356368d2881e4",
+    "treeSHA": "34e2f87eab6b7a3d28db6df08973097027eaadea",
     "version": "1.8.0",
+    "build": "176",
     "seal": {
-      "artifactID": 16747705895,
-      "sha256": "47d0b449f8d1b4ff28dfc9ec0d016e2c65619b0dd357293e84b34e6a481a2df6"
+      "artifactID": 16921327326,
+      "sha256": "3bed1bddb317a6cac7ed23a6c910189f33364343313ea9953c0974159972d979"
     },
     "result": {
-      "artifactID": 16746926309,
-      "sha256": "1d23bf28f97e80a7921c73eff55b87c8fc8988e58e7bc8e9ef3742f5fac6d04e"
+      "artifactID": 16920513051,
+      "sha256": "7c43f7e1fc5698125c8bffbfb836e98da5394f6a5248018bbaa0df99dce2beb4"
     },
     "logs": {
-      "artifactID": 16746846306,
-      "sha256": "5b80913c08c416bb0b0f653eedc93ce32e7c6927c313198cf0c3d60e2e53ac62"
+      "artifactID": 16920667790,
+      "sha256": "8cb7c239587dd2f7b0967ff038f5e774627a65dfb356c61e8aaeb17beb744c67"
     },
     "toolchain": {
       "machine": "arm64",
@@ -36,332 +37,513 @@
         "skipped": "d1f0adf88d92385e0e88d07f422034daccc4febf2911ca32c2e769abaae9e6f0"
       },
       "app-swift-testing": {
-        "passed": "2887e6f3cc35acd37bee5b8caeeb11a5142ab10bbb95c98eef9c396fe68d42b5",
+        "passed": "ced5909c4df02ea441ce53f669a50ec035e00c84f7d18842ba55cb108c4a49fc",
         "skipped": "b2638f6ed2917cc9610e45aa2fbf9c434235e3f5cf0db78d63c15ce44e248b18"
       }
     }
   },
   "changes": {
-    "Sources/NexGenVideo/Preview/ProductionImageViewer.swift": {
-      "blob": "3726ef46e00f30a0c601c249eca8f981a161cff1",
+    "Engine/Sources/NexGenEngine/Artifacts/ProductionPlanningLineageV2.swift": {
+      "blob": "2e46e406d7f4154edb59080596c1cafa426dafe6",
       "symbols": [
-        "ProductionImageViewer",
-        "ImageViewerDisplayScale"
+        "ProductionPlanningLineagePathMemo",
+        "pathMemo",
+        "snapshot"
       ],
       "testReferences": [
-        "ProductionImageViewer",
-        "ImageViewerDisplayScale",
-        "ProductionImageViewerHost",
-        "showProductionImages",
-        "openMediaImageViewer",
-        "productionImagePresenter",
-        "ProductionImageThumbnail",
-        "MediaInspectorImagePreview",
-        "openReferencePreview",
-        "productionImagePresentation",
-        "imagePresentation"
+        "ProductionPlanningLineagePathMemo",
+        "ProductionPlanningLineageV2",
+        "pathMemo"
       ],
       "testFiles": [
-        "Tests/NexGenVideoTests/UI/NativeButtonInteractionTests.swift"
+        "Tests/NexGenVideoTests/Agent/FilmFlowAdoptionTests.swift",
+        "Tests/NexGenVideoTests/Agent/PipelineProductionPlanWriterTests.swift",
+        "Tests/NexGenVideoTests/Agent/ProductionLineagePathMemoTests.swift",
+        "Tests/NexGenVideoTests/Agent/WorkflowToolsTests.swift"
       ],
-      "exclusions": {
-        "Tests/NexGenVideoTests/Cockpit/ProjectReferenceImageTests.swift": {
-          "blob": "651e6a1d8db6acfcc88347903d684bb04b0ef85b",
-          "reason": "selectionAndHistory calls openReferencePreview on a standalone model with no window or hosting view."
-        },
-        "Tests/NexGenVideoTests/Generation/GeneratedImageQuestionTests.swift": {
-          "blob": "9d48b16483cb2f68073ea4a141c658e606bf225c",
-          "reason": "workspaceChangeClearsImageRoutingBeforeHostsDetach assigns presentation state and resets it without mounting the viewer."
-        }
-      },
-      "reason": "Fit is installed only inside the viewer. ProjectCockpitView, TakeReviewView and MediaImageWorkspace reach it through ProductionImageViewerHost with a current presentation. Constructing an editor alone never installs the monitor. The only test entering this surface is the new shortcut case. The compact header shares Back with the navigation rows, and the hidden content keeps its height while the viewer is open.",
       "suites": [
-        "ProductionImageShortcutTests"
-      ]
-    },
-    "Tests/NexGenVideoTests/UI/NativeButtonInteractionTests.swift": {
-      "blob": "eb91d0fad597fc28a3995ba7ea0799ecd7e698d9",
-      "symbols": [
-        "ProductionImageShortcutTests",
-        "aHelpTagAtTheWindowFrameIsNeverTheTargetWindow",
-        "aNotesHeadingIsExactlyOneReadableStaticTextOfACompleteRead",
-        "aNotesHeadingRoleCountsOnceWithItsOwnText",
-        "aStaticTextValueCrossesThePeerWire",
-        "onlyAReadableOwnTooltipMayAccompanyTheTargetWindow",
-        "onlyATolerantAttributeKeepsItsFailedStatusWithoutFailingTheBatch"
+        "FilmFlowSnapshotTests",
+        "PipelineProductionPlanWriterTests",
+        "ProductionLineagePathMemoTests",
+        "WorkflowToolsTests"
       ],
-      "reason": "Append new test declarations after every prior declaration without changing a shared fixture.",
-      "suites": [
-        "NativeButtonInteractionTests",
-        "ProductionImageShortcutTests"
-      ],
-      "adds": [
-        "NexGenVideoTests.NativeButtonInteractionTests/aHelpTagAtTheWindowFrameIsNeverTheTargetWindow()/NativeButtonInteractionTests.swift:3694:6",
-        "NexGenVideoTests.NativeButtonInteractionTests/aNotesHeadingIsExactlyOneReadableStaticTextOfACompleteRead()/NativeButtonInteractionTests.swift:3648:6",
-        "NexGenVideoTests.NativeButtonInteractionTests/aNotesHeadingRoleCountsOnceWithItsOwnText()/NativeButtonInteractionTests.swift:3712:6",
-        "NexGenVideoTests.NativeButtonInteractionTests/aStaticTextValueCrossesThePeerWire()/NativeButtonInteractionTests.swift:3670:6",
-        "NexGenVideoTests.NativeButtonInteractionTests/onlyAReadableOwnTooltipMayAccompanyTheTargetWindow()/NativeButtonInteractionTests.swift:3612:6",
-        "NexGenVideoTests.NativeButtonInteractionTests/onlyATolerantAttributeKeepsItsFailedStatusWithoutFailingTheBatch()/NativeButtonInteractionTests.swift:3680:6",
-        "NexGenVideoTests.ProductionImageShortcutTests/commandZeroFitsInViewerAndTogglesSidebarAfterDismissal()/NativeButtonInteractionTests.swift:3554:6"
-      ]
-    },
-    "Sources/NexGenVideo/App/ProductionVisualSourcesDriver.swift": {
-      "blob": "a2965d4d04569306f0de43cc27521ba7a35af81e",
-      "symbols": [
-        "exposedWheelPoint",
-        "hoveredPublicButton",
-        "publicAccessibility",
-        "publicAccessibilityRequest",
-        "realizeLazyControl",
-        "scrollButton",
-        "wheelMarginCandidates",
-        "actionNotReady",
-        "reapproachLimitSeconds"
-      ],
-      "testReferences": [
-        "ProductionVisualSourcesDriver",
-        "NativeAcceptancePointer"
-      ],
-      "testFiles": [
-        "Tests/NexGenVideoTests/UI/NativeButtonInteractionTests.swift",
-        "Tests/NexGenVideoTests/UI/NativeScrollButtonTests.swift"
-      ],
-      "exclusions": {
-        "Tests/NexGenVideoTests/UI/EmbeddedPlayerWheelOwnershipTests.swift": {
-          "blob": "194161ff7ccb41cc4e2048a3ee97ea86faf140a3",
-          "reason": "Calls the unchanged ownsWheelHit predicate directly, never the wheel candidate search."
-        },
-        "Tests/NexGenVideoTests/UI/NativeSegmentInteractionTests.swift": {
-          "blob": "bc8ec524f73b7bc191db8c92fc896b8e9179212b",
-          "reason": "Exercises segment bounds and coverage without the wheel search or a hovered scroll button."
-        }
-      },
-      "reason": "The viewport test reaches the changed wheel search via the lazy-row reveal. NativeScrollButtonTests calls scrollButton directly. Other pointer fixtures do not use the new hoveredPublicButton route or reach the changed fallback. The full Diagnostics disclosure runs in native storyboard acceptance. realizeLazyControl now ends with a stable presentation of the reached row and scrolls for as long as every step moves the list towards the target, and publicAccessibility reads the window through the same public AX request as the unchanged button query; no unit test calls either, and native planning, frames, corefilmreview and filmreview reach them.",
-      "suites": [
-        "NativeScrollButtonTests"
-      ],
-      "tests": [
-        "NexGenVideoTests.NativePointerInteractionTests/viewportWidthPreservesFieldAndNativeWheelAcrossScrollerStyles()/NativeButtonInteractionTests.swift:1517:6"
-      ],
-      "role": "harness",
+      "reason": "snapshot gains a memoProfile overload and reads phase path lists through the task-local path memo when one is set; without a memo or profile it computes them as before. Every unit test that calls the lineage runs, plus the new memo tests.",
       "nativeCases": [
-        "embeddedtools",
-        "performanceroles"
+        "planning"
       ],
-      "nativeReason": "A click whose action readiness fails before Down settles again through its caller and approaches the control anew, within an overall limit. Only clickOverviewRow passes a resettle; the race it closes occurred in embeddedtools at 150 percent and performanceroles at 125 percent, and no unit test reaches a refused Down."
+      "nativeReason": "Planning reads the cockpit state, whose lineage walk now uses the per-read path memo."
     },
-    "Sources/NexGenVideo/App/NativeButtonAccessibility.swift": {
-      "blob": "65832af04c4530be9c2570873d68f23d328537ec",
+    "Sources/NexGenVideo/Agent/Pipeline/CoreProductionPhaseContract.swift": {
+      "blob": "af353db97c6735f4e962754b940da06750536fa9",
       "symbols": [
-        "knownWindowEntry",
-        "readableWindowEntry",
-        "qualified",
-        "staticTexts",
-        "knownStaticText",
-        "decodeAttributes"
+        "HostProductionPhaseLineage",
+        "snapshot"
       ],
       "testReferences": [
-        "NativeButtonAccessibility"
+        "HostProductionPhaseLineage",
+        "NativeCockpitReader",
+        "ProductionPlanningLineagePathMemo"
       ],
       "testFiles": [
-        "Tests/NexGenVideoTests/UI/NativeButtonInteractionTests.swift"
+        "Tests/NexGenEngineTests/ProjectStateTests.swift",
+        "Tests/NexGenVideoTests/Agent/AnthropicModelCatalogTests.swift",
+        "Tests/NexGenVideoTests/Agent/ProductionLineagePathMemoTests.swift",
+        "Tests/NexGenVideoTests/Agent/WorkflowToolsTests.swift",
+        "Tests/NexGenVideoTests/Cockpit/ArtifactDocumentTests.swift",
+        "Tests/NexGenVideoTests/Cockpit/BriefDataTests.swift",
+        "Tests/NexGenVideoTests/Cockpit/Issue531ProjectStateTests.swift",
+        "Tests/NexGenVideoTests/Cockpit/PackSurfaceTests.swift",
+        "Tests/NexGenVideoTests/Cockpit/PhaseArtifactReadStateTests.swift",
+        "Tests/NexGenVideoTests/Cockpit/ReviewDestinationParityTests.swift",
+        "Tests/NexGenVideoTests/Generation/ProviderStatusTests.swift"
       ],
       "suites": [
-        "NativeButtonInteractionTests"
+        "AnthropicModelCatalogTests",
+        "ArtifactDocumentTests",
+        "BriefDataTests",
+        "Issue531ProjectStateTests",
+        "PackSurfaceTests",
+        "PhaseArtifactReadStateTests",
+        "ProductionLineagePathMemoTests",
+        "ProjectStateTests",
+        "ProviderStatusTests",
+        "ReviewDestinationParityTests",
+        "WorkflowToolsTests"
       ],
-      "reason": "The public AX window inventory also accepts a fully readable own AXHelpTag as a non-target window. The read also carries the string AXValue of static texts without failing on another value or a failed value read, and staticTexts finds a text in a qualified read whose static texts are all readable. Window qualification, the batch decoder and the text query are covered by the NativeButtonInteractionTests suite.",
-      "role": "harness"
+      "reason": "The host lineage snapshot passes memoProfile host, so the path memo keys host evidence closures apart from core ones. The profile matters only inside a memo pass, which only the cockpit state read sets; every cockpit reader test and the memo tests run.",
+      "nativeCases": [
+        "planning"
+      ],
+      "nativeReason": "Planning reads host phase state through the host lineage snapshot."
     },
-    "Sources/NexGenVideo/Agent/Panel/ChatHistoryList.swift": {
-      "blob": "11d9d19e4dce8793aa8e859275ba8b29d432f062",
+    "Sources/NexGenVideo/Agent/Pipeline/PipelineProductionAssemblyWriter.swift": {
+      "blob": "f4ce9c914dfe28a149175f8423f8d9ebe3e0e1d9",
       "symbols": [
-        "onSelect",
-        "row"
+        "Verified",
+        "verifyCurrent",
+        "requireCurrent",
+        "exportRange",
+        "requireExportTimeline",
+        "requireCurrentTimeline",
+        "artifactReferences",
+        "verify"
       ],
       "testReferences": [
-        "selectSession"
+        "PipelineProductionAssemblyWriter",
+        "verifyCurrent",
+        "exportRange",
+        "artifactReferences"
       ],
       "testFiles": [
-        "Tests/NexGenVideoTests/Agent/ChatSessionStoreTests.swift"
+        "Tests/NexGenVideoTests/Agent/PipelineGeometryVideoExportTests.swift",
+        "Tests/NexGenVideoTests/Agent/ProductionAssemblyTrackClosureTests.swift",
+        "Tests/NexGenVideoTests/Agent/ProductionMusicMixRangeTests.swift",
+        "Tests/NexGenVideoTests/Agent/PromptCompilationLeaseTests.swift",
+        "Tests/NexGenVideoTests/Agent/RenderReviewPreparationCancellationTests.swift",
+        "Tests/NexGenVideoTests/Export/ProductionAssemblyCheckpointTests.swift",
+        "Tests/NexGenVideoTests/RetainedSpatialTests.swift"
       ],
       "suites": [
-        "ChatSessionStoreTests"
+        "PipelineGeometryVideoExportTests",
+        "ProductionAssemblyCheckpointTests",
+        "ProductionAssemblyTrackClosureTests",
+        "ProductionMusicMixRangeTests",
+        "PromptCompilationLeaseTests",
+        "RenderReviewPreparationCancellationTests",
+        "RetainedSpatialTests"
       ],
-      "exclusions": {
-        "Tests/NexGenVideoTests/Generation/CostGuardTests.swift": {
-          "blob": "5b25a0d10d9938cd1c69bcf46a260b80f5a1591c",
-          "reason": "Switches sessions only to scope paid-render approvals and never reaches the Sessions row."
-        }
-      },
-      "reason": "Only the hit area of the Sessions row moves onto its label. No unit test mounts the row. ChatSessionStoreTests covers the selection it triggers, and native storyboard, corefilmreview and filmreview click the row."
-    },
-    "Sources/NexGenVideo/App/NativeAXPeer.swift": {
-      "blob": "1542ad10f3cbdce4daf1c233a83fe089eb592066",
-      "symbols": [
-        "validateWireShape"
+      "reason": "The assembly is verified once into Verified and the timeline, range and reference reads take that verification. Every unit test that calls the writer or its readers runs, plus the new checkpoint tests.",
+      "nativeCases": [
+        "filmreview"
       ],
-      "testReferences": [
-        "NativeAXPeer"
-      ],
-      "testFiles": [
-        "Tests/NexGenVideoTests/UI/NativeButtonInteractionTests.swift"
-      ],
-      "suites": [
-        "NativeButtonInteractionTests"
-      ],
-      "reason": "Only the reply shape check admits the optional static text value of a node. NativeButtonInteractionTests covers the wire shape and the actual reader."
-    },
-    "Sources/NexGenVideo/App/ProductionImageViewerAcceptance.swift": {
-      "blob": "67ab2e9d3768c073ee6f9c29776b5e0dbe8f3a03",
-      "symbols": [
-        "inspect"
-      ],
-      "testReferences": [
-        "ProductionImageViewerAcceptance"
-      ],
-      "testFiles": [
-        "Tests/NexGenVideoTests/UI/NativeButtonInteractionTests.swift"
-      ],
-      "suites": [
-        "ProductionImageShortcutTests"
-      ],
-      "reason": "Only inspect reads the grid scroll position after the tile presentation is stable. ProductionImageShortcutTests calls the unchanged measure and probe helpers; native corefilmreview and filmreview open and close the image viewer."
-    },
-    "Sources/NexGenVideo/Agent/Pipeline/PipelineRenderReviewWriter.swift": {
-      "symbols": [
-        "isStillCurrent"
-      ],
-      "testReferences": [
-        "PipelineRenderReviewWriter"
-      ],
-      "testFiles": [
-        "Tests/NexGenVideoTests/Agent/PipelineRenderReviewSnapshotCheckTests.swift"
-      ],
-      "exclusions": {
-        "Tests/NexGenVideoTests/Agent/PipelineRenderReviewManifestTests.swift": {
-          "blob": "be18537e14e9e298d32b13ab1658e20a0a0384d5",
-          "reason": "Calls existing writer entry points only; the change adds the read-only isStillCurrent and leaves every existing function unchanged."
-        },
-        "Tests/NexGenVideoTests/Agent/PipelineRenderReviewRetentionTests.swift": {
-          "blob": "ec706b7e330b93811c6a257361afc230280bb881",
-          "reason": "Calls existing writer entry points only; the change adds the read-only isStillCurrent and leaves every existing function unchanged."
-        },
-        "Tests/NexGenVideoTests/Agent/PipelineRenderReviewRunVerificationTests.swift": {
-          "blob": "00ad2c100126f0ace4f3462e9dfea4a082655f64",
-          "reason": "Calls existing writer entry points only; the change adds the read-only isStillCurrent and leaves every existing function unchanged."
-        },
-        "Tests/NexGenVideoTests/Agent/ProductionFinalPromptCompilationTests.swift": {
-          "blob": "f92c27a16c7094fd8e3a126dbfb7e32cfc22f526",
-          "reason": "Calls existing writer entry points only; the change adds the read-only isStillCurrent and leaves every existing function unchanged."
-        },
-        "Tests/NexGenVideoTests/Agent/PromptCompilationLeaseTests.swift": {
-          "blob": "bb1e64d2b2344a5046b6f4f2813f964ab079d667",
-          "reason": "Calls existing writer entry points only; the change adds the read-only isStillCurrent and leaves every existing function unchanged."
-        },
-        "Tests/NexGenVideoTests/Agent/RenderReviewPreparationCancellationTests.swift": {
-          "blob": "12aa637da482cc2349ad074968e273d00d1b2c74",
-          "reason": "Calls existing writer entry points only; the change adds the read-only isStillCurrent and leaves every existing function unchanged."
-        }
-      },
-      "suites": [
-        "PipelineRenderReviewSnapshotCheckTests"
-      ],
-      "reason": "Adds a read-only check that reruns PipelineRenderReviewSnapshotCheck without a lease. Its suite holds the new recorded-inspection test; native corefilmreview and filmreview approve Render Review through the view that uses it.",
-      "blob": "845a82c17ea1ca9347f4930731a869a49e3bd201"
-    },
-    "Sources/NexGenVideo/Inspector/Cockpit/ProductionRenderReviewView.swift": {
-      "symbols": [
-        "ProductionRenderReviewView"
-      ],
-      "testReferences": [
-        "isStillCurrent"
-      ],
-      "testFiles": [
-        "Tests/NexGenVideoTests/Agent/PipelineRenderReviewSnapshotCheckTests.swift"
-      ],
-      "suites": [
-        "PipelineRenderReviewSnapshotCheckTests"
-      ],
-      "reason": "The reload keeps shown inputs that isStillCurrent confirms instead of preparing them under a lease. No unit test mounts the view; the snapshot check suite covers the decision, native corefilmreview and filmreview cover the view.",
-      "blob": "7f78ca4a22b5ea4c16c0a0efc38ee54223bd6f4d"
+      "nativeReason": "Film review assembles, reviews and exports the production through these reads."
     },
     "Sources/NexGenVideo/Agent/Pipeline/PipelineProductionAssemblyController.swift": {
+      "blob": "05c459b4ba66019f25628ae9813bc5a2eb0f721b",
       "symbols": [
         "PipelineProductionAssemblyController"
       ],
       "testReferences": [
+        "PipelineProductionAssemblyController",
         "PipelineProductionAssemblyWriter"
       ],
       "testFiles": [
-        "Tests/NexGenVideoTests/Agent/ProductionAssemblyTrackClosureTests.swift"
+        "Tests/NexGenVideoTests/Agent/ProductionAssemblyTrackClosureTests.swift",
+        "Tests/NexGenVideoTests/Agent/ProductionMusicMixRangeTests.swift",
+        "Tests/NexGenVideoTests/Agent/PromptCompilationLeaseTests.swift",
+        "Tests/NexGenVideoTests/Export/ProductionAssemblyCheckpointTests.swift"
+      ],
+      "suites": [
+        "ProductionAssemblyCheckpointTests",
+        "ProductionAssemblyTrackClosureTests",
+        "ProductionMusicMixRangeTests",
+        "PromptCompilationLeaseTests"
+      ],
+      "reason": "The controller status read verifies the assembly once and reads references and the timeline check from that verification. No unit test reads the controller status; every writer test runs.",
+      "nativeCases": [
+        "filmreview"
+      ],
+      "nativeReason": "Film review shows the assembly status card."
+    },
+    "Sources/NexGenVideo/Agent/Pipeline/PipelineProductionSequenceReviewStore.swift": {
+      "blob": "c3bb7924755c16547579bc847ee76f0f714391b9",
+      "symbols": [
+        "PipelineProductionSequenceReviewStore",
+        "requireCurrent",
+        "readInputs"
+      ],
+      "testReferences": [
+        "PipelineProductionSequenceReviewStore",
+        "PipelineProductionAssemblyWriter"
+      ],
+      "testFiles": [
+        "Tests/NexGenVideoTests/Agent/PipelineProductionSequenceReviewStoreTests.swift",
+        "Tests/NexGenVideoTests/Agent/ProductionAssemblyTrackClosureTests.swift",
+        "Tests/NexGenVideoTests/Agent/ProductionMusicMixRangeTests.swift",
+        "Tests/NexGenVideoTests/Agent/ProductionRuntimeContextTests.swift",
+        "Tests/NexGenVideoTests/Agent/PromptCompilationLeaseTests.swift",
+        "Tests/NexGenVideoTests/Export/ProductionAssemblyCheckpointTests.swift"
+      ],
+      "suites": [
+        "PipelineProductionSequenceReviewStoreTests",
+        "ProductionAssemblyCheckpointTests",
+        "ProductionAssemblyTrackClosureTests",
+        "ProductionMusicMixRangeTests",
+        "ProductionRuntimeContextTests",
+        "PromptCompilationLeaseTests"
+      ],
+      "reason": "requireCurrent and readInputs accept the caller's assembly verification and otherwise verify it themselves. Every unit test of the sequence review store and the assembly writer runs.",
+      "nativeCases": [
+        "filmreview"
+      ],
+      "nativeReason": "Film review records and checks the sequence review."
+    },
+    "Sources/NexGenVideo/Export/PipelineDeliveryStore.swift": {
+      "blob": "f6a9f57568197b684eb30fae62eaa3530c53b29b",
+      "symbols": [
+        "PipelineDeliveryStore",
+        "prepareAdoption",
+        "requireProductionFinished"
+      ],
+      "testReferences": [
+        "PipelineDeliveryStore",
+        "prepareAdoption",
+        "PipelineProductionAssemblyWriter"
+      ],
+      "testFiles": [
+        "Tests/NexGenEngineTests/Issue531ConfirmedIdentityLineageTests.swift",
+        "Tests/NexGenVideoTests/Agent/ExportProjectToolTests.swift",
+        "Tests/NexGenVideoTests/Agent/ProductionAssemblyTrackClosureTests.swift",
+        "Tests/NexGenVideoTests/Agent/ProductionMusicMixRangeTests.swift",
+        "Tests/NexGenVideoTests/Agent/PromptCompilationLeaseTests.swift",
+        "Tests/NexGenVideoTests/Export/ExportQueueTests.swift",
+        "Tests/NexGenVideoTests/Export/ExportServiceRoundTripTests.swift",
+        "Tests/NexGenVideoTests/Export/PipelineDeliveryStoreTests.swift",
+        "Tests/NexGenVideoTests/Export/ProductionAssemblyCheckpointTests.swift",
+        "Tests/NexGenVideoTests/Export/ProductionDeliveryDurationTests.swift"
       ],
       "exclusions": {
-        "Tests/NexGenVideoTests/Agent/ProductionMusicMixRangeTests.swift": {
-          "blob": "f3fbf99bfc7d20bc5ca1a67973bddac6ee536628",
-          "reason": "Uses the assembly writer only and never reads the controller status."
-        },
-        "Tests/NexGenVideoTests/Agent/PromptCompilationLeaseTests.swift": {
-          "blob": "bb1e64d2b2344a5046b6f4f2813f964ab079d667",
-          "reason": "Uses the assembly writer only and never reads the controller status."
+        "Tests/NexGenVideoTests/Export/HDRExportTests.swift": {
+          "blob": "40f1b5b5e531306c3160015a7ad33146b09014c3",
+          "reason": "Calls only the unchanged probeOutput, inside roundTripQC, which Build 176 skipped with the rest of the HDR runtime QC; no test in the file reaches adoption or the finished-production check."
         }
       },
       "suites": [
-        "ProductionAssemblyTrackClosureTests"
+        "ExportProjectToolTests",
+        "ExportQueueTests",
+        "ExportServiceRoundTripTests",
+        "Issue531ConfirmedIdentityLineageTests",
+        "PipelineDeliveryStoreTests",
+        "ProductionAssemblyCheckpointTests",
+        "ProductionAssemblyTrackClosureTests",
+        "ProductionDeliveryDurationTests",
+        "ProductionMusicMixRangeTests",
+        "PromptCompilationLeaseTests"
       ],
-      "reason": "Only the blocked status message for a project file error changes to the existing readable text. No unit test reads the status; the assembly suite covers the shared writer reads, native filmreview shows the card.",
-      "blob": "1841a61c3bff33a6e3f4bc0f591e4ee9cbb3eb5b"
+      "reason": "Adoption and the finished-production check verify the assembly once and pass it to the timeline, fingerprint and sequence review checks. Every unit test of the delivery store and of the assembly writer runs.",
+      "nativeCases": [
+        "filmreview",
+        "exportrecovery"
+      ],
+      "nativeReason": "Film review and export recovery adopt and deliver the production."
     },
-    "Sources/NexGenVideo/Inspector/Cockpit/ProjectCockpitView.swift": {
+    "Sources/NexGenVideo/Export/ProductionExportBinding.swift": {
+      "blob": "13bd7020ceca8929e0e4b6be56e5cd301de87a22",
       "symbols": [
-        "ProjectCockpitView"
+        "ProductionExportBinding",
+        "capture"
       ],
       "testReferences": [
-        "productionImagePresentation"
+        "ProductionExportBinding",
+        "PipelineProductionAssemblyWriter"
       ],
       "testFiles": [
-        "Tests/NexGenVideoTests/Generation/GeneratedImageQuestionTests.swift"
+        "Tests/NexGenVideoTests/Agent/ProductionAssemblyTrackClosureTests.swift",
+        "Tests/NexGenVideoTests/Agent/ProductionMusicMixRangeTests.swift",
+        "Tests/NexGenVideoTests/Agent/PromptCompilationLeaseTests.swift",
+        "Tests/NexGenVideoTests/Export/ProductionAssemblyCheckpointTests.swift",
+        "Tests/NexGenVideoTests/Export/ProductionExportBindingTests.swift"
       ],
       "suites": [
-        "GeneratedImageQuestionTests"
+        "ProductionAssemblyCheckpointTests",
+        "ProductionAssemblyTrackClosureTests",
+        "ProductionExportBindingTests",
+        "ProductionMusicMixRangeTests",
+        "PromptCompilationLeaseTests"
       ],
-      "reason": "The dock takes the smaller image-viewer fraction only while the large viewer is open over an image question. No unit test mounts the cockpit; native filmreview, corefilmreview and performanceroles open the viewer above the dock.",
-      "blob": "cdd66e8d609bb2bda35c8b28bf65e2c2f14a6841"
+      "reason": "capture verifies the assembly once and reads the timeline check, export range and references from it. Every export binding and assembly writer test runs.",
+      "nativeCases": [
+        "exportrecovery"
+      ],
+      "nativeReason": "Export recovery binds the production export."
     },
-    "Sources/NexGenVideo/UI/AppTheme.swift": {
+    "Sources/NexGenVideo/Agent/Pipeline/PipelineRenderReviewSnapshotCheck.swift": {
+      "blob": "d26f4b53736c82c2065d9d6e307a4dd495d0b645",
       "symbols": [
-        "productionDockImageViewerFraction"
+        "PipelineRenderReviewSnapshotCheck",
+        "runProgressPath",
+        "stillHolds",
+        "requireCurrent"
       ],
       "testReferences": [
-        "productionDockMaximumFraction"
+        "PipelineRenderReviewSnapshotCheck",
+        "runProgressPath",
+        "stillHolds"
       ],
       "testFiles": [
-        "Tests/NexGenVideoTests/UI/StoryboardBoardLayoutTests.swift"
+        "Tests/NexGenVideoTests/Agent/PipelineRenderReviewSnapshotCheckTests.swift"
       ],
       "suites": [
-        "StoryboardBoardLayoutTests"
+        "PipelineRenderReviewSnapshotCheckTests"
       ],
-      "reason": "Adds one layout constant used only by ProjectCockpitView.",
-      "blob": "1aa0abca22e7d2d5390124b480bc4a3e66610445"
+      "reason": "The check keeps its snapshot, proves it still holds for the same snapshot with every fenced path except the run's own progress, and requireCurrent can exclude that progress. Its suite, including the new tests, runs.",
+      "nativeCases": [
+        "hoststates"
+      ],
+      "nativeReason": "Host states runs a bounded render review with the held child."
     },
-    "Sources/NexGenVideo/Inspector/Cockpit/TakeReviewView.swift": {
+    "Sources/NexGenVideo/Agent/Pipeline/PipelineRenderReviewRun.swift": {
+      "blob": "7b8bf50ae84e9292b2afd155f0149da763c09e37",
       "symbols": [
-        "TakeReviewView"
+        "PipelineRenderReviewRun",
+        "verifiedSnapshot",
+        "checkSnapshot",
+        "execute",
+        "child"
       ],
       "testReferences": [
-        "ProductionImage",
-        "DisclosureSection"
+        "PipelineRenderReviewSnapshotCheck",
+        "stillHolds"
       ],
       "testFiles": [
-        "Tests/NexGenVideoTests/UI/NativeButtonInteractionTests.swift"
+        "Tests/NexGenVideoTests/Agent/PipelineRenderReviewSnapshotCheckTests.swift"
       ],
       "suites": [
-        "NativeButtonInteractionTests",
-        "ProductionImageShortcutTests"
+        "PipelineRenderReviewSnapshotCheckTests"
       ],
-      "reason": "Take references scroll with the sheet instead of a capped nested scroll view. No unit test mounts the sheet; native filmreview opens every reference at 100, 125 and 150 percent.",
-      "blob": "b1f841364ab75fe6955040e7271c46cf5107d137"
+      "reason": "Within one run the last fully verified snapshot check is reused while stillHolds proves it; otherwise the full capture runs as before. No unit test drives the run itself; the reuse decision is the snapshot check's stillHolds and requireCurrent, whose suite runs.",
+      "nativeCases": [
+        "hoststates",
+        "embeddedtools"
+      ],
+      "nativeReason": "Host states and embedded tools run the render review through the editor's run."
+    },
+    "Sources/NexGenVideo/Agent/Pipeline/PipelineSpatialSceneAuthority.swift": {
+      "blob": "38e7de360efdacc081dc2629bdfa47ac43c27088",
+      "symbols": [
+        "SourceFence",
+        "requireUnchanged"
+      ],
+      "testReferences": [
+        "SourceFence",
+        "requireUnchanged",
+        "PipelineSpatialSceneAuthority"
+      ],
+      "testFiles": [
+        "Tests/NexGenVideoTests/Agent/NativeTakeSelectionSourceFenceTests.swift",
+        "Tests/NexGenVideoTests/Agent/PipelineSpatialSourceFenceTests.swift",
+        "Tests/NexGenVideoTests/Generation/GenerationReferenceSnapshotTests.swift"
+      ],
+      "suites": [
+        "GenerationReferenceSnapshotTests",
+        "NativeTakeSelectionSourceFenceTests",
+        "PipelineSpatialSourceFenceTests"
+      ],
+      "reason": "requireUnchanged gains an optional excluded directory; without it every fenced path is compared as before. Every unit test of the fence runs.",
+      "nativeCases": [
+        "hoststates"
+      ],
+      "nativeReason": "Host states reuses the render review snapshot check, which excludes the run progress from the fence."
+    },
+    "Sources/NexGenVideo/Editor/ViewModel/EditorViewModel.swift": {
+      "blob": "dfaebf34d6cd924033586a46f286bf22b5f7581f",
+      "symbols": [
+        "RevisionProjectState",
+        "revisionProjectState",
+        "refreshProjectState",
+        "performEngineStateRefresh"
+      ],
+      "testReferences": [
+        "refreshProjectState",
+        "refreshEngineState",
+        "engineStateRevision",
+        "revisionProjectState"
+      ],
+      "testFiles": [
+        "Tests/NexGenVideoTests/Agent/AgentServiceRuntimeContractTests.swift",
+        "Tests/NexGenVideoTests/Agent/HardStepIntakeTests.swift",
+        "Tests/NexGenVideoTests/Agent/PipelineProductionPlanWriterTests.swift",
+        "Tests/NexGenVideoTests/Agent/PipelineRenderReviewSnapshotCheckTests.swift",
+        "Tests/NexGenVideoTests/Agent/ProductionRuntimeContextTests.swift",
+        "Tests/NexGenVideoTests/Agent/StoryboardBundlePublicationTests.swift",
+        "Tests/NexGenVideoTests/Cockpit/PackSurfaceTests.swift",
+        "Tests/NexGenVideoTests/Cockpit/PhaseApprovalReadinessTests.swift",
+        "Tests/NexGenVideoTests/Cockpit/ProductionPhaseTransitionTests.swift",
+        "Tests/NexGenVideoTests/Cockpit/ProductionShownSurfaceTests.swift",
+        "Tests/NexGenVideoTests/Cockpit/ReviewDestinationParityTests.swift",
+        "Tests/NexGenVideoTests/Export/ExportQueueTests.swift"
+      ],
+      "exclusions": {
+        "Tests/NexGenVideoTests/CurrentMusicvideoFixture.swift": {
+          "blob": "30a5a688e555a436981a3b4fca2aead1f6bd3554",
+          "reason": "Shared fixture, not a suite: makeScript, which makeStoryboard also uses, refreshes the engine state. Its users run: Issue531ProjectStateTests, PipelineAgentContractTests, RecognizedLyricsContextTests, WorkflowToolsTests."
+        }
+      },
+      "suites": [
+        "AgentServiceRuntimeContractTests",
+        "ExportQueueTests",
+        "HardStepIntakeTests",
+        "Issue531ProjectStateTests",
+        "PackSurfaceTests",
+        "PhaseApprovalReadinessTests",
+        "PipelineAgentContractTests",
+        "PipelineProductionPlanWriterTests",
+        "PipelineRenderReviewSnapshotCheckTests",
+        "ProductionPhaseTransitionTests",
+        "ProductionRuntimeContextTests",
+        "ProductionShownSurfaceTests",
+        "RecognizedLyricsContextTests",
+        "ReviewDestinationParityTests",
+        "StoryboardBundlePublicationTests",
+        "WorkflowToolsTests"
+      ],
+      "reason": "refreshProjectState returns its read, and the engine state refresh keeps it as the state of the next revision while no newer read started. Every unit test that refreshes the engine state or reads its revision runs.",
+      "nativeCases": [
+        "planning",
+        "phasestates"
+      ],
+      "nativeReason": "Planning and phase states reload the pipeline panel on each engine state revision."
+    },
+    "Sources/NexGenVideo/Inspector/Cockpit/PipelinePanelView.swift": {
+      "blob": "1ee76c77c032902f398225278dc8953543e34ca5",
+      "symbols": [
+        "PipelinePanelView",
+        "body",
+        "load"
+      ],
+      "testReferences": [
+        "PipelinePanelView",
+        "revisionProjectState",
+        "engineStateRevision"
+      ],
+      "testFiles": [
+        "Tests/NexGenVideoTests/Agent/StoryboardBundlePublicationTests.swift",
+        "Tests/NexGenVideoTests/Cockpit/PhaseApprovalReadinessTests.swift"
+      ],
+      "suites": [
+        "PhaseApprovalReadinessTests",
+        "StoryboardBundlePublicationTests"
+      ],
+      "reason": "On an engine state revision the panel reuses the editor's state read of exactly that revision, root and declaration, and reads the state itself otherwise. No unit test mounts the panel; tests of the revision run.",
+      "nativeCases": [
+        "planning",
+        "phasestates"
+      ],
+      "nativeReason": "Planning and phase states show the pipeline panel across engine state revisions."
+    },
+    "Sources/NexGenVideo/Inspector/Cockpit/NativeCockpitReader.swift": {
+      "blob": "7e99ee3c9d939d54cfb49eae99ea70be5215dfe3",
+      "symbols": [
+        "NativeCockpitReader",
+        "stateJSON"
+      ],
+      "testReferences": [
+        "NativeCockpitReader",
+        "CockpitDataService"
+      ],
+      "testFiles": [
+        "Tests/NexGenEngineTests/ProjectStateTests.swift",
+        "Tests/NexGenVideoTests/Agent/AnthropicModelCatalogTests.swift",
+        "Tests/NexGenVideoTests/Agent/StoryboardReviewTests.swift",
+        "Tests/NexGenVideoTests/Agent/WorkflowToolsTests.swift",
+        "Tests/NexGenVideoTests/Cockpit/ArtifactDocumentTests.swift",
+        "Tests/NexGenVideoTests/Cockpit/BriefDataTests.swift",
+        "Tests/NexGenVideoTests/Cockpit/CockpitWorkflowReadFailureTests.swift",
+        "Tests/NexGenVideoTests/Cockpit/Issue531ProjectStateTests.swift",
+        "Tests/NexGenVideoTests/Cockpit/PackSurfaceTests.swift",
+        "Tests/NexGenVideoTests/Cockpit/PhaseArtifactReadStateTests.swift",
+        "Tests/NexGenVideoTests/Cockpit/ReviewDestinationParityTests.swift",
+        "Tests/NexGenVideoTests/Generation/ProviderStatusTests.swift"
+      ],
+      "suites": [
+        "AnthropicModelCatalogTests",
+        "ArtifactDocumentTests",
+        "BriefDataTests",
+        "CockpitWorkflowReadFailureTests",
+        "Issue531ProjectStateTests",
+        "PackSurfaceTests",
+        "PhaseArtifactReadStateTests",
+        "ProjectStateTests",
+        "ProviderStatusTests",
+        "ReviewDestinationParityTests",
+        "StoryboardReviewTests",
+        "WorkflowToolsTests"
+      ],
+      "reason": "stateJSON evaluates phase approval evidence inside one lineage path memo per read. Every unit test that reads cockpit state through the reader or the data service runs.",
+      "nativeCases": [
+        "planning",
+        "phasestates"
+      ],
+      "nativeReason": "Planning and phase states read the cockpit state."
+    },
+    "Sources/NexGenVideo/Inspector/Cockpit/NativeGateWriter.swift": {
+      "blob": "9e6b8dd2de7b915d6fe49856e6d32288d11dd65b",
+      "symbols": [
+        "NativeGateWriter",
+        "requireApprovalReady"
+      ],
+      "testReferences": [
+        "NativeGateWriter",
+        "FileDigestReadinessCache"
+      ],
+      "testFiles": [
+        "Tests/NexGenEngineTests/FileDigestReadinessCacheTests.swift",
+        "Tests/NexGenVideoTests/Agent/PipelineProductionPlanWriterTests.swift",
+        "Tests/NexGenVideoTests/Agent/PipelineProductionSequenceReviewStoreTests.swift",
+        "Tests/NexGenVideoTests/Agent/ProductionRuntimeContextTests.swift",
+        "Tests/NexGenVideoTests/Agent/RenderReviewPreparationCancellationTests.swift",
+        "Tests/NexGenVideoTests/Agent/StoryboardBundlePublicationTests.swift",
+        "Tests/NexGenVideoTests/Agent/WorkflowToolsTests.swift",
+        "Tests/NexGenVideoTests/Cockpit/ProductionPhaseTransitionTests.swift"
+      ],
+      "suites": [
+        "FileDigestReadinessCacheTests",
+        "PipelineProductionPlanWriterTests",
+        "PipelineProductionSequenceReviewStoreTests",
+        "ProductionPhaseTransitionTests",
+        "ProductionRuntimeContextTests",
+        "RenderReviewPreparationCancellationTests",
+        "StoryboardBundlePublicationTests",
+        "WorkflowToolsTests"
+      ],
+      "reason": "The approval readiness check runs with a fresh readiness digest cache per commit instead of none; each hit re-checks its stat stamp. Every gate writer and readiness cache test runs.",
+      "nativeCases": [
+        "planning"
+      ],
+      "nativeReason": "Planning approves phases through the gate writer."
     },
     "Sources/NexGenVideo/Inspector/Cockpit/StoryPanelView.swift": {
+      "blob": "06abcf33e8fae034e4e8fa31409ea785bb75e841",
       "symbols": [
         "sectionHeader"
       ],
@@ -382,125 +564,315 @@
       "suites": [
         "NativeButtonInteractionTests"
       ],
-      "reason": "Section headings gain the header accessibility trait without a visual change. Native planning reads the Notes heading through the public accessibility peer.",
-      "blob": "06abcf33e8fae034e4e8fa31409ea785bb75e841",
+      "reason": "Section headings gain the header accessibility trait without a visual change. The AX reader tests run; native planning reads the Notes heading.",
       "nativeCases": [
         "planning"
       ],
       "nativeReason": "Native planning reads the Brief Notes heading, which gains the header trait, through the public accessibility peer."
     },
-    "Tests/NexGenVideoTests/Agent/PipelineRenderReviewSnapshotCheckTests.swift": {
+    "Sources/NexGenVideo/App/ProductionImageViewerAcceptance.swift": {
+      "blob": "6156da3f7462a76ce84b2226c0ef87cb468a84b2",
       "symbols": [
-        "recordedInspectionKeepsShownInputsCurrentUntilAnInputChanges"
+        "ProductionImageViewerAcceptance",
+        "inspect"
       ],
-      "reason": "Appends one test in an extension after every prior declaration.",
+      "testReferences": [
+        "ProductionImageViewerAcceptance"
+      ],
+      "testFiles": [
+        "Tests/NexGenVideoTests/UI/NativeButtonInteractionTests.swift"
+      ],
+      "suites": [
+        "ProductionImageShortcutTests"
+      ],
+      "reason": "The fitted size is read only once the rendered image fills the viewport. The shortcut test that drives this harness runs.",
+      "role": "harness",
+      "nativeCases": [
+        "filmreview",
+        "corefilmreview"
+      ],
+      "nativeReason": "Film review cases open the image viewer and measure the fitted image."
+    },
+    "Sources/NexGenVideo/App/AgentReviewChildOwnerTransport.swift": {
+      "blob": "1c9fca22a82f3767acad04b221e462c5f8c5433d",
+      "symbols": [
+        "AgentReviewChildOwnerTransport",
+        "AgentReviewChildOwnerHTTP",
+        "startOwnedLoading"
+      ],
+      "testReferences": [
+        "AgentReviewChildOwnerTransport",
+        "AgentReviewChildOwnerHTTP"
+      ],
+      "testFiles": [
+        "Tests/NexGenVideoTests/Agent/AgentReviewChildOwnerHTTPTests.swift"
+      ],
+      "suites": [
+        "AgentReviewChildOwnerHTTPTests"
+      ],
+      "reason": "The held child relay and the owned loading loop re-validate after a cancellation check instead of a 150 ms sleep. The HTTP transport suite runs.",
+      "role": "harness",
+      "nativeCases": [
+        "hoststates",
+        "embeddedtools"
+      ],
+      "nativeReason": "Host states and embedded tools run the review child through this transport."
+    },
+    "Sources/NexGenVideo/App/NativeAcceptanceStallGuard.swift": {
+      "blob": "d874a5f1697bd0abd8ef03c9958f0414efdef2cc",
+      "symbols": [
+        "NativeAcceptanceStallGuard",
+        "NativeProgressJournal",
+        "persisted",
+        "hookTermination",
+        "finishJournals",
+        "markFailure"
+      ],
+      "testReferences": [
+        "NativeAcceptanceStallGuard",
+        "NativeProgressJournal",
+        "ProductionVisualSourcesDriver"
+      ],
+      "testFiles": [
+        "Tests/NexGenVideoTests/UI/EmbeddedPlayerWheelOwnershipTests.swift",
+        "Tests/NexGenVideoTests/UI/NativeButtonInteractionTests.swift",
+        "Tests/NexGenVideoTests/UI/NativeSegmentInteractionTests.swift"
+      ],
+      "suites": [
+        "EmbeddedPlayerWheelOwnershipTests",
+        "NativeDisclosureInteractionTests",
+        "NativePointerInteractionTests",
+        "NativeSegmentInteractionTests",
+        "ProductionImageShortcutTests"
+      ],
+      "reason": "The stall guard keeps several progress journals, buffers and flushes their records, finishes them on termination and timestamps every record. Its only consumers are the native acceptance entry and the visual sources driver, which journals every wait, click and capture through it; every unit test of the driver runs.",
+      "role": "harness",
+      "nativeCases": [
+        "planning",
+        "hoststates",
+        "filmreview"
+      ],
+      "nativeReason": "Every native case journals through the guard; these cases cover a short, a held-child and a long run."
+    },
+    "Sources/NexGenVideo/App/NativeButtonAccessibility.swift": {
+      "blob": "65832af04c4530be9c2570873d68f23d328537ec",
+      "symbols": [
+        "qualified",
+        "textRoles",
+        "staticTextsReadable",
+        "staticTexts",
+        "vanished",
+        "inspect"
+      ],
+      "testReferences": [
+        "NativeButtonAccessibility"
+      ],
+      "testFiles": [
+        "Tests/NexGenVideoTests/UI/NativeButtonInteractionTests.swift"
+      ],
+      "suites": [
+        "NativeButtonInteractionTests"
+      ],
+      "reason": "The AX read qualifies help tags and static texts by readable roles, finds static texts of a complete read and checks vanished elements with the same reader. The NativeButtonInteractionTests suites cover the reader.",
+      "role": "harness",
+      "nativeCases": [
+        "planning"
+      ],
+      "nativeReason": "Planning reads the Notes heading through the public accessibility peer."
+    },
+    "Sources/NexGenVideo/App/ProductionVisualSourcesDriver.swift": {
+      "blob": "49bd4954fc48da1269b5e2f12c53686d0cbf01aa",
+      "symbols": [
+        "ProductionVisualSourcesDriver",
+        "NativeAcceptancePointer",
+        "NativePointerPoster",
+        "wait",
+        "settle",
+        "click",
+        "onlyGeometryChanged",
+        "reapproachLimitSeconds",
+        "actionNotReady",
+        "movedApproachLimit",
+        "MovedBeforeDown",
+        "writeProgress",
+        "persist"
+      ],
+      "testReferences": [
+        "ProductionVisualSourcesDriver",
+        "NativeAcceptancePointer",
+        "NativePointerPoster"
+      ],
+      "testFiles": [
+        "Tests/NexGenVideoTests/UI/EmbeddedPlayerWheelOwnershipTests.swift",
+        "Tests/NexGenVideoTests/UI/NativeButtonInteractionTests.swift",
+        "Tests/NexGenVideoTests/UI/NativeScrollButtonTests.swift",
+        "Tests/NexGenVideoTests/UI/NativeSegmentInteractionTests.swift"
+      ],
+      "suites": [
+        "EmbeddedPlayerWheelOwnershipTests",
+        "NativeDisclosureInteractionTests",
+        "NativePointerInteractionTests",
+        "NativeScrollButtonTests",
+        "NativeSegmentInteractionTests",
+        "ProductionImageShortcutTests"
+      ],
+      "reason": "Clicks approach a control again only when it moved with only its geometry changed, settle plain clicks after two quiet display cycles, post Up once AppKit dispatched the Down, and waits, polls and journal records are timestamped. Every pointer, segment, wheel and scroll test of the driver runs.",
+      "role": "harness",
+      "nativeCases": [
+        "embeddedtools",
+        "performanceroles",
+        "planning"
+      ],
+      "nativeReason": "The click race and the re-approach occurred in these cases."
+    },
+    "Tests/NexGenVideoTests/UI/NativeButtonInteractionTests.swift": {
+      "blob": "a4801e37ae708100d68c494b1980c038b93a7e33",
+      "symbols": [
+        "NativeButtonInteractionTests",
+        "NativePointerInteractionTests",
+        "NativeDisclosureInteractionTests",
+        "ProductionImageShortcutTests"
+      ],
+      "suites": [
+        "NativeButtonInteractionTests",
+        "NativeDisclosureInteractionTests",
+        "NativePointerInteractionTests",
+        "ProductionImageShortcutTests"
+      ],
+      "rewritten": [
+        "NexGenVideoTests.NativeButtonInteractionTests/aHelpTagAtTheWindowFrameIsNeverTheTargetWindow()/NativeButtonInteractionTests.swift:3773:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/aNotesHeadingIsExactlyOneReadableStaticTextOfACompleteRead()/NativeButtonInteractionTests.swift:3727:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/aNotesHeadingRoleCountsOnceWithItsOwnText()/NativeButtonInteractionTests.swift:3791:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/aSecondOwnCGWindowAtTheSameFramePreventsWindowBinding()/NativeButtonInteractionTests.swift:527:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/aStaticTextValueCrossesThePeerWire()/NativeButtonInteractionTests.swift:3749:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/absentEnabledRequiresProvenZeroAreaAndReadableIdentity()/NativeButtonInteractionTests.swift:509:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/actualDisabledSwiftUIButtonIsExcluded()/NativeButtonInteractionTests.swift:384:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/actualDuplicateButtonsCannotBecomeAUniqueTarget()/NativeButtonInteractionTests.swift:396:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/actualLegacyScrollersKeepTheEnabledUndoDiscoverable()/NativeButtonInteractionTests.swift:465:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/actualPreparedReaderProvesItsOwnParentImageAndTrust()/NativeButtonInteractionTests.swift:219:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/actualReaderExportBindsTheLoadedAppCodeImage()/NativeButtonInteractionTests.swift:210:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/actualSplitViewKeepsTheEnabledUndoDiscoverable()/NativeButtonInteractionTests.swift:349:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/actualSwiftUIButtonIsDiscoveredWithoutAnExternalReader()/NativeButtonInteractionTests.swift:331:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/actualTraversalBudgetCannotQualifyAPartialTree()/NativeButtonInteractionTests.swift:407:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/actualWindowAttributeInventoryIsBoundToTheCompleteContent()/NativeButtonInteractionTests.swift:709:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/actualWindowFrameCannotSubstituteForTheContentRoot()/NativeButtonInteractionTests.swift:267:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/anUnreadableSecondButtonCannotMakeTheFirstButtonUnique()/NativeButtonInteractionTests.swift:456:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/anUnreadableSecondWindowCannotMakeTheFirstWindowUnique()/NativeButtonInteractionTests.swift:444:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/cancellationDuringTheLastChildMessageCannotQualifyATree()/NativeButtonInteractionTests.swift:618:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/cancellationIsRetainedAsAnIncompleteQuery()/NativeButtonInteractionTests.swift:607:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/chromeSupportNeverInventsAnUnadvertisedSlot()/NativeButtonInteractionTests.swift:676:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/completedReplyCannotSurviveDeliveryCancellation()/NativeButtonInteractionTests.swift:283:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/failedGeometryOrPIDAttributesCannotSupplyAFrame()/NativeButtonInteractionTests.swift:585:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/failedWindowAttributeAuthorityCannotQualifyContent()/NativeButtonInteractionTests.swift:682:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/incompleteAndAmbiguousWindowEvidenceCannotSelectAButton()/NativeButtonInteractionTests.swift:430:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/malformedOrAmbiguousWindowAttributeListsAreRejected()/NativeButtonInteractionTests.swift:668:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/missingAmbiguousAndUnreadableContentRootsRemainUnqualified()/NativeButtonInteractionTests.swift:241:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/nestedPeerFieldsCannotBeSilentlyIgnored()/NativeButtonInteractionTests.swift:314:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/nonfiniteEmptyAndOutOfProbeFramesAreRejected()/NativeButtonInteractionTests.swift:592:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/onlyAReadableOwnTooltipMayAccompanyTheTargetWindow()/NativeButtonInteractionTests.swift:3691:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/onlyATolerantAttributeKeepsItsFailedStatusWithoutFailingTheBatch()/NativeButtonInteractionTests.swift:3759:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/ownProcessBoundaryRejectsForeignRequests()/NativeButtonInteractionTests.swift:422:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/realDecorationTolerancePreservesTheActualProbeCenter()/NativeButtonInteractionTests.swift:601:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/roleLabelAndEnabledStateAreIndependentRequirements()/NativeButtonInteractionTests.swift:560:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/theLastChildMessageUsesItsOwnRemainingTimeout()/NativeButtonInteractionTests.swift:646:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/trailingPartialDuplicateAndFailedPeerOutputCannotBecomeCleanEOF()/NativeButtonInteractionTests.swift:294:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/unknownCGMetadataCannotHideACompetingOwnWindow()/NativeButtonInteractionTests.swift:537:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/unnamedButtonsRequireKnownNamesAndCannotHideNamedTargets()/NativeButtonInteractionTests.swift:774:6",
+        "NexGenVideoTests.NativeButtonInteractionTests/zeroAreaButtonsWithAbsentEnabledNeverBecomeTargetsOrHideDuplicates()/NativeButtonInteractionTests.swift:498:6",
+        "NexGenVideoTests.NativeDisclosureInteractionTests/pointerTogglesTheDisclosureSectionThroughItsProbe()/NativeButtonInteractionTests.swift:3405:6",
+        "NexGenVideoTests.NativeDisclosureInteractionTests/sectionStateDrivesItsProbeAndOmitsCollapsedContent()/NativeButtonInteractionTests.swift:3394:6",
+        "NexGenVideoTests.NativePointerInteractionTests/aControlMovedAfterThePreDownGuardIsApproachedAgainWithoutReceivingTheMisdirectedDown()/NativeButtonInteractionTests.swift:3272:6",
+        "NexGenVideoTests.NativePointerInteractionTests/aControlThatMovesBeforeEveryDownIsRefusedAfterItsApproachLimit()/NativeButtonInteractionTests.swift:3314:6",
+        "NexGenVideoTests.NativePointerInteractionTests/aLostUpGetsOnlyOneReleaseCleanup()/NativeButtonInteractionTests.swift:1395:6",
+        "NexGenVideoTests.NativePointerInteractionTests/actualCompactButtonsUseOneTaggedSystemClickEach()/NativeButtonInteractionTests.swift:1094:6",
+        "NexGenVideoTests.NativePointerInteractionTests/actualNativeControlAndMenuTrackingKeepTheirCallbacks()/NativeButtonInteractionTests.swift:1262:6",
+        "NexGenVideoTests.NativePointerInteractionTests/canonicalNativeAccessibilityFailuresNeverPostDown()/NativeButtonInteractionTests.swift:1835:6",
+        "NexGenVideoTests.NativePointerInteractionTests/canonicalNativeAccessibilityHitKeepsSystemInputAndRealFieldFocus()/NativeButtonInteractionTests.swift:1767:6",
+        "NexGenVideoTests.NativePointerInteractionTests/canonicalNativeAccessibilityIdentityAndGeometryAreRevalidatedBeforeDown()/NativeButtonInteractionTests.swift:1959:6",
+        "NexGenVideoTests.NativePointerInteractionTests/changedAccessibilityHitCannotBorrowTheOriginalGeometry()/NativeButtonInteractionTests.swift:1279:6",
+        "NexGenVideoTests.NativePointerInteractionTests/concurrentButtonPreparationCannotMoveTheOwnedPointer()/NativeButtonInteractionTests.swift:1472:6",
+        "NexGenVideoTests.NativePointerInteractionTests/coveredForeignAndInvalidTargetsNeverPostDown()/NativeButtonInteractionTests.swift:1196:6",
+        "NexGenVideoTests.NativePointerInteractionTests/gestureSurfacesAndSmallCardMarkersRemainUsable()/NativeButtonInteractionTests.swift:1249:6",
+        "NexGenVideoTests.NativePointerInteractionTests/lazyContainersAndIgnoredReceiversStayGestureSurfacesNeverControls()/NativeButtonInteractionTests.swift:2034:6",
+        "NexGenVideoTests.NativePointerInteractionTests/mouseIgnoringWindowAllowsOneClickAndInputCatchingWindowRefusesIt()/NativeButtonInteractionTests.swift:1152:6",
+        "NexGenVideoTests.NativePointerInteractionTests/ownedDownIsReleasedWhenTheTaskIsCancelled()/NativeButtonInteractionTests.swift:1444:6",
+        "NexGenVideoTests.NativePointerInteractionTests/unreadyActionsDoNotSpendTheMovedControlApproaches()/NativeButtonInteractionTests.swift:3343:6",
+        "NexGenVideoTests.NativePointerInteractionTests/unselectedAndDisabledTargetsKeepDifferentMeaning()/NativeButtonInteractionTests.swift:1129:6",
+        "NexGenVideoTests.NativePointerInteractionTests/viewportWidthPreservesFieldAndNativeWheelAcrossScrollerStyles()/NativeButtonInteractionTests.swift:1517:6",
+        "NexGenVideoTests.ProductionImageShortcutTests/commandZeroFitsInViewerAndTogglesSidebarAfterDismissal()/NativeButtonInteractionTests.swift:3633:6"
+      ],
+      "reason": "The moved-control tests changed in place and one was replaced, so every suite declared in this file runs fresh at the positions the tree declares."
+    },
+    "Tests/NexGenVideoTests/Agent/PipelineRenderReviewSnapshotCheckTests.swift": {
+      "blob": "f2683ba6ebc232500dbedcb4090ddcc78cb132b0",
+      "symbols": [
+        "PipelineRenderReviewSnapshotCheckTests"
+      ],
       "suites": [
         "PipelineRenderReviewSnapshotCheckTests"
       ],
       "adds": [
-        "NexGenVideoTests.PipelineRenderReviewSnapshotCheckTests/recordedInspectionKeepsShownInputsCurrentUntilAnInputChanges()/PipelineRenderReviewSnapshotCheckTests.swift:85:6"
+        "NexGenVideoTests.PipelineRenderReviewSnapshotCheckTests/aNewEntryAnAbsentArtifactOrAnotherProjectEndsTheReuse()/PipelineRenderReviewSnapshotCheckTests.swift:144:6",
+        "NexGenVideoTests.PipelineRenderReviewSnapshotCheckTests/aVerifiedCheckHoldsAcrossTheRunsOwnProgressButNotAcrossAnyOtherChange()/PipelineRenderReviewSnapshotCheckTests.swift:106:6"
       ],
-      "blob": "ddd1ba6ba31c027189146cf8aadb82b9410c9228"
+      "reason": "New snapshot reuse tests are appended after every prior declaration."
+    },
+    "Tests/NexGenVideoTests/Agent/ProductionLineagePathMemoTests.swift": {
+      "blob": "c398b5bd6389f4c9d9d9c96b71cfd5d65421b740",
+      "symbols": [
+        "ProductionLineagePathMemoTests"
+      ],
+      "suites": [
+        "ProductionLineagePathMemoTests"
+      ],
+      "adds": [
+        "NexGenVideoTests.ProductionLineagePathMemoTests/lineagePathMemoStillHashesEveryFileInsideOnePass()/ProductionLineagePathMemoTests.swift:9:6"
+      ],
+      "reason": "New test file for the lineage path memo."
+    },
+    "Tests/NexGenVideoTests/Export/ProductionAssemblyCheckpointTests.swift": {
+      "blob": "dc5858366ec3780f4737e2b292bae6cad43fed84",
+      "symbols": [
+        "ProductionAssemblyCheckpointTests"
+      ],
+      "suites": [
+        "ProductionAssemblyCheckpointTests"
+      ],
+      "adds": [
+        "NexGenVideoTests.ProductionAssemblyCheckpointTests/oneAssemblyVerificationCarriesWhatTheStandaloneChecksReturn()/ProductionAssemblyCheckpointTests.swift:9:6",
+        "NexGenVideoTests.ProductionAssemblyCheckpointTests/receiptBytesChangedAfterAnExportCheckpointFailTheNextOne()/ProductionAssemblyCheckpointTests.swift:23:6",
+        "NexGenVideoTests.ProductionAssemblyCheckpointTests/sourceMediaChangedAfterAVerificationFailsEveryLaterCheckpoint()/ProductionAssemblyCheckpointTests.swift:44:6"
+      ],
+      "reason": "New test file for the verified assembly checkpoint."
     }
   },
   "reviewedTooling": {
-    ".github/workflows/native-acceptance-probes.yml": "0a7b4163cb22f3726cd78d0bffdb9e43f275872e",
-    ".github/workflows/release.yml": "8bc7b86d1bcf27e25c058056a7979948bf1d996a",
-    "scripts/internal_release_tests.py": "78c064113f046451c26613cb9992ea1a396192e8",
-    "scripts/internal_test_selection.py": "466f47e3d28c5d6e5360dd975dc33d5295896fad",
-    "scripts/production_cover_owner_evidence.py": "58127b53546ec5823ed0b4c6620cb86afb622508",
-    "scripts/run_macos_tests.py": "3cd5a5e808ce72222841410bb30f46e05c0225b1",
-    "scripts/test_internal_test_selection.py": "2906490eee115a6753816fc17d229761c8f7c1c7",
-    "scripts/test_native_test_python_workflow.py": "82139f4e215fdf4b51d808cbfe77d9dcb533cca9",
-    "scripts/test_production_cover_owner_evidence.py": "a04e5d50486833063450775eb055f47338c5b892",
-    "scripts/test_run_macos_tests.py": "b339be4ff6ad4379eaf351520b2c98eb654b5c4f",
-    "scripts/test_swiftpm_dependency_cache.py": "56ef183f71bd27b30cd2b50d262a1c5244523e18"
+    ".github/workflows/workspace-ui-acceptance.yml": "6360dbd46d87b4f0374ddb08724b040387ade44f",
+    "scripts/file-dialog-ui/Tests/FileDialogTests.swift": "0ff522f409f69cfcb664bfff81434b4237a2886b",
+    "scripts/fixtures/native-failed-only-rerun-jobs.json": "89841bde91751a5a0c7467916792626fca6e3a16",
+    "scripts/internal_test_selection.py": "4c97d8cf0ce524cfafb165729f52eb272cbae786",
+    "scripts/test_analysis_models.py": "aeb30765056b6070a529b16344b2288950c811e6",
+    "scripts/test_ci_workflow.py": "50d4c3b427a4040859ad2458466133cd4d761fe5",
+    "scripts/test_internal_test_selection.py": "95449e62ac0a34bc3e76c08bf6ad4e01afa2692c",
+    "scripts/test_native_test_python_workflow.py": "5248e83c3d1d80626077c437fe888e27eab2215f",
+    "scripts/test_resume_core_completed_app.py": "1e2ecf1310be4da54ad95cce48168cad0f9abad7",
+    "scripts/test_retained_packaging.py": "65e8a973c2605c8e08b6ce4d2d6d975584d2036b",
+    "scripts/test_workspace_native_ci.py": "d2088701f624a4dd6436b81baf35c2768419684d",
+    "scripts/test_workspace_ui_film_review.py": "814ac1ed9d46a2c0714dec25e90d0ec29ad10204",
+    "scripts/workspace_native_case.py": "dcd8e9805f26000019121704e8d2258b7839c218",
+    "scripts/workspace_native_ci.py": "483087750ad59447ad8006fc921d857b6cca46da",
+    "scripts/workspace_ui_acceptance.py": "c032eef77980e2a9e423257c3e138be56cb2024a"
   },
   "nativeHarness": {
-    "Sources/NexGenVideo/App/ProductionMediaImageAcceptance.swift": {
-      "blob": "589cadca568942eef0168f69eea4e5a3b1c69697",
+    "Sources/NexGenVideo/App/AgentReviewChildOwnerAcceptance.swift": {
+      "blob": "af7d8b7af6b9b1b8dce3f7732eb83ca44e7ce6dc",
       "symbols": [
-        "ProductionMediaImageAcceptance"
+        "AgentReviewChildOwnerAcceptance"
       ],
       "cases": [
-        "corefilmreview",
-        "filmreview"
+        "hoststates"
       ],
-      "reason": "The media inspection driver verifies both ends of a native prompt expansion without bypassing the enabled flag, and closes the image viewer by Escape only after it shows its image, then waits until it is gone."
-    },
-    "Sources/NexGenVideo/App/ProductionActivityHistoryAcceptance.swift": {
-      "blob": "65a156d071231bf8c7182b8aff363c20470a88d2",
-      "symbols": [
-        "ProductionActivityHistoryAcceptance"
-      ],
-      "cases": [
-        "storyboard"
-      ],
-      "reason": "Only the Diagnostics disclosure interaction in the native Activity history driver changes."
-    },
-    "Sources/NexGenVideo/App/ProductionBibleEntityAcceptance.swift": {
-      "blob": "c38dcf2fa921940816e2fb099481d6458c37331d",
-      "symbols": [
-        "ProductionBibleEntityAcceptance"
-      ],
-      "cases": [
-        "corefilmreview",
-        "performanceroles",
-        "filmreview"
-      ],
-      "reason": "The real application menu is installed temporarily for native typed References inspection. The Bible image batch waits for its host follow-up turn before the References row is selected."
-    },
-    "Sources/NexGenVideo/App/ProductionFramesOwnerAcceptance.swift": {
-      "blob": "82bbca3a3e17fbf6b4bb23429d7bdbf6ac1a01ea",
-      "symbols": [
-        "ProductionFramesOwnerAcceptance"
-      ],
-      "cases": [
-        "frames"
-      ],
-      "reason": "The isolated Frames scenario supplies its discovered catalog to the package validator and reads the suspended batch result as a tool result; every frame generation binds each provider input to its reviewed reference by content and checks prompt, pricing, result and unplanned requests one by one."
-    },
-    "Sources/NexGenVideo/App/ProductionV2GenerationAcceptance.swift": {
-      "blob": "d0322a6a46cb070ba404ba8aac2ce5fee0a067e5",
-      "symbols": [
-        "ProductionV2GenerationAcceptance"
-      ],
-      "cases": [
-        "frames"
-      ],
-      "reason": "Only the Frames driver passes an explicit shared catalog. Other callers still create a private catalog."
-    },
-    "Sources/NexGenVideo/App/WorkspaceUIAcceptance.swift": {
-      "blob": "d117653360464478554f55bf12333e8000b71ae3",
-      "symbols": [
-        "captureLegacyLocationMapping"
-      ],
-      "cases": [
-        "planning"
-      ],
-      "reason": "Only captureLegacyLocationMapping reads the optical identifier evidence. Unit fixtures use unchanged probe and pointer helpers."
-    },
-    "Sources/NexGenVideo/App/NativeIdentifierRecognition.swift": {
-      "blob": "f770e222817d7d331a964d1338e22a1904d1d483",
-      "symbols": [
-        "NativeIdentifierRecognition"
-      ],
-      "cases": [
-        "planning"
-      ],
-      "reason": "Only native location mapping reads the captured label and monospaced identifier rows glyph by glyph."
-    },
-    "Sources/NexGenVideo/Inspector/Components/AssetProvenanceSection.swift": {
-      "blob": "3ba5603240679dc085c823a701bb38a710ce5e24",
-      "symbols": [
-        "AssetProvenanceSection",
-        "expandedPrompt"
-      ],
-      "cases": [
-        "corefilmreview",
-        "filmreview"
-      ],
-      "reason": "Only the acceptance probe reports the expanded flag as text. The button and prompt rendering are identical, and no unit test mounts a prompt probe."
+      "reason": "Waits for a UI heartbeat sampled while the held child is in flight before it checks the held shutdown."
     },
     "Sources/NexGenVideo/App/ArtifactDocumentAcceptance.swift": {
       "blob": "e50fadce0f0bc9e401e055b41e9cbaa9c2ba843a",
@@ -510,17 +882,28 @@
       "cases": [
         "planning"
       ],
-      "reason": "The Brief Notes heading check reads the public accessibility tree out of process and requires a complete read with exactly one Notes static text."
+      "reason": "The Brief Notes heading check retries a complete public accessibility read until one Notes static text is found."
     },
-    "Sources/NexGenVideo/App/GenerationBatchBusyOwnerAcceptance.swift": {
-      "blob": "a5abf9057977a2a8622c3e79c512af4ece28aeb9",
+    "Sources/NexGenVideo/App/ExportRecoveryOwnerAcceptance.swift": {
+      "blob": "0ff5fa916b8f0c28af6fbaf21e1ca9530401a748",
       "symbols": [
-        "GenerationBatchBusyOwnerAcceptance"
+        "ExportRecoveryOwnerAcceptance"
       ],
       "cases": [
-        "frames"
+        "exportrecovery"
       ],
-      "reason": "The paused batch scenario scrolls the lazy batch history to Continue and waits for the agent stream to end before the idle check."
+      "reason": "Writes the driver progress after preparing the recovery fixture."
+    },
+    "Sources/NexGenVideo/App/MusicvideoNativeAcceptance.swift": {
+      "blob": "3e03c5a58eded4fb00e1d42a4c6099bfb924b6b3",
+      "symbols": [
+        "MusicvideoNativeAcceptance"
+      ],
+      "cases": [
+        "planning",
+        "musicvideo"
+      ],
+      "reason": "waitUntil logs any wait of two seconds or more with its step; the wait itself is unchanged."
     },
     "Sources/NexGenVideo/App/ProductionV2PlanningAcceptance.swift": {
       "blob": "a0a173b9dcc448c248613c411756f811a689edbb",
@@ -533,40 +916,10 @@
         "embeddedtools",
         "performanceroles"
       ],
-      "reason": "clickOverviewRow settles the overview row again and approaches it anew when its readiness check restarts between the settle and Down, with the same strict state guard. The race occurred in embeddedtools (150 percent) and performanceroles (125 percent); planning drives the same overview. The storyboard, frames, corefilmreview and filmreview cases of the earlier change of this file ran on the base."
-    },
-    "Sources/NexGenVideo/App/ProductionV2CoverAcceptance.swift": {
-      "blob": "f7b5630e44324c7dc3523f45ff642f81233694d0",
-      "symbols": [
-        "ProductionV2CoverAcceptance"
-      ],
-      "cases": [
-        "filmreview"
-      ],
-      "reason": "Each native cover decision also records the ID of the dialog shown before its answer, so the validator binds the answer subject to it."
-    },
-    "Sources/NexGenVideo/App/PatternRecommendationsAcceptance.swift": {
-      "blob": "2e0655b9465f9bb8456b08458a1a414812ab6d7e",
-      "symbols": [
-        "PatternRecommendationsAcceptance"
-      ],
-      "cases": [
-        "filmreview",
-        "performance"
-      ],
-      "reason": "Passes its editor to the overview row selection, which waits for the readiness check of the current revision."
-    },
-    "Sources/NexGenVideo/App/ProductionObjectContextAcceptance.swift": {
-      "blob": "fc6921e53bd3e8b6bd840adeedbba529b659ecd7",
-      "symbols": [
-        "ProductionObjectContextAcceptance"
-      ],
-      "cases": [
-        "corefilmreview",
-        "filmreview",
-        "performance"
-      ],
-      "reason": "Passes its editor to the overview row selection, which waits for the readiness check of the current revision."
+      "reason": "clickOverviewRow settles the shown status of a Workflow overview row before it approaches the row again."
     }
+  },
+  "buildBase": {
+    "Sources/NexGenVideo/Resources/Info.plist": "235cc4def9a28de5bfb99171187b880651699a77"
   }
 }
