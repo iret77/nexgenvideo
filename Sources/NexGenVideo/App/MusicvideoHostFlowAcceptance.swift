@@ -304,7 +304,7 @@ final class MusicvideoHostFlowAcceptance {
     }
 
     private func finishBrief(finalResolution: VideoResolution, conceptType: ConceptType,
-                             sectionLabels: [String], reconfirmRangeAfterReanalysis: Bool = false, reopenAfterAnswer: Bool = true,
+                             sectionLabels: [String], reconfirmRangeAfterReanalysis: Bool = false,
                              beforeBriefApproval: (@MainActor (EditorViewModel) async throws -> Void)? = nil) async throws {
         try await tool("record_affect", ["detected": [["tag": "meditative", "weight": 1.0]],
             "basis": "inferred", "rationale": "Supplied acceptance interpretation; no live LLM inference."])
@@ -315,7 +315,7 @@ final class MusicvideoHostFlowAcceptance {
             expectedProductionContract: editor.declaredProductionContract)?.isProductionV2 == true
         if productionV2 {
             try await requireProjectResolutionBinding(finalResolution)
-            try await requireAnsweredChoiceSurvivesResume(reopen: reopenAfterAnswer)
+            try await requireAnsweredChoiceSurvivesResume()
         } else {
             brief["final_resolution"] = finalResolution.rawValue
         }
@@ -354,8 +354,7 @@ final class MusicvideoHostFlowAcceptance {
     }
 
     /// An answered Brief choice is kept by the host, so the reopened Brief cannot ask it again.
-    /// A flow that must leave its saved package untouched resets the agent harness instead of reopening.
-    private func requireAnsweredChoiceSurvivesResume(reopen: Bool) async throws {
+    private func requireAnsweredChoiceSurvivesResume() async throws {
         let preview: [String: Any] = ["title": "Preview pass", "sections": [["id": "preview_mode",
             "label": "Render a preview before the final pass?", "type": "choices",
             "options": [["id": "skip", "label": "No preview"], ["id": "smallest", "label": "Smallest preview"]]]]]
@@ -368,100 +367,12 @@ final class MusicvideoHostFlowAcceptance {
         try await waitUntil("Brief preview answer delivered") {
             self.service.pendingDialog == nil && self.service.submittingDialogID == nil && !self.service.isStreaming
         }
-        if reopen {
-            try await saveAndReopen(backend: .claudeCode, expectedPhase: "brief")
-        } else {
-            editor.pipelineAgentHarness.reset()
-        }
+        try await saveAndReopen(backend: .claudeCode, expectedPhase: "brief")
         let again = await ToolExecutor(editor: editor).execute(name: "show_dialog", args: preview)
         let refusal = again.content.compactMap { if case .text(let text) = $0 { text } else { nil } }.joined(separator: "\n")
         try require(again.isError && refusal.contains("Already answered") && refusal.contains("No preview")
             && service.pendingDialog == nil, "The resumed Brief asked again for an already answered choice")
-        transitions.append(reopen ? "brief.answered choice kept across save and reopen" : "brief.answered choice kept after agent reset")
-    }
-
-    func finishPreviousWorkflowIntake(historyFingerprint: String, storySHA256: String,
-                                      identitySHA256: String) async throws -> [[String: String]] {
-        let driver = ProductionVisualSourcesDriver(window: window, output: evidenceURL, name: "resume172-previous-material")
-        var selected: [[String: String]] = []
-        @MainActor func choose(_ role: PreviousWorkflowMaterialRole, hash: String) async throws {
-            guard let dialog = service.pendingDialog, let scope = service.previousWorkflowMaterialScope(for: dialog),
-                  scope.role == role else { throw Failure("The actual intake has no matching previous-material scope") }
-            let catalog = try await service.previousWorkflowMaterials(scope: scope)
-            let matches = catalog.items.filter { $0.selection.historyFingerprint == historyFingerprint
-                && $0.role == role && $0.selection.expectedFiles.contains(where: { $0.sha256 == hash }) }
-            guard matches.count == 1, let item = matches.first else {
-                throw Failure("The original approved material is not offered exactly once in the actual scoped picker")
-            }
-            let messages = service.messages.map(\.id)
-            try await driver.click("agent.dialog.previous-workflow.open", in: window)
-            try await driver.click("agent.dialog.previous-workflow.choice." + item.id, in: window)
-            try await driver.wait("actual previous material selected") {
-                driver.text("agent.dialog.previous-workflow.selected", in: self.window) == item.id
-                    && self.service.dialogDraft.previousWorkflowSelection == item.selection
-            }
-            try require(service.messages.map(\.id) == messages && service.dialogDraft.fileURLs.isEmpty,
-                "Selecting previous material invented a user turn or a file-picker selection")
-            try require(driver.text("agent.dialog.previous-workflow.open", in: window) == "collapsed",
-                "Choosing previous material did not collapse its disclosure")
-            try await driver.click("agent.dialog.previous-workflow.open", in: window)
-            try await driver.click("agent.dialog.previous-workflow.open", in: window)
-            try require(driver.text("agent.dialog.previous-workflow.selected", in: window) == item.id,
-                "Collapsing the previous-material list lost its selection")
-            if role == .script {
-                try await driver.fill("agent.dialog.direction", value: "Temporary native story edit", in: window)
-                try await driver.wait("typed story replaces the previous selection") {
-                    self.service.dialogDraft.previousWorkflowSelection == nil
-                        && driver.text("agent.dialog.previous-workflow.selected", in: self.window) == nil
-                }
-                try await driver.click("agent.dialog.previous-workflow.open", in: window)
-                try await driver.click("agent.dialog.previous-workflow.choice." + item.id, in: window)
-                try await driver.wait("original previous story selected again") {
-                    self.service.dialogDraft.previousWorkflowSelection == item.selection && self.service.dialogDraft.direction.isEmpty
-                }
-            } else {
-                let originalName = driver.text("agent.dialog.direction", in: window) ?? ""
-                try require(!originalName.isEmpty, "The selected identity has no visible name")
-                try await driver.fill("agent.dialog.direction", value: originalName + " revised", in: window)
-                try require(service.dialogDraft.previousWorkflowSelection == item.selection,
-                    "Editing the identity name discarded its previous-material selection")
-                try await driver.fill("agent.dialog.direction", value: originalName, in: window)
-            }
-            try driver.capture("selected-previous-" + role.rawValue, target: window)
-            selected.append(["role": role.rawValue, "materialID": item.id, "historyFingerprint": historyFingerprint,
-                "sourceSHA256": hash])
-            try await driver.click("agent.dialog.confirm", in: window)
-        }
-        try await waitForDialog("Existing story", attachAs: "script")
-        try await choose(.script, hash: storySHA256)
-        try await waitForDialog("Prepared character 1", attachAs: "character")
-        try await driver.click("agent.dialog.complete", in: window)
-        try await waitForDialog("Prepared location 1", attachAs: "location")
-        try await choose(.location, hash: identitySHA256)
-        try await waitForDialog("Prepared location 2", attachAs: "location")
-        guard let dialog = service.pendingDialog, let scope = service.previousWorkflowMaterialScope(for: dialog) else {
-            throw Failure("The repeated intake lost its scope after actual confirmation")
-        }
-        let remaining = try await service.previousWorkflowMaterials(scope: scope)
-        try require(!remaining.items.contains(where: { $0.selection.historyFingerprint == historyFingerprint && $0.identityName == "Stage" }),
-            "A currently confirmed Stage identity was offered again")
-        let manifest = try ConfirmedIdentityAssetStoreV1.load(dataRoot: dataRoot)
-        let identities = manifest.entries.values.filter { $0.role == .location && $0.identitySlug == "stage" && $0.sha256 == identitySHA256 }
-        try require(identities.count == 1, "The actual historical location confirmation did not retain the original image bytes")
-        try require(try FileDigest.sha256(of: dataRoot.appendingPathComponent("import/script.md")) == storySHA256,
-            "The actual historical story confirmation did not retain the original text bytes")
-        try JSONEncoder().encode(manifest).write(to: evidenceURL.appendingPathComponent("resume172-confirmed-identities.json"))
-        try await driver.click("agent.dialog.complete", in: window)
-        try await waitForDialog("Style references", attachAs: "style")
-        try await driver.click("agent.dialog.confirm", in: window)
-        try await waitForHandoff("brief", hidden: false)
-        try driver.record("explicit previous-workflow material intake", fields: ["selected": selected,
-            "confirmedIdentityID": identities[0].id, "storySHA256": storySHA256, "identitySHA256": identitySHA256,
-            "projectID": editor.projectId ?? ""])
-        try recordIntake(driver)
-        try await finishBrief(finalResolution: .res720p, conceptType: .abstract, sectionLabels: ["opening"],
-            reopenAfterAnswer: false)
-        return selected
+        transitions.append("brief.answered choice kept across save and reopen")
     }
 
     private func finishAnalysis(sectionLabels: [String]) async throws {

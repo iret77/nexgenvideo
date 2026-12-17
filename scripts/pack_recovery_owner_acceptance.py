@@ -16,9 +16,9 @@ from contextlib import ExitStack
 from file_dialog_ui import session, wait_for_native
 from settings_owner_acceptance import pack_metadata
 from release_acceptance_identity import after_case, before_case, installed_target
-from prepare_settings_pack_artifacts import PREVIEW_PROFILE, PREVIEW_RELEASE, PREVIEW_COMMIT, STABLE_PROFILE, require_baseline
+from prepare_settings_pack_artifacts import STABLE_PROFILE, require_baseline
 
-NATIVE_LIMIT_SECONDS = {PREVIEW_PROFILE: 720, STABLE_PROFILE: 360}
+NATIVE_LIMIT_SECONDS = {STABLE_PROFILE: 360}
 
 
 def file_url(value):
@@ -44,12 +44,11 @@ def require_pack_pair(pair, baseline, target, baseline_sha256, target_sha256, sc
             or pair.get("targetArchiveSHA256") != target_sha256):
         raise ValueError("The Recovery pair does not bind these exact baseline and target ZIPs")
     producer = pair.get("publishedBaseline", {})
-    tag = PREVIEW_RELEASE if scenario == PREVIEW_PROFILE else "plugins"
-    if (producer.get("repository") != "iret77/nexgenvideo" or producer.get("releaseTag") != tag
+    if (producer.get("repository") != "iret77/nexgenvideo" or producer.get("releaseTag") != "plugins"
             or producer.get("assetName") != "musicvideo-" + baseline["version"] + ".ngvpack.zip"
             or producer.get("digest") != "sha256:" + baseline_sha256
             or any(type(producer.get(key)) is not int or producer[key] <= 0 for key in ("releaseID", "assetID"))
-            or (scenario == PREVIEW_PROFILE and producer.get("sourceCommit") != PREVIEW_COMMIT)):
+            or producer.get("sourceCommit") is not None):
         raise ValueError("The Recovery baseline has different original release provenance")
 
 
@@ -240,11 +239,9 @@ def require_session_edit(record, output, recovery, originals, identifier):
 CHECKPOINT_JSON = {"project.json", "media.json", "generation-log.json"}
 INTAKE_LEDGER = "pipeline/intake.json"
 BRIEF_INTAKE_ALIASES = {"project_init.script", "project_init.characters", "project_init.locations", "project_init.style"}
-RESTORED_INTAKE = {"phase": "brief", "stepID": "brief.script", "title": "Existing story"}
-EMPTY_DIALOG_DRAFT = {"toggles": {}, "direction": "", "customValues": {}, "fileURLs": []}
 
 
-def require_checkpointed(item, recovery, saved, saved_originals, restored_intake):
+def require_checkpointed(item, recovery, saved, saved_originals):
     """A reopened document may re-encode its own files; their content must still match the saved original."""
     path = item["path"]
     # The preview checkpoint re-encodes the working copy, so the saved package is bound by its own saved inventory.
@@ -253,18 +250,8 @@ def require_checkpointed(item, recovery, saved, saved_originals, restored_intake
     if digest(saved / path) != saved_originals[path]:
         raise AssertionError("The saved project changed its saved original of " + path)
     prior, current = json.loads((saved / path).read_bytes()), json.loads((recovery / path).read_bytes())
-    if prior == current:
-        return
-    if path in CHECKPOINT_JSON or restored_intake is None or "decision" in prior:
+    if prior != current:
         raise AssertionError("The document checkpoint changed the content of " + path)
-    decision = current.pop("decision", None) or {}
-    key = decision.get("intakeKey") or {}
-    prior.pop("updatedAt", None)
-    current.pop("updatedAt", None)
-    if (decision.get("dialog", {}).get("title") != restored_intake["title"] or key.get("phase") != restored_intake["phase"]
-            or key.get("stepID") != restored_intake["stepID"] or key.get("isRepeat") is not False or "itemNumber" in key
-            or decision.get("draft") != EMPTY_DIALOG_DRAFT or decision.get("selections") != {} or prior != current):
-        raise AssertionError("The restored session changed beyond its restored intake decision: " + path)
 
 
 def require_reset_intake(original, reset, original_sha256, working_sha256, retained):
@@ -292,170 +279,10 @@ def gate_approvals(path):
     return values
 
 
-def require_resume_identity(state, resume, original, saved, reopened):
-    identifier = state["projectID"]
-    uuid.UUID(identifier)
-    if resume.get("projectID") != identifier or Path(resume.get("projectURL", "")) != saved:
-        raise AssertionError("The approved continuation changed its original project identity or URL")
-    for home, binding in ((original, state["source"]), (saved, state["target"]), (reopened, state["target"])):
-        settings = json.loads((home / "ngv.json").read_text())
-        if (settings.get("id") != identifier or settings.get("activePlugin") != binding["id"]
-                or settings.get("activePluginVersion") != binding["version"]
-                or settings.get("activePluginProjectSchema") != binding["projectSchema"]):
-            raise AssertionError("The approved continuation changed its original identity or exact pack pin")
-    timeline = json.loads((original / "project.json").read_bytes())
-    initial = state["initialTimeline"]
-    without_song = {**timeline, "tracks": [track for track in timeline["tracks"] if track["type"] != "audio"]}
-    clips = [clip for track in initial.get("tracks", []) for clip in track.get("clips", [])]
-    if (timeline != state["timeline"] or without_song != initial
-            or any(initial.get(key) != value for key, value in {"width": 320, "height": 180, "fps": 30, "settingsConfigured": True}.items())
-            or len(initial.get("tracks", [])) != 1 or initial["tracks"][0].get("type") != "video" or len(clips) != 1
-            or any(clips[0].get(key) != value for key, value in {"mediaRef": "retained-original", "startFrame": 0,
-                       "durationFrames": 180, "trimStartFrame": 30}.items())):
-        raise AssertionError("The actual approved legacy baseline changed its original native cut")
-    manifest = json.loads((original / "media.json").read_bytes())
-    initial_entry = state["initialVideoEntry"]
-    original_entries = [entry for entry in manifest["entries"] if entry.get("id") == "retained-original"]
-    expected_entry = {"id": "retained-original", "type": "video", "name": "Retained original moving shot",
-                      "source": {"project": {"relativePath": "media/Retained original moving shot.mov"}},
-                      "originalFilename": "Retained original moving shot.mov", "duration": 8}
-    if any(initial_entry.get(key) != value for key, value in expected_entry.items()) or original_entries != [initial_entry]:
-        raise AssertionError("The approved legacy baseline changed its independently pinned original source manifest entry")
-    song_id = manifest.get("songAnchorAssetId")
-    songs = [entry for entry in manifest["entries"] if entry.get("id") == song_id and entry.get("type") == "audio"]
-    audio_tracks = [track for track in timeline["tracks"] if track["type"] == "audio"]
-    song_clips = [clip for track in audio_tracks for clip in track["clips"]]
-    if (not song_id or len(songs) != 1 or len(audio_tracks) != 1 or len(song_clips) != 1
-            or manifest.get("intakeRoleByAssetID", {}).get(song_id) != "song"
-            or song_clips[0].get("mediaRef") != song_id or song_clips[0].get("startFrame") != 0
-            or song_clips[0].get("trimStartFrame") != 0 or song_clips[0].get("trimEndFrame") != 0
-            or song_clips[0].get("durationFrames") != math.floor(songs[0]["duration"] * timeline["fps"] + .5)):
-        raise AssertionError("The actual approved legacy baseline lost its genuine song anchor")
-    if any(json.loads((home / "project.json").read_bytes()) != timeline for home in (saved, reopened)):
-        raise AssertionError("The approved continuation changed the original native cut")
-    if any(json.loads((home / "media.json").read_bytes()) != manifest for home in (saved, reopened)):
-        raise AssertionError("The approved continuation changed its original media sources or intake manifest")
-
-
-def require_approved_resume(output, state, result, original, history):
-    resume = result["approvedResume"]
-    saved, reopened = file_url(state["projectURL"]), Path(resume["reopenedRecoveryURL"])
-    if not reopened.is_relative_to(output / "isolated-user") or reopened == saved:
-        raise AssertionError("The reopened continuation lost its isolated working copy")
-    require_resume_identity(state, resume, original, saved, reopened)
-    legacy_order = ["project_init", "analysis", "brief", "production_design", "treatment", "storyboard", "bible"]
-    if {phase for phase, approved in gate_approvals(original / "pipeline/gates.yaml").items() if approved} != set(legacy_order):
-        raise AssertionError("The original preview did not actually approve Storyboard and References")
-    rows = json.loads((output / "legacy-approved/legacy-native-approvals.json").read_text())
-    if [row.get("phase") for row in rows] != legacy_order:
-        raise AssertionError("The original preview has no complete ordered native approval path")
-    for index, row in enumerate(rows):
-        next_phase = (legacy_order + ["shotlist"])[index + 1]
-        if (row.get("nextPhase") != next_phase or row.get("handoffPhase") != next_phase
-                or row.get("controlID") != "agent.gate.approve" or row.get("openControlID") != "agent.gate.show-phase"
-                or row.get("openedFromPhase") != ("brief" if index == 0 else "project_init")
-                or row.get("approvalState") != "approved" or not re.fullmatch(r"[a-f0-9]{64}", row.get("approvalSHA256") or "")
-                or index > 0 and (row.get("artifactSHA256") != row["approvalSHA256"]
-                                  or not re.fullmatch(r"[a-f0-9]{64}", row.get("lineageSHA256") or ""))
-                or any(row.get(key) is not True for key in ("blockedBeforeApproval", "readyBeforeClick", "approvedPersisted", "handoffHidden", "packagedInstructions"))
-                or len(row.get("screenshots", [])) != 3):
-            raise AssertionError("The original approval did not exercise its actual blocked/ready/approve controls")
-        for name in row["screenshots"]:
-            if Path(name).name != name or (output / "legacy-approved" / name).read_bytes()[:8] != b"\x89PNG\r\n\x1a\n":
-                raise AssertionError("An original native approval screenshot is missing")
-    old_story = digest(original / "pipeline/treatment/current.md")
-    old_identity = state["oldIdentitySHA256"]
-    old_manifest = json.loads((original / "pipeline/import/confirmed-identity-assets.v1.json").read_text())
-    old_entries = [entry for entry in old_manifest["entries"].values()
-                   if entry.get("role") == "location" and entry.get("identity_slug") == "stage"]
-    if len(old_entries) != 1 or old_entries[0].get("sha256") != old_identity or digest(original / "pipeline" / old_entries[0]["path"]) != old_identity:
-        raise AssertionError("The original approved References lost their actual confirmed identity bytes")
-    if old_story != state["oldStorySHA256"] or resume.get("sourceStorySHA256") != old_story or resume.get("sourceIdentitySHA256") != old_identity:
-        raise AssertionError("The continuation substituted its original story or identity proof")
-    selections = resume.get("selected", [])
-    if ([item.get("role") for item in selections] != ["script", "location"]
-            or [item.get("sourceSHA256") for item in selections] != [old_story, old_identity]
-            or any(item.get("historyFingerprint") != history["intent"]["fingerprint"] or not item.get("materialID") for item in selections)):
-        raise AssertionError("The original story and identity were not explicitly selected from this migration history")
-    expected_files = resume.get("canonicalFiles", {})
-    required = {"script/current.v1.json", "storyboard/current.v2.yaml", "storyboard/timing-current.v1.json",
-                "storyboard/causality-current.v2.json", "storyboard/identity-current.v1.json", "gates.yaml", "lineage.json",
-                "brief/story-source.v1.json", "brief/story-source-selection.v1.json", "import/script.md",
-                "import/confirmed-identity-assets.v1.json"}
-    if not required.issubset(expected_files):
-        raise AssertionError("The saved continuation omitted its canonical source/approval proof")
-    for path, sha in expected_files.items():
-        relative = Path(path)
-        if relative.is_absolute() or ".." in relative.parts or not re.fullmatch(r"[0-9a-f]{64}", sha):
-            raise AssertionError("The continuation canonical inventory is invalid")
-        if any(digest(home / "pipeline" / relative) != sha for home in (saved, reopened)):
-            raise AssertionError("Native Save/Close/Reopen changed its exact canonical planning bytes")
-    if digest(saved / "pipeline/import/script.md") != old_story:
-        raise AssertionError("The visible history choice did not persist the original story bytes")
-    identity_manifest = json.loads((saved / "pipeline/import/confirmed-identity-assets.v1.json").read_text())
-    identities = [entry for entry in identity_manifest["entries"].values()
-                  if entry.get("role") == "location" and entry.get("identity_slug") == "stage"]
-    if len(identities) != 1 or identities[0].get("sha256") != old_identity:
-        raise AssertionError("The real history intake lost its current Stage confirmation")
-    for home in (saved, reopened):
-        if digest(home / "pipeline" / identities[0]["path"]) != old_identity:
-            raise AssertionError("The confirmed historical identity image changed after reopen")
-    for item in history["intent"]["files"]:
-        path = Path(item["path"])
-        if path.suffix.lower() in {".mov", ".png", ".wav"}:
-            if any(digest(home / path) != item["sha256"] for home in (saved, reopened)):
-                raise AssertionError("The migrated save changed retained original media or cut")
-    timing = json.loads((saved / "pipeline/storyboard/timing-current.v1.json").read_text())
-    shots = timing.get("shots", [])
-    if not shots or len(shots[0].get("moments", [])) < 2:
-        raise AssertionError("The migrated Storyboard has no multiple actual sketch moments")
-    for shot in shots:
-        for moment in shot["moments"]:
-            for key in ("image", "proof"):
-                reference = moment["asset"][key]
-                if expected_files.get(reference["path"]) != reference["sha256"]:
-                    raise AssertionError("The reopened sketch asset is absent from its exact canonical inventory")
-    final = gate_approvals(saved / "pipeline/gates.yaml")
-    if len(final) != 14 or {phase for phase, approved in final.items() if approved} != {
-            "project_init", "analysis", "brief", "production_design", "treatment", "script", "storyboard"}:
-        raise AssertionError("The saved V2 continuation did not approve its new Script and sketched Storyboard independently")
-    for key, expected in (("driver", "v2-resume/resume172-continuation-result.json"),
-                          ("materialDriver", "v2-resume/resume172-previous-material-result.json"),
-                          ("reopenDriver", "v2-resume/resume172-reopened-result.json")):
-        if resume.get(key) != expected:
-            raise AssertionError("The continuation evidence driver identity changed")
-    drivers = [json.loads((output / resume[key]).read_text()) for key in ("driver", "materialDriver", "reopenDriver")]
-    material_rows = drivers[1]["interactions"]
-    choices = [row.get("id") for row in material_rows if row.get("kind") == "pointer"]
-    for selected in selections:
-        if "agent.dialog.previous-workflow.choice." + selected["materialID"] not in choices:
-            raise AssertionError("A historical material was injected without its actual visible picker click")
-    rows = drivers[0]["interactions"]
-    labels = [row.get("label") for row in rows if row.get("kind") == "verified-state"]
-    if ("native sketch assignment" not in labels or "two moments within one shot" not in labels
-            or "native approval storyboard" not in labels):
-        raise AssertionError("The migrated project did not exercise its actual Sketch/Animatic/Storyboard approval path")
-    animatic = [row["evidence"] for row in rows if row.get("label") == "two moments within one shot"]
-    if (len(animatic) != 1 or animatic[0].get("firstImageSHA256") == animatic[0].get("secondImageSHA256")
-            or any(animatic[0].get(key) is not True for key in ("playingWhenLeaving", "stoppedAfterLeaving", "playbackDetached"))):
-        raise AssertionError("The migrated Animatic did not visibly play its two distinct original-source frames")
-    menus = [row.get("evidence", {}).get("path") for row in rows if row.get("label") == "application-menu"]
-    closes = [row for row in rows if row.get("label") == "native-pointer" and row.get("evidence", {}).get("target") == "window.close"]
-    if len(closes) != 1 or ["File", "Save"] not in menus or ["File", "Open…"] not in menus:
-        raise AssertionError("The migrated document was not natively saved and reopened")
-    for driver in drivers:
-        if not driver.get("screenshots"):
-            raise AssertionError("A continuation surface has no actual screenshot")
-        for name in driver["screenshots"]:
-            if Path(name).name != name or (output / "v2-resume" / name).read_bytes()[:8] != b"\x89PNG\r\n\x1a\n":
-                raise AssertionError("A migrated native screenshot is missing")
-    if resume.get("nextPhase") != "shot_planning":
-        raise AssertionError("The new Storyboard did not reach its actual next phase")
-
 def validate(output, expected_scale=1, expected_scenario=STABLE_PROFILE):
     result = json.loads((output / "pack-recovery-result.json").read_text())
     state = json.loads((output / "pack-recovery-state.json").read_text())
-    if (state.get("scenario", STABLE_PROFILE) != expected_scenario
+    if (expected_scenario != STABLE_PROFILE or state.get("scenario", STABLE_PROFILE) != expected_scenario
             or result.get("scenario", STABLE_PROFILE) != expected_scenario):
         raise AssertionError("The native process did not exercise the requested Recovery scenario")
     if (expected_scale not in (1, 1.25, 1.5) or state.get("scale") != expected_scale
@@ -478,26 +305,12 @@ def validate(output, expected_scale=1, expected_scenario=STABLE_PROFILE):
     recovery = Path(result["recoveryURL"])
     if saved == recovery or not saved.is_relative_to(output) or not recovery.is_relative_to(output / "isolated-user"):
         raise AssertionError("The actual Recovery or saved project escaped isolation")
-    actual_saved = saved
-    if expected_scenario == PREVIEW_PROFILE:
-        resume = result.get("approvedResume", {})
-        saved, recovery = output / "original-before-resume-save.ngv", output / "reset-recovery-evidence.ngv"
-        if (resume.get("originalBeforeSave") != str(saved) or resume.get("resetRecoveryEvidence") != str(recovery)
-                or resume.get("projectURL") != str(actual_saved)):
-            raise AssertionError("The approved continuation has no separate original/pre-save and reset evidence")
     before = json.loads((output / "pack-recovery-before-restart.json").read_text())
     after = json.loads((output / "pack-recovery-after-restart.json").read_text())
     if before.get("failure") is not None or after.get("failure") is not None:
         raise AssertionError("A native interaction failed")
     require_composer_typography(before, "native Recovery viewport before restart", expected_scale)
-    if expected_scenario == PREVIEW_PROFILE:
-        measured = [item["evidence"] for item in after["interactions"] if item.get("label") == "rendered typography"]
-        if (len(measured) != 1 or measured[0].get("id") != "agent.dialog.direction" or measured[0].get("controlKind") != "text-field"
-                or measured[0].get("scale") != expected_scale or measured[0].get("baseSize") != 13
-                or abs(measured[0].get("pointSize", 0) - 13 * expected_scale) >= .5):
-            raise AssertionError("The actual restored story intake has no measured native typography")
-    else:
-        require_composer_typography(after, "native Recovery viewport after restart", expected_scale)
+    require_composer_typography(after, "native Recovery viewport after restart", expected_scale)
     session_id = require_saved_draft(before, saved)
     require_unsent_draft_at_upgrade(before)
     for item in state["savedFiles"]:
@@ -508,7 +321,7 @@ def validate(output, expected_scale=1, expected_scenario=STABLE_PROFILE):
         raise AssertionError("The native upgrade changed the saved package inventory")
     archived = recovery / "pipeline/migration-history" / result["historyFingerprint"]
     history = json.loads((archived / "manifest.v1.json").read_text())
-    retained = ["project_init", "analysis"] if expected_scenario == PREVIEW_PROFILE else ["project_init"]
+    retained = ["project_init"]
     if history.get("completed") is not True or history.get("retainedStartupPhases") != retained:
         raise AssertionError("The actual migration adopted unverified approvals")
     original = history["intent"]
@@ -516,14 +329,10 @@ def validate(output, expected_scale=1, expected_scenario=STABLE_PROFILE):
     if original["fingerprint"] != result["historyFingerprint"]:
         raise AssertionError("The immutable history binding changed")
     archived_paths = set(original["archivePaths"])
-    required_archive = {"ngv.json", "pipeline/brief.yaml"}
-    required_archive |= ({"pipeline/treatment/current.md", "pipeline/storyboard/current.yaml", "pipeline/bible/bible.yaml",
-                          "pipeline/import/confirmed-identity-assets.v1.json"}
-                         if expected_scenario == PREVIEW_PROFILE else {"pipeline/treatment/v4.md"})
+    required_archive = {"ngv.json", "pipeline/brief.yaml", "pipeline/treatment/v4.md"}
     if not required_archive.issubset(archived_paths):
         raise AssertionError("Canonical legacy planning history was not archived")
-    edited_session = (require_session_edit(after, output, recovery, original["files"], session_id)
-                      if expected_scenario == STABLE_PROFILE else None)
+    edited_session = require_session_edit(after, output, recovery, original["files"], session_id)
     if edited_session in archived_paths:
         raise AssertionError("The native composer edited an archived session")
     replaceable = {"ngv.json", "pipeline/gates.yaml", "pipeline/lineage.json"}
@@ -539,10 +348,7 @@ def validate(output, expected_scale=1, expected_scenario=STABLE_PROFILE):
         elif item["path"] not in replaceable and item["path"] != edited_session and digest(recovery / relative) != item["sha256"]:
             if item["path"] not in CHECKPOINT_JSON and not re.fullmatch(r"chat/[^/]+\.json", item["path"]):
                 raise AssertionError("Retained original media or timeline bytes changed: " + item["path"])
-            require_checkpointed(item, recovery, saved, saved_originals,
-                                 RESTORED_INTAKE if expected_scenario == PREVIEW_PROFILE else None)
-    if expected_scenario == PREVIEW_PROFILE and INTAKE_LEDGER not in {item["path"] for item in original["files"]}:
-        raise AssertionError("The approved preview has no original intake decisions to reset")
+            require_checkpointed(item, recovery, saved, saved_originals)
     source, target = state["source"], state["target"]
     for path, binding in ((saved, source), (recovery, target)):
         settings = json.loads((path / "ngv.json").read_text())
@@ -552,8 +358,6 @@ def validate(output, expected_scale=1, expected_scenario=STABLE_PROFILE):
     reset_gates = gate_approvals(recovery / "pipeline/gates.yaml")
     if len(reset_gates) != 14 or {phase for phase, approved in reset_gates.items() if approved} != set(retained):
         raise AssertionError("The actual V2 reset retained approvals beyond the verified startup phases")
-    if expected_scenario == PREVIEW_PROFILE:
-        require_approved_resume(output, state, result, saved, history)
     namespace = json.loads((recovery / "pipeline/production-output-namespace.v1.json").read_text())
     if (namespace["sourceFingerprint"] != original["fingerprint"] or namespace["id"] != original["namespaceID"]
             or "pipeline/frames/Retained original still.png" not in namespace["protectedPaths"]):
@@ -592,7 +396,7 @@ def main():
     parser.add_argument("--target-pack-root", type=Path)
     parser.add_argument("--runtime-identity", type=Path)
     parser.add_argument("--scale", type=float, choices=(1, 1.25, 1.5), default=1)
-    parser.add_argument("--scenario", choices=(STABLE_PROFILE, PREVIEW_PROFILE), default=STABLE_PROFILE)
+    parser.add_argument("--scenario", choices=(STABLE_PROFILE,), default=STABLE_PROFILE)
     parser.add_argument("--pack-pair", type=Path)
     args = parser.parse_args()
     if args.runtime_identity is not None and args.target_pack_root is None:
@@ -600,8 +404,6 @@ def main():
     baseline, target = pack_metadata(args.baseline_pack_zip), pack_metadata(args.target_pack_zip)
     if baseline["id"] != target["id"] or target["id"] != "musicvideo" or target["projectSchema"] != "musicvideo/3.0.0":
         raise ValueError("Supply the actual legacy Musicvideo ZIP and current V2 Musicvideo ZIP")
-    if args.scenario == PREVIEW_PROFILE and args.pack_pair is None:
-        parser.error("The known 1.7.2 resume requires its exact original release pack-pair receipt")
     if args.pack_pair is not None:
         require_pack_pair(json.loads(args.pack_pair.read_text()), baseline, target,
                          digest(args.baseline_pack_zip), digest(args.target_pack_zip), args.scenario)
@@ -632,8 +434,7 @@ def main():
         (output / "byte-binding-before.json").write_text(json.dumps(before, indent=2) + "\n")
     dialogs = bool(os.environ.get("NGV_FILE_DIALOG_PRODUCTS"))
     # The stable journey opens one file panel for its Track before the restart and none after it.
-    start_case, finish_case = (("packresume-start", "packresume-finish") if args.scenario == PREVIEW_PROFILE
-                               else ("packrecovery-start", "packrecovery-finish"))
+    start_case, finish_case = "packrecovery-start", "packrecovery-finish"
     with ExitStack() as clients, (output / "pack-recovery.log").open("w") as log:
         first = clients.enter_context(session(executable.parents[2], env, output, start_case if dialogs else None,
                                              scale=round(args.scale * 100)))

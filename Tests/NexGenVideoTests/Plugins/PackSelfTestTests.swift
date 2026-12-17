@@ -52,7 +52,7 @@ struct PackSelfTestTests {
         let record = InstalledPluginRecord(
             id: "musicvideo", displayName: "Music Video", tagline: "", headline: "", benefit: "",
             version: "0.6.0", projectSchema: "musicvideo/3.0.0", migratesFrom: [],
-            minAppVersion: "1.8.0", bundleURL: bundle, state: .loaded
+            minAppVersion: pack.manifest.minAppVersion, bundleURL: bundle, state: .loaded
         )
         ready = true
         return Fixture(temporary: temporary, resources: resources, record: record,

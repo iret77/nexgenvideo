@@ -16,6 +16,7 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
+APP_VERSION = plistlib.loads((ROOT / "Sources/NexGenVideo/Resources/Info.plist").read_bytes())["CFBundleShortVersionString"]
 WORKFLOW = ROOT / ".github/workflows/release.yml"
 BUNDLE = ROOT / "scripts/bundle.sh"
 ASSEMBLE_PACK = ROOT / "scripts/assemble_ngvpack.sh"
@@ -519,7 +520,7 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
         for artifact_only in (False, True, ""):
             for dry_run in (False, True):
                 with self.subTest(artifact_only=artifact_only, dry_run=dry_run), tempfile.TemporaryDirectory() as directory:
-                    environment = dict(os.environ, REL_VERSION="1.8.0",
+                    environment = dict(os.environ, REL_VERSION=APP_VERSION,
                                        ARTIFACT_ONLY=str(artifact_only).lower(),
                                        DRY_RUN=str(dry_run).lower(), GITHUB_ENV=f"{directory}/env")
                     result = subprocess.run(["bash", "-c", validate], env=environment,
@@ -529,7 +530,7 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
                         self.assertIn("artifact_only requires dry_run=true", result.stdout)
                         continue
                     substitutions = {
-                        "inputs.version": "1.8.0", "inputs.dry_run": str(dry_run).lower(),
+                        "inputs.version": APP_VERSION, "inputs.dry_run": str(dry_run).lower(),
                         "github.run_id": "123", "github.server_url": "https://github.com",
                         "github.repository": "iret77/nexgenvideo",
                     }
@@ -545,7 +546,7 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
             for artifact_only, dry_run, accepted in ((True, True, True), (False, False, True), (False, True, False)):
                 with self.subTest(selector=selector, artifact_only=artifact_only, dry_run=dry_run):
                     environment = dict(os.environ)
-                    environment.update(REL_VERSION="1.8.0", ARTIFACT_ONLY=str(artifact_only).lower(),
+                    environment.update(REL_VERSION=APP_VERSION, ARTIFACT_ONLY=str(artifact_only).lower(),
                                        DRY_RUN=str(dry_run).lower(), RELEASE_TEST_RUN="", SIGNED_BUILD_RUN="",
                                        NOTARY_PROGRESS_RUN="")
                     environment[selector] = "123"
@@ -556,7 +557,7 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
                         self.assertIn("Preview channels are run-specific", result.stdout)
         for artifact_only, dry_run in ((True, True), (True, False), (False, True), (False, False)):
             with self.subTest(deferredAudio=True, artifact_only=artifact_only, dry_run=dry_run):
-                environment = dict(os.environ, REL_VERSION='1.8.0', ARTIFACT_ONLY=str(artifact_only).lower(),
+                environment = dict(os.environ, REL_VERSION=APP_VERSION, ARTIFACT_ONLY=str(artifact_only).lower(),
                     DRY_RUN=str(dry_run).lower(), DEFER_PRIVATE_AUDIO='true')
                 result = subprocess.run(['bash', '-c', validate], env=environment,
                     capture_output=True, text=True, timeout=5)
@@ -565,7 +566,7 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
     def test_internal_image_requires_reviewed_private_rc(self):
         steps = self.workflow()['jobs']['release-gate']['steps']
         validate = next(step['run'] for step in steps if step.get('name') == 'Validate release input')
-        inputs = dict(REL_VERSION='1.8.0', INTERNAL_IMAGE_ONLY='true', ARTIFACT_ONLY='true', DRY_RUN='true',
+        inputs = dict(REL_VERSION=APP_VERSION, INTERNAL_IMAGE_ONLY='true', ARTIFACT_ONLY='true', DRY_RUN='true',
                       DEFER_PRIVATE_AUDIO='false', VERIFIED_PR_RUN='123', GITHUB_REF_NAME='iret77/rc-delivery-base-795')
         for change in ({}, {'ARTIFACT_ONLY': 'false'}, {'DRY_RUN': 'false'}, {'VERIFIED_PR_RUN': ''},
                        {'DEFER_PRIVATE_AUDIO': 'true'}, {'GITHUB_REF_NAME': 'main'}, {'COMPILED_APP_TARGETS': '{}'},
@@ -757,7 +758,7 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
         executable.write_bytes(b'installed-final-app')
         executable.chmod(0o755)
         info = {'CFBundleIdentifier': 'de.h5ventures.nexgenvideo', 'CFBundleExecutable': 'NexGenVideo',
-                'CFBundleShortVersionString': '1.8.0', 'CFBundleVersion': '123',
+                'CFBundleShortVersionString': APP_VERSION, 'CFBundleVersion': '123',
                 'NGVSourceCommit': 'a' * 40, 'LSMinimumSystemVersion': '26.0'}
         (app / 'Contents/Info.plist').write_bytes(plistlib.dumps(info))
         (app / 'Contents/Current').symlink_to('MacOS')
@@ -897,7 +898,7 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
                 for name in ('NexGenVideo-bpy-5.2.2-corresponding-source.tar',
                              'NexGenVideo-bpy-5.2.2-corresponding-source.manifest.json'):
                     (build / 'bpy-source' / name).write_bytes(b'candidate-input')
-                environment.update(REL_VERSION='1.8.0', BUILD_NUMBER='123',
+                environment.update(REL_VERSION=APP_VERSION, BUILD_NUMBER='123',
                                    PLUGIN_CATALOG_URL='https://example.test/catalog.json')
                 if changed is True:
                     (build / 'NexGenVideo.dmg').write_bytes(b'changed-after-transfer')

@@ -21,7 +21,7 @@ import yaml
 import release_checkpoint as checkpoint
 import release_native_proof as native
 from run_macos_tests import VerificationError
-from test_release_workflow import active_publication_steps, condition_enabled
+from test_release_workflow import APP_VERSION, active_publication_steps, condition_enabled
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -985,12 +985,12 @@ class ReleaseRecoveryTests(unittest.TestCase):
         app = root / ".build/NexGenVideo.app"
         (app / "Contents/MacOS").mkdir(parents=True)
         (app / "Contents/MacOS/NexGenVideo").write_bytes(b"parallel signed app")
-        (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleShortVersionString": "1.8.0",
+        (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleShortVersionString": APP_VERSION,
             "CFBundleVersion": "142", "NGVSourceCommit": SOURCE, "NGVPluginCatalogURL": "https://example.test/catalog.json"}))
         (root / ".build/bpy-source").mkdir()
         (root / ".build/bpy-source/bpy-source-receipt.json").write_text('{"qualified":true}\n')
         event = root / "event.json"
-        event.write_text(json.dumps({"inputs": {"version": "1.8.0", "internal_image_only": True}}))
+        event.write_text(json.dumps({"inputs": {"version": APP_VERSION, "internal_image_only": True}}))
         def tools(*args):
             if args[0] == "/usr/bin/ditto":
                 with zipfile.ZipFile(args[-1], "w") as archive:
@@ -1001,7 +1001,7 @@ class ReleaseRecoveryTests(unittest.TestCase):
             else:
                 self.assertIn(args[0], ("codesign", "dsymutil"))
         environment = dict(GITHUB_REPOSITORY=checkpoint.REPOSITORY, GITHUB_SHA=SOURCE, GITHUB_RUN_ID="777",
-            GITHUB_RUN_ATTEMPT="1", GITHUB_JOB="release", GITHUB_EVENT_PATH=str(event), REL_VERSION="1.8.0",
+            GITHUB_RUN_ATTEMPT="1", GITHUB_JOB="release", GITHUB_EVENT_PATH=str(event), REL_VERSION=APP_VERSION,
             BUILD_NUMBER="142", PLUGIN_CATALOG_URL="https://example.test/catalog.json", NGV_NOTARY_MODE="dmg-only",
             RELEASE_TESTS_SEALED="true", GITHUB_ENV=str(root / "env"), NOTARY_STATE_DIR=str(root / "notary"))
         return app, event, tools, environment
@@ -1040,7 +1040,7 @@ class ReleaseRecoveryTests(unittest.TestCase):
             with self.subTest(name), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 app, event, tools, environment = self.parallel_build(root)
-                event.write_text(json.dumps({"inputs": {"version": "1.8.0", **inputs}}))
+                event.write_text(json.dumps({"inputs": {"version": APP_VERSION, **inputs}}))
                 with chdir(root), patch.dict(os.environ, dict(environment, **change)), \
                         patch.object(checkpoint, "run", side_effect=tools), \
                         patch.object(checkpoint.subprocess, "check_output", return_value=str(root / "bin") + "\n"), \

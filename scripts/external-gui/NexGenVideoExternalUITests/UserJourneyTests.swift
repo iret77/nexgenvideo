@@ -176,6 +176,17 @@ final class UserJourneyTests: XCTestCase {
         try stage("export", fields: ["movieSHA256": try digest(movie)])
     }
 
+    private func verifyMusicvideoPack(_ infoURL: URL, origin: String) throws {
+        let appURL = URL(fileURLWithPath: try string("app"))
+        guard let version = Bundle(url: appURL)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+              !version.isEmpty else { throw Failure(message: "Missing installed app version") }
+        let info = try PropertyListSerialization.propertyList(from: Data(contentsOf: infoURL), options: [], format: nil) as? [String: Any]
+        try require(info?["NGVPackID"] as? String == "musicvideo"
+                    && info?["CFBundleShortVersionString"] as? String == "0.6.0"
+                    && info?["NGVProjectSchema"] as? String == "musicvideo/3.0.0"
+                    && info?["NGVMinAppVersion"] as? String == version, "The \(origin) installed a different pack")
+    }
+
     func testNormalFreshMusicvideoThroughInstalledApp() throws {
         try require(config["scenario"] as? String == "normal-fresh-musicvideo", "Missing explicit fresh Musicvideo scenario")
         let library = FileManager.default.homeDirectoryForCurrentUser
@@ -217,11 +228,7 @@ final class UserJourneyTests: XCTestCase {
         let bundle = library.appendingPathComponent("musicvideo/0.6.0.ngvpack", isDirectory: true)
         let infoURL = bundle.appendingPathComponent("Contents/Info.plist")
         try wait("downloaded exact Musicvideo pack", timeout: 120) { FileManager.default.fileExists(atPath: infoURL.path) }
-        let info = try PropertyListSerialization.propertyList(from: Data(contentsOf: infoURL), options: [], format: nil) as? [String: Any]
-        try require(info?["NGVPackID"] as? String == "musicvideo"
-                    && info?["CFBundleShortVersionString"] as? String == "0.6.0"
-                    && info?["NGVProjectSchema"] as? String == "musicvideo/3.0.0"
-                    && info?["NGVMinAppVersion"] as? String == "1.8.0", "The public catalog installed a different pack")
+        try verifyMusicvideoPack(infoURL, origin: "public catalog")
         try wait("plugin picker closed") { !self.app.staticTexts["Format Plugins"].exists }
         try key("s", modifiers: .command)
         try wait("activated exact project binding") {
@@ -306,11 +313,7 @@ final class UserJourneyTests: XCTestCase {
         let bundle = library.appendingPathComponent("musicvideo/0.6.0.ngvpack", isDirectory: true)
         let infoURL = bundle.appendingPathComponent("Contents/Info.plist")
         try wait("locally installed exact Musicvideo pack", timeout: 90) { FileManager.default.fileExists(atPath: infoURL.path) }
-        let info = try PropertyListSerialization.propertyList(from: Data(contentsOf: infoURL), options: [], format: nil) as? [String: Any]
-        try require(info?["NGVPackID"] as? String == "musicvideo"
-                    && info?["CFBundleShortVersionString"] as? String == "0.6.0"
-                    && info?["NGVProjectSchema"] as? String == "musicvideo/3.0.0"
-                    && info?["NGVMinAppVersion"] as? String == "1.8.0", "The local DMG installed a different pack")
+        try verifyMusicvideoPack(infoURL, origin: "local DMG")
         // Home keeps its own New Project behind the modal confirmation; only the confirmation offers the installed format.
         let message = "Create a project to use this format. Existing projects keep their current version."
         let dialogs = app.dialogs.containing(.staticText, identifier: message)

@@ -2,16 +2,10 @@
 
 Status: implementation in progress; no RC acceptance or new DMG.
 
-The source candidate is version 1.8.0 with Music Video 0.6.0. This is a version
+The source candidate is version 1.6.0 with Music Video 0.6.0. This is a version
 alignment for the pending batch, not a published release or acceptance result.
-The planned matrix retains all existing 0.5.8 Recovery cases and adds a separate
-known-1.7.2-preview approved-project continuation at 100/125/150%, using the same
-app artifact. This makes 124 execution combinations, separate from the unchanged
-121 functional groups, all Pending. The new continuation must explicitly select
-verified previous-workflow story and identity material through the real intake UI,
-then prove Sketch/Animatic and Save/Close/Reopen on the same migrated project.
-Internal archive-path injection, a new fixture project, or passing separate cases
-cannot establish this continuation. The actual user's project pin remains unknown.
+The matrix retains Music Video 0.5.8 Recovery at 100%, 125% and 150%.
+It covers 121 execution combinations and 121 functional groups, all Pending.
 The native review-child owner fixture is prepared to produce, once executed,
 separate API and CLI-protocol evidence for prepare, cancellation, explicit resume
 and completion across 34 shots, including responsiveness during preparation and
@@ -64,7 +58,7 @@ and bpy receipt. This permits selected existing workspace cases to reuse those
 final bytes without another app build; `release.yml` is accepted only for this
 runtime artifact. The existing Actions prepare step still independently verifies
 the transferred app before launch. Export and producer identity are not native or
-visual acceptance, nor an instruction to repeat all 124 combinations. The exact
+visual acceptance, nor an instruction to repeat all 121 combinations. The exact
 DMG's separate external 100% journey and all existing release gates remain required.
 
 - [39085914949](https://github.com/iret77/nexgenvideo/actions/runs/39085914949), `0a510ea6`: workspace, cards, analysis, provenance, Musicvideo startup, host states and text Storyboard/Production/Activity passed at 100/125/150%. This does not prove Sketches, Animatic, or the complete production path.

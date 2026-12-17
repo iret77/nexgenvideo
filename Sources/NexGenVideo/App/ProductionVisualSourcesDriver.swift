@@ -1935,15 +1935,11 @@ final class ProductionVisualSourcesDriver {
         guard let directory = environment["NGV_FILE_DIALOG_EVIDENCE"] else { return false }
         let scenario = environment["NGV_FILE_DIALOG_TEST_CASE"]
         guard ["musicvideo-intake", "private-audio", "bpy", "bpy-storage-isolation", "analysis", "appnle", "corefilmreview",
-               "filmreview", "frames", "genericnle", "hoststates", "performance", "performanceroles", "settings", "packresume-start",
-               "packresume-finish", "packrecovery-start"].contains(scenario ?? "") else {
+               "filmreview", "frames", "genericnle", "hoststates", "performance", "performanceroles", "settings",
+               "packrecovery-start"].contains(scenario ?? "") else {
             throw GateBlocked("Unknown native dialog test case.")
         }
-        var root = URL(fileURLWithPath: directory, isDirectory: true)
-        if scenario == "packresume-start", ProcessInfo.processInfo.arguments.contains("--ngv-native-pack-recovery-resume") {
-            root = root.deletingLastPathComponent().appendingPathComponent("dialogs-packresume-finish", isDirectory: true)
-            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        }
+        let root = URL(fileURLWithPath: directory, isDirectory: true)
         Self.dialogTestIndex += 1
         let index = Self.dialogTestIndex
         let prefix = "file-panel-\(index)-"

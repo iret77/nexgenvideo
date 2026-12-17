@@ -150,13 +150,6 @@ final class FileDialogTests: XCTestCase {
                     .open(render.appendingPathComponent("Foreground.png")), .open(render.appendingPathComponent("Background.png"))]
         case "settings":
             return [.cancel, .directory(base.appendingPathComponent("settings-owner-\(scale)"))]
-        case "packresume-start":
-            return [.open(base.appendingPathComponent("Retained original song.wav")), .cancel,
-                    .open(base.appendingPathComponent("legacy-approved/Stage.png"))]
-        case "packresume-finish":
-            let project = base.appendingPathComponent("fixture/Pinned original format.ngv")
-            let movie = Step.open(project.appendingPathComponent("media/Retained original moving shot.mov"))
-            return [movie, movie, movie, .directory(project)]
         case "packrecovery-start":
             return [.open(base.appendingPathComponent("Retained original song.wav"))]
         case "packrecovery-finish":

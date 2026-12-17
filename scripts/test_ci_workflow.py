@@ -564,7 +564,7 @@ class CIWorkflowTests(unittest.TestCase):
         followup = {"NGV_MODE": "followup", "NGV_FOLLOWUP": "externalgui", "NGV_RUNTIME_RUN": "123"}
         valid += [({"NGV_MODE": "followup", "NGV_FOLLOWUP": "settings", "NGV_RUNTIME_RUN": "123",
                     "NGV_SETTINGS_SCOPE": scope}, "followup")
-                  for scope in ("packresume172", "packresume172100", "packresume172125", "packresume172150")]
+                  for scope in ("packrecovery", "packrecovery125", "packrecovery150")]
         signed_settings = {"NGV_MODE": "followup", "NGV_FOLLOWUP": "settings", "NGV_RUNTIME_RUN": "123",
                            "NGV_SETTINGS_SCOPE": "settings150", "NGV_VERIFIED_PR": "456",
                            "NGV_RELEASE_BINDING": json.dumps({"runID": 123})}
@@ -623,7 +623,7 @@ class CIWorkflowTests(unittest.TestCase):
                     self.assertTrue(result.stderr.strip())
                     self.assertEqual(output.read_text(), "")
 
-    def test_settings_recovery_families_keep_stable_cases_and_add_exact_preview_resume_cases(self):
+    def test_settings_recovery_families_use_exact_stable_cases(self):
         text = (WORKFLOWS / "settings-owner-acceptance.yml").read_text()
         selection = text.split("      - name: Select independently resumable native cases\n", 1)[1].split("\n  acceptance:", 1)[0]
         from pack_recovery_owner_acceptance import NATIVE_LIMIT_SECONDS as pack_limits
@@ -637,7 +637,6 @@ class CIWorkflowTests(unittest.TestCase):
         groups = {
             "settings": {"settings100", "settings125", "settings150"},
             "packrecovery": {"packrecovery100", "packrecovery125", "packrecovery150"},
-            "packresume172": {"packresume172100", "packresume172125", "packresume172150"},
         }
         selections = {**groups, "all": set().union(*groups.values()),
                       **{case: {case} for cases in groups.values() for case in cases}}
@@ -656,15 +655,14 @@ class CIWorkflowTests(unittest.TestCase):
                         family = next(name for name, cases in groups.items() if case["id"] in cases)
                         self.assertEqual(case["family"], family)
                         self.assertEqual(case["scale"], {"100": 1, "125": 1.25, "150": 1.5}[case["id"][-3:]])
-                        self.assertEqual(case["baseline_version"], "0.5.16" if family == "packresume172" else "0.5.8")
-                        self.assertEqual(case["baseline_profile"], "known-preview172-approved-resume"
-                                         if family == "packresume172" else "stable-compatible")
+                        self.assertEqual(case["baseline_version"], "0.5.8")
+                        self.assertEqual(case["baseline_profile"], "stable-compatible")
                         limit = (pack_limits[case["baseline_profile"]] if family != "settings" else settings_limit)
                         self.assertGreaterEqual(case["native_minutes"] * 60, limit + 60)
                         # The slowest finished restore (runtime plus bpy corresponding source) took 1200 s on macrunner.
                         self.assertGreaterEqual(case["restore_minutes"] * 60, 2 * 1200)
                         self.assertGreater(case["timeout_minutes"], case["restore_minutes"] + case["native_minutes"])
-            for scope in ("packresume", "packrecovery172100", "packresume172200", "unknown"):
+            for scope in ("packresume", "packrecovery172100", "packresume172200", "packresume172", "unknown"):
                 output.write_text("")
                 result = subprocess.run([sys.executable, "-c", code], capture_output=True,
                     env={**os.environ, "NGV_ACCEPTANCE_SCOPE": scope, "GITHUB_OUTPUT": str(output)})

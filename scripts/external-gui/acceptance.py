@@ -486,7 +486,8 @@ def fresh_catalog(raw, expected_catalog, expected_pack):
     matches = [item for item in catalog['plugins'] if item.get('id') == 'musicvideo' and item.get('version') == '0.6.0']
     require(len(matches) == 1, 'Missing or ambiguous Musicvideo0.6.0 catalog entry')
     entry = matches[0]
-    require(entry.get('minAppVersion') == '1.8.0' and entry.get('projectSchema') == 'musicvideo/3.0.0'
+    app_version = plistlib.loads((REPOSITORY / 'Sources/NexGenVideo/Resources/Info.plist').read_bytes())['CFBundleShortVersionString']
+    require(entry.get('minAppVersion') == app_version and entry.get('projectSchema') == 'musicvideo/3.0.0'
             and entry.get('sha256') == expected_pack
             and entry.get('url') == 'https://github.com/iret77/nexgenvideo/releases/download/plugins/musicvideo-0.6.0.ngvpack.zip',
             'The normal catalog selects a different signed pack')
