@@ -49,17 +49,20 @@ def validate_dispatch(inputs):
 
 
 # release.yml's Bump version ships the committed source build plus one.
-def released_build(product, repository=None):
+def released_identity(product, repository=None):
     source = plistlib.loads(subprocess.check_output(['git', 'show', f'{product}:{SOURCE_PLIST}'], cwd=repository or REPOSITORY,
                                                     stdin=subprocess.DEVNULL, timeout=30))
     build = source.get('CFBundleVersion')
     require(type(build) is str and re.fullmatch('[1-9][0-9]*', build), 'The product source build number is invalid')
-    return str(int(build) + 1)
+    version = source.get('CFBundleShortVersionString')
+    require(type(version) is str and re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version), 'The product source version is invalid')
+    return str(int(build) + 1), version
 
 
 def verify_mounted_identity(mounted, expected, product, repository=None):
-    require(mounted['dmgSHA256'] == expected and mounted['app']['CFBundleVersion'] == released_build(product, repository)
-            and mounted['app']['CFBundleShortVersionString'] == '1.8.0', 'The original mounted receipt differs')
+    build, version = released_identity(product, repository)
+    require(mounted['dmgSHA256'] == expected and mounted['app']['CFBundleVersion'] == build
+            and mounted['app']['CFBundleShortVersionString'] == version, 'The original mounted receipt differs')
 
 
 def original_item(run, job, name):

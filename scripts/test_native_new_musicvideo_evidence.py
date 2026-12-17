@@ -14,7 +14,7 @@ from native_new_musicvideo_evidence import validate
 def new_musicvideo_fixture(directory, scale=1, settings_start=False):
     directory.mkdir(parents=True, exist_ok=True)
     info = {'NGVPackID': 'musicvideo', 'CFBundleShortVersionString': '0.6.0', 'NGVProjectSchema': 'musicvideo/3.0.0',
-            'NGVMigratesFrom': [], 'NGVMinAppVersion': '1.8.0'}
+            'NGVMigratesFrom': [], 'NGVMinAppVersion': '1.6.0'}
     archive = directory / 'native-new-musicvideo-pack.zip'
     with zipfile.ZipFile(archive, 'w') as pack:
         pack.writestr('musicvideo.ngvpack/Contents/Info.plist', plistlib.dumps(info))
@@ -26,7 +26,7 @@ def new_musicvideo_fixture(directory, scale=1, settings_start=False):
     (directory / 'native-new-project-started-ngv.json').write_bytes(data)
     (directory / 'intake-project-ngv.json').write_bytes(data)
     catalog = {'plugins': [{**binding, 'sha256': zip_sha, 'url': 'https://native.invalid/musicvideo.zip',
-                            'migratesFrom': [], 'minAppVersion': '1.8.0'}]}
+                            'migratesFrom': [], 'minAppVersion': '1.6.0'}]}
     catalog_bytes = json.dumps(catalog).encode(); (directory / 'native-new-project-catalog.json').write_bytes(catalog_bytes)
     observed = {'projectID': settings['id'], 'binding': binding, 'catalogSHA256': hashlib.sha256(catalog_bytes).hexdigest(),
         'settingsSHA256': hashlib.sha256(data).hexdigest(), 'startedSettingsSHA256': hashlib.sha256(data).hexdigest(),

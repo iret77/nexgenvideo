@@ -2,7 +2,7 @@
 
 Status: implementation in progress; no RC acceptance or new DMG.
 
-The source candidate is version 1.8.0 with Music Video 0.6.0. This is a version
+The source candidate is version 1.6.0 with Music Video 0.6.0. This is a version
 alignment for the pending batch, not a published release or acceptance result.
 The planned matrix retains all existing 0.5.8 Recovery cases and adds a separate
 known-1.7.2-preview approved-project continuation at 100/125/150%, using the same

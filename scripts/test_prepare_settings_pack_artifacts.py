@@ -51,7 +51,7 @@ class PublishedPackProfileTests(unittest.TestCase):
         _, baseline, _ = self.pair()
         require_baseline(PREVIEW_PROFILE, baseline, PREVIEW_SHA256)
         for field, value in (("version", "0.5.8"), ("projectSchema", "musicvideo/3.0.0"),
-                             ("minAppVersion", "1.8.0"), ("engineContract", 12)):
+                             ("minAppVersion", "1.6.0"), ("engineContract", 12)):
             changed = {**baseline, field: value}
             with self.subTest(field=field), self.assertRaises(ValueError):
                 require_baseline(PREVIEW_PROFILE, changed, PREVIEW_SHA256)
