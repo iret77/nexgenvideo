@@ -49,6 +49,7 @@ enum AppWorkspaceOwnerAcceptance {
             }
             let documentsBefore = NSDocumentController.shared.documents.count
             try await AppNativeMenuAcceptance.choose(["File", "New"], in: home, driver: driver)
+            try await driver.chooseGenericFormat(in: home, capture: "menu-new-format")
             try await driver.wait("native New save dialog") { NSApp.windows.contains { $0 is NSSavePanel && $0.isVisible } }
             guard let cancelledPanel = NSApp.windows.compactMap({ $0 as? NSSavePanel }).first(where: \.isVisible) else { throw GateBlocked("New Project has no real save panel.") }
             try driver.capture("new-cancel", target: cancelledPanel)
@@ -58,14 +59,7 @@ enum AppWorkspaceOwnerAcceptance {
             guard claims["nativeNewCancelAndCreate"] else { throw GateBlocked("Cancelled New created a hidden document.") }
             try await driver.waitForPresentation(of: home, control: "home.new")
             try await driver.click("home.new", in: home)
-            if !InstalledPack.all.isEmpty {
-                let format = try await driver.sheet("home.format.generic", parent: home, waitForControl: true)
-                try driver.visible(["home.format.cancel", "home.format.create"], in: format)
-                try await driver.click("home.format.generic", in: format)
-                try await driver.wait("actual Generic format selected") { driver.text("home.format.generic", in: format) == "selected" }
-                try driver.capture("new-format", target: format)
-                try await driver.click("home.format.create", in: format)
-            }
+            try await driver.chooseGenericFormat(in: home, capture: "new-format")
             try await driver.saveFile(package, in: home, returnsToParent: false)
             let document = try await opened(package, driver: driver)
             ownedDocuments.append(document)

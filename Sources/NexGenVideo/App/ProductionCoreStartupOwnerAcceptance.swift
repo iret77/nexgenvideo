@@ -35,13 +35,7 @@ enum ProductionCoreStartupOwnerAcceptance {
             }
             try await homeDriver.waitForPresentation(of: home, control: "home.new")
             try await homeDriver.click("home.new", in: home)
-            if !InstalledPack.all.isEmpty {
-                let format = try await homeDriver.sheet("home.format.generic", parent: home, waitForControl: true)
-                try await homeDriver.click("home.format.generic", in: format)
-                try await homeDriver.wait("native Generic format selected") { homeDriver.text("home.format.generic", in: format) == "selected" }
-                try homeDriver.capture("generic-format", target: format)
-                try await homeDriver.click("home.format.create", in: format)
-            }
+            try await homeDriver.chooseGenericFormat(in: home, capture: "generic-format")
             try await homeDriver.saveFile(package, in: home, returnsToParent: false)
             try await homeDriver.wait("actual new Generic document opened", seconds: 30) {
                 guard let document = created else { return false }

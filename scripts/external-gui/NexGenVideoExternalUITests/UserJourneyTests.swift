@@ -75,7 +75,7 @@ final class UserJourneyTests: XCTestCase {
         try click(settings.buttons[XCUIIdentifierCloseWindow], "native Settings close")
         try wait("Settings closed") { !settings.exists }
 
-        try menu("File", "New")
+        try newGenericProject()
         let project = URL(fileURLWithPath: try string("project"))
         try savePanel(name: project.deletingPathExtension().lastPathComponent, previous: "Untitled Project",
                       directory: project.deletingLastPathComponent())
@@ -213,7 +213,7 @@ final class UserJourneyTests: XCTestCase {
         try stage("settings", fields: ["scaleLabel": scale, "selectedValue": String(describing: picker.value ?? "")])
         try click(settings.buttons[XCUIIdentifierCloseWindow], "native Settings close")
         try wait("Settings closed") { !settings.exists }
-        try menu("File", "New")
+        try newGenericProject()
         let bootstrap = URL(fileURLWithPath: try string("bootstrapProject"))
         try savePanel(name: bootstrap.deletingPathExtension().lastPathComponent, previous: "Untitled Project",
                       directory: bootstrap.deletingLastPathComponent())
@@ -744,6 +744,18 @@ final class UserJourneyTests: XCTestCase {
 
     private func visibleInputs(_ query: XCUIElementQuery) -> [XCUIElement] {
         query.allElementsBoundByIndex.filter { $0.exists && $0.isEnabled && $0.isHittable }
+    }
+
+    private func newGenericProject() throws {
+        try menu("File", "New")
+        let loading = app.descendants(matching: .any)["home.format.loading"]
+        try wait("format options or offline save panel", timeout: 30) {
+            self.windowButtons["Save"].exists ||
+                (self.app.staticTexts["Choose a format"].exists && !loading.exists && self.windowButtons["Create"].isHittable)
+        }
+        if !windowButtons["Save"].exists {
+            try click(windowButtons["Create"], "Create default Generic project")
+        }
     }
 
     private func savePanel(name: String, previous: String, directory: URL) throws {

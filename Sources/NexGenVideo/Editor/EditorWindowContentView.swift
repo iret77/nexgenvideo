@@ -84,6 +84,9 @@ struct EditorWindowContentView: View {
             }
             if !editor.theaterActive { WorkbenchStatusBar().disabled(editor.isProjectEditingPaused) }
         }
+        .sheet(isPresented: $editor.showNewProjectFormat) {
+            NewProjectFormatSheet()
+        }
         .sheet(isPresented: $editor.showExportDialog) {
             ExportView().environment(editor)
         }

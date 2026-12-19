@@ -2116,6 +2116,23 @@ final class ProductionVisualSourcesDriver {
         try await wait("close image inspection") { parent.attachedSheet == nil && parent.isKeyWindow }
     }
 
+    func chooseGenericFormat(in home: NSWindow, capture name: String) async throws {
+        if InstalledPack.all.isEmpty {
+            try await wait("catalog choices or offline Generic save panel", seconds: 30) {
+                if NSApp.windows.contains(where: { $0 is NSSavePanel && $0.isVisible }) { return true }
+                guard let format = home.attachedSheet else { return false }
+                return self.text("home.format.create", in: format) == "ready"
+            }
+            if NSApp.windows.contains(where: { $0 is NSSavePanel && $0.isVisible }) { return }
+        }
+        let format = try await sheet("home.format.generic", parent: home, waitForControl: true)
+        try visible(["home.format.cancel", "home.format.create"], in: format)
+        try await click("home.format.generic", in: format)
+        try await wait("native Generic format selected") { self.text("home.format.generic", in: format) == "selected" }
+        try capture(name, target: format)
+        try await click("home.format.create", in: format)
+    }
+
     func saveFile(_ destination: URL, in parent: NSWindow, returnsToParent: Bool = true) async throws {
         try await wait("native save panel") { NSApp.windows.contains { $0 is NSSavePanel && !($0 is NSOpenPanel) && $0.isVisible } }
         let panels = NSApp.windows.compactMap { $0 as? NSSavePanel }.filter { !($0 is NSOpenPanel) && $0.isVisible }

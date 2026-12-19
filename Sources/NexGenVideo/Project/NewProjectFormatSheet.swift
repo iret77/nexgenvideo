@@ -1,22 +1,53 @@
 import AppKit
 import SwiftUI
 
-/// Format chosen when a project is created (Generic or an installed pack). The format shapes the whole
-/// production workflow and can't be switched once production starts, so it belongs here at the start.
-/// `onCreate` gets the chosen pack id (nil = generic).
+enum NewProjectFormat: Identifiable, Equatable {
+    case generic
+    case loaded(InstalledPack)
+    case catalog(PluginCatalog.Entry)
+
+    var id: String? {
+        switch self {
+        case .generic: nil
+        case .loaded(let pack): pack.name
+        case .catalog(let entry): entry.id
+        }
+    }
+
+    static func options(
+        loaded: [InstalledPack], catalog: [PluginCatalog.Entry]?, appVersion: String?
+    ) -> [Self] {
+        // Only a failed fetch with no loaded packs goes straight to the Generic save panel.
+        guard catalog != nil || !loaded.isEmpty else { return [] }
+        let loadedIDs = Set(loaded.map(\.name))
+        let available = PluginManager.selectCompatiblePerPack(
+            catalog ?? [], appVersion: appVersion, includeUnavailable: false
+        ).filter { !loadedIDs.contains($0.id) }.sorted { $0.id < $1.id }
+        return [.generic] + loaded.map(Self.loaded) + available.map(Self.catalog)
+    }
+}
+
 struct NewProjectFormatSheet: View {
-    let onCreate: (String?) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var selected: String? = nil   // nil = generic
-
-    private let packs = InstalledPack.all
+    @State private var options = NewProjectFormat.options(
+        loaded: InstalledPack.all, catalog: [], appVersion: AppVersion.marketing
+    )
+    @State private var loading = true
+    @State private var finished = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-                Text("Choose a format")
-                    .interfaceFont(size: AppTheme.Typography.section, weight: AppTheme.FontWeight.semibold)
-                    .foregroundStyle(AppTheme.Text.primaryColor)
+                HStack {
+                    Text("Choose a format")
+                        .interfaceFont(size: AppTheme.Typography.section, weight: AppTheme.FontWeight.semibold)
+                        .foregroundStyle(AppTheme.Text.primaryColor)
+                    if loading {
+                        ProgressView().controlSize(.small).padding(.leading, AppTheme.Spacing.xs)
+                            .accessibilityIdentifier("home.format.loading")
+                    }
+                }
                 Text("The format shapes your production workflow. It's set when you create the project — you can't switch it once production has started.")
                     .interfaceFont(size: AppTheme.Typography.ui)
                     .foregroundStyle(AppTheme.Text.tertiaryColor)
@@ -25,11 +56,18 @@ struct NewProjectFormatSheet: View {
 
             ScrollView {
                 VStack(spacing: AppTheme.Spacing.mdLg) {
-                    optionCard(id: nil, title: "Generic",
-                               subtitle: "Free-form AI editing — no fixed pipeline.", badge: nil)
-                    ForEach(packs) { pack in
-                        optionCard(id: pack.name, title: pack.displayName,
-                                   subtitle: pack.benefit ?? pack.tagline ?? "", badge: pack.headerImage())
+                    ForEach(options) { option in
+                        switch option {
+                        case .generic:
+                            optionCard(id: nil, title: "Generic",
+                                       subtitle: "Free-form AI editing — no fixed pipeline.", badge: nil)
+                        case .loaded(let pack):
+                            optionCard(id: pack.name, title: pack.displayName,
+                                       subtitle: pack.benefit ?? pack.tagline ?? "", badge: pack.headerImage())
+                        case .catalog(let entry):
+                            optionCard(id: entry.id, title: entry.displayName,
+                                       subtitle: entry.benefit ?? entry.tagline, badge: nil, catalog: entry)
+                        }
                     }
                 }
                 .padding(.vertical, AppTheme.Spacing.xxs)
@@ -40,30 +78,53 @@ struct NewProjectFormatSheet: View {
             )
 
             HStack {
-                Button("Cancel") { dismiss() }
+                Button("Cancel") { finish(create: false) }
                     .buttonStyle(.capsule(.secondary, size: .regular))
                     .keyboardShortcut(.cancelAction)
                     .reviewAcceptanceProbe("home.format.cancel")
                 Spacer()
-                Button("Create") { onCreate(selected); dismiss() }
+                Button("Create") { finish(create: true) }
                     .buttonStyle(.capsule(.prominent, size: .regular))
                     .keyboardShortcut(.defaultAction)
-                    .reviewAcceptanceProbe("home.format.create")
+                    .reviewAcceptanceProbe("home.format.create", text: loading ? "loading" : "ready")
             }
         }
         .padding(AppTheme.Spacing.xl)
         .frame(width: AppTheme.ComponentSize.formatSheetWidth)
+        .task {
+            let result = await PluginCatalogService.fetch()
+            guard !Task.isCancelled, !finished else { return }
+            let choices = NewProjectFormat.options(
+                loaded: InstalledPack.all, catalog: try? result.get().plugins, appVersion: AppVersion.marketing
+            )
+            if choices.isEmpty {
+                finish(create: true)
+                return
+            }
+            options = choices
+            loading = false
+        }
+    }
+
+    private func finish(create: Bool) {
+        guard !finished else { return }
+        finished = true
+        dismiss()
+        if create { AppState.shared.createNewProject(format: selected) }
     }
 
     /// Native banner aspect (728×193) — the hero frame matches it so a badge fills the full
     /// card width with no letterbox and no side crop.
-    private func optionCard(id: String?, title: String, subtitle: String, badge: NSImage?) -> some View {
+    private func optionCard(id: String?, title: String, subtitle: String, badge: NSImage?,
+                            catalog: PluginCatalog.Entry? = nil) -> some View {
         let isSelected = selected == id
         let accent = InstalledPack.named(id)?.palette.accent ?? AppTheme.Accent.primary
         return Button { selected = id } label: {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.none) {
                 Group {
-                    if let badge {
+                    if let catalog {
+                        PluginBadgeView(displayName: title, badgeURL: PluginManager.catalogBadge(catalog.badge), chrome: false)
+                    } else if let badge {
                         // Banner art is authored at the hero aspect, so fit (not fill) shows all of it —
                         // fill shaves a subpixel row off the bottom when the frame height rounds down.
                         Image(nsImage: badge).resizable().scaledToFit()

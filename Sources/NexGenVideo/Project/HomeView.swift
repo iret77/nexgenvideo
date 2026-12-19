@@ -15,25 +15,15 @@ struct HomeView: View {
     @Bindable private var changelog = ChangelogStore.shared
     @Bindable private var packUpdates = PluginUpdateCenter.shared
     @Bindable private var updater = Updater.shared
-    @State private var showFormatSheet = false
+    @Bindable private var appState = AppState.shared
 
     private var hasUpdateNotices: Bool {
         packUpdates.attention != nil || updater.updateAvailable
     }
 
-    /// New project → choose a format first, unless no packs are installed (then generic, no needless
-    /// one-option sheet).
-    private func startNewProject() {
-        if InstalledPack.all.isEmpty {
-            AppState.shared.createNewProject()
-        } else {
-            showFormatSheet = true
-        }
-    }
-
     var body: some View {
         HStack(spacing: AppTheme.Spacing.none) {
-            HomeSidebar(onNewProject: startNewProject)
+            HomeSidebar(onNewProject: appState.startNewProject)
                 .frame(width: AppTheme.ComponentSize.homeSidebarWidth)
 
             content
@@ -42,8 +32,8 @@ struct HomeView: View {
         }
         .background(AppTheme.Background.surfaceColor)
         .focusEffectDisabled()
-        .sheet(isPresented: $showFormatSheet) {
-            NewProjectFormatSheet { format in AppState.shared.createNewProject(format: format) }
+        .sheet(isPresented: $appState.showHomeFormatSheet) {
+            NewProjectFormatSheet()
         }
         .task { await VisualModelLoader.shared.prepare() }
         .onAppear { changelog.checkForWhatsNew() }
@@ -100,7 +90,7 @@ struct HomeView: View {
         return ScrollView {
             LazyVGrid(columns: columns, alignment: .leading, spacing: AppTheme.Spacing.xl) {
                 if entries.isEmpty {
-                    NewProjectCard(action: startNewProject)
+                    NewProjectCard(action: appState.startNewProject)
                 } else {
                     ForEach(entries) { entry in
                         ProjectCard(
