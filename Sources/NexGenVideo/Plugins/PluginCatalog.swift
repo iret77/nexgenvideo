@@ -19,6 +19,7 @@ struct PluginCatalog: Decodable, Equatable {
         let projectSchema: String
         let migratesFrom: [String]
         let minAppVersion: String
+        let engineContract: Int?
         /// Download URL of the pack's zipped `.ngvpack`.
         let url: URL
         /// Lowercase hex SHA-256 of the zip, verified before install.
@@ -38,6 +39,7 @@ struct PluginCatalog: Decodable, Equatable {
             projectSchema: String? = nil,
             migratesFrom: [String] = [],
             minAppVersion: String,
+            engineContract: Int? = nil,
             url: URL,
             sha256: String,
             badge: URL? = nil
@@ -51,6 +53,7 @@ struct PluginCatalog: Decodable, Equatable {
             self.projectSchema = projectSchema ?? "\(id)/legacy"
             self.migratesFrom = migratesFrom
             self.minAppVersion = minAppVersion
+            self.engineContract = engineContract
             self.url = url
             self.sha256 = sha256
             self.badge = badge
@@ -58,7 +61,7 @@ struct PluginCatalog: Decodable, Equatable {
 
         private enum CodingKeys: String, CodingKey {
             case id, displayName, tagline, headline, benefit, version
-            case projectSchema, migratesFrom, minAppVersion, url, sha256, badge
+            case projectSchema, migratesFrom, minAppVersion, engineContract, url, sha256, badge
         }
 
         init(from decoder: Decoder) throws {
@@ -77,6 +80,7 @@ struct PluginCatalog: Decodable, Equatable {
                     forKey: .migratesFrom
                 ) ?? [],
                 minAppVersion: try values.decode(String.self, forKey: .minAppVersion),
+                engineContract: try values.decodeIfPresent(Int.self, forKey: .engineContract),
                 url: try values.decode(URL.self, forKey: .url),
                 sha256: try values.decode(String.self, forKey: .sha256),
                 badge: try values.decodeIfPresent(URL.self, forKey: .badge)

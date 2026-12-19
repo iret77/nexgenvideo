@@ -231,7 +231,7 @@ final class PluginUpdateCenter {
 
         let candidates = PluginManager.selectCompatiblePerPack(
             catalog.plugins.filter { $0.id == packID },
-            appVersion: AppVersion.marketing
+            appVersion: AppVersion.marketing, includeUnavailable: false
         )
         let newest = PluginLoader.newestUsableInstalledInfo(id: packID)
         let installed: (info: PluginBundleInfo, url: URL)

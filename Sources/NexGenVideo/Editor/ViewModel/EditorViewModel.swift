@@ -2085,4 +2085,5 @@ final class EditorViewModel {
             && (presentedMaximizedPanel == nil || presentedMaximizedPanel == .project)
     }
 
+    var showNewProjectFormat = false
 }

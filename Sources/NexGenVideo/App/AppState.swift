@@ -481,11 +481,27 @@ final class AppState {
         }
     }
 
+    var canChooseNewProjectFormat: Bool {
+        permitsNewProjectWork && NSApp.modalWindow == nil && NSApp.keyWindow?.isSheet != true
+            && NSApp.keyWindow?.attachedSheet == nil
+    }
+
+    func startNewProject() {
+        guard canChooseNewProjectFormat else { return }
+        if let controller = NSApp.keyWindow?.windowController as? EditorWindowController {
+            controller.editorViewModel.showNewProjectFormat = true
+        } else {
+            let home = HomeWindowController.shared
+            if home.window?.isKeyWindow != true { home.showWindow(nil) }
+            showHomeFormatSheet = true
+        }
+    }
+
     /// `format` is the chosen pack id (nil = generic), picked at the Welcome step. The editor reads the
     /// active format when its `projectURL` is set (in `makeWindowControllers`), so the package must be
     /// saved and `ngv.json` written BEFORE the windows are made — otherwise the project would open
     /// generic regardless of the choice. Hence: save → set format → show windows.
-    func createNewProject(format: String? = nil) {
+    func createNewProject(format: String?) {
         guard projectOpenAdmission.canOpen else { return }
         guard let format, !format.isEmpty else {
             presentNewProjectPanel(binding: nil)
@@ -1355,6 +1371,7 @@ final class AppState {
     @ObservationIgnored var newProjectDocumentFactory: (@MainActor () -> VideoProject)?
 
     private let projectOpenAdmission = ProjectOpenAdmission()
+    var showHomeFormatSheet = false
 
     var permitsNewProjectWork: Bool { projectOpenAdmission.canOpen }
 

@@ -293,34 +293,39 @@ final class PluginManager {
     /// State for a catalog-only entry: blocked by the version gate → unavailable,
     /// else available (its primary action `Activate` installs-then-binds).
     nonisolated static func catalogStatus(entry: PluginCatalog.Entry, appVersion: String?) -> PluginRow.Status {
-        if let blocked = PluginGate.versionCheck(minAppVersion: entry.minAppVersion, appVersion: appVersion) {
+        if let blocked = catalogIncompatibility(entry, appVersion: appVersion) {
             return .unavailable(reason: blocked.reason)
         }
         return .available(entry)
     }
 
-    /// The catalog entry, but only when it's installable on this app version.
-    nonisolated static func installableEntry(_ entry: PluginCatalog.Entry, appVersion: String?) -> PluginCatalog.Entry? {
-        PluginGate.versionCheck(minAppVersion: entry.minAppVersion, appVersion: appVersion) == nil ? entry : nil
+    nonisolated private static func catalogIncompatibility(
+        _ entry: PluginCatalog.Entry, appVersion: String?
+    ) -> PluginIncompatibility? {
+        guard PluginPaths.isValidID(entry.id), PluginPaths.isValidVersion(entry.version),
+              PluginInstaller.isHTTPS(entry.url) else {
+            return .malformedMetadata("invalid catalog entry")
+        }
+        return PluginGate.versionCheck(minAppVersion: entry.minAppVersion, appVersion: appVersion)
+            ?? entry.engineContract.flatMap { PluginGate.contractCheck(packContract: $0) }
     }
 
-    /// #168: collapse a multi-version catalog to ONE entry per pack id — the highest `version` whose
-    /// `minAppVersion ≤ appVersion`. When no version is compatible with this app, keep the highest
-    /// version overall so the pack still appears (rendered `unavailable`), rather than vanishing.
-    /// Older versions stay published in the catalog so an older app finds its last compatible pack.
-    /// Pure + testable.
+    /// The catalog entry, but only when it's installable on this app version.
+    nonisolated static func installableEntry(_ entry: PluginCatalog.Entry, appVersion: String?) -> PluginCatalog.Entry? {
+        catalogIncompatibility(entry, appVersion: appVersion) == nil ? entry : nil
+    }
+
+    // The plugin gallery also needs a row for packs with no compatible release.
     nonisolated static func selectCompatiblePerPack(
-        _ catalog: [PluginCatalog.Entry], appVersion: String?
+        _ catalog: [PluginCatalog.Entry], appVersion: String?, includeUnavailable: Bool = true
     ) -> [PluginCatalog.Entry] {
         func version(_ e: PluginCatalog.Entry) -> SemanticVersion { SemanticVersion(e.version) ?? SemanticVersion("0.0.0")! }
         func newest(_ entries: [PluginCatalog.Entry]) -> PluginCatalog.Entry? {
             entries.max { version($0) < version($1) }
         }
         return Dictionary(grouping: catalog, by: \.id).compactMap { _, entries in
-            let compatible = entries.filter {
-                PluginGate.versionCheck(minAppVersion: $0.minAppVersion, appVersion: appVersion) == nil
-            }
-            return newest(compatible.isEmpty ? entries : compatible)
+            let compatible = entries.filter { installableEntry($0, appVersion: appVersion) != nil }
+            return newest(compatible) ?? (includeUnavailable ? newest(entries) : nil)
         }
     }
 

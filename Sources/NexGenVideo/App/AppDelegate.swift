@@ -6,7 +6,7 @@ import NexGenEngine
 class AppCommandResponder: NSObject, NSMenuItemValidation {
     @MainActor
     @objc func newProject(_ sender: Any?) {
-        AppState.shared.createNewProject()
+        AppState.shared.startNewProject()
     }
 
     @MainActor
@@ -21,6 +21,9 @@ class AppCommandResponder: NSObject, NSMenuItemValidation {
 
     @MainActor
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(newProject(_:)) {
+            return AppState.shared.canChooseNewProjectFormat
+        }
         if menuItem.action == #selector(installFormatPack(_:)) {
             return !LocalPackImport.isPresenting && AppState.shared.permitsNewProjectWork
         }
