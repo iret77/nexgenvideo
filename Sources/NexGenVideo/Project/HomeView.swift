@@ -90,7 +90,7 @@ struct HomeView: View {
         return ScrollView {
             LazyVGrid(columns: columns, alignment: .leading, spacing: AppTheme.Spacing.xl) {
                 if entries.isEmpty {
-                    NewProjectCard(action: startNewProject)
+                    NewProjectCard(action: appState.startNewProject)
                 } else {
                     ForEach(entries) { entry in
                         ProjectCard(
