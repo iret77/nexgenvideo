@@ -23,7 +23,12 @@
             "A pending question or file intake in the Production dock takes space from the artifact instead of scrolling inside a half-height dock at large text sizes.",
             "“Start production” is a prominent button. A running phase shows what the AI is doing now, the elapsed time and a Stop button instead of the idle empty state and an input. The result appears there for review when ready.",
             "Approval and review hints name where to respond: approvals in Production below the current phase, phase results in that phase’s review pane.",
-            "Settings → Agent sets the limit for renders that run without asking in euros. Each render is compared with the live price quote for its exact provider and model; renders without a verified quote always ask."
+            "Settings → Agent sets the limit for renders that run without asking in euros. Each render is compared with the live price quote for its exact provider and model; renders without a verified quote always ask.",
+            "New projects plan each scene before motion: the Shot List shows the ground plan, light, background figures and what every cut hands over. A jump cut is recorded as your decision for that cut, and only you can skip a scene's plan.",
+            "Take review asks first whether each required action of the shot is visible. A take without it cannot be selected, and a trim cannot cut it off.",
+            "Film review checks every picture cut for nearly identical pictures and light jumps, and records your decision per cut before export.",
+            "Generated and corrected stills get a check of the complete picture before they are offered for approval.",
+            "A take repair keeps the prompt passages you mark as working; a prompt that lost one is not sent."
           ]
         },
         {
@@ -69,6 +74,9 @@
             "A project can prefer its own model per use case. Wherever a model is picked (the agent's proposal, the generation panel, a shot's production settings, the music and upscale menus and the spend approval), choose This Time Only or Always in This Project. New requests start with the project's model, agent generations without a named model use it before the setup default, and Project Settings offers every model your providers can run, lists, changes and clears the preferred models and shows when one can no longer run.",
             "A fal.ai model refresh waits out rate limits, says so in Settings → Models and continues instead of ending with a partial list. Endpoints fal.ai no longer lists are skipped for a while on later refreshes.",
             "Higgsfield models are found again through Higgsfield’s current MCP tools, and generation waits for Higgsfield jobs to finish.",
+            "Seedance 2.6 is available on fal.ai at 720p, 1080p and 4K, on Higgsfield together with 2.6 Flash, and on Runway for extending a clip.",
+            "Seedance models on Higgsfield offer their full reference limits, up to 30 images, 10 videos and 10 audio files.",
+            "When a provider's content check refuses a request, NexGenVideo says so, records it in the project, holds only the requests that depend on it and sends nothing again by itself.",
             "Listing models answers immediately while discovery runs. Generation waits at most 60 seconds once for the current catalog, and the app stays responsive while discovery publishes new models.",
             "GPT Image 2.5 Flare replaces GPT Image 2 as the default fal image route, with Sunburst available for precision-critical keyframes and edits.",
             "GPT Image 2.5 generation and edit routes expose current output counts, quality levels, resolutions, transparency, formats, reference limits and mask support from the live provider schema.",
