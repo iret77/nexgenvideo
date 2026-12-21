@@ -19,11 +19,17 @@
             "Shot List model routes explicitly distinguish planning from generation pricing and direct price review to the prepared request.",
             "Bounded pre-render review runs show preparation, explicit authorization, cancellation and explicit resume without inserting generated requests as user messages.",
             "Plan/elevation blockout clips keep labels upright, show clearer camera markers and distinguish camera movement from viewing direction. Both views retain usable space in compact previews and preserve Blender’s axis directions.",
-            "The disk image includes Musicvideo 0.6.0 beside the app. File → Install Format Pack verifies local bundles and keeps installed versions immutable. New projects check the catalog without downgrading a newer usable installed pack.",
+            "The disk image includes Musicvideo 0.7.0 beside the app. File → Install Format Pack verifies local bundles and keeps installed versions immutable. New projects check the catalog without downgrading a newer usable installed pack.",
             "A pending question or file intake in the Production dock takes space from the artifact instead of scrolling inside a half-height dock at large text sizes.",
             "“Start production” is a prominent button. A running phase shows what the AI is doing now, the elapsed time and a Stop button instead of the idle empty state and an input. The result appears there for review when ready.",
             "Approval and review hints name where to respond: approvals in Production below the current phase, phase results in that phase’s review pane.",
-            "Settings → Agent sets the limit for renders that run without asking in euros. Each render is compared with the live price quote for its exact provider and model; renders without a verified quote always ask."
+            "Settings → Agent sets the limit for renders that run without asking in euros. Each render is compared with the live price quote for its exact provider and model; renders without a verified quote always ask.",
+            "AI activity facts keep labels on one line beside their values with the state glyph next to its row. Durations, song ranges and tempo appear as formatted times and BPM instead of raw numbers or internal terms.",
+            "Agent questions show each required question with its own label and answer field. Single and multiple choice look different, and Continue stays disabled until every required answer is given.",
+            "Activity no longer shows an earlier agent line asking to approve a step that is already complete. The agent answers in the interface language.",
+            "The Brief step shows the song range as editable while nothing runs and no longer shows an empty state while its content is present.",
+            "Generation requests show their progress count once.",
+            "The media viewer and inspector use standard glyphs with tooltips for enlarge and similar actions."
           ]
         },
         {
@@ -79,14 +85,19 @@
           "heading": "Music Video",
           "items": [
             "Songs without supplied lyrics use local speech recognition. Recognized text and timing remain explicitly unreviewed; supplied lyrics retain priority.",
-            "Music Video 0.6.0 requires NexGenVideo 0.8.0. Existing projects retain their exact pinned pack; adopting the new production contract uses an explicit Recovery-copy upgrade.",
+            "Music Video 0.7.0 requires NexGenVideo 0.8.0. Existing projects retain their exact pinned pack; adopting the new production contract uses an explicit Recovery-copy upgrade.",
             "Upgrading a project to a new format pack keeps an unsent agent draft and its staged task. A pending agent question, approval or running agent turn blocks the upgrade, and the notice names it.",
             "After an upgrade, existing story and identity intake offers verified material from the previous workflow for explicit reuse, with readable previews and editable identity names.",
             "Choosing to develop a new story advances to optional character material. An interrupted new-story decision can be retried without replacing the confirmed story choice.",
             "Track, optional lyrics, setup and approved audio analysis precede optional existing story and identity material. Imported footage and generated shots share the production and editing workspaces.",
             "Audio Analysis plays the track with its own transport and scrubbing directly in the analysis lanes instead of a separate Play slider.",
             "The Brief takes the final resolution from the project settings instead of asking again, and answered Brief questions are not asked twice.",
-            "Treatment shows proposed story variants as cards with logline, approach and key images; choosing a card selects the variant."
+            "Treatment shows proposed story variants as cards with logline, approach and key images; choosing a card selects the variant.",
+            "Storyboard and Shot Planning are text-only. Sketches and renders start only after the Bible is approved.",
+            "The Bible records every character, location and prop with its states and who holds each prop. Storyboard and Shot Planning name the state each moment and shot needs, and Bible approval requires a sheet for every state in use.",
+            "Sketches use the approved sheets of the cast, location and props in their required state, the approved production look and, for continuity, the previous sketch of the same scene. Ambiguous character references are asked instead of guessed.",
+            "Sketches run on the image model chosen in the project, and the generation request shows that model and its price.",
+            "Projects on Music Video 0.6.0 keep their approvals through Script when upgraded and continue at Storyboard; earlier sketches remain in the Media Library."
           ]
         },
         {
