@@ -1175,6 +1175,69 @@
     },
     {
       "availability": "active",
+      "catalog_model_id": "bytedance/seedance-2.6/image-to-video",
+      "expected_resolution": "exact",
+      "family_id": "seedance",
+      "fixture": false,
+      "modality": "video",
+      "origins": [
+        "offline_registry",
+        "catalog/models.json",
+        "free_provider_schema"
+      ],
+      "provider": "fal",
+      "provider_model_id": "bytedance/seedance-2.6/image-to-video",
+      "provider_qualified_alias": "fal::bytedance/seedance-2.6/image-to-video",
+      "source_ids": [
+        "fal:bytedance/seedance-2.6/image-to-video"
+      ],
+      "variant_id": "image-to-video",
+      "version_id": "2.6"
+    },
+    {
+      "availability": "active",
+      "catalog_model_id": "bytedance/seedance-2.6/reference-to-video",
+      "expected_resolution": "exact",
+      "family_id": "seedance",
+      "fixture": false,
+      "modality": "video",
+      "origins": [
+        "offline_registry",
+        "catalog/models.json",
+        "free_provider_schema"
+      ],
+      "provider": "fal",
+      "provider_model_id": "bytedance/seedance-2.6/reference-to-video",
+      "provider_qualified_alias": "fal::bytedance/seedance-2.6/reference-to-video",
+      "source_ids": [
+        "fal:bytedance/seedance-2.6/reference-to-video"
+      ],
+      "variant_id": "reference-to-video",
+      "version_id": "2.6"
+    },
+    {
+      "availability": "active",
+      "catalog_model_id": "bytedance/seedance-2.6/text-to-video",
+      "expected_resolution": "exact",
+      "family_id": "seedance",
+      "fixture": false,
+      "modality": "video",
+      "origins": [
+        "offline_registry",
+        "catalog/models.json",
+        "free_provider_schema"
+      ],
+      "provider": "fal",
+      "provider_model_id": "bytedance/seedance-2.6/text-to-video",
+      "provider_qualified_alias": "fal::bytedance/seedance-2.6/text-to-video",
+      "source_ids": [
+        "fal:bytedance/seedance-2.6/text-to-video"
+      ],
+      "variant_id": "text-to-video",
+      "version_id": "2.6"
+    },
+    {
+      "availability": "active",
       "catalog_model_id": "fal-ai/bytedance/seedance/v1/pro/image-to-video",
       "expected_resolution": "exact",
       "family_id": "seedance",
@@ -1615,6 +1678,26 @@
     },
     {
       "availability": "active",
+      "catalog_model_id": "runway/seedance2_6",
+      "expected_resolution": "exact",
+      "family_id": "seedance",
+      "fixture": false,
+      "modality": "video",
+      "origins": [
+        "offline_registry",
+        "free_provider_inventory"
+      ],
+      "provider": "runway",
+      "provider_model_id": "seedance2_6",
+      "provider_qualified_alias": "runway::seedance2_6",
+      "source_ids": [
+        "runway-openapi"
+      ],
+      "variant_id": "multimodal",
+      "version_id": "2.6"
+    },
+    {
+      "availability": "active",
       "catalog_model_id": "runway/seedance2_fast",
       "expected_resolution": "exact",
       "family_id": "seedance",
@@ -1816,6 +1899,33 @@
           "modality": "video",
           "variant_id": "text-to-video",
           "version_id": "2.5"
+        }
+      },
+      {
+        "catalog_model_id": "bytedance/seedance-2.6/image-to-video",
+        "identity": {
+          "family_id": "seedance",
+          "modality": "video",
+          "variant_id": "image-to-video",
+          "version_id": "2.6"
+        }
+      },
+      {
+        "catalog_model_id": "bytedance/seedance-2.6/reference-to-video",
+        "identity": {
+          "family_id": "seedance",
+          "modality": "video",
+          "variant_id": "reference-to-video",
+          "version_id": "2.6"
+        }
+      },
+      {
+        "catalog_model_id": "bytedance/seedance-2.6/text-to-video",
+        "identity": {
+          "family_id": "seedance",
+          "modality": "video",
+          "variant_id": "text-to-video",
+          "version_id": "2.6"
         }
       },
       {
@@ -2149,6 +2259,33 @@
           "modality": "video",
           "variant_id": "text-to-video",
           "version_id": "2.5"
+        }
+      },
+      {
+        "catalog_model_id": "fal::bytedance/seedance-2.6/image-to-video",
+        "identity": {
+          "family_id": "seedance",
+          "modality": "video",
+          "variant_id": "image-to-video",
+          "version_id": "2.6"
+        }
+      },
+      {
+        "catalog_model_id": "fal::bytedance/seedance-2.6/reference-to-video",
+        "identity": {
+          "family_id": "seedance",
+          "modality": "video",
+          "variant_id": "reference-to-video",
+          "version_id": "2.6"
+        }
+      },
+      {
+        "catalog_model_id": "fal::bytedance/seedance-2.6/text-to-video",
+        "identity": {
+          "family_id": "seedance",
+          "modality": "video",
+          "variant_id": "text-to-video",
+          "version_id": "2.6"
         }
       },
       {
@@ -3088,6 +3225,15 @@
         }
       },
       {
+        "catalog_model_id": "runway/seedance2_6",
+        "identity": {
+          "family_id": "seedance",
+          "modality": "video",
+          "variant_id": "multimodal",
+          "version_id": "2.6"
+        }
+      },
+      {
         "catalog_model_id": "runway/seedance2_fast",
         "identity": {
           "family_id": "seedance",
@@ -3376,6 +3522,15 @@
         }
       },
       {
+        "catalog_model_id": "runway::seedance2_6",
+        "identity": {
+          "family_id": "seedance",
+          "modality": "video",
+          "variant_id": "multimodal",
+          "version_id": "2.6"
+        }
+      },
+      {
         "catalog_model_id": "runway::seedance2_fast",
         "identity": {
           "family_id": "seedance",
@@ -3463,6 +3618,15 @@
           "modality": "video",
           "variant_id": "multimodal",
           "version_id": "2.5"
+        }
+      },
+      {
+        "catalog_model_id": "seedance2_6",
+        "identity": {
+          "family_id": "seedance",
+          "modality": "video",
+          "variant_id": "multimodal",
+          "version_id": "2.6"
         }
       },
       {
@@ -8956,6 +9120,277 @@
       },
       {
         "fields": {
+          "booleans": {
+            "video.duration_automatic": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_value",
+              "value": true
+            },
+            "video.edit": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_value",
+              "value": false
+            },
+            "video.extend": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_value",
+              "value": false
+            },
+            "video.first_frame": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_value",
+              "value": true
+            },
+            "video.last_frame": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_value",
+              "value": true
+            },
+            "video.lip_sync": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_value",
+              "value": true
+            },
+            "video.native_audio": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_value",
+              "value": true
+            },
+            "video.source_video": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_value",
+              "value": false
+            }
+          },
+          "decimals": {
+            "video.duration_maximum_seconds": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "hard_api_limit",
+              "value": 30.0
+            },
+            "video.duration_minimum_seconds": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "hard_api_limit",
+              "value": 4.0
+            }
+          },
+          "integer_lists": {},
+          "integers": {
+            "video.reference_audios": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "hard_api_limit",
+              "value": 0
+            },
+            "video.reference_images": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "hard_api_limit",
+              "value": 2
+            },
+            "video.reference_videos": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "hard_api_limit",
+              "value": 0
+            },
+            "video.total_references": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "hard_api_limit",
+              "value": 2
+            }
+          },
+          "strings": {
+            "common.aspect_ratios": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_set",
+              "value": [
+                "auto",
+                "21:9",
+                "16:9",
+                "4:3",
+                "1:1",
+                "3:4",
+                "9:16"
+              ]
+            },
+            "common.input_kinds": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_set",
+              "value": [
+                "text",
+                "image"
+              ]
+            },
+            "common.output_kinds": {
+              "evidence": [
+                {
+                  "confidence": 0.92,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal endpoint metadata: bytedance/seedance-2.6/image-to-video",
+                  "source_url": "https://api.fal.ai/v1/models?endpoint_id=bytedance%2Fseedance-2.6%2Fimage-to-video"
+                }
+              ],
+              "semantics": "supported_set",
+              "value": [
+                "video"
+              ]
+            },
+            "common.resolutions": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_set",
+              "value": [
+                "720p",
+                "1080p",
+                "4k"
+              ]
+            }
+          }
+        },
+        "identity": {
+          "family_id": "seedance",
+          "modality": "video",
+          "variant_id": "image-to-video",
+          "version_id": "2.6"
+        },
+        "predecessor_version_id": "2.5"
+      },
+      {
+        "fields": {
           "booleans": {},
           "decimals": {},
           "integer_lists": {},
@@ -9014,6 +9449,37 @@
           "modality": "video",
           "variant_id": "multimodal",
           "version_id": "2.5"
+        }
+      },
+      {
+        "fields": {
+          "booleans": {},
+          "decimals": {},
+          "integer_lists": {},
+          "integers": {},
+          "strings": {
+            "common.output_kinds": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "Runway API OpenAPI schema",
+                  "source_url": "https://docs.dev.runwayml.com/openapi.json"
+                }
+              ],
+              "semantics": "supported_set",
+              "value": [
+                "video"
+              ]
+            }
+          }
+        },
+        "identity": {
+          "family_id": "seedance",
+          "modality": "video",
+          "variant_id": "multimodal",
+          "version_id": "2.6"
         }
       },
       {
@@ -9532,6 +9998,305 @@
       },
       {
         "fields": {
+          "booleans": {
+            "video.duration_automatic": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_value",
+              "value": true
+            },
+            "video.edit": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_value",
+              "value": true
+            },
+            "video.extend": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_value",
+              "value": true
+            },
+            "video.first_frame": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_value",
+              "value": false
+            },
+            "video.last_frame": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_value",
+              "value": false
+            },
+            "video.lip_sync": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_value",
+              "value": true
+            },
+            "video.native_audio": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_value",
+              "value": true
+            },
+            "video.source_video": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_value",
+              "value": true
+            }
+          },
+          "decimals": {
+            "video.combined_audio_reference_seconds": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "hard_api_limit",
+              "value": 30.2
+            },
+            "video.combined_video_reference_seconds": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "hard_api_limit",
+              "value": 30.2
+            },
+            "video.duration_maximum_seconds": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "hard_api_limit",
+              "value": 30.0
+            },
+            "video.duration_minimum_seconds": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "hard_api_limit",
+              "value": 4.0
+            }
+          },
+          "integer_lists": {},
+          "integers": {
+            "video.reference_audios": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "hard_api_limit",
+              "value": 10
+            },
+            "video.reference_images": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "hard_api_limit",
+              "value": 30
+            },
+            "video.reference_videos": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "hard_api_limit",
+              "value": 10
+            },
+            "video.total_references": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "hard_api_limit",
+              "value": 50
+            }
+          },
+          "strings": {
+            "common.aspect_ratios": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_set",
+              "value": [
+                "auto",
+                "21:9",
+                "16:9",
+                "4:3",
+                "1:1",
+                "3:4",
+                "9:16"
+              ]
+            },
+            "common.input_kinds": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_set",
+              "value": [
+                "text",
+                "image",
+                "video",
+                "audio"
+              ]
+            },
+            "common.output_kinds": {
+              "evidence": [
+                {
+                  "confidence": 0.92,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal endpoint metadata: bytedance/seedance-2.6/reference-to-video",
+                  "source_url": "https://api.fal.ai/v1/models?endpoint_id=bytedance%2Fseedance-2.6%2Freference-to-video"
+                }
+              ],
+              "semantics": "supported_set",
+              "value": [
+                "video"
+              ]
+            },
+            "common.resolutions": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_set",
+              "value": [
+                "720p",
+                "1080p",
+                "4k"
+              ]
+            }
+          }
+        },
+        "identity": {
+          "family_id": "seedance",
+          "modality": "video",
+          "variant_id": "reference-to-video",
+          "version_id": "2.6"
+        },
+        "predecessor_version_id": "2.5"
+      },
+      {
+        "fields": {
           "booleans": {},
           "decimals": {},
           "integer_lists": {},
@@ -9935,6 +10700,276 @@
       {
         "fields": {
           "booleans": {
+            "video.duration_automatic": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_value",
+              "value": true
+            },
+            "video.edit": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_value",
+              "value": false
+            },
+            "video.extend": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_value",
+              "value": false
+            },
+            "video.first_frame": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_value",
+              "value": false
+            },
+            "video.last_frame": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_value",
+              "value": false
+            },
+            "video.lip_sync": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_value",
+              "value": true
+            },
+            "video.native_audio": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_value",
+              "value": true
+            },
+            "video.source_video": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_value",
+              "value": false
+            }
+          },
+          "decimals": {
+            "video.duration_maximum_seconds": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "hard_api_limit",
+              "value": 30.0
+            },
+            "video.duration_minimum_seconds": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "hard_api_limit",
+              "value": 4.0
+            }
+          },
+          "integer_lists": {},
+          "integers": {
+            "video.reference_audios": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "hard_api_limit",
+              "value": 0
+            },
+            "video.reference_images": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "hard_api_limit",
+              "value": 0
+            },
+            "video.reference_videos": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "hard_api_limit",
+              "value": 0
+            },
+            "video.total_references": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "hard_api_limit",
+              "value": 0
+            }
+          },
+          "strings": {
+            "common.aspect_ratios": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_set",
+              "value": [
+                "auto",
+                "21:9",
+                "16:9",
+                "4:3",
+                "1:1",
+                "3:4",
+                "9:16"
+              ]
+            },
+            "common.input_kinds": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_set",
+              "value": [
+                "text"
+              ]
+            },
+            "common.output_kinds": {
+              "evidence": [
+                {
+                  "confidence": 0.92,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal endpoint metadata: bytedance/seedance-2.6/text-to-video",
+                  "source_url": "https://api.fal.ai/v1/models?endpoint_id=bytedance%2Fseedance-2.6%2Ftext-to-video"
+                }
+              ],
+              "semantics": "supported_set",
+              "value": [
+                "video"
+              ]
+            },
+            "common.resolutions": {
+              "evidence": [
+                {
+                  "confidence": 0.98,
+                  "kind": "provider_schema",
+                  "observed_at": "2026-12-21",
+                  "source_title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+                  "source_url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+                }
+              ],
+              "semantics": "supported_set",
+              "value": [
+                "720p",
+                "1080p",
+                "4k"
+              ]
+            }
+          }
+        },
+        "identity": {
+          "family_id": "seedance",
+          "modality": "video",
+          "variant_id": "text-to-video",
+          "version_id": "2.6"
+        },
+        "predecessor_version_id": "2.5"
+      },
+      {
+        "fields": {
+          "booleans": {
             "image.edit": {
               "evidence": [
                 {
@@ -10322,7 +11357,7 @@
     ],
     "schema": "model-capability-kb/v1"
   },
-  "observed_at": "2026-09-21",
+  "observed_at": "2026-12-21",
   "profile_gaps": [
     {
       "fields": {
@@ -11525,6 +12560,24 @@
     },
     {
       "fields": {
+        "common.known_exclusivities": "No field-specific primary-source value was captured at this inventory date.",
+        "common.modes": "No field-specific primary-source value was captured at this inventory date.",
+        "common.prompt_characters": "No field-specific primary-source value was captured at this inventory date.",
+        "video.combined_audio_reference_seconds": "No field-specific primary-source value was captured at this inventory date.",
+        "video.combined_video_reference_seconds": "No field-specific primary-source value was captured at this inventory date.",
+        "video.duration_values_seconds": "No field-specific primary-source value was captured at this inventory date.",
+        "video.fps_values": "No field-specific primary-source value was captured at this inventory date.",
+        "video.visible_characters": "No field-specific primary-source value was captured at this inventory date."
+      },
+      "identity": {
+        "family_id": "seedance",
+        "modality": "video",
+        "variant_id": "image-to-video",
+        "version_id": "2.6"
+      }
+    },
+    {
+      "fields": {
         "common.aspect_ratios": "No field-specific primary-source value was captured at this inventory date.",
         "common.input_kinds": "No field-specific primary-source value was captured at this inventory date.",
         "common.known_exclusivities": "No field-specific primary-source value was captured at this inventory date.",
@@ -11591,6 +12644,41 @@
         "modality": "video",
         "variant_id": "multimodal",
         "version_id": "2.5"
+      }
+    },
+    {
+      "fields": {
+        "common.aspect_ratios": "No field-specific primary-source value was captured at this inventory date.",
+        "common.input_kinds": "No field-specific primary-source value was captured at this inventory date.",
+        "common.known_exclusivities": "No field-specific primary-source value was captured at this inventory date.",
+        "common.modes": "No field-specific primary-source value was captured at this inventory date.",
+        "common.prompt_characters": "No field-specific primary-source value was captured at this inventory date.",
+        "common.resolutions": "No field-specific primary-source value was captured at this inventory date.",
+        "video.combined_audio_reference_seconds": "No field-specific primary-source value was captured at this inventory date.",
+        "video.combined_video_reference_seconds": "No field-specific primary-source value was captured at this inventory date.",
+        "video.duration_automatic": "No field-specific primary-source value was captured at this inventory date.",
+        "video.duration_maximum_seconds": "No field-specific primary-source value was captured at this inventory date.",
+        "video.duration_minimum_seconds": "No field-specific primary-source value was captured at this inventory date.",
+        "video.duration_values_seconds": "No field-specific primary-source value was captured at this inventory date.",
+        "video.edit": "No field-specific primary-source value was captured at this inventory date.",
+        "video.extend": "No field-specific primary-source value was captured at this inventory date.",
+        "video.first_frame": "No field-specific primary-source value was captured at this inventory date.",
+        "video.fps_values": "No field-specific primary-source value was captured at this inventory date.",
+        "video.last_frame": "No field-specific primary-source value was captured at this inventory date.",
+        "video.lip_sync": "No field-specific primary-source value was captured at this inventory date.",
+        "video.native_audio": "No field-specific primary-source value was captured at this inventory date.",
+        "video.reference_audios": "No field-specific primary-source value was captured at this inventory date.",
+        "video.reference_images": "No field-specific primary-source value was captured at this inventory date.",
+        "video.reference_videos": "No field-specific primary-source value was captured at this inventory date.",
+        "video.source_video": "No field-specific primary-source value was captured at this inventory date.",
+        "video.total_references": "No field-specific primary-source value was captured at this inventory date.",
+        "video.visible_characters": "No field-specific primary-source value was captured at this inventory date."
+      },
+      "identity": {
+        "family_id": "seedance",
+        "modality": "video",
+        "variant_id": "multimodal",
+        "version_id": "2.6"
       }
     },
     {
@@ -11707,6 +12795,22 @@
     },
     {
       "fields": {
+        "common.known_exclusivities": "No field-specific primary-source value was captured at this inventory date.",
+        "common.modes": "No field-specific primary-source value was captured at this inventory date.",
+        "common.prompt_characters": "No field-specific primary-source value was captured at this inventory date.",
+        "video.duration_values_seconds": "No field-specific primary-source value was captured at this inventory date.",
+        "video.fps_values": "No field-specific primary-source value was captured at this inventory date.",
+        "video.visible_characters": "No field-specific primary-source value was captured at this inventory date."
+      },
+      "identity": {
+        "family_id": "seedance",
+        "modality": "video",
+        "variant_id": "reference-to-video",
+        "version_id": "2.6"
+      }
+    },
+    {
+      "fields": {
         "common.aspect_ratios": "No field-specific primary-source value was captured at this inventory date.",
         "common.input_kinds": "No field-specific primary-source value was captured at this inventory date.",
         "common.known_exclusivities": "No field-specific primary-source value was captured at this inventory date.",
@@ -11786,6 +12890,24 @@
         "modality": "video",
         "variant_id": "text-to-video",
         "version_id": "2.5"
+      }
+    },
+    {
+      "fields": {
+        "common.known_exclusivities": "No field-specific primary-source value was captured at this inventory date.",
+        "common.modes": "No field-specific primary-source value was captured at this inventory date.",
+        "common.prompt_characters": "No field-specific primary-source value was captured at this inventory date.",
+        "video.combined_audio_reference_seconds": "No field-specific primary-source value was captured at this inventory date.",
+        "video.combined_video_reference_seconds": "No field-specific primary-source value was captured at this inventory date.",
+        "video.duration_values_seconds": "No field-specific primary-source value was captured at this inventory date.",
+        "video.fps_values": "No field-specific primary-source value was captured at this inventory date.",
+        "video.visible_characters": "No field-specific primary-source value was captured at this inventory date."
+      },
+      "identity": {
+        "family_id": "seedance",
+        "modality": "video",
+        "variant_id": "text-to-video",
+        "version_id": "2.6"
       }
     },
     {
@@ -12049,6 +13171,16 @@
       "url": "https://fal.ai/learn/devs/how-to-use-seedance-2-5"
     },
     {
+      "confidence": 0.98,
+      "id": "fal-seedance-2.6",
+      "kind": "provider_schema",
+      "observed_at": "2026-12-21",
+      "primary": true,
+      "scope": "Text, image and reference modes; reference counts and seconds, durations and resolutions. No Flash, US or draft endpoint.",
+      "title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+      "url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video"
+    },
+    {
       "confidence": 0.99,
       "id": "fal:bria/video/increase-resolution",
       "kind": "provider_schema",
@@ -12117,6 +13249,36 @@
       "scope": "Free endpoint metadata lookup; no generation call.",
       "title": "fal endpoint metadata: bytedance/seedance-2.5/text-to-video",
       "url": "https://api.fal.ai/v1/models?endpoint_id=bytedance%2Fseedance-2.5%2Ftext-to-video"
+    },
+    {
+      "confidence": 0.92,
+      "id": "fal:bytedance/seedance-2.6/image-to-video",
+      "kind": "provider_schema",
+      "observed_at": "2026-12-21",
+      "primary": true,
+      "scope": "Free endpoint metadata lookup; no generation call.",
+      "title": "fal endpoint metadata: bytedance/seedance-2.6/image-to-video",
+      "url": "https://api.fal.ai/v1/models?endpoint_id=bytedance%2Fseedance-2.6%2Fimage-to-video"
+    },
+    {
+      "confidence": 0.92,
+      "id": "fal:bytedance/seedance-2.6/reference-to-video",
+      "kind": "provider_schema",
+      "observed_at": "2026-12-21",
+      "primary": true,
+      "scope": "Free endpoint metadata lookup; no generation call.",
+      "title": "fal endpoint metadata: bytedance/seedance-2.6/reference-to-video",
+      "url": "https://api.fal.ai/v1/models?endpoint_id=bytedance%2Fseedance-2.6%2Freference-to-video"
+    },
+    {
+      "confidence": 0.92,
+      "id": "fal:bytedance/seedance-2.6/text-to-video",
+      "kind": "provider_schema",
+      "observed_at": "2026-12-21",
+      "primary": true,
+      "scope": "Free endpoint metadata lookup; no generation call.",
+      "title": "fal endpoint metadata: bytedance/seedance-2.6/text-to-video",
+      "url": "https://api.fal.ai/v1/models?endpoint_id=bytedance%2Fseedance-2.6%2Ftext-to-video"
     },
     {
       "confidence": 0.92,
@@ -12507,6 +13669,16 @@
       "scope": "Complete public Runway model inventory at the inventory date.",
       "title": "Runway Dev available models",
       "url": "https://docs.dev.runwayml.com/guides/models/"
+    },
+    {
+      "confidence": 0.98,
+      "id": "runway-openapi",
+      "kind": "provider_schema",
+      "observed_at": "2026-12-21",
+      "primary": true,
+      "scope": "Seedance 2.6 text, image and video-to-video bodies, including extension; no generation call.",
+      "title": "Runway API OpenAPI schema",
+      "url": "https://docs.dev.runwayml.com/openapi.json"
     },
     {
       "confidence": 0.99,

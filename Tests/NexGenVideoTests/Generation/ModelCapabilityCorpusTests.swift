@@ -12,7 +12,7 @@ struct ModelCapabilityCorpusTests {
         #expect(document.schema == "model-capability-corpus/v1")
         #expect(document.observedAt == "2026-09-21")
         #expect(document.staleAfterDays == 120)
-        #expect(document.inventory.count == 90)
+        #expect(document.inventory.count == 94)
         #expect(document.inventory.filter { !$0.fixture }.count == 88)
         #expect(document.knowledgeBase.profiles.count == 63)
         #expect(document.knowledgeBase.aliases.count == 198)
@@ -59,6 +59,19 @@ struct ModelCapabilityCorpusTests {
             profile.fields.strings[CapabilityFieldIDV1.resolutions]?.value
                 == ["480p", "720p"]
         )
+    }
+
+    @Test("Seedance 2.6 keeps its own resolutions and inherits the reliable figure capacity of 2.5")
+    func seedance26ReferenceCapacity() throws {
+        let profile = try resolver().resolve(
+            CapabilityLookupV1(modality: .video, catalogModelID: "bytedance/seedance-2.6/reference-to-video")
+        )
+
+        #expect(profile.resolvedIdentity?.versionID == "2.6")
+        #expect(profile.fields.strings[CapabilityFieldIDV1.resolutions]?.value == ["720p", "1080p", "4k"])
+        #expect(profile.fields.integers[CapabilityFieldIDV1.totalReferences]?.value == 50)
+        #expect(profile.fields.integers[CapabilityFieldIDV1.visibleCharacters]?.value == 5)
+        #expect(profile.fields.integers[CapabilityFieldIDV1.visibleCharacters]?.origin.kind == .inherited)
     }
 
     @Test("MiniMax H3 preserves published reference capacity and leaves figures unknown")
@@ -139,7 +152,7 @@ struct ModelCapabilityCorpusTests {
         )
 
         #expect(future.requestedIdentity?.versionID == "3.0")
-        #expect(future.resolvedIdentity?.versionID == "2.5")
+        #expect(future.resolvedIdentity?.versionID == "2.6")
         #expect(
             future.fields.integers[CapabilityFieldIDV1.referenceImages]?.origin.kind
                 == .inherited

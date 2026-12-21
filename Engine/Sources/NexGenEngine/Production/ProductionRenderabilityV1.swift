@@ -4,6 +4,7 @@ import Foundation
 public enum ProductionVideoModelFamilyV1: String, Codable, Sendable, CaseIterable {
     case kling40 = "kling_4_0"
     case geminiOmni = "gemini_omni"
+    /// Seedance 2.5 and 2.6: what the skill states for 2.5 holds on 2.6 (video-prompting ch. 14b).
     case seedance25 = "seedance_2_5"
     case minimaxH3 = "minimax_h3"
     case other
@@ -15,7 +16,9 @@ public enum ProductionVideoModelFamilyV1: String, Codable, Sendable, CaseIterabl
             return .kling40
         }
         if id.contains("gemini"), id.contains("omni"), !id.contains("omnihuman") { return .geminiOmni }
-        if id.contains("seedance"), ["2.5", "2-5", "2_5"].contains(where: id.contains) { return .seedance25 }
+        if id.contains("seedance"), ["2.5", "2-5", "2_5", "2.6", "2-6", "2_6"].contains(where: id.contains) {
+            return .seedance25
+        }
         if id.contains("minimax") || id.contains("hailuo"), id.contains("h3") { return .minimaxH3 }
         return .other
     }

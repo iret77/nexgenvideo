@@ -67,5 +67,11 @@ struct SeedanceDisciplineTests {
             #expect(capability.maxDurationS == 30)
             #expect(capability.maxReferenceImages == 30)
         }
+        for id in ["bytedance/seedance-2.6/reference-to-video", "seedance_2_6"] {
+            let capability = try #require(ModelCapabilities.capability(id))
+            #expect(capability.maxDurationS == 30)
+            #expect(capability.maxReferenceImages == 30)
+        }
+        #expect(ModelCapabilities.capability("seedance_2_6_flash")?.maxReferenceImages == 10)
     }
 }

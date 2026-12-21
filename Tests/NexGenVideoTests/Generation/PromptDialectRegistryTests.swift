@@ -7,6 +7,10 @@ struct PromptDialectRegistryTests {
     @Test("known model families resolve explicitly")
     func knownFamilies() throws {
         #expect(try dialect("bytedance/seedance-2.5/reference-to-video").id == "seedance-2.5")
+        for id in ["bytedance/seedance-2.6/reference-to-video", "seedance_2_6_flash", "runway/seedance2_6"] {
+            #expect(try dialect(id).id == "seedance-2.6")
+            #expect(try dialect(id).family == .seedance)
+        }
         #expect(try dialect("fal-ai/kling-video/v2.5-turbo/pro/text-to-video").id == "kling")
         #expect(try dialect("fal-ai/veo3").id == "veo")
         #expect(try dialect("runway/gen4.5").id == "runway-video")

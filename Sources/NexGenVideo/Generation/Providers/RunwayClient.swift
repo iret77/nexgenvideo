@@ -112,11 +112,11 @@ actor RunwayClient {
         ])
     }
 
-    func createVideoExtension(params: VideoGenerationParams) async throws -> String {
-        try await createTask(path: "video_to_video", body: Self.videoExtensionBody(params))
+    func createVideoExtension(model: String, params: VideoGenerationParams) async throws -> String {
+        try await createTask(path: "video_to_video", body: Self.videoExtensionBody(params, model: model))
     }
 
-    static func videoExtensionBody(_ params: VideoGenerationParams) throws -> [String: Any] {
+    static func videoExtensionBody(_ params: VideoGenerationParams, model: String) throws -> [String: Any] {
         guard let source = params.sourceVideoURL, !source.isEmpty,
               !params.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, params.prompt.unicodeScalars.count <= 15_000,
               case .seconds(let duration) = params.duration, (4...30).contains(duration),
@@ -124,7 +124,7 @@ actor RunwayClient {
               params.referenceImageURLs.isEmpty, params.referenceVideoURLs.isEmpty, params.referenceAudioURLs.isEmpty else {
             throw GenerationBackendError.transport("Runway extension requires its source video, compiled direction and 4–30 seconds; separate frames, references and output resolution are unavailable on this route.")
         }
-        return ["model": "seedance2_5", "mode": "extend", "promptVideo": source,
+        return ["model": model, "mode": "extend", "promptVideo": source,
                 "promptText": params.prompt, "duration": duration, "audio": params.generateAudio]
     }
 

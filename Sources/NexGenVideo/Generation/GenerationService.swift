@@ -1811,7 +1811,7 @@ final class GenerationService {
             let client = RunwayClient(apiKey: apiKey, session: reconciliation.session)
             switch params {
             case .video(let p) where inputPolicy?.sourceOperation == .extendForward:
-                taskId = try await client.createVideoExtension(params: p)
+                taskId = try await client.createVideoExtension(model: model.apiModel, params: p)
             case .video(let p) where inputPolicy?.requiresSourceVideo == true:
                 // #223 — the restyle pass: re-render an existing clip. No duration (the output follows
                 // the source) and no reference image; the source clip IS the input.

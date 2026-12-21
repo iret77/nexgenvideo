@@ -78,6 +78,9 @@ enum MCPGenerationArguments {
         "background", "outputformat", "outputcompression",
     ]
 
+    /// Seedance on Higgsfield defaults to its prompt-only mode and takes frames and references in this one.
+    private static let referenceModeOption = "omni_reference"
+
     /// `modelParameters` are the parameters the selected model declares in its provider catalog; nil
     /// when the provider publishes none. With them, a requested resolution, quality, audio switch,
     /// image count, background or output format goes out under the model's own parameter name beside
@@ -104,6 +107,13 @@ enum MCPGenerationArguments {
             parameters: modelParameters ?? [],
             model: model
         )
+        if !input.media.isEmpty, let mode = modelParameters?.first(where: {
+            normalize($0.name) == "mode" && $0.options?.contains(Self.referenceModeOption) == true
+        }) {
+            declared.append(DeclaredValue(
+                candidate: "referencemode", name: mode.name, value: .string(Self.referenceModeOption)
+            ))
+        }
         func mapRequest() throws -> (
             arguments: [String: Value], mappedNames: Set<String>, mappedMedia: Set<String>
         ) {

@@ -851,6 +851,43 @@ struct MCPModelDiscoveryTests {
         #expect(entry.offers?.first?.modelParam == "seedance_2_5")
     }
 
+    /// Higgsfield states the per-role limits only in the media text. Without them Seedance has no
+    /// frame accounting, and the catalog drops the model.
+    @Test("live Higgsfield Seedance keeps its stated reference limits", arguments: [
+        (HiggsfieldMCPSurface.seedance25Item, [30, 10, 10], 50),
+        (HiggsfieldMCPSurface.seedance26Item, [30, 10, 10], 50),
+        (HiggsfieldMCPSurface.seedance26FlashItem, [10, 5, 5], 20),
+    ])
+    func higgsfieldSeedanceReferenceLimits(item: String, limits: [Int], total: Int) throws {
+        let (models, _) = MCPModelDiscovery.parseListing(#"{"items":[\#(item)]}"#)
+        let resolution = MCPModelDiscovery.resolveOfferingCapabilitiesResult(
+            models: models,
+            toolsByModality: [.video: "generate_video"],
+            provider: .higgsfield,
+            resolver: try #require(CatalogCapabilityRuntime.resolver),
+            observedAt: "2026-12-21T00:00:00Z"
+        )
+        #expect(resolution.diagnostics.isEmpty)
+        let entries = MCPModelDiscovery.catalogEntries(
+            models: models,
+            toolsByModality: [.video: "generate_video"],
+            resolvedCapabilities: resolution.capabilities,
+            provider: .higgsfield
+        )
+        let entry = try #require(entries.first)
+        guard case .video(let caps) = entry.uiCapabilities else {
+            Issue.record("expected video caps")
+            return
+        }
+        #expect([caps.maxReferenceImages, caps.maxReferenceVideos, caps.maxReferenceAudios] == limits)
+        #expect(caps.maxTotalReferences == total)
+        #expect(caps.supportsFirstFrame && caps.supportsLastFrame)
+        let policy = try #require(entry.offers?.first?.productionInputPolicy)
+        #expect(!policy.requiresSourceVideo)
+        #expect(policy.framesCountTowardImageReferenceLimit)
+        #expect(policy.framesCountTowardTotalReferenceLimit)
+    }
+
     @Test func discoveredVideoOfferPreservesExactNativeAudioCapability() throws {
         let listing = #"{"items":[{"id":"native_audio_video","output_type":"video","durations":[5],"aspect_ratios":["16:9"]}]}"#
         let (models, _) = MCPModelDiscovery.parseListing(listing)

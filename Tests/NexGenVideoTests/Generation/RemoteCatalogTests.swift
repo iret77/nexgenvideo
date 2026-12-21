@@ -21,27 +21,31 @@ struct RemoteCatalogTests {
             "bytedance/seedance-2.5/image-to-video",
             "bytedance/seedance-2.5/reference-to-video",
         ]
+        let seedance26 = Set(seedance.map { $0.replacingOccurrences(of: "2.5", with: "2.6") })
         let gptImage25: Set<String> = [
             "fal-ai/gpt-image-2.5/flare/text-to-image",
             "fal-ai/gpt-image-2.5/flare/edit",
             "fal-ai/gpt-image-2.5/sunburst/text-to-image",
             "fal-ai/gpt-image-2.5/sunburst/edit",
         ]
-        #expect(Set(entries.map(\.id)) == seedance.union(gptImage25))
+        #expect(Set(entries.map(\.id)) == seedance.union(seedance26).union(gptImage25))
         for entry in entries where gptImage25.contains(entry.id) {
             guard case .image = entry.uiCapabilities else {
                 Issue.record("expected image entry for \(entry.id)")
                 continue
             }
         }
-        for entry in entries where seedance.contains(entry.id) {
+        for entry in entries where seedance.union(seedance26).contains(entry.id) {
             guard case .video(let caps) = entry.uiCapabilities else {
                 Issue.record("expected video entry for \(entry.id)")
                 continue
             }
             #expect(caps.duration.range == .init(min: 4, max: 30))
             #expect(caps.duration.supportsAuto)
-            #expect(caps.resolutions == ["480p", "720p"])
+            #expect(caps.resolutions == (seedance26.contains(entry.id) ? ["720p", "1080p", "4k"] : ["480p", "720p"]))
+            #expect(Set((entry.creditsPerSecond ?? [:]).keys) == Set(caps.resolutions ?? []))
+            #expect(entry.offers?.first?.resolvedVideoCapabilities
+                == FalModelRegistry.model(for: entry.id)?.entry.offers?.first?.resolvedVideoCapabilities)
             #expect(entry.offers?.first?.provider == .fal)
             #expect(entry.offers?.first?.productionInputPolicy != nil)
             #expect(entry.offers?.first?.resolvedVideoCapabilities?.schemaVersion == 1)

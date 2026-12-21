@@ -86,6 +86,9 @@ func resolutionForPhase(
         if isSeedance25 && finalResolution != "480p" && finalResolution != "720p" {
             return "720p"
         }
+        if modelId.contains("seedance-2.6") && finalResolution == "480p" {
+            return "720p"  // 2.6 has no 480p
+        }
         // Brief default 1080p, but Fast has no 1080p.
         if isFast && finalResolution == "1080p" {
             return "720p"  // Fast max

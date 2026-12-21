@@ -107,10 +107,10 @@ class ModelCapabilityCorpusTests(unittest.TestCase):
             )
             for resolution in ("exact", "inherited", "defensive")
         }
-        self.assertEqual(len(self.rows), 90)
+        self.assertEqual(len(self.rows), 94)
         self.assertEqual(
             counts,
-            {"exact": 77, "inherited": 1, "defensive": 12},
+            {"exact": 81, "inherited": 1, "defensive": 12},
         )
         self.assertTrue(
             all(row["actual_resolution"] == row["expected_resolution"] for row in self.rows)
@@ -168,6 +168,19 @@ class ModelCapabilityCorpusTests(unittest.TestCase):
             all(evidence["kind"] == "empirical" for evidence in visible["evidence"])
         )
 
+    def test_seedance_2_6_states_its_own_limits_and_inherits_reliable_capacity(self):
+        profile = self.profile("seedance", "reference-to-video", "2.6", "video")
+        self.assertEqual(profile["predecessor_version_id"], "2.5")
+        self.assertEqual(
+            self.field(profile, "common.resolutions")["value"], ["720p", "1080p", "4k"]
+        )
+        self.assertEqual(self.field(profile, "video.total_references")["value"], 50)
+        self.assertEqual(
+            self.field(profile, "video.combined_audio_reference_seconds")["value"], 30.2
+        )
+        present = set().union(*(set(bucket) for bucket in profile["fields"].values()))
+        self.assertNotIn("video.visible_characters", present)
+
     def test_minimax_h3_uses_published_capacity_without_inventing_figure_count(self):
         profile = self.profile("minimax-h3", "ref2va", "3", "video")
         expected_limits = {
@@ -214,7 +227,7 @@ class ModelCapabilityCorpusTests(unittest.TestCase):
         self.assertTrue(all(row["research_needed"] for row in self.rows if row["stale"] or row["conflicting"]))
         report = generator.REPORT_PATH.read_text(encoding="utf-8")
         self.assertIn("| Stale | Conflicting | Research-needed | Unclassified |", report)
-        self.assertIn("| 90 | 88 | 77 | 1 | 12 | 3 | 4 |", report)
+        self.assertIn("| 94 | 92 | 81 | 1 | 12 | 3 | 4 |", report)
 
     def test_field_evidence_is_primary_dated_and_confident(self):
         primary_titles = {
