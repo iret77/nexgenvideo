@@ -599,7 +599,7 @@ struct AgentPanelView: View {
             let version = DecisionHistoryProjection.versionSuffix(gate.artifactFingerprint?.path)
             prompt.requestTitle = gate.isRewind ? String(localized: "Reopen \(gate.phaseLabel)?")
                 : String(localized: "Approve \(gate.phaseLabel)\(version)?")
-            prompt.requestDetail = gate.notes ?? String(localized: "Review the phase in Production, then approve it to continue.")
+            prompt.requestDetail = gate.reopenSummary ?? gate.notes ?? String(localized: "Review the phase in Production, then approve it to continue.")
         } else if let dialog = service.pendingDialog, surfaceState.dockOwner == .dialog {
             prompt.requestTitle = dialog.title
             prompt.requestDetail = dialog.intro ?? String(localized: "Answer the question in Production.")

@@ -1,4 +1,5 @@
 import SwiftUI
+import NexGenEngine
 
 struct AgentDecisionHistoryView: View {
     let messages: [AgentMessage]
@@ -9,6 +10,8 @@ struct AgentDecisionHistoryView: View {
     var currentPhase: String? = nil
     var onShowPhase: ((String) -> Void)? = nil
     var onShowModelSettings: (() -> Void)? = nil
+    @Environment(EditorViewModel.self) private var editor
+    @State private var techniques: [ProductionTechniqueDecisionV1] = []
     @Environment(\.dismiss) private var dismiss
     @Environment(\.interfaceScale) private var scale
     @State private var width: CGFloat = 0
@@ -38,13 +41,22 @@ struct AgentDecisionHistoryView: View {
             }
         }
         .interfaceFont(size: AppTheme.Typography.ui)
+        .task(id: editor.engineStateRevision) {
+            guard let home = editor.workingRoot else { techniques = []; return }
+            let decisions = await Task.detached {
+                guard let root = DataRootResolver.dataRoot(of: home) else { return [ProductionTechniqueDecisionV1]() }
+                return (try? ProductionTechniqueStoreV1.load(dataRoot: root)?.decisions) ?? []
+            }.value
+            guard !Task.isCancelled, editor.workingRoot == home else { return }
+            techniques = decisions
+        }
         .onAppear {
             if !initialized { if let currentPhase { expandedPhases.insert(currentPhase) }; initialized = true }
         }
     }
 
     private var list: some View {
-        let projection = DecisionHistoryProjection(messages: messages)
+        let projection = DecisionHistoryProjection(messages: messages, techniques: techniques)
         let phases = phaseOrder + projection.answers.compactMap(\.phase).filter { !phaseOrder.contains($0) }
         let ordered = phases.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
         return ScrollView {
@@ -96,7 +108,7 @@ struct AgentDecisionHistoryView: View {
     @ViewBuilder private func answerView(_ answer: DecisionHistoryProjection.Answer) -> some View {
         if !answer.values.isEmpty || answer.userText != nil {
             AgentResultFactRow(fact: .init(kind: .note, label: answer.label, value: answer.value,
-                state: .info, note: answer.scope == "oneOff" ? String(localized: "For this generation only") : nil),
+                state: .info, note: answer.scope == "oneOff" ? String(localized: "For this generation only") : answer.reason),
                 stacked: AgentResultFactRow.stacks(width: width, scale: scale), probe: "agent.decision.answer.\(answer.id)")
             if let detail = answer.recordedDetail, detail != answer.value {
                 DisclosureSection("Recorded answer") { Text(detail).textSelection(.enabled) }

@@ -28,6 +28,7 @@ enum ToolName: String, CaseIterable, Sendable {
     case showDialog = "show_dialog"
     case showBlocks = "show_blocks"
     case showResultSummary = "show_result_summary"
+    case recordPromptTechnique = "record_prompt_technique"
     case recordStoryVariants = "record_story_variants"
     case compilePrompt = "compile_prompt"
     case compileStoryboardSketch = "compile_storyboard_sketch"
@@ -123,7 +124,7 @@ enum ToolName: String, CaseIterable, Sendable {
              .writeProductionDesign, .writeTreatment, .writeStoryboard, .writeBible,
              .writeScript, .writeStoryboardBundle, .writeShotPlanningDraft, .writeRenderReview,
              .writeShotlist, .writePhaseExtension, .cropToAspect, .assembleTimeline, .runSanity,
-             .recordStoryVariants:
+             .recordStoryVariants, .recordPromptTechnique:
             return true
         case .nextRenderShot:
             return true
@@ -316,9 +317,8 @@ enum ToolDefinitions {
                             "treatment_variant",
                             "storyboard_mode",
                             "storyboard_input",
-                            "production_technique",
                         ],
-                        "description": "Declares a phase-owned bounded decision. Required for Audio Analysis decisions, the initial Treatment path choice, the Treatment story-variant choice after record_story_variants, the initial Storyboard creation-mode choice, the single Storyboard text intake after user_supplied, and the prompting technique choice when the phase context asks for it.",
+                        "description": "Declares a phase-owned bounded decision. Required for Audio Analysis decisions, the initial Treatment path choice, the Treatment story-variant choice after record_story_variants, the initial Storyboard creation-mode choice and the single Storyboard text intake after user_supplied.",
                     ],
                     "textField": [
                         "type": "object",
@@ -458,6 +458,15 @@ enum ToolDefinitions {
             )
         ),
         AgentTool(
+            name: .recordPromptTechnique,
+            description: "Internal project decision after Brief and Production Design approval. Record the pinned recommendation without a dialog. An existing decision stays in force unless the user requests a different result in this turn. Read the returned technique instructions before compiling.",
+            inputSchema: objectSchema(properties: [
+                "technique": ["type": "string", "enum": ProductionTechniqueV1.allCases.map(\.rawValue)],
+                "reason": ["type": "string", "minLength": 1, "maxLength": 180, "description": "One plain sentence explaining the visual choice for Decisions."],
+                "userDirection": ["type": "string", "minLength": 1, "description": "Only for a later change. Copy the user's current instruction verbatim."],
+            ], required: ["technique", "reason"])
+        ),
+        AgentTool(
             name: .recordStoryVariants,
             description: "Treatment only, before the first Treatment exists and after the user chose agent_proposal: record 2–3 materially different story variants as the phase's candidate set. The host shows them side by side as cards in the Treatment workspace and keeps them across resume. Each variant: id (lowercase letters, digits, underscores), title (short card and option label), logline (one sentence), approach (story/performance/abstract approach and look), song_use (how it uses the measured song sections and the lyrics, by section label), key_images (1–4 concrete images). Write in the conversation language. Then ask with show_dialog workflowDecision=treatment_variant: one single-select treatment_variant section with Other enabled whose options are exactly these ids and titles, in order. Recording again replaces the set. Unknown fields and out-of-range values are rejected with the exact violation; fix and re-call.",
             inputSchema: objectSchema(
@@ -516,7 +525,7 @@ enum ToolDefinitions {
                     "techniqueCandidate": [
                         "type": "string",
                         "enum": ProductionTechniqueV1.allCases.map(\.rawValue),
-                        "description": "Video only, production knowledge 3.6.0, while the project's prompting technique is ASSUMED: compile this prompt in a candidate technique (A Caption Spine, B block structure, C Master Style Block) for the director's draft-batch test, one batch per candidate with the same references. The compile records its candidate origin and never counts as a production compile.",
+                        "description": "Only for a comparison already requested in an older project. Omit for production or automatic decisions. Never offer a technique comparison.",
                     ],
                 ],
                 required: ["intent", "model", "shotId"]
@@ -1621,9 +1630,10 @@ enum ToolDefinitions {
                 properties: [
                     "project_dir": projectDirProperty,
                     "target_phase": ["type": "string", "description": "The phase to revise; it and all following phases reset only after user confirmation."],
-                    "reason": ["type": "string", "minLength": 1, "description": "Concrete content change and why it is needed. Name affected content; never claim merely mechanical re-approval."],
+                    "change": ["type": "string", "minLength": 1, "maxLength": PhaseReopenRequest.maxLength, "description": "One short sentence describing what will change in everyday words. No keys, IDs, files or versions."],
+                    "reason": ["type": "string", "minLength": 1, "maxLength": PhaseReopenRequest.maxLength, "description": "One short sentence explaining why the change matters to the viewer. The host explains actions and consequences."],
                 ],
-                required: ["target_phase", "reason"]
+                required: ["target_phase", "change", "reason"]
             )
         ),
         AgentTool(

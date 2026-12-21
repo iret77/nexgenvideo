@@ -280,7 +280,6 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
         case treatmentVariant = "treatment_variant"
         case storyboardMode = "storyboard_mode"
         case storyboardInput = "storyboard_input"
-        case productionTechnique = "production_technique"
     }
 
     struct Choice: Identifiable, Equatable, Sendable, Codable {
@@ -579,6 +578,9 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
             throw ToolError("show_dialog: 'title' is required.")
         }
         let rawSections = try objectArray(args["sections"], field: "sections")
+        guard !rawSections.contains(where: { ["production_technique", "technique_test"].contains($0["id"] as? String ?? "") }) else {
+            throw ToolError("Prompting technique is internal. Do not present a menu or ask for confirmation.")
+        }
         // GUARDRAIL: a dialog stays a focused decision, not a wall of controls. Overloaded dialogs must
         // be split into sub-steps by the agent — the schema won't render more than this.
         guard rawSections.count <= Self.maxSections else {
@@ -612,6 +614,11 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
                     return Choice(id: optionID, label: optLabel, shortLabel: opt["shortLabel"] as? String,
                         symbol: opt["symbol"] as? String, mediaRef: opt["mediaRef"] as? String,
                         rangeRef: opt["rangeRef"] as? String)
+                }
+                guard !options.contains(where: {
+                    $0.label.localizedCaseInsensitiveContains("Caption Spine") || $0.label.localizedCaseInsensitiveContains("Master Style Block")
+                }) else {
+                    throw ToolError("Prompting technique is internal. Record the recommendation without a dialog.")
                 }
                 guard Set(options.map(\.id)).count == options.count else {
                     throw ToolError("show_dialog: option IDs must be unique within a section.")

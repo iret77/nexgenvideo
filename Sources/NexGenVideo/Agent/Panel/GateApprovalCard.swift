@@ -133,15 +133,10 @@ struct GateApprovalCard: View {
 
     private var compactLine: (text: String, color: Color) {
         if let message = refusal ?? error { return (message, AppTheme.Status.errorColor) }
-        if approval.isRewind {
-            return ("The AI wants to change \(approval.phaseLabel): \(approval.rewindReason ?? "") \(approval.resetPhases?.map(PhaseDisplay.label).joined(separator: ", ") ?? "") will need approval again. Generated images are kept.", AppTheme.Text.secondaryColor)
-        }
+        if let summary = approval.reopenSummary { return (summary, AppTheme.Text.secondaryColor) }
         if isBlocked { return ("Finish the running phase before approving.", AppTheme.Status.warningColor) }
         if !control.isReady { return (reviewStatusText, AppTheme.Text.secondaryColor) }
         if let comparison = priorComparisonText { return (comparison, AppTheme.Text.primaryColor) }
-        if case .rewind = approval.action {
-            return ("Resets approvals from \(approval.phaseLabel) onward. Existing media is kept.", AppTheme.Text.secondaryColor)
-        }
         return ("Approving makes it the basis for \(nextPhaseLabel).", AppTheme.Text.secondaryColor)
     }
 
@@ -204,11 +199,10 @@ struct GateApprovalCard: View {
 
     private var summary: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-            if case .rewind(_, let phases) = approval.action {
-                Text("The agent proposes revising previously approved work. Continuing will reset these approvals: " + phases.map(PhaseDisplay.label).joined(separator: ", ") + ". Existing artifacts are kept. This does not approve new content or spending.")
+            if let text = approval.reopenSummary {
+                Text(text)
                     .interfaceFont(size: AppTheme.Typography.ui)
                     .fixedSize(horizontal: false, vertical: true)
-                if let reason = approval.notes { Text(reason).fixedSize(horizontal: false, vertical: true) }
             } else {
                 Text("Approve the current \(approval.phaseLabel) as the basis for the next production step. This does not authorize generation costs.")
                     .interfaceFont(size: AppTheme.Typography.ui)
@@ -247,7 +241,7 @@ struct GateApprovalCard: View {
                 .interfaceFont(size: AppTheme.Typography.ui)
                 .foregroundStyle(AppTheme.Text.secondaryColor)
                 .fixedSize(horizontal: false, vertical: true)
-            if let notes = approval.notes?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
+            if !approval.isRewind, let notes = approval.notes?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
                 DisclosureSection(isExpanded: $showsDiagnostics) {
                     Text(notes)
                         .interfaceFont(size: AppTheme.Typography.metadata, design: .monospaced)
@@ -255,7 +249,7 @@ struct GateApprovalCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                 } label: {
-                    Text(approval.isRewind ? "Revision reason" : "Approval notes")
+                    Text("Approval notes")
                         .interfaceFont(size: AppTheme.Typography.ui)
                         .foregroundStyle(AppTheme.Text.tertiaryColor)
                 }

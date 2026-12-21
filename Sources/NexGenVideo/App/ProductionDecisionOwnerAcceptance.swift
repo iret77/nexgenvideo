@@ -113,17 +113,23 @@ enum ProductionDecisionOwnerAcceptance {
                       approval.artifactFingerprint?.matches(dataRoot: root) == true else {
                     throw GateBlocked("The stored approval does not match the shown Treatment.")
                 }
-                let noReason = await context.executor.execute(name: "rewind", args: ["target_phase": "treatment"], origin: .direct)
+                let noReason = await context.executor.execute(name: "rewind", args: ["target_phase": "treatment", "change": "Follow the singer."], origin: .direct)
                 guard noReason.isError, service.pendingGateApproval == nil else { throw GateBlocked("A rewind without a reason reached the user.") }
                 let gatesBefore = try Data(contentsOf: root.appendingPathComponent(PipelineLayout.gatesFile))
-                _ = await context.executor.execute(name: "rewind", args: ["target_phase": "treatment", "reason": "Change the story emphasis."], origin: .direct)
-                try await driver.wait("rewind has its own decision") { service.pendingGateApproval?.isRewind == true }
+                _ = await context.executor.execute(name: "rewind", args: ["target_phase": "treatment", "change": "Follow the singer.", "reason": "Her return needs a clearer setup."], origin: .direct)
+                try await driver.wait("rewind explains both actions and keeps generated media") {
+                    guard service.pendingGateApproval?.isRewind == true, let host = window.contentView else { return false }
+                    let text = WorkspaceUIAcceptance.renderedAccessibilityText(in: host).joined(separator: " ")
+                    return text.contains("Follow the singer.") && text.contains("Her return needs a clearer setup.")
+                        && text.contains("approve Treatment again") && text.contains("Nothing generated is lost.")
+                        && text.contains("Keep Treatment to leave all approvals in place")
+                }
                 try driver.capture("rewind", target: window)
                 try await driver.click("agent.gate.decline", in: window)
                 try await driver.wait("Keep leaves no continuation") { service.pendingGateApproval == nil && !service.hasPendingHostFollowUp }
                 guard try Data(contentsOf: root.appendingPathComponent(PipelineLayout.gatesFile)) == gatesBefore else { throw GateBlocked("Keep reset an approval.") }
                 service.recordUserDirection()
-                _ = await context.executor.execute(name: "rewind", args: ["target_phase": "treatment", "reason": "Check the changed request binding."], origin: .direct)
+                _ = await context.executor.execute(name: "rewind", args: ["target_phase": "treatment", "change": "Start outside the venue.", "reason": "The opening needs a sense of place."], origin: .direct)
                 guard service.pendingGateApproval != nil else { throw GateBlocked("The stale-request fixture has no bound decision.") }
                 try (gatesBefore + Data("\n".utf8)).write(to: root.appendingPathComponent(PipelineLayout.gatesFile))
                 await editor.refreshEngineState()

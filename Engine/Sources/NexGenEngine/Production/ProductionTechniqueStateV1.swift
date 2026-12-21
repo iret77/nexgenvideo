@@ -33,7 +33,7 @@ public enum ProductionTechniqueStatusV1: String, Codable, Sendable {
 
 /// One entry of the technique's approval lineage.
 public struct ProductionTechniqueDecisionV1: Codable, Sendable, Equatable {
-    /// The director's dialog answer the decision was taken from.
+    /// A legacy menu answer or the director's own words requesting a change.
     public struct Answer: Codable, Sendable, Equatable {
         public let sectionID: String
         public let question: String
@@ -58,7 +58,7 @@ public struct ProductionTechniqueDecisionV1: Codable, Sendable, Equatable {
     /// The recommendation's one-sentence reason, or the reason for a change.
     public let reason: String
     public let phase: String
-    public let answer: Answer
+    public let answer: Answer?
     public let recordedAt: String
     /// True when this entry replaced the technique, so prompts compiled before it are stale.
     public let changesTechnique: Bool
@@ -102,14 +102,31 @@ public struct ProductionTechniqueStateV1: Codable, Sendable, Equatable {
                     "recorded for knowledge \(knowledgeRevision.rawValue), but the project is pinned to \(pinned.rawValue)")
         try require(!decisions.isEmpty, "no decision recorded")
         let menu = ProductionTechniqueV1.allCases.map(\.rawValue)
+        var directions: Set<UUID> = []
         for (index, decision) in decisions.enumerated() {
             try require(decision.sequence == index + 1, "the decision lineage is not contiguous")
             try require(!decision.reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             && !decision.phase.isEmpty && !decision.recordedAt.isEmpty,
                         "decision \(decision.sequence) lacks its reason, phase or time")
-            try require(decision.answer.optionIDs.sorted() == menu
-                            && decision.answer.selectedOptionIDs == [decision.technique.rawValue],
-                        "decision \(decision.sequence) does not trace to a menu answer")
+            if let answer = decision.answer {
+                if answer.sectionID.hasPrefix("direction:") {
+                    let messageID = String(answer.sectionID.dropFirst("direction:".count))
+                    guard let id = UUID(uuidString: messageID), directions.insert(id).inserted else {
+                        throw ProductionKnowledgeErrorV1.invalidValue(path: Self.filename, reason: "invalid or repeated director instruction")
+                    }
+                    try require(index > 0 && decision.status == .confirmed && decision.recommended == decision.technique
+                                    && answer.optionIDs.isEmpty && answer.selectedOptionIDs.isEmpty
+                                    && !answer.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                                "decision \(decision.sequence) lacks a new director instruction")
+                } else {
+                    try require(answer.optionIDs.sorted() == menu
+                                    && answer.selectedOptionIDs == [decision.technique.rawValue],
+                                "decision \(decision.sequence) does not trace to a menu answer")
+                }
+            } else {
+                try require(index == 0 && decision.status == .assumed && decision.technique == decision.recommended,
+                            "only the initial recommendation may be recorded without a director answer")
+            }
             guard index > 0 else {
                 try require(!decision.changesTechnique, "the first decision cannot change a technique")
                 continue
@@ -164,7 +181,7 @@ public enum ProductionTechniqueStoreV1 {
         guard try offersMenu(dataRoot: dataRoot) else { return nil }
         guard let technique = try technique(dataRoot: dataRoot) else {
             throw GateBlocked(
-                "This project has no prompting technique yet. Offer it with show_dialog workflowDecision=production_technique before compiling a video prompt."
+                "Read the approved Brief and Production Design and call record_prompt_technique with the pinned recommendation and its reason before compiling. Never ask the user to select a technique."
             )
         }
         return technique
@@ -183,7 +200,7 @@ public enum ProductionTechniqueStoreV1 {
         recommended: ProductionTechniqueV1,
         reason: String,
         phase: String,
-        answer: ProductionTechniqueDecisionV1.Answer,
+        answer: ProductionTechniqueDecisionV1.Answer? = nil,
         dataRoot: URL,
         now: Date = Date()
     ) throws -> ProductionTechniqueDecisionV1 {

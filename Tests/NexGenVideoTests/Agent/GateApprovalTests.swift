@@ -42,6 +42,30 @@ struct GateApprovalTests {
         #expect(GateApproval.isApproval(.pending) == false)
     }
 
+    @Test("Reopen names both actions and only the approvals the host will actually reset")
+    func reopenSummary() throws {
+        let request = try PhaseReopenRequest(change: "Show the street from the doorway.",
+                                             reason: "The audience needs to see where the singer is going.")
+        let approval = GateApproval(phase: "storyboard", reopen: request,
+            action: .rewind(gatesSHA256: "unchanged", phases: ["storyboard", "shot_planning"]))
+        let text = try #require(approval.scoped(to: UUID()).reopenSummary)
+        #expect(text.contains("Show the street from the doorway."))
+        #expect(text.contains("The audience needs to see where the singer is going."))
+        #expect(text.contains("Choose Reopen"))
+        #expect(text.contains("approve Storyboard, Shot Planning again"))
+        #expect(text.contains("Nothing generated is lost."))
+        #expect(text.contains("Keep Storyboard to leave all approvals in place"))
+    }
+
+    @Test("Reopen refuses internal identifiers in either field")
+    func reopenRejectsInternalTerms() {
+        for token in ["location_view_request", "wide.dawn", "beats b1-b9", "step-12", "storyboard v1",
+                      "storyboard/current.yaml", "scene03", "version 2", "  ", String(repeating: "a", count: 101)] {
+            #expect(throws: ToolError.self) { try PhaseReopenRequest(change: token, reason: "The entrance is hidden.") }
+            #expect(throws: ToolError.self) { try PhaseReopenRequest(change: "Show the entrance.", reason: token) }
+        }
+    }
+
     // MARK: - Request / resolve seam
 
     @Test("requestGateApproval returns immediately and leaves one durable card")
@@ -703,7 +727,7 @@ struct GateApprovalTests {
         let editor = EditorViewModel()
         let service = editor.agentService
         let origin = ToolCallOrigin.externalMCP(sessionID: UUID())
-        let approval = GateApproval(phase: "storyboard", notes: "Change the story emphasis",
+        let approval = GateApproval(phase: "storyboard", reopen: try PhaseReopenRequest(change: "Widen the opening shot.", reason: "The doorway is out of frame."),
             action: .rewind(gatesSHA256: "unchanged", phases: ["storyboard", "bible"]),
             sourceToolName: ToolName.rewind.rawValue)
         let first = try service.requestGateApproval(approval, origin: origin)

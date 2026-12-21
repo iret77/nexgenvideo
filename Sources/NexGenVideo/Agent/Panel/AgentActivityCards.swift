@@ -46,7 +46,7 @@ struct AgentActivityTabBar: View {
                 .accessibilityLabel(tab.title)
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .background {
-                    if WorkspaceUIAcceptance.isRequested || ChatHangReplay.isRequested {
+                    if WorkspaceUIAcceptance.isRequested || MusicvideoHostFlowAcceptance.isRequested || ChatHangReplay.isRequested {
                         AppRelaunchClickProbe(identifier: tab.probe, acceptanceState: true,
                             acceptanceText: selected ? "selected" : nil)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
