@@ -45,30 +45,41 @@ enum PipelineFrameContinuity {
 
     // MARK: - State sheets
 
-    /// A shot that changes a state plans the sheets of both; each boundary frame uses only the state it shows.
+    /// A shot plans the sheets of everything it shows; each boundary frame uses only what that boundary shows.
     static func shownAtBoundary(_ bindings: [FrameReferenceBindingV1], row: ContinuityRowV1, role: String,
                                 canon: ContinuityCanonV1) -> [FrameReferenceBindingV1] {
         let shown = row.appearances(role: role)
-        let other = row.appearances(role: role == "end" ? "start" : "end").filter { item in
-            shown.contains { $0.entityID == item.entityID && $0.shownEntityID != item.shownEntityID }
-        }
+        let visible = Set(shown.map(\.shownEntityID))
         // A derived state may list the base sheet as an inherited reference; only its own sheets prove it.
-        let own = Set(shown.flatMap { Array(canon.sheets(of: $0.shownEntityID).values) })
-        let excluded = Set(other.flatMap { Array(canon.sheets(of: $0.shownEntityID).values) + canon.referenceImages(of: $0.shownEntityID) })
-            .subtracting(own)
+        let own = Set(shown.flatMap { item in
+            Array(canon.sheets(of: item.shownEntityID).values) + (item.stateID == nil ? canon.referenceImages(of: item.shownEntityID) : [])
+        })
+        let excluded = Set((row.shows + row.ends).filter { !visible.contains($0.shownEntityID) }.flatMap {
+            Array(canon.sheets(of: $0.shownEntityID).values) + canon.referenceImages(of: $0.shownEntityID)
+        }).subtracting(own)
         return bindings.filter { !excluded.contains($0.path) }
     }
 
-    /// Adds the sheet of every shown state that no planned reference carries yet.
-    static func stateSheets(_ requirements: PipelineContinuityRequirements, canon: ContinuityCanonV1,
-                            planned: [FrameReferenceBindingV1]) -> [FrameReferenceBindingV1] {
-        requirements.subjects.filter(\.isStateSheet).enumerated().compactMap { offset, subject -> FrameReferenceBindingV1? in
+    /// Every shown state keeps its sheet as a required reference: a missing one is added, an optional one is raised.
+    static func requiringStateSheets(_ requirements: PipelineContinuityRequirements, canon: ContinuityCanonV1,
+                                     planned: [FrameReferenceBindingV1]) -> [FrameReferenceBindingV1] {
+        var out = planned
+        for subject in requirements.subjects where subject.isStateSheet {
             let paths = Set(canon.sheets(of: subject.shownEntityID).values)
-            guard !planned.contains(where: { paths.contains($0.path) }) else { return nil }
-            return .init(path: subject.path, sha256: subject.sha256, role: stateSheetRole, entityID: subject.shownEntityID,
-                viewID: subject.viewID, purpose: "Exact state of \(canon.name(of: subject.entityID)) in this frame.",
-                requirementIDs: ["state-sheet-" + subject.shownEntityID], isRequired: true, priority: planned.count + offset)
+            guard !out.contains(where: { $0.isRequired && paths.contains($0.path) }) else { continue }
+            let id = "state-sheet-" + subject.shownEntityID
+            let purpose = "Exact state of \(canon.name(of: subject.entityID)) in this frame."
+            if let index = out.firstIndex(where: { paths.contains($0.path) }) {
+                let value = out[index]
+                out[index] = .init(path: value.path, sha256: value.sha256, role: stateSheetRole, entityID: subject.shownEntityID,
+                    viewID: value.viewID, purpose: purpose + " " + value.purpose, requirementIDs: value.requirementIDs + [id],
+                    isRequired: true, priority: value.priority)
+            } else {
+                out.append(.init(path: subject.path, sha256: subject.sha256, role: stateSheetRole, entityID: subject.shownEntityID,
+                    viewID: subject.viewID, purpose: purpose, requirementIDs: [id], isRequired: true, priority: out.count))
+            }
         }
+        return out
     }
 
     // MARK: - Earlier approved frames
@@ -102,7 +113,16 @@ enum PipelineFrameContinuity {
             let kept = same(predecessor), differs = changed(predecessor)
             if !kept.isEmpty {
                 covered = Set(kept.map(\.entityID))
+                let visible = byShot[predecessor.shotID]?.appearances(role: predecessor.role) ?? []
+                let moved = kept.filter { item in
+                    guard item.kind == .prop, let before = visible.first(where: { $0.entityID == item.entityID }) else { return false }
+                    return canon.holder(of: before) != canon.holder(of: item) || before.holding != item.holding
+                }
                 var purpose = "Earlier approved frame: keep " + kept.map { canon.name(of: $0.shownEntityID) }.joined(separator: ", ") + " exactly as shown here"
+                if !moved.isEmpty {
+                    purpose += ", but only the look of " + moved.map { canon.name(of: $0.shownEntityID) }.joined(separator: ", ")
+                        + ", because who holds it has changed"
+                }
                 purpose += differs.isEmpty ? "." : "; take " + differs.map { canon.name(of: $0.shownEntityID) }.joined(separator: ", ")
                     + " from its own state sheet, because its state is different now."
                 let entity = kept.first { $0.kind != .location } ?? kept[0]

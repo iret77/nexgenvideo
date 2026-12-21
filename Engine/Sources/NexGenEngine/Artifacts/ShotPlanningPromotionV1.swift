@@ -177,6 +177,9 @@ public enum ShotPlanningPromotionValidatorV1 {
                                     bible: Bible, source: CanonicalArtifactReferenceV1? = nil) throws {
         try PlanningValidation.require(asset.approval == .approved, "promotion.actualApprovedAsset")
         try PlanningSpatialAssetV1.requireObligationPurpose(obligation, asset: asset)
+        if obligation.id.hasPrefix(ContinuityLedgerV1.obligationPrefix) {
+            try PlanningValidation.require((asset.stateID ?? asset.entityID) == obligation.subject, "promotion.exactContinuityEntity")
+        }
         switch obligation.kind {
         case .sourceFootage:
             try PlanningValidation.require(asset.modality == .video && (source.map {

@@ -46,18 +46,18 @@ struct PipelineContinuityTests {
     }
 
     /// Shot 1 is approved; shot 2 shows the same courier and kitchen, a new holder and the torn parcel.
-    private func handoverBindings() throws -> [FrameReferenceBindingV1] {
+    private func handoverBindings(extra: [FrameReferenceBindingV1] = []) throws -> [FrameReferenceBindingV1] {
         let planned = [binding("mara", path: "bible/mara/front.png"), binding("jon", path: "bible/jon/front.png")]
         let sheet = PipelineContinuityRequirements.Subject(kind: .prop, entityID: "parcel", shownEntityID: "parcel_torn", holderEntityID: "jon",
             isStateSheet: true, viewID: "front", path: "bible/parcel-torn/front.png", sha256: String(repeating: "b", count: 64))
-        let sheets = PipelineFrameContinuity.stateSheets(.init(isEnforced: true, stateText: "", subjects: [sheet], predecessor: nil),
-            canon: try canon(), planned: planned)
+        let bound = PipelineFrameContinuity.requiringStateSheets(.init(isEnforced: true, stateText: "", subjects: [sheet], predecessor: nil),
+            canon: try canon(), planned: planned + extra)
         let anchors = PipelineFrameContinuity.anchors(shotID: "shot-2", role: "start", rows: [opening("shot-1"), handedOver("shot-2")],
-            order: ["shot-1", "shot-2"], predecessorShotID: "shot-1", canon: try canon(), planned: planned + sheets) { shotID, role in
+            order: ["shot-1", "shot-2"], predecessorShotID: "shot-1", canon: try canon(), planned: bound) { shotID, role in
                 shotID == "shot-1" && role == "start"
                     ? Frame(shotID: shotID, role: role, path: "frames/shot-1.png", sha256: String(repeating: "c", count: 64)) : nil
             }
-        return planned + sheets + anchors
+        return bound + anchors
     }
 
     @Test func handoverFrameCarriesStateSheetAndPredecessorWithinTheBudget() throws {
@@ -81,6 +81,40 @@ struct PipelineContinuityTests {
         #expect(overBudget.optionalDrops.map(\.path) == ["frames/shot-1.png"])
     }
 
+    @Test func anOptionalReferenceToTheStateSheetBecomesRequired() throws {
+        let look = binding("", path: "bible/parcel-torn/front.png", required: false, role: "look")
+        let plan = PipelineFrameContinuity.plan(shotID: "shot-2", capacity: 2, bindings: try handoverBindings(extra: [look]), deficits: [])
+        #expect(!plan.isExecutable)
+        #expect(plan.deficits.first?.requirementID.contains("state-sheet-parcel_torn") == true)
+        #expect(plan.optionalDrops.allSatisfy { $0.path != "bible/parcel-torn/front.png" })
+    }
+
+    @Test func thePredecessorKeepsOnlyTheLookOfAPropWithANewHolder() throws {
+        let passed = ContinuityRowV1(targetID: "shot-2", shows: [.init(kind: .character, entityID: "jon"),
+            .init(kind: .prop, entityID: "parcel", stateID: "parcel", holderEntityID: "jon", holding: .held)])
+        let anchors = PipelineFrameContinuity.anchors(shotID: "shot-2", role: "start", rows: [opening("shot-1"), passed], order: ["shot-1", "shot-2"],
+            predecessorShotID: "shot-1", canon: try canon(), planned: []) { shotID, role in
+                shotID == "shot-1" && role == "start" ? Frame(shotID: shotID, role: role, path: "frames/shot-1.png", sha256: "") : nil
+            }
+        #expect(anchors.first?.purpose.contains("only the look of Parcel") == true)
+    }
+
+    @Test func theShotListNamesTheStateOfEachBoundary() throws {
+        let row = ContinuityRowV1(targetID: "shot-1", shows: opening("shot-1").shows, ends: [handedOver("shot-1").shows[3]])
+        func shot(start: String, end: String, blocking: String = "mara") -> ExecutionShotV1 {
+            .init(id: "shot-1", sourceMode: .generated, startState: .init(summary: "Start", entityStateIDs: [start]),
+                endState: .init(summary: "End", entityStateIDs: [end]), primaryAction: "Jon takes the parcel.",
+                camera: .init(movementID: "static", framingID: "wide"), blocking: [.init(entityID: blocking, relation: "at the table")],
+                renderability: .green, acceptance: [])
+        }
+        func deficits(_ value: ExecutionShotV1) throws -> [String?] {
+            PipelineContinuityStore.planDeficits(shot: value, rows: [row], canon: try canon()).map(\.entityID)
+        }
+        #expect(try deficits(shot(start: "parcel", end: "parcel_torn")).isEmpty)
+        #expect(try deficits(shot(start: "parcel_torn", end: "parcel")) == ["parcel_torn", "parcel"])
+        #expect(try deficits(shot(start: "parcel", end: "parcel_torn", blocking: "jon")) == ["jon"])
+    }
+
     @Test func aFrameOfAnotherPropStateNeverBecomesAnIdentityAnchor() throws {
         let rows = [opening("shot-1"), handedOver("shot-2"), opening("shot-3"), handedOver("shot-4")]
         let anchors = PipelineFrameContinuity.anchors(shotID: "shot-4", role: "start", rows: rows, order: rows.map(\.targetID),
@@ -99,6 +133,9 @@ struct PipelineContinuityTests {
         let end = PipelineFrameContinuity.shownAtBoundary(bindings, row: row, role: "end", canon: try canon())
         #expect(start.map(\.path) == ["bible/mara/front.png", "bible/parcel/front.png"])
         #expect(end.map(\.path) == ["bible/mara/front.png", "bible/parcel-torn/front.png"])
+        let arrival = ContinuityRowV1(targetID: "shot-1", shows: [.init(kind: .character, entityID: "mara")], ends: [handedOver("shot-1").shows[3]])
+        let empty = PipelineFrameContinuity.shownAtBoundary(bindings, row: arrival, role: "start", canon: try canon())
+        #expect(empty.map(\.path) == ["bible/mara/front.png"])
     }
 
     @Test func rowsSurfaceAsRequiredObligationsWithoutDuplicates() {
@@ -121,9 +158,8 @@ struct PipelineContinuityTests {
                 framing: .init(scale: "wide", composition: "center", cameraView: "frontal"),
                 moments: moments.enumerated().map { .init(id: $1.0, offsetTicks: Int64($0), intent: $1.1) })
         }
-        let before = [shot("a", [("m1", "Mara enters."), ("m2", "Jon takes the parcel.")])]
         let after = [shot("a", [("m1", "Mara enters."), ("m4", "Mara waits.")]), shot("b", [("m3", "Jon takes the parcel.")])]
-        let rows = PipelineContinuityStore.carriedRows([opening("m1"), handedOver("m2")], from: before, to: after)
+        let rows = PipelineContinuityStore.carriedRows([opening("m1"), handedOver("m2")], origins: ["m3": "m2"], to: after)
         #expect(rows == [opening("m1"), .init(targetID: "m4", shows: opening("m1").shows), handedOver("m3")])
     }
 
@@ -157,6 +193,10 @@ struct PipelineContinuityTests {
         // Rows survive a revision that does not mention them.
         let kept = try write(nil, board: complete, in: context)
         #expect(try PipelineContinuityStore.storyboardRows(kept.timing, dataRoot: root) == [opening("moment-1"), handedOver("moment-2")])
+
+        // A sketch keeps proving the state it was made for.
+        let sketched = try await ProductionPlanningAcceptanceFixture.attachSketches(in: context)
+        #expect(throws: GateBlocked.self) { try write([opening("moment-1"), opening("moment-2")], board: sketched, in: context) }
 
         #expect(throws: GateBlocked.self) { try PipelineContinuityStore.requirements(for: .moment("moment-2"), dataRoot: root) }
         try saveBible(tornSheets: [:], project: complete.storyboard.header.projectID, root: root)

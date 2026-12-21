@@ -105,8 +105,15 @@ enum ProductionBlockoutRecoveryAcceptance {
             let restoredSHA = try FileDigest.sha256(of: receiptURL)
             guard restoredSHA == ref.sha256 else { throw failed("The original blockout receipt bytes were not restored before Undo.") }
             try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
+            // Undo republishes the same continuity rows under its own revision.
+            let undoRevision = removed.draft.header.revision + 1
+            let ledger = try PipelineContinuityStore.ledgerFile(.shotPlanning, supplied: nil,
+                previous: PipelineContinuityStore.shotRows(prior.draft, dataRoot: root), targetIDs: prior.draft.shots.map(\.shotID),
+                projectID: prior.draft.header.projectID, revision: undoRevision, required: false)
+            let priorLedger = ContinuityLedgerV1.versionPath(.shotPlanning, revision: prior.draft.header.revision)
+            let undoInputs = prior.draft.header.inputs.filter { $0.path != priorLedger } + (ledger.map { [$0.reference] } ?? [])
             let expectedUndo = try PlanningWriterIO.json(ShotPlanningDraftV1(header: .init(projectID: prior.draft.header.projectID,
-                revision: removed.draft.header.revision + 1, origin: .userRevision, inputs: prior.draft.header.inputs),
+                revision: undoRevision, origin: .userRevision, inputs: undoInputs),
                 storyboardRevision: prior.draft.storyboardRevision, shots: prior.draft.shots))
             try await driver.wait("native Undo restored exact canonical bytes") {
                 (try? Data(contentsOf: ProjectLocalFile.resolve(ShotPlanningDraftV1.currentPath, dataRoot: root))) == expectedUndo

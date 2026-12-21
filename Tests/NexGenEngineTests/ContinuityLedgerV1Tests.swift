@@ -84,6 +84,32 @@ struct ContinuityLedgerV1Tests {
         #expect(codes([held], target: "shot-1", canon: try canon()) == [.unknownHolder])
     }
 
+    @Test func aPropVariantIsAStateOnlyWithItsStructuredDeclaration() throws {
+        let undeclared = ContinuityCanonV1(bible: try bible(), variants: variants)
+        let row = ContinuityRowV1(targetID: "shot-1", shows: [.init(kind: .prop, entityID: "parcel", stateID: "parcel_torn")])
+        #expect(codes([row], target: "shot-1", canon: undeclared) == [.unknownState])
+        #expect(codes([row], target: "shot-1", canon: try canon()).isEmpty)
+    }
+
+    @Test func aMomentRowIsStoredWithoutShotOnlyFields() throws {
+        let row = ContinuityRowV1(targetID: "moment-1", shows: [])
+        let object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(row)) as? [String: Any])
+        #expect(Set(object.keys) == ["targetID", "shows"])
+        #expect(try JSONDecoder().decode(ContinuityRowV1.self, from: JSONEncoder().encode(handedOver(changes: [tear]))) == handedOver(changes: [tear]))
+    }
+
+    @Test func aDerivedObligationAcceptsOnlyItsExactEntity() throws {
+        func asset(_ entityID: String, _ path: String) -> AssetGraphNodeV1 {
+            .init(id: "asset-" + entityID, version: 1, path: path, sha256: String(repeating: "a", count: 64), modality: .image, entityID: entityID,
+                approval: .approved, provenance: .init(kindID: "core.planning-asset", recordedAt: "2026-12-21T00:00:00Z"), allowedUseIDs: [])
+        }
+        let obligation = ShotPlanningDraftV1.Obligation(id: "continuity.mara", kind: .characterIdentity, subject: "mara", requirement: "Show mara.", required: true)
+        try ShotPlanningPromotionValidatorV1.requireAsset(asset("mara", "bible/mara/front.png"), for: obligation, bible: try bible())
+        #expect(throws: (any Error).self) {
+            try ShotPlanningPromotionValidatorV1.requireAsset(asset("jon", "bible/jon/front.png"), for: obligation, bible: try bible())
+        }
+    }
+
     @Test func unexplainedChangeIsRefusedBeforeTheBibleExists() {
         let planned = ContinuityCanonV1(bible: nil)
         #expect(codes([opening, handedOver()], target: "shot-2", canon: planned) == [.stateChangeWithoutCause, .holderChangeWithoutCause])
@@ -92,14 +118,16 @@ struct ContinuityLedgerV1Tests {
 
     @Test func theNextShotContinuesTheEndStateOfItsPredecessor() throws {
         let torn = Appearance(kind: .prop, entityID: "parcel", stateID: "parcel_torn", holderEntityID: "mara", holding: .held)
-        let inShot = ContinuityRowV1(targetID: "shot-2", shows: opening.shows, changes: [tear], ends: [torn])
+        let inside = ContinuityRowV1.Change(entityID: "parcel", causeBeatID: "beat-tear", reason: "Mara rips it open.", at: .end)
+        let inShot = ContinuityRowV1(targetID: "shot-2", shows: opening.shows, changes: [inside], ends: [torn])
         let after = ContinuityRowV1(targetID: "shot-3", shows: [torn])
         let rows = [opening, inShot, after]
         #expect(codes(rows, target: "shot-2", canon: try canon()).isEmpty)
         #expect(codes(rows, target: "shot-3", canon: try canon()).isEmpty)
         let reverted = ContinuityRowV1(targetID: "shot-3", shows: opening.shows)
         #expect(codes([opening, inShot, reverted], target: "shot-3", canon: try canon()) == [.stateChangeWithoutCause])
-        let unexplained = ContinuityRowV1(targetID: "shot-2", shows: opening.shows, ends: [torn])
+        // A cause for the step into the shot does not explain a second change inside it.
+        let unexplained = ContinuityRowV1(targetID: "shot-2", shows: opening.shows, changes: [tear], ends: [torn])
         #expect(codes([opening, unexplained], target: "shot-2", canon: try canon()) == [.stateChangeWithoutCause])
     }
 

@@ -58,6 +58,8 @@ enum PipelineStoryboardEditor {
         let state: State
         let identities: [PipelineStoryboardBundleWriter.NativeShotIdentity]
         let assignments: [Assignment]
+        /// Reissued moment IDs and the moment each one copies.
+        var momentOrigins: [String: String] = [:]
     }
 
     @MainActor private final class Session {
@@ -73,7 +75,9 @@ enum PipelineStoryboardEditor {
                       editor.openWorkingCopyKey == self.key,
                       editor.openWorkingCopyGeneration == self.generation else { throw changed() }
                 let (_, after) = try await withCurrent(editor: editor, expectedFingerprint: expected.fingerprint) { current, access in
-                    try publish(restoration(restorableState(desired), identity: current.identity), current: current, access: access)
+                    let plan = try restoration(restorableState(desired), identity: current.identity)
+                    return try publish(plan, current: current, access: access,
+                        continuity: PipelineContinuityStore.restoredRows(desired.timing, as: plan.state.timing, dataRoot: access.dataRoot))
                 }
                 self.fingerprint = after.fingerprint
                 return after
@@ -105,7 +109,10 @@ enum PipelineStoryboardEditor {
             didCommit: { before, after in record(before: before, after: after, session: session, name: actionName(command)) }) { current, access in
             let plan = try preview(command, state: State(current))
             guard plan.state != State(current) || !plan.assignments.isEmpty else { return current }
-            let after = try publish(plan, current: current, access: access)
+            let after = try publish(plan, current: current, access: access,
+                continuity: PipelineContinuityStore.storyboardRows(current.timing, dataRoot: access.dataRoot).map {
+                    PipelineContinuityStore.carriedRows($0, origins: plan.momentOrigins, to: plan.state.timing.shots)
+                })
             if let filmFlow { try filmFlow.record(phase: "storyboard", outputs: FilmFlowAdoption.storyboardOutputs(after), dataRoot: access.dataRoot) }
             return after
         }
@@ -171,6 +178,12 @@ enum PipelineStoryboardEditor {
             guard let index = shots.firstIndex(where: { $0.id == id }) else { throw EditError(message: "Select a current Storyboard shot.") }
             return index
         }
+        var origins: [String: String] = [:]
+        func renewed(_ moment: StoryboardTimingV1.Moment, offset: Int64) -> StoryboardTimingV1.Moment {
+            let copy = newMoment(moment, offset: offset)
+            origins[copy.id] = moment.id
+            return copy
+        }
         func allocate() -> String {
             let identity = PipelineStoryboardBundleWriter.allocateNativeShotIdentity()
             identities.append(identity)
@@ -190,7 +203,7 @@ enum PipelineStoryboardEditor {
             guard state.timing.mode != .multicam else { throw EditError(message: "Add a distinct camera source instead of duplicating a full-song camera.") }
             let duplicate = StoryboardTimingV1.PlannedShot(id: allocate(), primaryStepID: source.primaryStepID,
                 additionalStepIDs: source.additionalStepIDs, startTicks: start, durationTicks: source.durationTicks,
-                framing: source.framing, moments: source.moments.map { newMoment($0, offset: $0.offsetTicks) })
+                framing: source.framing, moments: source.moments.map { renewed($0, offset: $0.offsetTicks) })
             shots.insert(duplicate, at: try index(id) + 1)
             shots = chronological(shots)
         case .split(let id, let offset):
@@ -202,8 +215,8 @@ enum PipelineStoryboardEditor {
             let tail = source.moments.filter { $0.offsetTicks >= offset }
             let active = source.moments.last { $0.offsetTicks <= offset }
             guard let active else { throw EditError(message: "The shot needs a starting sketch moment before it can be split.") }
-            var moments = tail.map { newMoment($0, offset: $0.offsetTicks - offset) }
-            if moments.first?.offsetTicks != 0 { moments.insert(newMoment(active, offset: 0), at: 0) }
+            var moments = tail.map { renewed($0, offset: $0.offsetTicks - offset) }
+            if moments.first?.offsetTicks != 0 { moments.insert(renewed(active, offset: 0), at: 0) }
             let second = StoryboardTimingV1.PlannedShot(id: allocate(), primaryStepID: source.primaryStepID,
                 additionalStepIDs: source.additionalStepIDs, startTicks: try sum(source.startTicks, offset),
                 durationTicks: source.durationTicks - offset, framing: source.framing, moments: moments)
@@ -230,7 +243,7 @@ enum PipelineStoryboardEditor {
             shots[position] = .init(id: changesIdentity ? allocate() : source.id, primaryStepID: primary,
                 additionalStepIDs: additional, startTicks: source.startTicks, durationTicks: source.durationTicks,
                 cameraID: source.cameraID, framing: source.framing, moments: source.moments.map {
-                    changesIdentity ? newMoment($0, offset: $0.offsetTicks) : withoutImage($0)
+                    changesIdentity ? renewed($0, offset: $0.offsetTicks) : withoutImage($0)
                 })
         case .replaceStep(let replacement, let binding):
             guard let position = state.steps.firstIndex(where: { $0.id == replacement.id }), binding.stepID == replacement.id,
@@ -246,7 +259,7 @@ enum PipelineStoryboardEditor {
                     return .init(id: changesIdentity ? allocate() : shot.id, primaryStepID: shot.primaryStepID,
                         additionalStepIDs: shot.additionalStepIDs, startTicks: shot.startTicks, durationTicks: shot.durationTicks,
                         cameraID: shot.cameraID, framing: shot.framing, moments: shot.moments.map {
-                            changesIdentity ? newMoment($0, offset: $0.offsetTicks) : withoutImage($0)
+                            changesIdentity ? renewed($0, offset: $0.offsetTicks) : withoutImage($0)
                         })
                 }
             }
@@ -305,11 +318,11 @@ enum PipelineStoryboardEditor {
         }
         state.timing = timing(state.timing, shots: shots)
         try validateEdits(state)
-        return Plan(state: state, identities: identities, assignments: assignments)
+        return Plan(state: state, identities: identities, assignments: assignments, momentOrigins: origins)
     }
 
     nonisolated private static func publish(_ plan: Plan, current: StoryboardBundleSnapshot,
-                                access: PipelinePlanningWriteAccess) throws -> StoryboardBundleSnapshot {
+                                access: PipelinePlanningWriteAccess, continuity: [ContinuityRowV1]?) throws -> StoryboardBundleSnapshot {
         var state = plan.state
         var prepared: [PipelineStoryboardImageReassignment.Prepared] = []
         var shots = state.timing.shots
@@ -330,7 +343,7 @@ enum PipelineStoryboardEditor {
             rangeDurationTicks: state.timing.rangeDurationTicks, audio: state.timing.audio, shots: shots.map {
                 .init(id: $0.id, primaryStepID: $0.primaryStepID, additionalStepIDs: $0.additionalStepIDs,
                       startTicks: $0.startTicks, durationTicks: $0.durationTicks, cameraID: $0.cameraID, framing: $0.framing, moments: $0.moments)
-            })
+            }, continuity: continuity)
         return try PipelineStoryboardBundleWriter.write(proposal, origin: .userRevision, access: access,
             nativeIdentities: plan.identities, nativeReassignments: prepared)
     }
