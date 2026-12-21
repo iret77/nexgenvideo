@@ -139,10 +139,33 @@ struct StoryboardSketchRequestTests {
         #expect(settled.pronouns == ["bea": "she"])
     }
 
-    @Test func aMomentThatShowsWhatTheBibleExcludesIsReported() throws {
+    @Test func aPronounAfterTwoPossibleNamesIsNeverGuessed() throws {
+        let both = try Bible(project: "demo", generated: "2026-12-21", generator: "test", characters: [
+            try .init(id: "ada", name: "Ada", visualPrompt: "old lady", referenceImages: ["a.png"]),
+            try .init(id: "bea", name: "Bea", visualPrompt: "young woman", referenceImages: ["b.png"]),
+        ])
+        let beats = [Beat(id: "m1", scene: "s1", action: "Ada waves", intent: "Ada and Bea stand together. She waves")]
+        let rows = [ContinuityRowV1(targetID: "m1", shows: [.init(kind: .character, entityID: "ada"), .init(kind: .character, entityID: "bea")])]
+        for value in [moments(beats, bible: both, rows: rows), moments(beats, bible: both)] {
+            #expect(value.first?.issues.contains { $0.contains("Ada or Bea") } == true)
+        }
+    }
+
+    @Test func anExclusionTheMomentMentionsIsNamedForACheck() throws {
         let bible = try bible(rexAppearance: "brown cartoon dog, no gloves")
-        #expect(Context.contradictions(try moment("Rex wears gloves", action: "Rex waits", bible: bible)).count == 1)
-        #expect(Context.contradictions(try moment("Cleo wears gloves, Rex waits", action: "Rex waits", bible: bible)).isEmpty)
+        #expect(Context.mentionedExclusions(try moment("Rex, wearing gloves, waves", action: "Rex waits", bible: bible)) == ["Rex: no gloves"])
+        #expect(Context.mentionedExclusions(try moment("Rex waves", action: "Rex waits", bible: bible)).isEmpty)
+    }
+
+    @Test func theShortestWordingStillNamesCastAndPlaceWithinRunwaysLimit() async throws {
+        let value = try moment("Cleo and Rex walk past the saloon at noon", action: "Cleo and Rex walk", bible: bible())
+        let framing = StoryboardTimingV1.FramingIntent(scale: "wide", composition: "both figures left of centre", cameraView: "eye level, static")
+        let references = StoryboardSketchReferences.plan(shotID: "shot-1", wanted: [binding("cleo.png", role: "character", name: "Cleo"),
+            binding("rex.png", role: "character", name: "Rex"), binding("street.png", role: "location", name: "Main Street")], capacity: 3)
+        let compiled = try await PromptCompiler.compile(intent: "Cleo and Rex walk past the saloon at noon", modelId: "runway/gen4_image",
+            modality: .image, editor: nil, setting: Context.setting(value, framing: framing, hasReferences: true, detail: .names),
+            style: String(repeating: "layered haze ", count: 45), medium: "Storyboard sketch.", referencePlan: references)
+        #expect(compiled.text.contains("Location: Main Street") && compiled.text.contains("In frame: Rex"))
     }
 
     // MARK: - Compiled prompt
@@ -372,6 +395,12 @@ struct StoryboardSketchRequestTests {
                 "compileToken": try #require(value["compileToken"]), "shotId": "none", "aspectRatio": "16:9", "numImages": 1,
                 "storyboardCompileReceipt": try #require(value["storyboardCompileReceipt"])]])
         }
+        let single = await executor.execute(name: "prepare_generation_batch",
+            args: ["requestID": UUID().uuidString, "items": [once[0]]], origin: origin)
+        #expect(!single.isError, "\(ToolHarness.textOf(single))")
+        #expect(service.oneTimeModelChoices.first?.reservedBy != nil)
+        editor.generationBatchCoordinator.decline(editor: editor)
+        #expect(service.oneTimeModelChoices.first?.reservedBy == nil)
         let both = await executor.execute(name: "prepare_generation_batch", args: ["requestID": UUID().uuidString, "items": once], origin: origin)
         #expect(both.isError)
         #expect(ToolHarness.textOf(both).contains("covers one sketch"))
@@ -412,11 +441,11 @@ struct StoryboardSketchRequestTests {
         #expect(item.package.payload.references.map(\.sourceSHA256) == [sketch.sha256])
         try await item.package.requireCurrentContext(editor: editor)
 
-        // An approved request is not sent once its earlier sketch was replaced.
+        // A prepared request is not sent once its earlier sketch was replaced.
+        editor.generationBatchCoordinator.decline(editor: editor)
         try Fixture.imageBytes(index: 1).write(to: image)
         _ = try await PipelineStoryboardEditor.attachImage(from: image, shotID: shot.id, momentID: "moment-1",
             expectedFingerprint: board.fingerprint, editor: editor)
         await #expect(throws: (any Error).self) { try await item.package.requireCurrentContext(editor: editor) }
-        editor.generationBatchCoordinator.decline(editor: editor)
     }
 }

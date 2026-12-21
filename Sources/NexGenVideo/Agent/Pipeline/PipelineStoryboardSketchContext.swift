@@ -221,11 +221,11 @@ enum StoryboardSketchContext {
                 if let id = meant[slot.moment.id]?[pronouns[0]] {
                     if let entity = value.cast.first(where: { $0.id == id }) { value.pronouns[entity.id] = pronouns[0] }
                     else { value.issues.append("“\(pronouns[0])” is set to \(id), which this moment does not show.") }
-                } else if let before = named.last(where: { $0.position < position }) {
-                    value.pronouns[before.entity.id] = pronouns[0]
                 } else if fits.count == 1 {
                     value.pronouns[fits[0].id] = pronouns[0]
-                } else if acting.count == 1 {
+                } else if named.count == 1, let only = named.first, only.position < position {
+                    value.pronouns[only.entity.id] = pronouns[0]
+                } else if named.isEmpty, acting.count == 1 {
                     value.pronouns[acting[0].id] = pronouns[0]
                 } else if fits.isEmpty {
                     value.notes.append("“\(pronouns[0])” matches no character of the moment's continuity row.")
@@ -296,7 +296,12 @@ enum StoryboardSketchContext {
                 continue
             }
             let fits: (Entity) -> Bool = { self.gender($0) == nil || self.gender($0) == gender }
-            if let antecedent = named.last(where: { $0.position < position && fits($0.entity) }) {
+            let before = named.filter { $0.position < position && fits($0.entity) }
+            if before.count > 1 {
+                value.issues.append("“\(pronouns[0])” could be " + before.map(\.entity.name).joined(separator: " or ") + ".")
+                continue
+            }
+            if let antecedent = before.first {
                 value.pronouns[antecedent.entity.id] = pronouns[0]
                 continue
             }
@@ -366,34 +371,40 @@ enum StoryboardSketchContext {
     // MARK: - Prompt text
 
     enum Detail: Int, CaseIterable, Sendable {
-        case full, compact, minimal
+        /// `names` leaves the look of cast, place and props to the attached images.
+        case full, compact, minimal, names
 
         var limit: Int? {
             switch self {
             case .full: nil
             case .compact: 160
             case .minimal: 60
+            case .names: 0
             }
         }
     }
 
     /// The setting block of the compiled prompt: place and era, everyone in frame with their appearance, props, framing.
     static func setting(_ moment: Moment, framing: StoryboardTimingV1.FramingIntent, look: String = "",
-                        detail: Detail = .full) -> String {
+                        hasReferences: Bool = false, detail: Detail = .full) -> String {
         var parts: [String] = []
         if let location = moment.location { parts.append("Location: " + description(location, detail: detail)) }
         for entity in moment.cast {
             let pronoun = moment.pronouns[entity.id].map { " (“\($0)”)" } ?? ""
             parts.append("In frame: " + description(entity, pronoun: pronoun, detail: detail))
         }
-        for prop in moment.props { parts.append("Prop: " + description(prop, detail: detail)) }
+        for prop in moment.props where detail != .names { parts.append("Prop: " + description(prop, detail: detail)) }
         if !moment.stateText.isEmpty { parts.append("Continuity: " + shortened(moment.stateText, detail: .full)) }
-        if !look.isEmpty { parts.append("Project look: " + shortened(look, detail: detail)) }
+        if !look.isEmpty, detail != .names { parts.append("Project look: " + shortened(look, detail: detail)) }
+        if hasReferences, detail != .names {
+            parts.append("Match each reference image; keep the props, positions and light of a previous sketch. Output one single full-frame image")
+        }
         parts.append("Framing: " + [framing.scale, framing.composition, framing.cameraView].joined(separator: "; "))
         return parts.map(sentence).joined(separator: " ")
     }
 
     private static func description(_ entity: Entity, pronoun: String = "", detail: Detail) -> String {
+        if detail == .names { return entity.name + pronoun }
         func shown(_ text: String) -> String { shortened(clauses(text).shown.joined(separator: ", "), detail: detail) }
         var facts = [shown(entity.appearance), shown(entity.trait)]
         if detail == .full {
@@ -410,21 +421,14 @@ enum StoryboardSketchContext {
         }
     }
 
-    /// Exclusions of a cast member that the moment's own words show.
-    static func contradictions(_ moment: Moment) -> [String] {
-        let names = moment.cast + moment.props
+    /// Exclusions whose words also appear in the moment or its prop states. Text alone cannot tell who is meant, so
+    /// they are named for a check, never decided here.
+    static func mentionedExclusions(_ moment: Moment) -> [String] {
         let statements = (moment.text + ". " + moment.stateText).components(separatedBy: CharacterSet(charactersIn: ".;,\n")).map(words)
-        return names.flatMap { entity -> [String] in
-            let subject = words(entity.name)
-            let excluded = ([entity.appearance, entity.trait] + Array(entity.attributes.values)).flatMap { clauses($0).excluded }
-            return excluded.filter { phrase in
-                let forbidden = words(phrase).filter { !negations.contains($0) && !articles.contains($0) }
-                return !forbidden.isEmpty && statements.contains { statement in
-                    let isSubject = contains(statement, subject)
-                        || moment.pronouns[entity.id].map { statement.contains($0) } == true
-                    return isSubject && contains(statement, forbidden) && negations.isDisjoint(with: statement)
-                }
-            }.map { "\(entity.name): the Bible says “\($0)”" }
+        return exclusions(moment).filter { item in
+            let phrase = item.components(separatedBy: ": ").dropFirst().joined(separator: ": ")
+            let named = words(phrase).filter { !negations.contains($0) && !articles.contains($0) }
+            return !named.isEmpty && statements.contains { contains($0, named) }
         }
     }
 

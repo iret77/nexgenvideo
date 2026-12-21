@@ -20,9 +20,13 @@ enum PipelineStoryboardSketchModel {
     static func choice(editor: EditorViewModel, sessionID: UUID?, dataRoot: URL, references: Bool,
                        catalog: ModelCatalog) -> Choice? {
         let tasks = tasks(references: references)
-        if let sessionID, let once = editor.agentService.oneTimeModelChoices.first(where: {
-            $0.sessionID == sessionID && tasks.contains($0.task) && $0.reservedBy == nil
-        }) { return Choice(modelID: once.modelID, source: .thisTime) }
+        if let sessionID {
+            // The same order as the reservation at generation.
+            let open = editor.agentService.oneTimeModelChoices.filter { $0.sessionID == sessionID && $0.reservedBy == nil }
+            for task in tasks {
+                if let once = open.first(where: { $0.task == task }) { return Choice(modelID: once.modelID, source: .thisTime) }
+            }
+        }
         return standing(editor: editor, dataRoot: dataRoot, references: references, catalog: catalog)
     }
 

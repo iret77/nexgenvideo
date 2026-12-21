@@ -93,10 +93,10 @@ enum PipelineStoryboardSketchGeneration {
             throw GateBlocked("This sketch cannot be compiled yet. " + context.issues.joined(separator: " ")
                 + " For a pronoun, pass pronoun_characters with the Bible id of the character meant; otherwise correct that Storyboard moment.")
         }
-        let contradictions = StoryboardSketchContext.contradictions(context)
-        guard contradictions.isEmpty else {
-            throw GateBlocked("The moment shows what the Bible excludes. " + contradictions.joined(separator: "; ")
-                + ". Ask the user which one is right before compiling.")
+        let mentioned = StoryboardSketchContext.mentionedExclusions(context)
+        if !mentioned.isEmpty {
+            context.notes.append("The moment may show what the Bible excludes: " + mentioned.joined(separator: "; ")
+                + ". If it does, ask the user which one is right before generating.")
         }
         let excluded = StoryboardSketchContext.exclusions(context)
         if !excluded.isEmpty { context.notes.append("Bible exclusions are not part of the image prompt; check them in the result: " + excluded.joined(separator: "; ") + ".") }
@@ -204,11 +204,12 @@ enum PipelineStoryboardSketchGeneration {
             do {
                 return try await PromptCompiler.compile(intent: plan.moment.intent, modelId: model.id, modality: .image,
                     editor: editor,
-                    setting: StoryboardSketchContext.setting(plan.context, framing: plan.shot.framing, look: statedLook, detail: detail),
-                    style: resolved.isEmpty ? StoryboardSketchContext.shortened(plan.look, detail: detail) : "",
-                    medium: "Storyboard sketch, simply rendered in the project's own look.",
+                    setting: StoryboardSketchContext.setting(plan.context, framing: plan.shot.framing, look: statedLook,
+                        hasReferences: !references.bindings.isEmpty, detail: detail),
+                    style: resolved.isEmpty ? StoryboardSketchContext.shortened(plan.look, detail: detail == .names ? .minimal : detail) : "",
+                    medium: detail == .names ? "Storyboard sketch." : "Storyboard sketch, simply rendered in the project's own look.",
                     shotId: "none", modelCatalog: catalog, referencePlan: references)
-            } catch PromptComposer.ComposeError.tooLong(_, _, _) where detail != .minimal {
+            } catch PromptComposer.ComposeError.tooLong(_, _, _) where detail != .names {
                 continue
             }
         }

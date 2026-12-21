@@ -46,8 +46,8 @@ enum PromptComposer {
 
     static func sketchReferenceText(_ references: [FrameReferenceBindingV1]) -> String {
         guard !references.isEmpty else { return "" }
-        let images = references.enumerated().map { "Image \($0.offset + 1): \($0.element.requirementIDs.first ?? $0.element.entityID), \($0.element.purpose)." }
-        return sketchReferencePrefix + images.joined(separator: " ") + " Output one single full-frame image."
+        let images = references.enumerated().map { "Image \($0.offset + 1): \($0.element.requirementIDs.first ?? $0.element.entityID)" }
+        return sketchReferencePrefix + images.joined(separator: "; ") + "."
     }
 
     enum ComposeError: LocalizedError {
