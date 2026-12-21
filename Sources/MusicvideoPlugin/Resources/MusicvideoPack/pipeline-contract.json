@@ -207,14 +207,10 @@
       },
       "capabilities": {
         "phaseBound": [
-          "write_storyboard_bundle",
-          "assign_storyboard_sketch"
+          "write_storyboard_bundle"
         ],
         "supporting": [
-          "compile_storyboard_sketch",
           "compile_prompt",
-          "generate_image",
-          "prepare_generation_batch",
           "import_media"
         ]
       },
@@ -311,7 +307,11 @@
           "write_shotlist"
         ],
         "supporting": [
-          "prepare_production_assets"
+          "prepare_production_assets",
+          "compile_storyboard_sketch",
+          "assign_storyboard_sketch",
+          "generate_image",
+          "prepare_generation_batch"
         ]
       },
       "instructions": "phases/shotlist.md",

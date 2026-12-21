@@ -97,6 +97,7 @@ enum PipelineAgentContract {
 
     static let currentPhaseTools: Set<ToolName> = [
         .compileStoryboardSketch,
+        .assignStoryboardSketch,
         .getRenderReviewInputs,
         .prepareProductionAssets,
         .compilePrompt,

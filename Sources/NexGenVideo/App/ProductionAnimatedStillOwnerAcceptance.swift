@@ -40,6 +40,7 @@ enum ProductionAnimatedStillOwnerAcceptance {
             _ = try await ProductionV2PlanningAcceptance.run(context: context, sourceVideo: source, driver: driver,
                 generatedFirstShot: true, sketchGeneration: generation)
             try await ProductionV2PreRenderAcceptance.references(context: context, driver: driver)
+            try await ProductionV2PlanningAcceptance.sketchPass(context: context, generation: generation, driver: driver)
             let proposed = try await generation.proposal(context: context)
             _ = try await ProductionPlanningAcceptanceFixture.promoteImported(in: context, generatedShots: [proposed])
             let projection = try await ProductionSourceModesOwnerAcceptance.selectAnimatedStill(context: context, driver: driver)

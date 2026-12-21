@@ -81,9 +81,15 @@ enum HostProductionPhaseGate {
                     || bible.look.style.trimmingCharacters(in: .whitespacesAndNewlines) == design.visualMediumNotes.trimmingCharacters(in: .whitespacesAndNewlines) else {
                 throw GateBlocked("The Bible must preserve the approved Production Design style and lighting anchor.")
             }
+            if !workflow.isSupersededMusicvideo {
+                let draft = try ProductionPlanningStoreV1.readShotPlanning(dataRoot: dataRoot,
+                    storyboard: PlanningWriterIO.storyboard(dataRoot: dataRoot))
+                try BibleAnchorCoverageV1.requireCovered(bible: bible, draft: draft)
+            }
         case "shotlist":
             let projection = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot)
             _ = try PipelineShotPlanningPromotionStore.requireCurrent(projection: projection, dataRoot: dataRoot)
+            if !workflow.isSupersededMusicvideo { try PipelineStoryboardSketchAssignments.requireComplete(dataRoot: dataRoot) }
         case "render_review":
             guard let review = try PipelineRenderReviewWriter.loadIfPresent(dataRoot: dataRoot) else {
                 throw GateBlocked("Review the actual compiled production inputs before rendering.")
@@ -113,7 +119,9 @@ enum HostProductionPhaseGate {
             }
             _ = try PipelineProductionAssemblyWriter.requireCurrent(dataRoot: dataRoot)
         case "script": _ = try PlanningWriterIO.script(dataRoot: dataRoot)
-        case "storyboard": _ = try PlanningWriterIO.storyboard(dataRoot: dataRoot)
+        case "storyboard":
+            _ = try PlanningWriterIO.storyboard(dataRoot: dataRoot)
+            if workflow.isSupersededMusicvideo { try PipelineStoryboardSketchAssignments.requireComplete(dataRoot: dataRoot) }
         case "shot_planning":
             let storyboard = try PlanningWriterIO.storyboard(dataRoot: dataRoot)
             let draft = try ProductionPlanningStoreV1.readShotPlanning(dataRoot: dataRoot, storyboard: storyboard)

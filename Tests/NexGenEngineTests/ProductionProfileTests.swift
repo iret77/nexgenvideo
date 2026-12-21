@@ -6,7 +6,7 @@ struct ProductionProfileTests {
     @Test("engine planning contract preserves the legacy compatibility floor")
     func engineVersion() {
         #expect(NexGenEngine.version == "0.3.0")
-        #expect(EngineContract.current == 12)
+        #expect(EngineContract.current == 13)
         #expect(EngineContract.minimumCompatible == 2)
     }
 

@@ -443,7 +443,7 @@ struct MusicvideoPackTests {
     func packSatisfiesContract() {
         let pack: Pack = MusicvideoPack()
         #expect(pack.name == "musicvideo")
-        #expect(pack.version == "0.6.0")
+        #expect(pack.version == "0.7.0")
         #expect(pack.manifest.minAppVersion == "0.8.0")
     }
 
@@ -472,14 +472,15 @@ struct MusicvideoPackTests {
         #expect(!starter.prompt.contains("Apply this profile only when `concept_type`"))
     }
 
-    @Test("current Storyboard instructions require real moment sketches before approval")
-    func storyboardInstructionsRequireVerifiedSketches() throws {
+    @Test("sketch instructions belong to Shot List, after the Bible")
+    func sketchInstructionsFollowTheBible() throws {
         let document = try PackKnowledge.phaseDoc(name: "storyboard")
+        let shotlist = try PackKnowledge.phaseDoc(name: "shotlist")
         #expect(document.contains("write_storyboard_bundle"))
-        #expect(document.contains("compile_storyboard_sketch"))
-        #expect(document.contains("storyboardCompileReceipt"))
-        #expect(document.contains("assign_storyboard_sketch"))
-        #expect(document.contains("Never ask for Storyboard approval before all required visual moments have genuine decoded images and verified proofs."))
+        for tool in ["compile_storyboard_sketch", "assign_storyboard_sketch", "storyboardCompileReceipt"] {
+            #expect(!document.contains(tool))
+            #expect(shotlist.contains(tool))
+        }
         #expect(!document.contains("always run the 3-option resume question"))
         #expect(!document.contains("Split, or reduce the character-view demand?"))
         #expect(!document.contains("**Claude-only**"))

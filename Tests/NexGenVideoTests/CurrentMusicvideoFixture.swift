@@ -18,7 +18,7 @@ enum CurrentMusicvideoFixture {
     static func phaseBound(_ phase: String) -> Set<ToolName> {
         switch phase {
         case "script": return [.writeScript]
-        case "storyboard": return [.writeStoryboardBundle, .assignStoryboardSketch]
+        case "storyboard": return [.writeStoryboardBundle]
         case "shot_planning": return [.writeShotPlanningDraft]
         case "render_review": return [.writeRenderReview]
         default: return PipelineAgentContract.executableTools[phase] ?? []
@@ -28,17 +28,19 @@ enum CurrentMusicvideoFixture {
     static func supporting(_ phase: String) -> Set<ToolName> {
         switch phase {
         case "script", "shot_planning": return []
-        case "storyboard": return [.compileStoryboardSketch, .compilePrompt, .generateImage, .prepareGenerationBatch, .importMedia]
+        case "storyboard": return [.compilePrompt, .importMedia]
         case "render_review": return [.compilePrompt, .getRenderReviewInputs]
-        case "bible", "shotlist":
+        case "bible":
             return (PipelineAgentContract.currentPhaseCapabilities[phase] ?? []).union([.prepareProductionAssets])
+        case "shotlist":
+            return [.prepareProductionAssets, .compileStoryboardSketch, .assignStoryboardSketch, .generateImage, .prepareGenerationBatch]
         default: return PipelineAgentContract.currentPhaseCapabilities[phase] ?? []
         }
     }
 
     static var binding: ProjectPackBinding {
         get throws {
-            try #require(ProjectPackBinding(id: "musicvideo", version: "0.6.0", projectSchema: "musicvideo/3.0.0"))
+            try #require(ProjectPackBinding(id: "musicvideo", version: "0.7.0", projectSchema: "musicvideo/3.0.0"))
         }
     }
 
@@ -46,7 +48,7 @@ enum CurrentMusicvideoFixture {
     static func load() throws -> ResolvedPhaseContract {
         let pack = MusicvideoPack()
         let binding = try binding
-        try #require(pack.version == binding.version && EngineContract.current == 12)
+        try #require(pack.version == binding.version && EngineContract.current == 13)
         let prepared = try PhaseContractBundleLoader.prepareDirect(pack: pack)
         let registry = EngineRegistry()
         pack.register(registry)

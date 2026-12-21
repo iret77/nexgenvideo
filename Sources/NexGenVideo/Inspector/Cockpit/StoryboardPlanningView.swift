@@ -7,6 +7,8 @@ struct StoryboardPlanningView: View {
     @Environment(EditorViewModel.self) private var editor
     @State private var snapshot: StoryboardBundleSnapshot?
     @State private var sketches: [String: CGImage] = [:]
+    /// Moments that show the Storyboard's own image; one assigned in the sketch pass is not part of its revision.
+    @State private var storyboardImages: Set<String> = []
     @State private var failure: String?
     @State private var loading = false
     @State private var animatic = false
@@ -53,9 +55,24 @@ struct StoryboardPlanningView: View {
         let home: URL
     }
 
-    private var canAttachSketch: Bool {
+    private var canAttachSketch: Bool { canChange(during: "storyboard") }
+
+    /// The sketch pass after References keeps the approved Storyboard; only the image of a moment changes.
+    private var inSketchPass: Bool { hasSketchPass && canChange(during: "shotlist") }
+
+    private var canChooseSketch: Bool { canAttachSketch || inSketchPass }
+
+    private var hasSketchPass: Bool {
+        editor.declaredPluginBinding?.version != HostWorkflowKey.supersededMusicvideoV2Version
+    }
+
+    private var sketchesDue: Bool {
+        !hasSketchPass || editor.projectState?.phases.first(where: { $0.phase == "bible" })?.approved == true
+    }
+
+    private func canChange(during phase: String) -> Bool {
         guard !loading, !importing, !editor.agentService.isStreaming, !editor.agentService.isComposerBlocked,
-              editor.projectState?.nextPhaseName == "storyboard",
+              editor.projectState?.nextPhaseName == phase,
               let home = editor.workingRoot, let root = DataRootResolver.dataRoot(of: home) else { return false }
         _ = editor.pipelinePhaseExecution.snapshot
         return editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) == nil
@@ -91,6 +108,9 @@ struct StoryboardPlanningView: View {
         }
         if let phase = editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) {
             return "Wait for \(PhaseDisplay.label(phase)) to finish before editing sketches."
+        }
+        if inSketchPass {
+            return "Choose or replace sketches here. Other Storyboard changes need ‘Revise Storyboard…’ below, which reopens the later phases."
         }
         if editor.projectState?.phases.first(where: { $0.phase == "storyboard" })?.approved == true {
             if editor.projectState?.confirmedIdentityRecovery != nil {
@@ -270,7 +290,7 @@ struct StoryboardPlanningView: View {
                     Text(shot.framing.composition)
                         .foregroundStyle(AppTheme.Text.secondaryColor).textSelection(.enabled)
                     if shot.moments.isEmpty {
-                        Label("Sketches are required before Storyboard approval.", systemImage: "photo.badge.exclamationmark")
+                        Label("Add a sketch moment before Storyboard approval.", systemImage: "photo.badge.exclamationmark")
                             .foregroundStyle(AppTheme.Status.warningColor)
                     }
                     ForEach(Array(shot.moments.enumerated()), id: \.element.id) { momentIndex, moment in
@@ -285,8 +305,13 @@ struct StoryboardPlanningView: View {
                                 }
                                 .reviewAcceptanceProbe("storyboard.sketch.inspect.\(moment.id)")
                             } else {
-                                Label(moment.asset == nil ? "Sketch missing" : "Sketch unavailable", systemImage: "photo.badge.exclamationmark")
-                                    .foregroundStyle(AppTheme.Status.warningColor)
+                                if moment.asset == nil && !sketchesDue {
+                                    Label("Sketch follows after References", systemImage: "photo")
+                                        .foregroundStyle(AppTheme.Text.secondaryColor)
+                                } else {
+                                    Label(moment.asset == nil ? "Sketch missing" : "Sketch unavailable", systemImage: "photo.badge.exclamationmark")
+                                        .foregroundStyle(AppTheme.Status.warningColor)
+                                }
                             }
                             if let problem = snapshot.sketchProblems[moment.id] {
                                 Text(problem).foregroundStyle(AppTheme.Status.warningColor).textSelection(.enabled)
@@ -299,9 +324,9 @@ struct StoryboardPlanningView: View {
                                 showingImport = true
                             }
                             .buttonStyle(InlineActionButtonStyle())
-                            .disabled(!canAttachSketch)
-                            .help(canAttachSketch ? "Attach an image to this planned moment." : editingGuidance)
-                            .reviewAcceptanceProbe("storyboard.sketch.import.\(moment.id)", state: canAttachSketch)
+                            .disabled(!canChooseSketch)
+                            .help(canChooseSketch ? "Attach an image to this planned moment." : editingGuidance)
+                            .reviewAcceptanceProbe("storyboard.sketch.import.\(moment.id)", state: canChooseSketch)
                             Menu("Other sketch sources") {
                                 Button("Capture source video frame…") { nativeSource(.sourceFrame, shot: shot, moment: moment, snapshot: snapshot) }
                                 Button("Import external sketch…") { nativeSource(.external, shot: shot, moment: moment, snapshot: snapshot) }
@@ -318,7 +343,7 @@ struct StoryboardPlanningView: View {
                                     .disabled(momentIndex == 0)
                                 Button("Move later") { moveMoment(momentIndex, offset: 1, shot: shot, snapshot: snapshot) }
                                     .disabled(momentIndex + 1 == shot.moments.count)
-                                if moment.asset != nil {
+                                if storyboardImages.contains(moment.id) {
                                     Button("Remove image") { apply(.removeSketch(shotID: shot.id, momentID: moment.id), snapshot: snapshot) }
                                 }
                                 Button("Delete moment", role: .destructive) {
@@ -357,7 +382,8 @@ struct StoryboardPlanningView: View {
                         .reviewAcceptanceProbe("animatic.image", text: "\(moment.id):\(asset.image.sha256)")
                 } else {
                     CockpitStateView.empty(icon: "rectangle.slash", title: playback.tick >= playback.endTick ? "End of Animatic" : "No sketch at this time",
-                        message: playback.tick >= playback.endTick ? "Play to start again." : "This interval has no image. Add the required sketch before visual approval.")
+                        message: playback.tick >= playback.endTick ? "Play to start again." : sketchesDue ? "This interval has no image. Add its sketch before Shot List approval."
+                            : "Sketches follow in Shot List, after References are approved.")
                 }
             }
             .frame(maxWidth: .infinity, minHeight: AppTheme.Spacing.none, maxHeight: .infinity)
@@ -492,8 +518,11 @@ struct StoryboardPlanningView: View {
                 return
             }
             let value = try await Task.detached(priority: .userInitiated) {
-                let snapshot = try PlanningWriterIO.storyboard(dataRoot: root, requireVisuals: false)
-                return (snapshot, try ProductionPlanningPresentation.sketchImages(snapshot, dataRoot: root))
+                let base = try PlanningWriterIO.storyboard(dataRoot: root, requireVisuals: false)
+                let snapshot = try PipelineStoryboardSketchAssignments.apply(to: base, dataRoot: root)
+                let own = zip(base.timing.shots.flatMap(\.moments), snapshot.timing.shots.flatMap(\.moments))
+                    .filter { $0.0.asset != nil && $0.0.asset == $0.1.asset }.map { $0.0.id }
+                return (snapshot, try ProductionPlanningPresentation.sketchImages(snapshot, dataRoot: root), Set(own))
             }.value
             guard current() else { return }
             await playback.configure(value.0.timing, dataRoot: root)
@@ -506,6 +535,7 @@ struct StoryboardPlanningView: View {
             }
             if snapshot != value.0 {
                 sketches = value.1
+                storyboardImages = value.2
                 snapshot = value.0
             }
             if animatic { editor.storyboardAnimaticPlayback = playback }
@@ -522,7 +552,7 @@ struct StoryboardPlanningView: View {
         guard let home = editor.workingRoot else { return }
         editor.storyboardPlanningSelection = .init(home: home, fingerprint: snapshot.fingerprint, shot: shot, number: number,
             steps: snapshot.storyboard.steps.filter { shot.stepIDs.contains($0.id) }, timebase: snapshot.timing.timebase,
-            sketchProblems: snapshot.sketchProblems)
+            sketchProblems: snapshot.sketchProblems, sketchesDue: sketchesDue)
     }
 }
 
