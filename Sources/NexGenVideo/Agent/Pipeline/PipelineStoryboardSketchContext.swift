@@ -206,6 +206,9 @@ enum StoryboardSketchContext {
             for mention in lexicon.mentions(in: slot.moment.intent) where mention.entity.isPerson && !listed.contains(mention.entity.id) {
                 value.notes.append("\(mention.entity.name) is named in the moment, but its continuity row does not show this character.")
             }
+            if value.location == nil, entities.contains(where: { $0.kind == .location }) {
+                value.notes.append("The continuity row names no location, so the sketch has no approved place to match.")
+            }
             let text = words(slot.moment.intent)
             for (pronouns, gender) in [(femininePronouns, Gender.feminine), (masculinePronouns, Gender.masculine)]
             where text.contains(where: { pronouns.contains($0) }) {
