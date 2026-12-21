@@ -81,10 +81,10 @@ struct ChatSessionStoreTests {
                 ? .embeddedRuntime(chatSessionID: id, runtimeGenerationID: UUID())
                 : .inAppChat(sessionID: id)
             let dialog = try AgentDialog.parse([
-                "title": "Revise the chorus", "textField": ["placeholder": "Direction"],
+                "title": "Revise the chorus",
                 "sections": [["id": "pace", "label": "Pace", "type": "choices", "options": [
                     ["id": "slow", "label": "Slower"], ["id": "fast", "label": "Faster"],
-                ]]],
+                ]], ["id": "ending", "label": "What stays?", "type": "text", "offersProposals": true]],
             ])
             try service.presentDialog(dialog, origin: origin)
             service.dialogDraft = AgentDialogDraft(toggles: ["keep": true], direction: "Preserve the ending",
@@ -182,7 +182,7 @@ struct ChatSessionStoreTests {
     @Test("A saved decision cannot claim another session or an external MCP connection")
     func decisionRequiresItsOriginalSession() throws {
         let owner = UUID()
-        let dialog = try AgentDialog.parse(["title": "Direction", "textField": [:]])
+        let dialog = try AgentDialog.parse(["title": "Direction", "sections": [["id": "note", "label": "What should change?", "type": "text"]]])
         for origin in [ToolCallOrigin.inAppChat(sessionID: UUID()),
                        .embeddedRuntime(chatSessionID: UUID(), runtimeGenerationID: UUID()),
                        .externalMCP(sessionID: owner)] {

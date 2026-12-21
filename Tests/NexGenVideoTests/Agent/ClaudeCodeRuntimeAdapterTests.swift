@@ -93,7 +93,7 @@ struct ClaudeCodeRuntimeAdapterTests {
         #expect(hostExecutionCount == 0)
         #expect(driver.sends.count == 1)
         #expect(driver.sends.first?.text == "Use the tool\n\nwith this reference")
-        #expect(driver.sends.first?.context == nil)
+        #expect(driver.sends.first?.context == session.hostContext.interfaceLanguage.instruction)
         #expect(driver.sends.first?.hidden == true)
         #expect(driver.sends.first?.presentation == nil)
         let source = driver.sends.first?.imageBlocks.first?["source"] as? [String: String]

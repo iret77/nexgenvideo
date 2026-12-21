@@ -38,13 +38,18 @@ struct PlaybackRangeView: View {
 
     private var displayedFailure: String? { failure ?? actionFailure }
 
-    private var editable: Bool {
-        guard !loading, !saving, editor.projectState?.nextPhaseName == "brief",
-              !editor.agentService.isStreaming, !editor.agentService.isComposerBlocked,
-              let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return false }
+    private var dataRoot: URL? { editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) } }
+
+    private var lockReason: String? {
         _ = editor.pipelinePhaseExecution.snapshot
-        return editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) == nil
+        return PlaybackRangeLock.reason(
+            nextPhase: editor.projectState?.nextPhaseName,
+            runningPhase: dataRoot.flatMap { editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: $0) },
+            agentIsWorking: editor.agentService.isStreaming,
+            blocker: editor.agentService.composerBlocker)
     }
+
+    private var editable: Bool { !loading && !saving && dataRoot != nil && lockReason == nil }
 
     private var staleDraft: Bool {
         guard let current, let baseline = draft.baseline else { return false }
@@ -97,11 +102,11 @@ struct PlaybackRangeView: View {
                 }
                 Text(savedDescription(current)).foregroundStyle(AppTheme.Text.secondaryColor)
                     .reviewAcceptanceProbe("playback-range.saved", text: savedDescription(current))
-                if !editable && !saving && !loading {
-                    Text(editor.projectState?.nextPhaseName == "brief"
-                        ? "Wait for the current production action before changing the range."
-                        : "Reopen Brief to change the song range.")
+                if !saving, !loading, let lockReason {
+                    Text(lockReason)
                         .foregroundStyle(AppTheme.Text.secondaryColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .reviewAcceptanceProbe("playback-range.lock", text: lockReason)
                 }
                 HStack(spacing: AppTheme.Spacing.md) {
                     Button(audio.playing || audio.preparing ? "Stop preview" : "Preview range") {

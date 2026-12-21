@@ -20,7 +20,8 @@ struct AgentMentionTests {
         #expect(AgentService.hasWorkOrderDirection(service.draft, mentions: service.mentions))
         let draft = service.draft
         let mentions = service.mentions
-        try service.presentDialog(AgentDialog.parse(["title": "Choose direction", "textField": [:]]))
+        try service.presentDialog(AgentDialog.parse(["title": "Choose direction",
+            "sections": [["id": "note", "label": "What should change?", "type": "text"]]]))
         let another = MediaAsset(id: "another", url: URL(fileURLWithPath: "/tmp/another.png"),
             type: .image, name: "Another")
         service.attachMention(for: another)

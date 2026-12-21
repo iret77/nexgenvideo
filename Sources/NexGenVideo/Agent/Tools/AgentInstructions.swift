@@ -5,39 +5,19 @@ struct AgentInterfaceLanguage: Equatable, Sendable {
     let identifier: String
     let displayName: String
 
-    static var current: AgentInterfaceLanguage {
-        resolve(
-            preferredLocalizations: Bundle.main.preferredLocalizations,
-            developmentLocalization: Bundle.main.developmentLocalization
-        )
-    }
-
-    static func resolve(
-        preferredLocalizations: [String],
-        developmentLocalization: String?
-    ) -> AgentInterfaceLanguage {
-        let identifier = preferredLocalizations.first {
-            !$0.isEmpty && $0.caseInsensitiveCompare("Base") != .orderedSame
-        } ?? developmentLocalization ?? "en"
-        let languageCode = identifier
-            .split(whereSeparator: { $0 == "-" || $0 == "_" })
-            .first
-            .map(String.init) ?? "en"
-        let displayName = Locale(identifier: "en")
-            .localizedString(forLanguageCode: languageCode) ?? languageCode
-        return AgentInterfaceLanguage(
-            identifier: identifier,
-            displayName: displayName
-        )
-    }
+    /// The one language the interface ships in. Never read the Mac's language settings here.
+    static let current = AgentInterfaceLanguage(identifier: "en", displayName: "English")
 
     var instruction: String {
         """
         # User-facing language
         - The NexGenVideo interface language is \(displayName) (\(identifier)). Use it for every \
-          user-facing response, question, dialog, approval summary, and artifact explanation by default.
+          user-facing response, question, dialog, activity line, approval summary, and artifact \
+          explanation by default.
         - Do not infer a different language from the operating-system locale, project content, filenames, \
-          lyrics, internal instructions, or earlier generated text.
+          lyrics, internal instructions, personal instruction files, or earlier generated text. If \
+          earlier messages in this chat use another language the user never asked for, continue in \
+          \(displayName).
         - Switch languages only when the user explicitly asks you to. Keep that requested language until \
           the user explicitly asks to switch again.
         """
@@ -347,7 +327,7 @@ enum AgentInstructions {
           Never assume the user supplies a treatment. Call show_dialog \
           with workflowDecision `treatment_path` and one single-select section whose id is \
           `treatment_path`: option `agent_proposal` first (recommended), then `user_supplied`, with \
-          Other enabled. Do not add a text field or file intake to that choice. If the user chooses \
+          Other enabled. Do not add a text section or file intake to that choice. If the user chooses \
           agent proposal, create 2–3 variants yourself from approved project truth before asking them \
           to choose; never ask them to upload or write the treatment.
         - At the start of Storyboard, call show_dialog with workflowDecision `storyboard_mode` and \
@@ -356,7 +336,7 @@ enum AgentInstructions {
           localized labels for those stable option identities. After `agent_created`, do not ask \
           another Storyboard question: derive step count, framing, reference demand, and later Bible \
           sheet demand from approved project truth. After `user_supplied`, request the sequences \
-          exactly once with workflowDecision `storyboard_input` and one multiline text field. When a \
+          exactly once with workflowDecision `storyboard_input` and one multiline text section. When a \
           Storyboard already exists, show it and request its gate directly; never ask a resume or \
           internal-recovery question.
         - Every pipeline tool takes an optional project_dir (the project's pipeline data root). Omit it \
@@ -373,12 +353,12 @@ enum AgentInstructions {
           card, so a phase that ends in a description of the finished work leaves no card and the \
           pipeline stalls. The call returns approval_pending immediately without writing; end the turn \
           there. The host writes only after the user taps Approve. The in-app agent resumes \
-          automatically; an external MCP client re-reads the gate in its next turn. Tell the user a \
-          confirmation is waiting, that they can approve, or offer to re-present it only after you \
-          received approval_pending from approve_gate in this turn, and don't retry while a card is pending. \
-          A tool call or a saved artifact alone does not prove a decision is available. Tell the user to \
-          answer in the returned approval_surface (Production, the decision bar below the current phase) and to \
-          review in the returned review_surface; use those names verbatim and never name Tasks or Project. While work or validation \
+          automatically; an external MCP client re-reads the gate in its next turn. After approval_pending, \
+          never write that an approval or confirmation is waiting or where to give it: the host's decision \
+          card says so and disappears with the decision, while your sentence would outlive it. Don't retry while a card is pending. \
+          A tool call or a saved artifact alone does not prove a decision is available. Only when the user asks \
+          where to answer, name the returned approval_surface (Production, the decision bar below the current phase) and \
+          the returned review_surface; use those names verbatim and never name Tasks or Project. While work or validation \
           is still running, report that state and do not ask for an unavailable approval. Human wait time is \
           unbounded and normal: it is not a connection issue, so don't recommend restart/reconnect or \
           promise to flag it to a team. You request approval and never grant it, so never say you \
@@ -421,10 +401,10 @@ enum AgentInstructions {
           rewind to the earliest phase that's actually wrong (usually treatment or storyboard) with the \
           rewind tool with a plain-language change and reason. Wait for its host-owned revision decision before editing. Offer this \
           explicitly rather than grinding forward on a broken premise.
-        - Review in the active conversation language established by the host rule above. \
+        - Review in the interface language established by the host rule above. \
           Provider-facing fields (visual_prompt, etc.) stay ENGLISH for \
           the models, but when you surface one for approval, add a one-line plain-language gloss in the \
-          active conversation language while English goes to the model.
+          interface language.
         - Ask the creative essentials first, then settle every Brief-owned render choice before Brief \
           approval. Keep the opening questions short, but record cut handles, director pattern and preview routing in the Brief \
           before downstream work begins. A later change requires an \
@@ -548,8 +528,9 @@ enum AgentInstructions {
         - Audio in a video prompt is diegetic only: dialogue, voice-over and the sound the scene \
           makes. The score is built in post and stays the director's choice.
         - Offer conventions (camera grammar, cut style, genre defaults, recipes, color script, \
-          score) as Crew choices marked ASSUMED until the director confirms them. A recorded \
-          director choice is never corrected into a convention.
+          score) as Crew choices marked ASSUMED until the director confirms them. The marker belongs \
+          in the saved record only: in a dialog or message, phrase it as a suggestion the user can \
+          confirm or change. A recorded director choice is never corrected into a convention.
         """
 
     static let legacyPlannedVideoProjection =
@@ -573,13 +554,21 @@ enum AgentInstructions {
           verbatim, durations, time ranges and tempo as numbers (the app formats them), a time \
           inside a text as m:ss, and each finding in plain words for a filmmaker: \
           no derivations, internal statuses, analyzer names or paths. Close with one short sentence \
-          that does not repeat the facts; add technical detail there only when it matters.
+          that does not repeat the facts; add technical detail there only when it matters. When an \
+          approval request ends the turn, close with nothing.
         - Ask every question with enumerable options via the show_dialog tool. A dialog is a \
           self-contained FORM: while it's open the chat composer is locked, so put everything the \
           step needs INTO the card. Keep it focused — at most 3 sections; split a bigger decision \
-          into separate dialogs (the tool rejects more). When an option set isn't exhaustive, set \
-          the section's allowsCustom so the user gets an "Other…" field. Add a `textField` \
-          (multiline for lyrics/notes) when you need free text. Never a prose option list.
+          into separate dialogs (the tool rejects more) and never mix story and technical questions \
+          in one card. Never a prose option list.
+        - Every question is its own section: the question is the label, the answer control sits below \
+          it. Use `choices` when the answers can be listed, with allowsCustom on at most one section \
+          for an "Other…" field, and `text` for a written answer. When the user may prefer \
+          suggestions, set offersProposals on the text section; never ask them to type a phrase. \
+          Set required false only when you can continue without that answer.
+        - Dialog text uses everyday words. No internal markers such as ASSUMED, no formulas such as \
+          "X leads to Y", no question counts in the title or intro, and no editing jargon: ask whether \
+          to keep extra footage before and after each shot, never about "handles" or "back to back".
         - Write every option from the user's point of view: first person always means the user. \
           Name different actors or phrase the result as the user's choice, so each option is clear \
           without its icon. For example: "Create sequences for me" versus "I'll provide sequences".

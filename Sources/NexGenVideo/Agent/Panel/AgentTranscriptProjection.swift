@@ -135,9 +135,11 @@ struct AgentLastResult {
 }
 
 enum AgentTranscriptProjection {
-    static func taskItems(messages: [AgentMessage], isStreaming: Bool) -> [AgentTranscriptItem] {
+    static func taskItems(messages: [AgentMessage], isStreaming: Bool,
+                          openApprovalID: String? = nil) -> [AgentTranscriptItem] {
         let streamingID = isStreaming ? messages.last(where: { $0.role == .assistant })?.id : nil
-        return messages.flatMap { message -> [AgentTranscriptItem] in
+        let current = splitIntoTurns(messages).flatMap { withoutDecidedApprovalLines($0, openApprovalID: openApprovalID) }
+        return current.flatMap { message -> [AgentTranscriptItem] in
             if message.role == .assistant, !message.hidden {
                 var visible = message
                 visible.blocks = message.blocks.filter { block in
@@ -462,21 +464,76 @@ enum AgentTranscriptProjection {
         ToolRunPresentation.baseName(for: name) == ToolName.showResultSummary.rawValue
     }
 
-    static func finishedResults(messages: [AgentMessage], isStreaming: Bool) -> [AgentLastResult] {
+    private struct ApprovalRequest {
+        let id: String?
+        let phase: String?
+    }
+
+    /// The approval requests a turn raised, by the tool call that raised them.
+    private static func approvalRequests(in turn: [AgentMessage]) -> [String: ApprovalRequest] {
+        var requests: [String: ApprovalRequest] = [:]
+        for case .toolResult(let toolUseID, let content, false) in turn.flatMap(\.blocks) {
+            for case .text(let text) in content where text.contains("approval_pending") {
+                guard let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+                      object["status"] as? String == "approval_pending" else { continue }
+                requests[toolUseID] = ApprovalRequest(id: object["request_id"] as? String, phase: object["phase"] as? String)
+            }
+        }
+        return requests
+    }
+
+    /// Prose around an approval request describes a step that is over once the request is decided.
+    /// A turn the user started with own words keeps the answer it gave before the request.
+    private static func withoutDecidedApprovalLines(_ turn: [AgentMessage], openApprovalID: String?) -> [AgentMessage] {
+        let decided = approvalRequests(in: turn).filter { openApprovalID == nil || $0.value.id != openApprovalID }
+        guard !decided.isEmpty else { return turn }
+        var stale = !turn.contains(where: carriesUserWords)
+        return turn.map { message in
+            guard message.role == .assistant else { return message }
+            var visible = message
+            visible.blocks = message.blocks.filter { block in
+                switch block {
+                case .toolUse(let id, _, _):
+                    if decided[id] != nil { stale = true }
+                    return true
+                case .text: return !stale
+                default: return true
+                }
+            }
+            return visible
+        }
+    }
+
+    /// Work orders are sent hidden, but the user's own note travels as their typed text.
+    private static func carriesUserWords(_ message: AgentMessage) -> Bool {
+        message.role == .user && (!message.hidden || message.userPresentation?.typedText != nil)
+            && authoredText(message) != nil
+    }
+
+    /// Whether the turn asked for a phase approval that the user then gave.
+    private static func requestedApprovalWasGiven(in turn: [AgentMessage]) -> Bool {
+        let phases = Set(approvalRequests(in: turn).values.compactMap(\.phase))
+        return turn.flatMap(\.hostStateRecords).contains { $0.state == .approved && phases.contains($0.phase) }
+    }
+
+    static func finishedResults(messages: [AgentMessage], isStreaming: Bool,
+                                openApprovalID: String? = nil) -> [AgentLastResult] {
         let turns = splitIntoTurns(messages)
         return turns.enumerated().compactMap { index, turn in
             guard !(isStreaming && index == turns.count - 1) else { return nil }
-            return lastResult(messages: turn, isStreaming: false)
+            return lastResult(messages: turn, isStreaming: false, openApprovalID: openApprovalID)
         }
     }
 
     /// The newest finished turn's answer; the running turn never reads as its own result.
     /// An interrupted answer is no result either: its notice stands on its own beside the earlier result.
-    static func lastResult(messages: [AgentMessage], isStreaming: Bool) -> AgentLastResult? {
+    static func lastResult(messages: [AgentMessage], isStreaming: Bool,
+                           openApprovalID: String? = nil) -> AgentLastResult? {
         let turns = splitIntoTurns(messages)
         for index in turns.indices.reversed() where !(isStreaming && index == turns.count - 1) {
             guard turns[index].last(where: { $0.role == .assistant })?.isIncompleteAPIResponse != true else { continue }
-            let turn = turns[index].filter { !($0.role == .assistant && $0.isIncompleteAPIResponse) }
+            let turn = withoutDecidedApprovalLines(turns[index], openApprovalID: openApprovalID)
+                .filter { !($0.role == .assistant && $0.isIncompleteAPIResponse) }
             guard let projected = project(turn, isRunning: false),
                   let message = projected.items.lazy.compactMap({ item -> AgentMessage? in
                       guard case .assistantResult(let message) = item else { return nil }
@@ -490,7 +547,10 @@ enum AgentTranscriptProjection {
                 guard case .toolUse(let id, let name, let inputJSON) = block, isResultSummary(name),
                       !failedCalls.contains(id) else { return nil }
                 return AgentResultSummary.parse(inputJSON: inputJSON)
-            }.last
+            }.last.map { summary in
+                summary.outcome == .needsReview && requestedApprovalWasGiven(in: turn)
+                    ? AgentResultSummary(title: summary.title, outcome: .done, facts: summary.facts) : summary
+            }
             var prose = message
             prose.blocks = message.blocks.filter { block in
                 guard case .toolUse(_, let name, _) = block else { return true }

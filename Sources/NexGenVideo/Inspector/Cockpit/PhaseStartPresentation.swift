@@ -21,4 +21,10 @@ enum PhaseStartPresentation {
         }
         return result + " Paid generation asks for your approval separately."
     }
+
+    static func emptyBrief(status: PipelinePhasePresentation?) -> String {
+        status == .question
+            ? String(localized: "The AI is preparing the Brief from your input. It continues when you answer the open question.")
+            : message("brief")
+    }
 }

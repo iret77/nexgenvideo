@@ -1248,7 +1248,7 @@ extension ToolExecutor {
         let pending = request.approval
         let message: String
         if request.isNew {
-            message = "The approval card is open. End this turn and wait for the user's decision."
+            message = "The approval card is open and tells the user what to decide. End this turn without writing that an approval is waiting."
         } else if request.matchesRequestedApproval {
             message = "This approval is already pending. End this turn; do not retry while the card is open."
         } else {

@@ -152,7 +152,7 @@ struct ToolDefinitionContractTests {
         let badWorkflowDecision = await harness.runRaw("show_dialog", args: [
             "title": "Choose",
             "workflowDecision": "story_direction",
-            "textField": ["placeholder": "Direction"],
+            "sections": [["id": "direction", "label": "Which direction?", "type": "text"]],
         ])
         #expect(
             ToolHarness.textOf(badWorkflowDecision)
