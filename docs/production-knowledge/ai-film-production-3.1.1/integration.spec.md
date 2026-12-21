@@ -1,6 +1,6 @@
 # Complete knowledge migration into NexGenVideo
 
-Status: materialized and wired into the generic agent runtime, the Musicvideo phase harness and typed production consumers for NexGenVideo 1.5.7. Locked host/pack changes are recorded in their authoritative contracts. Source is ai-film-production **3.1.1-en**, commit `0333751214c7af17977dd33f0ba88ba9c352421e`; the new source supersedes the earlier `d07a1ce` extraction wherever its applicable doctrine differs.
+Status: materialized and wired into the generic agent runtime, the Musicvideo phase harness and typed production consumers. Locked host/pack changes are recorded in their authoritative contracts. Source is ai-film-production **3.1.1-en**, commit `0333751214c7af17977dd33f0ba88ba9c352421e`; the new source supersedes the earlier `d07a1ce` extraction wherever its applicable doctrine differs.
 
 ## Delivery, not a summary
 

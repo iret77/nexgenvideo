@@ -27,7 +27,7 @@ production-plan schema, imported-shot, anchor, and profile-documentation drift. 
 must pass before the CI retry.
 
 Current non-build verification: `git diff --check`, JSON/plist parsing, `lint_app_theme.py`, and
-`release_preflight.py` pass for 1.1.0. Codex self-review corrected the prompt source-of-truth,
+`release_preflight.py` pass. Codex self-review corrected the prompt source-of-truth,
 legacy-compatibility, transcript-scroll edges, pack ABI floor, deterministic sanity order,
 project-specific profile activation, and still/video prompt separation. The release preflight now
 pins the transitive stored-value and enum layouts used across the pack boundary so an incompatible
@@ -53,10 +53,10 @@ correction accepts that explicit generation-intent path and clears its submissio
 synchronous delivery.
 
 The remaining release blocker was media import/relink (#282): single-file paths still scanned, hashed,
-and copied synchronously on `MainActor`. The 1.0.9 working tree routes every local, dialog, tool,
+and copied synchronously on `MainActor`. The working tree routes every local, dialog, tool,
 remote, pasted-image, and relink path through one serialized async transaction with SHA-256 identity,
 visible progress/cancel, rollback, idempotent reimport, and transactional undo/redo. The consolidated
-1.0.9 correction remains unverified until macOS CI passes.
+correction remains unverified until macOS CI passes.
 
 ## Previous objective
 
@@ -83,7 +83,7 @@ instruction.
 ## Working state
 
 - Branch: `codex/integrate-film-production-core-1-1-build`
-- App candidate: `1.1.0`, `CFBundleVersion` `77`. The first authorized CI run exposed test-fixture
+- App candidate: `CFBundleVersion` `77`. The first authorized CI run exposed test-fixture
   and test-compilation defects; one bundled retry is pending after the corrected gates pass.
 - Musicvideo pack candidate: `0.1.0`, project schema `musicvideo/1.0.0`
 - Engine binary contract: current `5`, minimum compatible `5`; CI proves earlier stable packs are
@@ -203,7 +203,7 @@ The locked source documents are:
   proposes the measured size to children, and explicitly declines merged subview alignment guides.
 - Scroll visibility no longer mutates the observed hierarchy from a geometry callback. Scroll intent
   is derived only from user scroll phases, and programmatic following is not animated.
-- The 1.0.9 stackshot records the main thread CPU-active in `AttributeGraph`, recursive stack/flex/text
+- A later stackshot records the main thread CPU-active in `AttributeGraph`, recursive stack/flex/text
   measurement, and `LazySubviewPlacements.makeAnchorTranslationIfNeeded` in every sample; no pipeline,
   network, or filesystem wait owns the hang.
 - Transcript growth no longer issues a synchronous `ScrollViewProxy.scrollTo` from message or streaming

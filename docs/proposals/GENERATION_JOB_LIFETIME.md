@@ -1,6 +1,6 @@
 # Approved generation lifetime
 
-Status: accepted and implemented for NexGenVideo 1.5.7.
+Status: accepted and implemented.
 
 An approved provider request must not become unsubmitted when an older project save is reopened.
 The current storage contract clears the Recovery working copy after a clean save/quit; discarding
