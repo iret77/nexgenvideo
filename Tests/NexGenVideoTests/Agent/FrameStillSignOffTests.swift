@@ -239,20 +239,105 @@ struct FrameStillSignOffTests {
         #expect(!FileManager.default.fileExists(atPath: project.root.appendingPathComponent("frames/audits").path))
     }
 
-    @Test("a candidate's audit is found only under its own image")
-    func candidateAuditsAreKeptPerImage() throws {
+    // MARK: - Candidates
+
+    private func candidate(_ shotID: String = "s001", role: String = "start", path: String,
+                           sha256: String) -> PipelineProductionFrameCandidates.Candidate {
+        let reference = CanonicalArtifactReferenceV1(id: "fixture", role: "fixture", path: "fixture.json", sha256: sha256)
+        let generation = GenerationOutputReceipt(schema: "generation-output-receipt/v1", projectKey: "fixture", assetID: path,
+            modality: "image", output: .init(id: path, role: "fixture", path: path, sha256: sha256), package: reference,
+            input: GenerationInput(prompt: "A rigger on a ladder", model: "fixture", duration: 0, aspectRatio: "16:9"),
+            activity: .init(id: "fixture", model: "fixture", costCredits: nil, createdAt: nil), spendEvents: [])
+        let receipt = PipelineProductionFramesWriter.Receipt(schema: "production-frame-receipt/v1", shotID: shotID, role: role,
+            projection: reference, compilation: reference, generation: generation, inputs: [], frame: FrameEntry(role: role, path: path))
+        let usage = FrameReferenceUsageV1(shotID: shotID, role: role, outputPath: path, outputSHA256: sha256, modelID: "fixture",
+            generationPackageID: "fixture", plan: FrameReferencePlanV1(shotID: shotID, maxReferenceImages: 0, bindings: []))
+        return PipelineProductionFrameCandidates.Candidate(receipt: receipt, usage: usage)
+    }
+
+    private func record(_ candidate: PipelineProductionFrameCandidates.Candidate, _ status: AuditStatus,
+                        attempt: Int = 0) throws -> FrameAudit {
+        try FrameAudit(shotId: candidate.receipt.shotID, role: candidate.receipt.role, renderPath: candidate.receipt.frame.path,
+                       renderSha256: candidate.usage.outputSHA256, generated: "2026-12-21", auditor: "fixture",
+                       checks: ["framing": AuditCheck(status: status, observed: "Seen")], overall: status, autoRerenderAttempt: attempt)
+    }
+
+    private func hash(_ digit: Int) -> String { String(repeating: String(digit), count: 64) }
+
+    @Test("blocking candidates spend the two automatic corrections, although the first one stays selected")
+    func correctionLimitCountsTheHistory() throws {
         let project = try project(.v3_8_2)
         defer { try? FileManager.default.removeItem(at: project.temporary) }
-        let first = String(repeating: "a", count: 64), corrected = String(repeating: "b", count: 64)
-        let audit = try FrameAudit(shotId: "s001", renderPath: "media/s001-start.png", renderSha256: first,
-                                   generated: "2026-12-21", auditor: "fixture", overall: .clean)
-        try PipelineFrameCandidateAudit.save(audit, dataRoot: project.root)
-        #expect(try PipelineFrameCandidateAudit.load(imageSHA256: first, dataRoot: project.root) == audit)
-        #expect(try PipelineFrameCandidateAudit.load(imageSHA256: corrected, dataRoot: project.root) == nil)
-        // The same record filed under the corrected image is refused.
-        try YAMLCoding.encode(audit).write(to: project.root.appendingPathComponent(PipelineFrameCandidateAudit.path(imageSHA256: corrected)),
-                                           atomically: true, encoding: .utf8)
-        #expect(throws: GateBlocked.self) { try PipelineFrameCandidateAudit.load(imageSHA256: corrected, dataRoot: project.root) }
+        let history = (0..<4).map { candidate(path: "frames/s001-start-\($0).png", sha256: hash($0)) }
+        try saveFrameAudit(record(history[0], .blocking), dataRoot: project.root)
+        var verdicts: [AuditVerdict] = []
+        for still in history {
+            let attempt = try PipelineFrameCandidateAudit.correctionAttempts(before: still, in: history, dataRoot: project.root)
+            let audit = try record(still, .blocking, attempt: attempt)
+            verdicts.append(audit.verdict)
+            try PipelineFrameCandidateAudit.save(audit, for: still, dataRoot: project.root)
+        }
+        #expect(verdicts == [.rerender, .rerender, .userDecides, .userDecides])
+        // Auditing an earlier candidate again spends nothing.
+        #expect(try PipelineFrameCandidateAudit.correctionAttempts(before: history[1], in: history, dataRoot: project.root) == 1)
+    }
+
+    @Test("usable, unchecked and identical earlier images are no spent correction")
+    func onlyRejectedDifferentImagesCount() throws {
+        let project = try project(.v3_8_2)
+        defer { try? FileManager.default.removeItem(at: project.temporary) }
+        let rejected = candidate(path: "frames/a.png", sha256: hash(1)), usable = candidate(path: "frames/b.png", sha256: hash(2))
+        let unchecked = candidate(path: "frames/c.png", sha256: hash(3)), same = candidate(path: "frames/d.png", sha256: hash(4))
+        let current = candidate(path: "frames/e.png", sha256: hash(4))
+        for (still, status) in [(rejected, AuditStatus.blocking), (usable, AuditStatus.minor), (same, AuditStatus.blocking)] {
+            try PipelineFrameCandidateAudit.save(record(still, status), for: still, dataRoot: project.root)
+        }
+        let history = [rejected, usable, unchecked, same, current]
+        #expect(try PipelineFrameCandidateAudit.correctionAttempts(before: current, in: history, dataRoot: project.root) == 1)
+        #expect(try PipelineFrameCandidateAudit.correctionAttempts(before: rejected, in: history, dataRoot: project.root) == 0)
+    }
+
+    @Test("identical bytes in another shot, role or candidate have no audit until they get their own")
+    func candidateAuditsAreNeverShared() throws {
+        let project = try project(.v3_8_2)
+        defer { try? FileManager.default.removeItem(at: project.temporary) }
+        let first = candidate(path: "frames/a.png", sha256: hash(1))
+        let twins = [candidate(path: "frames/b.png", sha256: hash(1)), candidate(role: "end", path: "frames/c.png", sha256: hash(1)),
+                     candidate("s002", path: "frames/d.png", sha256: hash(1))]
+        let audit = try record(first, .clean)
+        try PipelineFrameCandidateAudit.save(audit, for: first, dataRoot: project.root)
+        for twin in twins {
+            #expect(try !PipelineFrameCandidateAudit.isRecorded(twin, dataRoot: project.root))
+            #expect(try PipelineFrameCandidateAudit.load(twin, dataRoot: project.root) == nil)
+            try PipelineFrameCandidateAudit.save(record(twin, .minor), for: twin, dataRoot: project.root)
+        }
+        #expect(try PipelineFrameCandidateAudit.isRecorded(first, dataRoot: project.root))
+        #expect(try PipelineFrameCandidateAudit.load(first, dataRoot: project.root) == audit)
+
+        // Neither another frame nor a corrected image takes the audit over.
+        for other in [twins[1], twins[2], candidate(path: "frames/a.png", sha256: hash(2))] {
+            #expect(throws: GateBlocked.self) { try PipelineFrameCandidateAudit.save(audit, for: other, dataRoot: project.root) }
+        }
+    }
+
+    @Test("choosing a candidate publishes the audit stored at that moment and needs one")
+    func selectionPublishesTheStoredAudit() async throws {
+        let project = try project(.v3_8_2)
+        defer { try? FileManager.default.removeItem(at: project.temporary) }
+        let observation = try receipt(project)
+        let saved = await audit(project, receipt: observation)
+        #expect(!saved.isError, "\(ToolHarness.textOf(saved))")
+        var stored = try #require(try loadFrameAudit(dataRoot: project.root, shotId: "s001"))
+        let chosen = candidate(path: "media/s001-start.png", sha256: stored.renderSha256)
+        #expect(throws: GateBlocked.self) { try PipelineFrameCandidateAudit.selected(chosen, dataRoot: project.root) }
+
+        try PipelineFrameCandidateAudit.save(stored, for: chosen, dataRoot: project.root)
+        _ = try PipelineFrameCandidateAudit.selected(chosen, dataRoot: project.root)
+        stored.auditor = "second reviewer"
+        try PipelineFrameCandidateAudit.save(stored, for: chosen, dataRoot: project.root)
+        let published = try PipelineFrameCandidateAudit.selected(chosen, dataRoot: project.root)
+        #expect(published.path == "frames/s001-start.audit.yaml")
+        #expect(try YAMLCoding.decode(FrameAudit.self, from: String(decoding: published.bytes, as: UTF8.self)) == stored)
     }
 
     // MARK: - Fixtures

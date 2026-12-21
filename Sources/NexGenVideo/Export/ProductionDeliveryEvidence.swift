@@ -11,8 +11,10 @@ struct ProductionDeliveryRangeExpectation: Codable, Sendable, Equatable {
     let startTimescale: Int32
     let durationValue: Int64
     let durationTimescale: Int32
+    /// The film review this export was made under; absent for projects without cut checks.
+    var review: CanonicalArtifactReferenceV1? = nil
 
-    init(snapshot: ProductionExportBinding.Snapshot, attempt: DeliveryAttemptV1) throws {
+    init(snapshot: ProductionExportBinding.Snapshot, attempt: DeliveryAttemptV1, review: CanonicalArtifactReferenceV1? = nil) throws {
         guard snapshot.range.start.isNumeric, snapshot.range.duration.isNumeric,
               snapshot.range.start.timescale > 0, snapshot.range.duration.timescale > 0,
               CMTimeCompare(snapshot.range.start, .zero) >= 0, CMTimeCompare(snapshot.range.duration, .zero) > 0 else { throw Self.invalid() }
@@ -24,6 +26,7 @@ struct ProductionDeliveryRangeExpectation: Codable, Sendable, Equatable {
         startTimescale = snapshot.range.start.timescale
         durationValue = snapshot.range.duration.value
         durationTimescale = snapshot.range.duration.timescale
+        self.review = review
         try validate(attempt: attempt)
     }
 
@@ -43,15 +46,18 @@ struct ProductionDeliveryRangeExpectation: Codable, Sendable, Equatable {
 }
 
 extension PipelineDeliveryStore {
-    /// Whether this export is the selected delivery of exactly the cut that a current, complete film review covers.
+    /// Whether this export is the selected delivery and was made under exactly the film review that is current and
+    /// complete now. A review recorded later, even of the same cut, needs its own export.
     static func isFinal(_ attempt: DeliveryAttemptV1, timeline: Timeline, resolver: MediaResolver, dataRoot: URL) -> Bool {
         guard attempt.status == .succeeded,
               (try? ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot).appliesEvidenceDoctrine) == true,
               let selection = try? PlanningWriterIO.read(DeliverySelectionV1.self, at: selectionPath, dataRoot: dataRoot),
               selection.masterAttemptID == attempt.id || selection.derivativeAttemptIDs.values.contains(attempt.id),
+              let bound = (try? productionExpectation(attempt: attempt, dataRoot: dataRoot))?.review,
               let review = try? PipelineProductionSequenceReviewStore.requireCurrent(dataRoot: dataRoot, timeline: timeline,
                   resolver: resolver) else { return false }
         return review.timeline.sha256 == attempt.finishedTimelineSHA256
+            && (try? PipelineProductionSequenceReviewStore.artifactReference(dataRoot: dataRoot)) == bound
     }
 }
 

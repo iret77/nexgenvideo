@@ -2,8 +2,8 @@ import Foundation
 import NexGenEngine
 
 enum FrameAuditExpectations {
-    /// `imageSHA256` names the audited candidate; without it the current frame is meant.
-    static func productionExpected(shotID: String, role: String, imageSHA256: String? = nil, dataRoot: URL) throws -> [String: String]? {
+    /// `image` is the audited candidate's file; without it the current frame is meant.
+    static func productionExpected(shotID: String, role: String, image: URL? = nil, dataRoot: URL) throws -> [String: String]? {
         let declaration = try ProjectPackGate.captureMutationDeclaration(projectURL: FrameInventory.projectHome(of: dataRoot))
         guard try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaration.binding,
             expectedProductionContract: declaration.productionContract)?.isProductionV2 == true else { return nil }
@@ -21,7 +21,7 @@ enum FrameAuditExpectations {
             endBoundary: projection.endFrameBoundaries[shotID])
         guard try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot).appliesEvidenceDoctrine else { return expected }
         let further = try evidence(shot: shot, role: role, picture: expected["visible_zones"] ?? "", projection: projection,
-                                   imageSHA256: imageSHA256, dataRoot: dataRoot)
+                                   image: image, dataRoot: dataRoot)
         return expected.merging(further) { _, further in further }
     }
 
@@ -76,11 +76,12 @@ enum FrameAuditExpectations {
     }
 
     static func requireCurrent(_ audit: FrameAudit, dataRoot: URL) throws {
+        var image: URL?
         if try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot).appliesEvidenceDoctrine {
             try FrameInspectionCoverageV1.require(audit, dataRoot: dataRoot)
+            image = try ProjectLocalFile.resolve(audit.renderPath, dataRoot: dataRoot)
         }
-        if let expected = try productionExpected(shotID: audit.shotId, role: audit.role, imageSHA256: audit.renderSha256,
-                                                 dataRoot: dataRoot) {
+        if let expected = try productionExpected(shotID: audit.shotId, role: audit.role, image: image, dataRoot: dataRoot) {
             guard expected.allSatisfy({ audit.checks[$0.key]?.expected == $0.value }) else {
                 throw ToolError("The frame audit uses an earlier production boundary. Inspect and audit the current frame.")
             }

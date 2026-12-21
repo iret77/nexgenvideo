@@ -706,6 +706,30 @@ struct MCPGenerationArgumentsTests {
         #expect(try request([])["mode"] == nil)
     }
 
+    /// In its default mode Seedance ignores frames and references, so a tool that cannot carry the mode is refused.
+    @Test func aToolWithoutRoomForTheReferenceModeIsRefusedWithMedia() throws {
+        let schema = HiggsfieldMCPSurface.value(#"""
+        {"type":"object","additionalProperties":false,"properties":{
+          "model":{"type":"string"},"prompt":{"type":"string"},
+          "medias":{"type":"array","items":{"type":"object","properties":{
+            "value":{"type":"string"},"role":{"type":"string"}},"required":["value","role"]}}}}
+        """#)
+        #expect(throws: MCPGenerationArguments.MappingError.modelParameterNotAccepted(
+            model: "seedance_2_6", parameter: "mode", value: "omni_reference"
+        )) {
+            try MCPGenerationArguments.make(
+                for: .video(VideoGenerationParams(
+                    prompt: "compiled motion", duration: .seconds(6), aspectRatio: "", resolution: nil,
+                    referenceImageURLs: ["reference-media"]
+                )),
+                model: "seedance_2_6",
+                schema: schema,
+                mediaRoles: ["image_references"],
+                modelParameters: try declaredParameters(HiggsfieldMCPSurface.seedance26Item)
+            )
+        }
+    }
+
     @Test func liveHiggsfieldSettingOutsideTheModelsValuesFailsBeforeSubmission() throws {
         let parameters = try declaredParameters(HiggsfieldMCPSurface.gptImage26Detail)
         func make(_ params: BackendGenerationParams) throws -> [String: Value] {

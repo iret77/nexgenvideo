@@ -1,6 +1,33 @@
 import Foundation
 import NexGenEngine
 
+/// What a refusal binds: its planned shot, its ordered sheet and the identical provider request.
+struct ProviderRefusalScope: Sendable, Equatable {
+    let shotID: String?
+    let sheetSubject: GenerationSheetSubject?
+    let requestSHA256: String?
+
+    func shares(with other: Self) -> Bool {
+        if let shotID, shotID != "none", shotID == other.shotID { return true }
+        if let requestSHA256, requestSHA256 == other.requestSHA256 { return true }
+        guard let sheetSubject, let subject = other.sheetSubject else { return false }
+        return sheetSubject.kind == subject.kind && sheetSubject.name == subject.name
+    }
+}
+
+extension GenerationPackageV1 {
+    /// The provider request alone; a new price or destination keeps it, unlike the package ID.
+    var requestSHA256: String {
+        let target = payload.target
+        return FileDigest.sha256(of: Data([target.provider.rawValue, target.transport.rawValue, target.endpoint, target.modelId,
+            payload.operation, payload.requestParametersJSON].joined(separator: "\n").utf8))
+    }
+
+    func refusalScope(sheetSubject: GenerationSheetSubject? = nil) -> ProviderRefusalScope {
+        ProviderRefusalScope(shotID: payload.binding.shotId, sheetSubject: sheetSubject, requestSHA256: requestSHA256)
+    }
+}
+
 /// One refused attempt as the provider answered it.
 struct ProviderRefusalRecord: Codable, Sendable, Equatable {
     struct Reference: Codable, Sendable, Equatable {
@@ -12,9 +39,11 @@ struct ProviderRefusalRecord: Codable, Sendable, Equatable {
 
     let schema: String
     let id: String
-    let refusedAt: String
+    let refusedAt: Date
     let shotID: String?
     let asset: String?
+    /// Set only for a sheet ordered in a batch.
+    let sheetSubject: GenerationSheetSubject?
     let planRevision: String?
     let provider: GenerationProvider
     let surface: ProviderTransport
@@ -27,6 +56,7 @@ struct ProviderRefusalRecord: Codable, Sendable, Equatable {
     /// Only what the request set; an endpoint default is not evidence of a setting.
     let settings: [String: String]?
     let generationPackageID: String?
+    let requestSHA256: String?
     let requestID: String?
     let stage: ProviderContentRefusal.Stage?
     let code: String
@@ -38,15 +68,16 @@ struct ProviderRefusalRecord: Codable, Sendable, Equatable {
     let unknown: [String]
 
     init(refusal: ProviderContentRefusal, target: ResolvedGenerationTarget, package: GenerationPackageV1?,
-         input: GenerationInput?, asset: String?, requestID: String?, transactionID: String?, spendEventID: String?,
+         input: GenerationInput?, asset: String?, sheetSubject: GenerationSheetSubject? = nil, requestID: String?, transactionID: String?, spendEventID: String?,
          at date: Date = Date()) {
         let payload = package?.payload
         let sent = payload?.generationInput ?? input
         schema = "provider-refusal/v1"
         id = UUID().uuidString
-        refusedAt = date.formatted(.iso8601)
+        refusedAt = date
         shotID = payload?.binding.shotId ?? sent?.promptShotId
         self.asset = asset
+        self.sheetSubject = sheetSubject
         planRevision = payload?.binding.shotFingerprint ?? sent?.promptShotFingerprint
         provider = target.provider
         surface = target.transport
@@ -62,6 +93,7 @@ struct ProviderRefusalRecord: Codable, Sendable, Equatable {
         }
         settings = sent.map { Self.settings($0) }
         generationPackageID = package?.id ?? sent?.generationPackageID
+        requestSHA256 = package?.requestSHA256
         self.requestID = requestID
         stage = refusal.stage
         code = refusal.code
@@ -73,10 +105,15 @@ struct ProviderRefusalRecord: Codable, Sendable, Equatable {
             ("shotID", shotID == nil), ("asset", asset == nil), ("planRevision", planRevision == nil),
             ("operation", operation == nil), ("promptRevision", promptRevision == nil), ("promptSHA256", promptSHA256 == nil),
             ("references", references == nil), ("settings", settings == nil),
-            ("generationPackageID", generationPackageID == nil), ("requestID", requestID == nil), ("stage", stage == nil),
+            ("generationPackageID", generationPackageID == nil), ("requestSHA256", requestSHA256 == nil),
+            ("requestID", requestID == nil), ("stage", stage == nil),
             ("message", message == nil), ("transactionID", transactionID == nil), ("spendEventID", spendEventID == nil),
         ]
         unknown = missing.filter { $0.1 }.map { $0.0 }
+    }
+
+    var scope: ProviderRefusalScope {
+        ProviderRefusalScope(shotID: shotID, sheetSubject: sheetSubject, requestSHA256: requestSHA256)
     }
 
     /// What the user and the agent are told about the refused request.
@@ -105,7 +142,7 @@ struct ProviderRefusalRecord: Codable, Sendable, Equatable {
     var agentPayload: [String: Any] {
         let absent = "unknown"
         var payload: [String: Any] = [
-            "refused_at": refusedAt, "shot_id": shotID ?? absent, "asset": asset ?? absent,
+            "refused_at": refusedAt.formatted(.iso8601), "shot_id": shotID ?? absent, "asset": asset ?? absent,
             "plan_revision": planRevision ?? absent, "provider": provider.rawValue, "surface": surface.rawValue,
             "model": model, "endpoint": endpoint, "prompt_revision": promptRevision ?? absent,
             "stage": stage?.rawValue ?? absent, "code": code, "categories": categories, "message": message ?? absent,
@@ -155,6 +192,29 @@ enum ProviderRefusalLog {
         stored.append(newline)
         try stored.write(to: dataRoot.appendingPathComponent(filename), options: .atomic)
         return true
+    }
+
+    /// The refusal an approval does not cover yet, since only a later approval decides about it; nil before 3.8.2.
+    static func refusal(binding scope: ProviderRefusalScope, approvedAt: Date?, home: URL) throws -> ProviderRefusalRecord? {
+        guard let dataRoot = DataRootResolver.dataRoot(of: home),
+              try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot).appliesEvidenceDoctrine else { return nil }
+        return try load(dataRoot: dataRoot).records.last { record in
+            guard record.scope.shares(with: scope) else { return false }
+            guard let approvedAt else { return true }
+            return record.refusedAt >= approvedAt
+        }
+    }
+
+    /// Whether requests may start without a card. An unreadable record asks the user.
+    static func permitsAutomaticStart(of scopes: [ProviderRefusalScope], approvedAt: Date?, home: URL?) -> Bool {
+        guard let home else { return true }
+        do { return try scopes.allSatisfy { try refusal(binding: $0, approvedAt: approvedAt, home: home) == nil } }
+        catch { return false }
+    }
+
+    static func holdReason(_ asset: String?) -> String {
+        "Not sent. The provider's content check refused “\(asset ?? "an earlier request")”, which belongs to the same shot or asset. "
+            + "Decide with the director how the staging or a reference changes, or approve another route, then prepare this request again."
     }
 
     /// The refusals of one shot, or of the project, for the agent. Empty before 3.8.2 and when nothing was refused.
@@ -207,9 +267,10 @@ extension GenerationService {
         let batch = authorization.batchItem.flatMap { item in
             editor.generationBatchCoordinator.snapshots.first(where: { $0.batch.id == item.batchID })?.batch
         }
-        let purpose = batch?.payload.items.first(where: { $0.id == authorization.batchItem?.itemID })?.purpose
+        let item = batch?.payload.items.first(where: { $0.id == authorization.batchItem?.itemID })
         let record = ProviderRefusalRecord(refusal: refusal, target: authorization.target, package: package, input: input,
-            asset: purpose ?? placeholders.first?.name, requestID: requestID, transactionID: authorization.transactionId,
+            asset: item?.purpose ?? placeholders.first?.name, sheetSubject: item?.sheetSubject,
+            requestID: requestID, transactionID: authorization.transactionId,
             spendEventID: editor.generationLog.spendEvents.last(where: { $0.transactionId == authorization.transactionId })?.id)
         do {
             guard let key = editor.openWorkingCopyKey else { throw CocoaError(.fileWriteUnknown) }
@@ -223,5 +284,20 @@ extension GenerationService {
             refusedTransactions.insert(transaction)
         }
         return record.statement
+    }
+
+    /// A single request records no approval time; its spend reservation, written on release, stands in for it.
+    func requireApprovalSinceRefusal(
+        genInput: GenerationInput, authorization: GenerationAuthorization, editor: EditorViewModel
+    ) throws {
+        guard authorization.batchItem == nil, let home = editor.workingRoot else { return }
+        let scope = authorization.generationPackage?.refusalScope()
+            ?? ProviderRefusalScope(shotID: genInput.promptShotId, sheetSubject: nil, requestSHA256: nil)
+        let reservation = editor.generationLog.spendEvents.first(where: {
+            $0.transactionId == authorization.transactionId && $0.kind == .reserved
+        })
+        if let refusal = try ProviderRefusalLog.refusal(binding: scope, approvedAt: reservation?.createdAt, home: home) {
+            throw GenerationRequestError.gate(ProviderRefusalLog.holdReason(refusal.asset))
+        }
     }
 }

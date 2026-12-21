@@ -340,7 +340,7 @@ actor FalClient {
         }
     }
 
-    /// One status read for a queued request; never retries, cancels or fetches the result.
+    /// One status read for a queued request, and its result once it completed; never retries or cancels.
     func status(endpoint: String, requestId: String) async throws -> ProviderRunStatus {
         let url = try Self.route(endpoint: endpoint).lifecycleURL(requestId: requestId, suffix: "status")
         let request = makeRequest(url: url, method: "GET", body: nil)
@@ -352,13 +352,31 @@ actor FalClient {
         }
         switch state {
         case "COMPLETED":
-            return .completed(nil)
+            return try await completionStatus(endpoint: endpoint, requestId: requestId)
         case "FAILED", "ERROR", "CANCELLED":
             return .failed(Self.errorMessage(in: json) ?? "fal.ai reported the request as failed", nil)
         case "IN_QUEUE", "IN_PROGRESS":
             return .running
         default:
             throw GenerationBackendError.transport("fal.ai returned no usable request status.")
+        }
+    }
+
+    /// fal states a refusal or a model error only in the result of a completed request.
+    private func completionStatus(endpoint: String, requestId: String) async throws -> ProviderRunStatus {
+        let url = try Self.route(endpoint: endpoint).lifecycleURL(requestId: requestId)
+        let request = makeRequest(url: url, method: "GET", body: nil)
+        let response = try await send(request)
+        let json = Self.parse(response.data)
+        do {
+            try Self.throwIfError(response, request: request, operation: "result", endpoint: endpoint, json: json)
+            return .completed(nil)
+        } catch {
+            if let refusal = GenerationService.contentRefusal(in: error) { return .refused(refusal, error.localizedDescription, nil) }
+            // Without fal's typed error, an access or server failure says nothing about the request itself.
+            let typed = json?["detail"] is [[String: Any]] || json?["error_type"] is String
+            guard typed || (response.status < 500 && ![401, 403, 408, 429].contains(response.status)) else { throw error }
+            return .failed(error.localizedDescription, nil)
         }
     }
 

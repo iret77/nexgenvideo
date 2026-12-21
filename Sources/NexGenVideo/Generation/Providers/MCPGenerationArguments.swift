@@ -107,9 +107,10 @@ enum MCPGenerationArguments {
             parameters: modelParameters ?? [],
             model: model
         )
-        if !input.media.isEmpty, let mode = modelParameters?.first(where: {
+        let referenceMode = input.media.isEmpty ? nil : modelParameters?.first {
             normalize($0.name) == "mode" && $0.options?.contains(Self.referenceModeOption) == true
-        }) {
+        }
+        if let mode = referenceMode {
             declared.append(DeclaredValue(
                 candidate: "referencemode", name: mode.name, value: .string(Self.referenceModeOption)
             ))
@@ -147,6 +148,11 @@ enum MCPGenerationArguments {
         }
         if model?.isEmpty == false, !result.mappedNames.contains("model") {
             throw MappingError.missingModel
+        }
+        if let mode = referenceMode, !result.mappedNames.contains("referencemode") {
+            throw MappingError.modelParameterNotAccepted(
+                model: model ?? "", parameter: mode.name, value: Self.referenceModeOption
+            )
         }
         if let modelParameters {
             for candidate in modelSettingCandidates {

@@ -69,7 +69,7 @@ enum ProductionPlanToolContract {
             "kind": described(enumeration(SceneBoundaryV1.Kind.allCases.map(\.rawValue)), "continuation only where Shot Planning chains the shots."),
             "changes_camera_angle": described(boolean, "True when the camera moves about 30° or more around the subject, or to another place."),
             "handover": described(text, "What carries over and which phase of the action resumes."),
-            "directed_exception": described(text, "Only for a jump cut the director ordered at exactly this cut: the director's words. Omit it otherwise."),
+            "directed_exception": described(text, "Only for a jump cut the director ordered at exactly this cut: the director's words. The Shot List shows it as a jump cut and its approval grants it. Omit it otherwise."),
         ], required: ["outgoing_shot_id", "incoming_shot_id", "kind", "changes_camera_angle", "handover"])
         return described(object(["scenes": array(scene), "boundaries": array(boundary)], required: ["scenes", "boundaries"]),
             "Production knowledge 3.8.2 only: one continuity plan per scene with generated or AI-enhanced shots, and one boundary for every pair of neighbouring shots.")

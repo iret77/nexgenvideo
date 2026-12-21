@@ -203,7 +203,7 @@ struct ProviderStatusTests {
     }
 
     @MainActor
-    @Test func falReconciliationReadsStatusOnlyIsRateLimitedAndBooksTheBill() async throws {
+    @Test func falReconciliationReadsStatusAndResultOnlyIsRateLimitedAndBooksTheBill() async throws {
         Fixture.reset()
         let (root, editor) = try projectEditor()
         defer { cleanup(root) }
@@ -224,6 +224,7 @@ struct ProviderStatusTests {
         #expect(closing("fal-run", in: editor) == nil)
 
         Fixture.stub("GET", "/requests/fal-req/status", .response(status: 200, body: #"{"status":"COMPLETED"}"#))
+        Fixture.stub("GET", "/requests/fal-req", .response(status: 200, body: #"{"video":{"url":"https://output.invalid/a.mp4"}}"#))
         #expect(await service.reconcileOpenRuns(editor: editor, now: start.addingTimeInterval(30)) == 0)
         #expect(Fixture.requests() == ["GET /fal-ai/veo3/requests/fal-req/status"])
 
@@ -232,7 +233,7 @@ struct ProviderStatusTests {
         #expect(closed.kind == .charged)
         #expect(closed.money == bill)
         #expect(Fixture.requests().allSatisfy { $0.hasPrefix("GET ") })
-        #expect(Fixture.requests().count == 2)
+        #expect(Fixture.requests().count == 3)
     }
 
     @MainActor
@@ -462,6 +463,7 @@ struct ProviderStatusTests {
         let events = openRun("fal-shared", .fal, endpoint: "fal-ai/veo3", request: "fal-shared-req", resumable: true)
         editor.generationLog.spendEvents = events
         Fixture.stub("GET", "/requests/fal-shared-req/status", .response(status: 200, body: #"{"status":"COMPLETED"}"#))
+        Fixture.stub("GET", "/requests/fal-shared-req", .response(status: 200, body: "{}"))
 
         let reconciling = Task { await editor.generationService.reconcileOpenRuns(editor: editor) }
         for _ in 0..<400 where !gate.isWaiting { try await Task.sleep(nanoseconds: 5_000_000) }

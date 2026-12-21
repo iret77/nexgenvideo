@@ -91,7 +91,9 @@ enum PipelineProductionRuntimeContext {
             if let bytes = try? Data(contentsOf: root.appendingPathComponent(ProductionSequenceReviewV2.relativePath)),
                let review = try? JSONDecoder().decode(ProductionSequenceReviewV2.self, from: bytes) {
                 paths += review.artifactReferences.compactMap { try? ProjectLocalFile.resolve($0.path, dataRoot: root) }
-                paths.append(root.appendingPathComponent(ProductionCutChecksV1.path(review.inputFingerprint)))
+                if let head = try? PipelineProductionSequenceReviewStore.inputHeadPath(review.inputFingerprint) {
+                    paths.append(root.appendingPathComponent(head))
+                }
             }
             return ReadFence(states: try Dictionary(uniqueKeysWithValues: Set(paths).map { ($0, try stamp($0)) }))
         }

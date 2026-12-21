@@ -85,20 +85,32 @@ struct TakeRepairView: View {
                     }.labelsHidden()
                         .reviewAcceptanceProbe("take.repair.operation", state: !busy, text: operation.rawValue)
                 }.disabled(busy)
-                TextField("Explain the single change, clean rewrite or stop", text: $reason).disabled(busy)
-                    .reviewAcceptanceProbe("take.repair.reason", state: !busy, text: reason)
+                LabeledContent("Reason") {
+                    TextField("Explain the single change, clean rewrite or stop", text: $reason).disabled(busy)
+                        .reviewAcceptanceProbe("take.repair.reason", state: !busy, text: reason)
+                }
                 if snapshot.requirements != nil { noteFields.disabled(busy) }
                 DisclosureSection("Iteration limits", probe: "take.repair.limits") {
-                    TextField("Rolls per prompt revision", value: $policy.rollsPerPrompt, format: .number)
-                        .reviewAcceptanceProbe("take.repair.rolls", text: String(policy.rollsPerPrompt))
-                    TextField("Failed iterations before clean rewrite", value: $policy.failuresBeforeRewrite, format: .number)
-                        .reviewAcceptanceProbe("take.repair.failures", text: String(policy.failuresBeforeRewrite))
-                    TextField("Clean failures before model-limit review", value: $policy.cleanFailuresBeforeModelLimit, format: .number)
-                        .reviewAcceptanceProbe("take.repair.clean-failures", text: String(policy.cleanFailuresBeforeModelLimit))
-                    TextField("Control channels before model-limit review", value: $policy.channelsBeforeModelLimit, format: .number)
-                        .reviewAcceptanceProbe("take.repair.channels", text: String(policy.channelsBeforeModelLimit))
-                    TextField("Iterations before simplifying the shot", value: $policy.iterationsBeforeSimplification, format: .number)
-                        .reviewAcceptanceProbe("take.repair.simplify-after", text: String(policy.iterationsBeforeSimplification))
+                    LabeledContent("Rolls per prompt revision") {
+                        TextField("Rolls per prompt revision", value: $policy.rollsPerPrompt, format: .number)
+                            .reviewAcceptanceProbe("take.repair.rolls", text: String(policy.rollsPerPrompt))
+                    }
+                    LabeledContent("Failed iterations before clean rewrite") {
+                        TextField("Failed iterations before clean rewrite", value: $policy.failuresBeforeRewrite, format: .number)
+                            .reviewAcceptanceProbe("take.repair.failures", text: String(policy.failuresBeforeRewrite))
+                    }
+                    LabeledContent("Clean failures before model-limit review") {
+                        TextField("Clean failures before model-limit review", value: $policy.cleanFailuresBeforeModelLimit, format: .number)
+                            .reviewAcceptanceProbe("take.repair.clean-failures", text: String(policy.cleanFailuresBeforeModelLimit))
+                    }
+                    LabeledContent("Control channels before model-limit review") {
+                        TextField("Control channels before model-limit review", value: $policy.channelsBeforeModelLimit, format: .number)
+                            .reviewAcceptanceProbe("take.repair.channels", text: String(policy.channelsBeforeModelLimit))
+                    }
+                    LabeledContent("Iterations before simplifying the shot") {
+                        TextField("Iterations before simplifying the shot", value: $policy.iterationsBeforeSimplification, format: .number)
+                            .reviewAcceptanceProbe("take.repair.simplify-after", text: String(policy.iterationsBeforeSimplification))
+                    }
                 }.disabled(busy)
                 Button("Save iteration decision") {
                     let choice = operation, explanation = reason, kept = note, limits = policy
@@ -149,12 +161,12 @@ struct TakeRepairView: View {
 
     @ViewBuilder
     private var noteFields: some View {
-        TextField("What went wrong in this take", text: $note.observedFault)
-            .reviewAcceptanceProbe("take.repair.fault", text: note.observedFault)
-        TextField("Possible cause, if you suspect one", text: $note.suspectedCause)
-            .reviewAcceptanceProbe("take.repair.cause", text: note.suspectedCause)
-        TextField("What to check in the new take", text: $note.check)
-            .reviewAcceptanceProbe("take.repair.check", text: note.check)
+        LabeledTextField(title: String(localized: "What went wrong"), prompt: String(localized: "Describe what you saw in this take"),
+            text: $note.observedFault, probe: "take.repair.fault")
+        LabeledTextField(title: String(localized: "Possible cause"), prompt: String(localized: "Only if you suspect one"),
+            text: $note.suspectedCause, probe: "take.repair.cause")
+        LabeledTextField(title: String(localized: "Check in the new take"), prompt: String(localized: "What must be better, and what must stay as it is"),
+            text: $note.check, probe: "take.repair.check")
         DisclosureSection("Keep what worked", probe: "take.repair.keep") {
             Text("Mark the sentences behind what worked. A new prompt that changes one of them is not sent. Mark nothing if nothing worked yet.")
                 .foregroundStyle(AppTheme.Text.secondaryColor)
@@ -164,8 +176,9 @@ struct TakeRepairView: View {
                     if keep { note.protectedPassages.append(sentence) }
                 }))
             }
-            TextField("Why the new prompt needs more words, if it does", text: $note.longerPromptNeed)
-                .reviewAcceptanceProbe("take.repair.longer", text: note.longerPromptNeed)
+            LabeledTextField(title: String(localized: "Reason for a longer prompt"),
+                prompt: String(localized: "Leave empty to keep the new prompt within the length of this one"),
+                text: $note.longerPromptNeed, probe: "take.repair.longer")
         }
     }
 

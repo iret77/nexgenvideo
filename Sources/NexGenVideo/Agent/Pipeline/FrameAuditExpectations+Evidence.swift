@@ -19,12 +19,12 @@ extension FrameAuditExpectations {
     static let evidenceInstruction = "Look at the whole picture first, then at its details. Trace every visible limb to its owner, and every grip, contact and support to the object it carries. Compare with the identity sheets, the plan and the neighbouring stills. Follow check_order: the requested correction is judged last. Finish every check even after one fails. Report only departures from the brief, the plan or physics; leave harmless details nobody asked for out of the findings. Never put these checks into a generation prompt. A corrected, cropped or upscaled still is a new picture: inspect and audit it from the start."
 
     static func evidence(shot: ExecutionShotV1, role: String, picture: String, projection: ProductionPlanProjectionV1,
-                         imageSHA256: String?, dataRoot: URL) throws -> [String: String] {
+                         image: URL?, dataRoot: URL) throws -> [String: String] {
         let plan = try SceneContinuityPlanStoreV1.loadIfPresent(dataRoot: dataRoot)
         return makeEvidence(shot: shot, role: role, picture: picture, bible: try loadBible(dataRoot: dataRoot),
             scene: plan?.scenes.first { $0.shots.contains { $0.shotID == shot.id } },
             neighbours: neighbours(of: shot.id, projection: projection, plan: plan),
-            correction: try correction(shotID: shot.id, role: role, imageSHA256: imageSHA256,
+            correction: try correction(shotID: shot.id, role: role, image: image,
                                        projectID: projection.header.projectID, dataRoot: dataRoot))
     }
 
@@ -116,13 +116,13 @@ extension FrameAuditExpectations {
         return (sameScene(index - 1), sameScene(index + 1))
     }
 
-    /// The redo or remix the audited image was generated for; nil for a first take. Without a hash the current frame is meant.
-    private static func correction(shotID: String, role: String, imageSHA256: String?, projectID: String,
+    /// The redo or remix the audited image was generated for; nil for a first take. Without a file the current frame is meant.
+    private static func correction(shotID: String, role: String, image: URL?, projectID: String,
                                    dataRoot: URL) throws -> PipelineProductionFrameCandidates.Iteration? {
         let index = try PipelineProductionFrameCandidates.load(shotID: shotID, role: role, project: projectID, dataRoot: dataRoot)
-        for reference in index.candidates.reversed() where imageSHA256 != nil || reference.id == index.active {
+        for reference in index.candidates.reversed() where image != nil || reference.id == index.active {
             let candidate = try PipelineProductionFrameCandidates.candidate(reference, index: index, dataRoot: dataRoot)
-            if let imageSHA256, candidate.usage.outputSHA256 != imageSHA256 { continue }
+            if let image, !PipelineFrameCandidateAudit.isFile(of: candidate, image, dataRoot: dataRoot) { continue }
             guard let request = candidate.receipt.inputs.first(where: { $0.role == "host.frame-iteration" }) else { return nil }
             _ = try PipelineGenerationEvidenceSnapshot.requireExact(request.sha256, path: request.path, root: dataRoot)
             return try PlanningWriterIO.read(PipelineProductionFrameCandidates.Iteration.self, at: request.path, dataRoot: dataRoot)

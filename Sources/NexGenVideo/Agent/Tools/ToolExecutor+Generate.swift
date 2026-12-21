@@ -996,7 +996,8 @@ extension ToolExecutor {
             if !CostGuard.needsApproval(
                 estimate: selected.generationPackage?.payload.estimate,
                 limitCents: autoApproveLimit
-            ) {
+            ), ProviderRefusalLog.permitsAutomaticStart(of: [selected.generationPackage].compactMap { $0?.refusalScope() },
+                approvedAt: nil, home: editor.workingRoot) {
                 do {
                     return try await executeSelected(editor, selected)
                 } catch {

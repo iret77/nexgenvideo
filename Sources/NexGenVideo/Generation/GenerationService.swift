@@ -1017,8 +1017,10 @@ final class GenerationService {
     ) async {
         let runId = String(UUID().uuidString.prefix(8))
         guard GenerationBatchExecutionLifetime.current?.isAbandoned != true else { return }
-        do { try authorization.batchItem?.consume(authorization: authorization, editor: editor) }
-        catch {
+        do {
+            try requireApprovalSinceRefusal(genInput: genInput, authorization: authorization, editor: editor)
+            try authorization.batchItem?.consume(authorization: authorization, editor: editor)
+        } catch {
             return failBeforeSubmission(placeholders, error.localizedDescription,
                 authorization: authorization, editor: editor, onFailure: onFailure)
         }

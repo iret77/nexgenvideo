@@ -90,6 +90,28 @@ struct TakeRequirementTests {
         #expect(problem(nil, 1, 3) != nil)
     }
 
+    @Test func aTrimKeepsEveryFrameOfAnActionAndOneFrameOfASide() {
+        func problem(_ requirement: TakeReview.Requirement, _ start: Double, _ end: Double, used: [Range<Double>],
+                     frameSeconds: Double = 1.0 / 25) -> String? {
+            TakeReview.rangeProblem(review: review([result(requirement, .seen, start, end)]), usedSeconds: used, frameSeconds: frameSeconds)
+        }
+        #expect(problem(action, 2, 2.03, used: [0..<2]) != nil)
+        #expect(problem(action, 2, 2.03, used: [0..<2.04]) == nil)
+        #expect(problem(action, 0, 2.04, used: [0..<2]) != nil)
+        #expect(problem(action, 0.04, 2, used: [0.08..<2]) != nil)
+        #expect(problem(sling, 2, 2.03, used: [0..<2]) != nil)
+        #expect(problem(sling, 2, 2.03, used: [2..<3]) == nil)
+
+        let ntsc = 1001.0 / 30000
+        #expect(problem(action, 0.1 + 0.2, 90 * ntsc, used: [0..<(90 * ntsc)], frameSeconds: ntsc) == nil)
+        #expect(problem(action, 0, 90 * ntsc, used: [0..<(89 * ntsc)], frameSeconds: ntsc) != nil)
+
+        #expect(problem(action, 1, 3, used: [2..<4, 0..<2]) == nil)
+        #expect(problem(action, 1, 3, used: [0..<1.96, 2..<4])?.contains(action.requirement) == true)
+        #expect(problem(sling, 1, 3, used: [0..<1, 2.96..<4]) == nil)
+        #expect(problem(action, 1, 3, used: [])?.contains(action.requirement) == true)
+    }
+
     @Test func theCurrentPlanDecidesWhatAStoredTakeStillNeeds() async throws {
         let fixture = try await ProductionPlanningAcceptanceFixture.makePromotion()
         defer { fixture.document.close() }

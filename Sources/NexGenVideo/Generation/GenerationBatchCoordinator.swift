@@ -292,7 +292,11 @@ final class GenerationBatchCoordinator {
         let confirm: @MainActor () throws -> Void = {
             try Task.checkCancellation()
             try GenerationBatchExecutionLifetime.requireActive()
-            if let grant, !editor.phaseSpendApproval.isActive(grant, editor: editor) { throw PhaseSpendApprovalEnded() }
+            guard let grant else { return }
+            // A phase approval older than a refusal is no decision about it, so the card asks.
+            guard editor.phaseSpendApproval.isActive(grant, editor: editor),
+                  ProviderRefusalLog.permitsAutomaticStart(of: manifest.payload.items.map(\.refusalScope),
+                      approvedAt: grant.grantedAt, home: editor.workingRoot) else { throw PhaseSpendApprovalEnded() }
         }
         do {
             _ = try await GenerationBatchStore.approve(manifest, editor: editor, approval: approval, confirm: confirm)
@@ -499,18 +503,20 @@ final class GenerationBatchCoordinator {
         Set(snapshot.journal.executions.filter { $0.state == .complete }.map(\.itemID))
     }
 
-    static func holdReason(_ refused: GenerationBatch.Item) -> String {
-        "Not sent. The provider's content check refused “\(refused.purpose)”, which belongs to the same shot or asset. "
-            + "Decide with the director how the staging or a reference changes, or approve another route, then prepare this request again."
+    private func hold(itemID: String, reason: String, snapshot: GenerationBatchStore.Snapshot, editor: EditorViewModel) throws {
+        _ = try GenerationBatchStore.update(snapshot, editor: editor) {
+            try $0.stop(itemID: itemID, state: .blocked, detail: reason, refusal: .held)
+        }
     }
 
     /// What the agent learns about refusals when the batch settles; empty without one.
     static func refusalSummary(_ journal: GenerationBatchJournal) -> String {
         let refused = journal.executions.filter { $0.refusal == .refused }.count
         let held = journal.executions.filter { $0.refusal == .held }.count
-        guard refused > 0 else { return "" }
-        return " Refused by the provider's content check: \(refused). Held and not sent because they belong to the same shot or asset: \(held). "
-            + "The cause is not known. Do not prepare the same requests again; propose a change of staging or reference, or a separately approved route, to the user."
+        guard refused + held > 0 else { return "" }
+        return (refused > 0 ? " Refused by the provider's content check: \(refused)." : "")
+            + (held > 0 ? " Held and not sent because a refused request belongs to the same shot or asset: \(held)." : "")
+            + " The cause is not known. Do not prepare the same requests again; propose a change of staging or reference, or a separately approved route, to the user."
     }
 
     func cancelRemaining(batchID: String, editor: EditorViewModel) {
@@ -766,10 +772,8 @@ final class GenerationBatchCoordinator {
                 guard let state = snapshot.journal.executions.first(where: { $0.itemID == item.id }) else { continue }
                 let authorization = GenerationBatchAuthorization(batchID: batchID, itemID: item.id)
                 do {
-                    if state.state == .queued, let refused = manifest.refusedItem(holding: item.id, journal: snapshot.journal) {
-                        _ = try GenerationBatchStore.update(snapshot, editor: editor) {
-                            try $0.stop(itemID: item.id, state: .blocked, detail: Self.holdReason(refused), refusal: .held)
-                        }
+                    if state.state == .queued, let reason = try snapshot.refusalHold(itemID: item.id, home: home) {
+                        try hold(itemID: item.id, reason: reason, snapshot: snapshot, editor: editor)
                         continue
                     }
                     var lease: (root: URL, id: UUID)?
@@ -815,6 +819,11 @@ final class GenerationBatchCoordinator {
                     guard isCurrent() else { return }
                     let current = try GenerationBatchStore.load(id: batchID, home: home)
                     if let execution = current.journal.executions.first(where: { $0.itemID == item.id }), execution.state == .queued {
+                        // Another request can be refused while this one is being prepared.
+                        if let reason = try? current.refusalHold(itemID: item.id, home: home) {
+                            try hold(itemID: item.id, reason: reason, snapshot: current, editor: editor)
+                            continue
+                        }
                         record(current)
                         recordPause(batchID: batchID, reason: .requestRefused, detail: error.localizedDescription,
                             message: "The approved request has not been sent. \(error.localizedDescription) Continue after resolving this issue, or cancel the remaining requests.")

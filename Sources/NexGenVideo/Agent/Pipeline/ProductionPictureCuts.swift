@@ -1,4 +1,6 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 import NexGenEngine
 
 /// One visible change of picture in the edited film. Frames count from the start of the review film.
@@ -14,6 +16,8 @@ struct ProductionPictureCut: Codable, Sendable, Equatable, Identifiable {
     let incomingFrame: Int
 
     var id: Int { cutFrame }
+    /// Both sides show the same planned shot, so the scene plan has no boundary for this cut.
+    var isInsideShot: Bool { outgoingShotID != nil && outgoingShotID == incomingShotID }
 }
 
 /// A generated or AI-enhanced shot that the timeline shows flipped horizontally.
@@ -22,24 +26,35 @@ struct ProductionMirroredClip: Codable, Sendable, Equatable {
     let shotID: String
 }
 
+/// A required result of a selected take that the edited film no longer shows.
+struct ProductionLostResult: Sendable, Equatable {
+    let shotID: String
+    let shotNumber: Int
+    let problem: String
+
+    var message: String { String(localized: "Shot \(shotNumber): \(problem)") }
+
+    /// `used` holds the source seconds of every planned shot on the timeline, over all of its clips.
+    static func find(used: [String: [Range<Double>]], placements: [ProductionPlanAssemblyProofV1.Placement], shotIDs: [String],
+                     fps: Int, dataRoot: URL) throws -> [Self] {
+        let required = try TakeReview.requiredResults(dataRoot: dataRoot)
+        return try placements.compactMap { placement -> Self? in
+            guard let takeID = placement.takeID, let source = used[placement.shotID],
+                  let index = shotIDs.firstIndex(of: placement.shotID) else { return nil }
+            let take = try PipelineRenderTakeStore.take(id: takeID, dataRoot: dataRoot)
+            let review = try TakeReview.recorded(take: take, dataRoot: dataRoot)?.checked(against: required(take.shotID))
+            return TakeReview.rangeProblem(review: review, usedSeconds: source, frameSeconds: 1 / Double(fps))
+                .map { Self(shotID: placement.shotID, shotNumber: index + 1, problem: $0) }
+        }
+    }
+}
+
 /// Everything a film review has to answer cut by cut.
 struct ProductionCutScope: Sendable, Equatable {
     let cuts: [ProductionPictureCut]
-    let mirrored: [ProductionMirroredClip]
-    let plan: SceneContinuityPlanV1?
-
-    init(cuts: [ProductionPictureCut], mirrored: [ProductionMirroredClip] = [], plan: SceneContinuityPlanV1? = nil) {
-        self.cuts = cuts
-        self.mirrored = mirrored
-        self.plan = plan
-    }
-
-    /// `range` is the reviewed output range of the timeline, `shotID` the planned shot a clip shows, if any.
-    init(timeline: Timeline, range: Range<Int>, shotID: (Clip) -> String?, generatedShotIDs: Set<String>,
-         plan: SceneContinuityPlanV1?) {
-        let picture = VisiblePicture(timeline: timeline, shotID: shotID)
-        self.init(cuts: picture.cuts(in: range), mirrored: picture.mirrored(in: range, shotIDs: generatedShotIDs), plan: plan)
-    }
+    var mirrored: [ProductionMirroredClip] = []
+    var lostResults: [ProductionLostResult] = []
+    var plan: SceneContinuityPlanV1?
 
     /// The planned shot a clip shows. A split or copied clip has a new ID, so its source range names the shot.
     static func shotID(of clip: Clip, sourceSHA256: String?, placements: [ProductionPlanAssemblyProofV1.Placement],
@@ -56,7 +71,7 @@ struct ProductionCutScope: Sendable, Equatable {
 }
 
 /// The picture the audience sees at each frame, without titles and overlays.
-private struct VisiblePicture {
+struct ProductionVisiblePicture {
     private struct Run {
         let clip: Clip
         let start: Int
@@ -66,12 +81,60 @@ private struct VisiblePicture {
     /// Topmost track first.
     private let tracks: [[Clip]]
     private let shots: [String: String]
+    private let opaqueImages: Set<String>
 
-    init(timeline: Timeline, shotID: (Clip) -> String?) {
+    /// `shotID` names the planned shot a clip shows, if any; `isOpaqueImage` is asked only for added images.
+    init(timeline: Timeline, shotID: (Clip) -> String?, isOpaqueImage: (Clip) -> Bool) {
         tracks = timeline.tracks.filter { !$0.hidden }.map { track in
             track.clips.filter { ($0.mediaType == .video || $0.mediaType == .image) && $0.durationFrames > 0 }
         }
-        shots = Dictionary(tracks.joined().compactMap { clip in shotID(clip).map { (clip.id, $0) } }, uniquingKeysWith: { first, _ in first })
+        var shots: [String: String] = [:]
+        var opaqueImages: Set<String> = []
+        for clip in tracks.joined() {
+            if let shot = shotID(clip) { shots[clip.id] = shot }
+            else if clip.mediaType == .image, isOpaqueImage(clip) { opaqueImages.insert(clip.id) }
+        }
+        self.shots = shots
+        self.opaqueImages = opaqueImages
+    }
+
+    /// Whether an added image hides what lies below it. Up to a tenth of transparency still reads as a full picture.
+    static func isOpaqueImage(at url: URL) -> Bool {
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 256]
+        let solid: [CGImageAlphaInfo] = [.none, .noneSkipFirst, .noneSkipLast]
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+              !solid.contains(image.alphaInfo) else { return true }
+        let width = image.width, height = image.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
+            guard let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else { return true }
+        let alpha = stride(from: 3, to: pixels.count, by: 4).reduce(0) { $0 + Int(pixels[$1]) }
+        return Double(alpha) >= 0.9 * 255 * Double(width * height)
+    }
+
+    /// The source frames of every planned shot that reach the screen, over all of its clips. A shot whose clips are
+    /// completely covered has an empty entry.
+    func usedSource(in range: Range<Int>) -> [String: [Range<Double>]] {
+        var used = Dictionary(shots.values.map { ($0, [Range<Double>]()) }, uniquingKeysWith: { first, _ in first })
+        let bounds = bounds(in: range)
+        for (start, end) in zip(bounds, bounds.dropFirst()) {
+            for clips in tracks {
+                guard let clip = clips.first(where: { $0.contains(timelineFrame: start) }) else { continue }
+                if let shot = shots[clip.id], clip.opacityAt(frame: start) > 0 || clip.opacityAt(frame: end - 1) > 0 {
+                    let first = Double(clip.trimStartFrame) + Double(start - clip.startFrame) * clip.speed
+                    used[shot]?.append(first..<(first + Double(end - start) * clip.speed))
+                }
+                if hidesLayersBelow(clip, at: start), hidesLayersBelow(clip, at: end - 1) { break }
+            }
+        }
+        return used
     }
 
     func cuts(in range: Range<Int>) -> [ProductionPictureCut] {
@@ -96,12 +159,7 @@ private struct VisiblePicture {
 
     /// Stretches that steadily show one clip. Fades and dissolves between them belong to no stretch.
     private func runs(in range: Range<Int>) -> [Run] {
-        var edges: Set<Int> = [range.lowerBound, range.upperBound]
-        for clip in tracks.joined() {
-            edges.formUnion([clip.startFrame, clip.startFrame + clip.fadeInFrames, clip.endFrame - clip.fadeOutFrames, clip.endFrame])
-            edges.formUnion(clip.opacityTrack?.keyframes.map { clip.startFrame + $0.frame } ?? [])
-        }
-        let bounds = edges.filter { $0 >= range.lowerBound && $0 <= range.upperBound }.sorted()
+        let bounds = bounds(in: range)
         var runs: [Run] = []
         for (start, end) in zip(bounds, bounds.dropFirst()) {
             guard let clip = clip(at: start), self.clip(at: end - 1)?.id == clip.id, isSteady(clip, from: start, to: end - 1) else { continue }
@@ -109,6 +167,16 @@ private struct VisiblePicture {
             else { runs.append(Run(clip: clip, start: start, end: end)) }
         }
         return runs
+    }
+
+    /// Every frame at which a clip or one of its fades starts or ends.
+    private func bounds(in range: Range<Int>) -> [Int] {
+        var edges: Set<Int> = [range.lowerBound, range.upperBound]
+        for clip in tracks.joined() {
+            edges.formUnion([clip.startFrame, clip.startFrame + clip.fadeInFrames, clip.endFrame - clip.fadeOutFrames, clip.endFrame])
+            edges.formUnion(clip.opacityTrack?.keyframes.map { clip.startFrame + $0.frame } ?? [])
+        }
+        return edges.filter { $0 >= range.lowerBound && $0 <= range.upperBound }.sorted()
     }
 
     private func clip(at frame: Int) -> Clip? {
@@ -123,11 +191,16 @@ private struct VisiblePicture {
             && clip.rawOpacityAt(frame: first) == clip.rawOpacityAt(frame: last)
     }
 
-    /// Added footage replaces the picture only when it covers it. An added image can be transparent, so it never hides a shot.
+    private func hidesLayersBelow(_ clip: Clip, at frame: Int) -> Bool {
+        clip.opacityAt(frame: frame) >= 1 && fillsFrame(clip, at: frame)
+    }
+
+    /// Added footage replaces the picture only when it covers it.
     private func fillsFrame(_ clip: Clip, at frame: Int) -> Bool {
         let fullOpacity = clip.opacityTrack?.keyframes.map(\.value).max() ?? clip.opacity
         let transform = clip.transformAt(frame: frame)
-        guard clip.mediaType == .video, clip.compositing == nil, fullOpacity >= 1, transform.rotation == 0,
+        guard clip.mediaType == .video || shots[clip.id] != nil || opaqueImages.contains(clip.id),
+              clip.compositing == nil, fullOpacity >= 1, transform.rotation == 0,
               clip.cropAt(frame: frame).isIdentity else { return false }
         let tolerance = 0.001
         let left = transform.topLeft.x, top = transform.topLeft.y
@@ -139,9 +212,22 @@ private struct VisiblePicture {
     private func playsOn(_ previous: Run, _ next: Run) -> Bool {
         let before = previous.clip, after = next.clip
         guard previous.end == next.start, shots[before.id] == shots[after.id], before.mediaRef == after.mediaRef,
-              before.transform.flipHorizontal == after.transform.flipHorizontal else { return false }
+              keepsFraming(before, after, at: next.start) else { return false }
         if before.mediaType == .image { return true }
         return before.speed == after.speed && after.startFrame == before.endFrame
             && abs(before.trimStartFrame + before.sourceFramesConsumed - after.trimStartFrame) <= 1
+    }
+
+    /// No jump in size, position, rotation, flip, crop or opacity. The halves of an untouched split carry the same
+    /// animation on, so they agree at the split frame.
+    private func keepsFraming(_ before: Clip, _ after: Clip, at frame: Int) -> Bool {
+        func framing(_ clip: Clip) -> [Double] {
+            let transform = clip.transformAt(frame: frame), crop = clip.cropAt(frame: frame)
+            return [transform.centerX, transform.centerY, transform.width, transform.height, transform.rotation / 360,
+                    crop.left, crop.top, crop.right, crop.bottom, clip.rawOpacityAt(frame: frame)]
+        }
+        return before.transform.flipHorizontal == after.transform.flipHorizontal
+            && before.transform.flipVertical == after.transform.flipVertical
+            && zip(framing(before), framing(after)).allSatisfy { abs($0 - $1) <= 0.002 }
     }
 }

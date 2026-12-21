@@ -373,6 +373,7 @@ enum ProductionV2FilmAcceptance {
             throw failed("The film review does not list every actual cut as measured and undecided.")
         }
         guard driver.state("sequence.record", in: window) == false else { throw failed("Undecided cuts can be recorded.") }
+        if let lost = draft.snapshot?.input.cutScope?.lostResults.first { throw failed("The edit drops a required result. " + lost.message) }
         for row in draft.cuts {
             let key = String(row.cut.cutFrame)
             guard row.canBeCleared(plan: draft.snapshot?.input.cutScope?.plan) else {

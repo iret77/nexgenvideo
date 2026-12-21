@@ -8,13 +8,7 @@ struct GenerationBatch: Codable, Sendable, Equatable, Identifiable {
         let package: GenerationPackageV1
         var sheetSubject: GenerationSheetSubject? = nil
 
-        /// The same planned shot, the same ordered sheet, or the identical request.
-        func sharesShotOrAsset(with other: Self) -> Bool {
-            let shotID = package.payload.binding.shotId
-            if package.id == other.package.id || (shotID != "none" && shotID == other.package.payload.binding.shotId) { return true }
-            guard let sheetSubject, let subject = other.sheetSubject else { return false }
-            return sheetSubject.kind == subject.kind && sheetSubject.name == subject.name
-        }
+        var refusalScope: ProviderRefusalScope { package.refusalScope(sheetSubject: sheetSubject) }
     }
     struct Payload: Codable, Sendable, Equatable {
         let nonce: UUID
@@ -92,7 +86,7 @@ extension GenerationBatch {
     func refusedItem(holding itemID: String, journal: GenerationBatchJournal) -> Item? {
         guard let item = payload.items.first(where: { $0.id == itemID }) else { return nil }
         let refused = Set(journal.executions.filter { $0.refusal == .refused }.map(\.itemID))
-        return payload.items.first { refused.contains($0.id) && $0.sharesShotOrAsset(with: item) }
+        return payload.items.first { refused.contains($0.id) && $0.refusalScope.shares(with: item.refusalScope) }
     }
 }
 

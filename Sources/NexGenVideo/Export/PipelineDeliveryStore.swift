@@ -487,7 +487,9 @@ enum PipelineDeliveryStore {
         if let productionExport {
             guard productionExport.home.standardizedFileURL == FrameInventory.projectHome(of: dataRoot).standardizedFileURL,
                   finished.productionReview != nil else { throw ToolError("The production delivery lost its native film review.") }
-            let expected = try ProductionDeliveryRangeExpectation(snapshot: productionExport, attempt: attempt)
+            let bindsReview = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot).appliesEvidenceDoctrine
+            let expected = try ProductionDeliveryRangeExpectation(snapshot: productionExport, attempt: attempt,
+                review: bindsReview ? finished.productionReview : nil)
             let bytes = try PipelineAssemblyStore.canonical(expected)
             let boundSpec = DeliverySpecV1(id: spec.id, targetKind: spec.targetKind, container: spec.container,
                 videoCodec: spec.videoCodec, width: spec.width, height: spec.height, fpsNumerator: spec.fpsNumerator,
@@ -1037,6 +1039,10 @@ enum PipelineDeliveryStore {
     }
 
     static func productionRange(attempt: DeliveryAttemptV1, dataRoot: URL) throws -> CMTimeRange? {
+        try productionExpectation(attempt: attempt, dataRoot: dataRoot)?.range
+    }
+
+    static func productionExpectation(attempt: DeliveryAttemptV1, dataRoot: URL) throws -> ProductionDeliveryRangeExpectation? {
         try safeID(attempt.id)
         let path = ProductionDeliveryRangeExpectation.path(attemptID: attempt.id)
         let url = dataRoot.appendingPathComponent(path)
@@ -1052,7 +1058,7 @@ enum PipelineDeliveryStore {
         }
         let expected = try JSONDecoder().decode(ProductionDeliveryRangeExpectation.self, from: bytes)
         try expected.validate(attempt: attempt)
-        return expected.range
+        return expected
     }
 
     private static func requireProductionFinished(dataRoot: URL, timeline: Timeline, resolver: MediaResolver?,

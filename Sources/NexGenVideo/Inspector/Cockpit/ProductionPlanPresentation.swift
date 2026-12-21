@@ -99,7 +99,7 @@ enum ProductionPlanPresentation {
             changes.append(boundary.changesCameraAngle ? String(localized: "New camera angle") : String(localized: "Same camera angle"))
         }
         return .init(title: title, change: changes.isEmpty ? nil : changes.joined(separator: " · "), handover: boundary.handover,
-            directed: boundary.directedException.map { String(localized: "Jump cut, directed: \($0)") })
+            directed: boundary.directedException.map { String(localized: "Jump cut. Approving this Shot List allows it, with this reason: \($0)") })
     }
 
     static func sizeLabel(_ size: SceneFramingSizeV1) -> String {

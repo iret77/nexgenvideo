@@ -2985,15 +2985,18 @@ extension ToolExecutor {
         }
         let sha = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         let evidence = try ProductionKnowledgePinStoreV1.revision(dataRoot: root).appliesEvidenceDoctrine
-        var keepsPerImage = false, isCurrentFrame = true
+        var candidate: PipelineFrameCandidateAudit.Candidate?
+        var correctionAttempts = 0, isCurrentFrame = true
 
         // Expected per standard check comes from the shot spec, never the model.
         var expected: [String: String]
-        if let normalized = try FrameAuditExpectations.productionExpected(shotID: shotId, role: role, imageSHA256: sha, dataRoot: root) {
+        if let normalized = try FrameAuditExpectations.productionExpected(shotID: shotId, role: role, image: fileURL, dataRoot: root) {
             expected = normalized
             if evidence {
-                try PipelineFrameCandidateAudit.requireRecorded(shotID: shotId, role: role, imageSHA256: sha, image: fileURL, dataRoot: root)
-                keepsPerImage = true
+                let history = try PipelineFrameCandidateAudit.history(shotID: shotId, role: role, dataRoot: root)
+                let audited = try PipelineFrameCandidateAudit.recorded(at: fileURL, in: history, dataRoot: root)
+                correctionAttempts = try PipelineFrameCandidateAudit.correctionAttempts(before: audited, in: history, dataRoot: root)
+                candidate = audited
                 isCurrentFrame = resolveAuditedFrame(shotId: shotId, role: role, explicitPath: nil, home: home, dataRoot: root)?.fileURL == fileURL
             }
         } else {
@@ -3100,10 +3103,10 @@ extension ToolExecutor {
 
         // auto_rerender_attempt is machine-owned: bump only when a PRIOR blocking audit is being
         // replaced by a genuinely different render (new sha). Same sha, or a non-blocking prior,
-        // preserves the counter. The model never touches it.
-        let ownAudit = try keepsPerImage ? PipelineFrameCandidateAudit.load(imageSHA256: sha, dataRoot: root) : nil
-        let prior = try ownAudit ?? readFrameAudit(dataRoot: root, shotId: shotId, role: role)
+        // preserves the counter. The model never touches it. Recorded candidates count over their history.
+        let prior = try readFrameAudit(dataRoot: root, shotId: shotId, role: role)
         let attempt: Int = {
+            if candidate != nil { return correctionAttempts }
             guard let prior else { return 0 }
             let reRendered = prior.hasBlocking && prior.renderSha256 != sha
             return prior.autoRerenderAttempt + (reRendered ? 1 : 0)
@@ -3120,7 +3123,7 @@ extension ToolExecutor {
         }
         do {
             var paths = isCurrentFrame ? [frameAuditPath(dataRoot: root, shotId: shotId, role: role)] : []
-            if keepsPerImage { paths.append(root.appendingPathComponent(PipelineFrameCandidateAudit.path(imageSHA256: sha))) }
+            if let candidate { paths.append(root.appendingPathComponent(try PipelineFrameCandidateAudit.path(candidate))) }
             if let observation {
                 paths += [".json", ".image", ".coverage.json"].map { root.appendingPathComponent("frames/observations/" + observation.receipt.id + $0) }
             }
@@ -3132,7 +3135,7 @@ extension ToolExecutor {
                             FrameInspectionCoverageV1.path(receiptID: observation.receipt.id)), options: .atomic)
                     }
                 }
-                if keepsPerImage { try PipelineFrameCandidateAudit.save(audit, dataRoot: root) }
+                if let candidate { try PipelineFrameCandidateAudit.save(audit, for: candidate, dataRoot: root) }
                 if isCurrentFrame { try saveFrameAudit(audit, dataRoot: root) }
             }
         } catch {
@@ -3149,17 +3152,17 @@ extension ToolExecutor {
             throw ToolError("Unknown frame audit role. Expected start or end.")
         }
         let evidence = try ProductionKnowledgePinStoreV1.revision(dataRoot: root).appliesEvidenceDoctrine
-        var imageSHA256: String?
-        if evidence, let path = args.string("path") {
-            guard let image = resolveAuditedFrame(shotId: shotId, role: role, explicitPath: path,
-                home: FrameInventory.projectHome(of: root), dataRoot: root) else {
+        var image: URL?
+        let audit: FrameAudit?
+        if evidence, let path = args.string("path"), try resolvedWorkflow(dataRoot: root, editor: editor)?.isProductionV2 == true {
+            guard let still = resolveAuditedFrame(shotId: shotId, role: role, explicitPath: path,
+                home: FrameInventory.projectHome(of: root), dataRoot: root)?.fileURL else {
                 throw ToolError("No recorded still at \(path). Pass the output returned by record_render.")
             }
-            imageSHA256 = try FileDigest.sha256(of: image.fileURL)
-        }
-        let audit: FrameAudit?
-        if let imageSHA256 {
-            audit = try PipelineFrameCandidateAudit.load(imageSHA256: imageSHA256, dataRoot: root)
+            image = still
+            let history = try PipelineFrameCandidateAudit.history(shotID: shotId, role: role, dataRoot: root)
+            audit = try PipelineFrameCandidateAudit.load(
+                PipelineFrameCandidateAudit.recorded(at: still, in: history, dataRoot: root), dataRoot: root)
         } else {
             audit = try readFrameAudit(
                 dataRoot: root,
@@ -3171,7 +3174,7 @@ extension ToolExecutor {
             ?? ["exists": false, "shot_id": shotId, "role": role]
         do {
             var expected: [String: String]
-            if let normalized = try FrameAuditExpectations.productionExpected(shotID: shotId, role: role, imageSHA256: imageSHA256, dataRoot: root) {
+            if let normalized = try FrameAuditExpectations.productionExpected(shotID: shotId, role: role, image: image, dataRoot: root) {
                 expected = normalized
                 if evidence { body["neighbour_stills"] = try FrameAuditExpectations.neighbourStills(of: shotId, dataRoot: root) }
             } else {

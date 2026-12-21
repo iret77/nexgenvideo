@@ -15,7 +15,7 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
 
     private static let evidenceRuntimeInstructions = """
         Take evidence (knowledge 3.8.2): a take is accepted only when every result the approved plan requires of its shot was seen in it. get_render_manifest lists them for each reviewed take as required_results with verdict, observation and range. A missing result rejects the take before any ranking and counts on the timing axis, a detail on the wrong side of the body on the continuity axis. review_status open means the review is unfinished and plan_changed means the requirements changed since; neither is a rejection. A source range stands for the shot only when it contains every required result. Look at the footage first and separate what was seen from what may have caused it, then read the prompt.
-        Protected repairs: keep_and_check in an iteration decision holds the passages that worked, the fault, the suspected cause and what to check. Carry every protected passage over word for word, in a clean rewrite too; the host refuses a prompt that lost one before it is sent. Choose the smallest single intervention: remove a redundant control before changing one, and change one before adding one. The word-count rules above hold with one exception: a video prompt may grow by essential words when longer_prompt_need is recorded; a still never does. Compare the new take with the best evidenced take of each strength, even if that take was rejected, not with the newest one.
+        Protected repairs: keep_and_check in an iteration decision holds the passages that worked, the fault, the suspected cause and what to check. Carry every protected passage over word for word, in a clean rewrite too; the host refuses a prompt that lost one before it is sent. Choose the smallest single intervention: remove a redundant control before changing one, and change one before adding one. The word-count rules above hold for every changed prompt, also with a new model or reference, with one exception: a video prompt may grow by essential words when longer_prompt_need is recorded; a still never does. Compare the new take with the best evidenced take of each strength, even if that take was rejected, not with the newest one.
         """
 
     private static let legacyRuntimeInstructions = """
@@ -245,7 +245,8 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
                 passages: note?.protectedPassages ?? [], sourcePrompt: parent.prompt, repairedPrompt: next.prompt) {
             throw ToolError(violation)
         }
-        if operation == .revisePrompt || operation.cleanRewrite,
+        // From 3.8.2 a new model or reference is no licence for a longer prompt either.
+        if operation == .revisePrompt || operation.cleanRewrite || revision.appliesEvidenceDoctrine && promptChanged,
            let violation = ProductionTakePolicyV1.videoRepairWordBudgetViolation(revision: revision,
                 failedPrompt: parent.prompt, repairedPrompt: next.prompt, recordedNeed: note?.longerPromptNeed) {
             throw ToolError(violation)

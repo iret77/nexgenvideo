@@ -171,6 +171,31 @@ struct TakeRepairPlanTests {
         }
     }
 
+    @Test func aModelOrReferenceChangeKeepsTheLengthAndTheProtectedPassagesToo() throws {
+        let parent = input()
+        let need = TakeRepairPlan.RevisionNote(longerPromptNeed: "The new model needs the trigger named.")
+        let kept = TakeRepairPlan.RevisionNote(protectedPassages: ["The mouse turns left."])
+        var model = parent
+        model.model = "second-model"
+        var reference = parent
+        reference.referenceImageAssetIds = ["reference-two"]
+        let changes: [(GenerationInput, TakeRepairPlan.Operation)] = [(model, .changeModel), (reference, .changeReference)]
+        for (changed, operation) in changes {
+            func validate(_ prompt: String, note: TakeRepairPlan.RevisionNote?, revision: ProductionKnowledgeRevisionV1 = .v3_8_2) throws {
+                var next = changed
+                next.prompt = prompt
+                try TakeRepairPlan.validateChange(from: parent, to: next, operation: operation, note: note, revision: revision)
+            }
+            let longer = "Camera: a wide view. Action: The mouse turns left."
+            try validate(longer, note: need)
+            #expect(throws: (any Error).self) { try validate(longer, note: kept) }
+            try validate(longer, note: nil, revision: .v3_6_0)
+            try validate("Wide. The mouse turns left.", note: kept)
+            #expect(throws: (any Error).self) { try validate("Wide. The mouse turning left.", note: kept) }
+            try validate(parent.prompt, note: kept)
+        }
+    }
+
     @Test func aDecisionWithoutNotesKeepsItsStoredKeys() throws {
         let plan = TakeRepairPlan(schema: "take-repair-plan/v1", takeID: "take", reviewSHA256: "review", operation: .reroll,
             reason: "Roll variance.", policy: .init(), decidedBy: "native-user", decidedAt: "fixture")

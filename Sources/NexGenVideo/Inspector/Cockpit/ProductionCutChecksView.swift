@@ -4,15 +4,21 @@ import SwiftUI
 /// The cuts of the review film with what was measured at each one, and the reviewer's decision.
 struct ProductionCutChecksView: View {
     let shotIDs: [String]
-    let plan: SceneContinuityPlanV1?
+    let scope: ProductionCutScope
     @Binding var cuts: [ProductionCutChecksV1.Cut]
     @Binding var mirrors: [ProductionCutChecksV1.Mirror]
     let canOpenTimeline: Bool
     let inspect: (ProductionPictureCut) -> Void
     let openTimeline: (ProductionPictureCut) -> Void
 
+    private var plan: SceneContinuityPlanV1? { scope.plan }
+
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
+            ForEach(scope.lostResults, id: \.shotID) { lost in
+                Text(lost.message).foregroundStyle(AppTheme.Status.warningColor)
+                    .reviewAcceptanceProbe("sequence.lost-result." + lost.shotID, text: lost.message)
+            }
             Text("Cuts").fontWeight(AppTheme.FontWeight.semibold)
             Text(cuts.isEmpty ? "This film has no picture cuts." : "Watch the film at normal speed, then decide every cut. The film is complete when every cut is clear.")
                 .foregroundStyle(AppTheme.Text.secondaryColor)
@@ -36,7 +42,7 @@ struct ProductionCutChecksView: View {
         let value = row.wrappedValue, cut = value.cut, key = String(cut.cutFrame)
         return VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
             HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.sm) {
-                Text(verbatim: shotName(cut.outgoingShotID) + " → " + shotName(cut.incomingShotID))
+                Text(verbatim: title(cut))
                     .fontWeight(AppTheme.FontWeight.medium)
                 Spacer(minLength: AppTheme.Spacing.sm)
                 Text(verbatim: ProductionSequenceReviewView.boundaryTitle(cut.cutFrame)).foregroundStyle(AppTheme.Text.secondaryColor)
@@ -93,6 +99,11 @@ struct ProductionCutChecksView: View {
         })
     }
 
+    private func title(_ cut: ProductionPictureCut) -> String {
+        cut.isInsideShot ? String(localized: "Jump inside \(shotName(cut.incomingShotID))")
+            : shotName(cut.outgoingShotID) + " → " + shotName(cut.incomingShotID)
+    }
+
     private func shotName(_ id: String?) -> String {
         guard let id, let index = shotIDs.firstIndex(of: id) else { return String(localized: "Added footage") }
         return String(localized: "Shot \(index + 1)")
@@ -112,11 +123,13 @@ struct ProductionCutChecksView: View {
         var notices: [Notice] = []
         if measurement.isNearDuplicate {
             if let words = row.cut.directedException(plan: plan) {
-                notices.append(.init(text: String(localized: "Pictures almost identical. Allowed by the director: \(words)"), needsAttention: false))
+                notices.append(.init(text: String(localized: "Pictures almost identical. You allowed this jump cut with the Shot List: \(words)"), needsAttention: false))
             } else if row.cut.mayRepeatThePicture(plan: plan) {
                 notices.append(.init(text: String(localized: "Pictures almost identical, as planned for a continued shot."), needsAttention: false))
+            } else if row.cut.isInsideShot {
+                notices.append(.init(text: String(localized: "Pictures almost identical inside one shot. Join the clips again, or change the picture clearly."), needsAttention: true))
             } else {
-                notices.append(.init(text: String(localized: "Pictures almost identical. Trim the cut or use another take. Only the director's exception in the approved scene plan allows it."), needsAttention: true))
+                notices.append(.init(text: String(localized: "Pictures almost identical. Trim the cut or use another take. Only a jump cut you approve in the Shot List allows it."), needsAttention: true))
             }
         }
         if measurement.isLightJump {

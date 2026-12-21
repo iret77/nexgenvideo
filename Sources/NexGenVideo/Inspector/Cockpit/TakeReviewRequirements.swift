@@ -31,12 +31,13 @@ extension TakeReview {
                 && endSeconds > startSeconds && endSeconds <= duration
         }
 
-        /// Whether this part of the take still shows the result. A side-bound detail holds in every frame it is
-        /// visible in, so any shared moment proves it; an action has to survive in full.
-        func survives(from start: Double, to end: Double, tolerance: Double) -> Bool {
-            switch requirement.kind {
-            case .acceptance: startSeconds >= start - tolerance && endSeconds <= end + tolerance
-            case .fixedSide: min(endSeconds, end) > max(startSeconds, start)
+        /// Whether the used frames still show the result. A side-bound detail holds in every frame it is
+        /// visible in, so one shared frame proves it; an action needs all of its frames.
+        func survives(in used: IndexSet, frameSeconds: Double) -> Bool {
+            let shown = TakeReview.frames(startSeconds..<endSeconds, frameSeconds: frameSeconds)
+            return switch requirement.kind {
+            case .acceptance: used.contains(integersIn: shown)
+            case .fixedSide: used.intersects(integersIn: shown)
             }
         }
 
@@ -113,8 +114,21 @@ extension TakeReview {
         }
     }
 
-    /// Why this part of the take cannot stand for the shot, naming the requirement, or nil.
+    /// Every frame a nonempty interval touches. Only computing error is rounded away, never a part of a frame.
+    static func frames(_ interval: Range<Double>, frameSeconds: Double) -> Range<Int> {
+        let rounding = 0.0001
+        let first = Int((interval.lowerBound / frameSeconds + rounding).rounded(.down))
+        let end = Int((interval.upperBound / frameSeconds - rounding).rounded(.up))
+        return first..<max(first + 1, end)
+    }
+
+    /// `rangeProblem(review:usedSeconds:frameSeconds:)` for one interval; `tolerance` is the length of one frame.
     static func rangeProblem(review: TakeReview?, startSeconds: Double, endSeconds: Double, tolerance: Double) -> String? {
+        rangeProblem(review: review, usedSeconds: endSeconds > startSeconds ? [startSeconds..<endSeconds] : [], frameSeconds: tolerance)
+    }
+
+    /// Why these source intervals of the take, together, cannot stand for the shot, naming the requirement, or nil.
+    static func rangeProblem(review: TakeReview?, usedSeconds: [Range<Double>], frameSeconds: Double) -> String? {
         guard let review, review.state != .planChanged, let results = review.requirements,
               !results.contains(where: { $0.verdict == .open }) else {
             return String(localized: "Decide every result required in this shot in the take review before using a part of the take.")
@@ -122,11 +136,22 @@ extension TakeReview {
         if let missing = results.first(where: { $0.verdict == .missing }) {
             return String(localized: "“\(missing.requirement.requirement)” is missing in this take, so no part of it can stand for the shot.")
         }
-        guard let cut = results.first(where: { !$0.survives(from: startSeconds, to: endSeconds, tolerance: tolerance) }) else { return nil }
-        return String(localized: "This part of the take cuts off “\(cut.requirement.requirement)”. It is seen at \(seconds(cut.startSeconds))–\(seconds(cut.endSeconds)) s, but only \(seconds(startSeconds))–\(seconds(endSeconds)) s are used. Choose a source range that contains it.")
+        let intervals = usedSeconds.filter { !$0.isEmpty }
+        var used = IndexSet()
+        for interval in intervals { used.insert(integersIn: frames(interval, frameSeconds: frameSeconds)) }
+        guard let cut = results.first(where: { !$0.survives(in: used, frameSeconds: frameSeconds) }) else { return nil }
+        guard !intervals.isEmpty else {
+            return String(localized: "“\(cut.requirement.requirement)” is not shown, because no part of this take is used.")
+        }
+        let parts = intervals.map(seconds).joined(separator: ", ")
+        return String(localized: "The used part of the take cuts off “\(cut.requirement.requirement)”. It is seen at \(seconds(cut.startSeconds..<cut.endSeconds)) s, but only \(parts) s are used. Choose a source range that contains it.")
     }
 
-    private static func seconds(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(0...2))) }
+    // Three digits keep a missing frame visible in the message.
+    private static func seconds(_ interval: Range<Double>) -> String {
+        let style = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...3))
+        return interval.lowerBound.formatted(style) + "–" + interval.upperBound.formatted(style)
+    }
 
     /// The part of a whole take the assembly uses for its shot.
     struct FilmRange: Sendable, Equatable {

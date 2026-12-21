@@ -1,7 +1,8 @@
 import Foundation
 import NexGenEngine
 
-/// The reviewer's decision at every picture cut of one exact review film, stored beside the film review.
+/// The reviewer's decision at every picture cut of one exact review film. Stored once per recorded film review and
+/// read only through the reference in that review's head.
 struct ProductionCutChecksV1: Codable, Sendable, Equatable {
     static let schemaVersion = "production-cut-checks/v1"
 
@@ -118,12 +119,15 @@ struct ProductionCutChecksV1: Codable, Sendable, Equatable {
     /// Binds the rows to the exact reviewed film and its picture cuts; with `requireClear` every row must be clear.
     func validate(review: ProductionSequenceReviewV2, scope: ProductionCutScope, requireClear: Bool) throws {
         guard schema == Self.schemaVersion, projectID == review.projectID, inputFingerprint == review.inputFingerprint,
-              reel == review.reel, edl == review.edl, !reviewedAt.isEmpty,
+              reel == review.reel, edl == review.edl, reviewedAt == review.reviewedAt,
               cuts.map(\.cut) == scope.cuts, mirrors.map(\.clip) == scope.mirrored,
               cuts.allSatisfy({ $0.measurement?.isValid ?? true }) else {
             throw GateBlocked("The recorded cut checks belong to another film. Build the review film and check its cuts again.")
         }
         guard requireClear else { return }
+        guard scope.lostResults.isEmpty else {
+            throw GateBlocked("The film review is not complete. " + scope.lostResults.map(\.message).joined(separator: " "))
+        }
         let open = openPoints(plan: scope.plan)
         guard open.isEmpty else {
             throw GateBlocked("The film review is not complete. Check these cuts in Film review: " + open.joined(separator: "; ") + ".")
@@ -141,28 +145,49 @@ struct ProductionCutChecksV1: Codable, Sendable, Equatable {
         }
     }
 
-    static func path(_ fingerprint: String) -> String { "reviews/sequence/cuts/" + fingerprint + ".v1.json" }
+    /// Undecided rows for a newly built film. A cut the reviewer rejected in this same film stays rejected.
+    static func rows(cuts: [ProductionPictureCut], measurements: [ProductionCutMeasurement?], previous: ProductionCutChecksV1?) -> [Cut] {
+        zip(cuts, measurements).map { cut, measurement in
+            var row = Cut(cut: cut, measurement: measurement)
+            if let rejected = previous?.cuts.first(where: { $0.cut == cut && $0.verdict == .reject }) {
+                row.verdict = .reject
+                row.observation = rejected.observation
+            }
+            return row
+        }
+    }
 
-    static func archiveReference(_ bytes: Data) -> CanonicalArtifactReferenceV1 {
-        PlanningWriterIO.reference("reviews/sequence/cuts/archive/" + FileDigest.sha256(of: bytes) + ".v1.json",
+    private static let directory = "reviews/sequence/cuts/archive"
+
+    static func reference(_ bytes: Data) -> CanonicalArtifactReferenceV1 {
+        PlanningWriterIO.reference(directory + "/" + FileDigest.sha256(of: bytes) + ".v1.json",
             id: "production-cut-checks", role: "host.production-cut-checks", bytes: bytes)
     }
 
-    /// The recorded checks of one film input, or nil when its cuts were never recorded.
-    static func loadIfPresent(fingerprint: String, dataRoot: URL) throws -> (checks: ProductionCutChecksV1, archive: CanonicalArtifactReferenceV1)? {
-        let path = path(fingerprint)
-        guard FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(path).path) else { return nil }
-        let bytes = try Data(contentsOf: ProjectLocalFile.resolve(path, dataRoot: dataRoot))
-        let archive = archiveReference(bytes)
-        _ = try ProjectLocalFile.requireHash(archive.sha256, at: archive.path, dataRoot: dataRoot)
-        return (try JSONDecoder().decode(ProductionCutChecksV1.self, from: bytes), archive)
+    /// The exact record a film review is bound to.
+    static func load(_ bound: CanonicalArtifactReferenceV1, dataRoot: URL) throws -> ProductionCutChecksV1 {
+        guard let bytes = try? Data(contentsOf: ProjectLocalFile.requireHash(bound.sha256, at: bound.path, dataRoot: dataRoot)),
+              reference(bytes) == bound else {
+            throw GateBlocked("The recorded cut checks of this film are missing or damaged. Build the review film again and decide every cut.")
+        }
+        return try JSONDecoder().decode(ProductionCutChecksV1.self, from: bytes)
     }
 
-    static func require(fingerprint: String, dataRoot: URL) throws -> ProductionCutChecksV1 {
-        guard let stored = try loadIfPresent(fingerprint: fingerprint, dataRoot: dataRoot) else {
-            throw GateBlocked("The cuts of this film have not been checked. Build the review film and decide every cut.")
+    /// The newest record of one film input that can still be read. It carries earlier rejections into the next
+    /// record even when the bound one is lost; it never completes a review.
+    static func newestReadable(fingerprint: String, projectID: String,
+                               dataRoot: URL) -> (checks: ProductionCutChecksV1, reference: CanonicalArtifactReferenceV1)? {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dataRoot.appendingPathComponent(directory).path)) ?? []
+        var records: [(checks: ProductionCutChecksV1, reference: CanonicalArtifactReferenceV1)] = []
+        for name in names {
+            let path = directory + "/" + name
+            guard let bytes = try? Data(contentsOf: ProjectLocalFile.resolve(path, dataRoot: dataRoot)), reference(bytes).path == path,
+                  let checks = try? JSONDecoder().decode(ProductionCutChecksV1.self, from: bytes), checks.schema == schemaVersion,
+                  checks.projectID == projectID, checks.inputFingerprint == fingerprint else { continue }
+            records.append((checks, reference(bytes)))
         }
-        return stored.checks
+        let superseded = Set(records.compactMap { $0.checks.supersedes?.sha256 })
+        return records.filter { !superseded.contains($0.reference.sha256) }.max { $0.checks.reviewedAt < $1.checks.reviewedAt }
     }
 }
 
@@ -184,7 +209,7 @@ extension ProductionPictureCut {
     }
 
     private func boundary(in plan: SceneContinuityPlanV1?) -> SceneBoundaryV1? {
-        guard let outgoingShotID, let incomingShotID else { return nil }
+        guard !isInsideShot, let outgoingShotID, let incomingShotID else { return nil }
         return plan?.boundary(from: outgoingShotID, to: incomingShotID)
     }
 }

@@ -1,6 +1,16 @@
 import Foundation
 import NexGenEngine
 
+extension GenerationBatchStore.Snapshot {
+    /// Why a queued item stays unsent: a refusal newer than this batch's approval binds its shot, asset or request.
+    func refusalHold(itemID: String, home: URL) throws -> String? {
+        guard let item = batch.payload.items.first(where: { $0.id == itemID }) else { return nil }
+        if let refused = batch.refusedItem(holding: itemID, journal: journal) { return ProviderRefusalLog.holdReason(refused.purpose) }
+        let refusal = try ProviderRefusalLog.refusal(binding: item.refusalScope, approvedAt: journal.approvedAt, home: home)
+        return refusal.map { ProviderRefusalLog.holdReason($0.asset) }
+    }
+}
+
 struct GenerationBatchAuthorization: Sendable, Equatable {
     let batchID: String
     let itemID: String
@@ -31,6 +41,9 @@ struct GenerationBatchAuthorization: Sendable, Equatable {
         }
         try authorization.projectMutationScope?.requireCurrent(editor: editor)
         let snapshot = try current(package: package, editor: editor)
+        if let home = editor.workingRoot, let reason = try snapshot.refusalHold(itemID: itemID, home: home) {
+            throw GenerationRequestError.gate(reason)
+        }
         if let ceiling = package.payload.estimate {
             if let quote = authorization.estimate, quote.eurAmount > ceiling.eurAmount {
                 throw GenerationRequestError.gate("The batch submission exceeds its reviewed price.")
