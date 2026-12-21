@@ -206,9 +206,12 @@ struct StoryPanelView: View {
     private func productionRows(_ brief: BriefData) -> [BriefRow] {
         var rows: [BriefRow] = [.editableMenu("Mode", $drafts.editedMode, projectModeOptions)]
         Self.add(&rows, "Video model", modelName(brief.modelPreference, other: brief.modelPreferenceOther))
-        Self.add(&rows, "Frame images", modelName(brief.frameImageModel, other: brief.frameImageModelOther))
-        Self.add(&rows, "Reference images", modelName(brief.bibleImageModel, other: brief.frameImageModelOther))
-        Self.add(&rows, "Composite images", modelName(brief.compositeImageModel, other: brief.frameImageModelOther))
+        let frameName = brief.frameImageModelOther.map { value in
+            BriefImageModelBinding.catalogMatch(value, in: ImageModelConfig.allModels).model?.displayName ?? value
+        }
+        Self.add(&rows, "Frame images", modelName(brief.frameImageModel, other: frameName))
+        Self.add(&rows, "Reference images", modelName(brief.bibleImageModel, other: frameName))
+        Self.add(&rows, "Composite images", modelName(brief.compositeImageModel, other: frameName))
         Self.add(&rows, "Stems", brief.stemsProvider)
         Self.add(&rows, "Resolution", brief.finalResolution)
         Self.add(&rows, "Preview pass", brief.previewMode.map(BriefPresentation.choice))

@@ -2010,14 +2010,15 @@ extension ToolExecutor {
                     hasMask: mask != nil
                 )
             }
+            let displayName = binding.liveModel(in: self.modelCatalog.image)?.displayName ?? binding.briefValue
             return SpendModelRequirementInput(
                 modelId: binding.catalogModelID,
-                modelName: binding.displayName,
+                modelName: displayName,
                 source: binding.source,
                 unavailableReason: {
-                    binding.unmappedReason
+                    binding.unmappedReason(in: self.modelCatalog.image)
                         ?? binding.catalogModelID.flatMap { evaluation().exclusionReason(for: $0) }
-                        ?? "\(binding.displayName) has no runnable offering for this request."
+                        ?? "\(displayName) has no runnable offering for this request."
                 },
                 diagnostics: {
                     "brief.\(binding.briefField)=\(binding.briefValue) "
@@ -2273,7 +2274,7 @@ extension ToolExecutor {
               let dataRoot = DataRootResolver.dataRoot(of: workingRoot),
               try currentPhaseIfEnforced(tool: tool, editor: editor, dataRoot: dataRoot) == "production_design"
         else { return nil }
-        return (dataRoot, try BriefImageModelBinding.productionDesign(dataRoot: dataRoot))
+        return (dataRoot, try BriefImageModelBinding.productionDesign(dataRoot: dataRoot, models: modelCatalog.image))
     }
 
     /// The live brief model a call must use. A model the catalog cannot run is left to the spend card.

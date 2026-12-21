@@ -25,11 +25,16 @@ enum ModelRouteProtection {
     }
 
     /// Current shot-planning routes, legacy per-shot route files and the brief's image model choices.
-    static func projectModelIDs(dataRoot: URL) -> Set<String> {
+    @MainActor
+    static func projectModelIDs(dataRoot: URL, models: [ImageModelConfig] = ImageModelConfig.allModels) -> Set<String> {
         var ids = Set<String>()
         if let brief = try? YAMLArtifactStore(dataRoot: dataRoot).load(Brief.self, at: PipelineLayout.briefFile) {
             let pinned = [brief.frameImageModel] + [brief.bibleImageModel, brief.compositeImageModel].compactMap { $0 }
             ids.formUnion(pinned.compactMap(BriefImageModelBinding.catalogModelID(for:)))
+            if brief.frameImageModel == .other, let value = brief.frameImageModelOther,
+               let model = BriefImageModelBinding.catalogMatch(value, in: models).model {
+                ids.insert(model.id)
+            }
         }
         var paths: [String] = []
         if let promotion = try? PlanningWriterIO.read(

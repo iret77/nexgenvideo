@@ -114,9 +114,22 @@ extension ToolExecutor {
             $0.candidate.providerActivated && $0.candidate.liveAvailable
                 && (isModelEnabled($0.modelID) || listedIDs.contains($0.modelID))
                 && (scopedIDs?.contains($0.modelID) ?? true)
-        }.map(\.candidate)
-        if let data = try? JSONEncoder().encode(routes),
-           let encoded = try? JSONSerialization.jsonObject(with: data) {
+        }
+        if let data = try? JSONEncoder().encode(routes.map(\.candidate)),
+           var encoded = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+            for (index, route) in routes.enumerated() {
+                encoded[index].removeValue(forKey: "preference_score")
+                if route.candidate.capabilities.offering.modality == .image, let target = route.target,
+                   let price = LiveGenerationPricing.fixedImagePriceUSD(target: target) {
+                    encoded[index]["estimated_cost"] = price
+                    encoded[index]["cost_currency"] = "USD"
+                    encoded[index]["cost_unit"] = "image"
+                    encoded[index]["cost_status"] = "known"
+                } else {
+                    encoded[index]["estimated_cost"] = NSNull()
+                    encoded[index]["cost_status"] = "unknown"
+                }
+            }
             body["production_routes"] = encoded
         }
         body["execution_input_contract"] = PipelineExecutionIdentifierContract.discovery
@@ -239,6 +252,7 @@ extension ToolExecutor {
         var info: [String: Any] = detailed ? capabilityInfo(id, activation: activation) ?? [:] : [:]
         info["id"] = ModelCatalog.deriveLogicalId(id)
         guard let listing = index.listing(id) else { return info }
+        if listing.kind == .image { info["catalog_model_id"] = id }
         info["displayName"] = listing.displayName
         info["type"] = listing.kind.rawValue
         info["family"] = listing.identity.familyKey

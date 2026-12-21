@@ -447,7 +447,7 @@ extension ToolExecutor {
         payload["generated"] = currentTimestamp()
         payload["generator"] = "brief-agent@write_brief"
 
-        let brief: Brief
+        var brief: Brief
         do {
             let data = try JSONSerialization.data(withJSONObject: payload)
             brief = try JSONDecoder().decode(Brief.self, from: data)
@@ -456,6 +456,7 @@ extension ToolExecutor {
         } catch let e as Brief.ValidationError {
             throw ToolError("brief rejected — " + briefValidationViolation(e) + " Nothing was written; fix and re-call.")
         }
+        try BriefWriteContract.bindFrameImageModel(&brief, models: modelCatalog.image)
         try PipelineBriefArtifactWriter.write(brief, dataRoot: root)
         return try jsonResult([
             "written": true,

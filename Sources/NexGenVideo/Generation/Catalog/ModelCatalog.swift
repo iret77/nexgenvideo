@@ -1096,10 +1096,11 @@ final class ModelCatalog {
                         providerDiscovery: discoveryStates
                     ),
                     qualityScore: cardsById[modelID]?.rank.map { -Double($0) } ?? 0,
+                    // The resolver prefers higher scores and the provider resolver prefers lower weights.
+                    preferenceScore: binding.map { -ProviderManifest.effectiveCost($0) } ?? -Double.greatestFiniteMagnitude,
                     qualityTargetIDs: qualityTargetIDs,
                     satisfiedProductionProfileRequirementIDs: [],
-                    inputSlots: inputSlots,
-                    estimatedCost: binding.map { ProviderManifest.effectiveCost($0) }
+                    inputSlots: inputSlots
                 )
                 return CatalogProductionRouteCandidate(
                     modelID: modelID,

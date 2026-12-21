@@ -225,6 +225,19 @@ enum GenerationBudgetGuard {
 
 @MainActor
 enum LiveGenerationPricing {
+    private static let runwayUSDPerCredit = 0.01
+
+    // Discovery has no prompt, duration, resolution or quality to price a variable request.
+    static func fixedImagePriceUSD(target: ResolvedGenerationTarget) -> Double? {
+        guard target.provider == .runway, target.transport == .api,
+              RunwayModelRegistry.model(for: target.endpoint)?.imageRequest?.sendsQuality == false else { return nil }
+        let input = GenerationPricingInput(
+            modelId: target.modelId, modality: .image, durationSeconds: nil, outputCount: 1,
+            resolution: nil, quality: nil, promptCharacterCount: 0, generateAudio: nil
+        )
+        return runwayCredits(endpoint: target.endpoint, input: input).map { Double($0) * runwayUSDPerCredit }
+    }
+
     static func quote(
         target: ResolvedGenerationTarget,
         input: GenerationPricingInput
@@ -275,7 +288,7 @@ enum LiveGenerationPricing {
                 )
             }
             return try await ProviderMoneyClient.shared.normalize(
-                nativeAmount: Double(credits) * 0.01,
+                nativeAmount: Double(credits) * runwayUSDPerCredit,
                 currency: "USD",
                 pricingSource: "https://docs.dev.runwayml.com/guides/pricing/"
             )

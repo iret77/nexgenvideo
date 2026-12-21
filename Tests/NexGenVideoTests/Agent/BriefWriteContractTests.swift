@@ -83,12 +83,12 @@ struct BriefWriteContractTests {
 
     // MARK: - Executor round-trip
 
-    private func scaffold() throws -> (ToolHarness, URL, URL) {
+    private func scaffold(catalog: ModelCatalog = .shared) throws -> (ToolHarness, URL, URL) {
         let tmp = FileManager.default.temporaryDirectory
             .appendingPathComponent("write-brief-\(UUID().uuidString)", isDirectory: true)
         let home = tmp.appendingPathComponent("proj", isDirectory: true)
         let dataRoot = try ProjectScaffold.initProject(home: home, name: "demo", mode: .beat)
-        return (ToolHarness(), dataRoot, tmp)
+        return (ToolHarness(modelCatalog: catalog), dataRoot, tmp)
     }
 
     private func validArgs(dataRoot: URL) -> [String: Any] {
@@ -122,6 +122,28 @@ struct BriefWriteContractTests {
         )
         #expect(project.mode == .section)
         #expect(project.budgetEur == brief.budgetEur)
+    }
+
+    @Test("An other frame choice requires a live image ID and pins the exact catalog entry")
+    func catalogFrameModel() async throws {
+        let catalog = ModelCatalog()
+        catalog.load(entries: RunwayModelRegistry.discoveredEntries(availableModelIds: ["gen4_image_turbo"]))
+        let (h, root, cleanup) = try scaffold(catalog: catalog)
+        defer { try? FileManager.default.removeItem(at: cleanup) }
+        var args = validArgs(dataRoot: root)
+        args["frame_image_model"] = "other"
+        for value in [nil, "unknown-image"] as [String?] {
+            args["frame_image_model_other"] = value
+            let result = await h.runRaw("write_brief", args: args)
+            #expect(result.isError)
+            #expect(ToolHarness.textOf(result).contains("frame_image_model_other"))
+            #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent(PipelineLayout.briefFile).path))
+        }
+        args["frame_image_model_other"] = "gen4_image_turbo"
+        _ = try await h.runOK("write_brief", args: args)
+        let stored = try YAMLArtifactStore(dataRoot: root).load(Brief.self, at: PipelineLayout.briefFile)
+        #expect(stored.frameImageModelOther == "runway/gen4_image_turbo")
+        #expect(ModelRouteProtection.projectModelIDs(dataRoot: root, models: catalog.image).contains("runway/gen4_image_turbo"))
     }
 
     @Test("a successful writer records draft then exact persisted host state")
