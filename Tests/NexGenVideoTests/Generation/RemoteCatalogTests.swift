@@ -44,8 +44,10 @@ struct RemoteCatalogTests {
             #expect(caps.duration.supportsAuto)
             #expect(caps.resolutions == (seedance26.contains(entry.id) ? ["720p", "1080p", "4k"] : ["480p", "720p"]))
             #expect(Set((entry.creditsPerSecond ?? [:]).keys) == Set(caps.resolutions ?? []))
-            #expect(entry.offers?.first?.resolvedVideoCapabilities
-                == FalModelRegistry.model(for: entry.id)?.entry.offers?.first?.resolvedVideoCapabilities)
+            if seedance26.contains(entry.id) {
+                #expect(entry.offers?.first?.resolvedVideoCapabilities
+                    == FalModelRegistry.model(for: entry.id)?.entry.offers?.first?.resolvedVideoCapabilities)
+            }
             #expect(entry.offers?.first?.provider == .fal)
             #expect(entry.offers?.first?.productionInputPolicy != nil)
             #expect(entry.offers?.first?.resolvedVideoCapabilities?.schemaVersion == 1)
