@@ -272,6 +272,9 @@ struct Clip: Codable, Sendable, Equatable, Identifiable {
     /// Source frames consumed by the visible portion
     var sourceFramesConsumed: Int { Int((Double(durationFrames) * speed).rounded()) }
 
+    /// Source frames the composition reads for this clip. A changed speed drops the last partial frame.
+    var renderedSourceFrames: Int { speed == 1 ? durationFrames : max(1, Int(Double(durationFrames) * speed)) }
+
     /// Total source frames the clip references, including both trims.
     var sourceDurationFrames: Int { sourceFramesConsumed + trimStartFrame + trimEndFrame }
 

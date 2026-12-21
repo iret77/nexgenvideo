@@ -176,6 +176,12 @@ enum ProviderRefusalLog {
     struct Contents: Sendable, Equatable {
         var records: [ProviderRefusalRecord] = []
         var unreadableRows = 0
+
+        fileprivate func refusal(binding scope: ProviderRefusalScope, approvedAt: Date?) -> ProviderRefusalRecord? {
+            records.last { record in
+                record.scope.shares(with: scope) && (approvedAt.map { record.refusedAt >= $0 } ?? true)
+            }
+        }
     }
 
     static func load(dataRoot: URL) throws -> Contents {
@@ -196,20 +202,22 @@ enum ProviderRefusalLog {
 
     /// The refusal an approval does not cover yet, since only a later approval decides about it; nil before 3.8.2.
     static func refusal(binding scope: ProviderRefusalScope, approvedAt: Date?, home: URL) throws -> ProviderRefusalRecord? {
-        guard let dataRoot = DataRootResolver.dataRoot(of: home),
-              try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot).appliesEvidenceDoctrine else { return nil }
-        return try load(dataRoot: dataRoot).records.last { record in
-            guard record.scope.shares(with: scope) else { return false }
-            guard let approvedAt else { return true }
-            return record.refusedAt >= approvedAt
-        }
+        try bindingContents(home: home)?.refusal(binding: scope, approvedAt: approvedAt)
     }
 
-    /// Whether requests may start without a card. An unreadable record asks the user.
+    /// Whether requests may start without a card. An unreadable record or row asks the user.
     static func permitsAutomaticStart(of scopes: [ProviderRefusalScope], approvedAt: Date?, home: URL?) -> Bool {
         guard let home else { return true }
-        do { return try scopes.allSatisfy { try refusal(binding: $0, approvedAt: approvedAt, home: home) == nil } }
-        catch { return false }
+        do {
+            guard let contents = try bindingContents(home: home) else { return true }
+            return contents.unreadableRows == 0 && scopes.allSatisfy { contents.refusal(binding: $0, approvedAt: approvedAt) == nil }
+        } catch { return false }
+    }
+
+    private static func bindingContents(home: URL) throws -> Contents? {
+        guard let dataRoot = DataRootResolver.dataRoot(of: home),
+              try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot).appliesEvidenceDoctrine else { return nil }
+        return try load(dataRoot: dataRoot)
     }
 
     static func holdReason(_ asset: String?) -> String {

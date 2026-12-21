@@ -663,12 +663,13 @@ enum PipelineProductionSequenceReviewStore {
                     placements: assembly.placements, assembled: assembled) },
                 isOpaqueImage: { urls[$0.mediaRef].map(ProductionVisiblePicture.isOpaqueImage) ?? true })
             let range = firstFrame..<endFrame, fps = Double(timeline.fps)
+            let usedSeconds = picture.usedSource(in: range).mapValues { used in used.map { ($0.lowerBound / fps)..<($0.upperBound / fps) } }
             // A multicam edit chooses between parallel cameras, so no single camera has to keep its whole action.
-            let usedSeconds: [String: [Range<Double>]] = projection.mode == .multicam ? [:]
-                : picture.usedSource(in: range).mapValues { used in used.map { ($0.lowerBound / fps)..<($0.upperBound / fps) } }
+            let expected = projection.mode == .multicam ? [] : ProductionLostResult.expected(assembly.placements,
+                timeline: timeline, sourceSHA256: { sourceByMedia[$0.mediaRef]?.sha256 })
             cutScope = ProductionCutScope(cuts: picture.cuts(in: range),
                 mirrored: picture.mirrored(in: range, shotIDs: Set(projection.shots.filter { $0.sourceMode != .imported }.map(\.id))),
-                lostResults: try ProductionLostResult.find(used: usedSeconds, placements: assembly.placements,
+                lostResults: try ProductionLostResult.find(used: usedSeconds, placements: expected,
                     shotIDs: projection.shots.map(\.id), fps: timeline.fps, dataRoot: dataRoot),
                 plan: try SceneContinuityPlanStoreV1.loadIfPresent(dataRoot: dataRoot))
         } else { cutScope = nil }

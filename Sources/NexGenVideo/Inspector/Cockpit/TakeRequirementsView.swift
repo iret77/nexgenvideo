@@ -36,9 +36,11 @@ struct TakeRequirementsView: View {
                                     .reviewAcceptanceProbe("take.requirement.end.\(result.requirement.id)", text: String(result.endSeconds))
                             }
                         }
-                        Text(missing ? "The part of the take you watched for it, usually the whole take."
-                            : "The part of the take that shows it, from its first to its last moment. A later trim has to keep it.")
-                            .foregroundStyle(AppTheme.Text.secondaryColor)
+                        if !missing, result.requirement.kind == .acceptance {
+                            Toggle("Every frame of this part shows it, such as composition or light", isOn: $result.holdsThroughout)
+                                .reviewAcceptanceProbe("take.requirement.throughout.\(result.requirement.id)", text: String(result.holdsThroughout))
+                        }
+                        Text(rangeHint(result)).foregroundStyle(AppTheme.Text.secondaryColor)
                         if !result.isRecordable(duration: duration) {
                             Text("Add an observation and a start and end inside the take.")
                                 .foregroundStyle(AppTheme.Text.secondaryColor)
@@ -47,8 +49,17 @@ struct TakeRequirementsView: View {
                 }
                 .onChange(of: result.verdict) { _, verdict in
                     if verdict == .missing, result.endSeconds == 0 { result.endSeconds = duration }
+                    if verdict != .seen { result.holdsThroughout = false }
                 }
             }
         }
+    }
+
+    private func rangeHint(_ result: TakeReview.RequirementResult) -> LocalizedStringKey {
+        if result.verdict == .missing { return "The part of the take you watched for it, usually the whole take." }
+        if result.needsWholeRange {
+            return "The part of the take that shows it, from its first to its last moment. A later trim has to keep it."
+        }
+        return "The part of the take that shows it. A later trim has to keep some of it."
     }
 }

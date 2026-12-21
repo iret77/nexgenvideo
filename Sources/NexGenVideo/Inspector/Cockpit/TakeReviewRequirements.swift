@@ -23,6 +23,8 @@ extension TakeReview {
         var observation = ""
         var startSeconds = 0.0
         var endSeconds = 0.0
+        /// True for a result every frame of its range shows, such as composition or light, false for an action.
+        var holdsThroughout = false
 
         /// Whether the row can be stored: an undecided row as it is, a decided one with its observation and range.
         func isRecordable(duration: Double) -> Bool {
@@ -31,20 +33,21 @@ extension TakeReview {
                 && endSeconds > startSeconds && endSeconds <= duration
         }
 
-        /// Whether the used frames still show the result. A side-bound detail holds in every frame it is
-        /// visible in, so one shared frame proves it; an action needs all of its frames.
+        /// An action needs all of its frames; a side-bound detail and a result that holds throughout are proved
+        /// by any frame of their range.
+        var needsWholeRange: Bool { requirement.kind == .acceptance && !holdsThroughout }
+
+        /// Whether the used frames still show the result.
         func survives(in used: IndexSet, frameSeconds: Double) -> Bool {
             let shown = TakeReview.frames(startSeconds..<endSeconds, frameSeconds: frameSeconds)
-            return switch requirement.kind {
-            case .acceptance: used.contains(integersIn: shown)
-            case .fixedSide: used.intersects(integersIn: shown)
-            }
+            return needsWholeRange ? used.contains(integersIn: shown) : used.intersects(integersIn: shown)
         }
 
         var payload: [String: Any] {
             ["kind": requirement.kind.rawValue, "id": requirement.id, "requirement": requirement.requirement,
              "severity": requirement.severity, "verdict": verdict.rawValue, "observation": observation,
-             "start_seconds": startSeconds, "end_seconds": endSeconds]
+             "start_seconds": startSeconds, "end_seconds": endSeconds,
+             "holds_throughout": !needsWholeRange]
         }
     }
 
@@ -144,7 +147,9 @@ extension TakeReview {
             return String(localized: "“\(cut.requirement.requirement)” is not shown, because no part of this take is used.")
         }
         let parts = intervals.map(seconds).joined(separator: ", ")
-        return String(localized: "The used part of the take cuts off “\(cut.requirement.requirement)”. It is seen at \(seconds(cut.startSeconds..<cut.endSeconds)) s, but only \(parts) s are used. Choose a source range that contains it.")
+        let problem = String(localized: "The used part of the take cuts off “\(cut.requirement.requirement)”. It is seen at \(seconds(cut.startSeconds..<cut.endSeconds)) s, but only \(parts) s are used. Choose a source range that contains it.")
+        return cut.needsWholeRange ? problem + " "
+            + String(localized: "If every frame there shows it, such as composition or light, say so in the take review.") : problem
     }
 
     // Three digits keep a missing frame visible in the message.

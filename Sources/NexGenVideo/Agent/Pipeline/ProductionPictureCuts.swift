@@ -34,13 +34,25 @@ struct ProductionLostResult: Sendable, Equatable {
 
     var message: String { String(localized: "Shot \(shotNumber): \(problem)") }
 
-    /// `used` holds the source seconds of every planned shot on the timeline, over all of its clips.
+    /// The placements whose take the film still has to show. A visible clip that now plays other footage, such as an
+    /// upscaled take, replaces its take; a deleted clip or a hidden track does not.
+    static func expected(_ placements: [ProductionPlanAssemblyProofV1.Placement], timeline: Timeline,
+                         sourceSHA256: (Clip) -> String?) -> [ProductionPlanAssemblyProofV1.Placement] {
+        let visible = timeline.tracks.filter { !$0.hidden }.flatMap(\.clips)
+        return placements.filter { placement in
+            guard let clip = visible.first(where: { $0.id == placement.clipID }) else { return true }
+            return sourceSHA256(clip) == placement.output.sha256
+        }
+    }
+
+    /// `used` holds the source seconds of every planned shot on the timeline, over all of its clips. A shot without
+    /// an entry is not in the film.
     static func find(used: [String: [Range<Double>]], placements: [ProductionPlanAssemblyProofV1.Placement], shotIDs: [String],
                      fps: Int, dataRoot: URL) throws -> [Self] {
         let required = try TakeReview.requiredResults(dataRoot: dataRoot)
         return try placements.compactMap { placement -> Self? in
-            guard let takeID = placement.takeID, let source = used[placement.shotID],
-                  let index = shotIDs.firstIndex(of: placement.shotID) else { return nil }
+            guard let takeID = placement.takeID, let index = shotIDs.firstIndex(of: placement.shotID) else { return nil }
+            let source = used[placement.shotID] ?? []
             let take = try PipelineRenderTakeStore.take(id: takeID, dataRoot: dataRoot)
             let review = try TakeReview.recorded(take: take, dataRoot: dataRoot)?.checked(against: required(take.shotID))
             return TakeReview.rangeProblem(review: review, usedSeconds: source, frameSeconds: 1 / Double(fps))
@@ -128,8 +140,10 @@ struct ProductionVisiblePicture {
             for clips in tracks {
                 guard let clip = clips.first(where: { $0.contains(timelineFrame: start) }) else { continue }
                 if let shot = shots[clip.id], clip.opacityAt(frame: start) > 0 || clip.opacityAt(frame: end - 1) > 0 {
-                    let first = Double(clip.trimStartFrame) + Double(start - clip.startFrame) * clip.speed
-                    used[shot]?.append(first..<(first + Double(end - start) * clip.speed))
+                    // The composition spreads exactly these source frames over the clip.
+                    let rate = Double(clip.renderedSourceFrames) / Double(clip.durationFrames)
+                    let first = Double(clip.trimStartFrame) + Double(start - clip.startFrame) * rate
+                    used[shot]?.append(first..<(first + Double(end - start) * rate))
                 }
                 if hidesLayersBelow(clip, at: start), hidesLayersBelow(clip, at: end - 1) { break }
             }

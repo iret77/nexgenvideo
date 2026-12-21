@@ -112,6 +112,17 @@ struct TakeRequirementTests {
         #expect(problem(action, 1, 3, used: [])?.contains(action.requirement) == true)
     }
 
+    @Test func aResultThatHoldsThroughoutSurvivesAShorterCut() {
+        func problem(throughout: Bool, used: Range<Double>) -> String? {
+            var light = result(.init(kind: .acceptance, id: "light", requirement: "Low side light", severity: "error"), .seen, 0, 4)
+            light.holdsThroughout = throughout
+            return TakeReview.rangeProblem(review: review([light]), usedSeconds: [used], frameSeconds: 1.0 / 25)
+        }
+        #expect(problem(throughout: true, used: 1..<3) == nil)
+        #expect(problem(throughout: false, used: 1..<3)?.contains("Low side light") == true)
+        #expect(problem(throughout: true, used: 4..<5)?.contains("Low side light") == true)
+    }
+
     @Test func theCurrentPlanDecidesWhatAStoredTakeStillNeeds() async throws {
         let fixture = try await ProductionPlanningAcceptanceFixture.makePromotion()
         defer { fixture.document.close() }

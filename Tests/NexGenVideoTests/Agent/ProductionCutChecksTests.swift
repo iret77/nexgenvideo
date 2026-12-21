@@ -184,6 +184,35 @@ struct ProductionCutChecksTests {
         #expect(visible(hidden).usedSource(in: 0..<120)["shot-a"] == [])
     }
 
+    @Test func theUsedSourceEndsWhereTheCompositionStopsReading() throws {
+        // 25 frames at 1.5 are 37.5 source frames; the composition reads 37.
+        let clip = Fixtures.clip(id: "a", start: 0, duration: 25, speed: 1.5)
+        #expect(clip.renderedSourceFrames == 37)
+        let used = try #require(visible([Fixtures.videoTrack(clips: [clip])]).usedSource(in: 0..<25)["shot-a"]?.first)
+        #expect(TakeReview.frames(used, frameSeconds: 1) == 0..<37)
+    }
+
+    @Test func onlyReplacedFootageReleasesATakeFromTheFilm() {
+        func placement(_ shot: String, clip: String, sha256: String) -> ProductionPlanAssemblyProofV1.Placement {
+            .init(shotID: shot, trackID: "video", clipID: clip,
+                output: .init(id: shot, role: "core.render-output", path: "renders/\(shot).mov", sha256: sha256),
+                sourceKind: .video, startTicks: 0, durationTicks: 60, takeID: "take-\(shot)")
+        }
+        let placements = [placement("shot-a", clip: "a", sha256: "one"), placement("shot-b", clip: "b", sha256: "two")]
+        func expected(_ tracks: [Track]) -> [String] {
+            var timeline = Timeline()
+            timeline.tracks = tracks
+            return ProductionLostResult.expected(placements, timeline: timeline, sourceSHA256: { $0.mediaRef }).map(\.shotID)
+        }
+        #expect(expected([Fixtures.videoTrack(clips: [first, second])]) == ["shot-a", "shot-b"])
+        #expect(expected([Fixtures.videoTrack(clips: [first])]) == ["shot-a", "shot-b"])
+        var hidden = Fixtures.videoTrack(clips: [second])
+        hidden.hidden = true
+        #expect(expected([Fixtures.videoTrack(clips: [first]), hidden]) == ["shot-a", "shot-b"])
+        let upscaled = Fixtures.clip(id: "b", mediaRef: "two-upscaled", start: 60, duration: 60)
+        #expect(expected([Fixtures.videoTrack(clips: [first, upscaled])]) == ["shot-a"])
+    }
+
     @Test func aRequiredActionTrimmedAwayInTheEditIsNamed() throws {
         let result = TakeReview.RequirementResult(requirement: .init(kind: .acceptance, id: "glass",
             requirement: "The glass is set down.", severity: "error"), verdict: .seen, observation: "The hand lets go.",

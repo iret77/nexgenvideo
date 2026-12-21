@@ -433,6 +433,10 @@ struct ProviderContentRefusalTests {
         #expect(!ProviderRefusalLog.permitsAutomaticStart(of: [shot], approvedAt: nil, home: home))
         #expect(ProviderRefusalLog.permitsAutomaticStart(of: [shot], approvedAt: after, home: home))
         #expect(ProviderRefusalLog.permitsAutomaticStart(of: [other], approvedAt: nil, home: home))
+
+        let file = current.appendingPathComponent(ProviderRefusalLog.filename)
+        try (Data(contentsOf: file) + Data("{damaged\n".utf8)).write(to: file)
+        #expect(!ProviderRefusalLog.permitsAutomaticStart(of: [other], approvedAt: nil, home: home))
     }
 
     private func pipelineEditor(_ revision: ProductionKnowledgeRevisionV1) throws -> (URL, EditorViewModel, URL) {

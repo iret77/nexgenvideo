@@ -470,10 +470,7 @@ enum CompositionBuilder {
             compTrack.insertEmptyTimeRange(CMTimeRange(start: cursor, duration: gap))
         }
 
-        let sourceFrames = clip.speed == 1.0
-            ? clip.durationFrames
-            : max(1, Int(Double(clip.durationFrames) * clip.speed))
-        let durationSeconds = Double(sourceFrames) / Double(timescale)
+        let durationSeconds = Double(clip.renderedSourceFrames) / Double(timescale)
         let requestedDuration = CMTime(seconds: durationSeconds, preferredTimescale: sourceTimescale)
         let available = try await sourceTrack.load(.timeRange)
         let sourceRange = try availableSourceRange(start: trimStart, requestedDuration: requestedDuration,
