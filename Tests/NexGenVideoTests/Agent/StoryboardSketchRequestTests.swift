@@ -321,9 +321,20 @@ struct StoryboardSketchRequestTests {
 
     private typealias Fixture = ProductionPlanningAcceptanceFixture
 
+    /// Stands in for the agent runtime: a host follow-up handed to it starts the chat's next turn.
+    @MainActor
+    private final class HostFollowUps {
+        private(set) var sent: [String] = []
+
+        func send(_ text: String, imageBlocks: [[String: Any]]) -> Bool {
+            sent.append(text)
+            return true
+        }
+    }
+
     /// A project in Shot List whose first shot has two moments, so the second continues the first.
-    private func shotListProject() async throws -> Fixture.Context {
-        let context = try await Fixture.makeScript()
+    private func shotListProject(agentService: AgentService? = nil) async throws -> Fixture.Context {
+        let context = try await Fixture.makeScript(agentService: agentService)
         var ready = false
         defer { if !ready { context.document.close() } }
         try await Fixture.approve("script", in: context)
@@ -351,7 +362,9 @@ struct StoryboardSketchRequestTests {
     }
 
     @Test func sketchesRunOnTheUsersModelAndReferenceTheirAcceptedPredecessor() async throws {
-        let context = try await shotListProject()
+        let followUps = HostFollowUps()
+        let context = try await shotListProject(agentService: AgentService(backend: .claudeCode, refreshBackendStatusOnInit: false,
+            embeddedHostFollowUpSender: followUps.send, runtimeReadinessOverride: { nil }))
         defer { context.document.close() }
         let editor = context.editor, service = editor.agentService
         let catalog = ModelCatalog()
@@ -401,6 +414,12 @@ struct StoryboardSketchRequestTests {
         #expect(service.oneTimeModelChoices.first?.reservedBy != nil)
         editor.generationBatchCoordinator.decline(editor: editor)
         #expect(service.oneTimeModelChoices.first?.reservedBy == nil)
+        // The decline goes back to this chat as a host follow-up; only the agent's next turn may call tools again.
+        var waits = 0
+        while followUps.sent.isEmpty, waits < 1_000 { await Task.yield(); waits += 1 }
+        #expect(followUps.sent.count == 1)
+        #expect(followUps.sent.first?.contains("The user declined the generation batch") == true)
+        #expect(!service.hasPendingHostFollowUp)
         let both = await executor.execute(name: "prepare_generation_batch", args: ["requestID": UUID().uuidString, "items": once], origin: origin)
         #expect(both.isError)
         #expect(ToolHarness.textOf(both).contains("covers one sketch"))
