@@ -357,7 +357,7 @@ enum StoryboardSketchContext {
             parts.append("In frame: " + description(entity, pronoun: pronoun, detail: detail))
         }
         for prop in moment.props { parts.append("Prop: " + description(prop, detail: detail)) }
-        if !moment.stateText.isEmpty { parts.append("Continuity: " + shortened(moment.stateText, detail: detail == .full ? .full : .compact)) }
+        if !moment.stateText.isEmpty { parts.append("Continuity: " + shortened(moment.stateText, detail: .full)) }
         if !look.isEmpty { parts.append("Project look: " + shortened(look, detail: detail)) }
         parts.append("Framing: " + [framing.scale, framing.composition, framing.cameraView].joined(separator: "; "))
         return parts.map(sentence).joined(separator: " ")
