@@ -28,7 +28,7 @@
             "Agent questions show each question as a labelled section. Single and multiple choice use distinct controls, required questions are marked, and Continue stays disabled while the footer names the missing answers.",
             "Activity drops the agent lines around an approval request once it is decided. The agent answers in the interface language.",
             "The empty Brief says whether the AI waits for an answer. The song range is locked only while a phase or the agent runs or a Brief decision is open, and the card names the reason.",
-            "Generation requests show their progress count once.",
+            "Generation requests show their progress count once. A phase approval starts generations without a known price only when its card named the unknown cost.",
             "The media viewer and inspector use toolbar glyphs with help text for Enlarge, Previous, Next, Fit and 100%; other actions show an icon with their label."
           ]
         },
@@ -95,8 +95,8 @@
             "Treatment shows proposed story variants as cards with logline, approach and key images; choosing a card selects the variant.",
             "Storyboard and Shot Planning are text-only and approved without images. Sketches and renders start only after the Bible is approved; Shot List approval requires a sketch for every Storyboard moment, and an image the user chose is never replaced.",
             "The Bible records every character, location and prop with its states and who holds each prop. Storyboard and Shot Planning name the state each moment and shot needs, and Bible approval requires a sheet for every state in use.",
-            "Sketches use the approved sheets of the cast, location and props in their required state, the approved production look and, for continuity, the previous sketch of the same scene. Ambiguous character references are asked instead of guessed.",
-            "Sketches run on the image model chosen in the project, and the generation request shows that model and its price.",
+            "Sketch prompts name the cast with their Bible appearance, the location, the props, the approved look and the continuity state. References follow a fixed order of characters, location, earlier accepted sketches and props up to the model’s limit, and omitted ones are named. A moment that continues an earlier one waits for that sketch, and an ambiguous pronoun or place is reported instead of guessed.",
+            "Sketches run on the image model chosen for the project or in the Brief; without a choice, the model choice opens first. Every row of a generation batch names its model and provider.",
             "Updating a Music Video 0.6.0 project keeps its approvals through Script and continues at Storyboard; the former Storyboard, its sketches and later planning move to the project history."
           ]
         },
