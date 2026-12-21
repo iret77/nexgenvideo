@@ -166,16 +166,15 @@ enum PipelineStoryboardBundleWriter {
                 throw GateBlocked("Storyboard audio and playback range inputs disagree about their source bytes.")
             }
         }
-        let previousRows = try prior.flatMap { _ -> [ContinuityRowV1]? in
-            let current = try PlanningWriterIO.read(StoryboardTimingV1.self, at: StoryboardTimingV1.currentPath, dataRoot: root)
-            return try PipelineContinuityStore.storyboardRows(current, dataRoot: root).map { rows in
-                guard ![.agentProposal, .agentRevision].contains(origin) else { return rows }
-                return PipelineContinuityStore.carriedRows(rows, from: current.shots, to: shots)
-            }
-        }
+        let previousTiming = prior == nil ? nil
+            : try PlanningWriterIO.read(StoryboardTimingV1.self, at: StoryboardTimingV1.currentPath, dataRoot: root)
+        let previousRows = try previousTiming.flatMap { try PipelineContinuityStore.storyboardRows($0, dataRoot: root) }
         let continuity = try PipelineContinuityStore.ledgerFile(.storyboard, supplied: proposal.continuity, previous: previousRows,
             targetIDs: shots.flatMap(\.moments).map(\.id), projectID: header.projectID, revision: revision,
             required: access.workflow.requiresContinuityLedger)
+        if let continuity {
+            try PipelineContinuityStore.requireSketchesMatch(continuity.rows, previous: previousRows, before: previousTiming, after: shots)
+        }
         if let continuity { timingInputs.append(continuity.reference) }
         let timing = StoryboardTimingV1(header: .init(projectID: header.projectID, revision: revision,
             origin: origin, inputs: timingInputs),

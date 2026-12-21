@@ -126,16 +126,26 @@ public struct ContinuityRowV1: Codable, Sendable, Equatable {
         public var shownEntityID: String { stateID ?? entityID }
     }
 
+    public enum Boundary: String, Codable, Sendable, CaseIterable {
+        case start, end
+    }
+
+    /// One explained transition: into the start state, or inside the shot to its end state.
     public struct Change: Codable, Sendable, Equatable {
         public let entityID: String
         public let causeBeatID: String
         public let reason: String
+        /// Omitted means `start`.
+        public let at: Boundary?
 
-        public init(entityID: String, causeBeatID: String, reason: String) {
+        public init(entityID: String, causeBeatID: String, reason: String, at: Boundary? = nil) {
             self.entityID = entityID
             self.causeBeatID = causeBeatID
             self.reason = reason
+            self.at = at
         }
+
+        public var boundary: Boundary { at ?? .start }
     }
 
     public let targetID: String
@@ -160,6 +170,15 @@ public struct ContinuityRowV1: Codable, Sendable, Equatable {
         ends = try values.decodeIfPresent([Appearance].self, forKey: .ends) ?? []
     }
 
+    /// Empty lists stay out of the stored row, so a moment never carries shot-only fields.
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(targetID, forKey: .targetID)
+        try values.encode(shows, forKey: .shows)
+        if !changes.isEmpty { try values.encode(changes, forKey: .changes) }
+        if !ends.isEmpty { try values.encode(ends, forKey: .ends) }
+    }
+
     /// The appearances at the end: `ends` replaces the start state of the same element.
     public var closing: [Appearance] {
         let changed = Set(ends.map(\.entityID))
@@ -174,6 +193,8 @@ public struct ContinuityLedgerV1: Codable, Sendable, Equatable {
 
     public static let schemaVersion = "continuity-ledger/v1"
     public static let artifactRole = "core.continuity-ledger"
+    /// Shot Planning obligations derived from a row; their subject is the exact Bible entity ID.
+    public static let obligationPrefix = "continuity."
 
     public let schema: String
     public let projectID: String
@@ -203,7 +224,8 @@ public struct ContinuityLedgerV1: Codable, Sendable, Equatable {
         try PlanningValidation.unique(rows.map(\.targetID), "continuity.targetIDs")
         for row in rows {
             try PlanningValidation.require(targetIDs.contains(row.targetID), "continuity.unknownTarget.\(row.targetID)")
-            try PlanningValidation.require(scope == .shotPlanning || row.ends.isEmpty, "continuity.momentEnds")
+            try PlanningValidation.require(scope == .shotPlanning || (row.ends.isEmpty && row.changes.allSatisfy { $0.boundary == .start }),
+                                           "continuity.momentEnds")
             for list in [row.shows, row.ends] {
                 try PlanningValidation.unique(list.map(\.entityID), "continuity.entityIDs")
                 for appearance in list {
@@ -214,7 +236,7 @@ public struct ContinuityLedgerV1: Codable, Sendable, Equatable {
                     try PlanningValidation.require(appearance.holderEntityID == nil || appearance.kind == .prop, "continuity.holderKind")
                 }
             }
-            try PlanningValidation.unique(row.changes.map(\.entityID), "continuity.changes")
+            try PlanningValidation.unique(row.changes.map { $0.entityID + "@" + $0.boundary.rawValue }, "continuity.changes")
             for change in row.changes {
                 try PlanningValidation.text(change.causeBeatID, "continuity.causeBeatID")
                 try PlanningValidation.text(change.reason, "continuity.changeReason")
@@ -361,12 +383,12 @@ public enum ContinuityLedgerValidatorV1 {
         let opened = Set(row.shows.map(\.entityID))
         for appearance in row.shows + row.ends.filter({ !opened.contains($0.entityID) }) {
             guard let index, let prior = predecessor(of: appearance.entityID, before: index, rows: byTarget, sequence: sequence) else { continue }
-            out += changeDeficits(from: prior.appearance, to: appearance, row: row,
+            out += changeDeficits(from: prior.appearance, to: appearance, row: row, boundary: .start,
                 visible: sequence[prior.index...index].flatMap(\.beatIDs), place: "since \(prior.targetID)", canon: canon)
         }
         for appearance in row.ends {
             guard let start = row.shows.first(where: { $0.entityID == appearance.entityID }) else { continue }
-            out += changeDeficits(from: start, to: appearance, row: row,
+            out += changeDeficits(from: start, to: appearance, row: row, boundary: .end,
                 visible: index.map { sequence[$0].beatIDs } ?? [], place: "inside \(targetID)", canon: canon)
         }
         var unique: [ContinuityDeficitV1] = []
@@ -441,6 +463,7 @@ public enum ContinuityLedgerValidatorV1 {
     private static func holderDiffers(_ left: ContinuityRowV1.Appearance, _ right: ContinuityRowV1.Appearance, canon: ContinuityCanonV1) -> Bool {
         guard left.kind == .prop else { return false }
         let first = canon.holder(of: left).map(canon.families.root), second = canon.holder(of: right).map(canon.families.root)
+        if let before = left.holding, let after = right.holding, before != after { return true }
         return first != second && (canon.bible != nil || (first != nil && second != nil))
     }
 
@@ -459,7 +482,7 @@ public enum ContinuityLedgerValidatorV1 {
         var out: [ContinuityDeficitV1] = []
         if let stateID = value.stateID {
             guard canon.kind(of: stateID) != nil, canon.families.root(of: stateID) == value.entityID,
-                  !canon.declaresStates(value.entityID) || canon.states[stateID] != nil else {
+                  value.kind != .prop && !canon.declaresStates(value.entityID) || canon.states[stateID] != nil else {
                 return [deficit(.unknownState, "the Bible has no state \(stateID) of \(value.entityID). Add it as an identity variant with its own sheet and, for a prop, to entity_states.")]
             }
         } else if canon.declaresStates(value.entityID) {
@@ -482,12 +505,12 @@ public enum ContinuityLedgerValidatorV1 {
     }
 
     private static func changeDeficits(from before: ContinuityRowV1.Appearance, to after: ContinuityRowV1.Appearance, row: ContinuityRowV1,
-                                       visible: [String], place: String, canon: ContinuityCanonV1) -> [ContinuityDeficitV1] {
+                                       boundary: ContinuityRowV1.Boundary, visible: [String], place: String, canon: ContinuityCanonV1) -> [ContinuityDeficitV1] {
         let stateChanged = before.shownEntityID != after.shownEntityID
         let holderChanged = holderDiffers(before, after, canon: canon)
         guard stateChanged || holderChanged else { return [] }
         let id = after.entityID
-        if let change = row.changes.first(where: { $0.entityID == id }) {
+        if let change = row.changes.first(where: { $0.entityID == id && $0.boundary == boundary }) {
             guard !visible.contains(change.causeBeatID) else { return [] }
             return [.init(code: .causeNotVisible, targetID: row.targetID, entityID: id,
                 detail: "\(row.targetID): beat \(change.causeBeatID) does not become visible \(place), so it cannot cause the change of \(id).")]
@@ -495,11 +518,11 @@ public enum ContinuityLedgerValidatorV1 {
         var out: [ContinuityDeficitV1] = []
         if stateChanged {
             out.append(.init(code: .stateChangeWithoutCause, targetID: row.targetID, entityID: id,
-                detail: "\(row.targetID): \(id) changes from \(before.shownEntityID) to \(after.shownEntityID) \(place) without a causing beat."))
+                detail: "\(row.targetID): \(id) changes from \(before.shownEntityID) to \(after.shownEntityID) \(place) without a causing beat (changes, at \(boundary.rawValue))."))
         }
         if holderChanged {
             out.append(.init(code: .holderChangeWithoutCause, targetID: row.targetID, entityID: id,
-                detail: "\(row.targetID): the holder of \(id) changes from \(canon.holder(of: before) ?? "nobody") to \(canon.holder(of: after) ?? "nobody") \(place) without a causing beat."))
+                detail: "\(row.targetID): the holder of \(id) changes from \(canon.holder(of: before) ?? "nobody") to \(canon.holder(of: after) ?? "nobody") \(place) without a causing beat (changes, at \(boundary.rawValue))."))
         }
         return out
     }

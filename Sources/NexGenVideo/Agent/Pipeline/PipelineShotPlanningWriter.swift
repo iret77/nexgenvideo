@@ -11,8 +11,12 @@ enum PipelineShotPlanningWriter {
         let revision = try PlanningWriterIO.nextRevision(directory: "shot-planning", suffix: ".v1.json", dataRoot: root)
         if origin == .agentProposal || origin == .agentRevision {
             let previous: ShotPlanningDraftV1?
-            if revision > 1 { previous = try ProductionPlanningStoreV1.readShotPlanning(dataRoot: root, storyboard: storyboard) }
-            else { previous = nil }
+            if revision > 1 {
+                let saved = try PlanningWriterIO.read(ShotPlanningDraftV1.self, at: ShotPlanningDraftV1.currentPath, dataRoot: root)
+                // A draft for a revised Storyboard is replaced, so it no longer has to match the current bundle.
+                previous = saved.storyboardRevision == storyboard.timing.header.revision
+                    ? try ProductionPlanningStoreV1.readShotPlanning(dataRoot: root, storyboard: storyboard) : saved
+            } else { previous = nil }
             for shot in proposed {
                 let selected = previous?.shots.first { $0.shotID == shot.shotID }
                 guard shot.sourceInputRange == selected?.sourceInputRange,

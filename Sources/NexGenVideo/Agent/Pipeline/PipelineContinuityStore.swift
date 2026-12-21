@@ -41,7 +41,8 @@ struct PipelineContinuityRequirements: Sendable, Equatable {
     /// Characters and ensembles first, then the location, then props.
     let subjects: [Subject]
     let predecessor: Predecessor?
-
+    /// Identifies what the row shows. A sketch made for another value shows an outdated state.
+    var shownSHA256 = ""
     /// Set for a shot whose elements end in another state or with another holder.
     var endStateText = ""
 
@@ -68,6 +69,8 @@ enum PipelineContinuityStore {
         let shots: [ContinuityRowV1]?
         let canon: ContinuityCanonV1
         var obligations: [String: [ShotPlanningDraftV1.Obligation]] = [:]
+        /// The shot each chained shot continues from.
+        var predecessors: [String: String] = [:]
     }
 
     // MARK: - Requirements before a generation
@@ -92,6 +95,7 @@ enum PipelineContinuityStore {
         }
         return .init(isEnforced: true, stateText: ContinuityTextV1.lines(shown, canon: context.canon).joined(separator: " "),
             subjects: subjects, predecessor: predecessor(of: target, rows: rows, context: context),
+            shownSHA256: FileDigest.sha256(of: try PlanningWriterIO.json(shown)),
             endStateText: ContinuityTextV1.lines(row.ends, canon: context.canon).joined(separator: " "))
     }
 
@@ -99,7 +103,14 @@ enum PipelineContinuityStore {
 
     /// Storyboard and Shot Planning approval: every moment or shot has its row and explains its changes.
     static func requireComplete(_ scope: ContinuityLedgerV1.Scope, dataRoot: URL) throws {
-        try refuse(plannedDeficits(scope, board: PlanningWriterIO.storyboard(dataRoot: dataRoot, requireVisuals: false), dataRoot: dataRoot))
+        let current = try context(board: PlanningWriterIO.storyboard(dataRoot: dataRoot, requireVisuals: false), dataRoot: dataRoot, canon: .init(bible: nil))
+        if (scope == .storyboard ? current.moments : current.shots) == nil {
+            // Approved before rows existed: the approval stands until the phase is reopened.
+            let phase = scope == .storyboard ? "storyboard" : "shot_planning"
+            let gates = try YAMLArtifactStore(dataRoot: dataRoot).load(Gates.self, at: PipelineLayout.gatesFile)
+            if gates.get(phase).approved { return }
+        }
+        try refuse(allDeficits(scope, context: current))
     }
 
     /// The Bible follows these phases; an older one must not judge the plan it will be written for.
@@ -127,14 +138,18 @@ enum PipelineContinuityStore {
 
     static func planDeficits(shot: ExecutionShotV1, rows: [ContinuityRowV1], canon: ContinuityCanonV1) -> [ContinuityDeficitV1] {
         guard let row = rows.first(where: { $0.targetID == shot.id }) else { return [] }
-        let shown = row.shows + row.ends
-        return shot.blocking.compactMap { blocking -> ContinuityDeficitV1? in
-            let base = canon.families.root(of: blocking.entityID)
-            let states = shown.filter { $0.entityID == base }.map(\.shownEntityID)
-            guard !states.isEmpty, !states.contains(blocking.entityID) else { return nil }
-            return .init(code: .planMismatch, targetID: shot.id, entityID: base,
-                detail: "\(shot.id): blocking names \(blocking.entityID), but Shot Planning shows \(states.joined(separator: ", ")). Use the exact entity.")
+        func deficit(_ id: String, _ detail: String) -> ContinuityDeficitV1 {
+            .init(code: .planMismatch, targetID: shot.id, entityID: id, detail: "\(shot.id): " + detail)
         }
+        func contradicting(_ ids: [String], _ shown: [ContinuityRowV1.Appearance], _ place: String) -> [ContinuityDeficitV1] {
+            let exact = Set(shown.map(\.shownEntityID))
+            return ids.filter { canon.kind(of: $0) != nil && !exact.contains($0) }.map {
+                deficit($0, "\(place) names \($0), but Shot Planning shows \(exact.isEmpty ? "nothing" : exact.sorted().joined(separator: ", ")) there. Use the exact entity.")
+            }
+        }
+        return contradicting(shot.startState.entityStateIDs, row.shows, "start_state")
+            + contradicting(shot.endState.entityStateIDs, row.closing, "end_state")
+            + contradicting(shot.blocking.map(\.entityID), row.shows + row.ends, "blocking")
     }
 
     static func deficits(target: Target, context: Context) -> [ContinuityDeficitV1] {
@@ -148,6 +163,13 @@ enum PipelineContinuityStore {
            let shot = timing.shots.first(where: { $0.id == id }) {
             out += ContinuityLedgerValidatorV1.storyboardDeficits(shot: row,
                 moments: shot.moments.compactMap { moment in moments.first { $0.targetID == moment.id } }, canon: context.canon)
+        }
+        if case .shot(let id) = target, let predecessor = context.predecessors[id] {
+            // The take starts from this shot's last frame, whatever plays in between.
+            let order = self.sequence(target, board: context.board)
+            let chained = [predecessor, id].compactMap { item in order.first { $0.targetID == item } }
+            let known = out
+            out += ContinuityLedgerValidatorV1.deficits(targetID: id, rows: rows, sequence: chained, canon: context.canon).filter { !known.contains($0) }
         }
         if case .shot(let id) = target, let row = rows.first(where: { $0.targetID == id }) {
             out += obligationDeficits(row: row, obligations: context.obligations[id] ?? [])
@@ -196,27 +218,46 @@ enum PipelineContinuityStore {
         try rows(in: draft.header, scope: .shotPlanning, targetIDs: Set(draft.shots.map(\.shotID)), dataRoot: dataRoot)
     }
 
-    /// A native edit reissues moment IDs when it splits, duplicates or reassigns a shot. The copied moment keeps its
-    /// row; a moment added inside a shot carries on the state of the moment before it.
-    static func carriedRows(_ rows: [ContinuityRowV1], from before: [StoryboardTimingV1.PlannedShot],
-                            to after: [StoryboardTimingV1.PlannedShot]) -> [ContinuityRowV1] {
-        var known = Dictionary(rows.map { ($0.targetID, $0) }, uniquingKeysWith: { first, _ in first })
-        let byIntent = Dictionary(before.flatMap(\.moments).compactMap { moment in known[moment.id].map { (moment.intent, $0) } },
-            uniquingKeysWith: { first, _ in first })
-        for shot in after {
-            var previous: ContinuityRowV1?
+    /// A native edit reissues moment IDs when it splits, duplicates or reassigns a shot. A copied moment keeps the row
+    /// of its origin; a moment added inside a shot carries on the state of the moment before it.
+    static func carriedRows(_ rows: [ContinuityRowV1], origins: [String: String],
+                            to shots: [StoryboardTimingV1.PlannedShot]) -> [ContinuityRowV1] {
+        let known = Dictionary(rows.map { ($0.targetID, $0) }, uniquingKeysWith: { first, _ in first })
+        return shots.flatMap { shot -> [ContinuityRowV1] in
+            var carried: [ContinuityRowV1] = []
             for moment in shot.moments {
-                if known[moment.id] == nil {
-                    if let source = byIntent[moment.intent] {
-                        known[moment.id] = .init(targetID: moment.id, shows: source.shows, changes: source.changes)
-                    } else if let previous {
-                        known[moment.id] = .init(targetID: moment.id, shows: previous.shows)
-                    }
-                }
-                previous = known[moment.id]
+                if let row = known[moment.id] { carried.append(row) }
+                else if let origin = origins[moment.id] {
+                    if let row = known[origin] { carried.append(.init(targetID: moment.id, shows: row.shows, changes: row.changes)) }
+                } else if let row = carried.last { carried.append(.init(targetID: moment.id, shows: row.shows)) }
             }
+            return carried
         }
-        return after.flatMap(\.moments).compactMap { known[$0.id] }
+    }
+
+    /// The rows of an earlier Storyboard revision for its restored shots, which keep their order but may have new IDs.
+    static func restoredRows(_ desired: StoryboardTimingV1, as restored: StoryboardTimingV1, dataRoot: URL) throws -> [ContinuityRowV1]? {
+        guard let rows = try storyboardRows(desired, dataRoot: dataRoot) else { return nil }
+        let pairs = zip(restored.shots.flatMap(\.moments), desired.shots.flatMap(\.moments)).map { ($0.id, $1.id) }
+        return carriedRows(rows, origins: Dictionary(pairs, uniquingKeysWith: { first, _ in first }), to: restored.shots)
+    }
+
+    /// A sketch proves the state it was made for. Changing what a moment shows needs a new sketch, never the old one.
+    static func requireSketchesMatch(_ rows: [ContinuityRowV1], previous: [ContinuityRowV1]?, before: StoryboardTimingV1?,
+                                     after: [StoryboardTimingV1.PlannedShot]) throws {
+        guard let previous, let before else { return }
+        let old = Dictionary(previous.map { ($0.targetID, $0.shows) }, uniquingKeysWith: { first, _ in first })
+        let new = Dictionary(rows.map { ($0.targetID, $0.shows) }, uniquingKeysWith: { first, _ in first })
+        let images = Dictionary(before.shots.flatMap(\.moments).compactMap { moment in moment.asset.map { (moment.id, $0.image.sha256) } },
+            uniquingKeysWith: { first, _ in first })
+        let stale = after.flatMap(\.moments).filter { moment in
+            guard let image = moment.asset?.image.sha256, images[moment.id] == image, let earlier = old[moment.id] else { return false }
+            return new[moment.id] != earlier
+        }
+        guard stale.isEmpty else {
+            throw GateBlocked("Continuity: \(stale.map(\.id).joined(separator: ", ")) now shows other elements, states or holders than its sketch. "
+                + "Omit the asset of that moment and make or attach a new sketch.")
+        }
     }
 
     /// The ledger a revision publishes: the supplied rows, otherwise the earlier rows whose target still exists.
@@ -236,18 +277,17 @@ enum PipelineContinuityStore {
 
     // MARK: - Shot Planning obligations
 
-    static let obligationPrefix = "continuity."
-
     /// Every element a generated shot shows becomes a required obligation naming its exact Bible entity, so reference
-    /// assignment and Bible approval cover the row. An equal obligation of the draft is kept instead.
+    /// assignment and Bible approval cover the row. An equal obligation of the draft is kept instead. The holder stays
+    /// in the row: it can differ between the boundaries of one shot, while an obligation covers both.
     static func surfacingObligations(_ shots: [ShotPlanningDraftV1.ShotIntent], rows: [ContinuityRowV1]) -> [ShotPlanningDraftV1.ShotIntent] {
         shots.map { shot in
-            let own = shot.obligations.filter { !$0.id.hasPrefix(obligationPrefix) }
+            let own = shot.obligations.filter { !$0.id.hasPrefix(ContinuityLedgerV1.obligationPrefix) }
             var derived: [ShotPlanningDraftV1.Obligation] = []
             if shot.sourceMode == .generated, shot.chainKind != .frameContinuation, let row = rows.first(where: { $0.targetID == shot.shotID }) {
                 for item in row.shows + row.ends {
                     let kind = obligationKind(item)
-                    let id = obligationPrefix + item.shownEntityID
+                    let id = ContinuityLedgerV1.obligationPrefix + item.shownEntityID
                     let covered = (own + derived).contains {
                         $0.id == id || ($0.kind == kind && $0.required
                             && ProductionIdentifierNormalizerV1.canonical($0.subject) == ProductionIdentifierNormalizerV1.canonical(item.shownEntityID))
@@ -274,15 +314,7 @@ enum PipelineContinuityStore {
     }
 
     private static func obligationText(_ item: ContinuityRowV1.Appearance) -> String {
-        var text = item.stateID == nil ? "Show \(item.entityID)" : "Show \(item.entityID) in state \(item.shownEntityID)"
-        if let holder = item.holderEntityID {
-            switch item.holding ?? .held {
-            case .held: text += ", held by \(holder)"
-            case .worn: text += ", worn by \(holder)"
-            case .placed: text += ", placed at \(holder)"
-            }
-        }
-        return text + "."
+        item.stateID == nil ? "Show \(item.entityID)." : "Show \(item.entityID) in state \(item.shownEntityID)."
     }
 
     // MARK: - Context
@@ -290,15 +322,20 @@ enum PipelineContinuityStore {
     static func context(board: StoryboardBundleSnapshot, dataRoot: URL, canon planned: ContinuityCanonV1? = nil) throws -> Context {
         let shots: [ContinuityRowV1]?
         var obligations: [String: [ShotPlanningDraftV1.Obligation]] = [:]
+        var predecessors: [String: String] = [:]
         if FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(ShotPlanningDraftV1.currentPath).path) {
             let draft = try PlanningWriterIO.read(ShotPlanningDraftV1.self, at: ShotPlanningDraftV1.currentPath, dataRoot: dataRoot)
             // A draft for an earlier Storyboard revision says nothing about the current shots.
             let isCurrent = draft.storyboardRevision == board.timing.header.revision
             shots = isCurrent ? try shotRows(draft, dataRoot: dataRoot) : nil
-            if isCurrent { obligations = Dictionary(draft.shots.map { ($0.shotID, $0.obligations) }, uniquingKeysWith: { first, _ in first }) }
+            if isCurrent {
+                obligations = Dictionary(draft.shots.map { ($0.shotID, $0.obligations) }, uniquingKeysWith: { first, _ in first })
+                predecessors = Dictionary(draft.shots.compactMap { shot in shot.predecessorShotID.map { (shot.shotID, $0) } },
+                    uniquingKeysWith: { first, _ in first })
+            }
         } else { shots = nil }
         return Context(board: board, moments: try storyboardRows(board.timing, dataRoot: dataRoot), shots: shots,
-            canon: try planned ?? canon(dataRoot: dataRoot), obligations: obligations)
+            canon: try planned ?? canon(dataRoot: dataRoot), obligations: obligations, predecessors: predecessors)
     }
 
     static func canon(dataRoot: URL) throws -> ContinuityCanonV1 {

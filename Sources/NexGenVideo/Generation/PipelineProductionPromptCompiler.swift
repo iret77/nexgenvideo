@@ -113,12 +113,11 @@ enum PipelineProductionPromptCompiler {
             if let frameRole, let row = context.shots?.first(where: { $0.targetID == shotID }) {
                 bindings = PipelineFrameContinuity.shownAtBoundary(bindings, row: row, role: frameRole, canon: context.canon)
             }
-            let sheets = PipelineFrameContinuity.stateSheets(continuity, canon: context.canon, planned: bindings)
-            for sheet in sheets {
+            bindings = PipelineFrameContinuity.requiringStateSheets(continuity, canon: context.canon, planned: bindings)
+            for sheet in bindings where sheet.role == PipelineFrameContinuity.stateSheetRole {
                 try PipelineProductionAssetEvidence.requireReferencePurpose(path: sheet.path, sha256: sheet.sha256,
                     semanticJobID: ShotPlanningDraftV1.Obligation.Kind.stateVariant.rawValue, dataRoot: dataRoot)
             }
-            bindings += sheets
             switch anchors {
             case .recorded(let plan):
                 bindings += try PipelineFrameContinuity.recordedAnchors(plan, projection: projection, dataRoot: dataRoot)

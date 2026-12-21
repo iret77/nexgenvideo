@@ -26,9 +26,10 @@ enum ProductionPlanningToolContract {
             "kind": enumeration(ContinuityRowV1.Kind.allCases.map(\.rawValue)), "entityID": text, "stateID": text,
             "holderEntityID": text, "holding": enumeration(ContinuityRowV1.Holding.allCases.map(\.rawValue)),
         ], required: ["kind", "entityID"])
+        var change: [String: [String: Any]] = ["entityID": text, "causeBeatID": text, "reason": text]
+        if shot { change["at"] = enumeration(ContinuityRowV1.Boundary.allCases.map(\.rawValue)) }
         var properties: [String: [String: Any]] = [
-            "targetID": text, "shows": array(appearance),
-            "changes": array(object(["entityID": text, "causeBeatID": text, "reason": text], required: ["entityID", "causeBeatID", "reason"])),
+            "targetID": text, "shows": array(appearance), "changes": array(object(change, required: ["entityID", "causeBeatID", "reason"])),
         ]
         if shot { properties["ends"] = array(appearance) }
         var rows = array(object(properties, required: ["targetID", "shows"]))
@@ -37,6 +38,7 @@ enum ProductionPlanningToolContract {
             + "; an empty list states that none is visible. entityID is the base Bible entity; stateID is the exact Bible entity that shows its outfit or prop state "
             + "(the base entity itself for the initial state of a prop with states). holderEntityID with holding names who holds or wears a prop or where it lies. "
             + "Every difference of state or holder to the last earlier appearance needs a changes entry whose causeBeatID is a Treatment beat visible since then. "
+            + (shot ? "at start (default) explains the step into the shot, at end the step from shows to ends inside it; each needs its own entry. " : "")
             + "The host refuses generation of an unexplained change, an unnamed state or a state without its approved sheet."
         return rows
     }
