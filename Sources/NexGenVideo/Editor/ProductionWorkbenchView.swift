@@ -119,9 +119,12 @@ struct WorkbenchStatusBar: View {
 
     private var budgetLabel: String {
         guard let state = editor.projectState else { return String(localized: "Budget") }
-        let spend = String(format: "€%.2f", state.budgetSpentEur)
-        if !state.spendComplete { return String(localized: "Budget · at least \(spend)") }
-        return String(localized: "Budget · \(spend)")
+        return Self.budgetLabel(spent: state.budgetSpentEur, complete: state.spendComplete)
+    }
+
+    static func budgetLabel(spent: Double, complete: Bool) -> String {
+        let amount = String(format: "€%.2f", spent)
+        return complete ? String(localized: "Budget · \(amount) spent") : String(localized: "Budget · at least \(amount) spent")
     }
 
     var body: some View {

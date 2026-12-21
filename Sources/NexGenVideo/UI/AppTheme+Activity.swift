@@ -25,14 +25,16 @@ extension AppTheme {
 
         static let outcomeBadgeSize: CGFloat = IconSize.md
         static let outcomeTintOpacity: Double = Opacity.selection
-        static let factIconWidth: CGFloat = IconSize.smMd
-        static let factLabelWidth: CGFloat = 64
         static let factStateWidth: CGFloat = FontSize.lgXl
         /// Narrowest value column beside the label; a narrower card stacks label above value.
         static let factValueMinWidth: CGFloat = 120
+        /// Below this content width a card stacks its header and its next phase.
+        static let compactContentWidth: CGFloat = 220
         static let factValueFill: Double = Opacity.hint
 
         static let tabSymbolSize: CGFloat = FontSize.lgXl
+        /// One height for every tab symbol, so the labels below share a baseline.
+        static let tabSymbolHeight: CGFloat = IconSize.smMd
         static let tabSelectedFill: Double = Opacity.faint
     }
 }

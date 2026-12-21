@@ -148,4 +148,57 @@ struct AgentResultSummaryTests {
         #expect(missing.isError)
         #expect(ToolHarness.textOf(missing).contains("missing required field 'facts'"))
     }
+
+    @Test("recorded and new facts read their times as m:ss", arguments: [
+        ("183.42 s", "3:03"),
+        ("Beginn 110,96 s", "Beginn 1:51"),
+        ("Irregular ~0–8.5 s, ~183 s", "Irregular ~0:00–0:09, ~3:03"),
+        ("2.5 s per shot", "2.5 s per shot"),
+        ("1980s look", "1980s look"),
+        ("3:03", "3:03"),
+    ])
+    func timesReadAsClock(raw: String, shown: String) throws {
+        let summary = try AgentResultSummary.parse(Self.args(["facts": [
+            Self.fact(["kind": "duration", "label": "Duration", "value": raw, "note": raw]),
+        ]]))
+        #expect(summary.facts[0].value == shown)
+        #expect(summary.facts[0].note == shown)
+    }
+
+    @Test("a name keeps the characters its owner chose")
+    func namesStayVerbatim() throws {
+        let summary = try AgentResultSummary.parse(Self.args(["facts": [
+            Self.fact(["value": "take_12 60 s.mp3"]), Self.fact(["kind": "format", "label": "Format", "value": "1920 × 1080"]),
+        ]]))
+        #expect(summary.facts.map(\.value) == ["take_12 60 s.mp3", "1920 × 1080"])
+        #expect(throws: Never.self) { try summary.requirePlainWording() }
+    }
+
+    @Test("the tool refuses facts that show internals and names the field", arguments: [
+        ("tempo", "112 BPM (224 × 0.5)"),
+        ("tempo", "112 BPM (= 224 x 0.5)"),
+        ("structure", "8 sections, status resolved"),
+        ("structure", "review_required"),
+        ("audio", "Unavailable (macOS 26 path)"),
+        ("note", "analysis/song.json"),
+        ("note", "Boundaries from librosa"),
+    ])
+    func internalsAreRefused(kind: String, value: String) async {
+        let harness = ToolHarness()
+        let refused = await harness.runRaw("show_result_summary",
+            args: Self.args(["facts": [Self.fact(["kind": kind, "label": "Finding", "value": value])]]))
+        #expect(refused.isError)
+        #expect(ToolHarness.textOf(refused).contains("show_result_summary.facts[0].value shows the internal detail"))
+    }
+
+    @Test("plain analysis facts pass the tool", arguments: [
+        ("tempo", "112 BPM"), ("structure", "8 sections, names are estimates"), ("note", "Irregular bars around 0:14–0:19"),
+        ("file", "treatment/v1.md"),
+    ])
+    func plainFactsPass(kind: String, value: String) async {
+        let harness = ToolHarness()
+        let accepted = await harness.runRaw("show_result_summary",
+            args: Self.args(["facts": [Self.fact(["kind": kind, "label": "Finding", "value": value])]]))
+        #expect(!accepted.isError)
+    }
 }

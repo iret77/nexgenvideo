@@ -41,7 +41,7 @@ struct InspectorView: View {
                let context = editor.selectedObjectRevisionTask,
                selectionContext.timelineRange != nil || selectionContext.source != nil
                 || !editor.selectedClipIds.isEmpty {
-                Button("Revise Selection…") { _ = editor.agentService.stageTask(context) }
+                Button("Revise Selection…", systemImage: "pencil") { _ = editor.agentService.stageTask(context) }
                     .buttonStyle(.capsule(.secondary))
                     .disabled(editor.agentService.isStreaming || editor.agentService.isComposerBlocked)
                     .agentWorkOrderControl()
@@ -1326,7 +1326,7 @@ struct InspectorView: View {
                             plainMetadataRow(label: "Resolution", value: resolution)
                         }
                         if gen.duration > 0 {
-                            plainMetadataRow(label: "Duration", value: "\(gen.duration)s")
+                            plainMetadataRow(label: "Duration", value: formatDuration(Double(gen.duration)))
                         }
                     }
 
@@ -1387,19 +1387,19 @@ struct InspectorView: View {
             }
             if editor.workspaceFocus == .media {
                 WrapLayout(spacing: AppTheme.Spacing.sm) {
-                    Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([asset.url]) }
+                    Button("Reveal in Finder", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([asset.url]) }
                         .buttonStyle(.capsule(.secondary, size: .small))
                         .disabled(editor.isMediaOffline(asset.id) || asset.isGenerating)
                         .background { Self.assetAcceptanceProbe(asset, part: "reveal", enabled: !editor.isMediaOffline(asset.id) && !asset.isGenerating) }
                     if let context = editor.selectedObjectRevisionTask {
-                        Button("Revise Selection…") { _ = editor.agentService.stageTask(context) }
+                        Button("Revise Selection…", systemImage: "pencil") { _ = editor.agentService.stageTask(context) }
                             .buttonStyle(.capsule(.secondary, size: .small))
                             .disabled(editor.agentService.isStreaming || editor.agentService.isComposerBlocked)
                             .reviewAcceptanceProbe("inspector.task.stage", state: !editor.agentService.isStreaming && !editor.agentService.isComposerBlocked,
                                 text: context.title)
                     }
                     if editor.isMediaOffline(asset.id) {
-                        Button("Relink…") { editor.presentRelinkPanel(for: asset) }
+                        Button("Relink…", systemImage: "link") { editor.presentRelinkPanel(for: asset) }
                             .buttonStyle(.capsule(.secondary, size: .small)).disabled(asset.isGenerating)
                             .background { Self.assetAcceptanceProbe(asset, part: "relink", enabled: !asset.isGenerating) }
                     }

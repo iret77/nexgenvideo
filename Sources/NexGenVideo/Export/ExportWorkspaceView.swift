@@ -110,7 +110,7 @@ struct ExportWorkspaceView: View {
                 }
                 .disabled(!queue.canRetry(jobID: job.id))
                 .reviewAcceptanceProbe("export.job.\(job.id).retry", state: queue.canRetry(jobID: job.id))
-                Button("Reveal") {
+                Button("Reveal", systemImage: "folder") {
                     if let url = job.destinationURL { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                 }
                 .disabled(!job.canReveal)
@@ -155,7 +155,7 @@ struct ExportWorkspaceView: View {
                 .reviewAcceptanceProbe("export.qc.job", text: attempt.id).fontWeight(AppTheme.FontWeight.semibold)
                 .reviewAcceptanceProbe("export.qc", text: qc.passed ? "passed" : "failed")
             Text("\(qc.width) × \(qc.height) · \(qc.fpsNumerator)/\(qc.fpsDenominator) fps · \(qc.videoCodec)")
-            Text("Duration: \(Double(qc.durationValue) / Double(max(1, qc.durationTimescale)), format: .number.precision(.fractionLength(2))) s")
+            Text("Duration: \(PackSurfaceFormat.position(Double(qc.durationValue) / Double(max(1, qc.durationTimescale))))")
             Text(qc.audioCodec.map { "Audio: \($0) · \(qc.audioChannels) channels" } ?? "No audio track")
             Text(attempt.sequenceReviewSHA256 != nil || attempt.spec.requirements.contains(where: { $0.id == "core.production-output-range" && $0.required })
                 ? "The reviewed film was bound to this export." : "Sequence review was optional.")
@@ -170,7 +170,7 @@ struct ExportWorkspaceView: View {
                         .accessibilityLabel("Exported poster image")
                 }
                 if let output = job.destinationURL {
-                    Button("Reveal poster") {
+                    Button("Reveal poster", systemImage: "folder") {
                         NSWorkspace.shared.activateFileViewerSelecting([ExportArtwork.outputURL(for: output)])
                     }
                     .buttonStyle(.capsule(.secondary, size: .small))

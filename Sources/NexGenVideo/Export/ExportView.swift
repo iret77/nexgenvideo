@@ -583,7 +583,7 @@ struct ExportView: View {
                 .disabled(!queue.canRetry(jobID: job.id))
                 .accessibilityIdentifier("export.job.\(job.id).retry")
                 .background { exportActionProbe(job: job, action: "retry") }
-                Button("Reveal") {
+                Button("Reveal", systemImage: "folder") {
                     if let url = job.destinationURL {
                         NSWorkspace.shared.activateFileViewerSelecting([url])
                         ExportActionsSelfTest.recordReveal(url)

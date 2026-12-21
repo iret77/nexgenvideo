@@ -109,17 +109,20 @@
     /* The query measures the content box after card padding or disclosure indentation.
        In this container 1em = 10 scaled points. The three 8 pt gaps never scale. */
     .AgentResultWidth { container: fact-width / inline-size; font-size: calc(10 * var(--pt)); }
-    .AgentResultFactRow { display: grid; align-items: baseline; grid-template-columns: calc(20 * var(--pt)) calc(64 * var(--pt)) minmax(0, 1fr) calc(16 * var(--pt)); column-gap: 8px; font-size: calc(12 * var(--pt)); }
-    .AgentResultFactKind, .AgentResultFactLabel { color: var(--text-3); }
+    .AgentResultFactRow { display: grid; align-items: baseline; grid-template-columns: calc(16 * var(--pt)) calc(96 * var(--pt)) minmax(0, 1fr); column-gap: 8px; font-size: calc(12 * var(--pt)); }
+    .AgentResultFactKind { display: none; }
+    .AgentResultFactLabel { color: var(--text-3); }
+    .AgentResultFactRow + .AgentResultFactRow { border-top: 0.5px solid var(--border); padding-top: 8px; }
     .AgentResultFactLabel { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-    .AgentResultFactKind, .AgentResultFactState { text-align: center; }
+    .AgentResultFactState { text-align: center; order: -1; }
     .AgentResultFactValue { min-width: 0; color: var(--text); overflow-wrap: break-word; }
     .AgentResultFactNote { display: block; margin-top: 2px; color: var(--muted); font-size: var(--meta); }
     .AgentResultFactState { color: var(--tint); font-weight: 600; }
     @container fact-width (width < calc(22em + 24px)) {
-      .AgentResultFactRow { grid-template-columns: calc(20 * var(--pt)) minmax(0,1fr) calc(16 * var(--pt)); row-gap: 2px; }
+      .AgentResultFactRow { grid-template-columns: calc(16 * var(--pt)) minmax(0,1fr); row-gap: 2px; }
       .AgentResultFactValue { grid-area: 2 / 2; }
-      .AgentResultFactState { grid-area: 1 / 3; }
+      .AgentResultFactState { grid-area: 1 / 1; }
+      .AgentResultFactLabel { grid-area: 1 / 2; }
       .AgentLastResultCard > .AgentResultHeader { display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; }
       .AgentLastResultEyebrow { grid-row: 1; grid-column: 1 / -1; margin: 0; }
     }
@@ -366,7 +369,7 @@ Activity shows current work, the pending action and earlier messages. (E)</p>
 <li>Use <code>AgentActivityHint</code> for the task and expected result. Keep <code>AgentActivityProgressView</code> outside the card. Its Show activity disclosure owns elapsed time, last progress, provider confirmation when available, and events. After 60 seconds without a signal the warning stays visible even when the disclosure is closed.</li>
 <li><b>Waiting for you.</b> With the dock visible, <code>AgentLiveStatusView</code> names its pending action. With the dock offscreen, <code>AgentDecisionCard</code> presents the bound request title, what the user needs to decide and Go to decision. Decisions uses the same rule.</li>
 <li><b>History.</b> Preserve the ordered projection, message IDs, rich messages and reading position. <code>AgentLastResultCard</code> identifies the newest finished result with “Last result” and renders all its facts. Earlier structured messages use <code>AgentResultSummaryView</code>. If a historical entry shows only the first three facts, put the others in a <code>DisclosureSection</code> in their original order. Full message appears only when the projected message has separate content. It opens that content, excluding the structured summary.</li>
-<li><b>Earlier work.</b> During a new task, group finished results under <code>InspectorSectionLabel</code> “Earlier”. Keep the latest result at its position in that group. Use <code>AgentResultOutcomeBadge</code> for the overall outcome. Each <code>AgentResultFactRow</code> keeps its kind icon and recorded state. An informational row reserves the trailing space without a visible glyph. A completed result can contain a warning. Keep paths in help text, use readable values, and omit Next when that phase is running.</li>
+<li><b>Earlier work.</b> During a new task, group finished results under <code>InspectorSectionLabel</code> “Earlier”. Keep the latest result at its position in that group. Use <code>AgentResultOutcomeBadge</code> for the overall outcome. Each <code>AgentResultFactRow</code> starts with its recorded state glyph, followed by a label column as wide as the longest label of the card; a hairline separates the rows. An informational row keeps the glyph column free, and a card without any state has no glyph column. A completed result can contain a warning. Keep paths in help text, use readable values, and omit Next when that phase is running.</li>
 <li><b>Reply and tasks.</b> The small secondary Reply button names the latest finished result. Stage its message ID and open <code>AgentInputBox</code> for that draft even while the agent streams. Gate Send separately, retain refused text and show the reason beside Send. Choose a task uses a regular secondary <code>CapsuleButtonStyle</code> with <code>ActionMenuLabel</code>. Give a disabled action its shared style once, with an adjacent <code>AgentActivityHint</code> and a way to focus an open decision. The Activity footer includes <code>GenerationBatchProgressView</code> when the project has batch history.</li>
 </ul>
 

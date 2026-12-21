@@ -15,15 +15,96 @@ struct AgentActivityColumnTests {
         column - 2 * AppTheme.ActivityPanel.cardInset - 2 * AppTheme.ActivityPanel.cardPadding
     }
 
-    @Test("rows stack label above value where the value column would get narrower than its minimum")
-    func stackingFollowsTheValueColumn() {
-        let minimum = Self.contentWidth(column: AppTheme.Layout.productionInspectorMin)
+    private static func fact(_ label: String, _ value: String = "Measured",
+                             _ state: AgentResultSummary.FactState = .ok) -> AgentResultSummary.Fact {
+        .init(kind: .note, label: label, value: value, state: state, note: nil)
+    }
+
+    private func render(_ facts: [AgentResultSummary.Fact], width: CGFloat, scale: Double) -> NSView {
+        let host = NSHostingView(rootView: AgentResultFactList(facts: facts, width: width, probePrefix: "agent.result.fact")
+            .frame(width: width)
+            .reviewAcceptanceProbe("agent.card.result")
+            .environment(\.interfaceScale, scale)
+            .environment(\.pipelineAcceptanceProbes, true)
+            .fixedSize(horizontal: false, vertical: true))
+        host.setFrameSize(.init(width: width, height: AppTheme.Window.projectMin.height))
+        host.layoutSubtreeIfNeeded()
+        host.setFrameSize(host.fittingSize)
+        host.layoutSubtreeIfNeeded()
+        return host
+    }
+
+    private func frames(_ part: String, count: Int, in host: NSView) -> [NSRect] {
+        (0..<count).flatMap { AgentActivityColumnAcceptance.shown(in: host, id: "agent.result.fact.\($0).\(part)") }
+            .map { $0.convert($0.bounds, to: host) }
+    }
+
+    @Test("rows stack label above value where the whole label leaves too little room for the value")
+    func stackingFollowsTheLongestLabel() {
         let standard = Self.contentWidth(column: AppTheme.Layout.productionInspectorDefault)
         let flyout = Self.contentWidth(column: AppTheme.Layout.activityFlyoutWidth)
-        #expect(AgentResultFactRow.stacks(width: minimum, scale: AppTheme.Typography.standardScale))
-        #expect(!AgentResultFactRow.stacks(width: standard, scale: AppTheme.Typography.standardScale))
-        #expect(AgentResultFactRow.stacks(width: standard, scale: AppTheme.Typography.largestScale))
-        #expect(!AgentResultFactRow.stacks(width: flyout, scale: AppTheme.Typography.largestScale))
+        let short = [Self.fact("Tempo"), Self.fact("Key")]
+        let long = short + [Self.fact("Where the second chorus begins")]
+        let scale = AppTheme.Typography.standardScale
+        #expect(!AgentResultFactColumns(facts: short, scale: scale).stacks(width: standard))
+        #expect(AgentResultFactColumns(facts: long, scale: scale).stacks(width: standard))
+        #expect(!AgentResultFactColumns(facts: long, scale: scale).stacks(width: flyout))
+        #expect(AgentResultFactColumns(facts: long, scale: AppTheme.Typography.largestScale).stacks(width: standard))
+    }
+
+    @Test("labels stay on one line in one column, glyphs share a leading column and hairlines separate the rows")
+    func rowsShareTheirColumns() throws {
+        let facts = [Self.fact("Downbeat grid"), Self.fact("Perceived tempo", "112 BPM", .attention),
+                     Self.fact("Music analyzer", "Not available", .info), Self.fact("Story open items", "2", .missing),
+                     Self.fact("Key", "G major")]
+        let width = Self.contentWidth(column: AppTheme.Layout.activityFlyoutWidth)
+        for scale in scales {
+            let host = render(facts, width: width, scale: scale)
+            let labels = frames("label", count: facts.count, in: host)
+            let values = frames("value", count: facts.count, in: host)
+            let glyphs = frames("state", count: facts.count, in: host)
+            #expect(labels.count == facts.count && values.count == facts.count && glyphs.count == facts.count)
+            let line = try #require(labels.last).height
+            #expect(labels.allSatisfy { abs($0.height - line) < 1 }, "scale=\(scale): \(labels)")
+            for column in [labels, values, glyphs] {
+                let first = try #require(column.first).minX
+                #expect(column.allSatisfy { abs($0.minX - first) < 1 }, "scale=\(scale): \(column)")
+            }
+            let glyph = try #require(glyphs.first), label = try #require(labels.first), value = try #require(values.first)
+            #expect(glyph.maxX <= label.minX, "scale=\(scale)")
+            // The value column starts right after the longest label instead of at the far edge.
+            let labelEnd = try #require(labels.map(\.maxX).max())
+            #expect(value.minX - labelEnd < 2 * AppTheme.Spacing.smMd, "scale=\(scale)")
+            #expect(frames("separator", count: facts.count, in: host).count == facts.count - 1)
+        }
+    }
+
+    @Test("a card without any state reserves no glyph column")
+    func statelessCardsHaveNoGlyphColumn() {
+        let facts = [Self.fact("Tempo", "112 BPM", .info), Self.fact("Key", "G major", .info)]
+        let host = render(facts, width: Self.contentWidth(column: AppTheme.Layout.activityFlyoutWidth), scale: 1)
+        #expect(frames("label", count: facts.count, in: host).count == facts.count)
+        #expect(frames("state", count: facts.count, in: host).isEmpty)
+    }
+
+    @Test("tab labels share one baseline whatever the height of their symbols")
+    func tabLabelsShareABaseline() throws {
+        for scale in scales {
+            let width = AppTheme.Layout.activityFlyoutWidth
+            let host = NSHostingView(rootView: AgentActivityTabBar(selection: .activity) { _ in }
+                .frame(width: width)
+                .environment(\.interfaceScale, scale)
+                .environment(\.pipelineAcceptanceProbes, true)
+                .fixedSize(horizontal: false, vertical: true))
+            host.setFrameSize(.init(width: width, height: AppTheme.Window.projectMin.height))
+            host.layoutSubtreeIfNeeded()
+            let labels = AgentActivityTab.allCases.flatMap {
+                AgentActivityColumnAcceptance.shown(in: host, id: "\($0.probe).label")
+            }.map { $0.convert($0.bounds, to: host) }
+            #expect(labels.count == AgentActivityTab.allCases.count)
+            let first = try #require(labels.first)
+            #expect(labels.allSatisfy { abs($0.maxY - first.maxY) < 0.5 }, "scale=\(scale): \(labels)")
+        }
     }
 
     @Test("a value without spaces keeps one line; a phrase wraps between words")
@@ -41,21 +122,7 @@ struct AgentActivityColumnTests {
         for scale in scales {
             for column in columns {
                 let width = Self.contentWidth(column: column)
-                let stacked = AgentResultFactRow.stacks(width: width, scale: scale)
-                let host = NSHostingView(rootView: VStack(alignment: .leading, spacing: AppTheme.Spacing.mdLg) {
-                    ForEach(Array(summary.facts.enumerated()), id: \.offset) { index, fact in
-                        AgentResultFactRow(fact: fact, stacked: stacked, probe: "agent.result.fact.\(index)")
-                    }
-                }
-                .frame(width: width)
-                .reviewAcceptanceProbe("agent.card.result")
-                .environment(\.interfaceScale, scale)
-                .environment(\.pipelineAcceptanceProbes, true)
-                .fixedSize(horizontal: false, vertical: true))
-                host.setFrameSize(.init(width: width, height: AppTheme.Window.projectMin.height))
-                host.layoutSubtreeIfNeeded()
-                host.setFrameSize(host.fittingSize)
-                host.layoutSubtreeIfNeeded()
+                let host = render(summary.facts, width: width, scale: scale)
                 #expect(AgentActivityColumnAcceptance.factRows(in: host) == summary.facts.count, "scale=\(scale) column=\(column)")
                 let problems = AgentActivityColumnAcceptance.defects(in: host, scale: scale)
                 #expect(problems.isEmpty, "scale=\(scale) column=\(column): \(problems)")

@@ -160,6 +160,45 @@ struct ProductionImageThumbnail: View {
     }
 }
 
+/// The image viewer's standard toolbar actions: a glyph with help text and an accessibility label.
+enum ImageViewerControl: CaseIterable {
+    case enlarge, previous, next, fit, actualSize
+
+    var systemImage: String {
+        switch self {
+        case .enlarge: "arrow.up.left.and.arrow.down.right"
+        case .previous: "chevron.left"
+        case .next: "chevron.right"
+        case .fit: "arrow.up.left.and.down.right.magnifyingglass"
+        case .actualSize: "1.magnifyingglass"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .enlarge: String(localized: "Enlarge")
+        case .previous: String(localized: "Previous Image")
+        case .next: String(localized: "Next Image")
+        case .fit: String(localized: "Fit")
+        case .actualSize: String(localized: "Actual Size (100%)")
+        }
+    }
+}
+
+struct ImageViewerButton: View {
+    let control: ImageViewerControl
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: control.systemImage).interfaceFont(size: AppTheme.Typography.ui)
+        }
+        .buttonStyle(ToolbarIconButtonStyle())
+        .help(control.title)
+        .accessibilityLabel(control.title)
+    }
+}
+
 struct ProductionImageViewer: View {
     let presentation: ProductionImagePresentation
     let close: () -> Void
@@ -240,7 +279,7 @@ struct ProductionImageViewer: View {
     }
 
     private var back: some View {
-        Button("Back to \(presentation.backLabel)", action: close)
+        Button("Back to \(presentation.backLabel)", systemImage: "arrow.left", action: close)
             .buttonStyle(.capsule(.secondary))
             .keyboardShortcut(.cancelAction)
             .reviewAcceptanceProbe("production.image.back")
@@ -262,17 +301,18 @@ struct ProductionImageViewer: View {
     }
 
     @ViewBuilder private var navigation: some View {
-        Button("Previous") { step(-1) }.disabled(index == 0)
+        ImageViewerButton(control: .previous) { step(-1) }.disabled(index == 0)
             .reviewAcceptanceProbe("production.image.previous", state: index > 0)
-        Button("Next") { step(1) }.disabled(index + 1 == presentation.images.count)
+        ImageViewerButton(control: .next) { step(1) }.disabled(index + 1 == presentation.images.count)
             .reviewAcceptanceProbe("production.image.next", state: index + 1 < presentation.images.count)
-        Button("Fit", action: fit)
+        ImageViewerButton(control: .fit, action: fit)
             .keyboardShortcut("0", modifiers: .command).reviewAcceptanceProbe("production.image.fit")
-        Button("100%") { comparing = false; zoom = oneToOne; offset = .zero }
+        ImageViewerButton(control: .actualSize) { comparing = false; zoom = oneToOne; offset = .zero }
             .keyboardShortcut("1", modifiers: .command).disabled(pixels.width <= 0)
             .reviewAcceptanceProbe("production.image.actual", state: pixels.width > 0)
         if comparison.count > 1 {
-            Button(comparing ? "Single image" : "Compare views") { comparing.toggle() }
+            Button(comparing ? "Single image" : "Compare views",
+                   systemImage: comparing ? "photo" : "rectangle.split.2x1") { comparing.toggle() }
                 .reviewAcceptanceProbe("production.image.compare")
         }
     }
