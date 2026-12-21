@@ -2399,8 +2399,9 @@ final class AgentService {
                       prepared.generationPackage != nil else { return }
                 selected = prepared
             }
-            // The grant may have ended while this task waited; then the card decides.
+            // The grant may have ended while this task waited, or not cover an unknown price; then the card decides.
             guard self.pendingSpendApproval?.id == approvalID,
+                  PhaseSpendApprovalController.covers(grant, priceKnown: selected.generationPackage?.payload.estimate != nil),
                   editor.phaseSpendApproval.isActive(grant, editor: editor) else { return }
             await self.approveSpendRecordingPhaseRun(selected, approvalID: approvalID, editor: editor,
                 recordSelection: false)
@@ -2410,7 +2411,8 @@ final class AgentService {
     /// The user approves every paid agent run of the pending request's phase, starting with this one.
     func approveSpendForPhase(_ option: SpendOption) async {
         guard let editor, let phase = pendingSpendPhase, let approvalID = pendingSpendApproval?.id else { return }
-        guard editor.phaseSpendApproval.grant(phase: phase, editor: editor) != nil else {
+        guard editor.phaseSpendApproval.grant(phase: phase, editor: editor,
+            coversUnknownPrices: option.generationPackage?.payload.estimate == nil) != nil else {
             spendApprovalError = "This phase can't be approved as a whole right now. Approve this run on its own."
             return
         }

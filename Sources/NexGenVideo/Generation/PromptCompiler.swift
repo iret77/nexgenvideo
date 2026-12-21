@@ -153,6 +153,7 @@ enum PromptCompiler {
         let binding: PromptBinding
         var steering: [PromptSteeringV1] = []
         var techniqueCandidate: ProductionTechniqueV1? = nil
+        var referencePlan: FrameReferencePlanV1? = nil
     }
 
     /// Settings → Providers "Raw prompts (pro)". Off by default — the gate is the default path.
@@ -199,7 +200,8 @@ enum PromptCompiler {
         frameRole requestedFrameRole: String? = nil,
         beforePublication: (@MainActor @Sendable () async throws -> Void)? = nil,
         steering: [PromptSteeringV1] = [],
-        techniqueCandidate: ProductionTechniqueV1? = nil
+        techniqueCandidate: ProductionTechniqueV1? = nil,
+        referencePlan: FrameReferencePlanV1? = nil
     ) async throws -> CompiledPrompt {
         try Task.checkCancellation()
         try revalidate?()
@@ -264,7 +266,10 @@ enum PromptCompiler {
         } else {
             videoContext = nil
         }
-        if case .image = modality,
+        if case .image = modality, shotId == "none", let referencePlan {
+            guard referencePlan.isExecutable else { throw ToolError("The reference plan of this image is not executable.") }
+            imageContext = PromptComposer.ImageContext(references: referencePlan.bindings, isSketch: true)
+        } else if case .image = modality,
            let plan = try await currentFrameReferencePlan(
                editor: editor,
                shotId: shotId,
@@ -365,7 +370,8 @@ enum PromptCompiler {
                 preserveComposition: preserveComposition,
                 binding: compiledBinding,
                 steering: steering,
-                techniqueCandidate: techniqueCandidate
+                techniqueCandidate: techniqueCandidate,
+                referencePlan: referencePlan
             )
         )
         return compiled
@@ -380,7 +386,8 @@ enum PromptCompiler {
         editor: EditorViewModel?,
         allowCurrentRoutingChange: Bool = false,
         preserveCompositionOverride: Bool? = nil,
-        modelCatalog: ModelCatalog = .shared
+        modelCatalog: ModelCatalog = .shared,
+        referencePlan: FrameReferencePlanV1? = nil
     ) async throws -> CompiledPrompt {
         guard let recipe = recipesByToken[token],
               validate(
@@ -418,7 +425,8 @@ enum PromptCompiler {
             shot: try currentShotProjection(editor: editor, shotId: recipe.binding.shotId),
             preserveCompositionOverride: preserveCompositionOverride,
             modelCatalog: modelCatalog, frameRole: recipe.binding.frameRole,
-            steering: recipe.steering, techniqueCandidate: recipe.techniqueCandidate
+            steering: recipe.steering, techniqueCandidate: recipe.techniqueCandidate,
+            referencePlan: referencePlan ?? recipe.referencePlan
         )
     }
 

@@ -18,6 +18,8 @@ struct PhaseSpendApproval: Equatable, Sendable {
     /// Every gate's approval plus the phase's own verdict at grant time; any approval, rewind or
     /// revision request changes it.
     let gateFingerprint: String
+    /// The user approved the phase on a card that named an unknown cost; otherwise unpriced runs ask again.
+    let coversUnknownPrices: Bool
     var runs: [Run]
     /// Tells this grant apart from a later grant for the same phase.
     let id = UUID()
@@ -65,13 +67,13 @@ final class PhaseSpendApprovalController {
     /// Grants the approval for the phase the pipeline is currently in. Called only from the native
     /// approval cards in response to the user's click.
     @discardableResult
-    func grant(phase: String, editor: EditorViewModel, at date: Date = Date()) -> PhaseSpendApproval? {
+    func grant(phase: String, editor: EditorViewModel, coversUnknownPrices: Bool = false, at date: Date = Date()) -> PhaseSpendApproval? {
         guard let projectKey = editor.projectId,
               let dataRoot = Self.dataRoot(editor: editor),
               let fingerprint = Self.gateFingerprint(dataRoot: dataRoot, phase: phase),
               Self.phaseIsOpen(phase, dataRoot: dataRoot) else { return nil }
         let approval = PhaseSpendApproval(projectKey: projectKey, phase: phase, grantedAt: date,
-            gateFingerprint: fingerprint, runs: [])
+            gateFingerprint: fingerprint, coversUnknownPrices: coversUnknownPrices, runs: [])
         storage.save(approval, projectKey: projectKey)
         current = approval
         return approval
@@ -86,6 +88,11 @@ final class PhaseSpendApprovalController {
             return nil
         }
         return approval.phase == phase ? approval : nil
+    }
+
+    /// Whether an automatic start may rely on the grant: a run without a known price needs a grant given for that.
+    static func covers(_ grant: PhaseSpendApproval, priceKnown: Bool) -> Bool {
+        priceKnown || grant.coversUnknownPrices
     }
 
     /// True only while this exact grant still covers its phase; a later re-grant does not count.

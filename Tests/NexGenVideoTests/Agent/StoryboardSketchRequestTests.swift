@@ -1,0 +1,451 @@
+import Foundation
+import NexGenEngine
+import Testing
+@testable import NexGenVideo
+
+@MainActor
+@Suite("Storyboard sketch requests carry cast, place, look, references and the user's model")
+struct StoryboardSketchRequestTests {
+    private typealias Context = StoryboardSketchContext
+
+    // MARK: - Fixture: two cartoon animals, a 1960s western town, one recurring prop
+
+    private func bible(rexAppearance: String = "short brown cartoon dog in a sheriff vest", extraLocation: Bool = false) throws -> Bible {
+        var locations = [try Location(id: "main_street", name: "Main Street",
+            visualPrompt: "dusty main street of a small 1960s western town", referenceImages: ["bible/locations/street.png"])]
+        if extraLocation {
+            locations.append(try Location(id: "saloon", name: "Saloon", visualPrompt: "wooden saloon interior",
+                referenceImages: ["bible/locations/saloon.png"]))
+        }
+        return try Bible(project: "demo", generated: "2026-12-21", generator: "test",
+            look: LookGuide(style: "flat 1960s television cartoon"),
+            characters: [
+                try .init(id: "cleo", name: "Cleo", visualPrompt: "tall grey cartoon cat, a slim lady in a red hat",
+                    hardRecognitionTrait: "torn left ear", sheets: ["front": "bible/characters/cleo-front.png", "back": "bible/characters/cleo-back.png"]),
+                try .init(id: "rex", name: "Rex", visualPrompt: rexAppearance, sheets: ["front": "bible/characters/rex-front.png"]),
+            ],
+            props: [try Prop(id: "letter", name: "Sealed letter", visualPrompt: "cream envelope with a red wax seal, still sealed",
+                referenceImages: ["bible/props/letter.png"])],
+            locations: locations)
+    }
+
+    private func header() -> PlanningArtifactHeaderV1 {
+        .init(projectID: "demo", revision: 1, origin: .agentProposal, inputs: [])
+    }
+
+    private struct Beat {
+        let id: String
+        let scene: String
+        let action: String
+        let intent: String
+        var composition = "centered"
+    }
+
+    private func moments(_ beats: [Beat], bible: Bible, sceneText: String = "On Main Street",
+                         rows: [ContinuityRowV1]? = nil, meant: [String: [String: String]] = [:]) -> [Context.Moment] {
+        let scenes = Array(Set(beats.map(\.scene))).sorted()
+        let script = ScriptV1(header: header(), summary: "Story", scenes: scenes.map { scene in
+            ScriptV1.Scene(id: scene, title: scene, adaptation: sceneText,
+                events: beats.filter { $0.scene == scene }.map { .init(id: "event-" + $0.id, action: $0.action, treatmentBeatIDs: ["b"]) })
+        })
+        let board = StoryboardV2(header: header(), summary: "Story", steps: beats.map {
+            .init(id: "step-" + $0.id, sceneID: $0.scene, eventIDs: ["event-" + $0.id], function: .story, action: $0.action)
+        })
+        let timing = StoryboardTimingV1(header: header(), timebase: .init(ticksPerSecond: 24, fpsNumerator: 24), mode: .generic,
+            rangeDurationTicks: Int64(beats.count * 24), shots: beats.enumerated().map { index, beat in
+                .init(id: "shot-" + beat.id, primaryStepID: "step-" + beat.id, startTicks: Int64(index * 24), durationTicks: 24,
+                    framing: .init(scale: "wide", composition: beat.composition, cameraView: "eye level"),
+                    moments: [.init(id: beat.id, offsetTicks: 0, intent: beat.intent)])
+            })
+        let entities = Context.entities(bible)
+        guard let rows else { return Context.moments(storyboard: board, timing: timing, script: script, entities: entities) }
+        return Context.moments(storyboard: board, timing: timing, script: script, entities: entities, rows: rows, meant: meant)
+    }
+
+    private func moment(_ intent: String, action: String, composition: String = "centered", bible: Bible,
+                        sceneText: String = "On Main Street") throws -> Context.Moment {
+        try #require(moments([.init(id: "m1", scene: "s1", action: action, intent: intent, composition: composition)],
+            bible: bible, sceneText: sceneText).first)
+    }
+
+    // MARK: - Who and where
+
+    @Test func aPronounBecomesTheCharacterOfItsAction() throws {
+        let value = try moment("She walks past the shop windows", action: "Cleo crosses the street", bible: bible())
+        #expect(value.cast.map(\.id) == ["cleo"])
+        #expect(value.location?.id == "main_street")
+        #expect(value.issues.isEmpty)
+    }
+
+    @Test func aPronounBesideANamedCharacterMeansTheOtherOne() throws {
+        let value = try moment("Her back and hat at left foreground, Rex small at the far right end",
+            action: "Cleo follows Rex", bible: bible(rexAppearance: "short brown cartoon dog in a vest"))
+        #expect(Set(value.cast.map(\.id)) == ["cleo", "rex"])
+        #expect(value.pronouns == ["cleo": "she"])
+    }
+
+    @Test func theContinuityRowDecidesWhoAndWhatIsShown() throws {
+        let value = try #require(moments([.init(id: "m1", scene: "s1", action: "Cleo and Rex argue", intent: "She turns away, Rex off screen")],
+            bible: bible(extraLocation: true), rows: [.init(targetID: "m1", shows: [
+                .init(kind: .character, entityID: "cleo"), .init(kind: .location, entityID: "saloon"),
+                .init(kind: .prop, entityID: "letter", holderEntityID: "cleo", holding: .held),
+            ])]).first)
+        #expect(value.cast.map(\.id) == ["cleo"])
+        #expect(value.pronouns == ["cleo": "she"])
+        #expect(value.location?.id == "saloon")
+        #expect(value.props.map(\.id) == ["letter"])
+        #expect(value.issues.isEmpty)
+        #expect(value.notes.contains { $0.contains("Rex") })
+    }
+
+    @Test func theHeldPropAndItsStateAreStatedInThePrompt() throws {
+        var value = try moment("Cleo walks away", action: "Cleo walks away", bible: bible())
+        value.stateText = "Sealed letter: still sealed; held by Cleo."
+        let framing = StoryboardTimingV1.FramingIntent(scale: "wide", composition: "centered", cameraView: "eye level")
+        for detail in Context.Detail.allCases {
+            #expect(Context.setting(value, framing: framing, detail: detail).contains("held by Cleo"), "\(detail)")
+        }
+    }
+
+    @Test func anAmbiguousPronounIsReportedInsteadOfGuessed() throws {
+        let unclear = try Bible(project: "demo", generated: "2026-12-21", generator: "test",
+            characters: [
+                try .init(id: "ada", name: "Ada", visualPrompt: "round yellow cartoon bird", referenceImages: ["a.png"]),
+                try .init(id: "bea", name: "Bea", visualPrompt: "thin blue cartoon bird", referenceImages: ["b.png"]),
+            ],
+            locations: [try Location(id: "yard", name: "Yard", visualPrompt: "yard", referenceImages: ["y.png"])])
+        let value = try moment("She waves", action: "Ada meets Bea", bible: unclear)
+        #expect(value.cast.isEmpty)
+        #expect(value.issues.contains { $0.contains("Ada") && $0.contains("Bea") })
+    }
+
+    @Test func anUnnamedPlaceIsReportedWhenTheBibleHasSeveral() throws {
+        let value = try moment("Cleo waves", action: "Cleo waves", bible: bible(extraLocation: true), sceneText: "Somewhere")
+        #expect(value.location == nil)
+        #expect(value.issues.contains { $0.contains("Main Street") && $0.contains("Saloon") })
+    }
+
+    @Test func aContinuityRowWithTwoPossibleCharactersAsksWhoIsMeant() throws {
+        let both = try Bible(project: "demo", generated: "2026-12-21", generator: "test", characters: [
+            try .init(id: "ada", name: "Ada", visualPrompt: "old lady", referenceImages: ["a.png"]),
+            try .init(id: "bea", name: "Bea", visualPrompt: "young woman", referenceImages: ["b.png"]),
+        ])
+        let beats = [Beat(id: "m1", scene: "s1", action: "Ada meets Bea", intent: "She waves")]
+        let rows = [ContinuityRowV1(targetID: "m1", shows: [.init(kind: .character, entityID: "ada"), .init(kind: .character, entityID: "bea")])]
+        let open = try #require(moments(beats, bible: both, rows: rows).first)
+        #expect(open.issues.contains { $0.contains("Ada or Bea") })
+        let settled = try #require(moments(beats, bible: both, rows: rows, meant: ["m1": ["she": "bea"]]).first)
+        #expect(settled.issues.isEmpty)
+        #expect(settled.pronouns == ["bea": "she"])
+    }
+
+    @Test func aPronounAfterTwoPossibleNamesIsNeverGuessed() throws {
+        let both = try Bible(project: "demo", generated: "2026-12-21", generator: "test", characters: [
+            try .init(id: "ada", name: "Ada", visualPrompt: "old lady", referenceImages: ["a.png"]),
+            try .init(id: "bea", name: "Bea", visualPrompt: "young woman", referenceImages: ["b.png"]),
+        ])
+        let beats = [Beat(id: "m1", scene: "s1", action: "Ada waves", intent: "Ada and Bea stand together. She waves")]
+        let rows = [ContinuityRowV1(targetID: "m1", shows: [.init(kind: .character, entityID: "ada"), .init(kind: .character, entityID: "bea")])]
+        for value in [moments(beats, bible: both, rows: rows), moments(beats, bible: both)] {
+            #expect(value.first?.issues.contains { $0.contains("Ada or Bea") } == true)
+        }
+    }
+
+    @Test func anExclusionTheMomentMentionsIsNamedForACheck() throws {
+        let bible = try bible(rexAppearance: "brown cartoon dog, no gloves")
+        #expect(Context.mentionedExclusions(try moment("Rex, wearing gloves, waves", action: "Rex waits", bible: bible)) == ["Rex: no gloves"])
+        #expect(Context.mentionedExclusions(try moment("Rex waves", action: "Rex waits", bible: bible)).isEmpty)
+    }
+
+    @Test func theShortestWordingStillNamesCastAndPlaceWithinRunwaysLimit() async throws {
+        let value = try moment("Cleo and Rex walk past the saloon at noon", action: "Cleo and Rex walk", bible: bible())
+        let framing = StoryboardTimingV1.FramingIntent(scale: "wide", composition: "both figures left of centre", cameraView: "eye level, static")
+        let references = StoryboardSketchReferences.plan(shotID: "shot-1", wanted: [binding("cleo.png", role: "character", name: "Cleo"),
+            binding("rex.png", role: "character", name: "Rex"), binding("street.png", role: "location", name: "Main Street")], capacity: 3)
+        let compiled = try await PromptCompiler.compile(intent: "Cleo and Rex walk past the saloon at noon", modelId: "runway/gen4_image",
+            modality: .image, editor: nil, setting: Context.setting(value, framing: framing, hasReferences: true, detail: .names),
+            style: String(repeating: "layered haze ", count: 45), medium: "Storyboard sketch.", referencePlan: references)
+        #expect(compiled.text.contains("Location: Main Street") && compiled.text.contains("In frame: Rex"))
+    }
+
+    // MARK: - Compiled prompt
+
+    @Test func theCompiledPromptStatesCastAppearancePlaceEraAndLook() async throws {
+        let value = try moment("She walks past the shop windows", action: "Cleo crosses the street", bible: bible())
+        let framing = StoryboardTimingV1.FramingIntent(scale: "wide", composition: "Cleo left of centre", cameraView: "eye level")
+        let references = StoryboardSketchReferences.plan(shotID: "shot-1", wanted: [binding("cleo-front.png", role: "character", name: "Cleo")],
+            capacity: 14)
+        let compiled = try await PromptCompiler.compile(intent: "She walks past the shop windows",
+            modelId: "fal-ai/nano-banana-2/edit", modality: .image, editor: nil,
+            setting: Context.setting(value, framing: framing), style: "2D animation; flat 1960s television cartoon",
+            medium: "Storyboard sketch, simply rendered in the project's own look.", referencePlan: references)
+        for expected in ["Cleo", "tall grey cartoon cat", "torn left ear", "Main Street", "1960s western town",
+                         "flat 1960s television cartoon", "Storyboard sketch", "Cleo left of centre", "Image 1:"] {
+            #expect(compiled.text.contains(expected), "\(expected)")
+        }
+        #expect(!compiled.text.contains("illustration style"))
+    }
+
+    @Test func shorterWordingKeepsNamesAndDropsExclusions() throws {
+        let long = String(repeating: "striped scarf, ", count: 40) + "no gloves"
+        let value = try moment("Rex waits", action: "Rex waits", bible: bible(rexAppearance: "brown cartoon dog, " + long))
+        let framing = StoryboardTimingV1.FramingIntent(scale: "wide", composition: "centered", cameraView: "eye level")
+        let full = Context.setting(value, framing: framing), compact = Context.setting(value, framing: framing, detail: .compact)
+        #expect(!full.contains("gloves"))
+        #expect(Context.exclusions(value) == ["Rex: no gloves"])
+        #expect(compact.contains("Rex") && compact.contains("brown cartoon dog") && !compact.contains("gloves"))
+        #expect(compact.count < full.count)
+    }
+
+    // MARK: - References and order
+
+    private func binding(_ file: String, role: String, name: String) -> FrameReferenceBindingV1 {
+        .init(path: "bible/" + file, sha256: String(repeating: "a", count: 64), role: role, entityID: name.lowercased(), viewID: "",
+            purpose: "match", requirementIDs: [name], isRequired: false, priority: 0)
+    }
+
+    private func project(_ paths: [String]) throws -> URL {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("sketch-refs-" + UUID().uuidString, isDirectory: true)
+        for path in paths {
+            let url = root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try ProductionPlanningAcceptanceFixture.imageBytes(index: 0).write(to: url)
+        }
+        return root
+    }
+
+    @Test func aCarriedPropMakesTheNextSketchReferenceTheEarlierOne() throws {
+        let bible = try bible()
+        let all = moments([
+            .init(id: "hand-over", scene: "s1", action: "Rex hands Cleo the letter", intent: "Rex hands Cleo the letter"),
+            .init(id: "elsewhere", scene: "s2", action: "Rex waits", intent: "Rex waits on Main Street"),
+            .init(id: "carry", scene: "s3", action: "Cleo leaves", intent: "Cleo walks away with the letter"),
+        ], bible: bible)
+        #expect(all[0].predecessors.isEmpty)
+        #expect(all[1].predecessors.isEmpty)
+        #expect(all[2].predecessors.map(\.momentID) == ["hand-over"])
+
+        let root = try project(["bible/characters/cleo-front.png", "bible/characters/cleo-back.png", "bible/characters/rex-front.png",
+            "bible/locations/street.png", "bible/props/letter.png", "storyboard/sketches/hand-over.png"])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let earlier = try PlanningWriterIO.reference("storyboard/sketches/hand-over.png", id: "sketch", role: "core.storyboard-sketch", dataRoot: root)
+        let wanted = try StoryboardSketchReferences.wanted(all[2],
+            previous: [.init(predecessor: all[2].predecessors[0], label: "Previous sketch, shot 1", image: earlier)], dataRoot: root)
+        #expect(wanted.map(\.path) == ["bible/characters/cleo-front.png", "bible/locations/street.png",
+            "storyboard/sketches/hand-over.png", "bible/props/letter.png"])
+        #expect(Context.setting(all[2], framing: .init(scale: "wide", composition: "centered", cameraView: "eye level"))
+            .contains("still sealed"))
+    }
+
+    @Test func aModelLimitDropsTheLastPrioritiesVisibly() {
+        let wanted = [binding("cleo.png", role: "character", name: "Cleo"), binding("street.png", role: "location", name: "Main Street"),
+            binding("earlier.png", role: "previous sketch", name: "Previous sketch, shot 1"), binding("letter.png", role: "prop", name: "Sealed letter")]
+        let plan = StoryboardSketchReferences.plan(shotID: "shot-1", wanted: wanted, capacity: 2)
+        #expect(plan.isExecutable)
+        #expect(plan.bindings.compactMap(\.requirementIDs.first) == ["Cleo", "Main Street"])
+        #expect(StoryboardSketchReferences.missing(plan) == ["Previous sketch, shot 1", "Sealed letter"])
+        #expect(StoryboardSketchReferences.plan(shotID: "shot-1", wanted: wanted, capacity: 0).bindings.isEmpty)
+    }
+
+    @Test func aCharacterWithoutAnApprovedImageBlocksTheSketch() throws {
+        let value = try moment("Cleo waves on Main Street", action: "Cleo waves", bible: bible())
+        let root = try project(["bible/locations/street.png"])
+        defer { try? FileManager.default.removeItem(at: root) }
+        #expect(throws: GateBlocked.self) { try StoryboardSketchReferences.wanted(value, previous: [], dataRoot: root) }
+    }
+
+    @Test func aBatchRefusesASketchThatContinuesAnotherOfItsSketches() throws {
+        func selection(_ id: String, after: [String]) -> PipelineStoryboardSketchGeneration.CompileSelection {
+            let reference = CanonicalArtifactReferenceV1(id: id, role: "test", path: "script/v1.v1.json", sha256: String(repeating: "b", count: 64))
+            return .init(schema: "storyboard-sketch-compilation/v1", projectKey: "demo",
+                workflow: HostWorkflowKey(packID: nil, packVersion: nil, projectSchema: "core/1", manifestSchema: "test",
+                    contractID: "core.production.v2", engineContract: 12),
+                shotID: "shot", momentID: id, intentSHA256: "", framingSHA256: "", script: reference, compiled: reference,
+                modelID: "m", modelSource: .project, references: [], predecessorMomentIDs: after)
+        }
+        try ToolExecutor.requireIndependentSketches([selection("a", after: []), selection("b", after: ["earlier"])])
+        #expect(throws: ToolError.self) {
+            try ToolExecutor.requireIndependentSketches([selection("a", after: []), selection("b", after: ["a"])])
+        }
+    }
+
+    // MARK: - Model
+
+    private func catalog() throws -> ModelCatalog {
+        let catalog = ModelCatalog()
+        catalog.load(entries: try ["fal-ai/nano-banana-2", "fal-ai/nano-banana-2/edit", "fal-ai/nano-banana-pro/edit", "fal-ai/flux/schnell"]
+            .map { id in try #require(FalModelRegistry.model(for: id)?.entry) })
+        catalog.applyDiscovered(FalModelRegistry.liveEntries(availableModelIds: Set(catalog.image.map(\.id))), for: .fal)
+        return catalog
+    }
+
+    private func index(_ catalog: ModelCatalog) -> ModelCatalogIndex {
+        ModelCatalogOverview.index(catalog: catalog, activation: ProviderActivation(active: [.init(provider: .fal, transport: .api)]))
+    }
+
+    @Test func referencesUseTheReferenceEndpointOfTheChosenModelOnly() throws {
+        let catalog = try catalog(), index = index(catalog)
+        let variant = PipelineStoryboardSketchModel.variant(of: "fal-ai/nano-banana-2", references: true, index: index, catalog: catalog)
+        #expect(variant?.id == "fal-ai/nano-banana-2/edit")
+        let back = PipelineStoryboardSketchModel.variant(of: "fal-ai/nano-banana-2/edit", references: false, index: index, catalog: catalog)
+        #expect(back?.id == "fal-ai/nano-banana-2")
+        let none = PipelineStoryboardSketchModel.variant(of: "fal-ai/flux/schnell", references: true, index: index, catalog: catalog)
+        #expect(none?.id == "fal-ai/flux/schnell")
+        #expect(!PipelineStoryboardSketchModel.isSameModel("fal-ai/nano-banana-pro/edit", "fal-ai/nano-banana-2", index: index))
+    }
+
+    @Test func onlyAUserChoiceNamesTheSketchModel() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("sketch-model-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let catalog = try catalog()
+        let editor = EditorViewModel(agentService: AgentService(refreshBackendStatusOnInit: false))
+        func brief(_ model: FrameImageModel?, other: String? = nil) throws {
+            let value = try Brief(project: "demo", generated: "2026-12-21", mission: .demo, targetPlatform: "web", aspectRatio: .landscape16x9,
+                projectMode: "beat", frameImageModel: model ?? .googleGemini3Pro, frameImageModelOther: other, conceptType: .abstract,
+                visualMedium: .liveActionRealistic, figures: .none, lyricsIntegration: .ignored)
+            try YAMLArtifactStore(dataRoot: root).save(value, to: PipelineLayout.briefFile)
+        }
+        func standing() -> PipelineStoryboardSketchModel.Choice? {
+            PipelineStoryboardSketchModel.standing(editor: editor, dataRoot: root, references: true, catalog: catalog)
+        }
+        try brief(nil)
+        #expect(standing() == nil)
+        try brief(.other, other: "fal-ai/nano-banana-pro/edit")
+        #expect(standing() == PipelineStoryboardSketchModel.Choice(modelID: "fal-ai/nano-banana-pro/edit", source: .brief))
+        editor.setPreferredModel("fal-ai/nano-banana-2", for: .imageConcept)
+        #expect(standing() == PipelineStoryboardSketchModel.Choice(modelID: "fal-ai/nano-banana-2", source: .project))
+    }
+
+    // MARK: - The tools in Shot List
+
+    private typealias Fixture = ProductionPlanningAcceptanceFixture
+
+    /// A project in Shot List whose first shot has two moments, so the second continues the first.
+    private func shotListProject() async throws -> Fixture.Context {
+        let context = try await Fixture.makeScript()
+        var ready = false
+        defer { if !ready { context.document.close() } }
+        try await Fixture.approve("script", in: context)
+        let board = try await Fixture.writeStoryboard(in: context)
+        let shots = board.timing.shots.enumerated().map { index, shot in
+            let extra = index == 0
+                ? [StoryboardTimingV1.Moment(id: "moment-1b", offsetTicks: shot.durationTicks / 2, intent: "The circle rests at the right edge")] : []
+            return PipelineStoryboardBundleWriter.ShotProposal(id: shot.id, primaryStepID: shot.primaryStepID,
+                additionalStepIDs: shot.additionalStepIDs, startTicks: shot.startTicks, durationTicks: shot.durationTicks,
+                cameraID: shot.cameraID, framing: shot.framing, moments: shot.moments + extra)
+        }
+        let proposal = PipelineStoryboardBundleWriter.Proposal(summary: board.storyboard.summary, steps: board.storyboard.steps,
+            bindings: board.causality.bindings, timebase: board.timing.timebase, mode: board.timing.mode,
+            rangeStartTicks: board.timing.rangeStartTicks, rangeDurationTicks: board.timing.rangeDurationTicks, audio: nil, shots: shots,
+            continuity: shots.flatMap(\.moments).map { .init(targetID: $0.id, shows: []) })
+        try await Fixture.run("write_storyboard_bundle", args: ["origin": "agentRevision", "proposal": try Fixture.object(proposal)], in: context)
+        try await Fixture.approve("storyboard", in: context)
+        _ = try await Fixture.writeShotPlanning(in: context)
+        try await Fixture.approve("shot_planning", in: context)
+        try await Fixture.writeBible(in: context)
+        _ = try await Fixture.prepareAssets(in: context)
+        try await Fixture.approve("bible", in: context)
+        ready = true
+        return context
+    }
+
+    @Test func sketchesRunOnTheUsersModelAndReferenceTheirAcceptedPredecessor() async throws {
+        let context = try await shotListProject()
+        defer { context.document.close() }
+        let editor = context.editor, service = editor.agentService
+        let catalog = ModelCatalog()
+        let entries = FalModelRegistry.liveEntries(availableModelIds: ["fal-ai/nano-banana-2", "fal-ai/nano-banana-2/edit", "fal-ai/flux/schnell"])
+            .filter { $0.kind == .image }
+        catalog.load(entries: entries)
+        catalog.applyDiscovered(entries, for: .fal)
+        let executor = ToolExecutor(editor: editor,
+            providerActivation: { ProviderActivation(active: [.init(provider: .fal, transport: .api)]) },
+            modelCatalog: catalog, catalogReadiness: { true }, catalogDiscoveryProgress: { .idle }, modelAvailability: ModelAvailabilityGate(),
+            isModelEnabled: { _ in true }, modelSetupChoices: { ModelSetupChoices() },
+            generationQuoteLoader: { _, _ in GenerationPackageFixture.money(0.1) })
+        let board = try PlanningWriterIO.sketchedStoryboard(dataRoot: context.dataRoot)
+        let shot = try #require(board.timing.shots.first)
+        func compile(_ moment: String, model: String? = nil) async -> ToolResult {
+            var args: [String: Any] = ["shot_id": shot.id, "moment_id": moment, "expected_fingerprint": board.fingerprint]
+            args["model"] = model
+            return await executor.execute(name: "compile_storyboard_sketch", args: args)
+        }
+        func object(_ result: ToolResult) throws -> [String: Any] {
+            #expect(!result.isError, "\(ToolHarness.textOf(result))")
+            return try #require(try JSONSerialization.jsonObject(with: Data(ToolHarness.textOf(result).utf8)) as? [String: Any])
+        }
+
+        // Without a choice the user is asked, whatever the agent names.
+        let asked = await compile("moment-1", model: "fal-ai/flux/schnell")
+        #expect(asked.turnDisposition == .suspendTurn, "\(ToolHarness.textOf(asked))")
+        #expect(service.pendingDialog?.modelChoice != nil)
+        #expect(service.dialogChoiceSelections[ProjectModelChoicePlan.scopeSection] == [ProjectModelChoicePlan.Scope.always.rawValue])
+        service.abandonDialog()
+
+        // "This Time Only" pays for one sketch, not for a batch of them.
+        if service.currentSessionId == nil { service.newChat() }
+        let session = try #require(service.currentSessionId), origin = ToolCallOrigin.inAppChat(sessionID: session)
+        service.rememberOneTimeModelChoice(.init(sessionID: session, task: .imageConcept, modelID: "fal-ai/nano-banana-2"))
+        var once: [[String: Any]] = []
+        for (shotID, momentID) in [(shot.id, "moment-1"), (board.timing.shots[1].id, "moment-2")] {
+            let value = try object(await executor.execute(name: "compile_storyboard_sketch", args: ["shot_id": shotID,
+                "moment_id": momentID, "expected_fingerprint": board.fingerprint], origin: origin))
+            once.append(["tool": "generate_image", "purpose": momentID, "request": ["prompt": try #require(value["compiledPrompt"]),
+                "compileToken": try #require(value["compileToken"]), "shotId": "none", "aspectRatio": "16:9", "numImages": 1,
+                "storyboardCompileReceipt": try #require(value["storyboardCompileReceipt"])]])
+        }
+        let single = await executor.execute(name: "prepare_generation_batch",
+            args: ["requestID": UUID().uuidString, "items": [once[0]]], origin: origin)
+        #expect(!single.isError, "\(ToolHarness.textOf(single))")
+        #expect(service.oneTimeModelChoices.first?.reservedBy != nil)
+        editor.generationBatchCoordinator.decline(editor: editor)
+        #expect(service.oneTimeModelChoices.first?.reservedBy == nil)
+        let both = await executor.execute(name: "prepare_generation_batch", args: ["requestID": UUID().uuidString, "items": once], origin: origin)
+        #expect(both.isError)
+        #expect(ToolHarness.textOf(both).contains("covers one sketch"))
+        #expect(editor.generationBatchCoordinator.pending == nil)
+
+        editor.setPreferredModel("fal-ai/nano-banana-2", for: .imageConcept)
+        let refused = await compile("moment-1", model: "fal-ai/flux/schnell")
+        #expect(refused.isError)
+        #expect(ToolHarness.textOf(refused).contains("the user chose"))
+
+        // The later moment waits for the earlier one.
+        let early = await compile("moment-1b")
+        #expect(early.isError)
+        #expect(ToolHarness.textOf(early).contains("moment-1 in shot 1"))
+        let first = try object(await compile("moment-1"))
+        #expect((first["compiledPrompt"] as? String)?.contains("realistic live action") == true)
+        #expect((first["references"] as? [String])?.isEmpty == true)
+
+        let image = FileManager.default.temporaryDirectory.appendingPathComponent("sketch-" + UUID().uuidString + ".png")
+        try Fixture.imageBytes(index: 0).write(to: image)
+        defer { try? FileManager.default.removeItem(at: image) }
+        let accepted = try await PipelineStoryboardEditor.attachImage(from: image, shotID: shot.id, momentID: "moment-1",
+            expectedFingerprint: board.fingerprint, editor: editor)
+        let sketch = try #require(accepted.timing.shots.first?.moments.first?.asset).image
+        let second = try object(await compile("moment-1b"))
+        #expect(second["continues_moments"] as? [String] == ["moment-1"])
+        #expect(second["references"] as? [String] == ["Previous sketch, shot 1"])
+
+        // The request itself carries the image, although the agent passed none.
+        let request: [String: Any] = ["prompt": try #require(second["compiledPrompt"]), "compileToken": try #require(second["compileToken"]),
+            "shotId": "none", "storyboardCompileReceipt": try #require(second["storyboardCompileReceipt"]),
+            "aspectRatio": "16:9", "numImages": 1]
+        let prepared = await executor.execute(name: "prepare_generation_batch", args: ["requestID": UUID().uuidString,
+            "items": [["tool": "generate_image", "purpose": "Shot 1, moment 2", "request": request]]])
+        #expect(!prepared.isError, "\(ToolHarness.textOf(prepared))")
+        let item = try #require(editor.generationBatchCoordinator.pending?.payload.items.first)
+        #expect(item.package.payload.target.modelId == "fal-ai/nano-banana-2/edit")
+        #expect(item.package.payload.references.map(\.sourceSHA256) == [sketch.sha256])
+        try await item.package.requireCurrentContext(editor: editor)
+
+        // A prepared request is not sent once its earlier sketch was replaced.
+        editor.generationBatchCoordinator.decline(editor: editor)
+        try Fixture.imageBytes(index: 1).write(to: image)
+        _ = try await PipelineStoryboardEditor.attachImage(from: image, shotID: shot.id, momentID: "moment-1",
+            expectedFingerprint: board.fingerprint, editor: editor)
+        await #expect(throws: (any Error).self) { try await item.package.requireCurrentContext(editor: editor) }
+    }
+}

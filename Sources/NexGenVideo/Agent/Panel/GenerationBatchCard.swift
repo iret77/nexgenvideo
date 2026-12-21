@@ -260,7 +260,8 @@ struct GenerationBatchCard: View {
                 canRetryPricing: controls.canRetryPricing,
                 identifier: "generation-batch",
                 runtimeEvidenceEnabled: runtimeEvidenceEnabled,
-                revisionRequired: coordinator.preflightIssue != nil
+                revisionRequired: coordinator.preflightIssue != nil,
+                hasUnknownPrice: batch.totalEUR == nil
             )
         }
     }
@@ -698,10 +699,9 @@ struct GenerationBatchProgressView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
                         ForEach(snapshots, id: \.batch.id) { snapshot in
-                            let completed = snapshot.journal.executions.filter { $0.state == .complete }.count
-                            Text("\(completed) of \(snapshot.batch.payload.items.count) complete")
-                                .reviewAcceptanceProbe("generation-batch.summary." + snapshot.batch.id, text: String(completed))
-                                .fontWeight(AppTheme.FontWeight.semibold)
+                            if batchID == nil {
+                                completion(of: snapshot).fontWeight(AppTheme.FontWeight.semibold)
+                            }
                             if let count = snapshot.journal.pricingOverrideItemIDs?.count {
                                 Text("Approved without estimate for \(count) requests")
                                     .foregroundStyle(AppTheme.Text.secondaryColor)
@@ -714,7 +714,8 @@ struct GenerationBatchProgressView: View {
                             }
                             ForEach(snapshot.batch.payload.items) { item in
                                 if let execution = snapshot.journal.executions.first(where: { $0.itemID == item.id }) {
-                                    Text("\(item.purpose) · \(label(execution.state))")
+                                    Text(Self.line(for: item, state: execution.state))
+                                        .fixedSize(horizontal: false, vertical: true)
                                         .reviewAcceptanceProbe("generation-batch.state." + item.id, text: execution.state.rawValue)
                                     if let detail = execution.detail {
                                         DisclosureSection("Diagnostic details") {
@@ -774,8 +775,7 @@ struct GenerationBatchProgressView: View {
                        maxHeight: AppTheme.ComponentSize.agentDecisionMaxHeight)
             } label: {
                 if batchID != nil, let snapshot = snapshots.first {
-                    let completed = snapshot.journal.executions.filter { $0.state == .complete }.count
-                    Text("\(completed) of \(snapshot.batch.payload.items.count) complete")
+                    completion(of: snapshot)
                 } else { Text("Generation batches") }
             }
             .padding(.horizontal, AppTheme.Spacing.sm)
@@ -785,7 +785,17 @@ struct GenerationBatchProgressView: View {
         }
     }
 
-    private func label(_ state: GenerationBatchJournal.State) -> String {
+    private func completion(of snapshot: GenerationBatchStore.Snapshot) -> some View {
+        let completed = snapshot.journal.executions.filter { $0.state == .complete }.count
+        return Text("\(completed) of \(snapshot.batch.payload.items.count) complete")
+            .reviewAcceptanceProbe("generation-batch.summary." + snapshot.batch.id, text: String(completed))
+    }
+
+    static func line(for item: GenerationBatch.Item, state: GenerationBatchJournal.State) -> String {
+        "\(item.purpose) · \(GenerationPackageReviewView.routeLabel(item.package)) · \(label(state))"
+    }
+
+    private static func label(_ state: GenerationBatchJournal.State) -> String {
         switch state {
         case .queued: String(localized: "Queued")
         case .submitting: String(localized: "Submitting")

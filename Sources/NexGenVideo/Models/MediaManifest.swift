@@ -139,6 +139,8 @@ struct GenerationInput: Codable, Sendable, Equatable {
     /// ElevenLabs text-to-speech only: the voice stability the director chose. Nil (never encoded) when the
     /// voice's stored settings applied.
     var voiceStability: Double? = nil
+    /// Storyboard sketches only: the host compile receipt this request runs, checked again before it is sent.
+    var storyboardCompileReceipt: String? = nil
 }
 
 struct GenerationSourceRange: Codable, Sendable, Equatable {

@@ -44,6 +44,16 @@ extension ToolExecutor {
         return .ok(String(decoding: try GenerationPackageV1.canonicalData(values), as: UTF8.self))
     }
 
+    /// A batch sends its requests without waiting for an accepted result, so it takes only sketches that continue none of the others.
+    static func requireIndependentSketches(_ selections: [PipelineStoryboardSketchGeneration.CompileSelection]) throws {
+        let moments = Set(selections.map(\.momentID))
+        let dependent = selections.filter { !moments.isDisjoint(with: $0.predecessorMomentIDs ?? []) }.map(\.momentID)
+        guard dependent.isEmpty else {
+            throw ToolError("These Storyboard moments continue another sketch in the same batch: \(dependent.joined(separator: ", ")). "
+                + "Generate, inspect and assign the earlier sketch first, then compile and send them. Nothing was prepared.")
+        }
+    }
+
     func prepareGenerationBatch(_ editor: EditorViewModel, _ args: [String: Any], origin: ToolCallOrigin) async throws -> ToolResult {
         guard let rawID = args["requestID"] as? String, let nonce = UUID(uuidString: rawID),
               let entries = args["items"] as? [[String: Any]], !entries.isEmpty, entries.count <= 50,
@@ -71,6 +81,11 @@ extension ToolExecutor {
             throw ToolError("Finish the current native decision or generation before preparing a batch.")
         }
         let scope = try GenerationProjectMutationScope(projectHome: home, editor: editor)
+        try Self.requireIndependentSketches(entries.compactMap { entry -> PipelineStoryboardSketchGeneration.CompileSelection? in
+            guard entry["tool"] as? String == ToolName.generateImage.rawValue,
+                  let request = entry["request"] as? [String: Any], request.string("storyboardCompileReceipt") != nil else { return nil }
+            return try storyboardSketchRequest(request, editor: editor)?.selection
+        })
         try await awaitOfferedModels(entries.compactMap { entry -> (ToolName, String?)? in
             guard let tool = (entry["tool"] as? String).flatMap({ ToolName(rawValue: $0) }) else { return nil }
             return (tool, (entry["request"] as? [String: Any])?.string("model"))

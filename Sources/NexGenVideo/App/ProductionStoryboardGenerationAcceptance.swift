@@ -15,6 +15,7 @@ enum ProductionStoryboardGenerationAcceptance {
         guard generation.catalog.image.contains(where: { $0.id == modelID }) else {
             throw failed("The packaged catalog has no executable isolated image offering.")
         }
+        guard editor.setPreferredModel(modelID, for: .imageConcept) else { throw failed("The project's image model could not be chosen.") }
         let initial = try await Task.detached { try PlanningWriterIO.storyboard(dataRoot: root) }.value
         guard let shot = initial.timing.shots.first, shot.moments.count >= 2 else {
             throw failed("The native Add moment action must precede automatic sketches.")

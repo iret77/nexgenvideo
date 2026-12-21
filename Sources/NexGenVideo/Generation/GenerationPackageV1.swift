@@ -261,6 +261,10 @@ struct GenerationPackageV1: Codable, Sendable, Equatable {
               editor.workingRoot == home else {
             throw GenerationRequestError.gate("The project direction changed after generation review. Prepare and review the request again.")
         }
+        if let receipt = payload.generationInput.storyboardCompileReceipt {
+            try PipelineStoryboardSketchGeneration.requireCurrentRequest(path: receipt, plan: payload.generationInput.frameReferencePlan,
+                editor: editor)
+        }
         try payload.destination.requireCurrent(editor: editor)
         try Task.checkCancellation()
     }

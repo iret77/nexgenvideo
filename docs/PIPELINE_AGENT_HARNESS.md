@@ -109,6 +109,14 @@ Upgrading a Music Video 0.6.0 project keeps the approvals up to and including Sc
 still verifies and restarts at Storyboard. The former Storyboard, its sketches and all later planning move
 to the project history; none of those sketches counts as assigned.
 
+The host owns every sketch request. The compiled prompt names the cast with its Bible appearance, the
+location, the props and the approved look; the ordered references are the characters, the location, the
+accepted earlier sketches and the props, cut at the model's `maxReferenceImages` with the omitted images
+named in the tool result and the approval card. A moment that continues an earlier one (same setup, a
+carried prop or a derived state) cannot compile until that earlier sketch is assigned, and one batch takes
+no two dependent sketches. Sketches run only on the image model the user chose for the project or in the
+Brief; without a choice, compilation opens the native model choice. An agent-supplied model is refused.
+
 ## Runtime invariants
 
 - Before any phase tool executes, that phase must be the single current phase, its host-owned intake

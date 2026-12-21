@@ -21,7 +21,7 @@ struct GenerationPackageReviewView: View {
                     .foregroundStyle(AppTheme.Text.primaryColor)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text(routeLabel)
+            Text(Self.routeLabel(package))
                 .interfaceFont(size: AppTheme.FontSize.xs, weight: AppTheme.FontWeight.semibold)
                 .foregroundStyle(AppTheme.Text.primaryColor)
                 .fixedSize(horizontal: false, vertical: true)
@@ -46,6 +46,12 @@ struct GenerationPackageReviewView: View {
                     .interfaceFont(size: AppTheme.FontSize.xxs, weight: AppTheme.FontWeight.semibold)
                     .foregroundStyle(AppTheme.Text.secondaryColor)
                 GenerationReferenceThumbnails(package: package, style: .labeled)
+            }
+            if let missing = Self.missingReferences(package) {
+                Text(missing)
+                    .interfaceFont(size: AppTheme.FontSize.xxs)
+                    .foregroundStyle(AppTheme.Text.secondaryColor)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             DisclosureSection("Request details") {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
@@ -105,8 +111,16 @@ struct GenerationPackageReviewView: View {
         }
     }
 
-    private var routeLabel: String {
+    static func routeLabel(_ package: GenerationPackageV1) -> String {
         "\(ModelRegistry.displayName(for: package.payload.target.modelId)) · \(package.payload.target.provider.displayName)"
+    }
+
+    /// Approved images a Storyboard sketch wanted but this model's request does not carry.
+    static func missingReferences(_ package: GenerationPackageV1) -> String? {
+        guard package.payload.binding.shotId == "none", let plan = package.payload.generationInput.frameReferencePlan else { return nil }
+        let names = StoryboardSketchReferences.missing(plan)
+        guard !names.isEmpty else { return nil }
+        return String(localized: "Not sent as references: \(names.joined(separator: ", "))")
     }
 
     private var outputLabel: String {
