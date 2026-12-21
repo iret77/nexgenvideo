@@ -286,6 +286,7 @@ class CIWorkflowTests(unittest.TestCase):
         self.assertIn("scripts/assemble_ngvpack.sh", build)
         self.assertIn("NGV_SELFTEST_PACK=", build)
         self.assertIn("NGV_SELFTEST_EXPECT_ENGINE_INCOMPATIBLE=1", build)
+        self.assertIn("NGV_SELFTEST_EXPECT_APP_INCOMPATIBLE=1", build)
         self.assertIn("scripts/relaunch_selftest.sh", build)
         self.assertNotIn("render_agent_chat_spec.py", build)
         self.assertNotIn("pull_request:", (ROOT / ".github/workflows/bundle.yml").read_text())

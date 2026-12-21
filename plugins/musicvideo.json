@@ -13,7 +13,7 @@
     "musicvideo/1.0.0",
     "musicvideo/2.0.0"
   ],
-  "minAppVersion": "1.6.0",
+  "minAppVersion": "0.8.0",
   "pipelineContractVersion": 1,
   "resourceRoot": "MusicvideoPack",
   "badge": "MusicvideoPack/badge.png"

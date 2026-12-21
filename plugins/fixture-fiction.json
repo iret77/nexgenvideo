@@ -7,7 +7,7 @@
   "version": "0.1.0",
   "projectSchema": "fixture-fiction/1.0.0",
   "migratesFrom": [],
-  "minAppVersion": "1.5.7",
+  "minAppVersion": "0.8.0",
   "pipelineContractVersion": 1,
   "resourceRoot": "FixtureFictionPack"
 }

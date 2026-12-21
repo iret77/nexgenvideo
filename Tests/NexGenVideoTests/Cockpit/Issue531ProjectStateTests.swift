@@ -74,8 +74,8 @@ struct Issue531ProjectStateTests {
         ))
         let current = try #require(ProjectPackBinding(
             id: "musicvideo",
-            version: "0.5.9",
-            projectSchema: "musicvideo/2.0.0"
+            version: "0.6.0",
+            projectSchema: "musicvideo/3.0.0"
         ))
 
         #expect(throws: ConfirmedIdentityProvenanceRecovery.RecoveryError.self) {
@@ -186,7 +186,7 @@ struct Issue531ProjectStateTests {
             ConfirmedIdentityProvenanceRecovery.status(dataRoot: root)
         )
         #expect(!blocked.eligible)
-        #expect(blocked.blocker?.contains("0.5.9") == true)
+        #expect(blocked.blocker?.contains("0.6.0") == true)
         #expect(blocked.affectedTargets == recovery.affectedTargets)
     }
 }

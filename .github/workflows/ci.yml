@@ -609,7 +609,7 @@ jobs:
           set -euo pipefail
           PREVIOUS_DIR="$(mktemp -d)"
           PREVIOUS_PACK="$(bash scripts/fetch_previous_pack.sh \
-            .build/plugins/musicvideo.ngvpack "$PREVIOUS_DIR")"
+            .build/plugins/musicvideo.ngvpack "$PREVIOUS_DIR" .build/NexGenVideo.app)"
           while IFS= read -r COMPATIBLE_PACK; do
             NGV_SELFTEST_LOAD_ONLY=1 NGV_SELFTEST_PACK="$COMPATIBLE_PACK" \
               .build/NexGenVideo.app/Contents/MacOS/NexGenVideo
@@ -619,6 +619,11 @@ jobs:
               NGV_SELFTEST_PACK="$INCOMPATIBLE_PACK" \
               .build/NexGenVideo.app/Contents/MacOS/NexGenVideo
           done < <(find "$PREVIOUS_DIR/incompatible" -maxdepth 1 -type d -name '*.ngvpack' | sort)
+          while IFS= read -r INCOMPATIBLE_PACK; do
+            NGV_SELFTEST_EXPECT_APP_INCOMPATIBLE=1 \
+              NGV_SELFTEST_PACK="$INCOMPATIBLE_PACK" \
+              .build/NexGenVideo.app/Contents/MacOS/NexGenVideo
+          done < <(find "$PREVIOUS_DIR/requires-newer-app" -maxdepth 1 -type d -name '*.ngvpack' | sort)
           bash scripts/relaunch_selftest.sh \
             .build/NexGenVideo.app \
             "$PREVIOUS_PACK" \

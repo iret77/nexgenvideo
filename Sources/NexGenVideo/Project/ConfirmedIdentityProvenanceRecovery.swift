@@ -13,8 +13,8 @@ struct ConfirmedIdentityProvenanceRecoveryStatus: Sendable, Equatable {
 enum ConfirmedIdentityProvenanceRecovery {
     static let minimumPackVersion = SemanticVersion(
         major: 0,
-        minor: 5,
-        patch: 9
+        minor: 6,
+        patch: 0
     )
 
     enum RecoveryError: LocalizedError, Sendable, Equatable {
@@ -65,7 +65,7 @@ enum ConfirmedIdentityProvenanceRecovery {
         guard case .bound(let binding) = ProjectPluginSettings
             .bindingResolution(projectURL: home) else {
             throw RecoveryError.unavailable(
-                "Update this project to Music Video workflow 0.5.9 or later before recovering identity references."
+                "Update this project to Music Video workflow 0.6.0 or later before recovering identity references."
             )
         }
         try requireCompatibleBinding(binding)
@@ -79,7 +79,7 @@ enum ConfirmedIdentityProvenanceRecovery {
               let version = SemanticVersion(binding.version),
               version >= minimumPackVersion else {
             throw RecoveryError.unavailable(
-                "Update this project to Music Video workflow 0.5.9 or later before recovering identity references."
+                "Update this project to Music Video workflow 0.6.0 or later before recovering identity references."
             )
         }
     }

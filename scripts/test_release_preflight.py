@@ -18,21 +18,21 @@ class ReleasePreflightTests(unittest.TestCase):
             pack = root / "Sources/MusicvideoPlugin/MusicvideoPack.swift"
             pack.parent.mkdir(parents=True)
             manifest = {
-                "id": "musicvideo", "version": "0.6.0", "minAppVersion": "1.6.0",
+                "id": "musicvideo", "version": "0.6.0", "minAppVersion": "0.8.0",
                 "projectSchema": "musicvideo/3.0.0",
                 "migratesFrom": ["musicvideo/legacy", "musicvideo/1.0.0"],
             }
             (root / "plugins/musicvideo.json").write_text(json.dumps(manifest))
             pack.write_text(
                 prefix +
-                'let musicvideoMinAppVersion = "1.6.0"\n'
+                'let musicvideoMinAppVersion = "0.8.0"\n'
                 'public let version = "0.6.0"\n'
                 'public func register(_ registry: EngineRegistry) {\n' + body + "\n}"
             )
             catalog = root / "catalog.json"
             catalog.write_text('{"schema":"plugins/v2","plugins":[]}')
             with mock.patch.object(release_preflight, "ROOT", root):
-                release_preflight.validate_plugin_version("1.6.0", catalog)
+                release_preflight.validate_plugin_version("0.8.0", catalog)
 
     def assert_rejected_registration(self, body, expected, prefix=""):
         stderr = io.StringIO()

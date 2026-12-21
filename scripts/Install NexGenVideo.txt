@@ -1,4 +1,4 @@
-Install NexGenVideo 1.6.0 and Musicvideo 0.6.0
+Install NexGenVideo 0.8.0 and Musicvideo 0.6.0
 
 1. Drag NexGenVideo.app to Applications.
 2. Open NexGenVideo from Applications.
