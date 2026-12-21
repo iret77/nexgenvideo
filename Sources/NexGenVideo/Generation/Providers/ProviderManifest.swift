@@ -99,10 +99,7 @@ enum ProviderManifest {
             .map(\.provider)
     }
 
-    /// Billing-aware cost of THIS call for a binding. Placeholder until the catalog's
-    /// per-(model, provider, transport) price feeds in: a subscription MCP is cheaper per call
-    /// than a pay-per-call API, and a provider's own endpoint beats the fal-hosted middleman
-    /// (ElevenLabs direct over fal). Real prices replace this.
+    /// Routing weight only. Monetary estimates come from LiveGenerationPricing.
     static func effectiveCost(_ b: ProviderBinding) -> Double {
         if let declared = b.costPerCall { return declared }
         var cost = b.billing == .subscription ? 0.0 : 1.0

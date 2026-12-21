@@ -34,7 +34,8 @@ def validate(directory, expected_scale):
             and "### Final note (0:12–0:16)" in body and "1. Hold the full frame." in body
             and "> Keep the final image still." in body, "Full artifact or linked passage lost")
     require("model_preference: other" in brief and "Seedance 2.5" in brief
-            and "frame_image_model: other" in brief and "Nano Banana 3" in brief, "Brief fixture lost its stored choices")
+            and "frame_image_model: other" in brief and "frame_image_model_other: google/nano-banana-3" in brief,
+            "Brief fixture lost its stored choices")
     final_passage = body.split("### Final note (0:12–0:16)", 1)[1]
     require(final_passage.strip() and not any(beat["excerpt"] in final_passage for beat in review["beats"]),
             "The last timed passage must remain readable without a planned beat")

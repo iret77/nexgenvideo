@@ -66,6 +66,45 @@ struct ListModelsTaskTests {
         ids.map(ModelCatalog.deriveLogicalId)
     }
 
+    @Test("Production routes expose only verified unit prices and keep provider preference separate")
+    func productionRoutePrices() async throws {
+        let catalog = ModelCatalog(preferences: ModelPreferences())
+        let runway = RunwayModelRegistry.discoveredEntries(availableModelIds: ["gen4_image_turbo", "gpt_image_2"])
+        let fal = FalModelRegistry.discoveredEntries(availableModelIds: ["fal-ai/nano-banana"])
+        catalog.setDiscovered([.runway: runway, .fal: fal])
+        catalog.setProviderDiscoveryState(.ready(modelCount: runway.count), for: .runway)
+        let activation = ProviderActivation(active: [
+            .init(provider: .runway, transport: .api), .init(provider: .fal, transport: .api),
+        ])
+        let candidates = catalog.productionRouteCandidates(activation: activation)
+        let direct = try #require(candidates.first { $0.modelID == "runway/gen4_image_turbo" })
+        let hosted = try #require(candidates.first { $0.modelID == "fal-ai/nano-banana" })
+        #expect(direct.candidate.preferenceScore > hosted.candidate.preferenceScore)
+        #expect(candidates.allSatisfy { $0.candidate.estimatedCost == nil })
+
+        let tools = ToolHarness(providerActivation: { activation }, modelCatalog: catalog, isModelEnabled: { _ in true })
+        let response = try await body(tools, [:])
+        let routes = try #require(response["production_routes"] as? [[String: Any]])
+        func route(_ id: String) throws -> [String: Any] {
+            try #require(routes.first { row in
+                let capabilities = row["capabilities"] as? [String: Any]
+                let offering = capabilities?["offering"] as? [String: Any]
+                return offering?["catalog_model_id"] as? String == id
+            })
+        }
+        for id in ["fal-ai/nano-banana", "runway/gpt_image_2"] {
+            let unknown = try route(id)
+            #expect(unknown["estimated_cost"] is NSNull)
+            #expect(unknown["cost_status"] as? String == "unknown")
+            #expect(unknown["cost_currency"] == nil)
+        }
+        let priced = try route("runway/gen4_image_turbo")
+        #expect(priced["estimated_cost"] as? Double == 0.02)
+        #expect(priced["cost_currency"] as? String == "USD")
+        #expect(priced["cost_unit"] as? String == "image")
+        #expect(priced["cost_status"] as? String == "known")
+    }
+
     @Test("a task lists its automatic setup as the pool to pick from by fit, with mode and reason")
     func automaticSetup() async throws {
         let response = try await body(try harness(), ["task": "video_from_text"])

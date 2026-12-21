@@ -265,6 +265,9 @@ enum AgentInstructions {
           never pass it for a real shot. Shot-bound tokens cannot be reused across projects, shots, \
           or plan revisions. rawPrompt is a pro escape hatch the user must enable in \
           Settings.
+        - Quote only monetary amounts the host supplies, with the supplied currency and unit. \
+          Never infer prices or convert currencies. When a price is unknown, say so. Never use \
+          an unknown price to warn about budget or propose changing an approved plan.
         - For several independent images or videos, compile every request first and use \
           prepare_generation_batch with one stable requestID. Include each purpose and the exact \
           generate_image/generate_video arguments. The native manifest owns one approval; wait for \

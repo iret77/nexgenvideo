@@ -57,6 +57,7 @@ struct BriefImageModelBindingTests {
         #expect(GoogleModelRegistry.model(for: "google/gemini-3.1-flash-image") != nil)
     }
 
+    @MainActor
     @Test("Production Design binds Bible images and falls back to the frame route")
     func productionDesignUsesBibleRoute() throws {
         let bound = BriefImageModelBinding.productionDesign(
@@ -71,6 +72,38 @@ struct BriefImageModelBindingTests {
         )
         #expect(fallback.briefField == "frame_image_model")
         #expect(fallback.catalogModelID == "fal-ai/gpt-image-2.5/flare/edit")
+    }
+
+    @MainActor
+    @Test("Frame catalog IDs and legacy names bind Production Design without a second choice")
+    func catalogFrameRoute() throws {
+        let nano = catalogImage("google/nano-banana-3")
+        var stored = try brief(frame: .other, bible: nil)
+        for value in ["nano-banana-3", "Nano Banana 3", nano.id] {
+            stored.frameImageModelOther = value
+            let binding = BriefImageModelBinding.productionDesign(stored, models: [nano])
+            #expect(binding.catalogModelID == nano.id)
+            #expect(binding.unmappedReason(in: [nano]) == nil)
+            #expect(try ToolExecutor.requiredBriefImageModel(binding, requestedModelID: nil, catalog: [nano])?.id == nano.id)
+        }
+    }
+
+    @MainActor
+    @Test("Unknown and ambiguous frame choices require a one-image choice while an exact ID wins")
+    func unresolvedCatalogFrameRoute() throws {
+        let models = [catalogImage("google/nano-banana-3"), catalogImage("fal-ai/nano-banana-3")]
+        var stored = try brief(frame: .other, bible: nil)
+        for (value, reason) in [("nano-banana", "not in the live model catalog"),
+                                ("nano-banana-3", "multiple"), ("Nano Banana 3", "multiple")] {
+            stored.frameImageModelOther = value
+            let binding = BriefImageModelBinding.productionDesign(stored, models: models)
+            #expect(binding.catalogModelID == nil)
+            #expect(binding.unmappedReason(in: models)?.contains(reason) == true)
+            #expect(try ToolExecutor.requiredBriefImageModel(binding, requestedModelID: nil, catalog: models) == nil)
+        }
+        stored.frameImageModelOther = "fal-ai/nano-banana-3"
+        let exact = BriefImageModelBinding.productionDesign(stored, models: models)
+        #expect(exact.catalogModelID == "fal-ai/nano-banana-3")
     }
 
     @MainActor
@@ -326,6 +359,14 @@ struct BriefImageModelBindingTests {
         return try FalModelRegistry.discoveredEntries(availableModelIds: available)
             .filter { ids.contains($0.id) }
             .map(imageModel)
+    }
+
+    private func catalogImage(_ id: String) -> ImageModelConfig {
+        let caps = ImageCaps(resolutions: nil, aspectRatios: ["16:9"], qualities: nil,
+                             supportsImageReference: false, maxImages: 1)
+        let entry = CatalogEntry(id: id, kind: .image, displayName: "Nano Banana 3",
+                                 allowedEndpoints: [id], responseShape: .images, uiCapabilities: .image(caps))
+        return ImageModelConfig(entry: entry, caps: caps)
     }
 
     private func imageModel(_ entry: CatalogEntry) throws -> ImageModelConfig {

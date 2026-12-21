@@ -4,6 +4,33 @@ import Testing
 
 @Suite("Production requirement routing")
 struct ProductionRequirementRoutingTests {
+    @Test("Provider preference breaks quality ties without invalidating routes with legacy estimated_cost")
+    func providerPreferenceAndLegacyCost() throws {
+        let fixture = try makeFixture([])
+        defer { fixture.remove() }
+        let requirement = makeRequirement()
+        func candidate(_ id: String, quality: Double, preference: Double) -> ProductionRouteCandidateV1 {
+            ProductionRouteCandidateV1(capabilities: makeCapabilities(offeringID: id),
+                providerActivated: true, liveAvailable: true, qualityScore: quality, preferenceScore: preference)
+        }
+        let hosted = candidate("a-hosted", quality: 0, preference: -1.5)
+        let direct = candidate("b-direct", quality: 0, preference: -1)
+        let best = candidate("c-best", quality: 1, preference: -1.5)
+        let matches = try ProductionRequirementResolverV1.matchingRoutes(
+            requirement: requirement, demandSet: fixture.demandSet, assetGraph: fixture.graph,
+            dataRoot: fixture.dataRoot, candidates: [hosted, direct, best]
+        )
+        #expect(matches.map(\.candidate) == [best, direct, hosted])
+        let current = try #require(matches.last?.route)
+        let data = try JSONEncoder().encode(current)
+        var legacy = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        legacy["preference_score"] = 0
+        legacy["estimated_cost"] = 1.5
+        let stored = try JSONDecoder().decode(ProductionRouteV1.self, from: JSONSerialization.data(withJSONObject: legacy))
+        #expect(try ProductionRequirementResolverV1.revalidate(stored, requirement: requirement,
+            demandSet: fixture.demandSet, assetGraph: fixture.graph, dataRoot: fixture.dataRoot, candidate: hosted))
+    }
+
     @Test("a capable route wins when a higher-scored route cannot preserve the requirement")
     func capableRouteWins() throws {
         let fixture = try makeFixture([])

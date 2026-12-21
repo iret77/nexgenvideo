@@ -104,7 +104,7 @@ enum BriefWriteContract {
         Field(key: "frame_image_model", kind: .enumField(options: FrameImageModel.allCases.map(\.rawValue)),
               required: false, description: "Image model for stills/bible sheets. Resolve against the host's registered models."),
         Field(key: "frame_image_model_other", kind: .string, required: false,
-              description: "Free text when frame_image_model is 'other'."),
+              description: "Required when frame_image_model is 'other'. Use the host image catalog ID from list_models (catalog_model_id), never a display name."),
         Field(key: "bible_image_model", kind: .enumField(options: FrameImageModel.allCases.map(\.rawValue)),
               required: false, description: "High-consistency model for bible sheets (hybrid routing)."),
         Field(key: "composite_image_model", kind: .enumField(options: FrameImageModel.allCases.map(\.rawValue)),
@@ -162,6 +162,21 @@ enum BriefWriteContract {
     static let requiredKeys: [String] = fields.filter(\.required).map(\.key)
 
     static let allowedKeys: Set<String> = Set(fields.map(\.key))
+
+    static func bindFrameImageModel(_ brief: inout Brief, models: [ImageModelConfig]) throws {
+        guard brief.frameImageModel == .other else {
+            if brief.frameImageModelOther != nil {
+                throw ToolError("Omit frame_image_model_other unless frame_image_model is 'other'.")
+            }
+            return
+        }
+        guard let id = brief.frameImageModelOther,
+              let model = BriefImageModelBinding.catalogMatch(id, in: models, allowDisplayName: false).model else {
+            throw ToolError("Brief rejected. Set frame_image_model_other to one exact image catalog_model_id "
+                + "from list_models.production_routes. Nothing was written.")
+        }
+        brief.frameImageModelOther = model.id
+    }
 
     static func field(_ key: String) -> Field? {
         fields.first { $0.key == key }
