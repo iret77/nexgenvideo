@@ -192,6 +192,11 @@ public enum ShotPlanningPromotionValidatorV1 {
         case .stateVariant:
             try PlanningValidation.require(asset.modality == .image && asset.stateID != nil
                 && asset.entityID.flatMap(bible.lookupId) != nil, "promotion.stateAsset")
+            if obligation.id.hasPrefix(ContinuityLedgerV1.obligationPrefix) {
+                // An inherited reference shows the base state, so only the state's own sheets prove it.
+                try PlanningValidation.require(ContinuityCanonV1(bible: bible).sheets(of: obligation.subject).values.contains(asset.path),
+                                               "promotion.stateSheet")
+            }
         case .characterIdentity, .locationAppearance, .prop:
             guard asset.modality == .image, let id = asset.entityID, let entity = bible.lookupId(id) else {
                 throw ProductionPlanningError.invalid("promotion.bibleEntity")

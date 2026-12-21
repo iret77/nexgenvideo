@@ -43,6 +43,22 @@ enum PipelineFrameContinuity {
             optionalDrops: ordered.dropFirst(limit).filter { !$0.isRequired }, deficits: deficits + overflow)
     }
 
+    /// The draft's own obligation and the derived one may use the same sheet; it takes only one place in the budget.
+    static func mergingSameImage(_ bindings: [FrameReferenceBindingV1]) -> [FrameReferenceBindingV1] {
+        var out: [FrameReferenceBindingV1] = []
+        for value in bindings {
+            guard let index = out.firstIndex(where: { $0.path == value.path && $0.sha256 == value.sha256 && $0.entityID == value.entityID }) else {
+                out.append(value)
+                continue
+            }
+            let first = out[index]
+            out[index] = .init(path: first.path, sha256: first.sha256, role: first.role, entityID: first.entityID, viewID: first.viewID,
+                purpose: first.purpose == value.purpose ? first.purpose : first.purpose + " " + value.purpose,
+                requirementIDs: first.requirementIDs + value.requirementIDs, isRequired: first.isRequired || value.isRequired, priority: first.priority)
+        }
+        return out
+    }
+
     // MARK: - State sheets
 
     /// A shot plans the sheets of everything it shows; each boundary frame uses only what that boundary shows.

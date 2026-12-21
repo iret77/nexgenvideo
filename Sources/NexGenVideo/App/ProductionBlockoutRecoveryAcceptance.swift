@@ -15,6 +15,10 @@ enum ProductionBlockoutRecoveryAcceptance {
         func save(_ value: Canonical, as name: String) throws {
             try value.bytes.write(to: directory.appendingPathComponent(name + ".json"))
             try value.versionBytes.write(to: directory.appendingPathComponent(name + ".version.json"))
+            if let ledger = value.draft.header.inputs.first(where: { $0.path == ContinuityLedgerV1.versionPath(.shotPlanning, revision: value.draft.header.revision) }) {
+                try Data(contentsOf: ProjectLocalFile.requireHash(ledger.sha256, at: ledger.path, dataRoot: root))
+                    .write(to: directory.appendingPathComponent(name + ".continuity.json"))
+            }
             snapshots[name] = ["sha256": value.sha256, "currentPath": ShotPlanningDraftV1.currentPath,
                 "versionPath": ShotPlanningDraftV1.versionPath(value.draft.header.revision)]
         }
