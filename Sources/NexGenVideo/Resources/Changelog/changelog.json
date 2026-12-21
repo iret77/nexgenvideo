@@ -2,21 +2,15 @@
   "changelogURL": "https://github.com/iret77/nexgenvideo/releases",
   "entries": [
     {
-      "version": "1.7.3",
-      "date": "2026-12-12",
+      "version": "0.8.0",
+      "date": "2026-12-21",
       "sections": [
         {
           "heading": "Project Setup",
           "items": [
             "The format picker shows Generic as a compact row with a timeline icon."
           ]
-        }
-      ]
-    },
-    {
-      "version": "1.7.2",
-      "date": "2026-10-18",
-      "sections": [
+        },
         {
           "heading": "Production",
           "items": [
@@ -39,64 +33,46 @@
         {
           "heading": "Agent",
           "items": [
-            "Resuming a project restores an existing conversation with content. Activity names the task, phase, and known object, with one stop action and detailed liveness information shown when needed."
-          ]
-        },
-        {
-          "heading": "Music Video",
-          "items": [
-            "Music Video 0.5.16 requires NexGenVideo 1.7.2 and provides typed Bible readiness diagnostics. Existing projects retain their pinned pack until an explicit upgrade.",
-            "Assembly preserves the complete song when its ending falls between downbeats and accepts the library's verified copy of the assigned original track.",
-            "Audio analysis reads the complete track through its final samples, including when resampling is required.",
-            "Sanity Check no longer requires generated keyframe anchors for imported or AI-enhanced footage.",
-            "Film review includes the original soundtrack and binds its source, timing and mix settings to the approved cut. Changing them requires reviewing the current film again."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "1.7.1",
-      "date": "2026-10-17",
-      "sections": [
-        {
-          "heading": "Interface",
-          "items": [
-            "Runs whose provider answers with a server error, a timeout or a status that is not a real status stay unconfirmed in the budget instead of counting as finished, so a run that may still be billed is never hidden."
-          ]
-        },
-        {
-          "heading": "Music Video",
-          "items": [
-            "Music Video 0.5.15 requires NexGenVideo 1.7.1 and carries no content changes since 0.5.14. Existing projects keep their pinned pack version."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "1.7.0",
-      "date": "2026-10-16",
-      "sections": [
-        {
-          "heading": "Agent",
-          "items": [
+            "Resuming a project restores an existing conversation with content. Activity names the task, phase, and known object, with one stop action and detailed liveness information shown when needed.",
             "Shot List image anchors use the reference-image input that production routes actually offer, so Render no longer rejects a Shot List written from the published execution contract.",
             "Shot List and Render validation failures name the field, the violated rule and the host contract to consult instead of a generic error.",
             "Shot List reference demands use a fixed set of roles: identity, location and prop anchors plus style, lighting, motion and voice references. Unknown roles, unsupported modalities and input slots or modes that no activated video route offers are rejected when the Shot List is written, not after approval.",
             "A second request to revise approved work without new direction from you pauses with Continue without revision. All approvals are kept.",
             "Repeated writes that fail or leave the artifact unchanged pause per phase, also across chats.",
             "Batches without a cost estimate are reported to the agent as unpriced, not as waiting only for approval.",
-            "Shot List writes check every shot against one production route, so a Shot List that saves also renders. Shot Lists saved by 1.6.3 with the retired anchor input render without changes.",
+            "Shot List writes check every shot against one production route, so a Shot List that saves also renders. Previously saved Shot Lists with the retired anchor input render without changes.",
             "While provider discovery is still running, a Shot List write reports a retryable wait instead of asking you to activate a provider.",
             "Questionnaires that ask for internal reference identifiers are refused in any spelling; creative questions stay allowed.",
             "Anthropic API-key mode reads the available Claude models from Anthropic at runtime. New models appear without an update, your choice is kept, and requests use each model's own thinking and effort capabilities.",
             "Conversations in API-key mode replay earlier turns unchanged so thinking stays valid across turns.",
             "Model tiers resolve to the newest model of their family instead of fixed model names.",
-            "In API-key mode the agent loads its core tools up front and finds the others through tool search, which keeps requests smaller. Tools an existing chat already used stay loaded in that chat."
+            "In API-key mode the agent loads its core tools up front and finds the others through tool search, which keeps requests smaller. Tools an existing chat already used stay loaded in that chat.",
+            "Staged tasks preserve their original object and playhead context. Agent results provide an explicit reply action, and available app updates remain visible while a project is open.",
+            "The Anthropic API backend preserves signed thinking across tool calls and saved sessions, with thinking summaries available in activity details.",
+            "The agent surface uses named tasks, a current result, and a separate diagnostic transcript. Media, clip, and range references open task instructions; adding a reference alone does not satisfy required instructions. Caption edits, music revisions, library organization, object revisions, and pack commands can be reviewed before running. Unsent task instructions and references survive project save and reload. Recorded workflow decisions are available in a read-only history. Open decision inputs survive panel reopening and failed intake completion. Session-owned clarification dialogs and their drafts restore after project reload without submitting an answer. Workflow intake restores inputs only after the host offers the matching current step again. Recovery loads saved editing data before refreshing the workflow and discards obsolete intake offers. Malformed dialog schemas are rejected before presentation and can be corrected without leaving a pending approval.",
+            "Refused provider generation tools point the agent only to paths that can perform the operation, so inpainting and outpainting requests no longer dead-end on unrelated tools.",
+            "Before a long multi-step job the agent states in one line what it is about to do, and at the end it names what changed and what needs your decision.",
+            "Claude Code installed with the native installer is detected in Settings and runs the in-app agent. The status check and the agent runtime search the same install locations."
+          ]
+        },
+        {
+          "heading": "Music Video",
+          "items": [
+            "Music Video 0.5.16 requires NexGenVideo 0.8.0 and provides typed Bible readiness diagnostics. Existing projects retain their pinned pack until an explicit upgrade.",
+            "Assembly preserves the complete song when its ending falls between downbeats and accepts the library's verified copy of the assigned original track.",
+            "Audio analysis reads the complete track through its final samples, including when resampling is required.",
+            "Sanity Check no longer requires generated keyframe anchors for imported or AI-enhanced footage.",
+            "Film review includes the original soundtrack and binds its source, timing and mix settings to the approved cut. Changing them requires reviewing the current film again.",
+            "Frames and Render no longer stop for spend or unknown costs, and the Brief no longer asks for a budget limit.",
+            "Pattern library sources were replaced with verifiable references, incorrect attributions were corrected, and the Kahlil Joseph visual-album pattern uses its correct name; projects that saved the old name keep working.",
+            "Music Video validates new analysis labels before saving and permits correction of previously saved incorrect labels without rerunning audio analysis.",
+            "Measured timing, source verification and approval checks remain enforced."
           ]
         },
         {
           "heading": "Interface",
           "items": [
+            "Runs whose provider answers with a server error, a timeout or a status that is not a real status stay unconfirmed in the budget instead of counting as finished, so a run that may still be billed is never hidden.",
             "Generation batch review shows a numbered overview grouped by characters, locations and props, with reference thumbnails, per-request costs and details on demand. Remove, Decline and Ask agent to revise respond while pricing is retried. The review takes the height it needs to show a complete request, and narrow panels fold Ask agent to revise and Retry pricing into a More menu.",
             "Earlier approval requests and status cards in Tasks are marked superseded or reset by a later revision and no longer offer review or approval actions.",
             "Not yet and allowed revisions appear in Tasks with the reset approvals and the stated reason.",
@@ -109,26 +85,7 @@
             "Approve All in a phase covers every paid agent run of that phase until the phase is approved, sent back, changed or the approval is withdrawn or NexGenVideo quits. Tasks shows the active approval with Withdraw.",
             "Storyboard opens in its cockpit tab with the same loading, empty and error states as the other artifacts, names its destination like the approval card, and marks when its content changed after approval was requested.",
             "The model picker in API-key mode lists the newest model of each family first and older models in a submenu.",
-            "Tasks shows the tokens each API-key chat used, including cache reads and the cache share."
-          ]
-        },
-        {
-          "heading": "Music Video",
-          "items": [
-            "Music Video 0.5.14 requires NexGenVideo 1.7.0. Frames and Render no longer stop for spend or unknown costs, and the Brief no longer asks for a budget limit.",
-            "Pattern library sources were replaced with verifiable references, incorrect attributions were corrected, and the Kahlil Joseph visual-album pattern uses its correct name; projects that saved the old name keep working.",
-            "Existing projects keep their pinned pack version."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "1.6.3",
-      "date": "2026-10-11",
-      "sections": [
-        {
-          "heading": "Interface",
-          "items": [
+            "Tasks shows the tokens each API-key chat used, including cache reads and the cache share.",
             "Project-wide status and approval controls stay in Pipeline. Project Brief, Treatment, Storyboard, Bible, Shotlist, Review and pack artifact tabs no longer show controls for an unrelated current step.",
             "Pipeline names Tasks as the destination for pending input and decisions.",
             "Generation reviews show readable requests and compact details. When pricing is unavailable, explicitly approve the exact batch without an estimate or ask the agent to revise it; unknown costs are recorded as unknown.",
@@ -138,61 +95,14 @@
             "Project Brief, Treatment and Storyboard have separate cockpit tabs. Review shortcuts open those tabs; new-review markers clear when visited or resolved.",
             "The Production timeline spans the cockpit and preview columns, with Tasks retaining its full height.",
             "Agent activity shows elapsed time, real-event recency and measured progress where available. Repeated planning failures pause with a retry action instead of asking for internal identifiers.",
-            "Revisions to approved phases require a separate decision naming affected approvals. Artifact approvals bind to the exact offered contents, and execution identifiers are discoverable in the agent tool contracts."
-          ]
-        },
-        {
-          "heading": "Music Video",
-          "items": [
-            "Music Video 0.5.13 accompanies the production interface fixes and requires NexGenVideo 1.6.3. Existing projects keep their pinned pack version."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "1.6.2",
-      "date": "2026-10-09",
-      "sections": [
-        {
-          "heading": "Interface",
-          "items": [
-            "Pipeline actions use their full label width instead of a fixed narrow column. Step names use the remaining space, and rows adapt to the available pane width."
-          ]
-        },
-        {
-          "heading": "Music Video",
-          "items": [
-            "Music Video 0.5.12 validates new analysis labels before saving and permits correction of previously saved incorrect labels without rerunning audio analysis.",
-            "Measured timing, source verification and approval checks remain enforced. The updated pack requires NexGenVideo 1.6.2; existing projects retain their pinned pack until explicitly upgraded."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "1.6.1",
-      "date": "2026-10-09",
-      "sections": [
-        {
-          "heading": "Interface",
-          "items": [
+            "Revisions to approved phases require a separate decision naming affected approvals. Artifact approvals bind to the exact offered contents, and execution identifiers are discoverable in the agent tool contracts.",
+            "Pipeline actions use their full label width instead of a fixed narrow column. Step names use the remaining space, and rows adapt to the available pane width.",
             "Task selection groups its heading and actions with a clear primary start action and keeps task switching in one place.",
             "Media, Production and Review share empty-state typography and controls. Media folders use an opaque workspace surface; New Folder and Organize are separate actions.",
             "Edit and Postproduction reuse neutral agent menus and shared generation controls. Disabled timeline tools are clearly distinguished. Review headers and export settings adapt to narrow layouts and larger text; Export uses shared typography and buttons.",
             "Inspector fields, markers and approval cards follow the project typography and colors. Numeric values remain readable, keyframe controls have larger targets, and timeline track actions support keyboard and accessibility navigation."
           ]
         },
-        {
-          "heading": "Music Video",
-          "items": [
-            "Music Video 0.5.11 accompanies the interface fixes and requires NexGenVideo 1.6.1. Existing projects retain their pinned pack until explicitly upgraded."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "1.6.0",
-      "date": "2026-09-28",
-      "sections": [
         {
           "heading": "Models",
           "items": [
@@ -205,7 +115,7 @@
           "heading": "Workflow",
           "items": [
             "Image generation preserves compiled prompts, exact request options, reference roles, masks and output provenance across approval, rerun and batch restore.",
-            "Music Video 0.5.10 combines the new image routes, production knowledge and confirmed identity recovery. Ordinary sketches, Bible sheets and Frames use Flare; Sunburst remains available for precision work.",
+            "Music Video combines the new image routes, production knowledge and confirmed identity recovery. Ordinary sketches, Bible sheets and Frames use Flare; Sunburst remains available for precision work.",
             "Matching Media Library items appear before new-file controls in intake cards, with search shown only when multiple items need filtering.",
             "Confirmed character and location references cannot be reassigned as Production Design style.",
             "Image decisions show selectable thumbnails with descriptive labels and persistent Media Library filenames, and preserve the exact chosen asset for the Agent.",
@@ -221,7 +131,7 @@
             "Affected older projects show outdated approvals and offer an explicit audited provenance recovery without changing gate decisions.",
             "Generation batches show verified Runway Gemini Image costs and distinguish unsupported options, pricing outages and unavailable exchange rates.",
             "Failed pricing can be retried, or an affected request can be prepared again on an explicitly selected route, without submitting a generation.",
-            "Every pricing or route change creates a new review binding, and the current price and project budget are checked again before dispatch.",
+            "Every pricing or route change creates a new review binding, and the current price is checked again before dispatch.",
             "UI hang recording now restarts its helper after an unexpected exit, records the exit status for analysis, and no longer interrupts active work with a modal diagnostic error.",
             "Saving verifies the project package contents before treating a changed filesystem timestamp as an external edit, while preserving the conflict warning for real file changes.",
             "Home stays visible until the project window is ready.",
@@ -235,17 +145,6 @@
           "heading": "Projects",
           "items": [
             "Project cards on the welcome screen are 50% larger, with unchanged text and icon sizes."
-          ]
-        },
-        {
-          "heading": "Agent",
-          "items": [
-            "Staged tasks preserve their original object and playhead context. Agent results provide an explicit reply action, and available app updates remain visible while a project is open.",
-            "The Anthropic API backend preserves signed thinking across tool calls and saved sessions, with thinking summaries available in activity details.",
-            "The agent surface uses named tasks, a current result, and a separate diagnostic transcript. Media, clip, and range references open task instructions; adding a reference alone does not satisfy required instructions. Caption edits, music revisions, library organization, object revisions, and pack commands can be reviewed before running. Unsent task instructions and references survive project save and reload. Recorded workflow decisions are available in a read-only history. Open decision inputs survive panel reopening and failed intake completion. Session-owned clarification dialogs and their drafts restore after project reload without submitting an answer. Workflow intake restores inputs only after the host offers the matching current step again. Recovery loads saved editing data before refreshing the workflow and discards obsolete intake offers. Malformed dialog schemas are rejected before presentation and can be corrected without leaving a pending approval.",
-            "Refused provider generation tools point the agent only to paths that can perform the operation, so inpainting and outpainting requests no longer dead-end on unrelated tools.",
-            "Before a long multi-step job the agent states in one line what it is about to do, and at the end it names what changed and what needs your decision.",
-            "Claude Code installed with the native installer is detected in Settings and runs the in-app agent. The status check and the agent runtime search the same install locations."
           ]
         },
         {
@@ -283,169 +182,6 @@
             "Extract Audio creates a project-local M4A asset from a video, with its source and track recorded.",
             "SRT and WebVTT files import as editable caption clips with their original timing and language.",
             "65-point CUBE LUTs load correctly."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "1.0.8",
-      "date": "2026-08-10",
-      "sections": [
-        {
-          "heading": "Agent",
-          "items": [
-            "Done now finishes repeatable character and location intake without requiring another reference image.",
-            "A started character or location item can be cleared explicitly before finishing the optional intake.",
-            "The music-shaping dialog now submits its direction reliably instead of closing without starting generation."
-          ]
-        },
-        {
-          "heading": "Home",
-          "items": [
-            "The Trash control on a recent project now opens deletion confirmation without opening the project."
-          ]
-        },
-        {
-          "heading": "Editor",
-          "items": [
-            "The main window now uses more of the available screen height and a taller cap on unusually large desktops."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "1.0.7",
-      "date": "2026-08-07",
-      "sections": [
-        {
-          "heading": "Home",
-          "items": [
-            "Closing What's New now removes its blocking layer immediately, so Home controls remain clickable without switching away and back."
-          ]
-        },
-        {
-          "heading": "Stability",
-          "items": [
-            "Prepared character and location cards now advance without briefly exposing the composer, while image copies stay off the main thread and the agent transcript remains responsive."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "1.0.6",
-      "date": "2026-08-06",
-      "sections": [
-        {
-          "heading": "Format packs",
-          "items": [
-            "Format-pack update notices no longer block Home input, and restarting now completes within a bounded interval, activates the installed version, and returns to an interactive Home window."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "1.0.5",
-      "date": "2026-08-05",
-      "sections": [
-        {
-          "heading": "Format packs",
-          "items": [
-            "Restarting after a format-pack update no longer leaves the Home window blocked when no project is open."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "1.0.4",
-      "date": "2026-08-05",
-      "sections": [
-        {
-          "heading": "Format packs",
-          "items": [
-            "Restart NexGenVideo reliably activates an installed format-pack update and reports an invalid restart state instead of doing nothing."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "1.0.3",
-      "date": "2026-08-01",
-      "sections": [
-        {
-          "heading": "Stability",
-          "items": [
-            "Agent conversations remain responsive while a decision card waits for an answer."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "1.0.2",
-      "date": "2026-07-31",
-      "sections": [
-        {
-          "heading": "Stability",
-          "items": [
-            "The main-thread watchdog no longer terminates the app at launch.",
-            "Swift runtime traps now retain their original stack in macOS crash reports."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "1.0.1",
-      "date": "2026-07-30",
-      "sections": [
-        {
-          "heading": "Agent",
-          "items": [
-            "Agent transcripts remain responsive when Brief opens after Audio Analysis.",
-            "Main-thread stalls now save recent pipeline state and, when available, a process sample under Help → Reveal Diagnostics."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "1.0.0",
-      "date": "2026-07-28",
-      "sections": [
-        {
-          "heading": "Projects",
-          "items": [
-            "Unsaved timelines, media, chats, and generation state now recover together.",
-            "Save, Save As, media import, and song replacement now preserve one complete project state.",
-            "Home shows update and restart notices in a dedicated actionable region instead of beside the page title.",
-            "Imported media keeps its original filename while content-addressed storage names remain internal."
-          ]
-        },
-        {
-          "heading": "Agent",
-          "items": [
-            "App controls no longer appear as messages you typed.",
-            "Tool failures and approval refusals now stay actionable without exposing internal instructions.",
-            "Format-pack analysis errors now keep their actionable instructions instead of collapsing to a generic failure.",
-            "Audio analysis stays connected across MCP requests, runs on an isolated worker without starving MCP or media traffic, shows its current stage, and cannot be approved while work is incomplete.",
-            "Overlapping pipeline refreshes now settle to one current project state before the workflow continues.",
-            "The agent defaults to the app's interface language and changes language only when requested.",
-            "Disabled actions now use one unmistakable app-wide visual state instead of retaining active-button contrast.",
-            "Agent transcripts remain responsive while pipeline progress, reports, and decision cards update."
-          ]
-        },
-        {
-          "heading": "Generation",
-          "items": [
-            "The project budget stop now guards every paid generation path before provider dispatch.",
-            "Provider pricing, reservations, and verified charges now share one project ledger."
-          ]
-        },
-        {
-          "heading": "Format packs",
-          "items": [
-            "Downloaded packs are signed, notarized, integrity-checked, and load-tested under quarantine.",
-            "Release previews use isolated plugin channels; stable publication happens only after the app release succeeds.",
-            "Projects pin their exact format-pack version; updates remain visible and require an explicit, recoverable project upgrade.",
-            "Music video production now analyzes the assigned track and optional lyrics before it asks for existing story material.",
-            "Prepared character and location intake now numbers each item, requires a complete item before attachment, and provides explicit Skip and Done actions."
           ]
         }
       ]

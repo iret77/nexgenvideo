@@ -12,7 +12,7 @@
     "musicvideo/legacy",
     "musicvideo/1.0.0"
   ],
-  "minAppVersion": "1.7.2",
+  "minAppVersion": "0.8.0",
   "pipelineContractVersion": 1,
   "resourceRoot": "MusicvideoPack",
   "badge": "MusicvideoPack/badge.png"

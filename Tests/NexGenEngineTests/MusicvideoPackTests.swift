@@ -430,7 +430,7 @@ struct MusicvideoPackTests {
         let pack: Pack = MusicvideoPack()
         #expect(pack.name == "musicvideo")
         #expect(pack.version == "0.5.16")
-        #expect(pack.manifest.minAppVersion == "1.7.2")
+        #expect(pack.manifest.minAppVersion == "0.8.0")
     }
 
     @Test("pack exposes gallery manifest and a starter")
