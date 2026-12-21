@@ -13,6 +13,14 @@ enum PackSelfTest {
     static func runIfRequested() {
         guard let path = ProcessInfo.processInfo.environment["NGV_SELFTEST_PACK"], !path.isEmpty else { return }
         let record = PluginLoader.load(at: URL(fileURLWithPath: path))
+        if ProcessInfo.processInfo.environment["NGV_SELFTEST_EXPECT_APP_INCOMPATIBLE"] == "1" {
+            if case .incompatible(.requiresAppVersion) = record.state {
+                FileHandle.standardOutput.write(Data("SELFTEST_PACK_OK rejected newer app requirement\n".utf8))
+                exit(0)
+            }
+            FileHandle.standardError.write(Data("SELFTEST_PACK_FAIL expected an app-version rejection\n".utf8))
+            exit(1)
+        }
         if ProcessInfo.processInfo.environment[
             "NGV_SELFTEST_EXPECT_ENGINE_INCOMPATIBLE"
         ] == "1" {

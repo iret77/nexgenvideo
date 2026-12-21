@@ -36,7 +36,7 @@ and runtime verification remain pending until the authorized retry completes.
 
 ## Previous release blocker
 
-App 1.0.8 contains the corrections for two user actions regressed in 1.0.7: `Done` on an empty repeated character/location card was routed
+The app contains the corrections for two regressed user actions: `Done` on an empty repeated character/location card was routed
 through the attachment validator and failed with “Choose at least one reference image”; the Trash
 control on a Home project card competed with the card-wide open gesture and could open the project on
 its first click. The correction gives completion its own guarded workflow action and makes
@@ -60,7 +60,7 @@ correction remains unverified until macOS CI passes.
 
 ## Previous objective
 
-Finish one consolidated NexGenVideo 1.0 correction after on-device testing exposed six coupled
+Finish one consolidated NexGenVideo correction after on-device testing exposed six coupled
 release blockers:
 
 1. content-addressed Media storage hashes reached visible Track intake and agent context;
@@ -72,7 +72,7 @@ release blockers:
 6. the agent transcript entered an unbounded SwiftUI main-thread layout cycle while an unanswered
    Brief intake remained open after Audio Analysis;
 7. the first watchdog implementation inherited `@MainActor` isolation for a timer callback executed
-   on its background queue, causing Swift 6 to terminate app 1.0.1 at the first timer tick.
+   on its background queue, causing Swift 6 to terminate the app at the first timer tick.
 8. media import and relink still performed scan, hashing, and copy work on `MainActor`, with incomplete
    cancellation, rollback, content verification, and close/undo lifetime guarantees.
 
@@ -190,12 +190,12 @@ The locked source documents are:
 
 ### Transcript hang
 
-- The full app 1.0.2 on-device sample records 834 seconds unresponsive at 100% main-thread CPU and a
+- The full on-device app sample records 834 seconds unresponsive at 100% main-thread CPU and a
   12.77 GB footprint. The hot path is `SecondaryLayerGeometryQuery → explicitAlignment → two nested
   ZStack measurements → ScrollViewLayoutComputer → LazyVStackLayout`; Claude is idle.
-- The 1.0.1 correction only moved the scroll button from `.overlay` into a `ZStack`, while a second
+- The first correction only moved the scroll button from `.overlay` into a `ZStack`, while a second
   `ZStack` still layered the tab bar over the transcript. Its source-string test prohibited only the
-  old spelling, not the cyclic property, so app 1.0.2 retained the hang.
+  old spelling, not the cyclic property, so the app retained the hang.
 - The tab bar is now an in-flow sibling above the transcript. The scroll action is permanently mounted
   in that bar and relays a state request to `ScrollViewReader`; the observed scroll hierarchy has no
   `ZStack`, overlay, or scroll-edge effect.
@@ -220,7 +220,7 @@ The locked source documents are:
   After eight continuously observed seconds it writes state history and requests a bounded
   three-second macOS process sample under `~/Library/Logs/NexGenVideo`; Help → Reveal Diagnostics
   opens that folder even when process sampling is unavailable.
-- The 1.0.6 sample proves a remaining outer panel focus overlay/background participated in the same
+- An earlier sample proves a remaining outer panel focus overlay/background participated in the same
   secondary-layer cycle during active Location intake. Panel chrome is now AppKit-owned, and source
   gates cover the complete transcript ancestor chain rather than one local function spelling.
 - Repeatable intake completion is explicit host state rather than inferred from an identity-directory
@@ -230,7 +230,7 @@ The locked source documents are:
   a declined ledger entry, and corrupt the gate artifact to prove failure keeps the current card and
   composer lock in place.
 
-### 1.0.1 startup regression
+### Startup regression
 
 - The on-device `crash.log` proves the current failure at
   `MainThreadHangWatchdog.start → _swift_task_checkIsolatedSwift → _dispatch_assert_queue_fail`.
@@ -259,7 +259,7 @@ The locked source documents are:
 
 - `git diff --check`
 - `python3 scripts/lint_app_theme.py`
-- `python3 scripts/release_preflight.py 1.0.8 <published-catalog>` against the live stable GitHub
+- `python3 scripts/release_preflight.py <version> <published-catalog>` against the live stable GitHub
   catalog
 - `bash -n` and warning-level `shellcheck` for both relaunch gate scripts
 - JSON/plist/YAML metadata parsing and the standalone `AGENTS.md`/`CLAUDE.md` parity check
@@ -277,18 +277,18 @@ The locked source documents are:
 - The Claude/AGY watchdog review confirmed the transcript sibling-layer correction and found
   compile-access, privacy, duplicate-report, and sampling-timeout defects in the first watchdog
   draft. Those findings are corrected.
-- A bounded Gemini 3.1 Pro review checked the 1.0.3 layout correction against the 1.0.2 runtime sample
+- A bounded Gemini 3.1 Pro review checked the layout correction against the earlier runtime sample
   and found no remaining issue in the reviewed diff. Codex independently confirmed that the two
   sampled nested `ZStack` paths and the scroll-edge layer are absent from the observed scroll region.
 - The final independent repository gate passed both its text conformance review and its degraded
   visual review against the normative UI specs, rendered mockups, and Swift UI diff.
 - Claude Fable 5 at XHigh confirmed the synchronous What's New removal and native Continue → Restart
-  → Settings click chain. Its findings about 1.0.7 pack metadata, PR path coverage, and a five-second
+  → Settings click chain. Its findings about pack metadata, PR path coverage, and a five-second
   overlay-removal grace period were corrected with immutable pack 0.0.15, complete gate paths, and a
   single 100 ms post-dismiss hierarchy check.
 - Gemini 3.1 Pro's only finding claimed the relaunched process would repeat the start-only What's New
   wait. Codex rejected it after verifying that process two executes `complete(_:)`, not `start(_:)`.
-- Claude Fable 5 at XHigh reviewed the 1.0.6 Location-intake hang against the process sample. Its
+- Claude Fable 5 at XHigh reviewed the Location-intake hang against the process sample. Its
   verified findings about reused identity names, swallowed reconciliation failures, the remaining
   SwiftUI background, incomplete ancestor tests, asynchronous close transitions, dirty declines,
   focus-ring ordering, and main-thread copies are corrected. A bounded Gemini 3.1 Pro review of the

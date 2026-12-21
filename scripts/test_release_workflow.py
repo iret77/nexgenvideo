@@ -80,6 +80,12 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertNotIn("--scratch-path", ASSEMBLE_PACK.read_text())
         self.assertNotIn("$RUNNER_TEMP", by_name[pack_name])
 
+    def test_installed_app_rejects_packs_for_a_newer_app_or_other_engine(self):
+        installed_checks = dict(named_release_steps(WORKFLOW.read_text()))["Verify the exact DMG users install"]
+        self.assertIn("NGV_SELFTEST_EXPECT_APP_INCOMPATIBLE=1", installed_checks)
+        self.assertIn("NGV_SELFTEST_EXPECT_ENGINE_INCOMPATIBLE=1", installed_checks)
+        self.assertIn('"$PACK_BUNDLE" "$PREVIOUS_DIR" "$INSTALL_APP" "$SIGN_IDENTITY"', installed_checks)
+
     def test_all_notary_submissions_use_the_retrying_helper(self):
         workflow = WORKFLOW.read_text()
         bundle = BUNDLE.read_text()
