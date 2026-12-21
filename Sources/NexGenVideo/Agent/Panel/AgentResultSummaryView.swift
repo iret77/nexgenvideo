@@ -185,10 +185,14 @@ struct AgentResultFactRow: View {
 
 /// The hairline that separates the rows of an activity card.
 struct AgentCardHairline: View {
+    @Environment(\.displayScale) private var displayScale
+
     var body: some View {
         Rectangle()
             .fill(AppTheme.Border.subtleColor)
-            .frame(height: AppTheme.BorderWidth.hairline)
+            // SwiftUI snaps both edges of a frame to the pixel grid, so on a 1x display a line thinner than one pixel
+            // collapses to zero height wherever it starts past the middle of a pixel.
+            .frame(height: max(AppTheme.BorderWidth.hairline, 1 / displayScale))
             .accessibilityHidden(true)
     }
 }

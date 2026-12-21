@@ -242,7 +242,10 @@ struct PackSelfTestTests {
         var manifest = original.manifest
         switch mutation {
         case .packID: packID = "other"
-        case .packVersion: version = "0.7.0"
+        case .packVersion:
+            // The superseded release still opens projects, but it is not the loaded pack.
+            version = HostWorkflowKey.supersededMusicvideoV2Version
+            try #require(version != fixture.record.version)
         case .projectSchema: schema = "musicvideo/4.0.0"
         case .missingSchema: schema = nil
         case .engineContract: engine += 1
