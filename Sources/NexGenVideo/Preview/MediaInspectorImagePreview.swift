@@ -16,7 +16,7 @@ struct MediaInspectorImagePreview: View {
                     .interfaceFont(size: AppTheme.Typography.metadata).foregroundStyle(AppTheme.Text.secondaryColor)
                     .reviewAcceptanceProbe("media.image.source", text: source)
                 Spacer(minLength: AppTheme.Spacing.sm)
-                Button("Enlarge") { open() }.buttonStyle(.capsule(.secondary, size: .small))
+                ImageViewerButton(control: .enlarge, action: open)
                     .disabled(loaded == nil)
                     .reviewAcceptanceProbe("media.image.enlarge", state: loaded != nil)
             }

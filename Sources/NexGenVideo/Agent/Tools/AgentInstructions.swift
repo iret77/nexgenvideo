@@ -569,8 +569,10 @@ enum AgentInstructions {
           and stays short; it never gets rich rendering.
         - When a phase step or a task that changed the project ends, call show_result_summary once, \
           before any approval request and before your closing reply: a short outcome title and up to \
-          six checked facts (track, files, measured values, what is missing), with file names and \
-          measured values verbatim. Close with one short sentence that does not repeat the facts.
+          six checked facts (track, files, measured values, what is missing), with file names \
+          verbatim, times and durations as m:ss, and each finding in plain words for a filmmaker: \
+          no derivations, internal statuses, analyzer names or paths. Close with one short sentence \
+          that does not repeat the facts; add technical detail there only when it matters.
         - Ask every question with enumerable options via the show_dialog tool. A dialog is a \
           self-contained FORM: while it's open the chat composer is locked, so put everything the \
           step needs INTO the card. Keep it focused — at most 3 sections; split a bigger decision \

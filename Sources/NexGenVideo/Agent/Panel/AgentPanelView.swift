@@ -781,9 +781,10 @@ struct AgentPanelView: View {
                 InspectorSectionLabel(title: String(localized: "Problems"))
                 ForEach(projection.problems) { problem in
                     VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-                        AgentResultFactRow(fact: .init(kind: .note, label: problem.title,
+                        let fact = AgentResultSummary.Fact(kind: .note, label: problem.title,
                             value: problem.resolved ? String(localized: "Saved on retry") : String(localized: "Outcome not recorded"),
-                            state: problem.resolved ? .ok : .attention, note: nil), stacked: true,
+                            state: problem.resolved ? .ok : .attention, note: nil)
+                        AgentResultFactRow(fact: fact, columns: .init(facts: [fact], scale: interfaceScale), stacked: true,
                             probe: "agent.diagnostics.problem.\(problem.id)")
                         DisclosureSection("Show details") {
                             Text(problem.detail).textSelection(.enabled)

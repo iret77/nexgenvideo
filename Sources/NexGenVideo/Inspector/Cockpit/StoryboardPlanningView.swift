@@ -403,7 +403,7 @@ struct StoryboardPlanningView: View {
                 }), in: Double(snapshot.timing.rangeStartTicks)...Double(snapshot.timing.rangeStartTicks + snapshot.timing.rangeDurationTicks))
                 .disabled(playback.timing == nil || playback.isPreparing)
                 .accessibilityLabel("Animatic position")
-                Text("\(duration(playback.tick)) / \(duration(playback.endTick))").monospacedDigit()
+                Text("\(clock(playback.tick)) / \(clock(playback.endTick))").monospacedDigit()
             }
             Text(snapshot.timing.audio == nil ? "No audio assigned" : "Storyboard audio")
                 .foregroundStyle(AppTheme.Text.secondaryColor)
@@ -411,6 +411,11 @@ struct StoryboardPlanningView: View {
         .padding(.horizontal, AppTheme.Spacing.lg)
         .padding(.bottom, AppTheme.Spacing.lg)
         .reviewAcceptanceProbe("animatic.workspace", text: String(playback.tick))
+    }
+
+    private func clock(_ tick: Int64) -> String {
+        guard let timing = snapshot?.timing else { return "–" }
+        return PackSurfaceFormat.measuredTimecode(timing.timebase.seconds(for: tick))
     }
 
     private func duration(_ tick: Int64) -> String {

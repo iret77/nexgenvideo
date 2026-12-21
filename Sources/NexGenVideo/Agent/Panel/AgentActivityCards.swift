@@ -18,6 +18,7 @@ struct ActivityCardChrome: ViewModifier {
 
 /// Tabs of the AI activity panel, each an icon above its label.
 struct AgentActivityTabBar: View {
+    @Environment(\.interfaceScale) private var interfaceScale
     let selection: AgentActivityTab
     let onSelect: (AgentActivityTab) -> Void
 
@@ -29,10 +30,12 @@ struct AgentActivityTabBar: View {
                     VStack(spacing: AppTheme.Spacing.xxs) {
                         Image(systemName: tab.systemImage)
                             .interfaceFont(size: AppTheme.ActivityPanel.tabSymbolSize)
+                            .frame(height: AppTheme.ActivityPanel.tabSymbolHeight * interfaceScale)
                             .accessibilityHidden(true)
                         Text(tab.title)
                             .interfaceFont(size: AppTheme.Typography.metadata)
                             .lineLimit(1)
+                            .reviewAcceptanceProbe("\(tab.probe).label", text: tab.title)
                     }
                     .foregroundStyle(selected ? AppTheme.Text.primaryColor : AppTheme.Text.tertiaryColor)
                     .frame(maxWidth: .infinity)
@@ -322,7 +325,7 @@ struct AgentLastResultCard: View {
     @State private var width: CGFloat?
 
     private var stacked: Bool {
-        width.map { AgentResultFactRow.stacks(width: $0, scale: interfaceScale) } ?? false
+        width.map { $0 < AppTheme.ActivityPanel.compactContentWidth * interfaceScale + 3 * AppTheme.Spacing.smMd } ?? false
     }
 
     var body: some View {
@@ -343,9 +346,7 @@ struct AgentLastResultCard: View {
                 }
             }
             if let summary = result.summary {
-                ForEach(Array(summary.facts.enumerated()), id: \.offset) { index, fact in
-                    AgentResultFactRow(fact: fact, stacked: stacked, probe: "agent.result.fact.\(index)")
-                }
+                AgentResultFactList(facts: summary.facts, width: width, probePrefix: "agent.result.fact")
             }
             if let next {
                 nextRow(next)
@@ -392,9 +393,7 @@ struct AgentLastResultCard: View {
 
     private func nextRow(_ next: AgentNextPhase) -> some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-            Rectangle()
-                .fill(AppTheme.Border.subtleColor)
-                .frame(height: AppTheme.BorderWidth.hairline)
+            AgentCardHairline()
             Group {
                 if stacked {
                     VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {

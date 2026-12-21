@@ -1194,7 +1194,7 @@ private struct ToolResultImagePreview: View {
                 .disabled(zoomScale <= AppTheme.ComponentSize.toolImageViewerMinZoom)
                 .reviewAcceptanceProbe("agent.tool.image.smaller", state: zoomScale > AppTheme.ComponentSize.toolImageViewerMinZoom)
 
-                Button("Fit") {
+                Button("Fit", systemImage: ImageViewerControl.fit.systemImage) {
                     zoomScale = AppTheme.ComponentSize.toolImageViewerMinZoom
                 }
                 .buttonStyle(.capsule)
