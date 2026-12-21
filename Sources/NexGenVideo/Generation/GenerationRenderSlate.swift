@@ -203,7 +203,8 @@ extension GenerationPackageV1 {
         modelName: String,
         facts: RenderSlateCompileFactsV1?,
         canonDraft: Bool,
-        authorship: RenderSlateV1.Authorship
+        authorship: RenderSlateV1.Authorship,
+        revision knowledgeRevision: ProductionKnowledgeRevisionV1
     ) throws -> RenderSlateV1? {
         let medium: RenderSlateV1.Medium
         let settings: [RenderSlateV1.Setting]
@@ -245,11 +246,11 @@ extension GenerationPackageV1 {
 
         let line = facts?.intent ?? Self.firstLine(payload.intent) ?? Self.firstLine(payload.prompt) ?? ""
         let intent = !canonDraft ? line : line.isEmpty ? Self.canonDraftPrefix : Self.canonDraftPrefix + ". " + line
-        // The route declaration comes from the package's route receipt; the 3.6.0 evidence only
+        // The route declaration comes from the package's route receipt; the pinned evidence only
         // supplies the stored KEY a not-live-checked route cites (WP10).
         let runIn = try GenerationRouteDeclaration(
             receipt: payload.routeReceipt, modelName: modelName, operation: payload.operation,
-            knowledge: EngineProductionKnowledgeResourcesV1.loadArchive(revision: .v3_6_0)
+            knowledge: EngineProductionKnowledgeResourcesV1.loadArchive(revision: knowledgeRevision)
         ).receiptLine
 
         let inputs = facts?.inputs ?? zip(payload.references, payload.referenceRoles).map { reference, role in

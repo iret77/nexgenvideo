@@ -29,19 +29,21 @@ struct ProductionKnowledgePinTests {
         ))
     }
 
-    @Test("a new project pins 3.6.0 and an existing pin is never overwritten")
+    @Test("a new project pins 3.8.2 and an existing pin is never overwritten")
     func pinNewProject() throws {
         let fresh = try temporaryDataRoot()
         let pin = try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: fresh)
-        #expect(pin.revision == .v3_6_0)
-        #expect(pin.sourceCommit == "46a02f2038df1944ff58ff435fb406010f76b3e8")
-        #expect(try ProductionKnowledgePinStoreV1.revision(dataRoot: fresh) == .v3_6_0)
+        #expect(pin.revision == .v3_8_2)
+        #expect(pin.sourceCommit == "d2b403dd01d8ebe5d51b25cffb836dbc404aa806")
+        #expect(try ProductionKnowledgePinStoreV1.revision(dataRoot: fresh) == .v3_8_2)
         #expect(ProductionKnowledgeRevisionV1.v3_6_0.appliesEconomyDoctrine)
+        #expect(ProductionKnowledgeRevisionV1.v3_8_2.appliesEconomyDoctrine)
+        #expect(ProductionKnowledgeRevisionV1.allCases.filter(\.appliesEvidenceDoctrine) == [.v3_8_2])
         let stored = try JSONSerialization.jsonObject(
             with: Data(contentsOf: ProductionKnowledgePinStoreV1.url(dataRoot: fresh))
         ) as? [String: Any]
         #expect(stored?["schema"] as? String == "production-knowledge-pin/v1")
-        #expect(stored?["revision"] as? String == "3.6.0")
+        #expect(stored?["revision"] as? String == "3.8.2")
 
         let older = try temporaryDataRoot()
         try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: older, revision: .v3_1_1)

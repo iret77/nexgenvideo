@@ -500,7 +500,7 @@ enum ToolDefinitions {
                     "steering": [
                         "type": "array",
                         "maxItems": PromptSteeringAxisV1.allCases.count,
-                        "description": "Video prompts in projects on production knowledge 3.6.0 only. The prompt states the approved action, scene, blocking and end state; camera, continuity locks, match-action cue and rescue cut are model-owned axes, stated only when listed here with a recorded reason. One entry per axis. A planned shot takes each steered value from its plan. A free compile (shotId \"none\") steers only the camera, with the camera line in `camera`; Veo writes a camera line in every prompt, so a free Veo compile needs this entry. Rejected for older projects, which state every plan directive.",
+                        "description": "Video prompts in projects on production knowledge 3.6.0 or later only. The prompt states the approved action, scene, blocking and end state; camera, continuity locks, match-action cue and rescue cut are model-owned axes, stated only when listed here with a recorded reason. One entry per axis. A planned shot takes each steered value from its plan. A free compile (shotId \"none\") steers only the camera, with the camera line in `camera`; Veo writes a camera line in every prompt, so a free Veo compile needs this entry. Rejected for older projects, which state every plan directive.",
                         "items": [
                             "type": "object",
                             "additionalProperties": false,
@@ -516,7 +516,7 @@ enum ToolDefinitions {
                     "techniqueCandidate": [
                         "type": "string",
                         "enum": ProductionTechniqueV1.allCases.map(\.rawValue),
-                        "description": "Video only, production knowledge 3.6.0, while the project's prompting technique is ASSUMED: compile this prompt in a candidate technique (A Caption Spine, B block structure, C Master Style Block) for the director's draft-batch test, one batch per candidate with the same references. The compile records its candidate origin and never counts as a production compile.",
+                        "description": "Video only, production knowledge 3.6.0 or later, while the project's prompting technique is ASSUMED: compile this prompt in a candidate technique (A Caption Spine, B block structure, C Master Style Block) for the director's draft-batch test, one batch per candidate with the same references. The compile records its candidate origin and never counts as a production compile.",
                     ],
                 ],
                 required: ["intent", "model", "shotId"]
@@ -996,7 +996,7 @@ enum ToolDefinitions {
                     "referenceVideoMediaRefs": ["type": "array", "items": ["type": "string"], "description": "Media asset IDs of video references. See the selected runnable offering in list_models for its exact maximum and combined-duration limit."],
                     "referenceAudioMediaRefs": ["type": "array", "items": ["type": "string"], "description": "Media asset IDs of audio references. See the selected runnable offering in list_models for its exact maximum and combined-duration limit."],
                     "folderId": ["type": "string", "description": "Optional. Folder id (from list_folders or create_folder) to place the result in. Omit for the project root."],
-                    "draftTakeId": ["type": "string", "description": "Optional, final phase of a project on knowledge 3.6.0 only. The draft_take_id that get_render_manifest reports under production_take draft_to_final: renders that approved draft roll as its final (Draft→Final) at a final resolution. Prompt, references, duration and aspect ratio must equal the draft's. Omit for every other generation."],
+                    "draftTakeId": ["type": "string", "description": "Optional, final phase of a project on knowledge 3.6.0 or later only. The draft_take_id that get_render_manifest reports under production_take draft_to_final: renders that approved draft roll as its final (Draft→Final) at a final resolution. Prompt, references, duration and aspect ratio must equal the draft's. Omit for every other generation."],
                 ],
                 required: ["prompt", "shotId"]
             )
@@ -1043,7 +1043,7 @@ enum ToolDefinitions {
                     "lyrics": ["type": "string", "description": "MiniMax Music only. Lyrics with optional [Verse]/[Chorus] section tags. If omitted and instrumental=false, MiniMax auto-writes lyrics from the prompt."],
                     "styleInstructions": ["type": "string", "description": "Gemini TTS only. Optional delivery instructions (e.g. 'warm and slow', 'British accent')."],
                     "voiceStability": ["type": "number", "description": "ElevenLabs TTS only, on the ElevenLabs API. A performance control, not a quality setting: lower values give a more expressive, varied delivery, higher values keep it closer to a fixed baseline. The value is the director's: set it in the direction of the performance the director wants for this character or line (voice profile, script note, or one question), name it in your crew choices and reuse it for that voice across scenes. Omit it to keep the voice's stored settings."],
-                    "voiceCharacterId": ["type": "string", "description": "ElevenLabs TTS only, projects on knowledge 3.6.0. The Bible character who speaks this line. With voiceStability, the value (and voice) is recorded in that character's voice profile, bible/voice-profiles.v1.json; without it, the recorded stability applies, and the recorded voice when 'voice' is omitted, so the voice keeps its performance across scenes. Restate voiceStability only when the director changes the performance."],
+                    "voiceCharacterId": ["type": "string", "description": "ElevenLabs TTS only, projects on knowledge 3.6.0 or later. The Bible character who speaks this line. With voiceStability, the value (and voice) is recorded in that character's voice profile, bible/voice-profiles.v1.json; without it, the recorded stability applies, and the recorded voice when 'voice' is omitted, so the voice keeps its performance across scenes. Restate voiceStability only when the director changes the performance."],
                     "instrumental": ["type": "boolean", "description": "Music models only. true = no vocals when the selected model supports it. Defaults to false."],
                     "duration": ["type": "integer", "minimum": 1, "maximum": ToolIntegerArgument.maximumFrame, "description": "Length in seconds. ElevenLabs Music: 3–600. Sonilo text-to-music: up to 600. For a video source, defaults to the span/clip length. Ignored by TTS, MiniMax, and Lyria 3 Pro."],
                     "videoSourceStartFrame": ["type": "integer", "minimum": 0, "maximum": ToolIntegerArgument.maximumFrame, "description": "Video-to-audio models only. Start frame (timeline) of a span to render and score — pair with videoSourceEndFrame. Use get_timeline for frame numbers; for the whole timeline use 0 to the timeline's end frame."],

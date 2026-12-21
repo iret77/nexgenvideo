@@ -132,7 +132,7 @@ enum PipelineArtifactWriteContract {
         var beatAuthors = array(object([
             "beatID": nonEmptyString, "author": enumeration(["director", "agent"]), "directorQuote": nonEmptyString,
         ], required: ["beatID", "author"]))
-        beatAuthors["description"] = "Projects on production knowledge 3.6.0: who wrote each new or changed beat. "
+        beatAuthors["description"] = "Projects on production knowledge 3.6.0 or later: who wrote each new or changed beat. "
             + "Omitted beats belong to the author of the change. author director needs directorQuote, verbatim from the "
             + "director's imported story; beats the agent writes, including beats built on its own story variants, are agent beats. "
             + "The causal change lint blocks only the agent's own beats; the director's material gets one note."

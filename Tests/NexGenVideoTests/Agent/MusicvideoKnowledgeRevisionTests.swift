@@ -16,29 +16,32 @@ struct MusicvideoKnowledgeRevisionTests {
         }
     }
 
-    @Test("a 3.6.0 project reads the phase document followed by the pack's overlay")
-    func currentAppendsTheOverlay() throws {
+    @Test("a pinned project reads the phase document followed by the pack's overlay for its revision",
+          arguments: [ProductionKnowledgeRevisionV1.v3_6_0, .v3_8_2])
+    func currentAppendsTheOverlay(revision: ProductionKnowledgeRevisionV1) throws {
         let contract = try CurrentMusicvideoFixture.load()
         var overlaid: Set<String> = []
         for phase in contract.order {
             let base = try contract.instructions(for: phase)
-            let current = try contract.instructions(for: phase, revision: .v3_6_0)
+            let current = try contract.instructions(for: phase, revision: revision)
             #expect(current.hasPrefix(base), "\(phase)")
             guard current != base else { continue }
             overlaid.insert(phase)
-            #expect(current.contains("# Production knowledge 3.6.0 for this phase"), "\(phase)")
+            #expect(current.contains("# Production knowledge \(revision.rawValue) for this phase"), "\(phase)")
         }
         #expect(overlaid == ["project_init", "brief", "treatment", "storyboard", "shotlist", "render"])
-        let shotlist = try contract.instructions(for: "shotlist", revision: .v3_6_0)
+        let shotlist = try contract.instructions(for: "shotlist", revision: revision)
         #expect(shotlist.contains("A shot runs as long as the musical beat it covers."))
+        #expect(shotlist.contains("State performance as evidence") == (revision == .v3_8_2))
     }
 
-    @Test("every overlay belongs to a declared phase document")
-    func overlaysHaveNoOrphans() throws {
+    @Test("every overlay belongs to a declared phase document",
+          arguments: [ProductionKnowledgeRevisionV1.v3_6_0, .v3_8_2])
+    func overlaysHaveNoOrphans(revision: ProductionKnowledgeRevisionV1) throws {
         let contract = try CurrentMusicvideoFixture.load()
         let directory = contract.resourceRoot
             .appendingPathComponent(ResolvedPhaseContract.revisionOverlayDirectory)
-            .appendingPathComponent(ProductionKnowledgeRevisionV1.v3_6_0.rawValue)
+            .appendingPathComponent(revision.rawValue)
         let files = try FileManager.default.subpathsOfDirectory(atPath: directory.path).filter { path in
             var isDirectory: ObjCBool = false
             FileManager.default.fileExists(atPath: directory.appendingPathComponent(path).path, isDirectory: &isDirectory)
@@ -63,14 +66,14 @@ struct MusicvideoKnowledgeRevisionTests {
                 phase: "project_init")
         }
         let current = try context(pinned: true)
-        #expect(current.contains("# Production knowledge 3.6.0 for this phase"))
+        #expect(current.contains("# Production knowledge 3.8.2 for this phase"))
         #expect(current.contains("never ask for a genre"))
         #expect(current.contains("New-project loading map"))
         #expect(current.contains("(genre-baselines-2e86fb41eb39, sha256 "))
         let legacy = try context(pinned: false)
         let base = try contract.instructions(for: "project_init")
         #expect(legacy.hasPrefix(base))
-        #expect(!legacy.contains("Production knowledge 3.6.0"))
+        #expect(!legacy.contains("Production knowledge 3."))
         #expect(!legacy.contains("New-project loading map"))
     }
 }

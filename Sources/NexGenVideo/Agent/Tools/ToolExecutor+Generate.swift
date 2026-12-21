@@ -1252,7 +1252,7 @@ extension ToolExecutor {
     static func characterVoice(_ args: [String: Any], model: AudioModelConfig, dataRoot: URL?) throws -> CharacterVoiceChoiceV1? {
         guard let characterID = args.string("voiceCharacterId") else { return nil }
         guard let dataRoot, try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot) != .v3_1_1 else {
-            throw ToolError("voiceCharacterId needs a production project on knowledge 3.6.0, where character voice profiles are kept.")
+            throw ToolError("voiceCharacterId needs a production project on knowledge 3.6.0 or later, where character voice profiles are kept.")
         }
         guard model.category == .tts, (model.entry.offers ?? []).contains(where: { $0.provider == .elevenlabs }) else {
             throw ToolError("voiceCharacterId applies only to ElevenLabs text-to-speech, where the character's voice profile keeps its stability. Leave it out for '\(model.id)'.")

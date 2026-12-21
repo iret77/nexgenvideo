@@ -440,7 +440,7 @@ struct FixtureFictionPackTests {
         }
     }
 
-    @Test("pack-neutral 3.6.0 knowledge reaches the fixture pack without knowledge code of its own")
+    @Test("pack-neutral pinned knowledge reaches the fixture pack without knowledge code of its own")
     func packNeutralKnowledgeReachesThePack() throws {
         PackCatalog.register(FixtureFictionPack())
         let root = try temporaryDirectory()
@@ -476,12 +476,13 @@ struct FixtureFictionPackTests {
                               ("bible", "Order sheets only for elements that recur"),
                               ("shotlist", "there is no fixed shot-length range"),
                               ("frames", "as a tagged reference, not as a start or end frame"),
+                              ("frames", "Never attach the full frame of a neighbouring shot"),
                               ("render", "belong to the Render Slate, never inside the prompt")] {
             let pinned = try context(current, phase)
-            #expect(pinned.contains("# Production knowledge 3.6.0 rules for this phase"), "\(phase)")
+            #expect(pinned.contains("# Production knowledge 3.8.2 rules for this phase"), "\(phase)")
             #expect(pinned.contains(rule), "\(phase)")
             let unpinned = try context(legacy, phase)
-            #expect(!unpinned.contains("Production knowledge 3.6.0"), "\(phase)")
+            #expect(!unpinned.contains("Production knowledge 3."), "\(phase)")
         }
     }
 

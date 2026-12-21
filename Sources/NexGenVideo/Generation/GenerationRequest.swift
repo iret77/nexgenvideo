@@ -350,13 +350,15 @@ enum GenerationController {
             pricingFailure: pricingFailure)
         // Skill 3.6.0 rule 11: every prompt executed in a 3.6.0 project carries its Render Slate, whose
         // Lint row the package recounts from the prompt bytes. Legacy projects keep slate-free packages.
-        if try GenerationPackageV1.knowledgeRevision(home: generation.home).appliesEconomyDoctrine {
+        let knowledgeRevision = try GenerationPackageV1.knowledgeRevision(home: generation.home)
+        if knowledgeRevision.appliesEconomyDoctrine {
             payload.renderSlate = try GenerationPackageV1.renderSlate(
                 payload: payload, parameters: parameters.parameters, projectTitle: projectTitle,
                 modelName: ModelRegistry.displayName(for: generation.target.modelId),
                 facts: generation.renderSlateFacts,
                 canonDraft: try GenerationPackageV1.canonIsDraft(home: generation.home, shotID: payload.binding.shotId),
-                authorship: generation.request.origin == .agentTool ? .agent : .director)
+                authorship: generation.request.origin == .agentTool ? .agent : .director,
+                revision: knowledgeRevision)
         }
         return try GenerationPackageV1(payload: payload)
     }
