@@ -21,6 +21,11 @@ enum PackSurfaceFormat {
         return String(format: "%d:%02d", total / 60, total % 60)
     }
 
+    /// A chosen position: `m:ss`, with hundredths only when it lies between whole seconds.
+    static func position(_ seconds: Double) -> String {
+        abs(seconds - seconds.rounded()) < 0.005 ? mmss(seconds) : measuredTimecode(seconds)
+    }
+
     static func measuredTimecode(_ seconds: Double) -> String {
         guard seconds.isFinite, seconds >= 0 else { return "0:00.00" }
         let centiseconds = Int((seconds * 100).rounded())
