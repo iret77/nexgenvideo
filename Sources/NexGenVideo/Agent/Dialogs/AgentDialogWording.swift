@@ -10,7 +10,7 @@ enum AgentDialogWording {
     private static let typedPhrase =
         #"(?i)\b(?:type|write|enter|reply|say)\s+["“„'‘][^"“”'‘’]{1,60}["“”'’]\s+(?:to\s+(?:get|see|have|receive)\b|for\s+(?:proposals|suggestions|options|ideas)\b)"#
     private static let questionCount =
-        #"(?i)\b(?:(?:[2-9]|[1-9]\d|two|three|four|five|six|seven|eight|nine|ten)\s+(?:[\p{L}-]+\s+){0,3}(?:questions|choices|decisions|items|gaps|answers|details)|(?:1|one|a\s+single)\s+(?:[\p{L}-]+\s+){0,2}(?:question|choice|decision))\b"#
+        #"(?i)\b(?:(?:[2-9]|[1-9]\d|two|three|four|five|six|seven|eight|nine|ten)\s+(?:[\p{L}-]+\s+){0,3}(?:questions|choices|decisions|items|gaps|answers|details)|(?:1|one|a\s+single)\s+(?:[\p{L}-]+\s+){0,2}(?:question|choice|decision|(?:item|gap|answer|detail)\s+(?:is\s+)?(?:still|left|open|missing|needed|remains|remaining)))\b"#
     private static let questionMark = #"[?？](?=[\s"“”'‘’)\]]|$)"#
 
     static func validate(_ dialog: AgentDialog) throws {

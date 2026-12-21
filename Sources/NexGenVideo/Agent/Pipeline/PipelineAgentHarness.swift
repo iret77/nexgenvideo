@@ -1091,10 +1091,8 @@ final class PipelineAgentHarness {
             )
             storyboardInputReceived = false
         case .storyboardInput:
-            // A card saved by an earlier build keeps its sequences in the dialog's own text field.
-            let savedText = dialog.sections.isEmpty && dialog.textField?.multiline == true
-            if !savedText { try Self.validateStoryboardInputDialog(dialog) }
-            let sequences = savedText ? result.direction : dialog.sections.first.flatMap { result.customValues[$0.id] } ?? ""
+            try Self.validateStoryboardInputDialog(dialog)
+            let sequences = dialog.sections.first.flatMap { result.customValues[$0.id] } ?? ""
             guard !sequences.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw ToolError("Paste the Storyboard sequences before continuing.")
             }

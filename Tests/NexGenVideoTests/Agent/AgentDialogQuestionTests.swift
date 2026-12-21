@@ -82,11 +82,11 @@ struct AgentDialogQuestionTests {
     @Test("the title and intro cannot claim a number of questions")
     func questionCountsAreRefused() throws {
         for intro in ["Three story items are still open, plus two technical choices.", "4 questions remain.",
-                      "One remaining question."] {
+                      "One remaining question.", "One story item is still open."] {
             #expect(throws: ToolError.self) { try AgentDialog.parse(card(intro: intro, [written("How does it end?")])) }
         }
-        #expect(throws: Never.self) {
-            try AgentDialog.parse(card(intro: "The song has two verses and seven approved images.", [written("How does it end?")]))
+        for intro in ["The song has two verses and seven approved images.", "The courier drops one item at the door."] {
+            #expect(throws: Never.self) { try AgentDialog.parse(card(intro: intro, [written("How does it end?")])) }
         }
     }
 
@@ -99,22 +99,17 @@ struct AgentDialogQuestionTests {
         #expect(throws: Never.self) { try AgentDialog.parse(card(title: "How does it end?", [written("How does it end?")])) }
     }
 
-    @Test("Storyboard sequences are accepted from the new section and from a card saved by an earlier build")
+    @Test("Storyboard sequences are accepted from the text section and refused when blank")
     func storyboardSequencesAreAccepted() throws {
         let harness = PipelineAgentHarness()
         let current = try AgentDialog.parse(["title": "Provide the sequences", "workflowDecision": "storyboard_input",
             "sections": [["id": "sequences", "label": "Paste the step sequences", "type": "text", "multiline": true]]])
-        let saved = AgentDialog(id: "saved", title: "Provide the sequences", symbol: "film", intro: nil, costHint: nil,
-            confirmLabel: "Continue", textField: .init(placeholder: "Sequences", multiline: true), sections: [],
-            workflowDecision: .storyboardInput)
-        func submit(_ dialog: AgentDialog, direction: String = "", custom: [String: String] = [:]) throws {
-            try harness.recordAgentDecision(dialog, result: .init(selectedLabels: [:], toggles: [:], direction: direction,
-                customValues: custom), selectedOptionIDs: [:])
+        func submit(_ sequences: String) throws {
+            try harness.recordAgentDecision(current, result: .init(selectedLabels: [:], toggles: [:], direction: "",
+                customValues: ["sequences": sequences]), selectedOptionIDs: [:])
         }
-        #expect(throws: Never.self) { try submit(current, custom: ["sequences": "1. Door opens"]) }
-        #expect(throws: ToolError.self) { try submit(current, custom: ["sequences": " "]) }
-        #expect(throws: Never.self) { try submit(saved, direction: "1. Door opens") }
-        #expect(throws: ToolError.self) { try submit(saved) }
+        #expect(throws: Never.self) { try submit("1. Door opens") }
+        #expect(throws: ToolError.self) { try submit(" ") }
     }
 
     @Test("one card offers Other… at most once")
