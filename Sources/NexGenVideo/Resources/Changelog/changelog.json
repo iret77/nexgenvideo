@@ -19,7 +19,7 @@
             "Shot List model routes explicitly distinguish planning from generation pricing and direct price review to the prepared request.",
             "Bounded pre-render review runs show preparation, explicit authorization, cancellation and explicit resume without inserting generated requests as user messages.",
             "Plan/elevation blockout clips keep labels upright, show clearer camera markers and distinguish camera movement from viewing direction. Both views retain usable space in compact previews and preserve Blender’s axis directions.",
-            "Choose File → Install Format Pack to install Music Video directly from the supplied ZIP or bundle. NexGenVideo requires Music Video 0.6.0 or later. Open an older project and choose Update and Open to upgrade a protected copy.",
+            "Music Video requires version 0.6.0 or later. When you open an older project, NexGenVideo offers to install a compatible pack from the catalog. Choose Update and Open to upgrade a protected copy.",
             "A pending question or file intake in the Production dock takes space from the artifact instead of scrolling inside a half-height dock at large text sizes.",
             "“Start production” is a prominent button. A running phase shows what the AI is doing now, the elapsed time and a Stop button instead of the idle empty state and an input. The result appears there for review when ready.",
             "Approval and review hints name where to respond: approvals in Production below the current phase, phase results in that phase’s review pane.",

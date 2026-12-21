@@ -366,6 +366,25 @@ struct ProjectPackBindingTests {
         )
     }
 
+    @Test func oldPinSelectsOnlyACatalogUpgradeThatCanMigrateItsSchema() throws {
+        let source = try #require(ProjectPackBinding(
+            id: "musicvideo", version: "0.5.8", projectSchema: "musicvideo/2.0.0"
+        ))
+        func entry(version: String, from schemas: [String], minimum: String = "1.6.0") -> PluginCatalog.Entry {
+            PluginCatalog.Entry(id: "musicvideo", displayName: "Music Video", tagline: "",
+                version: version, projectSchema: "musicvideo/3.0.0", migratesFrom: schemas, minAppVersion: minimum,
+                url: URL(string: "https://example.com/musicvideo-\(version).ngvpack.zip")!, sha256: "abc")
+        }
+        let unusable = [
+            entry(version: "0.5.9", from: [source.projectSchema], minimum: "1.5.8"),
+            entry(version: "0.6.1", from: ["musicvideo/legacy"]),
+            entry(version: "0.7.0", from: [source.projectSchema], minimum: "1.7.0")
+        ]
+        #expect(PluginManager.upgradeEntry(for: source, catalog: unusable, appVersion: "1.6.0") == nil)
+        let current = entry(version: "0.6.0", from: ["musicvideo/legacy", "musicvideo/2.0.0"])
+        #expect(PluginManager.upgradeEntry(for: source, catalog: [current] + unusable, appVersion: "1.6.0") == current)
+    }
+
     @Test func unsupportedPinStaysIntactAndHasACurrentSchemaMigration() throws {
         let project = try directory()
         defer { try? FileManager.default.removeItem(at: project) }

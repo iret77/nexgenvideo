@@ -116,6 +116,9 @@ enum PluginCatalogService {
     }
 
     @MainActor static var nativeAcceptanceSession: URLSession?
+    @MainActor static var session: URLSession {
+        WorkspaceUIAcceptance.isRequested ? (nativeAcceptanceSession ?? .shared) : .shared
+    }
 
     enum FetchError: Error { case http(Int); case empty; case insecureURL(String) }
 
@@ -131,10 +134,7 @@ enum PluginCatalogService {
             var request = URLRequest(url: url)
             request.cachePolicy = .reloadIgnoringLocalCacheData
             request.timeoutInterval = 15
-            let session = await MainActor.run {
-                WorkspaceUIAcceptance.isRequested ? (nativeAcceptanceSession ?? .shared) : .shared
-            }
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await self.session.data(for: request)
             if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                 return .failure(FetchError.http(http.statusCode))
             }

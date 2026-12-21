@@ -337,6 +337,16 @@ final class PluginManager {
         return candidate
     }
 
+    nonisolated static func upgradeEntry(
+        for source: ProjectPackBinding, catalog: [PluginCatalog.Entry], appVersion: String?
+    ) -> PluginCatalog.Entry? {
+        let candidates = catalog.filter { entry in
+            entry.id == source.id && newer(entry, thanInstalled: source.version, appVersion: appVersion) != nil
+                && (entry.projectSchema == source.projectSchema || entry.migratesFrom.contains(source.projectSchema))
+        }
+        return selectCompatiblePerPack(candidates, appVersion: appVersion, includeUnavailable: false).first
+    }
+
     private static func scanInstalledVersions() -> [InstalledPluginVersion] {
         let root = PluginPaths.installDirectory.standardizedFileURL
         var byID: [String: InstalledPluginVersion] = [:]

@@ -1,13 +1,13 @@
-Install NexGenVideo 1.6.0 and Music Video 0.6.0
+Install NexGenVideo 1.6.0 and Musicvideo 0.6.0
 
 1. Drag NexGenVideo.app to Applications.
 2. Open NexGenVideo from Applications.
 3. Choose File → Install Format Pack… and select musicvideo.ngvpack
-   from this disk image or select musicvideo.ngvpack.zip directly.
-4. Choose New Project in the installation confirmation to start Music Video.
+   from this disk image.
+4. Choose New Project in the installation confirmation to start Musicvideo.
 
 You can also open musicvideo.ngvpack directly after installing the app.
 If NexGenVideo asks to restart, restart before creating the new project.
 
-NexGenVideo requires Music Video 0.6.0 or later. To upgrade an older project,
-open it and choose Update and Open. The saved project changes only on Save.
+Existing projects keep their exact format-pack version. Installing Musicvideo
+0.6.0 does not upgrade or rewrite them.

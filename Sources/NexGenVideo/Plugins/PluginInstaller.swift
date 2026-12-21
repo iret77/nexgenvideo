@@ -60,9 +60,6 @@ enum PluginInstaller {
         appVersion: String? = AppVersion.marketing
     ) async throws -> InstalledPluginRecord {
         if let existing = inFlight[entry.id] {
-            if let reason = PluginManager.catalogIncompatibility(entry, appVersion: appVersion) {
-                throw InstallError.gate(reason)
-            }
             let record = try await existing.value
             if record.version == entry.version {
                 return record
@@ -110,12 +107,20 @@ enum PluginInstaller {
             throw InstallError.checksumMismatch(expected: entry.sha256, actual: actual)
         }
 
-        let work = try stagingDirectory()
+        let work = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ngvpack-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: work) }
 
         let zipURL = work.appendingPathComponent("pack.zip")
         try data.write(to: zipURL)
-        let unpacked = try await extractBundle(zipURL, in: work)
+        let extractDir = work.appendingPathComponent("x", isDirectory: true)
+        try FileManager.default.createDirectory(at: extractDir, withIntermediateDirectories: true)
+        try await unzip(zipURL, into: extractDir)
+
+        guard let unpacked = firstBundle(in: extractDir) else {
+            throw InstallError.unpack("no .ngvpack inside the archive")
+        }
         let expectedTree = try localBundleFingerprint(unpacked)
         guard let info = PluginBundleInfo(bundleURL: unpacked) else {
             throw InstallError.gate(.malformedMetadata("its Info.plist is missing or unreadable"))
@@ -147,24 +152,18 @@ enum PluginInstaller {
     static func installLocal(
         at source: URL,
         appVersion: String? = AppVersion.marketing
-    ) async throws -> InstalledPluginRecord {
-        let invalid = InstallError.unpack("choose a .ngvpack bundle or a ZIP archive from disk")
-        guard source.isFileURL else { throw invalid }
-        let values = try source.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .isDirectoryKey])
-        guard values.isSymbolicLink != true else { throw invalid }
-        let work = try stagingDirectory()
-        defer { try? FileManager.default.removeItem(at: work) }
-        let bundle: URL
-        if source.pathExtension.lowercased() == "zip", values.isRegularFile == true {
-            bundle = try await extractBundle(source, in: work)
-        } else if source.pathExtension == PluginPaths.bundleExtension, values.isDirectory == true {
-            bundle = source
-        } else {
-            throw invalid
+    ) throws -> InstalledPluginRecord {
+        guard source.isFileURL, source.pathExtension == PluginPaths.bundleExtension,
+              try source.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true,
+              try source.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
+            throw InstallError.unpack("choose a .ngvpack bundle from disk")
         }
-        let staged = work.appendingPathComponent(bundle.lastPathComponent, isDirectory: true)
-        let expected = try localBundleFingerprint(bundle)
-        try FileManager.default.copyItem(at: bundle, to: staged)
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent("ngvpack-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: work) }
+        let staged = work.appendingPathComponent(source.lastPathComponent, isDirectory: true)
+        let expected = try localBundleFingerprint(source)
+        try FileManager.default.copyItem(at: source, to: staged)
         guard try localBundleFingerprint(staged) == expected else {
             throw InstallError.unpack("the pack changed while it was being copied; select it again")
         }
@@ -366,7 +365,7 @@ enum PluginInstaller {
         do {
             var request = URLRequest(url: url)
             request.timeoutInterval = 120
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await PluginCatalogService.session.data(for: request)
             if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                 throw InstallError.download("HTTP \(http.statusCode)")
             }
@@ -401,37 +400,10 @@ enum PluginInstaller {
         }
     }
 
-    private static func stagingDirectory() throws -> URL {
-        let work = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ngvpack-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
-        return work
-    }
-
-    private static func extractBundle(_ archive: URL, in work: URL) async throws -> URL {
-        let directory = work.appendingPathComponent("extracted", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-        try await unzip(archive, into: directory)
-        return try firstBundle(in: directory)
-    }
-
-    private static func firstBundle(in dir: URL) throws -> URL {
-        let invalid = InstallError.unpack("the ZIP archive must contain exactly one .ngvpack bundle")
-        var failure: Error?
-        guard let entries = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil,
-            errorHandler: { _, error in failure = error; return false }) else { throw invalid }
-        var bundle: URL?
-        for case let url as URL in entries where url.pathExtension == PluginPaths.bundleExtension {
-            guard bundle == nil,
-                  try FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType == .typeDirectory else {
-                throw invalid
-            }
-            bundle = url
-        }
-        if let failure { throw failure }
-        guard let bundle else { throw invalid }
-        return bundle
+    private static func firstBundle(in dir: URL) -> URL? {
+        let entries = (try? FileManager.default.contentsOfDirectory(
+            at: dir, includingPropertiesForKeys: nil)) ?? []
+        return entries.first { $0.pathExtension == PluginPaths.bundleExtension }
     }
 
     /// Atomically place an immutable version beside every other installed version.

@@ -1,6 +1,5 @@
 import AppKit
 import NexGenEngine
-import UniformTypeIdentifiers
 
 // Menu items target the application delegate, so every delegate the app runs with inherits these commands.
 @MainActor
@@ -192,7 +191,7 @@ final class AppDelegate: AppCommandResponder, NSApplicationDelegate {
             let packs = urls.filter { $0.pathExtension == PluginPaths.bundleExtension }
             let projects = urls.filter { $0.pathExtension != PluginPaths.bundleExtension }
             for pack in packs {
-                guard await LocalPackImport.install(pack, offerNewProject: urls.count == 1) else {
+                guard LocalPackImport.install(pack, offerNewProject: urls.count == 1) else {
                     sender.reply(toOpenOrPrint: .failure)
                     return
                 }
@@ -294,24 +293,24 @@ enum LocalPackImport {
     static func presentPanel() {
         guard !isPresenting, AppState.shared.permitsNewProjectWork else { return }
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [PluginPaths.contentType, .zip]
+        panel.allowedContentTypes = [PluginPaths.contentType]
         panel.canChooseDirectories = false
         panel.treatsFilePackagesAsDirectories = false
         panel.allowsMultipleSelection = false
         panel.title = "Install Format Pack"
-        panel.message = "Choose a .ngvpack bundle or a ZIP archive containing one format pack."
+        panel.message = "Choose a .ngvpack bundle. Existing projects keep their installed version."
         panel.prompt = "Install"
         panel.identifier = NSUserInterfaceItemIdentifier("format-pack.import")
         isPresenting = true
         panel.begin { response in
             isPresenting = false
             guard response == .OK, let url = panel.url else { return }
-            Task { await install(url) }
+            _ = install(url)
         }
     }
 
     @discardableResult
-    static func install(_ url: URL, offerNewProject: Bool = true) async -> Bool {
+    static func install(_ url: URL, offerNewProject: Bool = true) -> Bool {
         guard AppState.shared.permitsNewProjectWork else { return false }
         guard !isPresenting else {
             let alert = NSAlert()
@@ -324,7 +323,7 @@ enum LocalPackImport {
         isPresenting = true
         defer { isPresenting = false }
         do {
-            let record = try await PluginInstaller.installLocal(at: url)
+            let record = try PluginInstaller.installLocal(at: url)
             PluginUpdateCenter.shared.refreshInstalledAttention()
             NotificationCenter.default.post(name: .pluginInstallationChanged, object: record.id)
             let alert = NSAlert()

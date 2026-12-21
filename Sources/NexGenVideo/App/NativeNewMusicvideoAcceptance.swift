@@ -49,13 +49,11 @@ enum NativeNewMusicvideoAcceptance {
         let zipURL = URL(string: "https://native-new-musicvideo.invalid/musicvideo.ngvpack.zip")!
         let entry = PluginCatalog.Entry(id: info.id, displayName: info.displayName, tagline: info.tagline,
             version: info.version, projectSchema: info.projectSchema, migratesFrom: info.migratesFrom,
-            minAppVersion: info.minAppVersion, engineContract: info.engineContract,
-            url: zipURL, sha256: FileDigest.sha256(of: zipBytes))
+            minAppVersion: info.minAppVersion, url: zipURL, sha256: FileDigest.sha256(of: zipBytes))
         let catalogBytes = try JSONSerialization.data(withJSONObject: ["plugins": [["id": entry.id,
             "displayName": entry.displayName, "tagline": entry.tagline, "version": entry.version,
             "projectSchema": entry.projectSchema, "migratesFrom": entry.migratesFrom,
-            "minAppVersion": entry.minAppVersion, "engineContract": info.engineContract,
-            "url": zipURL.absoluteString, "sha256": entry.sha256]]], options: [.sortedKeys])
+            "minAppVersion": entry.minAppVersion, "url": zipURL.absoluteString, "sha256": entry.sha256]]], options: [.sortedKeys])
         try catalogBytes.write(to: output.appendingPathComponent("native-new-project-catalog.json"), options: .atomic)
         let previousSession = PluginCatalogService.nativeAcceptanceSession
         let previousFactory = AppState.shared.newProjectDocumentFactory
@@ -76,27 +74,31 @@ enum NativeNewMusicvideoAcceptance {
         guard freshInstallation else {
             throw GateBlocked("Native New Music Video requires a fresh isolated pack installation.")
         }
-        _ = try await PluginInstaller.install(entry, appVersion: AppVersion.marketing, fetch: { url in
-            let (bytes, response) = try await session.data(from: url)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw GateBlocked("The controlled CI pack transfer failed.") }
-            return bytes
-        })
+        let prior = output.resolvingSymlinksInPath().appendingPathComponent("Previous Music Video.ngv", isDirectory: true)
+        try FileManager.default.createDirectory(at: prior, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: prior) }
+        guard let source = ProjectPackBinding(id: "musicvideo", version: "0.5.8", projectSchema: "musicvideo/2.0.0") else {
+            throw GateBlocked("The previous Music Video project binding is invalid.")
+        }
+        try ProjectPluginSettings.setActivePlugin(source, projectURL: prior)
+        _ = try ProjectIdentity.regenerate(at: prior)
+        let saved = try Data(contentsOf: prior.appendingPathComponent("ngv.json"))
+        for expected in [["Install", "Update and Open"], ["Update and Open"]] {
+            var actions: [String] = []
+            let opened = await AppState.shared.ensurePackAvailable(for: prior) { _, _, action in
+                actions.append(action)
+                return action == "Install"
+            }
+            guard !opened, actions == expected, ProjectPackMigration.request(for: prior) == nil,
+                  try Data(contentsOf: prior.appendingPathComponent("ngv.json")) == saved,
+                  ProjectPackMigration.liveUpgradeOffer(source: source)?.target == binding else {
+                throw GateBlocked("Opening a 0.5.8 project did not offer the verified catalog upgrade without changing its pin.")
+            }
+        }
         let installed = PluginLoader.installedInfo(id: binding.id, version: binding.version)
         let realInstallerAndSignature = installed.map { $0.info == info && PluginSignature.verify(bundleURL: $0.url, host: PluginSignature.hostSigningState()) == nil } == true
             && PluginLoader.liveBinding(id: binding.id) == binding
         guard realInstallerAndSignature else { throw GateBlocked("The real installer did not preserve the CI pack metadata/signature/live binding.") }
-        for source in [zip, packURL] {
-            let record = try await PluginInstaller.installLocal(at: source)
-            guard record.id == binding.id, record.version == binding.version, record.incompatibility == nil,
-                  PluginBundleInfo(bundleURL: record.bundleURL) == info else {
-                throw GateBlocked("Local pack installation did not preserve the verified Music Video bundle.")
-            }
-        }
-        guard let prior = ProjectPackBinding(id: "musicvideo", version: "0.5.8", projectSchema: "musicvideo/2.0.0"),
-              let offer = ProjectPackMigration.liveUpgradeOffer(source: prior),
-              offer.target == binding, offer.kind == .schemaMigration else {
-            throw GateBlocked("The installed pack did not offer to upgrade Music Video 0.5.8.")
-        }
         var created: VideoProject?
         AppState.shared.newProjectDocumentFactory = {
             let document = VideoProject(agentService: service)

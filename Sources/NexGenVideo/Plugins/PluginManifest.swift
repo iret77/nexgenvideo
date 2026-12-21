@@ -132,8 +132,8 @@ enum PluginIncompatibility: Equatable {
 /// in `PluginSignature`). Returns the blocking reason, or nil when the pack
 /// clears these checks.
 enum PluginGate {
-    private static let minimums: [String: (name: String, version: String, contract: Int)] = [
-        "musicvideo": ("Music Video", HostWorkflowKey.musicvideoV2Version, HostWorkflowKey.musicvideoV2EngineContract)
+    private static let minimums: [String: (name: String, version: String)] = [
+        "musicvideo": ("Music Video", HostWorkflowKey.musicvideoV2Version)
     ]
 
     static func packVersionCheck(id: String, version: String) -> PluginIncompatibility? {
@@ -148,14 +148,9 @@ enum PluginGate {
     static func compatibility(
         id: String, version: String, minAppVersion: String, appVersion: String?, engineContract: Int?
     ) -> PluginIncompatibility? {
-        if let reason = versionCheck(minAppVersion: minAppVersion, appVersion: appVersion)
-            ?? packVersionCheck(id: id, version: version) {
-            return reason
-        }
-        if let minimum = minimums[id], (engineContract ?? 0) < minimum.contract {
-            return .requiresEngineContract(pack: engineContract ?? 0, app: EngineContract.current)
-        }
-        return engineContract.flatMap { contractCheck(packContract: $0) }
+        versionCheck(minAppVersion: minAppVersion, appVersion: appVersion)
+            ?? packVersionCheck(id: id, version: version)
+            ?? engineContract.flatMap { contractCheck(packContract: $0) }
     }
 
     static func evaluate(info: PluginBundleInfo, appVersion: String?) -> PluginIncompatibility? {

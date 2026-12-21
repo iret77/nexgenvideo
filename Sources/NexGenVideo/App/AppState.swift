@@ -688,9 +688,11 @@ final class AppState {
 
     // MARK: - Format-pack gate
 
+    typealias PackConfirmation = @MainActor (_ message: String, _ detail: String, _ action: String) -> Bool
+
     /// Make sure the project's declared pack is live, offering to fetch it when it isn't. Returns
     /// false when the project must stay closed — declining is a plain choice, not an error.
-    private func ensurePackAvailable(for projectURL: URL) async -> Bool {
+    func ensurePackAvailable(for projectURL: URL, confirmChange: PackConfirmation? = nil) async -> Bool {
         switch ProjectPackGate.evaluate(projectURL: projectURL) {
         case .satisfied:
             return true
@@ -795,26 +797,30 @@ final class AppState {
                 )
                 return false
             }
-            if PluginGate.packVersionCheck(id: source.id, version: source.version) != nil {
-                return resolveProjectVersionConflict(required: source, projectURL: projectURL)
+            if PluginGate.packVersionCheck(id: source.id, version: source.version) != nil,
+               ProjectPackMigration.liveUpgradeOffer(source: source) != nil {
+                return resolveProjectVersionConflict(required: source, projectURL: projectURL, confirmChange: confirmChange)
             }
-            guard confirm(
-                message: "Install a compatible “\(id)” format pack",
-                informative: "\(reason) NexGenVideo will install the compatible pack. "
+            let approve: PackConfirmation = confirmChange ?? { self.confirm(message: $0, informative: $1, action: $2) }
+            guard approve(
+                "Install a compatible “\(id)” format pack",
+                "\(reason) NexGenVideo will install the compatible pack if one is available. "
                     + "A production workflow change requires a separate review of its approval reset.",
-                action: "Install") else { return false }
+                "Install") else { return false }
             return await installPack(
                 id: id,
                 version: nil,
                 for: projectURL,
-                upgradeFrom: source
+                upgradeFrom: source,
+                confirmChange: confirmChange
             )
         }
     }
 
     private func resolveProjectVersionConflict(
         required: ProjectPackBinding,
-        projectURL: URL
+        projectURL: URL,
+        confirmChange: PackConfirmation? = nil
     ) -> Bool {
         guard case .bound(let source) = ProjectPluginSettings.bindingResolution(
             projectURL: projectURL
@@ -840,43 +846,41 @@ final class AppState {
             catch { NSAlert(error: error).runModal(); return false }
             let projectName = Self.projectName(projectURL)
             let packName = Self.packDisplayName(offer.target)
-            let alert = NSAlert()
-            alert.alertStyle = .informational
-            alert.messageText = "Update “\(projectName)” to \(packName) \(offer.target.version)?"
-            alert.accessoryView = Self.bodyText(
-                "“\(projectName)” uses \(packName) \(source.version). "
-                    + "NexGenVideo can update a protected copy and open it with "
-                    + "\(offer.target.version). The saved project remains unchanged until you save."
-                    + (reset.map { "\n\n" + $0.explanation } ?? "")
-            )
-            alert.addButton(withTitle: "Update and Open")
-            if canOpenPinned { alert.addButton(withTitle: "Open with \(source.version)") }
-            alert.addButton(withTitle: "Cancel")
-            switch alert.runModal() {
-            case .alertFirstButtonReturn:
-                do {
-                    try requireProductionUpgradeLease(lease)
-                    ProjectPackMigration.commit(
-                        try ProjectPackMigration.prepareSchedule(
-                            projectURL: projectURL,
-                            source: source,
-                            target: offer.target,
-                            productionReset: reset,
-                            sourceRoot: productionUpgradeSourceRoot(projectURL)
-                        )
-                    )
-                    return true
-                } catch {
-                    NSAlert(error: error).runModal()
-                    return false
+            let title = "Update “\(projectName)” to \(packName) \(offer.target.version)?"
+            let detail = "“\(projectName)” uses \(packName) \(source.version). "
+                + "NexGenVideo can update a protected copy and open it with "
+                + "\(offer.target.version). The saved project remains unchanged until you save."
+                + (reset.map { "\n\n" + $0.explanation } ?? "")
+            let action = "Update and Open"
+            if canOpenPinned {
+                let alert = NSAlert()
+                alert.alertStyle = .informational
+                alert.messageText = title
+                alert.accessoryView = Self.bodyText(detail)
+                alert.addButton(withTitle: action)
+                alert.addButton(withTitle: "Open with \(source.version)")
+                alert.addButton(withTitle: "Cancel")
+                let response = alert.runModal()
+                if response == .alertSecondButtonReturn {
+                    restartAndContinue(with: source, intent: .openProject(projectURL))
                 }
-            case .alertSecondButtonReturn where canOpenPinned:
-                restartAndContinue(
-                    with: source,
-                    intent: .openProject(projectURL)
-                )
-                return false
-            default:
+                guard response == .alertFirstButtonReturn else { return false }
+            } else {
+                let approve: PackConfirmation = confirmChange ?? { self.confirm(message: $0, informative: $1, action: $2) }
+                guard approve(title, detail, action) else { return false }
+            }
+            do {
+                try requireProductionUpgradeLease(lease)
+                ProjectPackMigration.commit(try ProjectPackMigration.prepareSchedule(
+                    projectURL: projectURL,
+                    source: source,
+                    target: offer.target,
+                    productionReset: reset,
+                    sourceRoot: productionUpgradeSourceRoot(projectURL)
+                ))
+                return true
+            } catch {
+                NSAlert(error: error).runModal()
                 return false
             }
         }
@@ -1074,7 +1078,8 @@ final class AppState {
         id: String,
         version: String?,
         for projectURL: URL,
-        upgradeFrom source: ProjectPackBinding? = nil
+        upgradeFrom source: ProjectPackBinding? = nil,
+        confirmChange: PackConfirmation? = nil
     ) async -> Bool {
         let progress = PackInstallProgress(packID: id)
         progress.show()
@@ -1085,18 +1090,27 @@ final class AppState {
         let manager = PluginManager()
         await manager.refresh()
 
-        let entry = version.flatMap { requiredVersion in
-            manager.catalog.first {
-                $0.id == id && $0.version == requiredVersion
-            }
-        } ?? source.flatMap { _ in
-            PluginManager.selectCompatiblePerPack(
-                manager.catalog,
-                appVersion: AppVersion.marketing
-            ).first { $0.id == id }
-        } ?? Self.catalogEntry(id: id, rows: manager.rows(activePluginName: nil))
+        let entry: PluginCatalog.Entry?
+        if let source, PluginGate.packVersionCheck(id: source.id, version: source.version) != nil {
+            entry = PluginManager.upgradeEntry(for: source, catalog: manager.catalog, appVersion: AppVersion.marketing)
+        } else {
+            entry = version.flatMap { requiredVersion in
+                manager.catalog.first { $0.id == id && $0.version == requiredVersion }
+            } ?? source.flatMap { _ in
+                PluginManager.selectCompatiblePerPack(
+                    manager.catalog, appVersion: AppVersion.marketing
+                ).first { $0.id == id }
+            } ?? Self.catalogEntry(id: id, rows: manager.rows(activePluginName: nil))
+        }
         guard let entry else {
             progress.close()
+            if let source, let blocked = PluginGate.packVersionCheck(id: source.id, version: source.version) {
+                let detail = manager.catalogState == .offline
+                    ? "The plugin library is unreachable. Reconnect and open the project again."
+                    : "No compatible update is available in the plugin library yet."
+                notify(message: blocked.reason, informative: "\(detail) The saved project is unchanged.")
+                return false
+            }
             notify(message: "Couldn't install the “\(id)” format pack",
                    informative: manager.catalogState == .offline
                        ? "The plugin library is unreachable. Reconnect, then open the project again."
@@ -1135,6 +1149,9 @@ final class AppState {
                         + "a compatible upgrade from \(source.projectSchema)."
                 )
                 return false
+            }
+            if PluginGate.packVersionCheck(id: source.id, version: source.version) != nil {
+                return resolveProjectVersionConflict(required: source, projectURL: projectURL, confirmChange: confirmChange)
             }
             let lease: ProductionUpgradeLease?
             do { lease = try acquireProductionUpgradeLease(projectURL: projectURL) }
@@ -1242,7 +1259,7 @@ final class AppState {
         let projectName = Self.projectName(projectURL)
         if let blocked = PluginGate.packVersionCheck(id: required.id, version: required.version) {
             notify(message: "“\(projectName)” needs a compatible format pack",
-                   informative: "\(blocked.reason) Choose File → Install Format Pack… to install the pack, then reopen the project.")
+                   informative: "\(blocked.reason) The installed pack cannot upgrade this project. The saved project is unchanged.")
             return
         }
         let packName = Self.packDisplayName(required)

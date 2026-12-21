@@ -18,7 +18,7 @@ struct NewProjectFormatTests {
     }
 
     @Test func catalogOnlyOffersNewestCompatibleVersionForEachID() {
-        let music = entry("musicvideo", version: "0.6.0", contract: EngineContract.current)
+        let music = entry("musicvideo", version: "0.6.0")
         let trailer = entry("trailer", contract: EngineContract.current)
         let choices = NewProjectFormat.options(loaded: [], catalog: [
             trailer, entry("musicvideo", version: "0.4.0"), music,
@@ -40,9 +40,7 @@ struct NewProjectFormatTests {
     @Test func unsupportedMusicVideoCannotBeOfferedOrFetched() async throws {
         let old = entry("musicvideo")
         let trailer = entry("trailer")
-        let blocked = [old, entry("musicvideo", version: "0.5.9", contract: EngineContract.current),
-                       entry("musicvideo", version: "0.6.0"),
-                       entry("musicvideo", version: "0.6.0", contract: 11)]
+        let blocked = [old, entry("musicvideo", version: "0.5.9", contract: EngineContract.current)]
         #expect(NewProjectFormat.options(loaded: [], catalog: [old], appVersion: "1.6.0") == [.generic])
         let choices = NewProjectFormat.options(loaded: [InstalledPack(LegacyMusicVideo())],
             catalog: blocked + [trailer], appVersion: "1.6.0")
@@ -56,7 +54,7 @@ struct NewProjectFormatTests {
                 }
                 Issue.record("An unsupported pack was installed")
             } catch PluginInstaller.InstallError.gate(let reason) {
-                #expect(!reason.reason.isEmpty)
+                #expect(reason == .requiresPackVersion(name: "Music Video", minimum: "0.6.0"))
             }
         }
     }
