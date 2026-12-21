@@ -1,7 +1,7 @@
 import Foundation
 import NexGenEngine
 
-let fixtureFictionMinAppVersion = "1.5.7"
+let fixtureFictionMinAppVersion = "0.8.0"
 
 public struct FixtureFictionPack: Pack, PackResourceRootProviding {
     public let name = "fixture-fiction"

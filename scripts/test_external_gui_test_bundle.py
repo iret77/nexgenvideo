@@ -1855,7 +1855,7 @@ class ExternalTestBundleTests(unittest.TestCase):
 
     def test_fresh_catalog_rejects_old_ambiguous_or_rebound_pack_entries(self):
         entry = {'id': 'musicvideo', 'displayName': 'Music Video', 'tagline': 'Music video production',
-                 'version': '0.6.0', 'minAppVersion': '1.6.0', 'projectSchema': 'musicvideo/3.0.0',
+                 'version': '0.6.0', 'minAppVersion': '0.8.0', 'projectSchema': 'musicvideo/3.0.0',
                  'sha256': 'c' * 64, 'url': journey.CATALOG_URL.removesuffix('catalog.json') + 'musicvideo-0.6.0.ngvpack.zip'}
         def check(entries):
             raw = json.dumps({'schema': 'plugins/v2', 'plugins': entries}).encode()

@@ -806,6 +806,8 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
         self.assertLess(steps.index(by_name[name]), steps.index(by_name['Bind the exact DMG for the external user journey']))
         self.assertNotRegex(shell, r'swift build|bundle\.sh|sign_app\.sh|notarytool')
         installed_checks = by_name['Verify the exact DMG users install']['run']
+        self.assertIn('NGV_SELFTEST_EXPECT_APP_INCOMPATIBLE=1', installed_checks)
+        self.assertIn('NGV_SELFTEST_EXPECT_ENGINE_INCOMPATIBLE=1', installed_checks)
         self.assertLess(installed_checks.index('NGV_RELEASE_MOUNTED_APP_TREE_SHA256='),
                         installed_checks.index('ditto "$MOUNT_POINT/NexGenVideo.app" "$INSTALL_APP"'))
         self.assertLess(installed_checks.index('bash scripts/relaunch_selftest.sh'),

@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 import signed_scene_history as history
 
 
-def source_commit(root, build, version='1.6.0'):
+def source_commit(root, build, version='0.8.0'):
     plist = root / history.SOURCE_PLIST
     plist.parent.mkdir(parents=True, exist_ok=True)
     plist.write_bytes(plistlib.dumps({'CFBundleVersion': build, 'CFBundleShortVersionString': version}))
@@ -27,7 +27,7 @@ class SignedSceneHistoryTests(unittest.TestCase):
             subprocess.run(['git', 'init', '-q', str(root)], check=True)
             older = source_commit(root, '148', '1.8.0')
             newer = source_commit(root, '311')
-            mounted = lambda build, version='1.6.0': {'dmgSHA256': 'b' * 64,
+            mounted = lambda build, version='0.8.0': {'dmgSHA256': 'b' * 64,
                                                       'app': {'CFBundleVersion': build, 'CFBundleShortVersionString': version}}
             history.verify_mounted_identity(mounted('149', '1.8.0'), 'b' * 64, older, root)
             history.verify_mounted_identity(mounted('312'), 'b' * 64, newer, root)
@@ -54,7 +54,7 @@ class SignedSceneHistoryTests(unittest.TestCase):
             inventory = dict(total_count=1, jobs=[pending])
             inputs = dict(run_id='12345', expected_dmg_sha256='b' * 64)
             for build, accepted in (('312', True), ('311', False), ('147', False)):
-                mounted = {'dmgSHA256': 'b' * 64, 'app': {'CFBundleVersion': build, 'CFBundleShortVersionString': '1.6.0'}}
+                mounted = {'dmgSHA256': 'b' * 64, 'app': {'CFBundleVersion': build, 'CFBundleShortVersionString': '0.8.0'}}
                 with self.subTest(build=build), patch.object(history, 'REPOSITORY', root), \
                         patch.object(history, 'api', side_effect=[run, inventory]), \
                         patch.object(history, 'internal_image_evidence', return_value=mounted), \

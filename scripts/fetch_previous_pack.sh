@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [ "$#" -ne 2 ]; then
-  echo "usage: $0 /path/to/current.ngvpack /path/to/output-directory" >&2
+if [ "$#" -ne 3 ]; then
+  echo "usage: $0 /path/to/current.ngvpack /path/to/output-directory /path/to/NexGenVideo.app" >&2
   exit 2
 fi
 
 current_pack="$1"
 output_dir="$2"
 [ -d "$current_pack" ] || { echo "missing current pack: $current_pack" >&2; exit 2; }
-mkdir -p "$output_dir/compatible" "$output_dir/incompatible"
+app_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$3/Contents/Info.plist")"
+mkdir -p "$output_dir/compatible" "$output_dir/incompatible" "$output_dir/requires-newer-app"
 
 pack_id="$(/usr/libexec/PlistBuddy -c 'Print :NGVPackID' "$current_pack/Contents/Info.plist")"
 current_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' \
@@ -115,7 +116,21 @@ while IFS="$tab" read -r previous_version previous_url expected_sha; do
       ;;
   esac
 
-  if [ "$previous_contract" -ge "$minimum_contract" ] \
+  minimum_app="$(/usr/libexec/PlistBuddy -c 'Print :NGVMinAppVersion' "$source_pack/Contents/Info.plist")"
+  requires_newer_app="$(python3 - "$app_version" "$minimum_app" <<'PY'
+import re, sys
+
+def version(value):
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", value):
+        raise SystemExit(f"invalid app version: {value}")
+    return tuple(map(int, value.split(".")))
+
+print(int(version(sys.argv[1]) < version(sys.argv[2])))
+PY
+)"
+  if [ "$requires_newer_app" = 1 ]; then
+    installed_pack="$output_dir/requires-newer-app/$previous_version.ngvpack"
+  elif [ "$previous_contract" -ge "$minimum_contract" ] \
     && [ "$previous_contract" -le "$current_contract" ]; then
     installed_pack="$output_dir/compatible/$previous_version.ngvpack"
     latest_compatible="$installed_pack"
@@ -131,7 +146,7 @@ done < "$selection"
 }
 
 [ -n "$latest_compatible" ] || {
-  echo "no ABI-compatible historical pack for $pack_id before $current_version" >&2
+  echo "no compatible historical pack for $pack_id before $current_version on app $app_version" >&2
   exit 1
 }
 
