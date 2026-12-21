@@ -47,8 +47,11 @@ enum ProductionWorkflowRecoveryMigration {
                 material = "Existing story material must be confirmed again; Script, Storyboard sketches, timing and production planning start as new proposals. "
                     + "The current timeline, imported files, historical Takes, generated media and their paths stay intact. "
             }
+            let startup = startupProofs.isEmpty && target != .core
+                ? "Project Init and Audio Analysis will reset. "
+                : "Project Init and Audio Analysis are retained only when their original evidence and the new workflow checks both pass. "
             return "Brief and every later production approval will reset. " + material
-                + "Project Init and Audio Analysis are retained only when their original evidence and the new workflow checks both pass. The saved project changes only on Save."
+                + startup + "The saved project changes only on Save."
         }
     }
 

@@ -1,4 +1,5 @@
 import Foundation
+import NexGenEngine
 import Testing
 
 @testable import NexGenVideo
@@ -14,7 +15,7 @@ struct PluginPickerModelTests {
     private static let app = "0.1.0"
 
     private func entry(
-        id: String = "musicvideo", version: String = "0.0.1", minApp: String = "0.1.0",
+        id: String = "musicvideo", version: String = "0.6.0", minApp: String = "0.1.0",
         headline: String? = "Turn a song into a finished video.",
         benefit: String? = "Reads your track and plans shots to the beat.",
         badge: URL? = nil
@@ -22,11 +23,12 @@ struct PluginPickerModelTests {
         PluginCatalog.Entry(
             id: id, displayName: "Music Video Studio", tagline: "structured",
             headline: headline, benefit: benefit, version: version, minAppVersion: minApp,
+            engineContract: EngineContract.current,
             url: URL(string: "https://ex.com/\(id).ngvpack.zip")!, sha256: "abc", badge: badge)
     }
 
     private func record(
-        id: String = "musicvideo", version: String = "0.0.1",
+        id: String = "musicvideo", version: String = "0.6.0",
         headline: String = "Turn a song into a finished video.",
         benefit: String = "Reads your track and plans shots to the beat.",
         state: InstalledPluginRecord.State = .loaded
@@ -133,18 +135,18 @@ struct PluginPickerModelTests {
     /// A newer, installable catalog build over the installed one → an Update is offered.
     @Test func newerCatalogVersionOffersUpdate() {
         let rows = PluginManager.buildRows(
-            installed: [record(version: "0.0.1")], catalog: [entry(version: "0.0.2")],
+            installed: [record(version: "0.6.0")], catalog: [entry(version: "0.6.1")],
             activePluginName: "musicvideo", appVersion: Self.app)
         guard case .installed(_, let update) = status(of: rows, id: "musicvideo") else {
             Issue.record("expected .installed"); return
         }
-        #expect(update?.version == "0.0.2")
+        #expect(update?.version == "0.6.1")
     }
 
     /// A same-or-older catalog version never offers an update.
     @Test func sameCatalogVersionOffersNoUpdate() {
         let rows = PluginManager.buildRows(
-            installed: [record(version: "0.0.2")], catalog: [entry(version: "0.0.2")],
+            installed: [record(version: "0.6.1")], catalog: [entry(version: "0.6.1")],
             activePluginName: nil, appVersion: Self.app)
         guard case .installed(_, let update) = status(of: rows, id: "musicvideo") else {
             Issue.record("expected .installed"); return

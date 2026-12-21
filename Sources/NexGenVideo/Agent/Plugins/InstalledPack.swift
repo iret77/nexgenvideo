@@ -8,6 +8,7 @@ import NexGenEngine
 struct InstalledPack: Identifiable, Equatable {
     /// The pack's `name` — the `activePlugin` string persisted per project.
     let name: String
+    let version: String
     let displayName: String
     let tagline: String?
     /// A bold one-line pitch for the card (nil → fall back to `tagline`).
@@ -23,6 +24,7 @@ struct InstalledPack: Identifiable, Equatable {
 
     init(_ pack: Pack) {
         self.name = pack.name
+        self.version = pack.version
         self.displayName = pack.manifest.displayName
         self.tagline = pack.manifest.tagline.isEmpty ? nil : pack.manifest.tagline
         self.headline = pack.manifest.headline.isEmpty ? nil : pack.manifest.headline

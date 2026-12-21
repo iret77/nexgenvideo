@@ -18,21 +18,54 @@ struct NewProjectFormatTests {
     }
 
     @Test func catalogOnlyOffersNewestCompatibleVersionForEachID() {
-        let music = entry("musicvideo")
+        let music = entry("musicvideo", version: "0.6.0", contract: EngineContract.current)
         let trailer = entry("trailer", contract: EngineContract.current)
         let choices = NewProjectFormat.options(loaded: [], catalog: [
             trailer, entry("musicvideo", version: "0.4.0"), music,
-            entry("musicvideo", version: "0.6.0", contract: EngineContract.current + 1)
+            entry("musicvideo", version: "0.7.0", contract: EngineContract.current + 1)
         ], appVersion: "1.6.0")
         #expect(choices == [.generic, .catalog(music), .catalog(trailer)])
         #expect(choices.map(\.id) == [nil, "musicvideo", "trailer"])
+    }
+
+    private struct LegacyMusicVideo: Pack {
+        let name = "musicvideo"
+        let version = "0.5.8"
+        let manifest = MusicvideoPack().manifest
+        let starters: [PackStarter] = []
+        func register(_ registry: EngineRegistry) {}
+    }
+
+    @MainActor
+    @Test func unsupportedMusicVideoCannotBeOfferedOrFetched() async throws {
+        let old = entry("musicvideo")
+        let trailer = entry("trailer")
+        let blocked = [old, entry("musicvideo", version: "0.5.9", contract: EngineContract.current),
+                       entry("musicvideo", version: "0.6.0"),
+                       entry("musicvideo", version: "0.6.0", contract: 11)]
+        #expect(NewProjectFormat.options(loaded: [], catalog: [old], appVersion: "1.6.0") == [.generic])
+        let choices = NewProjectFormat.options(loaded: [InstalledPack(LegacyMusicVideo())],
+            catalog: blocked + [trailer], appVersion: "1.6.0")
+        #expect(choices == [.generic, .catalog(trailer)])
+        for candidate in blocked {
+            #expect(PluginManager.installableEntry(candidate, appVersion: "1.6.0") == nil)
+            do {
+                try await PluginInstaller.install(candidate, appVersion: "1.6.0") { _ in
+                    Issue.record("An unsupported catalog entry reached the downloader")
+                    return Data()
+                }
+                Issue.record("An unsupported pack was installed")
+            } catch PluginInstaller.InstallError.gate(let reason) {
+                #expect(!reason.reason.isEmpty)
+            }
+        }
     }
 
     @Test func loadedPackWinsWithoutHidingOtherCatalogIDs() {
         let loaded = InstalledPack(MusicvideoPack())
         let trailer = entry("trailer")
         let choices = NewProjectFormat.options(
-            loaded: [loaded], catalog: [entry("musicvideo", version: "0.7.0"), trailer], appVersion: "1.6.0"
+            loaded: [loaded], catalog: [entry("musicvideo", version: "0.7.0", contract: EngineContract.current), trailer], appVersion: "1.6.0"
         )
         #expect(choices == [.generic, .loaded(loaded), .catalog(trailer)])
     }
@@ -75,9 +108,9 @@ struct NewProjectFormatTests {
         #expect(choices == [.generic])
     }
 
-    @Test func offlineKeepsLoadedPacksAndSkipsAnEmptyChooser() {
+    @Test func offlineKeepsGenericAndLoadedPacks() {
         let loaded = InstalledPack(MusicvideoPack())
         #expect(NewProjectFormat.options(loaded: [loaded], catalog: nil, appVersion: "1.6.0") == [.generic, .loaded(loaded)])
-        #expect(NewProjectFormat.options(loaded: [], catalog: nil, appVersion: "1.6.0").isEmpty)
+        #expect(NewProjectFormat.options(loaded: [], catalog: nil, appVersion: "1.6.0") == [.generic])
     }
 }

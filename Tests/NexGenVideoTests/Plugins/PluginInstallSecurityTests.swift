@@ -69,7 +69,7 @@ struct PluginInstallSecurityTests {
     }
 
     @MainActor
-    @Test func localImportRejectsRemoteURLsSymlinksAndMalformedMetadata() throws {
+    @Test func localImportRejectsRemoteURLsSymlinksAndMalformedMetadata() async throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let source = root.appendingPathComponent("pack.ngvpack", isDirectory: true)
@@ -79,21 +79,65 @@ struct PluginInstallSecurityTests {
         try fm.createSymbolicLink(atPath: alias.path, withDestinationPath: source.path)
         for url in [URL(string: "https://example.com/pack.ngvpack")!, alias] {
             do {
-                _ = try PluginInstaller.installLocal(at: url)
+                _ = try await PluginInstaller.installLocal(at: url)
                 Issue.record("A remote URL or symlink was admitted as a local pack")
             } catch let error as PluginInstaller.InstallError {
                 guard case .unpack(let reason) = error else {
                     Issue.record("The source was not rejected before staging"); continue
                 }
-                #expect(reason == "choose a .ngvpack bundle from disk")
+                #expect(reason.contains(".ngvpack"))
             }
         }
         do {
-            _ = try PluginInstaller.installLocal(at: source)
+            _ = try await PluginInstaller.installLocal(at: source)
             Issue.record("Missing pack metadata was admitted")
         } catch let error as PluginInstaller.InstallError {
             guard case .gate(.malformedMetadata(_)) = error else {
                 Issue.record("Missing metadata did not fail its structural gate"); return
+            }
+        }
+    }
+
+    @MainActor
+    @Test(arguments: [0, 1, 2, 3])
+    func localArchiveRequiresOneBundleAndUsesTheLocalGate(count: Int) async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let input = root.appendingPathComponent("input", isDirectory: true)
+        try fm.createDirectory(at: input, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        try Data("readme".utf8).write(to: input.appendingPathComponent("ReadMe.txt"))
+        let plist: [String: Any] = [
+            PluginBundleInfo.Key.id: "musicvideo", PluginBundleInfo.Key.version: "0.5.8",
+            PluginBundleInfo.Key.projectSchema: "musicvideo/2.0.0", PluginBundleInfo.Key.minAppVersion: "1.5.8",
+            PluginBundleInfo.Key.engineContract: 12, PluginBundleInfo.Key.principalClass: "MusicvideoPackEntry"
+        ]
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        for index in 0..<count {
+            let folder = count == 3 && index > 0 ? input.appendingPathComponent("nested") : input
+            let contents = folder.appendingPathComponent("pack\(index).ngvpack/Contents", isDirectory: true)
+            try fm.createDirectory(at: contents, withIntermediateDirectories: true)
+            try data.write(to: contents.appendingPathComponent("Info.plist"))
+        }
+        let archive = root.appendingPathComponent("musicvideo.ngvpack.zip")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        process.arguments = ["-c", "-k", input.path, archive.path]
+        try process.runCoordinated()
+        process.waitUntilExit()
+        try #require(process.terminationStatus == 0)
+
+        var sources = [archive]
+        if count == 1 { sources.append(input.appendingPathComponent("pack0.ngvpack")) }
+        for source in sources {
+            do {
+                try await PluginInstaller.installLocal(at: source, appVersion: "1.6.0")
+                Issue.record("An invalid archive or unsupported local pack was installed")
+            } catch PluginInstaller.InstallError.unpack(let detail) {
+                #expect(count != 1 && detail.contains("exactly one .ngvpack"))
+            } catch PluginInstaller.InstallError.gate(let reason) {
+                #expect(count == 1)
+                #expect(reason == .requiresPackVersion(name: "Music Video", minimum: "0.6.0"))
             }
         }
     }

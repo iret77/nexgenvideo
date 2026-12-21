@@ -17,8 +17,7 @@ enum NewProjectFormat: Identifiable, Equatable {
     static func options(
         loaded: [InstalledPack], catalog: [PluginCatalog.Entry]?, appVersion: String?
     ) -> [Self] {
-        // Only a failed fetch with no loaded packs goes straight to the Generic save panel.
-        guard catalog != nil || !loaded.isEmpty else { return [] }
+        let loaded = loaded.filter { PluginGate.packVersionCheck(id: $0.name, version: $0.version) == nil }
         let loadedIDs = Set(loaded.map(\.name))
         let available = PluginManager.selectCompatiblePerPack(
             catalog ?? [], appVersion: appVersion, includeUnavailable: false
@@ -97,10 +96,6 @@ struct NewProjectFormatSheet: View {
             let choices = NewProjectFormat.options(
                 loaded: InstalledPack.all, catalog: try? result.get().plugins, appVersion: AppVersion.marketing
             )
-            if choices.isEmpty {
-                finish(create: true)
-                return
-            }
             options = choices
             loading = false
         }

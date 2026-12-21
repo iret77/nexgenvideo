@@ -366,6 +366,32 @@ struct ProjectPackBindingTests {
         )
     }
 
+    @Test func unsupportedPinStaysIntactAndHasACurrentSchemaMigration() throws {
+        let project = try directory()
+        defer { try? FileManager.default.removeItem(at: project) }
+        let source = try #require(ProjectPackBinding(
+            id: "musicvideo", version: "0.5.8", projectSchema: "musicvideo/2.0.0"
+        ))
+        try ProjectPluginSettings.setActivePlugin(source, projectURL: project)
+        guard case .incompatible(let id, let reason) = ProjectPackGate.evaluate(projectURL: project) else {
+            Issue.record("A blocked pin must never open or prompt for installation of the pinned version")
+            return
+        }
+        #expect(id == source.id)
+        #expect(reason.contains("Music Video 0.6.0 or later"))
+        #expect(ProjectPluginSettings.bindingResolution(projectURL: project) == .bound(source))
+        let target = try CurrentMusicvideoFixture.binding
+        let registry = EngineRegistry()
+        MusicvideoPack().register(registry)
+        let migration = registry.projectSchemaMigrations.contains {
+            $0.from == source.projectSchema && $0.to == target.projectSchema
+        }
+        #expect(ProjectPackMigration.compatibleUpgradeKind(
+            source: source, target: target, targetMigratesFrom: [source.projectSchema],
+            hasRuntimeMigration: migration
+        ) == .schemaMigration)
+    }
+
     @Test func newerSameSchemaIsACompatibleVersionOnlyUpgrade() throws {
         let source = try #require(ProjectPackBinding(
             id: "musicvideo",

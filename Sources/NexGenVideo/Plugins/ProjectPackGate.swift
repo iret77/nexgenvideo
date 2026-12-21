@@ -285,6 +285,9 @@ enum ProjectPackGate {
     private static func require(
         binding: ProjectPackBinding
     ) -> Requirement {
+        if let blocked = PluginGate.packVersionCheck(id: binding.id, version: binding.version) {
+            return .incompatible(id: binding.id, reason: blocked.reason)
+        }
         if PluginLoader.liveBinding(id: binding.id) == binding {
             return .satisfied
         }

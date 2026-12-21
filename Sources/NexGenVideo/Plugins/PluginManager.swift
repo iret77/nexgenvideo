@@ -299,15 +299,15 @@ final class PluginManager {
         return .available(entry)
     }
 
-    nonisolated private static func catalogIncompatibility(
+    nonisolated static func catalogIncompatibility(
         _ entry: PluginCatalog.Entry, appVersion: String?
     ) -> PluginIncompatibility? {
         guard PluginPaths.isValidID(entry.id), PluginPaths.isValidVersion(entry.version),
               PluginInstaller.isHTTPS(entry.url) else {
             return .malformedMetadata("invalid catalog entry")
         }
-        return PluginGate.versionCheck(minAppVersion: entry.minAppVersion, appVersion: appVersion)
-            ?? entry.engineContract.flatMap { PluginGate.contractCheck(packContract: $0) }
+        return PluginGate.compatibility(id: entry.id, version: entry.version, minAppVersion: entry.minAppVersion,
+                                        appVersion: appVersion, engineContract: entry.engineContract)
     }
 
     /// The catalog entry, but only when it's installable on this app version.

@@ -795,6 +795,9 @@ final class AppState {
                 )
                 return false
             }
+            if PluginGate.packVersionCheck(id: source.id, version: source.version) != nil {
+                return resolveProjectVersionConflict(required: source, projectURL: projectURL)
+            }
             guard confirm(
                 message: "Install a compatible “\(id)” format pack",
                 informative: "\(reason) NexGenVideo will install the compatible pack. "
@@ -824,6 +827,7 @@ final class AppState {
             return false
         }
         let active = PluginLoader.liveBinding(id: source.id)
+        let canOpenPinned = PluginGate.packVersionCheck(id: source.id, version: source.version) == nil
         if ProjectIdentity.existingKey(for: projectURL) != nil,
            let offer = ProjectPackMigration.liveUpgradeOffer(source: source) {
             let lease: ProductionUpgradeLease?
@@ -846,7 +850,7 @@ final class AppState {
                     + (reset.map { "\n\n" + $0.explanation } ?? "")
             )
             alert.addButton(withTitle: "Update and Open")
-            alert.addButton(withTitle: "Open with \(source.version)")
+            if canOpenPinned { alert.addButton(withTitle: "Open with \(source.version)") }
             alert.addButton(withTitle: "Cancel")
             switch alert.runModal() {
             case .alertFirstButtonReturn:
@@ -866,7 +870,7 @@ final class AppState {
                     NSAlert(error: error).runModal()
                     return false
                 }
-            case .alertSecondButtonReturn:
+            case .alertSecondButtonReturn where canOpenPinned:
                 restartAndContinue(
                     with: source,
                     intent: .openProject(projectURL)
@@ -922,11 +926,14 @@ final class AppState {
     ) -> PendingUpgradeRestartCopy {
         let projectName = projectName(projectURL)
         let packName = packDisplayName(request.target)
+        let cancellation = PluginGate.packVersionCheck(id: request.source.id, version: request.source.version) == nil
+            ? "return to \(request.source.version)"
+            : "return to \(request.source.version) and keep the project closed"
         return PendingUpgradeRestartCopy(
             title: "Finish upgrading “\(projectName)”",
             informative: "“\(projectName)” is upgrading \(packName) "
                 + "\(request.source.version) to \(request.target.version). Restart to load "
-                + "\(request.target.version), or cancel to return to \(request.source.version). "
+                + "\(request.target.version), or cancel to \(cancellation). "
                 + "The saved project remains unchanged until you save."
         )
     }
@@ -1037,6 +1044,11 @@ final class AppState {
         source: ProjectPackBinding
     ) -> Bool {
         ProjectPackMigration.cancel(projectURL: projectURL)
+        if let blocked = PluginGate.packVersionCheck(id: source.id, version: source.version) {
+            notify(message: "The project upgrade was cancelled",
+                   informative: "\(blocked.reason) The saved project is unchanged.")
+            return false
+        }
         switch ProjectPackGate.evaluate(projectURL: projectURL) {
         case .satisfied:
             return true
@@ -1228,6 +1240,11 @@ final class AppState {
         projectURL: URL
     ) {
         let projectName = Self.projectName(projectURL)
+        if let blocked = PluginGate.packVersionCheck(id: required.id, version: required.version) {
+            notify(message: "“\(projectName)” needs a compatible format pack",
+                   informative: "\(blocked.reason) Choose File → Install Format Pack… to install the pack, then reopen the project.")
+            return
+        }
         let packName = Self.packDisplayName(required)
         let informative: String
         let action: String

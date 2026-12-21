@@ -102,6 +102,7 @@ enum PluginIncompatibility: Equatable {
     case malformedMetadata(String)
     /// `NGVMinAppVersion` is newer than the running app.
     case requiresAppVersion(String)
+    case requiresPackVersion(name: String, minimum: String)
     /// Code signature missing, invalid, or not from the host's Team ID.
     case untrustedSignature(String)
     /// The host supplied non-semantic marketing-version metadata.
@@ -115,6 +116,8 @@ enum PluginIncompatibility: Equatable {
             return "Damaged pack — \(detail)."
         case .requiresAppVersion(let min):
             return "Requires NexGenVideo \(min) or newer."
+        case .requiresPackVersion(let name, let minimum):
+            return "This version of NexGenVideo requires \(name) \(minimum) or later."
         case .untrustedSignature(let detail):
             return "Signature check failed — \(detail)."
         case .invalidHostVersion:
@@ -129,6 +132,32 @@ enum PluginIncompatibility: Equatable {
 /// in `PluginSignature`). Returns the blocking reason, or nil when the pack
 /// clears these checks.
 enum PluginGate {
+    private static let minimums: [String: (name: String, version: String, contract: Int)] = [
+        "musicvideo": ("Music Video", HostWorkflowKey.musicvideoV2Version, HostWorkflowKey.musicvideoV2EngineContract)
+    ]
+
+    static func packVersionCheck(id: String, version: String) -> PluginIncompatibility? {
+        guard let minimum = minimums[id] else { return nil }
+        guard let actual = SemanticVersion(version), let floor = SemanticVersion(minimum.version),
+              actual >= floor else {
+            return .requiresPackVersion(name: minimum.name, minimum: minimum.version)
+        }
+        return nil
+    }
+
+    static func compatibility(
+        id: String, version: String, minAppVersion: String, appVersion: String?, engineContract: Int?
+    ) -> PluginIncompatibility? {
+        if let reason = versionCheck(minAppVersion: minAppVersion, appVersion: appVersion)
+            ?? packVersionCheck(id: id, version: version) {
+            return reason
+        }
+        if let minimum = minimums[id], (engineContract ?? 0) < minimum.contract {
+            return .requiresEngineContract(pack: engineContract ?? 0, app: EngineContract.current)
+        }
+        return engineContract.flatMap { contractCheck(packContract: $0) }
+    }
+
     static func evaluate(info: PluginBundleInfo, appVersion: String?) -> PluginIncompatibility? {
         guard PluginPaths.isValidID(info.id) else {
             return .malformedMetadata("missing or invalid pack id")
@@ -147,12 +176,8 @@ enum PluginGate {
         guard !info.principalClass.isEmpty else {
             return .malformedMetadata("no entry point declared")
         }
-        // Version first: when the app is simply too old, "Requires NexGenVideo X" is the more
-        // actionable reason than the contract mismatch that follows from it.
-        if let reason = versionCheck(minAppVersion: info.minAppVersion, appVersion: appVersion) {
-            return reason
-        }
-        return contractCheck(packContract: info.engineContract)
+        return compatibility(id: info.id, version: info.version, minAppVersion: info.minAppVersion,
+                             appVersion: appVersion, engineContract: info.engineContract)
     }
 
     /// The binary-contract axis. Only the host's explicit inclusive compatibility range is accepted.

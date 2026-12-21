@@ -11,7 +11,7 @@ struct PluginEngineContractTests {
     /// A well-formed pack plist; `contract` omitted entirely when nil (the in-the-wild case).
     private func info(contract: Int?, minApp: String = "0.1.0") -> PluginBundleInfo {
         var plist: [String: Any] = [
-            PluginBundleInfo.Key.id: "musicvideo",
+            PluginBundleInfo.Key.id: "example",
             PluginBundleInfo.Key.version: "0.0.4",
             PluginBundleInfo.Key.minAppVersion: minApp,
             PluginBundleInfo.Key.principalClass: "MusicvideoPackEntry",
@@ -128,7 +128,7 @@ struct PluginEngineContractTests {
         try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: contents.deletingLastPathComponent()) }
         let plist: [String: Any] = [
-            PluginBundleInfo.Key.id: "musicvideo",
+            PluginBundleInfo.Key.id: "example",
             PluginBundleInfo.Key.version: "0.0.4",
             PluginBundleInfo.Key.minAppVersion: "0.1.0",
             PluginBundleInfo.Key.principalClass: "MusicvideoPackEntry",

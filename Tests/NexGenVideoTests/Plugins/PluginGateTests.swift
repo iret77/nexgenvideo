@@ -45,7 +45,7 @@ struct PluginGateTests {
 
     /// Stamped with the CURRENT engine contract so these cases exercise the version/metadata axes
     /// alone — the contract axis has its own suite (`PluginEngineContractTests`).
-    private func info(id: String = "musicvideo", version: String = "0.0.1",
+    private func info(id: String = "musicvideo", version: String = "0.6.0",
                       minApp: String = "0.1.0", principal: String = "MusicvideoPackEntry") -> PluginBundleInfo {
         PluginBundleInfo(plist: [
             PluginBundleInfo.Key.id: id,
@@ -66,6 +66,15 @@ struct PluginGateTests {
     @Test func blocksWhenAppTooOld() {
         #expect(PluginGate.evaluate(info: info(minApp: "0.5.0"), appVersion: "0.4.1")
                 == .requiresAppVersion("0.5.0"))
+    }
+
+    @Test func workflowMinimumIsIndependentOfBinaryCompatibility() {
+        for version in ["0.5.8", "0.5.9", "0.5.100"] {
+            #expect(PluginGate.evaluate(info: info(version: version), appVersion: "1.6.0")
+                    == .requiresPackVersion(name: "Music Video", minimum: "0.6.0"))
+        }
+        #expect(PluginGate.evaluate(info: info(version: "0.6.0"), appVersion: "1.6.0") == nil)
+        #expect(PluginGate.evaluate(info: info(id: "trailer", version: "0.5.8"), appVersion: "1.6.0") == nil)
     }
 
     @Test func devBuildWithoutVersionIsAlwaysCompatible() {
@@ -147,7 +156,7 @@ struct PluginGateTests {
         defer { try? FileManager.default.removeItem(at: tmp.deletingLastPathComponent()) }
         let plist: [String: Any] = [
             PluginBundleInfo.Key.id: "musicvideo",
-            PluginBundleInfo.Key.version: "0.0.1",
+            PluginBundleInfo.Key.version: "0.6.0",
             PluginBundleInfo.Key.minAppVersion: "0.1.0",
             PluginBundleInfo.Key.principalClass: "MusicvideoPackEntry",
             PluginBundleInfo.Key.engineContract: EngineContract.current,
@@ -160,7 +169,7 @@ struct PluginGateTests {
         let bundleURL = tmp.deletingLastPathComponent()
         let read = try #require(PluginBundleInfo(bundleURL: bundleURL))
         #expect(read.id == "musicvideo")
-        #expect(read.version == "0.0.1")
+        #expect(read.version == "0.6.0")
         #expect(read.projectSchema == "musicvideo/legacy")
         #expect(read.minAppVersion == "0.1.0")
         #expect(read.principalClass == "MusicvideoPackEntry")
