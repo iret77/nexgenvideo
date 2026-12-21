@@ -268,7 +268,7 @@ enum PromptCompiler {
         }
         if case .image = modality, shotId == "none", let referencePlan {
             guard referencePlan.isExecutable else { throw ToolError("The reference plan of this image is not executable.") }
-            imageContext = referencePlan.bindings.isEmpty ? nil : PromptComposer.ImageContext(references: referencePlan.bindings)
+            imageContext = PromptComposer.ImageContext(references: referencePlan.bindings, isSketch: true)
         } else if case .image = modality,
            let plan = try await currentFrameReferencePlan(
                editor: editor,

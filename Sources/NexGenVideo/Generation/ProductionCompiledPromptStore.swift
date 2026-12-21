@@ -38,15 +38,15 @@ enum ProductionCompiledPromptStore {
         return try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes])
     }
 
-    /// An image compile's input without its reference hints, which follow the reference limit of the model it ran on.
+    /// A sketch compile's input without its reference text, which follows the reference limit of the model it ran on.
     static func imageIRWithoutReferences(_ data: Data) throws -> Data {
         var payload = try JSONDecoder().decode(ImageIR.self, from: data).payload
-        payload.multiRefHints = []
+        payload.directives.removeAll { $0.hasPrefix(PromptComposer.sketchReferencePrefix) }
         return try imageIR(payload: payload)
     }
 
-    static func imageReferenceHints(_ data: Data) throws -> [String] {
-        try JSONDecoder().decode(ImageIR.self, from: data).multiRefHints
+    static func imageReferenceText(_ data: Data) throws -> String {
+        try JSONDecoder().decode(ImageIR.self, from: data).directives.last { $0.hasPrefix(PromptComposer.sketchReferencePrefix) } ?? ""
     }
 
     /// The compile identity of a 3.6.0 video prompt's projection: the fields its record keeps

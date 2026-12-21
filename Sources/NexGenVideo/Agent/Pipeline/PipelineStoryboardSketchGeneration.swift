@@ -18,6 +18,8 @@ enum PipelineStoryboardSketchGeneration {
         var modelSource: PipelineStoryboardSketchModel.Source? = nil
         var references: [FrameReferenceBindingV1]? = nil
         var predecessorMomentIDs: [String]? = nil
+        /// Who an otherwise ambiguous pronoun means, by pronoun.
+        var pronounCharacters: [String: String]? = nil
     }
 
     struct Compilation {
@@ -34,6 +36,7 @@ enum PipelineStoryboardSketchGeneration {
         let context: StoryboardSketchContext.Moment
         let references: [FrameReferenceBindingV1]
         let look: String
+        let pronounCharacters: [String: String]
     }
 
     struct GenerationReceipt: Codable, Sendable, Equatable {
@@ -51,16 +54,17 @@ enum PipelineStoryboardSketchGeneration {
     }
 
     static func momentPlan(shotID: String, momentID: String, expectedFingerprint: String,
-                           editor: EditorViewModel) throws -> MomentPlan {
+                           pronounCharacters: [String: String] = [:], editor: EditorViewModel) throws -> MomentPlan {
         let access = try access(editor: editor)
         let board = try PlanningWriterIO.sketchedStoryboard(dataRoot: access.dataRoot)
         guard board.fingerprint == expectedFingerprint else { throw changed() }
         try PipelineStoryboardSketchAssignments.requireGeneratedReplacement(board, momentID: momentID)
-        return try momentPlan(shotID: shotID, momentID: momentID, board: board, dataRoot: access.dataRoot)
+        return try momentPlan(shotID: shotID, momentID: momentID, pronounCharacters: pronounCharacters, board: board,
+            dataRoot: access.dataRoot)
     }
 
-    private static func momentPlan(shotID: String, momentID: String, board: StoryboardBundleSnapshot,
-                                   dataRoot: URL) throws -> MomentPlan {
+    private static func momentPlan(shotID: String, momentID: String, pronounCharacters: [String: String],
+                                   board: StoryboardBundleSnapshot, dataRoot: URL) throws -> MomentPlan {
         guard let shot = board.timing.shots.first(where: { $0.id == shotID }),
               let moment = shot.moments.first(where: { $0.id == momentID }) else { throw changed() }
         let bible = try loadBible(dataRoot: dataRoot)
@@ -73,10 +77,11 @@ enum PipelineStoryboardSketchGeneration {
         let moments: [StoryboardSketchContext.Moment]
         if continuity.isEnforced, let rows = try PipelineContinuityStore.context(board: board, dataRoot: dataRoot).moments {
             moments = StoryboardSketchContext.moments(storyboard: board.storyboard, timing: board.timing, script: script,
-                entities: entities, rows: rows, variantIDs: variantIDs)
+                entities: entities, rows: rows, variantIDs: variantIDs, meant: [momentID: pronounCharacters])
         } else {
             moments = StoryboardSketchContext.moments(storyboard: board.storyboard, timing: board.timing, script: script,
-                entities: entities, variantIDs: variantIDs, planned: try plannedSubjects(board: board, dataRoot: dataRoot))
+                entities: entities, variantIDs: variantIDs, planned: try plannedSubjects(board: board, dataRoot: dataRoot),
+                meant: [momentID: pronounCharacters])
         }
         guard var context = moments.first(where: { $0.momentID == momentID }) else { throw changed() }
         context.stateText = continuity.stateText
@@ -86,12 +91,19 @@ enum PipelineStoryboardSketchGeneration {
         }
         if bible != nil, !context.issues.isEmpty {
             throw GateBlocked("This sketch cannot be compiled yet. " + context.issues.joined(separator: " ")
-                + " Correct that Storyboard moment, then compile it again.")
+                + " For a pronoun, pass pronoun_characters with the Bible id of the character meant; otherwise correct that Storyboard moment.")
         }
+        let contradictions = StoryboardSketchContext.contradictions(context)
+        guard contradictions.isEmpty else {
+            throw GateBlocked("The moment shows what the Bible excludes. " + contradictions.joined(separator: "; ")
+                + ". Ask the user which one is right before compiling.")
+        }
+        let excluded = StoryboardSketchContext.exclusions(context)
+        if !excluded.isEmpty { context.notes.append("Bible exclusions are not part of the image prompt; check them in the result: " + excluded.joined(separator: "; ") + ".") }
         let previous = try previousSketches(context, board: board)
         return MomentPlan(board: board, shot: shot, moment: moment, context: context,
             references: try StoryboardSketchReferences.wanted(context, previous: previous, dataRoot: dataRoot),
-            look: try projectLook(bible: bible, dataRoot: dataRoot))
+            look: try projectLook(bible: bible, dataRoot: dataRoot), pronounCharacters: pronounCharacters)
     }
 
     /// The accepted sketches this moment continues. An open one blocks the moment, so it can never be sent before them.
@@ -162,7 +174,8 @@ enum PipelineStoryboardSketchGeneration {
             workflow: access.workflow, shotID: plan.shot.id, momentID: plan.moment.id,
             intentSHA256: FileDigest.sha256(of: Data(plan.moment.intent.utf8)), framingSHA256: try plan.shot.framing.fingerprint(),
             script: script, compiled: record, modelID: model.id, modelSource: source, references: plan.references,
-            predecessorMomentIDs: plan.context.predecessors.map(\.momentID))
+            predecessorMomentIDs: plan.context.predecessors.map(\.momentID),
+            pronounCharacters: plan.pronounCharacters.isEmpty ? nil : plan.pronounCharacters)
         let bytes = try PlanningWriterIO.json(selection)
         let identity = FileDigest.sha256(of: bytes)
         let path = "storyboard/sketch-compilations/\(identity).v1.json"
@@ -178,7 +191,7 @@ enum PipelineStoryboardSketchGeneration {
             role: "host.storyboard-sketch-compilation", bytes: bytes), plan: references)
     }
 
-    /// Full Bible text first; shorter wording only when the model's prompt limit or a contradiction check rejects it.
+    /// Full Bible text first; shorter wording only when the model's prompt limit rejects it.
     private static func compiledImage(_ plan: MomentPlan, references: FrameReferencePlanV1, model: ImageModelConfig, dataRoot: URL,
                                       editor: EditorViewModel, catalog: ModelCatalog) async throws -> CompiledPrompt {
         let style = try ProductionStyleStoreV1.load(dataRoot: dataRoot)
@@ -192,22 +205,14 @@ enum PipelineStoryboardSketchGeneration {
                 return try await PromptCompiler.compile(intent: plan.moment.intent, modelId: model.id, modality: .image,
                     editor: editor,
                     setting: StoryboardSketchContext.setting(plan.context, framing: plan.shot.framing, look: statedLook, detail: detail),
-                    style: resolved.isEmpty ? plan.look : "",
+                    style: resolved.isEmpty ? StoryboardSketchContext.shortened(plan.look, detail: detail) : "",
                     medium: "Storyboard sketch, simply rendered in the project's own look.",
                     shotId: "none", modelCatalog: catalog, referencePlan: references)
-            } catch let error as PromptComposer.ComposeError where detail != .minimal && acceptsShorterText(error) {
+            } catch PromptComposer.ComposeError.tooLong(_, _, _) where detail != .minimal {
                 continue
             }
         }
         throw changed()
-    }
-
-    nonisolated private static func acceptsShorterText(_ error: PromptComposer.ComposeError) -> Bool {
-        switch error {
-        case .tooLong: true
-        case .lintBlocked(let code, _): code == "CONTRADICTORY_DIRECTIVES"
-        case .emptyIntent: false
-        }
     }
 
     /// The host record behind a sketch request. Its model and references bind the request, not what the agent passes.
@@ -220,11 +225,8 @@ enum PipelineStoryboardSketchGeneration {
     static func requireCompileForGeneration(path: String, compiled: (text: String, token: String, binding: PromptBinding)?,
                                             modelID: String, plan: FrameReferencePlanV1?, editor: EditorViewModel) throws {
         let (selection, record) = try requireSelection(path: path, editor: editor)
+        try requireCurrentRequest(path: path, plan: plan, editor: editor)
         guard let compiled, let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
-              let wanted = selection.references, let plan,
-              plan == StoryboardSketchReferences.plan(shotID: selection.shotID, wanted: wanted, capacity: plan.maxReferenceImages),
-              try momentPlan(shotID: selection.shotID, momentID: selection.momentID,
-                  board: PlanningWriterIO.sketchedStoryboard(dataRoot: root), dataRoot: root).references == wanted,
               compiled.binding.projectKey == selection.projectKey, compiled.binding.shotId == "none",
               compiled.binding.styleFingerprint == record.binding.styleFingerprint,
               compiled.binding.compilerInputsSHA256 == record.binding.compilerInputsSHA256 else { throw changed() }
@@ -235,6 +237,22 @@ enum PipelineStoryboardSketchGeneration {
               actual.text == compiled.text, actual.modelID == modelID else { throw changed() }
     }
 
+    /// The request still matches its moment: no image chosen by the user since, and the same accepted references.
+    static func requireCurrentRequest(path: String, plan: FrameReferencePlanV1?, editor: EditorViewModel) throws {
+        let selection = try selection(path: path, editor: editor)
+        guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
+              let wanted = selection.references, let plan,
+              plan == StoryboardSketchReferences.plan(shotID: selection.shotID, wanted: wanted, capacity: plan.maxReferenceImages) else {
+            throw changed()
+        }
+        let board = try PlanningWriterIO.sketchedStoryboard(dataRoot: root)
+        try PipelineStoryboardSketchAssignments.requireGeneratedReplacement(board, momentID: selection.momentID)
+        guard try momentPlan(shotID: selection.shotID, momentID: selection.momentID,
+            pronounCharacters: selection.pronounCharacters ?? [:], board: board, dataRoot: root).references == wanted else {
+            throw GateBlocked("A reference of this sketch changed after it was prepared. Compile the moment again.")
+        }
+    }
+
     /// Another model may take fewer references, so its hints follow its own plan; every other compiler input stays equal.
     nonisolated private static func isSameRequest(_ desired: ProductionCompiledPromptStore.Record,
                                                   _ actual: ProductionCompiledPromptStore.Record,
@@ -242,7 +260,7 @@ enum PipelineStoryboardSketchGeneration {
         guard let plan else { return desired.sourceIR == actual.sourceIR }
         return try ProductionCompiledPromptStore.imageIRWithoutReferences(desired.sourceIR)
             == ProductionCompiledPromptStore.imageIRWithoutReferences(actual.sourceIR)
-            && ProductionCompiledPromptStore.imageReferenceHints(actual.sourceIR) == PromptComposer.frameReferenceHints(plan.bindings)
+            && ProductionCompiledPromptStore.imageReferenceText(actual.sourceIR) == PromptComposer.sketchReferenceText(plan.bindings)
     }
 
     nonisolated private static func submittedPlan(_ input: GenerationInput, selection: CompileSelection) throws -> FrameReferencePlanV1? {

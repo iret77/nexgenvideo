@@ -62,7 +62,8 @@ extension ToolExecutor {
         guard editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) == root else { throw ToolError("Open the Storyboard project first.") }
         try await awaitOfferedModels([(.generateImage, nil)])
         let plan = try PipelineStoryboardSketchGeneration.momentPlan(shotID: args.requireString("shot_id"),
-            momentID: args.requireString("moment_id"), expectedFingerprint: args.requireString("expected_fingerprint"), editor: editor)
+            momentID: args.requireString("moment_id"), expectedFingerprint: args.requireString("expected_fingerprint"),
+            pronounCharacters: args["pronoun_characters"] as? [String: String] ?? [:], editor: editor)
         let usesReferences = plan.references.contains { !$0.path.isEmpty }
         let index = ModelCatalogOverview.index(catalog: modelCatalog, activation: providerActivation())
         guard let choice = PipelineStoryboardSketchModel.choice(editor: editor, sessionID: origin.chatSessionID, dataRoot: root,

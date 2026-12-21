@@ -188,7 +188,7 @@ enum StoryboardSketchContext {
 
     /// Every moment in story order as its continuity row states it: the exact entity and state, never inferred from text.
     static func moments(storyboard: StoryboardV2, timing: StoryboardTimingV1, script: ScriptV1, entities: [Entity],
-                        rows: [ContinuityRowV1], variantIDs: Set<String> = []) -> [Moment] {
+                        rows: [ContinuityRowV1], variantIDs: Set<String> = [], meant: [String: [String: String]] = [:]) -> [Moment] {
         let lexicon = Lexicon(entities, variantIDs: variantIDs)
         let steps = Dictionary(storyboard.steps.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let known = Dictionary(entities.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -213,8 +213,25 @@ enum StoryboardSketchContext {
             for (pronouns, gender) in [(femininePronouns, Gender.feminine), (masculinePronouns, Gender.masculine)]
             where text.contains(where: { pronouns.contains($0) }) {
                 let fits = value.cast.filter { self.gender($0) == nil || self.gender($0) == gender }
-                if fits.count == 1 { value.pronouns[fits[0].id] = pronouns[0] }
-                if fits.isEmpty { value.notes.append("“\(pronouns[0])” matches no character of the moment's continuity row.") }
+                let position = words(slot.moment.intent).firstIndex { pronouns.contains($0) } ?? 0
+                let named = lexicon.mentions(in: slot.moment.intent).filter { mention in fits.contains { $0.id == mention.entity.id } }
+                let stepIDs = Set(slot.shot.stepIDs)
+                let action = storyboard.steps.filter { stepIDs.contains($0.id) }.map(\.action).joined(separator: " ")
+                let acting = lexicon.mentions(in: action).map(\.entity).filter { entity in fits.contains { $0.id == entity.id } }
+                if let id = meant[slot.moment.id]?[pronouns[0]] {
+                    if let entity = value.cast.first(where: { $0.id == id }) { value.pronouns[entity.id] = pronouns[0] }
+                    else { value.issues.append("“\(pronouns[0])” is set to \(id), which this moment does not show.") }
+                } else if let before = named.last(where: { $0.position < position }) {
+                    value.pronouns[before.entity.id] = pronouns[0]
+                } else if fits.count == 1 {
+                    value.pronouns[fits[0].id] = pronouns[0]
+                } else if acting.count == 1 {
+                    value.pronouns[acting[0].id] = pronouns[0]
+                } else if fits.isEmpty {
+                    value.notes.append("“\(pronouns[0])” matches no character of the moment's continuity row.")
+                } else {
+                    value.issues.append("“\(pronouns[0])” could be " + fits.map(\.name).joined(separator: " or ") + ".")
+                }
             }
             value.predecessors = predecessors(of: value, in: result, variantIDs: variantIDs)
             result.append(value)
@@ -224,7 +241,8 @@ enum StoryboardSketchContext {
 
     /// Every moment in story order, read from its text for a Storyboard without continuity rows. `planned` holds the approved shot plan's reference subjects by shot id.
     static func moments(storyboard: StoryboardV2, timing: StoryboardTimingV1, script: ScriptV1, entities: [Entity],
-                        variantIDs: Set<String> = [], planned: [String: [String]] = [:]) -> [Moment] {
+                        variantIDs: Set<String> = [], planned: [String: [String]] = [:],
+                        meant: [String: [String: String]] = [:]) -> [Moment] {
         let lexicon = Lexicon(entities, variantIDs: variantIDs)
         let steps = Dictionary(storyboard.steps.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let scenes = Dictionary(script.scenes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -243,7 +261,8 @@ enum StoryboardSketchContext {
             var value = Moment(shotID: item.shot.id, momentID: item.moment.id, sceneID: sceneID, text: item.text)
             let own = lexicon.mentions(in: value.text)
             let earlier = result.filter { $0.sceneID == sceneID }
-            resolveCast(&value, own: own, sources: sources, earlier: earlier)
+            resolveCast(&value, own: own, sources: sources, earlier: earlier, meant: meant[item.moment.id] ?? [:],
+                people: entities.filter(\.isPerson))
             let sceneText = scene.map { $0.title + ". " + $0.adaptation } ?? ""
             value.location = location(own: own.map(\.entity), sources: sources,
                 scene: lexicon.mentions(in: sceneText).map(\.entity), earlier: earlier, known: locations)
@@ -258,7 +277,8 @@ enum StoryboardSketchContext {
         return result
     }
 
-    private static func resolveCast(_ value: inout Moment, own: [Lexicon.Mention], sources: [[Entity]], earlier: [Moment]) {
+    private static func resolveCast(_ value: inout Moment, own: [Lexicon.Mention], sources: [[Entity]], earlier: [Moment],
+                                    meant: [String: String], people: [Entity]) {
         let named = own.filter { $0.entity.isPerson }
         var cast = named.map(\.entity)
         let earlierCast = earlier.last(where: { !$0.cast.isEmpty })?.cast ?? []
@@ -268,6 +288,13 @@ enum StoryboardSketchContext {
         for (pronouns, gender) in [(femininePronouns, Gender.feminine), (masculinePronouns, Gender.masculine)] {
             guard let position = text.firstIndex(where: { pronouns.contains($0) }) else { continue }
             usesPronoun = true
+            if let id = meant[pronouns[0]] {
+                if let entity = people.first(where: { $0.id == id }) {
+                    cast.append(entity)
+                    value.pronouns[id] = pronouns[0]
+                } else { value.issues.append("“\(pronouns[0])” is set to \(id), which is no Bible character.") }
+                continue
+            }
             let fits: (Entity) -> Bool = { self.gender($0) == nil || self.gender($0) == gender }
             if let antecedent = named.last(where: { $0.position < position && fits($0.entity) }) {
                 value.pronouns[antecedent.entity.id] = pronouns[0]
@@ -280,11 +307,11 @@ enum StoryboardSketchContext {
                 value.pronouns[candidates[0].id] = pronouns[0]
             } else if candidates.count > 1 {
                 value.issues.append("“\(pronouns[0])” could be " + candidates.map(\.name).joined(separator: " or ")
-                    + ". Name the character in the moment.")
+                    + ".")
             } else if let later = named.first(where: { fits($0.entity) }) {
                 value.pronouns[later.entity.id] = pronouns[0]
             } else {
-                value.issues.append("“\(pronouns[0])” names no Bible character. Name the character in the moment.")
+                value.issues.append("“\(pronouns[0])” names no Bible character.")
             }
         }
         if text.contains(where: { pluralPronouns.contains($0) }) {
@@ -292,7 +319,7 @@ enum StoryboardSketchContext {
             if cast.isEmpty {
                 let group = pools.first { !$0.isEmpty } ?? []
                 if group.isEmpty {
-                    value.issues.append("“they” names no Bible character. Name the characters in the moment.")
+                    value.issues.append("“they” names no Bible character.")
                 }
                 for entity in group { value.pronouns[entity.id] = pluralPronouns[0] }
                 cast = group
@@ -367,22 +394,64 @@ enum StoryboardSketchContext {
     }
 
     private static func description(_ entity: Entity, pronoun: String = "", detail: Detail) -> String {
-        var facts = [shortened(entity.appearance, detail: detail)]
-        if !entity.trait.isEmpty { facts.append(shortened(entity.trait, detail: detail)) }
+        func shown(_ text: String) -> String { shortened(clauses(text).shown.joined(separator: ", "), detail: detail) }
+        var facts = [shown(entity.appearance), shown(entity.trait)]
         if detail == .full {
-            facts += entity.attributes.keys.sorted().map { $0.replacingOccurrences(of: "_", with: " ") + " " + (entity.attributes[$0] ?? "") }
+            facts += entity.attributes.keys.sorted().map { $0.replacingOccurrences(of: "_", with: " ") + " " + shown(entity.attributes[$0] ?? "") }
         }
         return entity.name + pronoun + ": " + facts.filter { !$0.isEmpty }.joined(separator: "; ")
     }
 
-    private static func shortened(_ text: String, detail: Detail) -> String {
+    /// Bible exclusions such as “no gloves”. Image prompts state only what is shown, so these are named to the caller instead.
+    static func exclusions(_ moment: Moment) -> [String] {
+        (moment.cast + [moment.location].compactMap { $0 } + moment.props).flatMap { entity in
+            ([entity.appearance, entity.trait] + entity.attributes.keys.sorted().map { entity.attributes[$0] ?? "" })
+                .flatMap { clauses($0).excluded }.map { "\(entity.name): \($0)" }
+        }
+    }
+
+    /// Exclusions of a cast member that the moment's own words show.
+    static func contradictions(_ moment: Moment) -> [String] {
+        let names = moment.cast + moment.props
+        let statements = (moment.text + ". " + moment.stateText).components(separatedBy: CharacterSet(charactersIn: ".;,\n")).map(words)
+        return names.flatMap { entity -> [String] in
+            let subject = words(entity.name)
+            let excluded = ([entity.appearance, entity.trait] + Array(entity.attributes.values)).flatMap { clauses($0).excluded }
+            return excluded.filter { phrase in
+                let forbidden = words(phrase).filter { !negations.contains($0) && !articles.contains($0) }
+                return !forbidden.isEmpty && statements.contains { statement in
+                    let isSubject = contains(statement, subject)
+                        || moment.pronouns[entity.id].map { statement.contains($0) } == true
+                    return isSubject && contains(statement, forbidden) && negations.isDisjoint(with: statement)
+                }
+            }.map { "\(entity.name): the Bible says “\($0)”" }
+        }
+    }
+
+    private static func contains(_ words: [String], _ part: [String]) -> Bool {
+        guard !part.isEmpty, part.count <= words.count else { return false }
+        return (0...(words.count - part.count)).contains { Array(words[$0..<($0 + part.count)]) == part }
+    }
+
+    private static let negations: Set<String> = ["no", "not", "without", "never", "avoid"]
+
+    private static func clauses(_ text: String) -> (shown: [String], excluded: [String]) {
+        var shown: [String] = [], excluded: [String] = []
+        for clause in text.components(separatedBy: CharacterSet(charactersIn: ".,;\n")) {
+            let parts = clause.split(separator: " ").map(String.init)
+            let index = parts.firstIndex { negations.contains($0.lowercased()) } ?? parts.count
+            if index > 0 { shown.append(parts[..<index].joined(separator: " ")) }
+            if index < parts.count { excluded.append(parts[index...].joined(separator: " ")) }
+        }
+        return (shown, excluded)
+    }
+
+    static func shortened(_ text: String, detail: Detail) -> String {
         // A second style label would fail the prompt check.
         let plain = text.replacingOccurrences(of: "Style:", with: "style").trimmingCharacters(in: .whitespacesAndNewlines)
         guard let limit = detail.limit else { return plain }
-        let positive = plain.components(separatedBy: CharacterSet(charactersIn: ".,;\n")).compactMap { clause -> String? in
-            let kept = clause.split(separator: " ").prefix { !["no", "not", "without", "never", "avoid"].contains($0.lowercased()) }
-            return kept.isEmpty ? nil : kept.joined(separator: " ")
-        }
+        let positive = plain.components(separatedBy: CharacterSet(charactersIn: ".,;\n"))
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         var result = ""
         for clause in positive {
             let next = result.isEmpty ? clause : result + ", " + clause
@@ -433,7 +502,7 @@ enum StoryboardSketchReferences {
         for sketch in previous {
             add(.init(path: sketch.image.path, sha256: sketch.image.sha256, role: "previous sketch",
                 entityID: sketch.predecessor.momentID, viewID: "",
-                purpose: "keep props, positions, light and drawing consistent with it and show the new moment",
+                purpose: "keep its props, positions and light, show the new moment",
                 requirementIDs: [sketch.label], isRequired: false, priority: 2))
         }
         for prop in moment.props { try anchor(prop, purpose: "match this object", priority: 3) }

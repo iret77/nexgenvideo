@@ -1889,7 +1889,7 @@ extension ToolExecutor {
         let sketch = try storyboardSketchRequest(args, editor: editor)
         let requiredModel: ImageModelConfig?
         if let sketch {
-            requiredModel = try requiredSketchModel(sketch, requestedModelID: requestedModelID, editor: editor)
+            requiredModel = try requiredSketchModel(sketch, requestedModelID: requestedModelID, editor: editor, origin: origin)
         } else {
             requiredModel = try briefImageBinding.flatMap { binding in
                 try Self.requiredBriefImageModel(binding, requestedModelID: requestedModelID, catalog: self.modelCatalog.image)
@@ -2210,6 +2210,7 @@ extension ToolExecutor {
                         input.promptProjectKey = approvedPrompt?.binding.projectKey
                         input.promptShotFingerprint = approvedPrompt?.binding.shotFingerprint
                         input.frameReferencePlan = framePlan
+                        input.storyboardCompileReceipt = sketch?.path
                         input.numImages = numImages
                         input.imageBackground = background
                         input.imageOutputFormat = finalOutputFormat
@@ -2312,7 +2313,7 @@ extension ToolExecutor {
     /// The model the user chose, as recorded by the compile; an agent-supplied or meanwhile replaced model is refused.
     private func requiredSketchModel(
         _ sketch: (path: String, selection: PipelineStoryboardSketchGeneration.CompileSelection),
-        requestedModelID: String?, editor: EditorViewModel
+        requestedModelID: String?, editor: EditorViewModel, origin: ToolCallOrigin
     ) throws -> ImageModelConfig {
         guard let modelID = sketch.selection.modelID, let model = modelCatalog.image.first(where: { $0.id == modelID }) else {
             throw ToolError("The sketch's image model is no longer in the live catalog. Compile the moment again.")
@@ -2320,9 +2321,19 @@ extension ToolExecutor {
         if let requestedModelID, requestedModelID != modelID {
             throw PipelineStoryboardSketchModel.refusal(requested: requestedModelID, required: modelID)
         }
-        if sketch.selection.modelSource != .thisTime, let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
-            let index = ModelCatalogOverview.index(catalog: modelCatalog, activation: providerActivation())
-            let references = sketch.selection.references?.contains { !$0.path.isEmpty } == true
+        let index = ModelCatalogOverview.index(catalog: modelCatalog, activation: providerActivation())
+        let references = sketch.selection.references?.contains { !$0.path.isEmpty } == true
+        if sketch.selection.modelSource == .thisTime {
+            // One choice covers one sketch: this job reserves it, and its result uses it up.
+            var once: String?
+            for task in PipelineStoryboardSketchModel.tasks(references: references) where once == nil {
+                once = reserveOneTimeModelID(for: task, editor: editor, origin: origin)
+            }
+            guard let once, PipelineStoryboardSketchModel.isSameModel(once, modelID, index: index) else {
+                throw ToolError("The user's This Time Only model covers one sketch. Generate one sketch on its own; for the next one, "
+                    + "compile again after it finished, and the user is asked for a model.")
+            }
+        } else if let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
             guard let current = PipelineStoryboardSketchModel.standing(editor: editor, dataRoot: root, references: references,
                 catalog: modelCatalog), PipelineStoryboardSketchModel.isSameModel(current.modelID, modelID, index: index) else {
                 throw ToolError("The project's image model changed after this sketch was compiled. Compile the moment again.")

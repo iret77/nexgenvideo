@@ -42,7 +42,7 @@ struct StoryboardSketchRequestTests {
     }
 
     private func moments(_ beats: [Beat], bible: Bible, sceneText: String = "On Main Street",
-                         rows: [ContinuityRowV1]? = nil) -> [Context.Moment] {
+                         rows: [ContinuityRowV1]? = nil, meant: [String: [String: String]] = [:]) -> [Context.Moment] {
         let scenes = Array(Set(beats.map(\.scene))).sorted()
         let script = ScriptV1(header: header(), summary: "Story", scenes: scenes.map { scene in
             ScriptV1.Scene(id: scene, title: scene, adaptation: sceneText,
@@ -59,7 +59,7 @@ struct StoryboardSketchRequestTests {
             })
         let entities = Context.entities(bible)
         guard let rows else { return Context.moments(storyboard: board, timing: timing, script: script, entities: entities) }
-        return Context.moments(storyboard: board, timing: timing, script: script, entities: entities, rows: rows)
+        return Context.moments(storyboard: board, timing: timing, script: script, entities: entities, rows: rows, meant: meant)
     }
 
     private func moment(_ intent: String, action: String, composition: String = "centered", bible: Bible,
@@ -125,6 +125,26 @@ struct StoryboardSketchRequestTests {
         #expect(value.issues.contains { $0.contains("Main Street") && $0.contains("Saloon") })
     }
 
+    @Test func aContinuityRowWithTwoPossibleCharactersAsksWhoIsMeant() throws {
+        let both = try Bible(project: "demo", generated: "2026-12-21", generator: "test", characters: [
+            try .init(id: "ada", name: "Ada", visualPrompt: "old lady", referenceImages: ["a.png"]),
+            try .init(id: "bea", name: "Bea", visualPrompt: "young woman", referenceImages: ["b.png"]),
+        ])
+        let beats = [Beat(id: "m1", scene: "s1", action: "Ada meets Bea", intent: "She waves")]
+        let rows = [ContinuityRowV1(targetID: "m1", shows: [.init(kind: .character, entityID: "ada"), .init(kind: .character, entityID: "bea")])]
+        let open = try #require(moments(beats, bible: both, rows: rows).first)
+        #expect(open.issues.contains { $0.contains("Ada or Bea") })
+        let settled = try #require(moments(beats, bible: both, rows: rows, meant: ["m1": ["she": "bea"]]).first)
+        #expect(settled.issues.isEmpty)
+        #expect(settled.pronouns == ["bea": "she"])
+    }
+
+    @Test func aMomentThatShowsWhatTheBibleExcludesIsReported() throws {
+        let bible = try bible(rexAppearance: "brown cartoon dog, no gloves")
+        #expect(Context.contradictions(try moment("Rex wears gloves", action: "Rex waits", bible: bible)).count == 1)
+        #expect(Context.contradictions(try moment("Cleo wears gloves, Rex waits", action: "Rex waits", bible: bible)).isEmpty)
+    }
+
     // MARK: - Compiled prompt
 
     @Test func theCompiledPromptStatesCastAppearancePlaceEraAndLook() async throws {
@@ -140,6 +160,7 @@ struct StoryboardSketchRequestTests {
                          "flat 1960s television cartoon", "Storyboard sketch", "Cleo left of centre", "Image 1:"] {
             #expect(compiled.text.contains(expected), "\(expected)")
         }
+        #expect(!compiled.text.contains("illustration style"))
     }
 
     @Test func shorterWordingKeepsNamesAndDropsExclusions() throws {
@@ -147,7 +168,8 @@ struct StoryboardSketchRequestTests {
         let value = try moment("Rex waits", action: "Rex waits", bible: bible(rexAppearance: "brown cartoon dog, " + long))
         let framing = StoryboardTimingV1.FramingIntent(scale: "wide", composition: "centered", cameraView: "eye level")
         let full = Context.setting(value, framing: framing), compact = Context.setting(value, framing: framing, detail: .compact)
-        #expect(full.contains("no gloves"))
+        #expect(!full.contains("gloves"))
+        #expect(Context.exclusions(value) == ["Rex: no gloves"])
         #expect(compact.contains("Rex") && compact.contains("brown cartoon dog") && !compact.contains("gloves"))
         #expect(compact.count < full.count)
     }
@@ -230,6 +252,7 @@ struct StoryboardSketchRequestTests {
         let catalog = ModelCatalog()
         catalog.load(entries: try ["fal-ai/nano-banana-2", "fal-ai/nano-banana-2/edit", "fal-ai/nano-banana-pro/edit", "fal-ai/flux/schnell"]
             .map { id in try #require(FalModelRegistry.model(for: id)?.entry) })
+        catalog.applyDiscovered(FalModelRegistry.liveEntries(availableModelIds: Set(catalog.image.map(\.id))), for: .fal)
         return catalog
     }
 
@@ -337,6 +360,23 @@ struct StoryboardSketchRequestTests {
         #expect(service.dialogChoiceSelections[ProjectModelChoicePlan.scopeSection] == [ProjectModelChoicePlan.Scope.always.rawValue])
         service.abandonDialog()
 
+        // "This Time Only" pays for one sketch, not for a batch of them.
+        if service.currentSessionId == nil { service.newChat() }
+        let session = try #require(service.currentSessionId), origin = ToolCallOrigin.inAppChat(sessionID: session)
+        service.rememberOneTimeModelChoice(.init(sessionID: session, task: .imageConcept, modelID: "fal-ai/nano-banana-2"))
+        var once: [[String: Any]] = []
+        for (shotID, momentID) in [(shot.id, "moment-1"), (board.timing.shots[1].id, "moment-2")] {
+            let value = try object(await executor.execute(name: "compile_storyboard_sketch", args: ["shot_id": shotID,
+                "moment_id": momentID, "expected_fingerprint": board.fingerprint], origin: origin))
+            once.append(["tool": "generate_image", "purpose": momentID, "request": ["prompt": try #require(value["compiledPrompt"]),
+                "compileToken": try #require(value["compileToken"]), "shotId": "none", "aspectRatio": "16:9", "numImages": 1,
+                "storyboardCompileReceipt": try #require(value["storyboardCompileReceipt"])]])
+        }
+        let both = await executor.execute(name: "prepare_generation_batch", args: ["requestID": UUID().uuidString, "items": once], origin: origin)
+        #expect(both.isError)
+        #expect(ToolHarness.textOf(both).contains("covers one sketch"))
+        #expect(editor.generationBatchCoordinator.pending == nil)
+
         editor.setPreferredModel("fal-ai/nano-banana-2", for: .imageConcept)
         let refused = await compile("moment-1", model: "fal-ai/flux/schnell")
         #expect(refused.isError)
@@ -370,6 +410,13 @@ struct StoryboardSketchRequestTests {
         let item = try #require(editor.generationBatchCoordinator.pending?.payload.items.first)
         #expect(item.package.payload.target.modelId == "fal-ai/nano-banana-2/edit")
         #expect(item.package.payload.references.map(\.sourceSHA256) == [sketch.sha256])
+        try await item.package.requireCurrentContext(editor: editor)
+
+        // An approved request is not sent once its earlier sketch was replaced.
+        try Fixture.imageBytes(index: 1).write(to: image)
+        _ = try await PipelineStoryboardEditor.attachImage(from: image, shotID: shot.id, momentID: "moment-1",
+            expectedFingerprint: board.fingerprint, editor: editor)
+        await #expect(throws: (any Error).self) { try await item.package.requireCurrentContext(editor: editor) }
         editor.generationBatchCoordinator.decline(editor: editor)
     }
 }

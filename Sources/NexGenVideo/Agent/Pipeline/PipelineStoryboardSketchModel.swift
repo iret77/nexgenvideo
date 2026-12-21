@@ -19,15 +19,19 @@ enum PipelineStoryboardSketchModel {
     /// user chose none.
     static func choice(editor: EditorViewModel, sessionID: UUID?, dataRoot: URL, references: Bool,
                        catalog: ModelCatalog) -> Choice? {
-        let tasks: [GenerationTask] = references ? [.imageEdit, .imageConcept] : [.imageConcept, .imageEdit]
+        let tasks = tasks(references: references)
         if let sessionID, let once = editor.agentService.oneTimeModelChoices.first(where: {
             $0.sessionID == sessionID && tasks.contains($0.task) && $0.reservedBy == nil
         }) { return Choice(modelID: once.modelID, source: .thisTime) }
         return standing(editor: editor, dataRoot: dataRoot, references: references, catalog: catalog)
     }
 
+    static func tasks(references: Bool) -> [GenerationTask] {
+        references ? [.imageEdit, .imageConcept] : [.imageConcept, .imageEdit]
+    }
+
     static func standing(editor: EditorViewModel, dataRoot: URL, references: Bool, catalog: ModelCatalog) -> Choice? {
-        let tasks: [GenerationTask] = references ? [.imageEdit, .imageConcept] : [.imageConcept, .imageEdit]
+        let tasks = tasks(references: references)
         let preferences = editor.projectModelPreferences
         if !preferences.isUnreadable, let id = tasks.compactMap({ preferences.modelID(for: $0) }).first {
             return Choice(modelID: id, source: .project)
