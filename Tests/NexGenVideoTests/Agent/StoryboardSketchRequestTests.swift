@@ -270,4 +270,106 @@ struct StoryboardSketchRequestTests {
         editor.setPreferredModel("fal-ai/nano-banana-2", for: .imageConcept)
         #expect(standing() == PipelineStoryboardSketchModel.Choice(modelID: "fal-ai/nano-banana-2", source: .project))
     }
+
+    // MARK: - The tools in Shot List
+
+    private typealias Fixture = ProductionPlanningAcceptanceFixture
+
+    /// A project in Shot List whose first shot has two moments, so the second continues the first.
+    private func shotListProject() async throws -> Fixture.Context {
+        let context = try await Fixture.makeScript()
+        var ready = false
+        defer { if !ready { context.document.close() } }
+        try await Fixture.approve("script", in: context)
+        let board = try await Fixture.writeStoryboard(in: context)
+        let shots = board.timing.shots.enumerated().map { index, shot in
+            let extra = index == 0
+                ? [StoryboardTimingV1.Moment(id: "moment-1b", offsetTicks: shot.durationTicks / 2, intent: "The circle rests at the right edge")] : []
+            return PipelineStoryboardBundleWriter.ShotProposal(id: shot.id, primaryStepID: shot.primaryStepID,
+                additionalStepIDs: shot.additionalStepIDs, startTicks: shot.startTicks, durationTicks: shot.durationTicks,
+                cameraID: shot.cameraID, framing: shot.framing, moments: shot.moments + extra)
+        }
+        let proposal = PipelineStoryboardBundleWriter.Proposal(summary: board.storyboard.summary, steps: board.storyboard.steps,
+            bindings: board.causality.bindings, timebase: board.timing.timebase, mode: board.timing.mode,
+            rangeStartTicks: board.timing.rangeStartTicks, rangeDurationTicks: board.timing.rangeDurationTicks, audio: nil, shots: shots,
+            continuity: shots.flatMap(\.moments).map { .init(targetID: $0.id, shows: []) })
+        try await Fixture.run("write_storyboard_bundle", args: ["origin": "agentRevision", "proposal": try Fixture.object(proposal)], in: context)
+        try await Fixture.approve("storyboard", in: context)
+        _ = try await Fixture.writeShotPlanning(in: context)
+        try await Fixture.approve("shot_planning", in: context)
+        try await Fixture.writeBible(in: context)
+        _ = try await Fixture.prepareAssets(in: context)
+        try await Fixture.approve("bible", in: context)
+        ready = true
+        return context
+    }
+
+    @Test func sketchesRunOnTheUsersModelAndReferenceTheirAcceptedPredecessor() async throws {
+        let context = try await shotListProject()
+        defer { context.document.close() }
+        let editor = context.editor, service = editor.agentService
+        let catalog = ModelCatalog()
+        let entries = FalModelRegistry.liveEntries(availableModelIds: ["fal-ai/nano-banana-2", "fal-ai/nano-banana-2/edit", "fal-ai/flux/schnell"])
+            .filter { $0.kind == .image }
+        catalog.load(entries: entries)
+        catalog.applyDiscovered(entries, for: .fal)
+        let executor = ToolExecutor(editor: editor,
+            providerActivation: { ProviderActivation(active: [.init(provider: .fal, transport: .api)]) },
+            modelCatalog: catalog, catalogReadiness: { true }, catalogDiscoveryProgress: { .idle }, modelAvailability: ModelAvailabilityGate(),
+            isModelEnabled: { _ in true }, modelSetupChoices: { ModelSetupChoices() },
+            generationQuoteLoader: { _, _ in GenerationPackageFixture.money(0.1) })
+        let board = try PlanningWriterIO.sketchedStoryboard(dataRoot: context.dataRoot)
+        let shot = try #require(board.timing.shots.first)
+        func compile(_ moment: String, model: String? = nil) async -> ToolResult {
+            var args: [String: Any] = ["shot_id": shot.id, "moment_id": moment, "expected_fingerprint": board.fingerprint]
+            args["model"] = model
+            return await executor.execute(name: "compile_storyboard_sketch", args: args)
+        }
+        func object(_ result: ToolResult) throws -> [String: Any] {
+            #expect(!result.isError, "\(ToolHarness.textOf(result))")
+            return try #require(try JSONSerialization.jsonObject(with: Data(ToolHarness.textOf(result).utf8)) as? [String: Any])
+        }
+
+        // Without a choice the user is asked, whatever the agent names.
+        let asked = await compile("moment-1", model: "fal-ai/flux/schnell")
+        #expect(asked.turnDisposition == .suspendTurn, "\(ToolHarness.textOf(asked))")
+        #expect(service.pendingDialog?.modelChoice != nil)
+        #expect(service.dialogChoiceSelections[ProjectModelChoicePlan.scopeSection] == [ProjectModelChoicePlan.Scope.always.rawValue])
+        service.abandonDialog()
+
+        editor.setPreferredModel("fal-ai/nano-banana-2", for: .imageConcept)
+        let refused = await compile("moment-1", model: "fal-ai/flux/schnell")
+        #expect(refused.isError)
+        #expect(ToolHarness.textOf(refused).contains("the user chose"))
+
+        // The later moment waits for the earlier one.
+        let early = await compile("moment-1b")
+        #expect(early.isError)
+        #expect(ToolHarness.textOf(early).contains("moment-1 in shot 1"))
+        let first = try object(await compile("moment-1"))
+        #expect((first["compiledPrompt"] as? String)?.contains("realistic live action") == true)
+        #expect((first["references"] as? [String])?.isEmpty == true)
+
+        let image = FileManager.default.temporaryDirectory.appendingPathComponent("sketch-" + UUID().uuidString + ".png")
+        try Fixture.imageBytes(index: 0).write(to: image)
+        defer { try? FileManager.default.removeItem(at: image) }
+        let accepted = try await PipelineStoryboardEditor.attachImage(from: image, shotID: shot.id, momentID: "moment-1",
+            expectedFingerprint: board.fingerprint, editor: editor)
+        let sketch = try #require(accepted.timing.shots.first?.moments.first?.asset).image
+        let second = try object(await compile("moment-1b"))
+        #expect(second["continues_moments"] as? [String] == ["moment-1"])
+        #expect(second["references"] as? [String] == ["Previous sketch, shot 1"])
+
+        // The request itself carries the image, although the agent passed none.
+        let request: [String: Any] = ["prompt": try #require(second["compiledPrompt"]), "compileToken": try #require(second["compileToken"]),
+            "shotId": "none", "storyboardCompileReceipt": try #require(second["storyboardCompileReceipt"]),
+            "aspectRatio": "16:9", "numImages": 1]
+        let prepared = await executor.execute(name: "prepare_generation_batch", args: ["requestID": UUID().uuidString,
+            "items": [["tool": "generate_image", "purpose": "Shot 1, moment 2", "request": request]]])
+        #expect(!prepared.isError, "\(ToolHarness.textOf(prepared))")
+        let item = try #require(editor.generationBatchCoordinator.pending?.payload.items.first)
+        #expect(item.package.payload.target.modelId == "fal-ai/nano-banana-2/edit")
+        #expect(item.package.payload.references.map(\.sourceSHA256) == [sketch.sha256])
+        editor.generationBatchCoordinator.decline(editor: editor)
+    }
 }

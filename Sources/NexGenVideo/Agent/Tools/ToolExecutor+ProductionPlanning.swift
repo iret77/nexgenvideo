@@ -60,6 +60,7 @@ extension ToolExecutor {
     func compileStoryboardSketchTool(_ editor: EditorViewModel, _ args: [String: Any], origin: ToolCallOrigin) async throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
         guard editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) == root else { throw ToolError("Open the Storyboard project first.") }
+        try await awaitOfferedModels([(.generateImage, nil)])
         let plan = try PipelineStoryboardSketchGeneration.momentPlan(shotID: args.requireString("shot_id"),
             momentID: args.requireString("moment_id"), expectedFingerprint: args.requireString("expected_fingerprint"), editor: editor)
         let usesReferences = plan.references.contains { !$0.path.isEmpty }
