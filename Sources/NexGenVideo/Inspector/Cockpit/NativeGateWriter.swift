@@ -712,6 +712,7 @@ enum NativeGateWriter {
             var message = (error as? PhaseArtifactFailure).map {
                 PipelineReadinessPresentation.message(for: $0.requirement, phase: context.phase)
             } ?? PipelineReadinessPresentation.message(for: stage, phase: context.phase)
+            if error is PipelineStoryboardSketchAssignments.Incomplete { message = error.localizedDescription }
             if case .phaseAccess = stage {
                 let current = context.order.first { !gates.get($0).approved }
                 if current != context.phase {

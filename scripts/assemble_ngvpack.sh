@@ -179,7 +179,7 @@ fi
 NGV_ID="$ID" NGV_DISPLAY="$DISPLAY" NGV_TAGLINE="$TAGLINE" NGV_HEADLINE="$HEADLINE" \
 NGV_BENEFIT="$BENEFIT" NGV_VERSION="$VERSION" NGV_MINAPP="$MINAPP" NGV_SHA="$SHA" \
 NGV_PROJECT_SCHEMA="$PROJECT_SCHEMA" NGV_MIGRATES_FROM="$MIGRATES_FROM" \
-NGV_ZIP="$(basename "$ZIP")" NGV_BADGE="$BADGE_ASSET" \
+NGV_ZIP="$(basename "$ZIP")" NGV_BADGE="$BADGE_ASSET" NGV_CONTRACT="$CONTRACT" \
 python3 - "$OUT/${ID}.entry.json" <<'PY'
 import json, os, sys
 entry = {
@@ -190,6 +190,7 @@ entry = {
     "projectSchema": os.environ["NGV_PROJECT_SCHEMA"],
     "migratesFrom": [value for value in os.environ["NGV_MIGRATES_FROM"].split(",") if value],
     "minAppVersion": os.environ["NGV_MINAPP"],
+    "engineContract": int(os.environ["NGV_CONTRACT"]),
     "sha256": os.environ["NGV_SHA"],
     "zip": os.environ["NGV_ZIP"],
 }

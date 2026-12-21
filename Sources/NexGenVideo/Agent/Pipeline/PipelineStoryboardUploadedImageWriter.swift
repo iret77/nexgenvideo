@@ -11,8 +11,10 @@ enum PipelineStoryboardUploadedImageWriter {
         else { try PipelineStoryboardEditor.requireAvailable(editor: editor) }
         let access = try PipelineNativeEditAccess(editor: editor, label: "Assign Storyboard sketch")
         defer { access.end(editor: editor) }
+        // After Storyboard approval the image joins the sketch pass and leaves the approved bundle unchanged.
+        let phase = editor.projectState?.nextPhaseName == "shotlist" ? "shotlist" : "storyboard"
         let task = Task.detached(priority: .userInitiated) {
-            _ = try PipelinePlanningWriteAccess(dataRoot: access.root, declaration: access.declaration, phase: "storyboard")
+            _ = try PipelinePlanningWriteAccess(dataRoot: access.root, declaration: access.declaration, phase: phase)
             let before = try PlanningWriterIO.storyboard(dataRoot: access.root, requireVisuals: false)
             guard before.fingerprint == expectedFingerprint,
                   let shot = before.timing.shots.first(where: { $0.id == shotID }),
@@ -28,7 +30,7 @@ enum PipelineStoryboardUploadedImageWriter {
             let fence = try PipelineSpatialSceneAuthority.SourceFence.capture(dataRoot: access.root,
                 additionalCanonicalPaths: before.references.map(\.path))
             let transaction = try ProjectWorkingCopy.preparePipelineTransaction(at: access.root) { staging in
-                let writer = try PipelinePlanningWriteAccess(dataRoot: staging, declaration: access.declaration, phase: "storyboard")
+                let writer = try PipelinePlanningWriteAccess(dataRoot: staging, declaration: access.declaration, phase: phase)
                 guard try PlanningWriterIO.storyboard(dataRoot: staging, requireVisuals: false).fingerprint == expectedFingerprint else { throw changed() }
                 let id = UUID().uuidString.lowercased()
                 let path = try ProductionWorkflowRecoveryMigration.outputPath(area: "storyboard/sketches",
@@ -49,8 +51,11 @@ enum PipelineStoryboardUploadedImageWriter {
                 try proofBytes.write(to: staging.appendingPathComponent(proofPath), options: .atomic)
                 let asset = StoryboardTimingV1.SketchAsset(image: image,
                     proof: PlanningWriterIO.reference(proofPath, id: "sketch-proof." + id, role: "core.storyboard-sketch-proof", bytes: proofBytes))
-                let after = try PipelineStoryboardBundleWriter.write(PipelineStoryboardBundleWriter.proposal(from: before,
-                    replacing: momentID, in: shotID, with: asset), origin: .userRevision, access: writer)
+                let after = phase == "shotlist"
+                    ? try PipelineStoryboardSketchAssignments.publish(shotID: shotID, momentID: momentID, asset: asset,
+                        files: [], expectedFingerprint: expectedFingerprint, access: writer)
+                    : try PipelineStoryboardBundleWriter.write(PipelineStoryboardBundleWriter.proposal(from: before,
+                        replacing: momentID, in: shotID, with: asset), origin: .userRevision, access: writer)
                 guard after.sketchProofs[proofPath] == proof, after.sketchProblems[momentID] == nil else { throw changed() }
                 if let filmFlow { try filmFlow.record(phase: "storyboard", outputs: FilmFlowAdoption.storyboardOutputs(after), dataRoot: staging) }
                 return after

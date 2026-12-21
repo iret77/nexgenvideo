@@ -78,7 +78,9 @@ refused. Appending a stored property to a public value type that crosses this bo
 is ABI-incompatible without library evolution and raises the floor. Only verified
 additive changes may retain the previous floor.
 
-Contract 12 adds the production-planning engine symbols used by Musicvideo 0.6.0.
+Contract 12 adds the production-planning engine symbols used by Musicvideo 0.6.0. Contract 13 separates
+Musicvideo 0.7.0, whose sketches require the approved Bible, from hosts without that gate. Every catalog
+entry carries `engineContract`, so an older host with the same `minAppVersion` skips the newer pack.
 The compatibility floor remains 2; existing exact pinned packs remain supported.
 
 The bundle is assembled and signed by `scripts/assemble_ngvpack.sh` from

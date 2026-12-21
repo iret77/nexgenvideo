@@ -13,10 +13,16 @@ struct HostWorkflowKey: Codable, Equatable, Sendable {
         contractID == "musicvideo.pipeline.v2" || contractID == "core.production.v2"
     }
 
-    static let musicvideoV2Version = "0.6.0"
+    static let musicvideoV2Version = "0.7.0"
+    /// Published before sketches required the approved Bible. Its projects open, and the host Bible gate still applies.
+    static let supersededMusicvideoV2Version = "0.6.0"
     static let musicvideoV2Schema = "musicvideo/3.0.0"
     static let musicvideoV2Contract = "musicvideo.pipeline.v2"
-    static let musicvideoV2EngineContract = 12
+    static let musicvideoV2EngineContracts = [supersededMusicvideoV2Version: 12, musicvideoV2Version: 13]
+
+    static func isMusicvideoV2(version: String) -> Bool { musicvideoV2EngineContracts[version] != nil }
+
+    var isSupersededMusicvideo: Bool { packID == "musicvideo" && packVersion == Self.supersededMusicvideoV2Version }
 
     static func resolve(
         binding: ProjectPackBinding,
@@ -27,19 +33,20 @@ struct HostWorkflowKey: Codable, Equatable, Sendable {
             throw PhaseContractError.registryMismatch("the exact project and loaded workflow identities differ")
         }
         if binding.id == "musicvideo" {
-            if binding.version == musicvideoV2Version || binding.projectSchema == musicvideoV2Schema
+            let requiredEngineContract = musicvideoV2EngineContracts[binding.version]
+            if requiredEngineContract != nil || binding.projectSchema == musicvideoV2Schema
                 || contract.manifest.contractID == musicvideoV2Contract {
-                guard binding.version == musicvideoV2Version,
+                guard let requiredEngineContract,
                       binding.projectSchema == musicvideoV2Schema,
                       contract.manifest.contractID == musicvideoV2Contract,
                       contract.projectSchema == binding.projectSchema,
-                      contract.engineContract == musicvideoV2EngineContract else {
+                      contract.engineContract == requiredEngineContract else {
                     throw PhaseContractError.registryMismatch("the Music Video production workflow tuple is unsupported")
                 }
             } else {
                 guard contract.manifest.contractID == "musicvideo.pipeline.v1",
                       ["musicvideo/legacy", "musicvideo/1.0.0", "musicvideo/2.0.0"].contains(binding.projectSchema),
-                      SemanticVersion(binding.version).map({ $0 < SemanticVersion(musicvideoV2Version)! }) == true else {
+                      SemanticVersion(binding.version).map({ $0 < SemanticVersion(supersededMusicvideoV2Version)! }) == true else {
                     throw PhaseContractError.registryMismatch("the legacy Music Video workflow tuple is unsupported")
                 }
             }
@@ -203,7 +210,7 @@ extension PhaseContractRuntime {
            FileManager.default.fileExists(atPath: loaded.resourceRoot.path) {
             return loaded
         }
-        if binding.version == HostWorkflowKey.musicvideoV2Version, binding.id == "musicvideo" {
+        if HostWorkflowKey.isMusicvideoV2(version: binding.version), binding.id == "musicvideo" {
             throw PhaseContractError.unavailable("Music Video production")
         }
         guard let legacy = try contract(activePack: binding.id) else {

@@ -22,6 +22,26 @@ public struct StoryboardBundleSnapshot: Sendable, Equatable {
         self.fingerprint = fingerprint
         self.sketchProblems = sketchProblems
     }
+
+    /// This bundle with other sketches at its moments, keyed by moment ID. References and fingerprint stay the bundle's own.
+    public func replacingSketches(_ assets: [String: StoryboardTimingV1.SketchAsset],
+                                  proofs: [String: StoryboardSketchProofV1], problems: [String: String]) -> Self {
+        let shots = timing.shots.map { shot in
+            StoryboardTimingV1.PlannedShot(id: shot.id, primaryStepID: shot.primaryStepID, additionalStepIDs: shot.additionalStepIDs,
+                startTicks: shot.startTicks, durationTicks: shot.durationTicks, cameraID: shot.cameraID, framing: shot.framing,
+                moments: shot.moments.map { moment in
+                    guard let asset = assets[moment.id] else { return moment }
+                    return .init(id: moment.id, offsetTicks: moment.offsetTicks, intent: moment.intent, asset: asset)
+                })
+        }
+        return Self(storyboard: storyboard, causality: causality,
+            timing: .init(schema: timing.schema, header: timing.header, timebase: timing.timebase, mode: timing.mode,
+                rangeStartTicks: timing.rangeStartTicks, rangeDurationTicks: timing.rangeDurationTicks,
+                audio: timing.audio, shots: shots),
+            identity: identity, references: references, sketchProofs: sketchProofs.merging(proofs) { _, new in new },
+            fingerprint: fingerprint,
+            sketchProblems: sketchProblems.filter { assets[$0.key] == nil }.merging(problems) { _, new in new })
+    }
 }
 
 public enum ProductionPlanningStoreV1 {

@@ -33,14 +33,12 @@ struct ProductionPlanningV1Tests {
         #expect(timing.activeMoment(shotID: shotID, at: 72) == nil)
     }
 
-    @Test func draftCanBeEmptyButVisualApprovalCannot() throws {
+    @Test func approvalNeedsPlannedMomentsButNoImage() throws {
         try validate(timing(moments: []))
         #expect(throws: ProductionPlanningError.self) {
             try validate(timing(moments: []), requireVisuals: true)
         }
-        #expect(throws: ProductionPlanningError.self) {
-            try validate(timing(moments: [moment("missing", at: 0)]), requireVisuals: true)
-        }
+        try validate(timing(moments: [moment("planned", at: 0)]), requireVisuals: true)
     }
 
     @Test func duplicateAndOutsideMomentsAreRejected() throws {

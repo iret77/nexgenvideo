@@ -1941,7 +1941,7 @@ extension ToolExecutor {
         }
         if let sketch {
             guard numImages == 1, !raw, args.string("maskMediaRef") == nil else {
-                throw ToolError("Compile the current Storyboard moment with compile_storyboard_sketch, then generate its one exact image request.")
+                throw ToolError("Shot List generates Storyboard sketches only. Compile the current moment with compile_storyboard_sketch, then generate its one exact image request.")
             }
             try PipelineStoryboardSketchGeneration.requireCompileForGeneration(path: sketch.path, compiled: precompiled,
                 modelID: model.id, plan: sketchPlan(model), editor: editor)
@@ -2296,15 +2296,15 @@ extension ToolExecutor {
         )
     }
 
-    /// The compiled Storyboard sketch this image request runs; nil outside the production Storyboard.
+    /// The compiled Storyboard sketch this image request runs; nil outside the sketch pass in Shot List.
     func storyboardSketchRequest(
         _ args: [String: Any], editor: EditorViewModel
     ) throws -> (path: String, selection: PipelineStoryboardSketchGeneration.CompileSelection)? {
         guard try PipelineProductionPromptCompiler.workflow(editor: editor)?.isProductionV2 == true,
               let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
-              try currentPhaseIfEnforced(tool: .generateImage, editor: editor, dataRoot: root) == "storyboard" else { return nil }
+              try currentPhaseIfEnforced(tool: .generateImage, editor: editor, dataRoot: root) == "shotlist" else { return nil }
         guard let path = args.string("storyboardCompileReceipt") else {
-            throw ToolError("Compile the current Storyboard moment with compile_storyboard_sketch, then generate its one exact image request.")
+            throw ToolError("Shot List generates Storyboard sketches only. Compile the current moment with compile_storyboard_sketch, then generate its one exact image request.")
         }
         return (path, try PipelineStoryboardSketchGeneration.selection(path: path, editor: editor))
     }

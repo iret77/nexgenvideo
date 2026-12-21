@@ -712,6 +712,8 @@ final class PipelineAgentHarness {
                 guard contract.allowsPostPipeline(tool) else { throw ToolError("Explicitly rewind the phase that owns this work first.") }
                 return nil
             }
+            try ProductionBibleGate.require(tool: tool, phase: phase, order: contract.order, dataRoot: dataRoot,
+                superseded: workflow.isSupersededMusicvideo)
             try guardProductionPhaseWork(tool: nil, phase: phase, dataRoot: dataRoot, workflow: workflow)
             guard contract.allowsSupporting(tool, phase: phase) else {
                 throw ToolError("\(tool.rawValue) is unavailable in the current production phase.")
@@ -987,7 +989,7 @@ final class PipelineAgentHarness {
                 if FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(path).path) {
                     _ = try ProjectLocalFile.resolve(path, dataRoot: dataRoot)
                     _ = try YAMLArtifactStore(dataRoot: dataRoot).load(StoryboardV2.self, at: path)
-                    throw ToolError("A Storyboard already exists. Show its current native workspace and request approval only after every required sketch is complete. Revise it only from an explicit user instruction.")
+                    throw ToolError("A Storyboard already exists. Show its current native workspace and request its approval. Sketches follow in Shot List, after the Bible is approved. Revise it only from an explicit user instruction.")
                 }
                 try Self.guardStoryboardDecision(dialog, hasStoryboard: false,
                     creationPath: storyboardCreationPath, inputReceived: storyboardInputReceived)
