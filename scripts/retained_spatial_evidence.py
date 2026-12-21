@@ -129,6 +129,23 @@ def validate_blockout_recovery(directory, entry, scale):
                 "canonical current/version bytes differ from driver")
         return value
 
+    def continuity(name, value):
+        """Split the ledger, which every revision republishes under its own path, from the other inputs."""
+        header = value["header"]
+        inputs = header.get("inputs", [])
+        path = f"shot-planning/continuity-v{header['revision']}.v1.json"
+        ledgers = [ref for ref in inputs if ref.get("role") == "core.continuity-ledger" and ref.get("path", "").startswith("shot-planning/")]
+        others = [ref for ref in inputs if ref not in ledgers]
+        if not ledgers:
+            return others, None
+        file = root / (name + ".continuity.json")
+        require(len(ledgers) == 1 and ledgers[0]["path"] == path and ledgers[0].get("sha256") == digest(file), "continuity ledger differs from its revision")
+        ledger = read(file)
+        require(ledger.get("schema") == "continuity-ledger/v1" and ledger.get("scope") == "shotPlanning"
+                and ledger.get("revision") == header["revision"] and ledger.get("projectID") == header.get("projectID")
+                and isinstance(ledger.get("rows"), list), "foreign continuity ledger")
+        return others, ledger["rows"]
+
     def transition(before, after, shots):
         require(after.get("shots") == shots, "removal changed unrelated shot or confirmed state")
         require({key: value for key, value in before.items() if key not in ("header", "shots")}
@@ -172,7 +189,10 @@ def validate_blockout_recovery(directory, entry, scale):
             shot.get("camera", {}).pop("blockingReference", None)
         transition(snapshot, removed, cleared_shots)
         transition(removed, undone, snapshot["shots"])
-        require(undone["header"].get("inputs") == snapshot["header"].get("inputs"), "native Undo did not restore exact source inputs")
+        before_inputs, before_rows = continuity(state + "-snapshot", snapshot)
+        undone_inputs, undone_rows = continuity(state + "-undo", undone)
+        require(undone_inputs == before_inputs, "native Undo did not restore exact source inputs")
+        require(undone_rows == before_rows, "native Undo did not restore the exact continuity rows")
         begin_label, end_label = "blockout recovery begin " + state, "blockout recovery complete " + state
         begin, end = record(entry, begin_label), record(entry, end_label)
         begin_index = next(i for i, action in enumerate(actions) if action.get("label") == begin_label)

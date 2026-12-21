@@ -207,13 +207,13 @@ enum ProductionV2CoverAcceptance {
         driver: ProductionVisualSourcesDriver) async throws -> String {
         let service = context.editor.agentService
         guard let session = service.currentSessionId else { throw GateBlocked("The cover text has no current conversation.") }
-        let result = await context.executor.execute(name: "show_dialog", args: ["title": title, "symbol": "textformat", "sections": [],
-            "textField": ["placeholder": label, "multiline": false], "confirmLabel": "Continue"],
+        let result = await context.executor.execute(name: "show_dialog", args: ["title": title, "symbol": "textformat",
+            "sections": [["id": "wording", "label": label, "type": "text"]], "confirmLabel": "Continue"],
             origin: .inAppChat(sessionID: session), toolUseID: "native-cover-" + UUID().uuidString)
         guard !result.isError else { throw GateBlocked("The actual cover text dialog was rejected.") }
         try await driver.wait("cover text visible") { driver.text("agent.dialog.title", in: driver.window) == title }
-        guard driver.text("agent.dialog.direction", in: driver.window) == "" else { throw GateBlocked("The artist or title was inferred before native entry.") }
-        try await driver.fill("agent.dialog.direction", value: value, in: driver.window, requireFocusExit: true)
+        guard driver.text("agent.dialog.custom.wording", in: driver.window) == "" else { throw GateBlocked("The artist or title was inferred before native entry.") }
+        try await driver.fill("agent.dialog.custom.wording", value: value, in: driver.window, requireFocusExit: true)
         try driver.capture("cover-explicit-" + label.lowercased(), target: driver.window)
         try await driver.click("agent.dialog.confirm", in: driver.window)
         try await driver.wait("cover text received") { service.pendingDialog == nil && !service.isStreaming }

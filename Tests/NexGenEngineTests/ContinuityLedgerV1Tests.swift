@@ -110,6 +110,19 @@ struct ContinuityLedgerV1Tests {
         }
     }
 
+    @Test func aDerivedStateObligationAcceptsOnlyTheSheetOfThatState() throws {
+        func asset(_ path: String) -> AssetGraphNodeV1 {
+            .init(id: "asset-parcel", version: 1, path: path, sha256: String(repeating: "a", count: 64), modality: .image, entityID: "parcel",
+                stateID: "parcel_torn", approval: .approved, provenance: .init(kindID: "core.planning-asset", recordedAt: "2026-12-21T00:00:00Z"), allowedUseIDs: [])
+        }
+        let obligation = ShotPlanningDraftV1.Obligation(id: "continuity.parcel_torn", kind: .stateVariant, subject: "parcel_torn",
+            requirement: "Show parcel in state parcel_torn.", required: true)
+        try ShotPlanningPromotionValidatorV1.requireAsset(asset("bible/parcel-torn/front.png"), for: obligation, bible: try bible())
+        #expect(throws: (any Error).self) {
+            try ShotPlanningPromotionValidatorV1.requireAsset(asset("bible/parcel/front.png"), for: obligation, bible: try bible())
+        }
+    }
+
     @Test func unexplainedChangeIsRefusedBeforeTheBibleExists() {
         let planned = ContinuityCanonV1(bible: nil)
         #expect(codes([opening, handedOver()], target: "shot-2", canon: planned) == [.stateChangeWithoutCause, .holderChangeWithoutCause])

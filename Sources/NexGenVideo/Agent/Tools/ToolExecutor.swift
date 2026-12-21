@@ -1246,7 +1246,9 @@ func validateToolInput(
                     matchingTypeError = matchingTypeError ?? error
                 }
                 if preferredAlternative == index {
-                    preferredError = error
+                    // The chosen shape's own rule tells the agent how to correct the call.
+                    preferredError = (alternative["description"] as? String)
+                        .map { ToolError("\(error.message). \($0)", kind: error.kind) } ?? error
                 }
             }
         }

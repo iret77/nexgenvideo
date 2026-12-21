@@ -138,6 +138,14 @@ struct PipelineContinuityTests {
         #expect(empty.map(\.path) == ["bible/mara/front.png"])
     }
 
+    @Test func theSameSheetOfTwoObligationsTakesOnePlace() {
+        let own = binding("mara", path: "bible/mara/front.png"), derived = binding("mara", path: "bible/mara/front.png")
+        let merged = PipelineFrameContinuity.mergingSameImage([own, binding("parcel", path: "bible/parcel/front.png", role: "prop"), derived])
+        #expect(merged.map(\.path) == ["bible/mara/front.png", "bible/parcel/front.png"])
+        #expect(merged[0].requirementIDs == own.requirementIDs + derived.requirementIDs)
+        #expect(merged[0].purpose == own.purpose)
+    }
+
     @Test func rowsSurfaceAsRequiredObligationsWithoutDuplicates() {
         let framing = StoryboardTimingV1.FramingIntent(scale: "wide", composition: "center", cameraView: "frontal")
         func intent(_ obligations: [ShotPlanningDraftV1.Obligation], mode: SourceMode = .generated) -> ShotPlanningDraftV1.ShotIntent {
@@ -145,8 +153,10 @@ struct PipelineContinuityTests {
         }
         let own = ShotPlanningDraftV1.Obligation(id: "courier", kind: .characterIdentity, subject: "mara", requirement: "Same courier.", required: true)
         let first = PipelineContinuityStore.surfacingObligations([intent([own])], rows: [handedOver("shot-2")])
-        #expect(first[0].obligations.map(\.id) == ["courier", "continuity.jon", "continuity.kitchen", "continuity.parcel_torn"])
-        #expect(first[0].obligations.map(\.kind) == [.characterIdentity, .characterIdentity, .locationAppearance, .stateVariant])
+        #expect(first[0].obligations.map(\.id) == ["courier", "continuity.mara", "continuity.jon", "continuity.kitchen", "continuity.parcel_torn"])
+        let same = PipelineContinuityStore.surfacingObligations([intent([own])], rows: [opening("shot-2")])
+        #expect(same[0].obligations.map(\.id) == ["courier", "continuity.mara", "continuity.kitchen", "continuity.parcel"])
+        #expect(first[0].obligations.map(\.kind) == [.characterIdentity, .characterIdentity, .characterIdentity, .locationAppearance, .stateVariant])
         #expect(first[0].obligations.allSatisfy(\.required))
         #expect(PipelineContinuityStore.surfacingObligations(first, rows: [handedOver("shot-2")]) == first)
         #expect(PipelineContinuityStore.surfacingObligations([intent([], mode: .imported)], rows: [handedOver("shot-2")])[0].obligations.isEmpty)

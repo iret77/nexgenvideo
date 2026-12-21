@@ -11,20 +11,26 @@ enum PipelineShotPlanningWriter {
         let revision = try PlanningWriterIO.nextRevision(directory: "shot-planning", suffix: ".v1.json", dataRoot: root)
         if origin == .agentProposal || origin == .agentRevision {
             let previous: ShotPlanningDraftV1?
+            var isReplaced = false
             if revision > 1 {
                 let saved = try PlanningWriterIO.read(ShotPlanningDraftV1.self, at: ShotPlanningDraftV1.currentPath, dataRoot: root)
                 // A draft for a revised Storyboard is replaced, so it no longer has to match the current bundle.
-                previous = saved.storyboardRevision == storyboard.timing.header.revision
-                    ? try ProductionPlanningStoreV1.readShotPlanning(dataRoot: root, storyboard: storyboard) : saved
+                isReplaced = saved.storyboardRevision != storyboard.timing.header.revision
+                previous = isReplaced ? saved : try ProductionPlanningStoreV1.readShotPlanning(dataRoot: root, storyboard: storyboard)
             } else { previous = nil }
             for shot in proposed {
                 let selected = previous?.shots.first { $0.shotID == shot.shotID }
-                guard shot.sourceInputRange == selected?.sourceInputRange,
-                      shot.camera.spatialState == selected?.camera.spatialState,
-                      shot.camera.spatialCameraID == selected?.camera.spatialCameraID,
-                      shot.camera.spatialDerivation == selected?.camera.spatialDerivation,
-                      shot.camera.blockingReference == selected?.camera.blockingReference else {
-                    throw GateBlocked("Only native controls can choose or change source timing and verified spatial camera state. Preserve the current confirmed selections.")
+                let camera = shot.camera, confirmed = selected?.camera
+                let keepsCamera = camera.spatialState == confirmed?.spatialState && camera.spatialCameraID == confirmed?.spatialCameraID
+                    && camera.spatialDerivation == confirmed?.spatialDerivation && camera.blockingReference == confirmed?.blockingReference
+                // Selections made for an earlier Storyboard may no longer verify; they are dropped and chosen again natively.
+                let dropsCamera = isReplaced && camera.spatialState == nil && camera.spatialCameraID == nil
+                    && camera.spatialDerivation == nil && camera.blockingReference == nil
+                guard shot.sourceInputRange == selected?.sourceInputRange || (isReplaced && shot.sourceInputRange == nil),
+                      keepsCamera || dropsCamera else {
+                    throw GateBlocked("Only native controls can choose or change source timing and verified spatial camera state. "
+                        + (isReplaced ? "Preserve the confirmed selections, or omit them if the revised Storyboard made them outdated; the user then selects them again."
+                            : "Preserve the current confirmed selections."))
                 }
             }
         }

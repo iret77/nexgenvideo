@@ -99,8 +99,8 @@ struct TreatmentVariants: Codable, Equatable, Sendable {
     func validateSelectionDialog(_ dialog: AgentDialog) throws {
         guard dialog.workflowDecision == .treatmentVariant,
               dialog.fileIntake == nil,
-              dialog.textField?.multiline != true,
-              dialog.sections.count == 1,
+              !dialog.requestsLongText,
+              dialog.sections.count == 1 || (dialog.sections.count == 2 && Self.isDirection(dialog.sections[1])),
               let section = dialog.sections.first,
               section.id == Self.sectionID,
               section.allowsCustom,
@@ -109,11 +109,16 @@ struct TreatmentVariants: Codable, Equatable, Sendable {
               options.map(\.id) == variants.map(\.id),
               options.map(\.label) == variants.map(\.title) else {
             throw ToolError(
-                "The story variant dialog must contain one single-select treatment_variant section with Other enabled whose options are exactly the recorded variants, in order: "
+                "The story variant dialog must start with one single-select treatment_variant section with Other enabled; only one optional single-line text section for the user's direction may follow. Its options are exactly the recorded variants, in order: "
                     + variants.map { "\($0.id) “\($0.title)”" }.joined(separator: ", ")
                     + ". Record changed variants with \(Self.toolName) first."
             )
         }
+    }
+
+    private static func isDirection(_ section: AgentDialog.Section) -> Bool {
+        guard case .text = section.kind else { return false }
+        return !section.required
     }
 
     private static func allowKeys(_ dict: [String: Any], _ allowed: Set<String>, path: String) throws {

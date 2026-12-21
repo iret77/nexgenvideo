@@ -659,7 +659,8 @@ struct AgentPanelView: View {
         let layout = activityLayout
         let status = liveStatus
         let accent = editor.projectPalette.accent
-        let result = AgentTranscriptProjection.lastResult(messages: service.messages, isStreaming: service.isStreaming)
+        let result = AgentTranscriptProjection.lastResult(messages: service.messages, isStreaming: service.isStreaming,
+            openApprovalID: service.pendingGateApproval?.id)
         PhaseSpendApprovalIndicator(editor: editor)
         let showsDecisionCard = layout.showsDecisionCard && !editor.productionDecisionDockVisible
         if showsDecisionCard || layout.live == .phaseRun {
@@ -703,7 +704,8 @@ struct AgentPanelView: View {
                 }
                 .modifier(AgentStatusTextColumn())
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-                    let results = AgentTranscriptProjection.finishedResults(messages: service.messages, isStreaming: service.isStreaming)
+                    let results = AgentTranscriptProjection.finishedResults(messages: service.messages, isStreaming: service.isStreaming,
+                        openApprovalID: service.pendingGateApproval?.id)
                     if (service.isStreaming || editor.activityPhaseSnapshot?.isRunning == true), !results.isEmpty {
                         InspectorSectionLabel(title: String(localized: "Earlier"))
                     }
@@ -1091,7 +1093,8 @@ struct AgentPanelView: View {
     }
 
     private var taskItems: [AgentTranscriptItem] {
-        AgentTranscriptProjection.taskItems(messages: service.messages, isStreaming: service.isStreaming)
+        AgentTranscriptProjection.taskItems(messages: service.messages, isStreaming: service.isStreaming,
+            openApprovalID: service.pendingGateApproval?.id)
     }
 
     private var showsTaskChoices: Bool { showsTaskChoices(hasItems: !taskItems.isEmpty) }

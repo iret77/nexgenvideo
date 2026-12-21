@@ -110,6 +110,7 @@ enum PipelineProductionPromptCompiler {
         let continuity = try PipelineContinuityStore.requirements(for: .shot(shotID), board: board, dataRoot: dataRoot, frameRole: frameRole)
         if continuity.isEnforced {
             let context = try PipelineContinuityStore.context(board: board, dataRoot: dataRoot)
+            bindings = PipelineFrameContinuity.mergingSameImage(bindings)
             if let frameRole, let row = context.shots?.first(where: { $0.targetID == shotID }) {
                 bindings = PipelineFrameContinuity.shownAtBoundary(bindings, row: row, role: frameRole, canon: context.canon)
             }

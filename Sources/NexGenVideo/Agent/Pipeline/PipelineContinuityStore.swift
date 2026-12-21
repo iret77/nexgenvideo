@@ -3,12 +3,7 @@ import NexGenEngine
 
 extension HostWorkflowKey {
     /// Music Video 0.6.0 was published without continuity rows; its projects are not held to them.
-    var requiresContinuityLedger: Bool {
-        guard isProductionV2 else { return false }
-        guard packID == "musicvideo" else { return true }
-        guard let version = packVersion.flatMap({ SemanticVersion($0) }) else { return false }
-        return version >= SemanticVersion(major: 0, minor: 7, patch: 0)
-    }
+    var requiresContinuityLedger: Bool { isProductionV2 && !isSupersededMusicvideo }
 }
 
 /// What one Storyboard moment or shot must stay consistent with.
@@ -278,23 +273,17 @@ enum PipelineContinuityStore {
     // MARK: - Shot Planning obligations
 
     /// Every element a generated shot shows becomes a required obligation naming its exact Bible entity, so reference
-    /// assignment and Bible approval cover the row. An equal obligation of the draft is kept instead. The holder stays
-    /// in the row: it can differ between the boundaries of one shot, while an obligation covers both.
+    /// assignment and Bible approval cover the row. The draft's own obligations stay beside it, because only the derived one
+    /// is bound to the exact entity. The holder stays in the row: it can differ between the boundaries of one shot.
     static func surfacingObligations(_ shots: [ShotPlanningDraftV1.ShotIntent], rows: [ContinuityRowV1]) -> [ShotPlanningDraftV1.ShotIntent] {
         shots.map { shot in
             let own = shot.obligations.filter { !$0.id.hasPrefix(ContinuityLedgerV1.obligationPrefix) }
             var derived: [ShotPlanningDraftV1.Obligation] = []
             if shot.sourceMode == .generated, shot.chainKind != .frameContinuation, let row = rows.first(where: { $0.targetID == shot.shotID }) {
                 for item in row.shows + row.ends {
-                    let kind = obligationKind(item)
                     let id = ContinuityLedgerV1.obligationPrefix + item.shownEntityID
-                    let covered = (own + derived).contains {
-                        $0.id == id || ($0.kind == kind && $0.required
-                            && ProductionIdentifierNormalizerV1.canonical($0.subject) == ProductionIdentifierNormalizerV1.canonical(item.shownEntityID))
-                    }
-                    if !covered {
-                        derived.append(.init(id: id, kind: kind, subject: item.shownEntityID, requirement: obligationText(item), required: true))
-                    }
+                    guard !derived.contains(where: { $0.id == id }) else { continue }
+                    derived.append(.init(id: id, kind: obligationKind(item), subject: item.shownEntityID, requirement: obligationText(item), required: true))
                 }
             }
             guard own + derived != shot.obligations else { return shot }

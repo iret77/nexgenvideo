@@ -81,7 +81,6 @@ enum HostProductionPhaseGate {
                     || bible.look.style.trimmingCharacters(in: .whitespacesAndNewlines) == design.visualMediumNotes.trimmingCharacters(in: .whitespacesAndNewlines) else {
                 throw GateBlocked("The Bible must preserve the approved Production Design style and lighting anchor.")
             }
-            if workflow.requiresContinuityLedger { try PipelineContinuityStore.requireBibleCoverage(dataRoot: dataRoot) }
             if !workflow.isSupersededMusicvideo {
                 let draft = try ProductionPlanningStoreV1.readShotPlanning(dataRoot: dataRoot,
                     storyboard: PlanningWriterIO.storyboard(dataRoot: dataRoot))
@@ -92,6 +91,7 @@ enum HostProductionPhaseGate {
                     _ = try FrameRasterizer.loadImage(at: ProjectLocalFile.resolve(path, dataRoot: dataRoot))
                 }
             }
+            if workflow.requiresContinuityLedger { try PipelineContinuityStore.requireBibleCoverage(dataRoot: dataRoot) }
         case "shotlist":
             let projection = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot)
             _ = try PipelineShotPlanningPromotionStore.requireCurrent(projection: projection, dataRoot: dataRoot)
@@ -127,8 +127,8 @@ enum HostProductionPhaseGate {
         case "script": _ = try PlanningWriterIO.script(dataRoot: dataRoot)
         case "storyboard":
             _ = try PlanningWriterIO.storyboard(dataRoot: dataRoot)
-            if workflow.requiresContinuityLedger { try PipelineContinuityStore.requireComplete(.storyboard, dataRoot: dataRoot) }
             if workflow.isSupersededMusicvideo { try PipelineStoryboardSketchAssignments.requireComplete(dataRoot: dataRoot) }
+            if workflow.requiresContinuityLedger { try PipelineContinuityStore.requireComplete(.storyboard, dataRoot: dataRoot) }
         case "shot_planning":
             let storyboard = try PlanningWriterIO.storyboard(dataRoot: dataRoot)
             let draft = try ProductionPlanningStoreV1.readShotPlanning(dataRoot: dataRoot, storyboard: storyboard)
