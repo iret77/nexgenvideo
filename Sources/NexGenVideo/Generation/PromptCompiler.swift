@@ -251,6 +251,7 @@ enum PromptCompiler {
         try revalidate?()
         let videoContext: PromptComposer.VideoContext?
         let imageContext: PromptComposer.ImageContext?
+        var omittedReferences: [String] = []
         if case .video = modality {
             videoContext = try currentVideoContext(
                 editor: editor,
@@ -280,6 +281,9 @@ enum PromptCompiler {
             imageContext = PromptComposer.ImageContext(
                 references: plan.bindings
             )
+            omittedReferences = plan.optionalDrops.map {
+                "The model accepts \(plan.maxReferenceImages) reference images. Omitted optional reference: \($0.role) \($0.entityID) \($0.viewID)."
+            }
         } else {
             imageContext = nil
         }
@@ -334,7 +338,7 @@ enum PromptCompiler {
                 modelId: modelId,
                 binding: compiledBinding
             ),
-            notes: composed.notes,
+            notes: composed.notes + omittedReferences,
             binding: compiledBinding, sourceIRData: composed.sourceIRData, projection: composed.projection)
         if let root = editor?.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
            workflowBefore?.isProductionV2 == true, modality.usesVisualStyle {

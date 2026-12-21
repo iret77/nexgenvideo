@@ -142,7 +142,7 @@ enum PipelineProductionFramesWriter {
               zip(package.payload.references, plan.bindings).allSatisfy({ $0.0.sourceSHA256 == $0.1.sha256 && $0.0.submittedSHA256 == $0.1.sha256 }),
               try compilerSubject(compiled) == boundaryIntent(shot: shot, role: role, endBoundary: projection.endFrameBoundaries[shot.id]),
               try await PipelineProductionPromptCompiler.framePlan(shotID: shotID, modelID: input.model,
-                dataRoot: root, catalog: editor.generationBatchCoordinator.modelCatalog, frameRole: role) == plan else { throw changed() }
+                dataRoot: root, catalog: editor.generationBatchCoordinator.modelCatalog, frameRole: role, anchors: .recorded(plan)) == plan else { throw changed() }
         try access.revalidate()
         guard editor.workingRoot == home, media.generationInput == input,
               try ProductionPlanningLineageV2.projection(dataRoot: root) == projection else { throw changed() }

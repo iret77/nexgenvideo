@@ -40,7 +40,8 @@ struct ProductionPlanningWorkflowTests {
         let draft = try await ProductionPlanningAcceptanceFixture.writeShotPlanning(in: fixture)
         #expect(draft.shots.map(\.shotID) == assigned.timing.shots.map(\.id))
         #expect(Set(draft.header.inputs.map(\.id)).count == draft.header.inputs.count)
-        #expect(Set(draft.header.inputs.map(\.path)) == Set(duplicated.references.map(\.path)))
+        let ledgerPath = ContinuityLedgerV1.versionPath(.shotPlanning, revision: draft.header.revision)
+        #expect(Set(draft.header.inputs.map(\.path)) == Set(duplicated.references.map(\.path)).union([ledgerPath]))
         for reference in duplicated.references {
             #expect(draft.header.inputs.contains { $0.path == reference.path && $0.sha256 == reference.sha256 && $0.role == reference.role })
         }

@@ -91,6 +91,7 @@ enum HostProductionPhaseGate {
                     _ = try FrameRasterizer.loadImage(at: ProjectLocalFile.resolve(path, dataRoot: dataRoot))
                 }
             }
+            if workflow.requiresContinuityLedger { try PipelineContinuityStore.requireBibleCoverage(dataRoot: dataRoot) }
         case "shotlist":
             let projection = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot)
             _ = try PipelineShotPlanningPromotionStore.requireCurrent(projection: projection, dataRoot: dataRoot)
@@ -127,11 +128,13 @@ enum HostProductionPhaseGate {
         case "storyboard":
             _ = try PlanningWriterIO.storyboard(dataRoot: dataRoot)
             if workflow.isSupersededMusicvideo { try PipelineStoryboardSketchAssignments.requireComplete(dataRoot: dataRoot) }
+            if workflow.requiresContinuityLedger { try PipelineContinuityStore.requireComplete(.storyboard, dataRoot: dataRoot) }
         case "shot_planning":
             let storyboard = try PlanningWriterIO.storyboard(dataRoot: dataRoot)
             let draft = try ProductionPlanningStoreV1.readShotPlanning(dataRoot: dataRoot, storyboard: storyboard)
             try ShotPlanningValidatorV1.validate(draft, timing: storyboard.timing, approval: true)
             try PipelineShotPlanningWriter.requireSpatialInputs(draft, dataRoot: dataRoot)
+            if workflow.requiresContinuityLedger { try PipelineContinuityStore.requireComplete(.shotPlanning, dataRoot: dataRoot) }
         case "treatment": _ = try TreatmentCausalityStoreV2.requireCurrent(dataRoot: dataRoot, approval: true)
         default:
             throw PhaseContractError.registryMismatch("\(phase) has no normalized production artifact validator")

@@ -19,6 +19,8 @@ enum PipelineStoryboardBundleWriter {
         let rangeDurationTicks: Int64
         let audio: StoryboardTimingV1.AudioBinding?
         let shots: [ShotProposal]
+        /// One row per moment. Omitted rows keep those of the current Storyboard.
+        var continuity: [ContinuityRowV1]? = nil
     }
 
     struct ShotProposal: Codable, Sendable {
@@ -158,6 +160,16 @@ enum PipelineStoryboardBundleWriter {
                 throw GateBlocked("Storyboard audio and playback range inputs disagree about their source bytes.")
             }
         }
+        let previousTiming = prior == nil ? nil
+            : try PlanningWriterIO.read(StoryboardTimingV1.self, at: StoryboardTimingV1.currentPath, dataRoot: root)
+        let previousRows = try previousTiming.flatMap { try PipelineContinuityStore.storyboardRows($0, dataRoot: root) }
+        let continuity = try PipelineContinuityStore.ledgerFile(.storyboard, supplied: proposal.continuity, previous: previousRows,
+            targetIDs: shots.flatMap(\.moments).map(\.id), projectID: header.projectID, revision: revision,
+            required: access.workflow.requiresContinuityLedger)
+        if let continuity {
+            try PipelineContinuityStore.requireSketchesMatch(continuity.rows, previous: previousRows, before: previousTiming, after: shots)
+        }
+        if let continuity { timingInputs.append(continuity.reference) }
         let timing = StoryboardTimingV1(header: .init(projectID: header.projectID, revision: revision,
             origin: origin, inputs: timingInputs),
             timebase: proposal.timebase, mode: proposal.mode, rangeStartTicks: proposal.rangeStartTicks,
@@ -179,7 +191,7 @@ enum PipelineStoryboardBundleWriter {
                 throw GateBlocked("Native sketch reassignment receipts are immutable.")
             }
         }
-        let files = bundleFiles + reassignmentFiles
+        let files = bundleFiles + reassignmentFiles + (continuity.map { [$0.file] } ?? [])
         guard Set(files.map { $0.0 }).count == files.count else { throw GateBlocked("Storyboard publication paths must be unique.") }
         try access.publish(files) {
             let snapshot = try PlanningWriterIO.storyboard(dataRoot: root, requireVisuals: false)

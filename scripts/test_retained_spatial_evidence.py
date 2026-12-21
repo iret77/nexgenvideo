@@ -45,6 +45,14 @@ def blockout_recovery_fixture(directory, entry, scale):
     snapshots = {}
 
     def canonical(name, value):
+        revision = value["header"]["revision"]
+        ledger = root / (name + ".continuity.json")
+        put(ledger, {"schema": "continuity-ledger/v1", "projectID": "fixture", "revision": revision, "scope": "shotPlanning",
+                     "rows": [{"targetID": "shot", "shows": [{"kind": "prop", "entityID": "parcel"}]}]})
+        value["header"]["inputs"] = [
+            {"id": "timing", "role": "core.storyboard-timing", "path": "storyboard/timing.json", "sha256": "b" * 64},
+            {"id": "continuity-shotPlanning", "role": "core.continuity-ledger", "path": f"shot-planning/continuity-v{revision}.v1.json",
+             "sha256": hashlib.sha256(ledger.read_bytes()).hexdigest()}]
         put(root / (name + ".json"), value)
         data = (root / (name + ".json")).read_bytes()
         (root / (name + ".version.json")).write_bytes(data)
@@ -290,6 +298,27 @@ class RetainedSpatialEvidenceTests(unittest.TestCase):
                 if name == state + "-removed":
                     next(action["evidence"] for action in entry["interactions"] if action.get("label") == "blockout recovery complete " + state)["removedSHA256"] = sha
         self.update_recovery(update)
+
+    def test_undo_cannot_change_continuity_rows(self):
+        def change(value):
+            path = self.root / "blockout-recovery-100/tampered-undo.continuity.json"
+            ledger = json.loads(path.read_text())
+            ledger["rows"][0]["shows"] = []
+            put(path, ledger)
+            value["header"]["inputs"][-1]["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        self.change_canonical("tampered-undo", change)
+        with self.assertRaisesRegex(ValueError, "exact continuity rows"):
+            validate(self.root)
+
+    def test_undo_binds_the_continuity_ledger_of_its_own_revision(self):
+        self.change_canonical("tampered-undo", lambda value: value["header"]["inputs"][-1].update(path="shot-planning/continuity-v1.v1.json"))
+        with self.assertRaisesRegex(ValueError, "differs from its revision"):
+            validate(self.root)
+
+    def test_undo_cannot_change_other_source_inputs(self):
+        self.change_canonical("tampered-undo", lambda value: value["header"]["inputs"][0].update(sha256="c" * 64))
+        with self.assertRaisesRegex(ValueError, "exact source inputs"):
+            validate(self.root)
 
     def test_recovery_cannot_drop_confirmed_poses(self):
         self.change_canonical("missing-removed", lambda value: value["shots"][0]["camera"].pop("spatialState"))
