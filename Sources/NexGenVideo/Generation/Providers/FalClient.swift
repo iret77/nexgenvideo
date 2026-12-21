@@ -755,7 +755,7 @@ actor FalClient {
         _ response: Response,
         request: URLRequest,
         operation: String,
-        endpoint: String,
+        endpoint: String? = nil,
         json: [String: Any]?
     ) throws {
         guard response.status >= 400 else { return }
@@ -763,7 +763,7 @@ actor FalClient {
         let method = request.httpMethod ?? "request"
         let location = safeLocation(response.url ?? request.url)
         let message = "fal.ai \(operation) \(method) \(location) returned HTTP \(response.status): \(reason)"
-        if let refusal = ProviderContentRefusal.fal(json, endpoint: endpoint) {
+        if let endpoint, let refusal = ProviderContentRefusal.fal(json, endpoint: endpoint) {
             throw ProviderRunEndedError(message: message, contentRefusal: refusal)
         }
         throw GenerationBackendError.api(status: response.status, code: "\(response.status)", message: message)

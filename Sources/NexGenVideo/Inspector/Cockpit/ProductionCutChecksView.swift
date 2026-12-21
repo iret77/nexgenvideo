@@ -14,11 +14,22 @@ struct ProductionCutChecksView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
             Text("Cuts").fontWeight(AppTheme.FontWeight.semibold)
-            Text(cuts.isEmpty ? "This film has no picture cuts." : "Play each cut, note what you see, then decide. The film is complete when every cut is clear.")
+            Text(cuts.isEmpty ? "This film has no picture cuts." : "Watch the film at normal speed, then decide every cut. The film is complete when every cut is clear.")
                 .foregroundStyle(AppTheme.Text.secondaryColor)
+            if !unremarkable.isEmpty {
+                Button("Clear all cuts without a notice (\(unremarkable.count))", action: clearUnremarkable)
+                    .buttonStyle(InlineActionButtonStyle())
+                    .reviewAcceptanceProbe("sequence.cuts.clear")
+            }
             ForEach($cuts) { $row in cutRow($row) }
             ForEach($mirrors) { $row in mirrorRow($row) }
         }
+    }
+
+    private var unremarkable: [ProductionCutChecksV1.Cut] { cuts.filter { $0.isUnremarkable(plan: plan) } }
+
+    private func clearUnremarkable() {
+        for index in cuts.indices where cuts[index].isUnremarkable(plan: plan) { cuts[index].verdict = .clear }
     }
 
     private func cutRow(_ row: Binding<ProductionCutChecksV1.Cut>) -> some View {
@@ -54,7 +65,7 @@ struct ProductionCutChecksView: View {
                     .reviewAcceptanceProbe("sequence.cut.light." + key, state: value.lightChangeIntended)
             }
             LabeledTextField(title: String(localized: "Observation"),
-                prompt: String(localized: "Describe action, framing and light on both sides of the cut"),
+                prompt: String(localized: "What is wrong, or why a light change is intended"),
                 text: row.observation, probe: "sequence.cut.observation." + key)
         }
     }

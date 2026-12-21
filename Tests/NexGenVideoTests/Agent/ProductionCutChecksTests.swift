@@ -130,10 +130,21 @@ struct ProductionCutChecksTests {
     @Test func aCleanMeasurementNeverClearsACut() {
         #expect(row().blockers(plan: nil).isEmpty)
         #expect(row(verdict: .open).blockers(plan: nil) == [.undecided])
-        #expect(row(observation: " ").blockers(plan: nil) == [.undecided])
+        #expect(row(observation: " ").blockers(plan: nil).isEmpty)
+        #expect(!row(verdict: .reject, observation: " ").isDecided(plan: nil))
         #expect(row(verdict: .reject).blockers(plan: nil) == [.rejected])
         let unmeasured = ProductionCutChecksV1.Cut(cut: row().cut, measurement: nil, verdict: .clear, observation: "Looks right.")
         #expect(unmeasured.blockers(plan: nil) == [.unmeasured] && !unmeasured.canBeCleared(plan: nil))
+    }
+
+    @Test func onlyOpenCutsWithoutANoticeCanBeClearedTogether() {
+        #expect(row(verdict: .open, observation: "").isUnremarkable(plan: plan()))
+        #expect(!row(verdict: .reject).isUnremarkable(plan: plan()))
+        #expect(!row(similarity: 0.98, verdict: .open).isUnremarkable(plan: plan()))
+        #expect(!row(incomingLuma: 116, verdict: .open).isUnremarkable(plan: plan()))
+        #expect(row(incomingLuma: 116, verdict: .open).isUnremarkable(plan: plan(kind: .ellipsis)))
+        let unmeasured = ProductionCutChecksV1.Cut(cut: row().cut, measurement: nil)
+        #expect(!unmeasured.isUnremarkable(plan: plan()))
     }
 
     @Test func aNearDuplicateNeedsTheDirectorsExceptionForThisPair() {
@@ -166,6 +177,7 @@ struct ProductionCutChecksTests {
         #expect(throws: GateBlocked.self) {
             try checks(row(observation: "The hand is empty after the cut.")).requireRetainedRejections(from: rejected)
         }
+        #expect(throws: GateBlocked.self) { try checks(row(observation: "")).requireRetainedRejections(from: rejected) }
         try checks(row(observation: "The hand holds the cup in the first frame after the cut.")).requireRetainedRejections(from: rejected)
     }
 

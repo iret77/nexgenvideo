@@ -8,7 +8,7 @@ struct ProductionCutChecksV1: Codable, Sendable, Equatable {
     enum Verdict: String, Codable, Sendable, CaseIterable { case open, clear, reject }
 
     enum Blocker: String, Sendable, Equatable {
-        case undecided = "no decision with an observation"
+        case undecided = "no decision, or a light change without a reason"
         case rejected = "rejected"
         case unmeasured = "not measured"
         case nearDuplicate = "pictures almost identical without the director's exception"
@@ -30,10 +30,22 @@ struct ProductionCutChecksV1: Codable, Sendable, Equatable {
             guard verdict != .reject else { return [.rejected] }
             guard let measurement else { return [.unmeasured] }
             var blockers: [Blocker] = []
-            if verdict == .open || observation.isBlank { blockers.append(.undecided) }
+            if verdict == .open || (needsReason(plan: plan) && observation.isBlank) { blockers.append(.undecided) }
             if measurement.isNearDuplicate, !cut.mayRepeatThePicture(plan: plan) { blockers.append(.nearDuplicate) }
             if measurement.isLightJump, !cut.changesLight(plan: plan), !lightChangeIntended { blockers.append(.lightJump) }
             return blockers
+        }
+
+        /// An unplanned light jump the reviewer calls intended needs the reason in words.
+        func needsReason(plan: SceneContinuityPlanV1?) -> Bool {
+            lightChangeIntended && measurement?.isLightJump == true && !cut.changesLight(plan: plan)
+        }
+
+        /// Undecided and measured without anything to look into, so it can be cleared together with others like it.
+        func isUnremarkable(plan: SceneContinuityPlanV1?) -> Bool {
+            var cleared = self
+            cleared.verdict = .clear
+            return verdict == .open && cleared.blockers(plan: plan).isEmpty
         }
 
         /// False while only a change to the film or its approved plan can clear this cut.
@@ -122,7 +134,8 @@ struct ProductionCutChecksV1: Codable, Sendable, Equatable {
     func requireRetainedRejections(from previous: ProductionCutChecksV1) throws {
         for rejected in previous.cuts where rejected.verdict == .reject {
             guard let current = cuts.first(where: { $0.cut == rejected.cut }),
-                  current.verdict == .reject || current.observation != rejected.observation else {
+                  current.verdict == .reject
+                    || (!current.observation.isBlank && current.observation != rejected.observation) else {
                 throw GateBlocked("Describe what you see now at frame \(rejected.cut.cutFrame) before clearing this rejected cut.")
             }
         }
