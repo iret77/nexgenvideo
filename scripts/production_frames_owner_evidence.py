@@ -108,7 +108,9 @@ def validate_auto_sketches(native, directory):
             row = event["evidence"]
             actions = [entry.get("id") for entry in interactions[previous + 1:position] if entry.get("kind") == "pointer"
                        and entry.get("id") in ("generation-batch.approve", "storyboard.sketch.inspect." + row["momentID"])]
-            if actions != ["generation-batch.approve", "storyboard.sketch.inspect." + row["momentID"]]:
+            expected = ["generation-batch.approve", "storyboard.sketch.inspect." + row["momentID"]]
+            # Approved References batches precede the first sketch only.
+            if (actions[-2:] if previous < 0 else actions) != expected:
                 return False
             previous = position
             prefix = row["evidencePrefix"]

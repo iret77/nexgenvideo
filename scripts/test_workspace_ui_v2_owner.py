@@ -92,8 +92,8 @@ def owner_fixture(output, scale=1.0, kind="musicvideo"):
         {"kind": "pointer", "id": "production.assembly.rebuild"},
         {"kind": "verified-state", "label": "native-dialog-pointer", "evidence": {"title": "Rebuild production cut"}}]
     interactions += [{"kind": "verified-state", "label": key, "evidence": value} for key, value in states.items()]
-    interactions.append({"kind": "verified-state", "label": "native sketch assignment",
-        "evidence": {"momentID": "m2", "imageSHA256": "2" * 64, "sourceSHA256": "3" * 64}})
+    interactions.append({"kind": "verified-state", "label": "automatic Storyboard sketch through actual tools",
+        "evidence": {"momentID": "m2", "imageSHA256": "2" * 64}})
     interactions += [{"kind": "save-panel", "exactURLVerified": True}, {"kind": "visible-group", "frames": [[0, 0, 100, 50]]}]
     images = ["actual-window.png", "animatic-left-stopped.png"]
     for image in images + [image for gate in gates for image in gate["screenshots"]]:

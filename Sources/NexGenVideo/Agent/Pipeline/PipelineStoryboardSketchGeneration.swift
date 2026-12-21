@@ -77,8 +77,10 @@ enum PipelineStoryboardSketchGeneration {
     static func requireCompileForGeneration(path: String, compiled: (text: String, token: String, binding: PromptBinding)?,
                                             modelID: String, editor: EditorViewModel) throws {
         let (selection, record) = try requireSelection(path: path, editor: editor)
-        guard let compiled, let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
-              compiled.binding.projectKey == selection.projectKey, compiled.binding.shotId == "none",
+        guard let compiled, let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { throw changed() }
+        try PipelineStoryboardSketchAssignments.requireGeneratedReplacement(
+            PlanningWriterIO.sketchedStoryboard(dataRoot: root), momentID: selection.momentID)
+        guard compiled.binding.projectKey == selection.projectKey, compiled.binding.shotId == "none",
               compiled.binding.styleFingerprint == record.binding.styleFingerprint,
               compiled.binding.compilerInputsSHA256 == record.binding.compilerInputsSHA256 else { throw changed() }
         let actualPath = try ProductionCompiledPromptStore.path(binding: compiled.binding, modelID: modelID, text: compiled.text)
@@ -101,6 +103,7 @@ enum PipelineStoryboardSketchGeneration {
         try PipelineStoryboardSketchAssignments.requireGeneratedReplacement(
             PlanningWriterIO.sketchedStoryboard(dataRoot: root), momentID: selection.momentID)
         let completed = try GenerationOutputReceipt.load(assetID: media.id, home: home)
+        try requireGeneratedAfterBibleApproval(completed, dataRoot: root)
         let package = try GenerationPackageV1.load(id: packageID, home: home)
         guard completed.input == GenerationPackageV1.normalized(input), completed.modality == "image",
               package.payload.modality == "image", package.payload.outputCount == 1,
@@ -156,6 +159,15 @@ enum PipelineStoryboardSketchGeneration {
         } else { files.append((promptPath, promptBytes)) }
         return try PipelineStoryboardSketchAssignments.publish(shotID: selection.shotID, momentID: selection.momentID,
             asset: asset, files: files, expectedFingerprint: expectedFingerprint, access: access)
+    }
+
+    /// An image made before the current Bible approval has no approved anchors, even with an identical prompt.
+    private static func requireGeneratedAfterBibleApproval(_ completed: GenerationOutputReceipt, dataRoot: URL) throws {
+        let gates = try YAMLArtifactStore(dataRoot: dataRoot).load(Gates.self, at: PipelineLayout.gatesFile)
+        guard let approvedAt = gates.get("bible").approvedAt.flatMap({ ISO8601DateFormatter().date(from: $0) }),
+              let submitted = completed.spendEvents.first(where: { $0.kind == .submitted })?.createdAt, submitted >= approvedAt else {
+            throw GateBlocked("This image was generated before the current Bible approval. Generate the sketch again with the approved Bible.")
+        }
     }
 
     nonisolated static func requireGenerated(_ proof: StoryboardSketchProofV1, dataRoot: URL) throws {

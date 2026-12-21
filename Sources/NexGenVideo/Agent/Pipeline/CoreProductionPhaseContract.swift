@@ -85,6 +85,11 @@ enum HostProductionPhaseGate {
                 let draft = try ProductionPlanningStoreV1.readShotPlanning(dataRoot: dataRoot,
                     storyboard: PlanningWriterIO.storyboard(dataRoot: dataRoot))
                 try BibleAnchorCoverageV1.requireCovered(bible: bible, draft: draft)
+                let references = bible.characters.flatMap(\.referenceImages) + bible.ensembles.flatMap(\.referenceImages)
+                    + bible.props.flatMap(\.referenceImages) + bible.locations.flatMap(\.referenceImages)
+                for path in Set(references).sorted() {
+                    _ = try FrameRasterizer.loadImage(at: ProjectLocalFile.resolve(path, dataRoot: dataRoot))
+                }
             }
         case "shotlist":
             let projection = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot)
