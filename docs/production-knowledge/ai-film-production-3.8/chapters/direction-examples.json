@@ -1,0 +1,177 @@
+[
+ {
+  "id": "direction-examples-f0fc63aac7e3",
+  "title": "Published direction examples",
+  "ancestry": [
+   "Published direction examples"
+  ],
+  "kind": "worked-example",
+  "applicationContract": "examples",
+  "source": {
+   "kind": "user-supplied-archive",
+   "archiveSHA256": "aa90da709b973d60e10fa7b9d8faffe0cacd586779a2337a4f15c5e1b18e3e98",
+   "path": "references/direction-examples.md",
+   "startLine": 1,
+   "endLine": 6,
+   "sha256": "479fff571330bd8f99c3d240e768d143bb2ff50f8cafa73a83069a73e5b68939",
+   "localDocument": "handbook/direction-examples.md"
+  },
+  "contentMarkdown": "# Published direction examples\n\nRead one case for the decision at hand. **Crowd** separates a hold from a freeze. **Dance** tests an extra constraint. **Diner** checks cause and timing. **Truck** repairs the input. **Sedan** scopes an edit. Sources and pipeline limits are in [the registry](sources.md#published-direction-examples). Times refer to the displayed media.\n\n🟡 [PP direction] Transfer the decision to the current brief. Keep the example's cast, gestures, camera and wording out of the new scene. Quotations are source evidence. Blocks marked **unrendered** are teaching examples written here. Project canon, approvals, technique and the Render Slate still apply.\n\n",
+  "selectionUnit": "applicable-complete-procedure-or-unit-with-governing-context",
+  "runtimeStatus": "3.8.2-extracted; runtime-delta-pending",
+  "localReferences": [
+   {
+    "sourceName": "sources.md",
+    "entryIDs": [
+     "sources-1599c8413d5d",
+     "sources-ba0ce9920638"
+    ]
+   }
+  ],
+  "contextDependencies": [
+   "precedence.json",
+   "application-contracts.json",
+   "locators.json"
+  ]
+ },
+ {
+  "id": "direction-examples-e085404fdd82",
+  "title": "Crowd · Let the crowd move",
+  "ancestry": [
+   "Published direction examples",
+   "Crowd · Let the crowd move"
+  ],
+  "kind": "worked-example",
+  "applicationContract": "examples",
+  "source": {
+   "kind": "user-supplied-archive",
+   "archiveSHA256": "aa90da709b973d60e10fa7b9d8faffe0cacd586779a2337a4f15c5e1b18e3e98",
+   "path": "references/direction-examples.md",
+   "startLine": 7,
+   "endLine": 16,
+   "sha256": "69c53483ee72aaae19f38e598b398c9963226bed82a251bc609ac63305de55b7",
+   "localDocument": "handbook/direction-examples.md"
+  },
+  "contentMarkdown": "## Crowd · Let the crowd move\n\n🟢 [P125] [Runway](https://help.runwayml.com/hc/en-us/articles/48324313115155-Image-to-Video-Prompting-Guide), Gen-4.5 image to video. The start image supplies the faces and setting. Published prompt, verbatim:\n\n> Handheld camera: The man stands still as the crowd moves around him. He starts yelling as the camera slowly zooms out. Natural camera shake.\n\n**Watch.** At 1.20 s a passerby covers part of the central face. At 2.32 s it clears. At 3.52 s his mouth opens wide as people continue past. The GIF supports the visual change. It cannot verify a vocal performance.\n\n**Crew decision.** If the brief is isolation inside a moving crowd, protect the contrast. Leave the paths and passing overlaps free. If a line must be lip-readable, protect the speaker's visibility during that line. Locking the crowd would cost the contrast.\n\n",
+  "selectionUnit": "applicable-complete-procedure-or-unit-with-governing-context",
+  "runtimeStatus": "3.8.2-extracted; runtime-delta-pending",
+  "localReferences": [],
+  "contextDependencies": [
+   "precedence.json",
+   "application-contracts.json",
+   "locators.json"
+  ]
+ },
+ {
+  "id": "direction-examples-577d29224b09",
+  "title": "Dance · Give a turn room to play",
+  "ancestry": [
+   "Published direction examples",
+   "Dance · Give a turn room to play"
+  ],
+  "kind": "worked-example",
+  "applicationContract": "examples",
+  "source": {
+   "kind": "user-supplied-archive",
+   "archiveSHA256": "aa90da709b973d60e10fa7b9d8faffe0cacd586779a2337a4f15c5e1b18e3e98",
+   "path": "references/direction-examples.md",
+   "startLine": 17,
+   "endLine": 30,
+   "sha256": "6b2a823f0e3be5f54d23c2fa760b9836b8326cc673b8e56c562dd616b25e0003",
+   "localDocument": "handbook/direction-examples.md"
+  },
+  "contentMarkdown": "## Dance · Give a turn room to play\n\n🟡 [P126] [Higgsfield](https://higgsfield.ai/blog/ai-video-prompt-mistakes), paired slow-dance clips. The second prompt asks for a turn in close embrace and for the couple's clasped hands to show “individual fingers, knuckles and skin folds readable throughout the turn”.\n\n**Watch.** At 3.75 s a hand rests on a shoulder. At 5.00 s his back faces us, her hands are on his shoulders and the prescribed clasp is absent. At 7.12 s the turn has carried them past that view. The turn reads. A requirement to see their joined fingers throughout would reject this performance. The examples change several directions at once, so they cannot identify the cause.\n\n**Crew decision.** For a tender turn, leave the grip free. Look for the bodies changing orientation together during the turn, even if they end facing the starting direction. If the director requires a particular contact, its absence still fails. For a plot clue, protect its visibility at the decisive moment inside the approved shot. A new insert needs approval.\n\n**Unrendered adaptation, action line only**\n\n```text\nThe couple turns together in a close, tender embrace.\n```\n\n",
+  "selectionUnit": "applicable-complete-procedure-or-unit-with-governing-context",
+  "runtimeStatus": "3.8.2-extracted; runtime-delta-pending",
+  "localReferences": [],
+  "contextDependencies": [
+   "precedence.json",
+   "application-contracts.json",
+   "locators.json"
+  ]
+ },
+ {
+  "id": "direction-examples-f8d0f89a5926",
+  "title": "Diner · Check the cause before accepting the reaction",
+  "ancestry": [
+   "Published direction examples",
+   "Diner · Check the cause before accepting the reaction"
+  ],
+  "kind": "worked-example",
+  "applicationContract": "examples",
+  "source": {
+   "kind": "user-supplied-archive",
+   "archiveSHA256": "aa90da709b973d60e10fa7b9d8faffe0cacd586779a2337a4f15c5e1b18e3e98",
+   "path": "references/direction-examples.md",
+   "startLine": 31,
+   "endLine": 51,
+   "sha256": "1c82881ebc370c014ecfdee59cfb8ff32a3ad83ed94f66f3ee969434dbb77521",
+   "localDocument": "handbook/direction-examples.md"
+  },
+  "contentMarkdown": "## Diner · Check the cause before accepting the reaction\n\n🟡 [P127] [fal](https://fal.ai/learn/devs/seedance-2-5-prompting-guide), Seedance 2.5 diner take. The printed prompt says “The cup tips only after contact” and the customer “lifts the sketchbook just before the coffee reaches it”.\n\n**Watch.** At 4.79 s the tray is passing behind the customer, away from the cup. At 5.79–6.58 s the cup tips and spills with no visible tray at its handle. At 7.1 s coffee is already on the page. The book starts lifting by 8.42 s and is upright by 9.38 s. Reject on both causality and timing. The lift itself is worth saving.\n\n**Crew decision.** Keep the reaction as a comparison in B4b. Inspect the path between tray and handle before adding force or hand instructions. If the approved angle hides contact, fix the sightline first. If contact reads but the rescue is late, change the cue for the lift. Apply W5 and rule 15 to the actual batch. One published take cannot establish a recurring fault.\n\n**Unrendered adaptation, middle of the scene** · This Caption Spine excerpt illustrates an approved change of path and a quicker response together. Test each change separately on a real revision. The return with a towel is outside the excerpt.\n\n```text\nCreate a 6-second live-action shot at a busy diner counter.\nSTYLE: morning window light, natural motion and muted colours.\nA customer sketches beside a full cup of coffee.\n0–2 s, medium shot: a busboy passes on the serving side of the counter. His tray clips the cup handle in plain view. The cup tips with a clatter above the diner chatter.\n2–4 s, same shot: the customer snatches up the sketchbook as the first splash runs toward it.\n4–6 s, same shot: the coffee spreads across the spot the book occupied. Nearby diners turn toward the clatter.\nEnd with the sketchbook open above the spill, its pages dry.\nNo dialogue, no subtitles, no text, no music.\n```\n\n",
+  "selectionUnit": "applicable-complete-procedure-or-unit-with-governing-context",
+  "runtimeStatus": "3.8.2-extracted; runtime-delta-pending",
+  "localReferences": [],
+  "contextDependencies": [
+   "precedence.json",
+   "application-contracts.json",
+   "locators.json"
+  ]
+ },
+ {
+  "id": "direction-examples-ffe885fadd2e",
+  "title": "Truck · Repair a conflicting start image",
+  "ancestry": [
+   "Published direction examples",
+   "Truck · Repair a conflicting start image"
+  ],
+  "kind": "worked-example",
+  "applicationContract": "examples",
+  "source": {
+   "kind": "user-supplied-archive",
+   "archiveSHA256": "aa90da709b973d60e10fa7b9d8faffe0cacd586779a2337a4f15c5e1b18e3e98",
+   "path": "references/direction-examples.md",
+   "startLine": 52,
+   "endLine": 59,
+   "sha256": "6de55882ff4c7a4ba30f1c4db9fbd9f5a51c77da568f58c984f8ec212f5f87ee",
+   "localDocument": "handbook/direction-examples.md"
+  },
+  "contentMarkdown": "## Truck · Repair a conflicting start image\n\n🟢 [P125] [Runway](https://help.runwayml.com/hc/en-us/articles/48324313115155-Image-to-Video-Prompting-Guide), Gen-4.5 image to video. The camera should arc around a parked truck. The guide presents one direction with two starting images.\n\n**Watch.** In the dusty version the truck travels down the dune trailing dust by 4.95 s. In the clean version the viewpoint changes while the truck appears planted on the crest. The page labels the prompt unchanged. The asset filenames differ in wording. This is a useful comparison, with no controlled proof that one cue caused the failure.\n\n**Crew decision.** Treat the conflicting motion cue as a hypothesis. If a repair is warranted, change that cue alone. Reapprove the changed input. Keep the camera direction. Check wheel contact against the ground through the move. A lock on the whole frame would sacrifice the arc.\n\n",
+  "selectionUnit": "applicable-complete-procedure-or-unit-with-governing-context",
+  "runtimeStatus": "3.8.2-extracted; runtime-delta-pending",
+  "localReferences": [],
+  "contextDependencies": [
+   "precedence.json",
+   "application-contracts.json",
+   "locators.json"
+  ]
+ },
+ {
+  "id": "direction-examples-79c138f54645",
+  "title": "Sedan · Change one property and recheck the movement",
+  "ancestry": [
+   "Published direction examples",
+   "Sedan · Change one property and recheck the movement"
+  ],
+  "kind": "worked-example",
+  "applicationContract": "examples",
+  "source": {
+   "kind": "user-supplied-archive",
+   "archiveSHA256": "aa90da709b973d60e10fa7b9d8faffe0cacd586779a2337a4f15c5e1b18e3e98",
+   "path": "references/direction-examples.md",
+   "startLine": 60,
+   "endLine": 68,
+   "sha256": "07ec7f26c5a7b1e72e261d1d9e0aa9f4aaba82878dcb95c12f39ad8e33932dfa",
+   "localDocument": "handbook/direction-examples.md"
+  },
+  "contentMarkdown": "## Sedan · Change one property and recheck the movement\n\n🟡 [P128] [Runware](https://runware.ai/docs/models/runway-aleph-2-0/guides/editing-video), Runway Aleph 2.0 video edit. Published colour edit, verbatim:\n\n> Change the sedan's bodywork color to a deep glossy crimson red. Keep the chrome trim, glass, headlights, road, and surroundings exactly as in the source.\n\n**Watch.** Compare source and edit at 0.00, 3.46 and 8.00 s. The black body becomes red. The passing trees and storefronts still move behind the tracked car. This supports a colour change with the broad tracking action intact. It does not certify every reflection or prove the preservation sentence was necessary.\n\n**Crew decision.** For a local colour fault on an approved take, use a supported edit route. Keep the source take. Check the target colour through changing light, then compare the movement and both cut points. A matching colour in the last frame alone leaves the edit pending.\n",
+  "selectionUnit": "applicable-complete-procedure-or-unit-with-governing-context",
+  "runtimeStatus": "3.8.2-extracted; runtime-delta-pending",
+  "localReferences": [],
+  "contextDependencies": [
+   "precedence.json",
+   "application-contracts.json",
+   "locators.json"
+  ]
+ }
+]

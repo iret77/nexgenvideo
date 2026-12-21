@@ -11,6 +11,9 @@ RUNTIME = ROOT / "Engine/Sources/NexGenEngine/Resources/ProductionKnowledge"
 SOURCE_360 = ROOT / "docs/production-knowledge/ai-film-production-3.6"
 RUNTIME_360 = RUNTIME / "versions/3.6.0"
 SOURCE_COMMIT_360 = "46a02f2038df1944ff58ff435fb406010f76b3e8"
+SOURCE_382 = ROOT / "docs/production-knowledge/ai-film-production-3.8"
+RUNTIME_382 = RUNTIME / "versions/3.8.2"
+SOURCE_COMMIT_382 = "d2b403dd01d8ebe5d51b25cffb836dbc404aa806"
 
 
 class ProductionKnowledgeMaterializationTests(unittest.TestCase):
@@ -135,6 +138,34 @@ class ProductionKnowledgeMaterializationTests(unittest.TestCase):
             assembly_only += sum(edited)
         self.assertEqual(assembly_only, 34)
 
+    def test_382_runtime_libraries_cover_every_section(self):
+        manifest = self.read(RUNTIME_382 / "manifest.json")
+        resources = {item["id"]: item for item in manifest["resources"]}
+        self.assertEqual(len(resources), 22)
+        section_entries = set()
+        libraries = {}
+        for resource_id, resource in resources.items():
+            self.assertEqual(resource["version"], "3.8.2")
+            data = (RUNTIME_382 / resource["path"]).read_bytes()
+            self.assertEqual(hashlib.sha256(data).hexdigest(), resource["sha256"])
+            library = json.loads(data)
+            libraries[resource_id] = library
+            self.assertEqual(library["version"], "3.8.2")
+            self.assertEqual(library["provenance"]["sourceCommit"], SOURCE_COMMIT_382)
+            if resource_id != "film-production-blueprints":
+                section_entries |= {entry["id"] for entry in library["entries"]}
+        sections = {item["id"] for item in self.read(SOURCE_382 / "index.json")}
+        self.assertEqual(len(sections), 325)
+        self.assertEqual(section_entries, sections)
+        self.assertIn("film-production-direction-examples", resources)
+        self.assertEqual(len(libraries["film-production-blueprints"]["entries"]), 42)
+        self.assertEqual(
+            [entry["id"] for entry in libraries["film-production-blueprints"]["entries"]],
+            [entry["id"] for entry in self.read(SOURCE_360 / "blueprints.json")],
+        )
+        direction = libraries["film-production-direction-examples"]["entries"]
+        self.assertTrue(all(entry["applicability"]["phases"] == ["generic"] for entry in direction))
+
     def test_authoring_bundle_integrity(self):
         result = subprocess.run(
             ["python3", str(SOURCE / "validate_corpus.py")],
@@ -148,6 +179,16 @@ class ProductionKnowledgeMaterializationTests(unittest.TestCase):
     def test_360_authoring_bundle_integrity(self):
         result = subprocess.run(
             ["python3", "-I", str(SOURCE_360 / "validate_corpus.py")],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_382_authoring_bundle_integrity(self):
+        result = subprocess.run(
+            ["python3", "-I", str(SOURCE_382 / "validate_corpus.py")],
             cwd=ROOT,
             capture_output=True,
             text=True,

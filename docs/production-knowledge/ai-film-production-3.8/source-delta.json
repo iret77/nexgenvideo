@@ -1,0 +1,854 @@
+{
+ "schemaVersion": 2,
+ "newVersion": "3.8.2",
+ "newArchiveFilename": "ai-film-production.skill",
+ "newArchiveSHA256": "aa90da709b973d60e10fa7b9d8faffe0cacd586779a2337a4f15c5e1b18e3e98",
+ "previousVersion": "3.6.0",
+ "previousArchiveSHA256": "f962bc5b419c68a99046c04f328090d320bb82a4929914bedea0891d4abc29d4",
+ "sectionIdentity": "Entry IDs are sha256(path, heading text, occurrence) prefixes, so an unchanged heading keeps its 3.6.0 ID; a renamed heading gets a new ID and is paired in `renamed`.",
+ "sectionTotals": {
+  "unchanged": 236,
+  "changed": 67,
+  "renamed": 3,
+  "added": 19,
+  "removed": 0
+ },
+ "files": [
+  {
+   "path": "LICENSE",
+   "statusVs360": "unchanged",
+   "sha256_360": "f303d9dd21d9d85d46b01095001baf21ea4eeb2d5662593e4044859acb4dda94",
+   "bytes_360": 1063,
+   "sha256_382": "f303d9dd21d9d85d46b01095001baf21ea4eeb2d5662593e4044859acb4dda94",
+   "bytes_382": 1063
+  },
+  {
+   "path": "SKILL.md",
+   "statusVs360": "changed",
+   "sha256_360": "79d343beaa635dde8761e1f1f24735f410ec2869017db9c0d83912e316a53aaa",
+   "bytes_360": 40347,
+   "sha256_382": "18a555836fc56f5f7d325121ef144acf13573107707b9397be254313a4ec8eb6",
+   "bytes_382": 47734,
+   "sections": {
+    "count360": 11,
+    "count382": 11,
+    "unchanged": [
+     "skill-6642a21f648a",
+     "skill-d730ca46bf0b",
+     "skill-8c509e8b725a"
+    ],
+    "changed": [
+     "skill-e95c6b6ec27f",
+     "skill-9ffe468b606c",
+     "skill-4a44d9499c8d",
+     "skill-994fe30637cd",
+     "skill-fff4c78a6d2f",
+     "skill-50f38e3d8cef",
+     "skill-703bc2391669",
+     "skill-7aba262bd322"
+    ],
+    "renamed": [],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/agent-models.md",
+   "statusVs360": "changed",
+   "sha256_360": "869817f6109fe2d3fae40b720ececf981d35150c0c1717bbfd16553cc288f1be",
+   "bytes_360": 11385,
+   "sha256_382": "d432b5167873a1b8f53d812e4409f5e36a7629df26dfa74f7cad7b22b7b4c078",
+   "bytes_382": 26896,
+   "sections": {
+    "count360": 4,
+    "count382": 11,
+    "unchanged": [
+     "agent-models-a8616804de62",
+     "agent-models-e2150f12d125"
+    ],
+    "changed": [
+     "agent-models-133089c76cc8",
+     "agent-models-20ab701c24f7"
+    ],
+    "renamed": [],
+    "added": [
+     {
+      "id": "agent-models-52c0c9617dfc",
+      "title": "Continuity suite, 2026-12-13 [PP #63, #66, #67]"
+     },
+     {
+      "id": "agent-models-8a3563f0cfe0",
+      "title": "First spend and fal handoff, 2026-12-17 [PP #70]"
+     },
+     {
+      "id": "agent-models-b6ff9bd8950e",
+      "title": "Direction and revision, 2026-12-17 [PP direction]"
+     },
+     {
+      "id": "agent-models-904849ffdf18",
+      "title": "Published examples, 2026-12-17 [PP #7]"
+     },
+     {
+      "id": "agent-models-65bb740c2402",
+      "title": "Still review, 2026-12-19 [PP still review]"
+     },
+     {
+      "id": "agent-models-5dfdf0d59f04",
+      "title": "Seedance 2.6 draft route, 2026-12-20 [PP]"
+     },
+     {
+      "id": "agent-models-3e876220094c",
+      "title": "Production decisions, 2026-12-20 [PP review]"
+     }
+    ],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/direction-examples.md",
+   "statusVs360": "added",
+   "sha256_360": null,
+   "bytes_360": null,
+   "sha256_382": "b0c80798158345d0c34cdd9a6b09568c554b678553cf59f2480f9af195543c72",
+   "bytes_382": 6520,
+   "sections": {
+    "count360": 0,
+    "count382": 6,
+    "unchanged": [],
+    "changed": [],
+    "renamed": [],
+    "added": [
+     {
+      "id": "direction-examples-f0fc63aac7e3",
+      "title": "Published direction examples"
+     },
+     {
+      "id": "direction-examples-e085404fdd82",
+      "title": "Crowd · Let the crowd move"
+     },
+     {
+      "id": "direction-examples-577d29224b09",
+      "title": "Dance · Give a turn room to play"
+     },
+     {
+      "id": "direction-examples-f8d0f89a5926",
+      "title": "Diner · Check the cause before accepting the reaction"
+     },
+     {
+      "id": "direction-examples-ffe885fadd2e",
+      "title": "Truck · Repair a conflicting start image"
+     },
+     {
+      "id": "direction-examples-79c138f54645",
+      "title": "Sedan · Change one property and recheck the movement"
+     }
+    ],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/director-recipes.md",
+   "statusVs360": "unchanged",
+   "sha256_360": "f2917d7ead948826ed8e2dce3fbd26212c80826d22e133504a13dc6af9b187a5",
+   "bytes_360": 52735,
+   "sha256_382": "f2917d7ead948826ed8e2dce3fbd26212c80826d22e133504a13dc6af9b187a5",
+   "bytes_382": 52735,
+   "sections": {
+    "count360": 48,
+    "count382": 48,
+    "unchanged": [
+     "director-recipes-81e938d026df",
+     "director-recipes-fa864b103760",
+     "director-recipes-8a360cf04e4a",
+     "director-recipes-3ea4eb837609",
+     "director-recipes-534008e5bc56",
+     "director-recipes-aefaa10f53a2",
+     "director-recipes-236d31505d43",
+     "director-recipes-eec9d98be428",
+     "director-recipes-091af5277834",
+     "director-recipes-ffe08b65f950",
+     "director-recipes-24cac9599a54",
+     "director-recipes-68ec1f6ed38d",
+     "director-recipes-bb715ec26764",
+     "director-recipes-e4ad6f426d40",
+     "director-recipes-c4f13da6233a",
+     "director-recipes-269b82898f83",
+     "director-recipes-5630f6c3cb23",
+     "director-recipes-303ba46bd91d",
+     "director-recipes-8946db934613",
+     "director-recipes-676ca871d8c4",
+     "director-recipes-f10255884495",
+     "director-recipes-9a24973591ec",
+     "director-recipes-2b3767511666",
+     "director-recipes-002a53f1337c",
+     "director-recipes-a25310443715",
+     "director-recipes-af0e1404a8a1",
+     "director-recipes-8cc9f625a1d0",
+     "director-recipes-428ef9659e1e",
+     "director-recipes-456a7fc8952f",
+     "director-recipes-50f79001d21a",
+     "director-recipes-bd1f67d718c9",
+     "director-recipes-57462f67e311",
+     "director-recipes-93d4cea60da6",
+     "director-recipes-63470032fe7c",
+     "director-recipes-dc0ed43a456e",
+     "director-recipes-b353bbc6e2ca",
+     "director-recipes-1573e0df68ba",
+     "director-recipes-707dad7af71f",
+     "director-recipes-7a5845d653e5",
+     "director-recipes-2bddaf771c1c",
+     "director-recipes-0214ad0dc40c",
+     "director-recipes-31c223032c7b",
+     "director-recipes-20d4f2f3a9fa",
+     "director-recipes-66adee4d4bb0",
+     "director-recipes-091fb074492b",
+     "director-recipes-e406a07c48a3",
+     "director-recipes-6f21caedf70d",
+     "director-recipes-20d7579eed5a"
+    ],
+    "changed": [],
+    "renamed": [],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/film-craft.md",
+   "statusVs360": "changed",
+   "sha256_360": "204cd6864a83451a50910fbaa211bb2447b11e9be7619d973aac4b8ccb053fd9",
+   "bytes_360": 15008,
+   "sha256_382": "0eff4aa3f427b1f421adc39712ec083b3f8e3bca2aac8d09603f4eb9887c9815",
+   "bytes_382": 15770,
+   "sections": {
+    "count360": 10,
+    "count382": 10,
+    "unchanged": [
+     "film-craft-75a9ed8ed8d0",
+     "film-craft-34e3ba884125",
+     "film-craft-4b45699903a8",
+     "film-craft-34906478034d",
+     "film-craft-2fe59608cae9",
+     "film-craft-1941e7dbc0a7",
+     "film-craft-5690118f43cb",
+     "film-craft-a0b4813c7816",
+     "film-craft-46f09b3b77df"
+    ],
+    "changed": [
+     "film-craft-be14c68f83c1"
+    ],
+    "renamed": [],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/genre-baselines.md",
+   "statusVs360": "unchanged",
+   "sha256_360": "624ef56458aee1c3909aa72081c5d13929a955a0c4a9ca19b6418d419cbf64e8",
+   "bytes_360": 20525,
+   "sha256_382": "624ef56458aee1c3909aa72081c5d13929a955a0c4a9ca19b6418d419cbf64e8",
+   "bytes_382": 20525,
+   "sections": {
+    "count360": 15,
+    "count382": 15,
+    "unchanged": [
+     "genre-baselines-c1ea9b0b61cc",
+     "genre-baselines-d1d7fee175c6",
+     "genre-baselines-5d2aca0e4d2a",
+     "genre-baselines-fc0a41b8eecb",
+     "genre-baselines-16e2ed4970e6",
+     "genre-baselines-257b9e00feb2",
+     "genre-baselines-bedce636bafd",
+     "genre-baselines-89739f0f5f06",
+     "genre-baselines-a3b630716318",
+     "genre-baselines-631110cd5c2f",
+     "genre-baselines-fba7c684d7d0",
+     "genre-baselines-09791a4ddb97",
+     "genre-baselines-2e86fb41eb39",
+     "genre-baselines-69e8e2add9cd",
+     "genre-baselines-d1706e309e1f"
+    ],
+    "changed": [],
+    "renamed": [],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/glossary.md",
+   "statusVs360": "changed",
+   "sha256_360": "9a9bf4963f67556826b0707a182b36fb5b7a8e4cc67d620b519511f8399f0dbf",
+   "bytes_360": 8110,
+   "sha256_382": "bbf0343058614c603569e95b1cd2c1b914441a45ee6e4ad64644c141317a6318",
+   "bytes_382": 8450,
+   "sections": {
+    "count360": 1,
+    "count382": 1,
+    "unchanged": [],
+    "changed": [
+     "glossary-4c315e1a3c16"
+    ],
+    "renamed": [],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/image-model-logic.md",
+   "statusVs360": "changed",
+   "sha256_360": "3a6d99976066525ff37c2f092ff59b615c8c79250597061e82575d8a1064da89",
+   "bytes_360": 36120,
+   "sha256_382": "3dadca989d36cc7d6e5b07bc768a3a609b64931b8e85cee62147d4d8c8d1d118",
+   "bytes_382": 36901,
+   "sections": {
+    "count360": 10,
+    "count382": 10,
+    "unchanged": [
+     "image-model-logic-b0518f4b1dae",
+     "image-model-logic-c676e5243934",
+     "image-model-logic-d080fd556539",
+     "image-model-logic-55d5a6fa238c",
+     "image-model-logic-f9fdbc9a3911"
+    ],
+    "changed": [
+     "image-model-logic-e0ef0d2a47b5",
+     "image-model-logic-d5d42a161955",
+     "image-model-logic-cdadc4ce6e1a",
+     "image-model-logic-adf2c8799be6",
+     "image-model-logic-d6342d5baea9"
+    ],
+    "renamed": [],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/pixar-look.md",
+   "statusVs360": "changed",
+   "sha256_360": "85625f661ca96115cd98f181c7167511806325495afad48c05a9dd1dc0912ed2",
+   "bytes_360": 28872,
+   "sha256_382": "1c22fb78719bab96c25912fac25aaaf14b70f4e8bcd5efa532795757d8eea033",
+   "bytes_382": 29131,
+   "sections": {
+    "count360": 14,
+    "count382": 14,
+    "unchanged": [
+     "pixar-look-3dfb4e2f19e1",
+     "pixar-look-4e12a0564475",
+     "pixar-look-70fc2dc072af",
+     "pixar-look-61bf03e96e25",
+     "pixar-look-d866f797cf8b",
+     "pixar-look-8d77a7371d87",
+     "pixar-look-dbab5966991e",
+     "pixar-look-b200d5eaccc4",
+     "pixar-look-14f8ed06620b",
+     "pixar-look-96f0389f0642",
+     "pixar-look-8df617736836",
+     "pixar-look-832fd3c1466b",
+     "pixar-look-2a3e72a3d1b6"
+    ],
+    "changed": [
+     "pixar-look-7fe4492e5b13"
+    ],
+    "renamed": [],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/platform-ui-workflows.md",
+   "statusVs360": "changed",
+   "sha256_360": "8c81456b153c700c4de05f1d6e4aa61392a97cb744794bf1605e8a6b779cebce",
+   "bytes_360": 163241,
+   "sha256_382": "184aae5ab8fd148f2c8972a326e282c280420b7b88b2a53895a0502c874fac9f",
+   "bytes_382": 181475,
+   "sections": {
+    "count360": 70,
+    "count382": 73,
+    "unchanged": [
+     "platform-ui-workflows-c5979d8ca667",
+     "platform-ui-workflows-8ab18c72dcb8",
+     "platform-ui-workflows-088f56e69ea5",
+     "platform-ui-workflows-34e493e41f4e",
+     "platform-ui-workflows-e05bd36f731b",
+     "platform-ui-workflows-8a74056524f9",
+     "platform-ui-workflows-3bb5486988c8",
+     "platform-ui-workflows-400efdd7af3d",
+     "platform-ui-workflows-95bb228ede16",
+     "platform-ui-workflows-f08b43869cb6",
+     "platform-ui-workflows-2ad7b9dfa672",
+     "platform-ui-workflows-d9807171d8f5",
+     "platform-ui-workflows-cd8e026d2b43",
+     "platform-ui-workflows-5f31ed5f0a1c",
+     "platform-ui-workflows-9c41ded60ef5",
+     "platform-ui-workflows-bdcf7e38ec4e",
+     "platform-ui-workflows-a1fd6a9c928d",
+     "platform-ui-workflows-165259a0259d",
+     "platform-ui-workflows-f5e2173a44a8",
+     "platform-ui-workflows-034df0858abb",
+     "platform-ui-workflows-7f31238fb6a2",
+     "platform-ui-workflows-4f332aba3a08",
+     "platform-ui-workflows-7a81d406d07f",
+     "platform-ui-workflows-74dda66fcff8",
+     "platform-ui-workflows-209503b96ad6",
+     "platform-ui-workflows-343c7a542ef9",
+     "platform-ui-workflows-9713d23643bf",
+     "platform-ui-workflows-91eaf6c266f6",
+     "platform-ui-workflows-9beba4432320",
+     "platform-ui-workflows-003d4c408cc7",
+     "platform-ui-workflows-515512abfea1",
+     "platform-ui-workflows-4f75cc59b2fd",
+     "platform-ui-workflows-198c6011cbc4",
+     "platform-ui-workflows-a7a01fe7ff2d",
+     "platform-ui-workflows-6d1c8543fe7f",
+     "platform-ui-workflows-bdd9f99a65c1",
+     "platform-ui-workflows-c78c55416084",
+     "platform-ui-workflows-a6aa712b0f76",
+     "platform-ui-workflows-6c53ac7b9a95",
+     "platform-ui-workflows-73ddb8ad512a",
+     "platform-ui-workflows-c439a214678b",
+     "platform-ui-workflows-6d145549a58f",
+     "platform-ui-workflows-844033a310a6",
+     "platform-ui-workflows-195f387f06b0",
+     "platform-ui-workflows-985528f70363",
+     "platform-ui-workflows-24d0681b06f7",
+     "platform-ui-workflows-fb93dc3c2816",
+     "platform-ui-workflows-66bc7f65e157",
+     "platform-ui-workflows-8eb2851253d7",
+     "platform-ui-workflows-f9a52af0a5b2",
+     "platform-ui-workflows-52f30b7ebbc2",
+     "platform-ui-workflows-c4c6119621b5",
+     "platform-ui-workflows-ddbf62f5ff79",
+     "platform-ui-workflows-3448d298cce3",
+     "platform-ui-workflows-f8fc0cf41f13",
+     "platform-ui-workflows-edf6e4d4cae6",
+     "platform-ui-workflows-8d2348f0a307",
+     "platform-ui-workflows-90abaade61a6",
+     "platform-ui-workflows-0ac7dc788cb3",
+     "platform-ui-workflows-6280fbb95126",
+     "platform-ui-workflows-4915248649a6",
+     "platform-ui-workflows-0f58e75ff55c",
+     "platform-ui-workflows-4704610b2152"
+    ],
+    "changed": [
+     "platform-ui-workflows-2f383afe514d",
+     "platform-ui-workflows-0e80a0108535",
+     "platform-ui-workflows-e02fde049235",
+     "platform-ui-workflows-e355d8a827f0",
+     "platform-ui-workflows-d6b96025fe1a",
+     "platform-ui-workflows-434388a80134",
+     "platform-ui-workflows-2c0734e232e1"
+    ],
+    "renamed": [],
+    "added": [
+     {
+      "id": "platform-ui-workflows-4a94a8a669d2",
+      "title": "Seedance 2.6 and 2.6 Flash on Higgsfield"
+     },
+     {
+      "id": "platform-ui-workflows-8463f97b2534",
+      "title": "Seedance 2.5 on the fal API"
+     },
+     {
+      "id": "platform-ui-workflows-4214a578c255",
+      "title": "Seedance 2.6 on the fal API"
+     }
+    ],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/platforms-models.md",
+   "statusVs360": "unchanged",
+   "sha256_360": "65d17bcd73e9e8387c5f6d6361622df5657997797a911422e20f006f64427d8a",
+   "bytes_360": 50264,
+   "sha256_382": "65d17bcd73e9e8387c5f6d6361622df5657997797a911422e20f006f64427d8a",
+   "bytes_382": 50264,
+   "sections": {
+    "count360": 14,
+    "count382": 14,
+    "unchanged": [
+     "platforms-models-12cb4c7c8264",
+     "platforms-models-52171036397f",
+     "platforms-models-3e97f30bf3c3",
+     "platforms-models-d2e5478fc807",
+     "platforms-models-3f14b21bc487",
+     "platforms-models-1a6e68fa0889",
+     "platforms-models-04a703163e08",
+     "platforms-models-3b03db86eb91",
+     "platforms-models-24b428f14d81",
+     "platforms-models-757ed59a159a",
+     "platforms-models-6dd36106e42f",
+     "platforms-models-ff88f44fc40a",
+     "platforms-models-9c3456e3404f",
+     "platforms-models-0f3e7a60ced5"
+    ],
+    "changed": [],
+    "renamed": [],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/post-audio-legal.md",
+   "statusVs360": "changed",
+   "sha256_360": "35d60ac78b3f41d617c6ebca10e5356e13ae3b2abde120e6f397667f42c9197b",
+   "bytes_360": 38813,
+   "sha256_382": "884aa0a4ea2028e9002b86b2d96448e9f27c0ac03d510ed45ee864ee99fe9d8b",
+   "bytes_382": 56475,
+   "sections": {
+    "count360": 5,
+    "count382": 7,
+    "unchanged": [
+     "post-audio-legal-a502592e3e20"
+    ],
+    "changed": [
+     "post-audio-legal-5f341753096a",
+     "post-audio-legal-8c72f9e07ed6",
+     "post-audio-legal-94e3696388e5",
+     "post-audio-legal-60a38c77eb53"
+    ],
+    "renamed": [],
+    "added": [
+     {
+      "id": "post-audio-legal-06584f604ac4",
+      "title": "Still sign-off"
+     },
+     {
+      "id": "post-audio-legal-0f9fbcc4e0ea",
+      "title": "Take review"
+     }
+    ],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/production-bible.md",
+   "statusVs360": "changed",
+   "sha256_360": "08e3f8a0d9522ad9340bc94cb2fb5ca429415224cf3e9996560dbc56470a2961",
+   "bytes_360": 21767,
+   "sha256_382": "676262718f972557b002c582368fa1b9a21b2712c1c19e1fa84c19ddadd3e252",
+   "bytes_382": 36904,
+   "sections": {
+    "count360": 6,
+    "count382": 6,
+    "unchanged": [
+     "production-bible-a5212ed9d2b1",
+     "production-bible-13810b84093e",
+     "production-bible-667a50553a3f"
+    ],
+    "changed": [
+     "production-bible-ae2887b6d244",
+     "production-bible-547661ab8807",
+     "production-bible-a928803c934f"
+    ],
+    "renamed": [],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/production-pipeline.md",
+   "statusVs360": "changed",
+   "sha256_360": "cc965825ad1cd12376762e2bb0eae13387be7e36ac313d73c21407bf6f6108f7",
+   "bytes_360": 98577,
+   "sha256_382": "bbe9ce76bebfc8f14ac9340b3fd4e3fe848eb562ba0b67ac90f136f8d48056e6",
+   "bytes_382": 103204,
+   "sections": {
+    "count360": 18,
+    "count382": 18,
+    "unchanged": [
+     "production-pipeline-927f8cce6c0d",
+     "production-pipeline-af56cbd1d022",
+     "production-pipeline-71f613ef5f3a",
+     "production-pipeline-41d34a736db8",
+     "production-pipeline-f3c9e25a0e6d",
+     "production-pipeline-aaebc7a864b0",
+     "production-pipeline-cedd6cbc4d11",
+     "production-pipeline-0aef1e6e09c2",
+     "production-pipeline-73771d7763ea",
+     "production-pipeline-28e3e538328e"
+    ],
+    "changed": [
+     "production-pipeline-801a747611f6",
+     "production-pipeline-977f2cc9b7a8",
+     "production-pipeline-c9dcaf2e440c",
+     "production-pipeline-82691d259b22",
+     "production-pipeline-12e434d8e915",
+     "production-pipeline-ecbf8f1a4a66",
+     "production-pipeline-23a605f3d8d5",
+     "production-pipeline-a86c95843964"
+    ],
+    "renamed": [],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/renderability.md",
+   "statusVs360": "changed",
+   "sha256_360": "2e25d7931fdbd7417c5948840ed9387a5b2cd88fe40aaf04fb7efb0457d2ee71",
+   "bytes_360": 30489,
+   "sha256_382": "aa14ed601382d05447d03a412313ffe2d02d8f09a2e430d82f2fe28e9c99da98",
+   "bytes_382": 35707,
+   "sections": {
+    "count360": 8,
+    "count382": 8,
+    "unchanged": [
+     "renderability-bc106fd1a218",
+     "renderability-dd52d42341f8",
+     "renderability-2e28105ca370",
+     "renderability-b79d484df322",
+     "renderability-32486f234644"
+    ],
+    "changed": [
+     "renderability-fd4bc8d94664",
+     "renderability-81bec1d2ecf4",
+     "renderability-6790d7e0229e"
+    ],
+    "renamed": [],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/sources.md",
+   "statusVs360": "changed",
+   "sha256_360": "7261553240a17cacbcebddc56f4c5f8be03368a951189cab29d42f70b2b6d332",
+   "bytes_360": 80736,
+   "sha256_382": "3d36b82c946706e93985c834ea7266bac3ddabde76bb3358bf7e1c9f1edb6238",
+   "bytes_382": 107719,
+   "sections": {
+    "count360": 1,
+    "count382": 2,
+    "unchanged": [],
+    "changed": [
+     "sources-1599c8413d5d"
+    ],
+    "renamed": [],
+    "added": [
+     {
+      "id": "sources-ba0ce9920638",
+      "title": "Published direction examples"
+     }
+    ],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/story-structures.md",
+   "statusVs360": "unchanged",
+   "sha256_360": "f7da5e14f6e114c3540a3d4346a756391f461bef0b08ebe6787c5dfea093db45",
+   "bytes_360": 25657,
+   "sha256_382": "f7da5e14f6e114c3540a3d4346a756391f461bef0b08ebe6787c5dfea093db45",
+   "bytes_382": 25657,
+   "sections": {
+    "count360": 10,
+    "count382": 10,
+    "unchanged": [
+     "story-structures-aad78a9d801f",
+     "story-structures-c495ceb9495d",
+     "story-structures-a0bfaa4836fe",
+     "story-structures-400effcf2786",
+     "story-structures-9c8cae9b7a28",
+     "story-structures-394928d59d35",
+     "story-structures-2c3896843feb",
+     "story-structures-50c5cfef8b6b",
+     "story-structures-f538a0f25a38",
+     "story-structures-cf85ef2d4de7"
+    ],
+    "changed": [],
+    "renamed": [],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/style-control.md",
+   "statusVs360": "changed",
+   "sha256_360": "f8a2497218a47951e728de5bf273c8e034b3df43a854cf8f35ba0f260b25a0ef",
+   "bytes_360": 77075,
+   "sha256_382": "5ce2d9db758ee8875150d2fd39edf2d90d1a73b0d17d2c76a5f6c9ac0ea3731d",
+   "bytes_382": 77259,
+   "sections": {
+    "count360": 23,
+    "count382": 23,
+    "unchanged": [
+     "style-control-6122735217c5",
+     "style-control-356057ed3ad4",
+     "style-control-c4df41ac5a1c",
+     "style-control-2d50fb8a3092",
+     "style-control-8bb93c0ce714",
+     "style-control-0aee458e2e36",
+     "style-control-70d9cde3e1c7",
+     "style-control-517ab4a6a872",
+     "style-control-ecd6d33ddf3f",
+     "style-control-b1dafd2b75fa",
+     "style-control-5b13b96c6d26",
+     "style-control-6697ad16ff1f",
+     "style-control-db32f7c1cf4b",
+     "style-control-48ca78c38391",
+     "style-control-52ed3c5b1375",
+     "style-control-dfb02b42ce1b",
+     "style-control-ec0ab67d7578",
+     "style-control-3e2b00738eb7",
+     "style-control-c5de6643d8f9",
+     "style-control-229b9a58a150",
+     "style-control-e171f0256b13"
+    ],
+    "changed": [
+     "style-control-c606f936093c",
+     "style-control-a85d052276bb"
+    ],
+    "renamed": [],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/video-prompting.md",
+   "statusVs360": "changed",
+   "sha256_360": "69864a28fc48ea058adf1f7054b316160327645149c2c9122750d4f046f1bc8c",
+   "bytes_360": 132143,
+   "sha256_382": "4f851539becb45939ae462421e840187c71ed18eb6d2623cd69df1bc83fa6de1",
+   "bytes_382": 142894,
+   "sections": {
+    "count360": 18,
+    "count382": 18,
+    "unchanged": [
+     "video-prompting-c7d964ae4227",
+     "video-prompting-d576683e0d76",
+     "video-prompting-711dce0e97b1",
+     "video-prompting-45cad1eb4005",
+     "video-prompting-4acb7d6c303e",
+     "video-prompting-ed9efcd3ec50",
+     "video-prompting-fed1759f1d4c",
+     "video-prompting-7534694e8198",
+     "video-prompting-d59dfeab629e",
+     "video-prompting-c6e17974822b"
+    ],
+    "changed": [
+     "video-prompting-c1200244ee09",
+     "video-prompting-e1d9c1b8d56d",
+     "video-prompting-98ffd7f2e902",
+     "video-prompting-2754d80e7b56",
+     "video-prompting-70952046f7e4",
+     "video-prompting-2b0d34105a77",
+     "video-prompting-2cf3864c77c0"
+    ],
+    "renamed": [
+     {
+      "oldID": "video-prompting-0102beeec7ea",
+      "oldTitle": "14b. Seedance 2.5 production doctrine — references, edit suite, extension chains",
+      "newID": "video-prompting-fa89a8841536",
+      "newTitle": "14b. Seedance 2.5 and 2.6 production doctrine: references, edit suite, extension chains",
+      "contentChanged": true
+     }
+    ],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/worked-example.md",
+   "statusVs360": "changed",
+   "sha256_360": "7622b8e082b7fbddb7e04422795a64e4623328ddb2ad3c3f4d5e9eb8f2fd93e8",
+   "bytes_360": 27022,
+   "sha256_382": "44dd42120dbed654d094cdcc4d24247ae67d6e539e04a19e66d463973c801545",
+   "bytes_382": 29451,
+   "sections": {
+    "count360": 9,
+    "count382": 9,
+    "unchanged": [
+     "worked-example-9e28c5f64d74",
+     "worked-example-b99dd77170c4",
+     "worked-example-bc1a9a0ed650",
+     "worked-example-469ea2191fac"
+    ],
+    "changed": [
+     "worked-example-43df1c5b22dd",
+     "worked-example-4b2bca7e1540",
+     "worked-example-dcf17273fe29",
+     "worked-example-64ac593792ca",
+     "worked-example-4cd81227c749"
+    ],
+    "renamed": [],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "references/workflows.md",
+   "statusVs360": "changed",
+   "sha256_360": "533208d6e6299a538ea7bc0712899bbd5e83034cecafaf87788217ef0ea5c57f",
+   "bytes_360": 38810,
+   "sha256_382": "9f1232d9788768c10e6864ce36e9a6613c8e28d94e462315b05586ca9730e000",
+   "bytes_382": 56976,
+   "sections": {
+    "count360": 11,
+    "count382": 11,
+    "unchanged": [],
+    "changed": [
+     "workflows-ab29f1f6912b",
+     "workflows-5c975e1e880b",
+     "workflows-4b5442ad5eed",
+     "workflows-aeeae1132d48",
+     "workflows-d6677e43272a",
+     "workflows-e7462883f0a4",
+     "workflows-fff4e8cfd94f",
+     "workflows-40add98e8b42",
+     "workflows-001cfe4a44ad"
+    ],
+    "renamed": [
+     {
+      "oldID": "workflows-9c2dd159139e",
+      "oldTitle": "W5 — Repair a faulty take (trigger: a take that passed the hard rejects and won its batch by emotion — post-audio-legal ch. 19 verdict order — has a local fault)",
+      "newID": "workflows-27c0fc3faeef",
+      "newTitle": "W5 · Repair a faulty take or change a shot in an existing sequence",
+      "contentChanged": true
+     },
+     {
+      "oldID": "workflows-f0c855322923",
+      "oldTitle": "W10 — Storyboard-first production model (trigger: a new project adopts the storyboard-first model; \"how do we go about this\"; any project with more than one camera axis per location, vertical geography, or a documented geography drift between takes)",
+      "newID": "workflows-5902f88317e2",
+      "newTitle": "W10 · Storyboard-first production for every project",
+      "contentChanged": true
+     }
+    ],
+    "added": [],
+    "removed": []
+   }
+  },
+  {
+   "path": "scripts/check_review.py",
+   "statusVs360": "added",
+   "sha256_360": null,
+   "bytes_360": null,
+   "sha256_382": "23954e31d47e1530bf8cb94090658939e91b6440decb1cfbd585fc69bb8805c0",
+   "bytes_382": 9595
+  },
+  {
+   "path": "scripts/check_revision.py",
+   "statusVs360": "added",
+   "sha256_360": null,
+   "bytes_360": null,
+   "sha256_382": "d15027fb8109f2c05ec945811981a94422a0ef1fc019ae87a771530e669c8a00",
+   "bytes_382": 2235
+  },
+  {
+   "path": "scripts/lint_prompt.py",
+   "statusVs360": "changed",
+   "sha256_360": "4bd1699348891b0d5247f6c77d199bc8f44f2667bcc123f4a587d232b01fb265",
+   "bytes_360": 17859,
+   "sha256_382": "24fb8983acfb9beb27e87b8d3ad70459e8858961347d2215495a139f430c9cc6",
+   "bytes_382": 20212
+  }
+ ],
+ "notes": [
+  "Four of the 21 Markdown files are byte-identical to 3.6.0 (references/director-recipes.md, genre-baselines.md, platforms-models.md, story-structures.md), as is LICENSE; 16 Markdown files changed and references/direction-examples.md is new.",
+  "scripts/lint_prompt.py changed; scripts/check_review.py and scripts/check_revision.py are new.",
+  "The archive is the published ai-film-production.skill of tag v3.8.2 (commit d2b403dd01d8ebe5d51b25cffb836dbc404aa806); the version is taken from SKILL.md. README.md, evals/ and the repository workflows are not part of the archive.",
+  "Renamed headings are paired by title similarity within one file (workflows.md W5 and W10, video-prompting.md 14b); the old IDs stay in `renamed`.",
+  "3.6.0 is the only comparison baseline; earlier snapshots are not compared again."
+ ]
+}
