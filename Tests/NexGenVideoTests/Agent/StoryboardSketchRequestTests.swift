@@ -41,7 +41,8 @@ struct StoryboardSketchRequestTests {
         var composition = "centered"
     }
 
-    private func moments(_ beats: [Beat], bible: Bible, sceneText: String = "On Main Street") -> [Context.Moment] {
+    private func moments(_ beats: [Beat], bible: Bible, sceneText: String = "On Main Street",
+                         rows: [ContinuityRowV1]? = nil) -> [Context.Moment] {
         let scenes = Array(Set(beats.map(\.scene))).sorted()
         let script = ScriptV1(header: header(), summary: "Story", scenes: scenes.map { scene in
             ScriptV1.Scene(id: scene, title: scene, adaptation: sceneText,
@@ -56,7 +57,9 @@ struct StoryboardSketchRequestTests {
                     framing: .init(scale: "wide", composition: beat.composition, cameraView: "eye level"),
                     moments: [.init(id: beat.id, offsetTicks: 0, intent: beat.intent)])
             })
-        return Context.moments(storyboard: board, timing: timing, script: script, entities: Context.entities(bible))
+        let entities = Context.entities(bible)
+        guard let rows else { return Context.moments(storyboard: board, timing: timing, script: script, entities: entities) }
+        return Context.moments(storyboard: board, timing: timing, script: script, entities: entities, rows: rows)
     }
 
     private func moment(_ intent: String, action: String, composition: String = "centered", bible: Bible,
@@ -79,6 +82,29 @@ struct StoryboardSketchRequestTests {
             action: "Cleo follows Rex", bible: bible(rexAppearance: "short brown cartoon dog in a vest"))
         #expect(Set(value.cast.map(\.id)) == ["cleo", "rex"])
         #expect(value.pronouns == ["cleo": "she"])
+    }
+
+    @Test func theContinuityRowDecidesWhoAndWhatIsShown() throws {
+        let value = try #require(moments([.init(id: "m1", scene: "s1", action: "Cleo and Rex argue", intent: "She turns away, Rex off screen")],
+            bible: bible(extraLocation: true), rows: [.init(targetID: "m1", shows: [
+                .init(kind: .character, entityID: "cleo"), .init(kind: .location, entityID: "saloon"),
+                .init(kind: .prop, entityID: "letter", holderEntityID: "cleo", holding: .held),
+            ])]).first)
+        #expect(value.cast.map(\.id) == ["cleo"])
+        #expect(value.pronouns == ["cleo": "she"])
+        #expect(value.location?.id == "saloon")
+        #expect(value.props.map(\.id) == ["letter"])
+        #expect(value.issues.isEmpty)
+        #expect(value.notes.contains { $0.contains("Rex") })
+    }
+
+    @Test func theHeldPropAndItsStateAreStatedInThePrompt() throws {
+        var value = try moment("Cleo walks away", action: "Cleo walks away", bible: bible())
+        value.stateText = "Sealed letter: still sealed; held by Cleo."
+        let framing = StoryboardTimingV1.FramingIntent(scale: "wide", composition: "centered", cameraView: "eye level")
+        for detail in Context.Detail.allCases {
+            #expect(Context.setting(value, framing: framing, detail: detail).contains("held by Cleo"), "\(detail)")
+        }
     }
 
     @Test func anAmbiguousPronounIsReportedInsteadOfGuessed() throws {

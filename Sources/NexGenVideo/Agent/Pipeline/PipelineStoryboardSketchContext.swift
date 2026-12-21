@@ -37,9 +37,12 @@ enum StoryboardSketchContext {
         var location: Entity?
         var props: [Entity] = []
         var predecessors: [Predecessor] = []
+        /// Who holds or wears what and the state of each prop, from the continuity ledger.
+        var stateText = ""
+        /// What keeps the moment from being compiled.
         var issues: [String] = []
-
-        var entities: [Entity] { cast + [location].compactMap { $0 } + props }
+        /// Differences between the moment's text and its approved continuity row, which decides.
+        var notes: [String] = []
     }
 
     enum Gender: Sendable { case feminine, masculine }
@@ -164,22 +167,67 @@ enum StoryboardSketchContext {
         return feminine ? .feminine : .masculine
     }
 
-    /// Every moment in story order. `planned` holds the approved shot plan's reference subjects by shot id.
+    private struct Slot {
+        let tick: Int64
+        let index: Int
+        let shot: StoryboardTimingV1.PlannedShot
+        let moment: StoryboardTimingV1.Moment
+
+        var text: String { moment.intent + ". " + shot.framing.composition }
+    }
+
+    private static func slots(_ timing: StoryboardTimingV1) -> [Slot] {
+        var result: [Slot] = []
+        for shot in timing.shots {
+            for moment in shot.moments {
+                result.append(Slot(tick: shot.startTicks + moment.offsetTicks, index: result.count, shot: shot, moment: moment))
+            }
+        }
+        return result.sorted { $0.tick == $1.tick ? $0.index < $1.index : $0.tick < $1.tick }
+    }
+
+    /// Every moment in story order as its continuity row states it: the exact entity and state, never inferred from text.
+    static func moments(storyboard: StoryboardV2, timing: StoryboardTimingV1, script: ScriptV1, entities: [Entity],
+                        rows: [ContinuityRowV1], variantIDs: Set<String> = []) -> [Moment] {
+        let lexicon = Lexicon(entities, variantIDs: variantIDs)
+        let steps = Dictionary(storyboard.steps.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let known = Dictionary(entities.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let byMoment = Dictionary(rows.map { ($0.targetID, $0) }, uniquingKeysWith: { first, _ in first })
+        var result: [Moment] = []
+        for slot in slots(timing) {
+            let shows = byMoment[slot.moment.id]?.shows ?? []
+            let shown = shows.compactMap { known[$0.shownEntityID] }
+            var value = Moment(shotID: slot.shot.id, momentID: slot.moment.id,
+                sceneID: steps[slot.shot.primaryStepID]?.sceneID ?? "", text: slot.text)
+            value.cast = shown.filter(\.isPerson)
+            value.location = shown.first { $0.kind == .location }
+            value.props = shown.filter { $0.kind == .prop }
+            let listed = Set(shows.flatMap { [$0.entityID, $0.shownEntityID] })
+            for mention in lexicon.mentions(in: slot.moment.intent) where mention.entity.isPerson && !listed.contains(mention.entity.id) {
+                value.notes.append("\(mention.entity.name) is named in the moment, but its continuity row does not show this character.")
+            }
+            let text = words(slot.moment.intent)
+            for (pronouns, gender) in [(femininePronouns, Gender.feminine), (masculinePronouns, Gender.masculine)]
+            where text.contains(where: { pronouns.contains($0) }) {
+                let fits = value.cast.filter { self.gender($0) == nil || self.gender($0) == gender }
+                if fits.count == 1 { value.pronouns[fits[0].id] = pronouns[0] }
+                if fits.isEmpty { value.notes.append("“\(pronouns[0])” matches no character of the moment's continuity row.") }
+            }
+            value.predecessors = predecessors(of: value, in: result, variantIDs: variantIDs)
+            result.append(value)
+        }
+        return result
+    }
+
+    /// Every moment in story order, read from its text for a Storyboard without continuity rows. `planned` holds the approved shot plan's reference subjects by shot id.
     static func moments(storyboard: StoryboardV2, timing: StoryboardTimingV1, script: ScriptV1, entities: [Entity],
                         variantIDs: Set<String> = [], planned: [String: [String]] = [:]) -> [Moment] {
         let lexicon = Lexicon(entities, variantIDs: variantIDs)
         let steps = Dictionary(storyboard.steps.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let scenes = Dictionary(script.scenes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let locations = entities.filter { $0.kind == .location }
-        var ordered: [(tick: Int64, index: Int, shot: StoryboardTimingV1.PlannedShot, moment: StoryboardTimingV1.Moment)] = []
-        for shot in timing.shots {
-            for moment in shot.moments {
-                ordered.append((shot.startTicks + moment.offsetTicks, ordered.count, shot, moment))
-            }
-        }
-        ordered.sort { $0.tick == $1.tick ? $0.index < $1.index : $0.tick < $1.tick }
         var result: [Moment] = []
-        for item in ordered {
+        for item in slots(timing) {
             let shotSteps = item.shot.stepIDs.compactMap { steps[$0] }
             let sceneID = shotSteps.first?.sceneID ?? ""
             let scene = scenes[sceneID]
@@ -189,8 +237,7 @@ enum StoryboardSketchContext {
             let stepText = shotSteps.map(\.action).joined(separator: " ")
             let eventText = events.map(\.action).joined(separator: " ")
             let sources: [[Entity]] = [plannedText, stepText, eventText].map { lexicon.mentions(in: $0).map(\.entity) }
-            var value = Moment(shotID: item.shot.id, momentID: item.moment.id, sceneID: sceneID,
-                text: item.moment.intent + ". " + item.shot.framing.composition)
+            var value = Moment(shotID: item.shot.id, momentID: item.moment.id, sceneID: sceneID, text: item.text)
             let own = lexicon.mentions(in: value.text)
             let earlier = result.filter { $0.sceneID == sceneID }
             resolveCast(&value, own: own, sources: sources, earlier: earlier)
@@ -310,6 +357,7 @@ enum StoryboardSketchContext {
             parts.append("In frame: " + description(entity, pronoun: pronoun, detail: detail))
         }
         for prop in moment.props { parts.append("Prop: " + description(prop, detail: detail)) }
+        if !moment.stateText.isEmpty { parts.append("Continuity: " + shortened(moment.stateText, detail: detail == .full ? .full : .compact)) }
         if !look.isEmpty { parts.append("Project look: " + shortened(look, detail: detail)) }
         parts.append("Framing: " + [framing.scale, framing.composition, framing.cameraView].joined(separator: "; "))
         return parts.map(sentence).joined(separator: " ")

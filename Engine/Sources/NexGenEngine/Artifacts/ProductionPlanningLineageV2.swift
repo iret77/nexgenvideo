@@ -119,7 +119,7 @@ public enum ProductionPlanningLineageV2 {
             }
             paths = evidence.map(\.path) + [PipelineLayout.bibleFile] + BibleViewProvenanceRequirementsV1.make(bible: bible).map(\.path)
                 + optional([PipelineLayout.assetProofFile(scope: "bible"), PipelineLayout.bibleIdentityVariantsFile,
-                    PipelineLayout.confirmedIdentityAdoptionsFile], dataRoot: dataRoot)
+                    PipelineLayout.bibleEntityStatesFile, PipelineLayout.confirmedIdentityAdoptionsFile], dataRoot: dataRoot)
         case "shotlist":
             let projection = try projection(dataRoot: dataRoot)
             let promotion = try json(ShotPlanningPromotionV1.self, path: ShotPlanningPromotionV1.currentPath, dataRoot: dataRoot)

@@ -1,3 +1,5 @@
 # Bible
 
 Use extract_scene3d_povs and write_bible to fulfill the approved draft obligations with actual identity, appearance and reference evidence. compile_prompt, generate_image, prepare_generation_batch and import_media remain subject to native spend consent. Never rewrite the approved draft or mislabel geometric Clay evidence as identity or generated-image provenance.
+
+Declare every state of a recurring prop in entity_states with its description, condition and, when it belongs to the state, its holder. The initial state is the prop itself; every other state is its own Bible entity with an identity_variants entry and its own sheet. Create a sheet for every entity and state the approved continuity rows show. The host refuses Bible approval while one of them, its sheet or its holder is missing.

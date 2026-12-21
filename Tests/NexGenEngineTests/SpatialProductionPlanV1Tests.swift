@@ -229,6 +229,20 @@ struct SpatialProductionPlanV1Tests {
         }
     }
 
+    @Test func aShownStateWithoutItsStateSheetIsRefused() throws {
+        #expect(throws: GateBlocked("Every shown state needs its state sheet. Add state_sheet_path and state_sheet_sha256 to: room-v2.")) {
+            try SpatialProductionValidatorV1.requireStateSheets(draft(states: [state("room-v1", version: 1, sheet: "bible/room-v1.png"),
+                                                                              state("room-v2", version: 2, sheet: nil)]))
+        }
+        try SpatialProductionValidatorV1.requireStateSheets(draft(states: [state("room-v1", version: 1, sheet: "bible/room-v1.png"),
+                                                                          state("room-v2", version: 2, sheet: "bible/room-v2.png")]))
+    }
+
+    private func state(_ id: String, version: Int, sheet: String?) -> ProductionStateV1 {
+        ProductionStateV1(id: id, entityID: "room", version: version, description: "Room state \(version).", causeBeatID: "arrival",
+            stateSheetPath: sheet, stateSheetSHA256: sheet.map { _ in hash("a") })
+    }
+
     private func draft(
         shots: [PlannedGenerationShotV1]? = nil,
         states: [ProductionStateV1]? = nil,

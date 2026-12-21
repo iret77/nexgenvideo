@@ -107,6 +107,9 @@ enum PipelineProductionAssetEvidence {
         }
         if validateVariants, let variants = try BibleIdentityVariantStoreV1.loadIfPresent(dataRoot: dataRoot) {
             try BibleIdentityVariantStoreV1.validate(variants, bible: bible, dataRoot: dataRoot)
+            if let states = try BibleEntityStateStoreV1.loadIfPresent(dataRoot: dataRoot) {
+                try BibleEntityStateStoreV1.validate(states, bible: bible, variants: variants.variants)
+            }
         }
     }
 

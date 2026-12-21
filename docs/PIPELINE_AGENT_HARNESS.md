@@ -200,6 +200,15 @@ Brief; without a choice, compilation opens the native model choice. An agent-sup
   every undeclared attribute remains byte-identical to the base entity, inherited paths must be
   actual base Canon images, and the derived entity owns distinct proven sheets. Storyboard and Shot
   List select the derived entity id, so the normal reference planner consumes its Canon directly.
+- V2 from Music Video 0.7.0 keeps a continuity ledger. `bible/entity-states.v1.json` holds the states
+  of recurring props (state, description, condition, holder); a state is the exact Bible entity whose
+  approved sheet shows it. Storyboard and Shot Planning bind one row per moment and per shot
+  (`continuity-ledger/v1`) naming entity, state and holder. A state or holder change needs its visible
+  causing beat. Approval of both phases, Bible approval and every sketch, frame and video generation
+  check the row against its predecessor and refuse a named deficit. Rows of generated shots become
+  required Shot Planning obligations. Frame plans carry the shown state sheets as required references
+  and earlier frames with a resolved audit as optional identity anchors; a required reference beyond
+  the model limit is a deficit, never a silent drop. Artifacts written before the ledger stay readable.
 - `source_mode=imported` is deliberately outside provider rendering. Therefore empty Frames/Render
   manifests are valid only when the current shot list requires no provider-generated assets.
 - Timeline assembly completes the Render artifact and covers provider outputs plus every imported

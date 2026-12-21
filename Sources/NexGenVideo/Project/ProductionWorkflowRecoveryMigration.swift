@@ -500,7 +500,7 @@ enum ProductionWorkflowRecoveryMigration {
         let path = String(path.dropFirst("pipeline/".count))
         if [PipelineLayout.briefFile, PipelineLayout.gatesFile, PipelineLayout.lineageFile, PipelineLayout.ledgerFile,
             PipelineLayout.productionDesignFile, ResolvedProductionStyleV1.relativePath, PipelineLayout.bibleFile,
-            PipelineLayout.confirmedIdentityAdoptionsFile, PipelineLayout.bibleIdentityVariantsFile,
+            PipelineLayout.confirmedIdentityAdoptionsFile, PipelineLayout.bibleIdentityVariantsFile, PipelineLayout.bibleEntityStatesFile,
             PipelineLayout.confirmedIdentityAssetsFile, PipelineLayout.framesManifestFile, PipelineLayout.sanityReportFile,
             "bible/provenance.json", "production_design/provenance.json", PhaseDecisionLedger.filename].contains(path) { return true }
         if ["brief/", "treatment/", "storyboard/", "script/", "shot-planning/", "shotlist/", "render-review/"].contains(where: path.hasPrefix) {

@@ -16,20 +16,27 @@ extension ToolExecutor {
         let access = try planningAccess(editor, args, phase: "storyboard")
         let proposal = try Self.decodePlanningArgument(PipelineStoryboardBundleWriter.Proposal.self, value: args["proposal"], field: "proposal")
         let snapshot = try PipelineStoryboardBundleWriter.write(proposal, origin: planningOrigin(args), access: access)
-        var result: [String: Any] = ["written": true, "revision": snapshot.storyboard.header.revision,
+        return try jsonResult(["written": true, "revision": snapshot.storyboard.header.revision,
             "path": StoryboardV2.versionPath(snapshot.storyboard.header.revision), "current": StoryboardV2.currentPath,
-            "planned_shot_ids": snapshot.timing.shots.map(\.id), "fingerprint": snapshot.fingerprint]
-        let unresolved = try PipelineStoryboardSketchGeneration.unresolvedMoments(board: snapshot, dataRoot: access.dataRoot)
-        if !unresolved.isEmpty { result["unresolved_sketch_moments"] = unresolved }
-        return try jsonResult(result)
+            "planned_shot_ids": snapshot.timing.shots.map(\.id), "fingerprint": snapshot.fingerprint,
+            "continuity_deficits": try continuityDeficits(.storyboard, board: snapshot, access: access)])
     }
 
     func writeShotPlanningDraftTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
         let access = try planningAccess(editor, args, phase: "shot_planning")
         let shots = try Self.decodePlanningArgument([ShotPlanningDraftV1.ShotIntent].self, value: args["shots"], field: "shots")
-        let draft = try PipelineShotPlanningWriter.write(shots: shots, origin: planningOrigin(args), access: access)
+        let continuity = try args["continuity"].map { try Self.decodePlanningArgument([ContinuityRowV1].self, value: $0, field: "continuity") }
+        let draft = try PipelineShotPlanningWriter.write(shots: shots, continuity: continuity, origin: planningOrigin(args), access: access)
         return try jsonResult(["written": true, "revision": draft.header.revision,
-            "path": ShotPlanningDraftV1.versionPath(draft.header.revision), "current": ShotPlanningDraftV1.currentPath])
+            "path": ShotPlanningDraftV1.versionPath(draft.header.revision), "current": ShotPlanningDraftV1.currentPath,
+            "continuity_deficits": try continuityDeficits(.shotPlanning,
+                board: PlanningWriterIO.storyboard(dataRoot: access.dataRoot), access: access)])
+    }
+
+    private func continuityDeficits(_ scope: ContinuityLedgerV1.Scope, board: StoryboardBundleSnapshot,
+                                    access: PipelinePlanningWriteAccess) throws -> [String] {
+        guard access.workflow.requiresContinuityLedger else { return [] }
+        return try PipelineContinuityStore.plannedDeficits(scope, board: board, dataRoot: access.dataRoot).map(\.detail)
     }
 
     func renderReviewInputsTool(_ editor: EditorViewModel, _ args: [String: Any],
@@ -81,7 +88,8 @@ extension ToolExecutor {
             "shotId": "none", "storyboardCompileReceipt": result.receipt.path,
             "model": ModelCatalog.deriveLogicalId(model.id),
             "references": result.plan.bindings.compactMap(\.requirementIDs.first), "references_not_sent": missing,
-            "continues_moments": plan.context.predecessors.map(\.momentID), "notes": result.compiled.notes])
+            "continues_moments": plan.context.predecessors.map(\.momentID),
+            "notes": plan.context.notes + result.compiled.notes])
     }
 
     private func presentSketchModelChoice(_ editor: EditorViewModel, dataRoot: URL, references: Bool, index: ModelCatalogIndex,

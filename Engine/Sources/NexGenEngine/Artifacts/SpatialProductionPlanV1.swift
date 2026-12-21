@@ -815,6 +815,16 @@ public enum SpatialProductionValidatorV1 {
         }
     }
 
+    /// Every state a shot or shape shows needs its state sheet. Checked when a ladder is written; saved ladders stay readable.
+    public static func requireStateSheets(_ draft: SpatialProductionPlanDraftV1) throws {
+        let shown = Set(draft.shots.flatMap { [$0.startStateID, $0.endStateID] } + draft.shapes.flatMap(\.entityStateIDs))
+        let missing = draft.states.filter { shown.contains($0.id) && $0.stateSheetPath == nil }.map(\.id)
+        guard missing.isEmpty else {
+            throw GateBlocked("Every shown state needs its state sheet. Add state_sheet_path and state_sheet_sha256 to: "
+                + missing.joined(separator: ", ") + ".")
+        }
+    }
+
     public static func validate(
         proof: BlockoutProofV1,
         cameraSetupPlanData: Data,

@@ -77,11 +77,26 @@ enum PipelineStoryboardSketchGeneration {
         guard let shot = board.timing.shots.first(where: { $0.id == shotID }),
               let moment = shot.moments.first(where: { $0.id == momentID }) else { throw changed() }
         let bible = try loadBible(dataRoot: dataRoot)
+        let entities = bible.map(StoryboardSketchContext.entities) ?? []
         let variants = try BibleIdentityVariantStoreV1.loadIfPresent(dataRoot: dataRoot)?.variants ?? []
-        let moments = StoryboardSketchContext.moments(storyboard: board.storyboard, timing: board.timing,
-            script: try PlanningWriterIO.script(dataRoot: dataRoot), entities: bible.map(StoryboardSketchContext.entities) ?? [],
-            variantIDs: Set(variants.map(\.variantEntityID)), planned: try plannedSubjects(board: board, dataRoot: dataRoot))
-        guard let context = moments.first(where: { $0.momentID == momentID }) else { throw changed() }
+        let variantIDs = Set(variants.map(\.variantEntityID))
+        let script = try PlanningWriterIO.script(dataRoot: dataRoot)
+        // Throws with the named deficits while the moment's continuity is unexplained.
+        let continuity = try PipelineContinuityStore.requirements(for: .moment(momentID), board: board, dataRoot: dataRoot)
+        let moments: [StoryboardSketchContext.Moment]
+        if continuity.isEnforced, let rows = try PipelineContinuityStore.context(board: board, dataRoot: dataRoot).moments {
+            moments = StoryboardSketchContext.moments(storyboard: board.storyboard, timing: board.timing, script: script,
+                entities: entities, rows: rows, variantIDs: variantIDs)
+        } else {
+            moments = StoryboardSketchContext.moments(storyboard: board.storyboard, timing: board.timing, script: script,
+                entities: entities, variantIDs: variantIDs, planned: try plannedSubjects(board: board, dataRoot: dataRoot))
+        }
+        guard var context = moments.first(where: { $0.momentID == momentID }) else { throw changed() }
+        context.stateText = continuity.stateText
+        if let predecessor = continuity.predecessor, let continued = predecessor.momentID {
+            context.predecessors.removeAll { $0.momentID == continued }
+            context.predecessors.insert(.init(shotID: predecessor.shotID, momentID: continued), at: 0)
+        }
         if bible != nil, !context.issues.isEmpty {
             throw GateBlocked("This sketch cannot be compiled yet. " + context.issues.joined(separator: " ")
                 + " Correct that Storyboard moment, then compile it again.")
@@ -90,16 +105,6 @@ enum PipelineStoryboardSketchGeneration {
         return MomentPlan(board: board, shot: shot, moment: moment, context: context,
             references: try StoryboardSketchReferences.wanted(context, previous: previous, dataRoot: dataRoot),
             look: try projectLook(bible: bible, dataRoot: dataRoot))
-    }
-
-    /// Moments whose cast or place the Bible cannot resolve, reported while the Storyboard can still change.
-    static func unresolvedMoments(board: StoryboardBundleSnapshot, dataRoot: URL) throws -> [String: [String]] {
-        guard let bible = try loadBible(dataRoot: dataRoot) else { return [:] }
-        let variants = try BibleIdentityVariantStoreV1.loadIfPresent(dataRoot: dataRoot)?.variants ?? []
-        let moments = StoryboardSketchContext.moments(storyboard: board.storyboard, timing: board.timing,
-            script: try PlanningWriterIO.script(dataRoot: dataRoot), entities: StoryboardSketchContext.entities(bible),
-            variantIDs: Set(variants.map(\.variantEntityID)))
-        return Dictionary(moments.filter { !$0.issues.isEmpty }.map { ($0.momentID, $0.issues) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// The accepted sketches this moment continues. An open one blocks the moment, so it can never be sent before them.
