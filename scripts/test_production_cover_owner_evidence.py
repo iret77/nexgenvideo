@@ -122,7 +122,7 @@ def cover_fixture(directory, native):
             ["Yes" if fmt[0] == "landscape" else "No"])
         if fmt[0] == "landscape":
             for label, value in (("Artist", "NATIVE ARTIST"), ("Title", "NIGHT SIGNAL")):
-                rows.append({"kind": "text", "field": {"id": "agent.dialog.direction", "expected": value, "actual": value, "focusLeftTarget": True}})
+                rows.append({"kind": "text", "field": {"id": "agent.dialog.custom.wording", "expected": value, "actual": value, "focusLeftTarget": True}})
                 pointer("agent.dialog.confirm"); identifier, files = turn(value, label, True)
                 record("native explicit cover wording", {"label": label, "value": value, "messageID": identifier, "turn": files})
             output(fmt, True)

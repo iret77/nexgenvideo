@@ -16,8 +16,8 @@ struct ClaudeCodeLaunchConfig: Sendable, Equatable {
     /// NexGenVideo's local MCP server port.
     var mcpPort: Int
     /// Comma-separated setting sources (user/project/local). "project,local" keeps the session
-    /// hermetic — drops the user's global CLAUDE.md / hooks / settings — while keeping subscription
-    /// auth (verified against claude v2.1.191). Empty → omit the flag (load all sources).
+    /// hermetic — drops the user's global hooks / settings — while keeping subscription auth (verified
+    /// against claude v2.1.191); CLAUDE.md files are disabled in the child environment. Empty → omit the flag.
     var settingSources: String
     /// Optional MCP-tool allowlist. Empty uses the fixed headless permission configuration.
     var allowedTools: [String]

@@ -59,7 +59,10 @@ struct AgentChoiceRecord: Codable, Equatable, Sendable {
     var generatedImageDecision: GeneratedImageDecision? = nil
 
     var summary: String {
-        var parts = selections.map { "\($0.label): \($0.values.joined(separator: ", "))" }
+        var parts = selections.map { selection in
+            let shown = selection.values.isEmpty ? [selection.userText].compactMap { $0 } : selection.values
+            return "\(selection.label): \(shown.joined(separator: ", "))"
+        }
         if !attachmentNames.isEmpty {
             parts.append("\(attachmentNames.count == 1 ? "File" : "Files"): \(attachmentNames.joined(separator: ", "))")
         }
@@ -344,11 +347,14 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
             case choices(options: [Choice], multiSelect: Bool)
             case toggle(defaultOn: Bool)
             case modelChoice(options: [Choice], rows: [ModelChoiceRow], shortlistIDs: [String])
+            /// A typed answer. With proposals the user can ask for suggestions instead of writing one.
+            case text(multiline: Bool, offersProposals: Bool)
 
             var options: [Choice]? {
                 switch self {
                 case .choices(let options, _), .modelChoice(let options, _, _): options
-                case .toggle: nil
+                case .text(_, true): [AgentDialog.proposalChoice]
+                case .toggle, .text(_, false): nil
                 }
             }
         }
@@ -360,13 +366,16 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
         /// For a choices section: also render a system "Other…" free-text so the user isn't boxed into
         /// the preset options. The typed value comes back in `AgentDialogResult.customValues[id]`.
         let allowsCustom: Bool
+        /// The card cannot be confirmed before this question has an answer.
+        let required: Bool
 
         init(
             id: String,
             label: String,
             shortLabel: String? = nil,
             kind: Kind,
-            allowsCustom: Bool = false
+            allowsCustom: Bool = false,
+            required: Bool = false
         ) {
             self.id = id
             self.label = label
@@ -374,6 +383,28 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
             self.shortLabel = value.isEmpty ? AgentDialog.compactTranscriptLabel(label) : value
             self.kind = kind
             self.allowsCustom = allowsCustom
+            self.required = required
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case id, label, shortLabel, kind, allowsCustom, required
+        }
+
+        // `required` was added later; a decision saved before it must still reopen.
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(String.self, forKey: .id)
+            label = try container.decode(String.self, forKey: .label)
+            shortLabel = try container.decode(String.self, forKey: .shortLabel)
+            kind = try container.decode(Kind.self, forKey: .kind)
+            allowsCustom = try container.decode(Bool.self, forKey: .allowsCustom)
+            required = try container.decodeIfPresent(Bool.self, forKey: .required) ?? false
+        }
+
+        func isAnswered(selections: [String: Set<String>], customValues: [String: String]) -> Bool {
+            if case .toggle = kind { return true }
+            return selections[id]?.isEmpty == false
+                || customValues[id]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
         }
 
         func transcriptValue(for selectedLabel: String) -> String {
@@ -385,7 +416,7 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
         }
     }
 
-    /// The dialog's single free-text field. Explicit rather than always-on and sized to its job.
+    /// The free-text field of host-owned cards. Agent questions use a labelled `text` section instead.
     struct DialogTextField: Equatable, Sendable, Codable {
         let placeholder: String
         let multiline: Bool
@@ -521,12 +552,29 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
         return String(normalized.prefix(maxChoiceDisplayLength - 1)) + "…"
     }
 
+    /// Compact names of the required questions that still have no answer, in card order.
+    func missingAnswers(selections: [String: Set<String>], customValues: [String: String]) -> [String] {
+        sections.filter { $0.required && !$0.isAnswered(selections: selections, customValues: customValues) }
+            .map(\.shortLabel)
+    }
+
+    /// Whether a question asks for a long written answer.
+    var requestsLongText: Bool {
+        textField?.multiline == true || sections.contains {
+            if case .text(true, _) = $0.kind { return true }
+            return false
+        }
+    }
+
     func permitsSubmission(
         hasFiles: Bool,
         direction: String,
-        isSubmitting: Bool
+        isSubmitting: Bool,
+        selections: [String: Set<String>] = [:],
+        customValues: [String: String] = [:]
     ) -> Bool {
-        guard !isSubmitting else { return false }
+        guard !isSubmitting,
+              missingAnswers(selections: selections, customValues: customValues).isEmpty else { return false }
         guard let intake = fileIntake else { return true }
         let hasText = !direction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if intake.namePrompt != nil {
@@ -561,18 +609,18 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
 
     /// Parse the `show_dialog` tool args. Throws with actionable messages so the agent can repair.
     static func parse(_ args: [String: Any]) throws -> AgentDialog {
-        try validateFields(args, field: "dialog", strings: ["title", "symbol", "intro", "costHint", "confirmLabel", "workflowDecision", "textPlaceholder", "imageBatchID"],
-            containers: ["sections", "textField", "fileIntake", "projection"])
-        for field in ["textField", "fileIntake", "projection"] {
+        guard args["textField"] == nil, args["textPlaceholder"] == nil else {
+            throw ToolError("show_dialog: a written answer is its own question. Add one section of type 'text' per question with the question as its label; a placeholder never carries a question.")
+        }
+        try validateFields(args, field: "dialog", strings: ["title", "symbol", "intro", "costHint", "confirmLabel", "workflowDecision", "imageBatchID"],
+            containers: ["sections", "fileIntake", "projection"])
+        for field in ["fileIntake", "projection"] {
             if let value = args[field], !(value is [String: Any]) {
                 throw ToolError("show_dialog: '\(field)' must be an object.")
             }
         }
         if let value = args["workflowDecision"] as? String, WorkflowDecision(rawValue: value) == nil {
             throw ToolError("show_dialog: unknown workflowDecision '\(value)'. Use a declared decision.")
-        }
-        if let field = args["textField"] as? [String: Any] {
-            try validateFields(field, field: "textField", strings: ["placeholder"], booleans: ["multiline"])
         }
         guard let title = (args["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else {
             throw ToolError("show_dialog: 'title' is required.")
@@ -589,16 +637,29 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
         var sections: [Section] = []
         for (index, raw) in rawSections.enumerated() {
             try validateFields(raw, field: "sections[\(index)]", strings: ["id", "label", "shortLabel", "type"],
-                booleans: ["defaultOn", "multiSelect", "allowsCustom"], containers: ["options"])
+                booleans: ["required", "defaultOn", "multiSelect", "allowsCustom", "multiline", "offersProposals"], containers: ["options"])
             let id = (raw["id"] as? String) ?? "section\(index)"
-            let label = (raw["label"] as? String) ?? id
-            guard !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            guard let label = raw["label"] as? String,
+                  !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   !sections.contains(where: { $0.id == id }) else {
-                throw ToolError("show_dialog: section IDs must be unique and nonempty; labels must be nonempty.")
+                throw ToolError("show_dialog: every section needs a unique nonempty ID and its question as a nonempty label.")
             }
             let shortLabel = raw["shortLabel"] as? String
-            switch (raw["type"] as? String) ?? "choices" {
+            let required = (raw["required"] as? Bool) ?? true
+            let type = (raw["type"] as? String) ?? "choices"
+            guard type == "text" || (raw["multiline"] == nil && raw["offersProposals"] == nil) else {
+                throw ToolError("show_dialog: 'multiline' and 'offersProposals' belong to a 'text' section.")
+            }
+            switch type {
+            case "text":
+                guard raw["options"] == nil, raw["multiSelect"] == nil, raw["allowsCustom"] == nil, raw["defaultOn"] == nil else {
+                    throw ToolError("show_dialog: text section '\(id)' takes no options. Use a 'choices' section when the answers can be listed.")
+                }
+                sections.append(Section(id: id, label: label, shortLabel: shortLabel,
+                    kind: .text(multiline: (raw["multiline"] as? Bool) ?? false,
+                                offersProposals: (raw["offersProposals"] as? Bool) ?? false),
+                    required: required))
             case "toggle":
                 sections.append(Section(id: id, label: label, shortLabel: shortLabel,
                                         kind: .toggle(defaultOn: (raw["defaultOn"] as? Bool) ?? false)))
@@ -642,22 +703,25 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
                 sections.append(Section(id: id, label: label, shortLabel: shortLabel,
                                         kind: .choices(options: options,
                                                        multiSelect: (raw["multiSelect"] as? Bool) ?? false),
-                                        allowsCustom: (raw["allowsCustom"] as? Bool) ?? false))
+                                        allowsCustom: (raw["allowsCustom"] as? Bool) ?? false,
+                                        required: required))
             case let other:
-                throw ToolError("show_dialog: unknown section type '\(other)' (use 'choices' or 'toggle').")
+                throw ToolError("show_dialog: unknown section type '\(other)' (use 'choices', 'text' or 'toggle').")
             }
         }
-        let textField = parseTextField(args)
+        guard sections.filter(\.allowsCustom).count <= 1 else {
+            throw ToolError("show_dialog: only one question per card may set allowsCustom. Give the others a complete option set, ask them as 'text' sections, or move them to the next card.")
+        }
         let fileIntake = try parseFileIntake(args["fileIntake"] as? [String: Any])
         let imageBatchID = (args["imageBatchID"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let imageBatchID {
-            guard !imageBatchID.isEmpty, sections.isEmpty, fileIntake == nil, textField == nil,
+            guard !imageBatchID.isEmpty, sections.isEmpty, fileIntake == nil,
                   args["workflowDecision"] == nil, args["projection"] == nil else {
-                throw ToolError("show_dialog: an imageBatchID supplies its own host-owned image review; do not combine it with sections, textField, fileIntake, workflowDecision or projection.")
+                throw ToolError("show_dialog: an imageBatchID supplies its own host-owned image review; do not combine it with sections, fileIntake, workflowDecision or projection.")
             }
         }
-        guard imageBatchID != nil || !sections.isEmpty || fileIntake != nil || textField != nil else {
-            throw ToolError("show_dialog: give it structure — an imageBatchID, at least one section, a textField, or a fileIntake; use a textField for a focused written answer.")
+        guard imageBatchID != nil || !sections.isEmpty || fileIntake != nil else {
+            throw ToolError("show_dialog: give it structure — an imageBatchID, at least one section, or a fileIntake; use a 'text' section for a focused written answer.")
         }
         let projection = try parseProjection(args["projection"] as? [String: Any])
         let rangeIDs = Set(projection.timelineRanges.map(\.id))
@@ -675,20 +739,22 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
             sections: sections,
             workflowDecision: workflowDecision
         )
-        return AgentDialog(
+        let dialog = AgentDialog(
             id: UUID().uuidString,
             title: display.title,
             symbol: (args["symbol"] as? String) ?? "slider.horizontal.3",
             intro: args["intro"] as? String,
             costHint: args["costHint"] as? String,
             confirmLabel: (args["confirmLabel"] as? String) ?? "Continue",
-            textField: textField,
+            textField: nil,
             sections: display.sections,
             fileIntake: fileIntake,
             projection: projection,
             workflowDecision: workflowDecision,
             imageBatchID: imageBatchID
         )
+        try AgentDialogWording.validate(dialog)
+        return dialog
     }
 
     private static func canonicalWorkflowDisplay(
@@ -740,7 +806,8 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
                 label: canonicalQuestion,
                 shortLabel: section.shortLabel,
                 kind: .choices(options: canonicalOptions, multiSelect: multiSelect),
-                allowsCustom: section.allowsCustom
+                allowsCustom: section.allowsCustom,
+                required: section.required
             )
         }
         return (canonicalTitle, canonicalSections)
@@ -752,19 +819,8 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
     static let maxOptionsPerSection = 8
     static let maxChoiceDisplayLength = 48
 
-    /// The one free-text field, if declared. New `textField: {placeholder, multiline}` object, or the
-    /// legacy single-line `textPlaceholder` string.
-    private static func parseTextField(_ args: [String: Any]) -> DialogTextField? {
-        if let raw = args["textField"] as? [String: Any] {
-            let placeholder = (raw["placeholder"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return DialogTextField(placeholder: placeholder.isEmpty ? "Add a note (optional)…" : placeholder,
-                                   multiline: (raw["multiline"] as? Bool) ?? false)
-        }
-        if let legacy = (args["textPlaceholder"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !legacy.isEmpty {
-            return DialogTextField(placeholder: legacy, multiline: false)
-        }
-        return nil
-    }
+    /// The host's own answer option on a text question whose section offers proposals.
+    static let proposalChoice = Choice(id: "propose_options", label: String(localized: "Suggest options for me"))
 
     private static func parseFileIntake(_ raw: [String: Any]?) throws -> FileIntake? {
         guard let raw else { return nil }

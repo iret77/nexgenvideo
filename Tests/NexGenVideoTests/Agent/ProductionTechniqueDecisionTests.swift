@@ -54,7 +54,8 @@ struct ProductionTechniqueDecisionTests {
     @Test func theTechniqueMenuIsNoLongerAUserDecision() async throws {
         let harness = ToolHarness()
         let invalid = await harness.runRaw("show_dialog", args: [
-            "title": "Prompting technique", "workflowDecision": "production_technique", "textField": ["placeholder": "Choose"],
+            "title": "Prompting technique", "workflowDecision": "production_technique",
+            "sections": [["id": "answer", "label": "Which one?", "type": "text"]],
         ])
         #expect(invalid.isError)
         let disguised = await harness.runRaw("show_dialog", args: [

@@ -169,8 +169,8 @@ enum TreatmentVariantAcceptance {
 
     private static func variantDialog(titles: [String]) -> [String: Any] {
         ["title": "Choose a story variant", "workflowDecision": "treatment_variant",
-         "textField": ["placeholder": "Direction (optional)"],
          "sections": [["id": TreatmentVariants.sectionID, "label": "Which variant should I develop?", "type": "choices",
-            "allowsCustom": true, "options": zip(variants, titles).map { ["id": $0["id"] as! String, "label": $1] }]]]
+            "allowsCustom": true, "options": zip(variants, titles).map { ["id": $0["id"] as! String, "label": $1] }],
+            ["id": "direction", "label": "What should change in it?", "type": "text", "required": false]]]
     }
 }

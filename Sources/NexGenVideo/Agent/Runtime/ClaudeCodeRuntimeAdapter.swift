@@ -79,13 +79,15 @@ final class ClaudeCodeRuntimeAdapter: AgentRuntimeAdapter {
         responseByToolID = [:]
         state = .running(sessionID: request.sessionID, turnID: request.turnID)
         evidenceRendezvous.begin(sessionID: request.sessionID, turnID: request.turnID)
+        // claude resumes a chat with the system prompt recorded at its start, so the language is restated.
+        let resumesChat = self.runtime == nil && session.providerSessionID != nil
         let runtime = runtime ?? makeRuntime(session)
         self.runtime = runtime
 
         let input = Self.input(request.currentMessage)
         if !runtime.send(
             text: input.text,
-            context: nil,
+            context: resumesChat ? session.hostContext.interfaceLanguage.instruction : nil,
             imageBlocks: input.images,
             hidden: true,
             presentation: nil

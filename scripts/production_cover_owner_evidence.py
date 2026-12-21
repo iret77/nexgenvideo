@@ -156,7 +156,7 @@ def validate(native, directory, cover):
         if any(pointers[key] != count for key, count in expected_clicks.items()): return False
         wordings = states(scoped, "native explicit cover wording")
         if [(v["label"], v["value"]) for v in wordings] != [("Artist", "NATIVE ARTIST"), ("Title", "NIGHT SIGNAL")]: return False
-        fields = [row["field"] for row in scoped if row.get("kind") == "text" and row.get("field", {}).get("id") == "agent.dialog.direction"]
+        fields = [row["field"] for row in scoped if row.get("kind") == "text" and row.get("field", {}).get("id") == "agent.dialog.custom.wording"]
         if [v["actual"] for v in fields] != [v["value"] for v in wordings] or any(v["expected"] != v["actual"] or v.get("focusLeftTarget") is not True for v in fields): return False
         message_ids = set()
         for decision, (_, _, labels, _) in zip(decisions, specs):
@@ -189,7 +189,7 @@ def validate(native, directory, cover):
             if row.get("kind") == "pointer" and (row.get("id", "").startswith(("agent.dialog.choice.", "media.asset."))
                 or row.get("id") in ("export.cover.start", "generation-batch.approve", "agent.dialog.confirm")):
                 sequence.append(("click", row["id"]))
-            elif row.get("kind") == "text" and row.get("field", {}).get("id") == "agent.dialog.direction": sequence.append(("text", row["field"]["actual"]))
+            elif row.get("kind") == "text" and row.get("field", {}).get("id") == "agent.dialog.custom.wording": sequence.append(("text", row["field"]["actual"]))
             elif row.get("kind") == "verified-state" and row.get("label") == "native cover decision": sequence.append(("decision", row["evidence"]["section"]))
             elif row.get("kind") == "verified-state" and row.get("label") == "native explicit cover wording": sequence.append(("wording", row["evidence"]["label"]))
             elif row.get("kind") == "verified-state" and row.get("label") == "native cover output kept": sequence.append(("kept", row["evidence"]["key"]))

@@ -148,7 +148,7 @@ enum BriefWriteContract {
         Field(key: "preview_mode", kind: .enumField(options: PreviewMode.allCases.map(\.rawValue)),
               required: false, description: "Preview-pass strategy (default skip)."),
         Field(key: "cut_handles_mode", kind: .enumField(options: CutHandlesMode.allCases.map(\.rawValue)),
-              required: false, description: "Cut-handles override (default with_overlap)."),
+              required: false, description: "Cut-handles override (default with_overlap). Ask it as extra footage before and after each shot: with_overlap keeps it for editing, back_to_back adds none."),
         Field(key: "director_pattern", kind: .string, required: false,
               description: "Chosen director pattern id (optional)."),
         Field(key: "allow_genre_cross_patterns", kind: .bool, required: false,
