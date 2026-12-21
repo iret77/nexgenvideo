@@ -74,8 +74,8 @@ extension ToolExecutor {
         let media = try asset(args.requireString("media_ref"), editor: editor, label: "Generated Storyboard sketch")
         let result = try PipelineStoryboardSketchGeneration.assign(media: media,
             compilationPath: args.requireString("compilation_receipt"), expectedFingerprint: args.requireString("expected_fingerprint"), editor: editor)
-        return try jsonResult(["written": true, "revision": result.storyboard.header.revision, "fingerprint": result.fingerprint,
-            "current": StoryboardTimingV1.currentPath])
+        return try jsonResult(["written": true, "fingerprint": result.fingerprint,
+            "current": PipelineStoryboardSketchAssignments.path])
     }
 
     func writeProductionPlanTool(_ editor: EditorViewModel, _ args: [String: Any]) async throws -> ToolResult {

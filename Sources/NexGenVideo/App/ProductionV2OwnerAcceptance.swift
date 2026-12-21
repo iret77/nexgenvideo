@@ -96,6 +96,7 @@ enum ProductionV2OwnerAcceptance {
             let additionalAudio = kind == .musicvideo ? try await ProductionV2AudioAcceptance.insert(context: context, driver: driver) : nil
             try await ProductionV2PreRenderAcceptance.references(context: context, driver: driver, additionalAudioPath: additionalAudio?.path,
                 requiresNativeLook: mixed, typedBibleGeneration: mixed ? generation : nil)
+            if mixed { try await ProductionV2PlanningAcceptance.sketchPass(context: context, generation: generation, driver: driver) }
             let generated: PipelineProductionPlanWriter.ShotProposal?
             if mixed { generated = try await generation.proposal(context: context, timingAudio: performanceAlignment) } else { generated = nil }
             var music: MusicvideoProductionPlanDraftV1?

@@ -7,8 +7,8 @@ enum ProductionStoryboardGenerationAcceptance {
                     driver: ProductionVisualSourcesDriver) async throws {
         let editor = context.editor, root = context.dataRoot, window = driver.window
         guard let home = editor.workingRoot, let session = editor.agentService.currentSessionId,
-              editor.projectState?.nextPhaseName == "storyboard" else {
-            throw failed("The actual Storyboard phase and recording conversation must be active.")
+              editor.projectState?.nextPhaseName == "shotlist" else {
+            throw failed("Automatic sketches need the approved Bible, the current Shot List and the recording conversation.")
         }
         try await generation.discoverImages(driver: driver)
         let modelID = "fal-ai/flux/schnell"
@@ -19,14 +19,14 @@ enum ProductionStoryboardGenerationAcceptance {
         guard let shot = initial.timing.shots.first, shot.moments.count >= 2 else {
             throw failed("The native Add moment action must precede automatic sketches.")
         }
-        for moment in shot.moments.prefix(2) {
-            let before = try await Task.detached { try PlanningWriterIO.storyboard(dataRoot: root) }.value
-            guard let source = before.timing.shots.first(where: { $0.id == shot.id })?.moments.first(where: { $0.id == moment.id })?.asset else {
-                throw failed("The isolated provider output requires its previously inspected source fixture.")
+        let gates = try Data(contentsOf: root.appendingPathComponent(PipelineLayout.gatesFile))
+        for (index, moment) in shot.moments.prefix(2).enumerated() {
+            let before = try await Task.detached { try PlanningWriterIO.sketchedStoryboard(dataRoot: root) }.value
+            guard let open = before.timing.shots.first(where: { $0.id == shot.id })?.moments.first(where: { $0.id == moment.id }),
+                  open.asset == nil else {
+                throw failed("An automatic sketch needs an open moment without a user image.")
             }
-            let bytes = try await Task.detached {
-                try Data(contentsOf: ProjectLocalFile.requireHash(source.image.sha256, at: source.image.path, dataRoot: root))
-            }.value
+            let bytes = try ProductionPlanningAcceptanceFixture.imageBytes(index: index)
             try MusicvideoGenerationHTTP.installCover(endpoint: modelID, output: bytes)
             let compiled = try await object("compile_storyboard_sketch", args: ["shot_id": shot.id,
                 "moment_id": moment.id, "model": modelID, "expected_fingerprint": before.fingerprint],
@@ -42,7 +42,7 @@ enum ProductionStoryboardGenerationAcceptance {
                     "request": ["prompt": prompt, "compileToken": token, "shotId": "none", "model": modelID,
                         "storyboardCompileReceipt": compilation, "aspectRatio": "16:9", "numImages": 1,
                         "name": "Isolated provider · Storyboard " + moment.id]]]], context: context, session: session)
-            guard let batch = editor.generationBatchCoordinator.pending, batch.payload.phase == "storyboard",
+            guard let batch = editor.generationBatchCoordinator.pending, batch.payload.phase == "shotlist",
                   batch.payload.items.count == 1, let item = batch.payload.items.first,
                   item.package.payload.prompt == prompt, item.package.payload.target.modelId == modelID,
                   item.package.payload.estimate == nil, MusicvideoGenerationHTTP.requests.isEmpty else {
@@ -82,17 +82,18 @@ enum ProductionStoryboardGenerationAcceptance {
             let rejected = await context.executor.execute(name: "assign_storyboard_sketch", args: ["media_ref": assetID,
                 "compilation_receipt": compilation, "expected_fingerprint": String(repeating: "0", count: 64)],
                 origin: .inAppChat(sessionID: session), toolUseID: "stale-sketch-" + UUID().uuidString)
-            let unchanged = try await Task.detached { try PlanningWriterIO.storyboard(dataRoot: root) }.value
+            let unchanged = try await Task.detached { try PlanningWriterIO.sketchedStoryboard(dataRoot: root) }.value
             let staleError = rejected.content.compactMap { if case .text(let text) = $0 { return text }; return nil }.joined(separator: "\n")
-            guard rejected.isError, !staleError.isEmpty, unchanged.fingerprint == before.fingerprint else {
+            guard rejected.isError, !staleError.isEmpty, unchanged == before else {
                 throw failed("A stale generated-sketch assignment changed the canonical Storyboard.")
             }
             _ = try await result("assign_storyboard_sketch", args: ["media_ref": assetID,
                 "compilation_receipt": compilation, "expected_fingerprint": before.fingerprint], context: context, session: session)
-            let after = try await Task.detached { try PlanningWriterIO.storyboard(dataRoot: root) }.value
-            guard after.fingerprint != before.fingerprint,
+            let after = try await Task.detached { try PlanningWriterIO.sketchedStoryboard(dataRoot: root) }.value
+            guard after.fingerprint == before.fingerprint,
+                  try Data(contentsOf: root.appendingPathComponent(PipelineLayout.gatesFile)) == gates,
                   let assigned = after.timing.shots.first(where: { $0.id == shot.id })?.moments.first(where: { $0.id == moment.id })?.asset else {
-                throw failed("The genuine assignment tool did not update its exact moment.")
+                throw failed("The genuine assignment tool changed an earlier approval or missed its exact moment.")
             }
             let proof = try await Task.detached {
                 _ = try ProjectLocalFile.requireHash(assigned.proof.sha256, at: assigned.proof.path, dataRoot: root)
@@ -106,7 +107,6 @@ enum ProductionStoryboardGenerationAcceptance {
                   model == modelID, request == completed.providerRequestID, event == assetID else {
                 throw failed("The assigned moment is not bound to this actual compiler and completed provider request.")
             }
-            // The Board must show the assigned fingerprint; the generated bytes equal the previous sketch.
             try await driver.revealStoryboardMoment("storyboard.sketch.inspect." + moment.id, shotID: shot.id,
                                                     orderedShots: after.timing.shots.map(\.id), fingerprint: after.fingerprint)
             do {

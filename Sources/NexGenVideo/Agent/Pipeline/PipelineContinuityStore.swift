@@ -3,12 +3,7 @@ import NexGenEngine
 
 extension HostWorkflowKey {
     /// Music Video 0.6.0 was published without continuity rows; its projects are not held to them.
-    var requiresContinuityLedger: Bool {
-        guard isProductionV2 else { return false }
-        guard packID == "musicvideo" else { return true }
-        guard let version = packVersion.flatMap({ SemanticVersion($0) }) else { return false }
-        return version >= SemanticVersion(major: 0, minor: 7, patch: 0)
-    }
+    var requiresContinuityLedger: Bool { isProductionV2 && !isSupersededMusicvideo }
 }
 
 /// What one Storyboard moment or shot must stay consistent with.

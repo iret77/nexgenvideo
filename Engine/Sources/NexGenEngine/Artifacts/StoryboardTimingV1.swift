@@ -316,7 +316,6 @@ public enum StoryboardBundleValidator {
                 try PlanningValidation.require(moment.offsetTicks > lastOffset && moment.offsetTicks >= 0
                     && moment.offsetTicks < shot.durationTicks, "storyboard.moment.offset")
                 lastOffset = moment.offsetTicks
-                if requireVisuals { try PlanningValidation.require(moment.asset != nil, "storyboard.moment.image") }
                 if let asset = moment.asset {
                     try PlanningValidation.reference(asset.image)
                     try PlanningValidation.reference(asset.proof)

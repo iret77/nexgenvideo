@@ -147,7 +147,7 @@ enum ToolName: String, CaseIterable, Sendable {
         case .writeTreatment:             return "treatment"
         case .writeStoryboard:            return "storyboard"
         case .writeScript:                return "script"
-        case .writeStoryboardBundle, .assignStoryboardSketch: return "storyboard"
+        case .writeStoryboardBundle:      return "storyboard"
         case .writeShotPlanningDraft:     return "shot_planning"
         case .writeRenderReview:          return "render_review"
         case .writeBible:                 return "bible"
@@ -167,7 +167,7 @@ enum ToolName: String, CaseIterable, Sendable {
 
     var usesCurrentPipelinePhase: Bool {
         switch self {
-        case .compileStoryboardSketch, .getRenderReviewInputs, .prepareProductionAssets, .compilePrompt, .generateVideo, .generateImage, .prepareGenerationBatch, .generateAudio,
+        case .compileStoryboardSketch, .assignStoryboardSketch, .getRenderReviewInputs, .prepareProductionAssets, .compilePrompt, .generateVideo, .generateImage, .prepareGenerationBatch, .generateAudio,
              .upscaleMedia, .importMedia, .runProviderTool, .copyProjectFile,
              .cropToAspect, .setLedgerAttribute, .lockLedgerAttribute,
              .removeLedgerAttribute:
@@ -179,7 +179,7 @@ enum ToolName: String, CaseIterable, Sendable {
 
     var isCanonicalArtifactWriter: Bool {
         switch self {
-        case .assignStoryboardSketch, .writeAnalysisInterpretation, .writeBrief, .writeProductionDesign,
+        case .writeAnalysisInterpretation, .writeBrief, .writeProductionDesign,
              .writeTreatment, .writeStoryboard, .writeBible, .writeShotlist,
              .writePhaseExtension, .writeScript, .writeStoryboardBundle, .writeShotPlanningDraft, .writeRenderReview:
             true
@@ -203,7 +203,7 @@ enum ToolName: String, CaseIterable, Sendable {
         case .recordRender:
             let phase = args["phase"] as? String
             return phase == "frames" || phase == "final"
-        case .assignStoryboardSketch, .writeAnalysisInterpretation, .writeBrief,
+        case .writeAnalysisInterpretation, .writeBrief,
              .writeProductionDesign, .writeTreatment, .writeStoryboard,
              .writeBible, .writeShotlist, .writePhaseExtension, .writeScript, .writeStoryboardBundle,
              .writeShotPlanningDraft, .writeRenderReview, .runSanity, .saveFrameAudit:
@@ -1030,7 +1030,7 @@ enum ToolDefinitions {
                     "outputCompression": ["type": "integer", "minimum": 0, "maximum": 100, "description": "JPEG/WebP compression quality when supported. Omit for PNG."],
                     "maskMediaRef": ["type": "string", "description": "Optional image mask asset for an edit model that reports supportsMask=true."],
                     "referenceMediaRefs": ["type": "array", "items": ["type": "string"], "description": "Media asset IDs to use as reference images for free generation. Omit for format-pack Frames shots; the host supplies their semantic plan."],
-                    "storyboardCompileReceipt": ["type": "string", "description": "Required during Storyboard v2: this request's exact host receipt path returned by compile_storyboard_sketch. Pass its compiledPrompt as prompt, compileToken and shotId unchanged, use the same model, and set numImages=1."],
+                    "storyboardCompileReceipt": ["type": "string", "description": "Required for every image in Shot List: this request's exact host receipt path returned by compile_storyboard_sketch. Pass its compiledPrompt as prompt, compileToken and shotId unchanged, use the same model, and set numImages=1."],
                     "referenceProjectPaths": ["type": "array", "items": ["type": "string"], "description": "Project-local image paths under pipeline/ for free or design-sheet generation. Production Design and format-pack Frames shots attach their host-owned sets automatically; omit this field there."],
                     "folderId": ["type": "string", "description": "Optional. Folder id (from list_folders or create_folder) to place the result in. Omit for the project root."],
                 ],
@@ -1546,16 +1546,16 @@ enum ToolDefinitions {
             description: "Write the next canonical Script revision from approved Treatment beats and exact source anchors. Host-owned headers, immutable inputs and revision are not arguments.",
             inputSchema: PipelineArtifactWriteContract.scriptV1Schema),
         AgentTool(name: .writeStoryboardBundle,
-            description: "Atomically write Storyboard v2, adaptation, timing and stable shot identity. Omit shot id to allocate a new UUID; retain an id only for unchanged action. Sketch assets may reference existing verified host evidence; this tool cannot fabricate selection or generation receipts. Image-less plans remain drafts. proposal.continuity names what every moment shows; omitted, the current rows stay. The result lists open continuity_deficits.",
+            description: "Atomically write Storyboard v2, adaptation, timing and stable shot identity. Omit shot id to allocate a new UUID; retain an id only for unchanged action. Sketch assets may reference existing verified host evidence; this tool cannot fabricate selection or generation receipts. Plan the moments without images; sketches follow in Shot List after the Bible is approved. proposal.continuity names what every moment shows; omitted, the current rows stay. The result lists open continuity_deficits.",
             inputSchema: PipelineArtifactWriteContract.storyboardBundleSchema),
         AgentTool(name: .compileStoryboardSketch,
-            description: "Compile an actual current Storyboard shot moment and framing into an image request. The host owns the subject, composition and compiler provenance. Pass returned compiledPrompt as prompt, compileToken, shotId=none and storyboardCompileReceipt unchanged to generate_image with the same model and numImages=1. This compiles only; generation still requires the existing phase spend approval.",
+            description: "Available in Shot List, after the Bible is approved. Compile an actual current Storyboard shot moment and framing into an image request. The host owns the subject, composition and compiler provenance. Pass returned compiledPrompt as prompt, compileToken, shotId=none and storyboardCompileReceipt unchanged to generate_image with the same model and numImages=1. This compiles only; generation still requires the existing phase spend approval.",
             inputSchema: objectSchema(properties: ["project_dir": projectDirProperty,
                 "shot_id": ["type": "string"], "moment_id": ["type": "string"], "model": ["type": "string"],
                 "expected_fingerprint": ["type": "string", "pattern": "^[a-f0-9]{64}$"]],
                 required: ["shot_id", "moment_id", "model", "expected_fingerprint"])),
         AgentTool(name: .assignStoryboardSketch,
-            description: "Assign the exact completed generated image to its compiled Storyboard moment. The host verifies actual compiler IR, generation package, provider/spend evidence and decoded output bytes, then publishes the sketch proof and new Storyboard bundle atomically. This cannot adopt an arbitrary uploaded or unrelated generated image.",
+            description: "Assign the exact completed generated image to its compiled Storyboard moment. The host verifies actual compiler IR, generation package, provider/spend evidence and decoded output bytes, then publishes the sketch and its proof. The approved Storyboard, Shot Planning, Bible and the Storyboard fingerprint stay unchanged. This cannot adopt an arbitrary uploaded or unrelated generated image.",
             inputSchema: objectSchema(properties: ["project_dir": projectDirProperty,
                 "media_ref": ["type": "string"], "compilation_receipt": ["type": "string"],
                 "expected_fingerprint": ["type": "string", "pattern": "^[a-f0-9]{64}$"]],

@@ -38,7 +38,6 @@ enum PipelineStoryboardBundleWriter {
                       access: PipelinePlanningWriteAccess,
                       nativeIdentities: [NativeShotIdentity] = [],
                       nativeReassignments: [PipelineStoryboardImageReassignment.Prepared] = [],
-                      generatedSketches: [PipelineStoryboardSketchGeneration.Prepared] = [],
                       derivedSketches: [PipelineSpatialDerivationWriter.PreparedSketch] = [],
                       nativeMediaSketches: [PipelineStoryboardNativeMedia.Prepared] = []) throws -> StoryboardBundleSnapshot {
         guard access.phase == "storyboard" else { throw GateBlocked("Storyboard has a different phase owner.") }
@@ -130,11 +129,6 @@ enum PipelineStoryboardBundleWriter {
                 throw GateBlocked("A native sketch reassignment does not match its target shot and moment.")
             }
         }
-        for sketch in generatedSketches {
-            guard let shot = shots.first(where: { $0.id == sketch.targetShotID }),
-                  let moment = shot.moments.first(where: { $0.id == sketch.targetMomentID }),
-                  moment.asset == sketch.asset else { throw GateBlocked("The generated sketch does not match its exact target moment.") }
-        }
         for sketch in derivedSketches {
             guard let shot = shots.first(where: { $0.id == sketch.targetShotID }),
                   let moment = shot.moments.first(where: { $0.id == sketch.targetMomentID }),
@@ -191,7 +185,7 @@ enum PipelineStoryboardBundleWriter {
         let bundleFiles: [(path: String, bytes: Data)] = versionPaths.indices.flatMap {
             [(versionPaths[$0], bytes[$0]), (currentPaths[$0], bytes[$0])]
         }
-        let reassignmentFiles = nativeReassignments.flatMap(\.files) + generatedSketches.flatMap(\.files) + derivedSketches.flatMap(\.files) + nativeMediaSketches.flatMap(\.files)
+        let reassignmentFiles = nativeReassignments.flatMap(\.files) + derivedSketches.flatMap(\.files) + nativeMediaSketches.flatMap(\.files)
         for file in reassignmentFiles {
             guard !FileManager.default.fileExists(atPath: root.appendingPathComponent(file.path).path) else {
                 throw GateBlocked("Native sketch reassignment receipts are immutable.")
@@ -202,7 +196,6 @@ enum PipelineStoryboardBundleWriter {
         try access.publish(files) {
             let snapshot = try PlanningWriterIO.storyboard(dataRoot: root, requireVisuals: false)
             let preparedTargets = nativeReassignments.map { ($0.targetMomentID, $0.asset) }
-                + generatedSketches.map { ($0.targetMomentID, $0.asset) }
                 + derivedSketches.map { ($0.targetMomentID, $0.asset) }
                 + nativeMediaSketches.map { ($0.targetMomentID, $0.asset) }
             for (momentID, asset) in preparedTargets {

@@ -1249,7 +1249,7 @@ class LegacyCaseObservationTests(unittest.TestCase):
         names = ("script", "missing-sketch", "sketches", "animatic", "approval-with-activity", "shot-planning")
         return [{"event": "production-planning", "scale": 1.5, "workflow": "core.production.v2",
                  "artifactDirectory": directory, "artifactDocument": document,
-                 **dict.fromkeys(("actualToolWriters", "nativeScriptEdit", "missingSketchBlocked", "nativeSketchAssignment",
+                 **dict.fromkeys(("actualToolWriters", "nativeScriptEdit", "approvableWithoutSketch", "nativeSketchAssignment",
                      "animaticPlayedAndPaused", "activityDoesNotCoverApproval", "nativeApprovalAdvancedPhase", "shotIDsPreserved"), True),
                  "scriptRevision": 2, "storyboardFingerprint": "board1", "assignedSketchSHA256": "1" * 64,
                  "shownSketchSHA256": "1" * 64, "playedTick": 12, "pausedTick": 12,

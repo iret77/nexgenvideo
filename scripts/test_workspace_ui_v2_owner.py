@@ -64,9 +64,9 @@ def owner_fixture(output, scale=1.0, kind="musicvideo"):
         "stoppedTick": 600, "endTick": 1200, "firstImageSHA256": "1" * 64, "secondImageSHA256": "2" * 64,
         "boardFingerprintBefore": "board1", "boardFingerprintAfter": "board1", "timelineSHA256Before": "7" * 64, "timelineSHA256After": "7" * 64}
     states["native Script revision"] = {"before": 1, "after": 2, "title": "Edited scene"}
-    states["multiple moments with native Undo and Redo"] = {"momentIDs": ["m1", "m2"], "addedRevision": 3, "undoneRevision": 4, "redoneRevision": 5}
+    states["multiple moments with native Undo and Redo"] = {"momentIDs": ["moment-0", "moment-1"], "addedRevision": 3, "undoneRevision": 4, "redoneRevision": 5}
     states["native Shot Planning Undo and Redo"] = {"before": 1, "applied": 2, "undone": 3, "redone": 4}
-    states["native sketch assignment"] = {"momentID": "m1", "imageSHA256": "1" * 64, "sourceSHA256": "3" * 64}
+    states["native sketch assignment"] = {"momentID": "m3", "imageSHA256": "1" * 64, "sourceSHA256": "3" * 64}
     states["native source range"] = {"shotID": "shot2", "sha256": "3" * 64, "startTicks": 0, "durationTicks": 2400}
     states["native shot reference"] = {"shotID": "shot1", "assetID": "asset1", "sha256": "4" * 64}
     states["real HTTP generation approved natively"] = {"takeID": "take1", "outputSHA256": "5" * 64, "promptSHA256": "c" * 64, "providerRequests": 2}
@@ -92,8 +92,6 @@ def owner_fixture(output, scale=1.0, kind="musicvideo"):
         {"kind": "pointer", "id": "production.assembly.rebuild"},
         {"kind": "verified-state", "label": "native-dialog-pointer", "evidence": {"title": "Rebuild production cut"}}]
     interactions += [{"kind": "verified-state", "label": key, "evidence": value} for key, value in states.items()]
-    interactions.append({"kind": "verified-state", "label": "native sketch assignment",
-        "evidence": {"momentID": "m2", "imageSHA256": "2" * 64, "sourceSHA256": "3" * 64}})
     interactions += [{"kind": "save-panel", "exactURLVerified": True}, {"kind": "visible-group", "frames": [[0, 0, 100, 50]]}]
     images = ["actual-window.png", "animatic-left-stopped.png"]
     for image in images + [image for gate in gates for image in gate["screenshots"]]:
@@ -120,7 +118,8 @@ def owner_fixture(output, scale=1.0, kind="musicvideo"):
     sketch_interactions = []
     auto_sketch_fixture(directory, sketch_interactions)
     render_approval = next(index for index, event in enumerate(interactions) if event.get("id") == "generation-batch.approve")
-    interactions[render_approval:render_approval] = sketch_interactions + bible["interactions"]
+    references = bible["interactions"] + [{"kind": "verified-state", "label": "actual generated Bible reference", "evidence": {}}]
+    interactions[render_approval:render_approval] = references + sketch_interactions
     from test_production_take_repair_evidence import repair_fixture
     repair_fixture(directory, {"interactions": interactions, "screenshots": images})
     if kind == "core":
