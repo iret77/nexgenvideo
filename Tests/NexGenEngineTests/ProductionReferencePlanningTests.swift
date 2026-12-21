@@ -91,6 +91,32 @@ struct ProductionReferencePlanningTests {
                                                                revision: .v3_1_1).isEmpty)
     }
 
+    @Test func requiredObligationsNeedAnAnchoredBibleEntity() throws {
+        let draft = shotPlanning([
+            ("shot-1", [("anna", .characterIdentity), ("The old lamp, lit", .prop), ("kitchen", .locationAppearance)]),
+            ("shot-2", [("Anna", .characterIdentity), ("anna in the red coat", .stateVariant), ("warm light", .look)]),
+        ])
+        #expect(BibleAnchorCoverageV1.missing(bible: nil, draft: draft) == [
+            "anna (character, not in the Bible)", "The old lamp, lit (prop, not in the Bible)", "kitchen (location, not in the Bible)",
+            "Anna (character, not in the Bible)", "anna in the red coat (state, not in the Bible)"])
+        func bible(lamp: [String: String]) throws -> Bible {
+            try Bible(project: "fixture", generated: "2026-12-21", generator: "test",
+                characters: [Character(id: "anna", name: "Anna", visualPrompt: "a", sheets: ["front": "anna-front.png"])],
+                props: [Prop(id: "old_lamp", name: "Lamp", visualPrompt: "l", sheets: lamp)],
+                locations: [Location(id: "kitchen", name: "Kitchen", visualPrompt: "k", referenceImages: ["kitchen.png"])])
+        }
+        #expect(BibleAnchorCoverageV1.missing(bible: try bible(lamp: [:]), draft: draft) == ["The old lamp, lit (prop, no approved image)"])
+        #expect(throws: PhaseArtifactFailure.self) { try BibleAnchorCoverageV1.requireCovered(bible: bible(lamp: [:]), draft: draft) }
+        try BibleAnchorCoverageV1.requireCovered(bible: bible(lamp: ["front": "lamp.png"]), draft: draft)
+        let similar = shotPlanning([("shot-1", [("old_lamp", .prop), ("the old lamp on the table", .prop)])])
+        let lamps = try Bible(project: "fixture", generated: "2026-12-21", generator: "test", props: [
+            Prop(id: "lamp", name: "Lamp", visualPrompt: "l", sheets: ["front": "lamp.png"]),
+            Prop(id: "spare", name: "Old lamp", visualPrompt: "s", sheets: ["front": "spare.png"]),
+            Prop(id: "old_lamp", name: "Antique lamp", visualPrompt: "o")])
+        #expect(BibleAnchorCoverageV1.missing(bible: lamps, draft: similar)
+            == ["old_lamp (prop, no approved image)"])
+    }
+
     @Test func subjectsAreTheBibleCharactersEnsemblesAndProps() throws {
         let bible = try Bible(project: "fixture", generated: "2026-12-11", generator: "test",
             characters: [Character(id: "anna", name: "Anna", visualPrompt: "a", referenceImages: ["anna.png"])],

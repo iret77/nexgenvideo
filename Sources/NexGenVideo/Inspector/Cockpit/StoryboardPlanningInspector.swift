@@ -9,6 +9,7 @@ struct StoryboardPlanningSelection: Equatable {
     let steps: [StoryboardV2.StoryStep]
     let timebase: RationalTimebaseV1
     var sketchProblems: [String: String] = [:]
+    var sketchesDue = true
 }
 
 // Framing fields are free text; agents often write tokens such as "wide" or "three_quarter_left".
@@ -38,6 +39,8 @@ struct StoryboardPlanningInspector: View {
                     field("Moment \(index + 1) · \(seconds(moment.offsetTicks))", moment.intent)
                     if let problem = selection.sketchProblems[moment.id] {
                         Label(problem, systemImage: "photo.badge.exclamationmark").foregroundStyle(AppTheme.Status.warningColor)
+                    } else if moment.asset == nil, !selection.sketchesDue {
+                        Label("Sketch follows after References", systemImage: "photo").foregroundStyle(AppTheme.Text.secondaryColor)
                     } else if moment.asset == nil {
                         Label("Sketch missing", systemImage: "photo.badge.exclamationmark").foregroundStyle(AppTheme.Status.warningColor)
                     }

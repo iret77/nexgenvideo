@@ -62,6 +62,10 @@ enum PipelineProductionRuntimeContext {
         }
         if let style = try ProductionStyleContext.prompt(dataRoot: dataRoot, phase: phase) { prompt += "\n\n" + style }
         if let technique = try ProductionTechniqueContext.prompt(dataRoot: dataRoot, phase: phase) { prompt += "\n\n" + technique }
+        if phase == "shotlist", !workflow.isSupersededMusicvideo {
+            do { prompt += "\n\n" + (try PipelineStoryboardSketchAssignments.agentContext(dataRoot: dataRoot)) }
+            catch { prompt += "\n\nThe current Storyboard sketches cannot be read: " + error.localizedDescription }
+        }
         if let packName = workflow.packID {
             if let lyrics = try PipelineRecognizedLyricsContext.prompt(dataRoot: dataRoot, phase: phase, packName: packName) {
                 prompt += "\n\n" + lyrics

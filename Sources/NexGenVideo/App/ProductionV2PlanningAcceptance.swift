@@ -8,7 +8,7 @@ enum ProductionV2PlanningAcceptance {
                     sketchGeneration: ProductionV2GenerationAcceptance? = nil,
                     beforeShotPlanningApproval: (@MainActor (ProductionPlanningAcceptanceFixture.Context, ProductionVisualSourcesDriver) async throws -> Void)? = nil) async throws -> ShotPlanningDraftV1 {
         let visual = try await runStoryboard(context: context, sourceVideo: sourceVideo, driver: driver,
-            sketchGeneration: sketchGeneration)
+            generatesFirstShotSketches: sketchGeneration != nil)
         let editor = context.editor, window = driver.window, root = context.dataRoot
         let draft = try await ProductionPlanningAcceptanceFixture.writeShotPlanning(in: context)
         if generatedFirstShot {
@@ -180,7 +180,7 @@ enum ProductionV2PlanningAcceptance {
 
     static func runStoryboard(context: ProductionPlanningAcceptanceFixture.Context, sourceVideo: URL,
                               driver: ProductionVisualSourcesDriver,
-                              sketchGeneration: ProductionV2GenerationAcceptance? = nil) async throws -> StoryboardBundleSnapshot {
+                              generatesFirstShotSketches: Bool = false) async throws -> StoryboardBundleSnapshot {
         let editor = context.editor, window = driver.window, root = context.dataRoot
         try await selectPhase("script", context: context, driver: driver)
         let scriptBefore = try await Task.detached { try PlanningWriterIO.script(dataRoot: root) }.value
@@ -258,15 +258,24 @@ enum ProductionV2PlanningAcceptance {
             "redoneRevision": restored.storyboard.header.revision])
         guard let moment = restored.timing.shots.first?.moments.first else { throw failed("No sketch moment to review.") }
         try await deferStoryboardReview(momentID: moment.id, context: context, driver: driver)
-        try await assignSketches(context: context, sourceVideo: sourceVideo, driver: driver)
-        if let sketchGeneration {
-            try await ProductionStoryboardGenerationAcceptance.run(context: context, generation: sketchGeneration, driver: driver)
-        }
+        try await assignSketches(context: context, sourceVideo: sourceVideo, driver: driver,
+            skippingFirstShot: generatesFirstShotSketches)
         let visual = try await board(context)
-        try await playMoments(visual, editor: editor, driver: driver)
+        if !generatesFirstShotSketches { try await playMoments(visual, editor: editor, driver: driver) }
         try await approve("storyboard", artifact: StoryboardV2.currentPath, next: "shot_planning", context: context, driver: driver)
 
         return visual
+    }
+
+    /// The sketch pass after References: generated sketches appear on the approved Board and in its Animatic.
+    static func sketchPass(context: ProductionPlanningAcceptanceFixture.Context, generation: ProductionV2GenerationAcceptance,
+                           driver: ProductionVisualSourcesDriver) async throws {
+        try await selectPhase("storyboard", context: context, driver: driver)
+        try await ProductionStoryboardGenerationAcceptance.run(context: context, generation: generation, driver: driver)
+        let root = context.dataRoot
+        let sketched = try await Task.detached { try PlanningWriterIO.sketchedStoryboard(dataRoot: root) }.value
+        try await playMoments(sketched, editor: context.editor, driver: driver)
+        try await selectPhase("shotlist", context: context, driver: driver)
     }
 
     private static let storyboardNote = "Keep the timing and identify the missing storyboard sketches."
@@ -288,17 +297,15 @@ enum ProductionV2PlanningAcceptance {
         let gateURL = root.appendingPathComponent(PipelineLayout.gatesFile)
         let before = try Data(contentsOf: gateURL)
         let approval = try await requestApproval("storyboard", artifact: StoryboardV2.currentPath, context: context)
-        try await driver.wait("missing sketches block approval") {
-            guard let reason = driver.text("agent.gate.approve", in: window) else { return false }
-            return !reason.isEmpty && reason != "Checking the current phase…"
-                && driver.state("agent.gate.approve", in: window) == false
+        try await driver.wait("a Storyboard without sketches can be approved") {
+            driver.state("agent.gate.approve", in: window) == true
                 && driver.state(sketch, in: window) == false
                 && driver.text("agent.gate.decline", in: window) == "Later"
                 && driver.state("agent.gate.decline", in: window) == true
         }
         try await driver.reveal("agent.gate.decline", in: window)
         try driver.visible(["agent.gate.decline", "agent.gate.approve"], in: window)
-        try driver.capture("missing-sketches-block-approval", target: window)
+        try driver.capture("storyboard-approvable-without-sketches", target: window)
         guard let fingerprint = approval.artifactFingerprint, let lineage = fingerprint.lineageSHA256,
               service.pendingGateApproval?.id == approval.id, fingerprint.matches(dataRoot: root),
               !service.isStreaming, !service.hasPendingHostFollowUp else { throw failed("Missing the idle, bound Storyboard decision.") }
@@ -372,11 +379,11 @@ enum ProductionV2PlanningAcceptance {
     }
 
     private static func assignSketches(context: ProductionPlanningAcceptanceFixture.Context, sourceVideo: URL,
-                                      driver: ProductionVisualSourcesDriver) async throws {
+                                      driver: ProductionVisualSourcesDriver, skippingFirstShot: Bool) async throws {
         let current = try await board(context, requireVisuals: false)
         let sourceHash = try await Task.detached { try FileDigest.sha256(of: sourceVideo) }.value
         var expectedFingerprint = current.fingerprint
-        for shot in current.timing.shots {
+        for shot in current.timing.shots.dropFirst(skippingFirstShot ? 1 : 0) {
             for moment in shot.moments {
                 let id = "storyboard.sketch.sources." + moment.id
                 let window = driver.window

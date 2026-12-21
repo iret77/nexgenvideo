@@ -1,4 +1,5 @@
 import Foundation
+import NexGenEngine
 import Observation
 
 extension Notification.Name {
@@ -300,31 +301,34 @@ final class PluginManager {
     }
 
     nonisolated private static func catalogIncompatibility(
-        _ entry: PluginCatalog.Entry, appVersion: String?
+        _ entry: PluginCatalog.Entry, appVersion: String?, engine: Int = EngineContract.current
     ) -> PluginIncompatibility? {
         guard PluginPaths.isValidID(entry.id), PluginPaths.isValidVersion(entry.version),
               PluginInstaller.isHTTPS(entry.url) else {
             return .malformedMetadata("invalid catalog entry")
         }
         return PluginGate.versionCheck(minAppVersion: entry.minAppVersion, appVersion: appVersion)
-            ?? entry.engineContract.flatMap { PluginGate.contractCheck(packContract: $0) }
+            ?? entry.engineContract.flatMap { PluginGate.contractCheck(packContract: $0, engine: engine) }
     }
 
     /// The catalog entry, but only when it's installable on this app version.
-    nonisolated static func installableEntry(_ entry: PluginCatalog.Entry, appVersion: String?) -> PluginCatalog.Entry? {
-        catalogIncompatibility(entry, appVersion: appVersion) == nil ? entry : nil
+    nonisolated static func installableEntry(
+        _ entry: PluginCatalog.Entry, appVersion: String?, engine: Int = EngineContract.current
+    ) -> PluginCatalog.Entry? {
+        catalogIncompatibility(entry, appVersion: appVersion, engine: engine) == nil ? entry : nil
     }
 
     // The plugin gallery also needs a row for packs with no compatible release.
     nonisolated static func selectCompatiblePerPack(
-        _ catalog: [PluginCatalog.Entry], appVersion: String?, includeUnavailable: Bool = true
+        _ catalog: [PluginCatalog.Entry], appVersion: String?, includeUnavailable: Bool = true,
+        engine: Int = EngineContract.current
     ) -> [PluginCatalog.Entry] {
         func version(_ e: PluginCatalog.Entry) -> SemanticVersion { SemanticVersion(e.version) ?? SemanticVersion("0.0.0")! }
         func newest(_ entries: [PluginCatalog.Entry]) -> PluginCatalog.Entry? {
             entries.max { version($0) < version($1) }
         }
         return Dictionary(grouping: catalog, by: \.id).compactMap { _, entries in
-            let compatible = entries.filter { installableEntry($0, appVersion: appVersion) != nil }
+            let compatible = entries.filter { installableEntry($0, appVersion: appVersion, engine: engine) != nil }
             return newest(compatible) ?? (includeUnavailable ? newest(entries) : nil)
         }
     }

@@ -16,8 +16,9 @@ tool (Runway / OpenArt / Photoshop's generative fill). "Final Cut meets OpenArt.
 It supports two genuinely different kinds of work:
 
 - **Production** — develop and review the film through the project's pinned workflow. The current
-  planning contract includes Script, visual Storyboard/Animatic and Shot Planning before References,
-  Frames and rendered Takes. Existing projects retain their exact pack contract until an explicit upgrade.
+  planning contract plans Script, Storyboard and Shot Planning without images, then anchors characters,
+  places, props and states in References. Storyboard sketches follow in Shot List and appear on the Storyboard
+  Board and in its Animatic, before Frames and rendered Takes. Existing projects retain their exact pack contract until an explicit upgrade.
 - **Edit** — refine the resulting video on a multi-track timeline. Classic NLE.
 
 ## 2. First principles (everything derives from these)

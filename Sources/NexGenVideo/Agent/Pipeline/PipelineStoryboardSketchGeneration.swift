@@ -34,20 +34,6 @@ enum PipelineStoryboardSketchGeneration {
         let inputs: [CanonicalArtifactReferenceV1]
     }
 
-    struct Prepared: Sendable {
-        let targetShotID: String
-        let targetMomentID: String
-        let asset: StoryboardTimingV1.SketchAsset
-        let files: [(path: String, bytes: Data)]
-        fileprivate init(targetShotID: String, targetMomentID: String, asset: StoryboardTimingV1.SketchAsset,
-                         files: [(path: String, bytes: Data)]) {
-            self.targetShotID = targetShotID
-            self.targetMomentID = targetMomentID
-            self.asset = asset
-            self.files = files
-        }
-    }
-
     static func compile(shotID: String, momentID: String, modelID: String, expectedFingerprint: String,
                         editor: EditorViewModel) async throws -> Compilation {
         let access = try access(editor: editor)
@@ -57,6 +43,8 @@ enum PipelineStoryboardSketchGeneration {
               let moment = shot.moments.first(where: { $0.id == momentID }),
               let projectKey = ProjectIdentity.existingUUID(for: FrameInventory.projectHome(of: access.dataRoot)),
               editor.projectId == projectKey, editor.generationBatchCoordinator.modelCatalog.image.contains(where: { $0.id == modelID }) else { throw changed() }
+        try PipelineStoryboardSketchAssignments.requireGeneratedReplacement(
+            PlanningWriterIO.sketchedStoryboard(dataRoot: access.dataRoot), momentID: momentID)
         let image = try await PromptCompiler.compile(intent: moment.intent, modelId: modelID, modality: .image,
             editor: editor, setting: shot.framing.composition,
             medium: "Storyboard sketch. " + shot.framing.scale + ". " + shot.framing.cameraView,
@@ -78,7 +66,7 @@ enum PipelineStoryboardSketchGeneration {
         if FileManager.default.fileExists(atPath: candidate.path) {
             guard try Data(contentsOf: ProjectLocalFile.resolve(path, dataRoot: access.dataRoot)) == bytes else { throw changed() }
         } else {
-            try access.publish([(path, bytes)], captureLineage: false) {
+            try access.publishSupporting([(path, bytes)]) {
                 _ = try requireSelection(path: path, editor: editor)
             }
         }
@@ -89,8 +77,10 @@ enum PipelineStoryboardSketchGeneration {
     static func requireCompileForGeneration(path: String, compiled: (text: String, token: String, binding: PromptBinding)?,
                                             modelID: String, editor: EditorViewModel) throws {
         let (selection, record) = try requireSelection(path: path, editor: editor)
-        guard let compiled, let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
-              compiled.binding.projectKey == selection.projectKey, compiled.binding.shotId == "none",
+        guard let compiled, let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { throw changed() }
+        try PipelineStoryboardSketchAssignments.requireGeneratedReplacement(
+            PlanningWriterIO.sketchedStoryboard(dataRoot: root), momentID: selection.momentID)
+        guard compiled.binding.projectKey == selection.projectKey, compiled.binding.shotId == "none",
               compiled.binding.styleFingerprint == record.binding.styleFingerprint,
               compiled.binding.compilerInputsSHA256 == record.binding.compilerInputsSHA256 else { throw changed() }
         let actualPath = try ProductionCompiledPromptStore.path(binding: compiled.binding, modelID: modelID, text: compiled.text)
@@ -110,7 +100,10 @@ enum PipelineStoryboardSketchGeneration {
         guard board.fingerprint == expectedFingerprint, media.type == .image, media.generationStatus == .none,
               editor.mediaAssets.contains(where: { $0 === media }), let input = media.generationInput,
               let packageID = input.generationPackageID else { throw changed() }
+        try PipelineStoryboardSketchAssignments.requireGeneratedReplacement(
+            PlanningWriterIO.sketchedStoryboard(dataRoot: root), momentID: selection.momentID)
         let completed = try GenerationOutputReceipt.load(assetID: media.id, home: home)
+        try requireGeneratedAfterBibleApproval(completed, dataRoot: root)
         let package = try GenerationPackageV1.load(id: packageID, home: home)
         guard completed.input == GenerationPackageV1.normalized(input), completed.modality == "image",
               package.payload.modality == "image", package.payload.outputCount == 1,
@@ -164,12 +157,17 @@ enum PipelineStoryboardSketchGeneration {
         if FileManager.default.fileExists(atPath: root.appendingPathComponent(promptPath).path) {
             _ = try ProjectLocalFile.requireHash(promptRef.sha256, at: promptPath, dataRoot: root)
         } else { files.append((promptPath, promptBytes)) }
-        let prepared = Prepared(targetShotID: selection.shotID, targetMomentID: selection.momentID, asset: asset, files: files)
-        try access.revalidate()
-        guard try PlanningWriterIO.storyboard(dataRoot: root, requireVisuals: false).fingerprint == expectedFingerprint else { throw changed() }
-        return try PipelineStoryboardBundleWriter.write(PipelineStoryboardBundleWriter.proposal(from: board,
-            replacing: selection.momentID, in: selection.shotID, with: asset), origin: .agentRevision,
-            access: access, generatedSketches: [prepared])
+        return try PipelineStoryboardSketchAssignments.publish(shotID: selection.shotID, momentID: selection.momentID,
+            asset: asset, files: files, expectedFingerprint: expectedFingerprint, access: access)
+    }
+
+    /// An image made before the current Bible approval has no approved anchors, even with an identical prompt.
+    private static func requireGeneratedAfterBibleApproval(_ completed: GenerationOutputReceipt, dataRoot: URL) throws {
+        let gates = try YAMLArtifactStore(dataRoot: dataRoot).load(Gates.self, at: PipelineLayout.gatesFile)
+        guard let approvedAt = gates.get("bible").approvedAt.flatMap({ ISO8601DateFormatter().date(from: $0) }),
+              let submitted = completed.spendEvents.first(where: { $0.kind == .submitted })?.createdAt, submitted >= approvedAt else {
+            throw GateBlocked("This image was generated before the current Bible approval. Generate the sketch again with the approved Bible.")
+        }
     }
 
     nonisolated static func requireGenerated(_ proof: StoryboardSketchProofV1, dataRoot: URL) throws {
@@ -228,7 +226,7 @@ enum PipelineStoryboardSketchGeneration {
     private static func access(editor: EditorViewModel) throws -> PipelinePlanningWriteAccess {
         guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { throw changed() }
         return try PipelinePlanningWriteAccess(dataRoot: root, declaration: .init(packName: editor.declaredPluginName,
-            binding: editor.declaredPluginBinding, productionContract: editor.declaredProductionContract), phase: "storyboard")
+            binding: editor.declaredPluginBinding, productionContract: editor.declaredProductionContract), phase: "shotlist")
     }
 
     nonisolated private static func changed() -> GateBlocked {

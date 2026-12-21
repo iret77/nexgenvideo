@@ -712,7 +712,15 @@ final class PipelineAgentHarness {
                 guard contract.allowsPostPipeline(tool) else { throw ToolError("Explicitly rewind the phase that owns this work first.") }
                 return nil
             }
+            try ProductionBibleGate.require(tool: tool, phase: phase, order: contract.order, dataRoot: dataRoot,
+                superseded: workflow.isSupersededMusicvideo)
             try guardProductionPhaseWork(tool: nil, phase: phase, dataRoot: dataRoot, workflow: workflow)
+            if phase == "shotlist", ProductionWorkflowV2.sketchPassTools.contains(tool.rawValue) {
+                // Sketches rely on the Bible exactly as it was approved, not only on a valid one.
+                let registry = PackCatalog.registry(activePack: workflow.packID)
+                try PipelineGateEvidenceValidator.requireCurrent(phase: "bible", dataRoot: dataRoot,
+                    requirement: PhaseContractRuntime.gateRequirement(workflow: workflow, phase: "bible", registry: registry), workflow: workflow)
+            }
             guard contract.allowsSupporting(tool, phase: phase) else {
                 throw ToolError("\(tool.rawValue) is unavailable in the current production phase.")
             }
@@ -984,7 +992,7 @@ final class PipelineAgentHarness {
                 if FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(path).path) {
                     _ = try ProjectLocalFile.resolve(path, dataRoot: dataRoot)
                     _ = try YAMLArtifactStore(dataRoot: dataRoot).load(StoryboardV2.self, at: path)
-                    throw ToolError("A Storyboard already exists. Show its current native workspace and request approval only after every required sketch is complete. Revise it only from an explicit user instruction.")
+                    throw ToolError("A Storyboard already exists. Show its current native workspace and request its approval once this workflow's Storyboard requirements are met. Revise it only from an explicit user instruction.")
                 }
                 try Self.guardStoryboardDecision(dialog, hasStoryboard: false,
                     creationPath: storyboardCreationPath, inputReceived: storyboardInputReceived)

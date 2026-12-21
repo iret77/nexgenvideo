@@ -8,6 +8,8 @@ After write_bible, use prepare_production_assets to validate actual approved Bib
 
 ## Demand and identity
 
+Every character, ensemble, location, recurring prop and state that Shot Planning requires needs its own Bible entity with an approved sheet or reference image. Give the entity the ID or name that the Shot Planning obligation uses. The host blocks approval and names each entry without an anchor. Until this approval, no Storyboard sketch, frame or video can be generated.
+
 Canonical approved character and location images are the identity truth. Do not ask for a single “recognition trait” or replace inspected identity references with a textual shortcut. Preserve their exact provenance and the native confirmed source selection.
 
 The approved Shot Planning obligations determine which entities, views, states and geometry are needed. Reuse valid, visually inspected assets on resume; generate only missing demanded views. A real missing story/shot obligation requires rewind to its owner, not an ad-hoc figure or silently relaxed requirement. Keep Character, Ensemble, Location, Prop, Look and state-variant meanings distinct. Native confirmed references establish actual identity; prose alone does not secure it.

@@ -121,7 +121,7 @@ enum ProjectPackGate {
            let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root,
                 expectedPack: declaredBinding, expectedProductionContract: declaredProductionContract) {
             contract = try PhaseContractRuntime.contract(workflow: workflow)
-        } else if declaredBinding.id == "musicvideo", declaredBinding.version == HostWorkflowKey.musicvideoV2Version {
+        } else if declaredBinding.id == "musicvideo", HostWorkflowKey.isMusicvideoV2(version: declaredBinding.version) {
             guard let loaded = PhaseContractStore.contract(packID: declaredBinding.id) else {
                 throw GateBlocked("The selected production workflow has not loaded. Reopen the project.")
             }
