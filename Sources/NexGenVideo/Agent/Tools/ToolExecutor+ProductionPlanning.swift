@@ -18,15 +18,25 @@ extension ToolExecutor {
         let snapshot = try PipelineStoryboardBundleWriter.write(proposal, origin: planningOrigin(args), access: access)
         return try jsonResult(["written": true, "revision": snapshot.storyboard.header.revision,
             "path": StoryboardV2.versionPath(snapshot.storyboard.header.revision), "current": StoryboardV2.currentPath,
-            "planned_shot_ids": snapshot.timing.shots.map(\.id), "fingerprint": snapshot.fingerprint])
+            "planned_shot_ids": snapshot.timing.shots.map(\.id), "fingerprint": snapshot.fingerprint,
+            "continuity_deficits": try continuityDeficits(.storyboard, board: snapshot, access: access)])
     }
 
     func writeShotPlanningDraftTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
         let access = try planningAccess(editor, args, phase: "shot_planning")
         let shots = try Self.decodePlanningArgument([ShotPlanningDraftV1.ShotIntent].self, value: args["shots"], field: "shots")
-        let draft = try PipelineShotPlanningWriter.write(shots: shots, origin: planningOrigin(args), access: access)
+        let continuity = try args["continuity"].map { try Self.decodePlanningArgument([ContinuityRowV1].self, value: $0, field: "continuity") }
+        let draft = try PipelineShotPlanningWriter.write(shots: shots, continuity: continuity, origin: planningOrigin(args), access: access)
         return try jsonResult(["written": true, "revision": draft.header.revision,
-            "path": ShotPlanningDraftV1.versionPath(draft.header.revision), "current": ShotPlanningDraftV1.currentPath])
+            "path": ShotPlanningDraftV1.versionPath(draft.header.revision), "current": ShotPlanningDraftV1.currentPath,
+            "continuity_deficits": try continuityDeficits(.shotPlanning,
+                board: PlanningWriterIO.storyboard(dataRoot: access.dataRoot), access: access)])
+    }
+
+    private func continuityDeficits(_ scope: ContinuityLedgerV1.Scope, board: StoryboardBundleSnapshot,
+                                    access: PipelinePlanningWriteAccess) throws -> [String] {
+        guard access.workflow.requiresContinuityLedger else { return [] }
+        return try PipelineContinuityStore.plannedDeficits(scope, board: board, dataRoot: access.dataRoot).map(\.detail)
     }
 
     func renderReviewInputsTool(_ editor: EditorViewModel, _ args: [String: Any],
@@ -47,15 +57,57 @@ extension ToolExecutor {
         throw ToolError("New model reviews are recorded only by the host-owned page review and synthesis. Use get_render_review_inputs to prepare the workspace decision.")
     }
 
-    func compileStoryboardSketchTool(_ editor: EditorViewModel, _ args: [String: Any]) async throws -> ToolResult {
+    func compileStoryboardSketchTool(_ editor: EditorViewModel, _ args: [String: Any], origin: ToolCallOrigin) async throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
         guard editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) == root else { throw ToolError("Open the Storyboard project first.") }
-        let result = try await PipelineStoryboardSketchGeneration.compile(shotID: args.requireString("shot_id"),
-            momentID: args.requireString("moment_id"),
-            modelID: ModelCatalog.shared.internalId(forLogical: args.requireString("model")),
-            expectedFingerprint: args.requireString("expected_fingerprint"), editor: editor)
+        try await awaitOfferedModels([(.generateImage, nil)])
+        let plan = try PipelineStoryboardSketchGeneration.momentPlan(shotID: args.requireString("shot_id"),
+            momentID: args.requireString("moment_id"), expectedFingerprint: args.requireString("expected_fingerprint"),
+            pronounCharacters: args["pronoun_characters"] as? [String: String] ?? [:], editor: editor)
+        let usesReferences = plan.references.contains { !$0.path.isEmpty }
+        let index = ModelCatalogOverview.index(catalog: modelCatalog, activation: providerActivation())
+        guard let choice = PipelineStoryboardSketchModel.choice(editor: editor, sessionID: origin.chatSessionID, dataRoot: root,
+            references: usesReferences, catalog: modelCatalog) else {
+            return try presentSketchModelChoice(editor, dataRoot: root, references: usesReferences, index: index, origin: origin,
+                reason: String(localized: "No image model is chosen for this project's Storyboard sketches."))
+        }
+        guard index.isRunnable(choice.modelID),
+              let model = PipelineStoryboardSketchModel.variant(of: choice.modelID, references: usesReferences, index: index, catalog: modelCatalog) else {
+            let name = ProjectModelRouting.displayName(choice.modelID, index: index)
+            return try presentSketchModelChoice(editor, dataRoot: root, references: usesReferences, index: index, origin: origin,
+                reason: String(localized: "\(name) can't run this project's Storyboard sketches right now."))
+        }
+        if let requested = args.string("model") {
+            let requestedID = modelCatalog.internalId(forLogical: requested)
+            guard PipelineStoryboardSketchModel.isSameModel(requestedID, choice.modelID, index: index) else {
+                throw PipelineStoryboardSketchModel.refusal(requested: requested, required: choice.modelID)
+            }
+        }
+        let result = try await PipelineStoryboardSketchGeneration.compile(plan, model: model, source: choice.source,
+            editor: editor, catalog: modelCatalog)
+        let missing = StoryboardSketchReferences.missing(result.plan)
         return try jsonResult(["compiledPrompt": result.compiled.text, "compileToken": result.compiled.token,
-            "shotId": "none", "storyboardCompileReceipt": result.receipt.path, "notes": result.compiled.notes])
+            "shotId": "none", "storyboardCompileReceipt": result.receipt.path,
+            "model": ModelCatalog.deriveLogicalId(model.id),
+            "references": result.plan.bindings.compactMap(\.requirementIDs.first), "references_not_sent": missing,
+            "continues_moments": plan.context.predecessors.map(\.momentID),
+            "notes": plan.context.notes + result.compiled.notes])
+    }
+
+    private func presentSketchModelChoice(_ editor: EditorViewModel, dataRoot: URL, references: Bool, index: ModelCatalogIndex,
+                                          origin: ToolCallOrigin, reason: String) throws -> ToolResult {
+        let task: GenerationTask = references ? .imageEdit : .imageConcept
+        let state = ModelSetupState(index: index, choices: modelSetupChoices(), protectedIDs: [])
+        let choices = ProjectModelRouting.choices(for: task, state: state)
+        let briefModel = PipelineStoryboardSketchModel.proposal(dataRoot: dataRoot, catalog: modelCatalog).flatMap {
+            PipelineStoryboardSketchModel.variant(of: $0, references: references, index: index, catalog: modelCatalog)?.id
+        }
+        guard let proposed = [briefModel, routedModelID(for: task, editor: editor), choices.first].compactMap({ $0 })
+            .first(where: { choices.contains($0) }) else {
+            throw ToolError("No usable image model serves Storyboard sketches. Ask the user to activate a provider in Settings → Providers.")
+        }
+        return try presentModelChoice(editor, task: task, proposedID: proposed, choices: choices, state: state, index: index,
+            reason: reason, scope: .always, origin: origin, callerHoldsMutation: true)
     }
 
     func assignStoryboardSketchTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
@@ -64,8 +116,8 @@ extension ToolExecutor {
         let media = try asset(args.requireString("media_ref"), editor: editor, label: "Generated Storyboard sketch")
         let result = try PipelineStoryboardSketchGeneration.assign(media: media,
             compilationPath: args.requireString("compilation_receipt"), expectedFingerprint: args.requireString("expected_fingerprint"), editor: editor)
-        return try jsonResult(["written": true, "revision": result.storyboard.header.revision, "fingerprint": result.fingerprint,
-            "current": StoryboardTimingV1.currentPath])
+        return try jsonResult(["written": true, "fingerprint": result.fingerprint,
+            "current": PipelineStoryboardSketchAssignments.path])
     }
 
     func writeProductionPlanTool(_ editor: EditorViewModel, _ args: [String: Any]) async throws -> ToolResult {

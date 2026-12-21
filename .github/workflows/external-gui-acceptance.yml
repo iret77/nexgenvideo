@@ -64,7 +64,7 @@ on:
         type: string
         default: ''
       expected_pack_sha256:
-        description: Exact published Musicvideo 0.6.0 archive SHA256
+        description: Exact published Musicvideo 0.7.0 archive SHA256
         type: string
         default: ''
       verified_pr_run_id:

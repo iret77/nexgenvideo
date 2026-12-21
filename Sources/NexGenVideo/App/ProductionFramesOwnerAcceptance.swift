@@ -42,6 +42,7 @@ enum ProductionFramesOwnerAcceptance {
             _ = try await ProductionV2PlanningAcceptance.run(context: context, sourceVideo: source, driver: driver,
                 generatedFirstShot: true, sketchGeneration: generation)
             try await ProductionV2PreRenderAcceptance.references(context: context, driver: driver)
+            try await ProductionV2PlanningAcceptance.sketchPass(context: context, generation: generation, driver: driver)
             let generated = try await generation.proposal(context: context, frameBoundaries: true)
             _ = try await ProductionPlanningAcceptanceFixture.promoteImported(in: context, generatedShots: [generated])
             try await ProductionTechnicalOwnerAcceptance.run(context: context, driver: driver)

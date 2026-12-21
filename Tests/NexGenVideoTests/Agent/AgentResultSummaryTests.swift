@@ -27,15 +27,120 @@ struct AgentResultSummaryTests {
         #expect(facts["minItems"] as? Int == 1)
         #expect(facts["maxItems"] as? Int == AgentResultSummary.maxFacts)
         let item = try #require(facts["items"] as? [String: Any])
-        #expect(item["additionalProperties"] as? Bool == false)
-        #expect(Set(item["required"] as? [String] ?? []) == ["kind", "label", "value", "state"])
-        let fields = try #require(item["properties"] as? [String: [String: Any]])
-        #expect(Set(fields.keys) == ["kind", "label", "value", "state", "note"])
-        #expect(fields["state"]?["enum"] as? [String] == ["ok", "info", "attention", "missing", "failed"])
-        #expect(fields["kind"]?["enum"] as? [String] == AgentResultSummary.FactKind.allCases.map(\.rawValue))
-        #expect(fields["label"]?["maxLength"] as? Int == AgentResultSummary.maxLabelLength)
-        #expect(fields["value"]?["maxLength"] as? Int == AgentResultSummary.maxValueLength)
-        #expect(fields["note"]?["maxLength"] as? Int == AgentResultSummary.maxNoteLength)
+        let shapes = try #require(item["anyOf"] as? [[String: Any]])
+        var kinds: [String] = []
+        for shape in shapes {
+            #expect(shape["additionalProperties"] as? Bool == false)
+            let fields = try #require(shape["properties"] as? [String: [String: Any]])
+            let own = try #require(fields["kind"]?["enum"] as? [String])
+            kinds += own
+            let content: Set<String> = switch own {
+            case ["duration"]: ["seconds"]
+            case ["time_range"]: ["startSeconds", "endSeconds"]
+            case ["tempo"]: ["bpm"]
+            default: ["value"]
+            }
+            #expect(Set(fields.keys) == content.union(["kind", "label", "state", "note"]))
+            #expect(Set(shape["required"] as? [String] ?? []) == content.union(["kind", "label", "state"]))
+            #expect(fields["state"]?["enum"] as? [String] == ["ok", "info", "attention", "missing", "failed"])
+            #expect(fields["label"]?["maxLength"] as? Int == AgentResultSummary.maxLabelLength)
+            #expect(fields["note"]?["maxLength"] as? Int == AgentResultSummary.maxNoteLength)
+            if content == ["value"] {
+                #expect(fields["value"]?["maxLength"] as? Int == AgentResultSummary.maxValueLength)
+            } else {
+                #expect(content.allSatisfy { fields[$0]?["type"] as? String == "number" })
+            }
+        }
+        #expect(kinds.count == AgentResultSummary.FactKind.allCases.count)
+        #expect(Set(kinds) == Set(AgentResultSummary.FactKind.allCases.map(\.rawValue)))
+    }
+
+    private static func measured(_ kind: String, _ numbers: [String: Any]) -> [String: Any] {
+        ["kind": kind, "label": "Song", "state": "ok"].merging(numbers) { _, new in new }
+    }
+
+    @Test("the host writes out measured numbers")
+    func measuredFactsAreFormatted() throws {
+        let cases: [(String, [String: Any], String)] = [
+            ("duration", ["seconds": 183.42], "3:03"),
+            ("duration", ["seconds": 59.6], "1:00"),
+            ("time_range", ["startSeconds": 14.2, "endSeconds": 85], "0:14–1:25"),
+            ("tempo", ["bpm": 111.8], "112 BPM"),
+        ]
+        for (kind, numbers, expected) in cases {
+            let args = Self.args(["facts": [Self.measured(kind, numbers)]])
+            let fact = try #require(try AgentResultSummary.parse(args).facts.first)
+            #expect(fact.value == expected)
+            #expect(fact.displayValue == expected)
+            let stored = String(decoding: try JSONSerialization.data(withJSONObject: args), as: UTF8.self)
+            #expect(AgentResultSummary.parse(inputJSON: stored)?.facts.first?.value == expected)
+        }
+    }
+
+    @Test("a measured fact without its numbers is refused with a rule the agent can follow", arguments: [
+        ("duration", "seconds"), ("time_range", "endSeconds"), ("tempo", "bpm"),
+    ])
+    func measuredFactNeedsNumbers(kind: String, key: String) async {
+        let harness = ToolHarness()
+        let textFact = Self.fact(["kind": kind, "value": "3:03"])
+        let refused = await harness.runRaw("show_result_summary", args: Self.args(["facts": [textFact]]))
+        #expect(refused.isError)
+        #expect(ToolHarness.textOf(refused).contains("missing required field"))
+        #expect(ToolHarness.textOf(refused).contains("'\(key)' and no 'value'"))
+        #expect(throws: ToolError.self) { try AgentResultSummary.parse(Self.args(["facts": [textFact]])) }
+        #expect(throws: ToolError.self) { try AgentResultSummary.parse(Self.args(["facts": [Self.measured(kind, [:])]])) }
+    }
+
+    @Test("measured numbers outside their range are refused at the tool boundary")
+    func invalidNumbersAreRefused() async {
+        let cases: [(String, [String: Any])] = [
+            ("duration", ["seconds": -1]), ("duration", ["seconds": 1e300]), ("duration", ["seconds": "183"]),
+            ("duration", ["seconds": true]), ("duration", ["seconds": 12, "value": "0:12"]),
+            ("tempo", ["bpm": 0]), ("time_range", ["startSeconds": 20, "endSeconds": 10]),
+        ]
+        let harness = ToolHarness()
+        for (kind, numbers) in cases {
+            let args = Self.args(["facts": [Self.measured(kind, numbers)]])
+            #expect(throws: ToolError.self, "\(kind) \(numbers)") { try AgentResultSummary.parse(args) }
+            let result = await harness.runRaw("show_result_summary", args: args)
+            #expect(result.isError, "\(kind) \(numbers)")
+        }
+    }
+
+    @Test("facts stored before the measured kinds keep their text")
+    func storedTextFactsStillRender() throws {
+        for (kind, value) in [("tempo", "92 BPM (184 × 0.5)"), ("duration", "183.42 s")] {
+            let args = Self.args(["facts": [Self.fact(["kind": kind, "value": value])]])
+            let stored = String(decoding: try JSONSerialization.data(withJSONObject: args), as: UTF8.self)
+            #expect(AgentResultSummary.parse(inputJSON: stored)?.facts.first?.displayValue == value)
+        }
+    }
+
+    @Test("numbers inside free text stay exactly as written", arguments: [
+        ("file", "Take 60 s.wav"), ("audio", "Take 60 s.wav"), ("file", "Take_60_s.wav"), ("file", "audio/Take_60_s.wav"),
+        ("structure", "Refrain 2–111 s, 120 BPM (240 × 0.5)"),
+    ])
+    func freeTextIsUntouched(kind: String, value: String) throws {
+        let fact = try #require(try AgentResultSummary.parse(Self.args(["facts": [
+            Self.fact(["kind": kind, "label": "take_60", "value": value, "note": "from take_60"]),
+        ]])).facts.first)
+        #expect(fact.value == value)
+        #expect(fact.displayValue == value)
+        #expect(fact.displayLabel == "take_60")
+        #expect(fact.displayNote == "from take_60")
+    }
+
+    @Test("the analysis result hands the agent plain wording and leaves out the dormant system analyzer")
+    func analysisWordingIsPlain() throws {
+        #expect(AnalysisUserText.stage("music_understanding", status: "unavailable") == nil)
+        let texts = ["resolved", "review_required", "needs_review"].map { AnalysisUserText.structure(status: $0) }
+        #expect(Set(texts).count == 3)
+        for stage in ["music_understanding", "neural_beat_grid", "stem_separation", "chord_recognition",
+                      "lyrics_input", "lyrics_alignment", "lyrics_recognition", "other"] {
+            let text = try #require(AnalysisUserText.stage(stage, status: "failed"))
+            #expect(!text.contains("_") && !text.contains("macOS"))
+            #expect(text.count <= AgentResultSummary.maxValueLength)
+        }
     }
 
     @Test("the tool is a presentation tool: no writes, no phase guard, no lineage, always loaded")

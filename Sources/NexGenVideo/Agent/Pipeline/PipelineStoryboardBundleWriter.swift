@@ -19,6 +19,8 @@ enum PipelineStoryboardBundleWriter {
         let rangeDurationTicks: Int64
         let audio: StoryboardTimingV1.AudioBinding?
         let shots: [ShotProposal]
+        /// One row per moment. Omitted rows keep those of the current Storyboard.
+        var continuity: [ContinuityRowV1]? = nil
     }
 
     struct ShotProposal: Codable, Sendable {
@@ -36,7 +38,6 @@ enum PipelineStoryboardBundleWriter {
                       access: PipelinePlanningWriteAccess,
                       nativeIdentities: [NativeShotIdentity] = [],
                       nativeReassignments: [PipelineStoryboardImageReassignment.Prepared] = [],
-                      generatedSketches: [PipelineStoryboardSketchGeneration.Prepared] = [],
                       derivedSketches: [PipelineSpatialDerivationWriter.PreparedSketch] = [],
                       nativeMediaSketches: [PipelineStoryboardNativeMedia.Prepared] = []) throws -> StoryboardBundleSnapshot {
         guard access.phase == "storyboard" else { throw GateBlocked("Storyboard has a different phase owner.") }
@@ -128,11 +129,6 @@ enum PipelineStoryboardBundleWriter {
                 throw GateBlocked("A native sketch reassignment does not match its target shot and moment.")
             }
         }
-        for sketch in generatedSketches {
-            guard let shot = shots.first(where: { $0.id == sketch.targetShotID }),
-                  let moment = shot.moments.first(where: { $0.id == sketch.targetMomentID }),
-                  moment.asset == sketch.asset else { throw GateBlocked("The generated sketch does not match its exact target moment.") }
-        }
         for sketch in derivedSketches {
             guard let shot = shots.first(where: { $0.id == sketch.targetShotID }),
                   let moment = shot.moments.first(where: { $0.id == sketch.targetMomentID }),
@@ -164,6 +160,16 @@ enum PipelineStoryboardBundleWriter {
                 throw GateBlocked("Storyboard audio and playback range inputs disagree about their source bytes.")
             }
         }
+        let previousTiming = prior == nil ? nil
+            : try PlanningWriterIO.read(StoryboardTimingV1.self, at: StoryboardTimingV1.currentPath, dataRoot: root)
+        let previousRows = try previousTiming.flatMap { try PipelineContinuityStore.storyboardRows($0, dataRoot: root) }
+        let continuity = try PipelineContinuityStore.ledgerFile(.storyboard, supplied: proposal.continuity, previous: previousRows,
+            targetIDs: shots.flatMap(\.moments).map(\.id), projectID: header.projectID, revision: revision,
+            required: access.workflow.requiresContinuityLedger)
+        if let continuity {
+            try PipelineContinuityStore.requireSketchesMatch(continuity.rows, previous: previousRows, before: previousTiming, after: shots)
+        }
+        if let continuity { timingInputs.append(continuity.reference) }
         let timing = StoryboardTimingV1(header: .init(projectID: header.projectID, revision: revision,
             origin: origin, inputs: timingInputs),
             timebase: proposal.timebase, mode: proposal.mode, rangeStartTicks: proposal.rangeStartTicks,
@@ -179,18 +185,17 @@ enum PipelineStoryboardBundleWriter {
         let bundleFiles: [(path: String, bytes: Data)] = versionPaths.indices.flatMap {
             [(versionPaths[$0], bytes[$0]), (currentPaths[$0], bytes[$0])]
         }
-        let reassignmentFiles = nativeReassignments.flatMap(\.files) + generatedSketches.flatMap(\.files) + derivedSketches.flatMap(\.files) + nativeMediaSketches.flatMap(\.files)
+        let reassignmentFiles = nativeReassignments.flatMap(\.files) + derivedSketches.flatMap(\.files) + nativeMediaSketches.flatMap(\.files)
         for file in reassignmentFiles {
             guard !FileManager.default.fileExists(atPath: root.appendingPathComponent(file.path).path) else {
                 throw GateBlocked("Native sketch reassignment receipts are immutable.")
             }
         }
-        let files = bundleFiles + reassignmentFiles
+        let files = bundleFiles + reassignmentFiles + (continuity.map { [$0.file] } ?? [])
         guard Set(files.map { $0.0 }).count == files.count else { throw GateBlocked("Storyboard publication paths must be unique.") }
         try access.publish(files) {
             let snapshot = try PlanningWriterIO.storyboard(dataRoot: root, requireVisuals: false)
             let preparedTargets = nativeReassignments.map { ($0.targetMomentID, $0.asset) }
-                + generatedSketches.map { ($0.targetMomentID, $0.asset) }
                 + derivedSketches.map { ($0.targetMomentID, $0.asset) }
                 + nativeMediaSketches.map { ($0.targetMomentID, $0.asset) }
             for (momentID, asset) in preparedTargets {

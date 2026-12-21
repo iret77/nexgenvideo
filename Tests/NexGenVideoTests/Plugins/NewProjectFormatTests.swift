@@ -28,6 +28,18 @@ struct NewProjectFormatTests {
         #expect(choices.map(\.id) == [nil, "musicvideo", "trailer"])
     }
 
+    @Test func hostOfContractTwelveNeverSelectsTheBibleFirstPack() throws {
+        let catalog = try PluginCatalogService.decode(Data("""
+        {"schema":"plugins/v2","plugins":[
+        {"id":"musicvideo","displayName":"Music Video","tagline":"Workflow","version":"0.7.0","projectSchema":"musicvideo/3.0.0",
+        "minAppVersion":"0.8.0","engineContract":13,"url":"https://example.com/musicvideo-0.7.0.ngvpack.zip","sha256":"abc"},
+        {"id":"musicvideo","displayName":"Music Video","tagline":"Workflow","version":"0.6.0","projectSchema":"musicvideo/3.0.0",
+        "minAppVersion":"0.8.0","url":"https://example.com/musicvideo-0.6.0.ngvpack.zip","sha256":"abc"}]}
+        """.utf8)).plugins
+        #expect(PluginManager.selectCompatiblePerPack(catalog, appVersion: "0.8.0", engine: 12).map(\.version) == ["0.6.0"])
+        #expect(PluginManager.selectCompatiblePerPack(catalog, appVersion: "0.8.0").map(\.version) == ["0.7.0"])
+    }
+
     @Test func loadedPackWinsWithoutHidingOtherCatalogIDs() {
         let loaded = InstalledPack(MusicvideoPack())
         let trailer = entry("trailer")

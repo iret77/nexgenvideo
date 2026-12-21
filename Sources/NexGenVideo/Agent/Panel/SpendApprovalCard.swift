@@ -351,7 +351,8 @@ struct SpendApprovalCard: View {
                         approvePhase(selectedOption)
                     }
                 },
-                runtimeEvidenceEnabled: GenerationBatchReviewSelfTest.isRequested || WorkspaceUIAcceptance.isRequested
+                runtimeEvidenceEnabled: GenerationBatchReviewSelfTest.isRequested || WorkspaceUIAcceptance.isRequested,
+                hasUnknownPrice: selectedOption?.generationPackage?.payload.estimate == nil
             )
         }
     }

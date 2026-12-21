@@ -1563,6 +1563,14 @@ final class AgentService {
         }
         let direction = result.direction.trimmingCharacters(in: .whitespacesAndNewlines)
         if !direction.isEmpty { agentLines.append("Direction: \(direction)") }
+        // One written answer is the user's own message; several stay with their questions.
+        let written = dialog.sections.compactMap { section -> String? in
+            guard case .text = section.kind,
+                  let text = result.customValues[section.id]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !text.isEmpty else { return nil }
+            return text
+        }
+        let typedText = !direction.isEmpty ? direction : written.count == 1 ? written.first : nil
         let attachmentNames = presentedAttachmentNames ?? (attached.isEmpty
             ? result.fileURLs.map {
                 MediaFilename.display(
@@ -1608,7 +1616,7 @@ final class AgentService {
             agentText: agentLines.joined(separator: "\n"),
             presentation: AgentUserPresentation(
                 choiceRecord: record,
-                typedText: direction.isEmpty ? nil : direction,
+                typedText: typedText,
                 notice: userNotice
             )
         )
@@ -2391,8 +2399,9 @@ final class AgentService {
                       prepared.generationPackage != nil else { return }
                 selected = prepared
             }
-            // The grant may have ended while this task waited; then the card decides.
+            // The grant may have ended while this task waited, or not cover an unknown price; then the card decides.
             guard self.pendingSpendApproval?.id == approvalID,
+                  PhaseSpendApprovalController.covers(grant, priceKnown: selected.generationPackage?.payload.estimate != nil),
                   editor.phaseSpendApproval.isActive(grant, editor: editor) else { return }
             await self.approveSpendRecordingPhaseRun(selected, approvalID: approvalID, editor: editor,
                 recordSelection: false)
@@ -2402,7 +2411,8 @@ final class AgentService {
     /// The user approves every paid agent run of the pending request's phase, starting with this one.
     func approveSpendForPhase(_ option: SpendOption) async {
         guard let editor, let phase = pendingSpendPhase, let approvalID = pendingSpendApproval?.id else { return }
-        guard editor.phaseSpendApproval.grant(phase: phase, editor: editor) != nil else {
+        guard editor.phaseSpendApproval.grant(phase: phase, editor: editor,
+            coversUnknownPrices: option.generationPackage?.payload.estimate == nil) != nil else {
             spendApprovalError = "This phase can't be approved as a whole right now. Approve this run on its own."
             return
         }
@@ -3546,7 +3556,8 @@ final class AgentService {
     @discardableResult
     func stageReply(to messageID: UUID) -> Bool {
         guard messages.contains(where: { $0.id == messageID && $0.role == .assistant }) else { return false }
-        let title = AgentTranscriptProjection.finishedResults(messages: messages, isStreaming: isStreaming)
+        let title = AgentTranscriptProjection.finishedResults(messages: messages, isStreaming: isStreaming,
+            openApprovalID: pendingGateApproval?.id)
             .first { $0.message.id == messageID }?.title ?? String(localized: "Agent message")
         pendingFunction = PendingFunction(title: String(localized: "Reply to \(title)"), systemImage: "arrowshape.turn.up.left",
             prompt: "Answer the agent's preceding message. Treat the supplied text as an answer, not as a new project-change request. Preserve all phase and spending approval requirements.",

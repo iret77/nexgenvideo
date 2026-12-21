@@ -117,4 +117,65 @@ struct AgentLastResultTests {
         }
         #expect(visible.blocks == [Self.summaryCall("sum")])
     }
+
+    private static func approvalTurn(note: String?, request: String, record: AgentHostStateRecord.State?) -> [AgentMessage] {
+        let result = #"{"status":"approval_pending","request_id":"\#(request)","phase":"production_design","new_request":true}"#
+        var turn = [
+            AgentMessage(role: .user, blocks: [.text("Continue the current phase.")], hidden: true,
+                userPresentation: .init(choiceRecord: .init(selections: [.init(label: "Task", values: ["Continue"])],
+                    attachmentNames: [], confirmed: true), typedText: note)),
+            AgentMessage(role: .assistant, blocks: [.text("The look is warm.")]),
+            AgentMessage(role: .assistant, blocks: [summaryCall("sum",
+                json: summaryJSON.replacingOccurrences(of: #""outcome":"done""#, with: #""outcome":"needs_review""#))]),
+            AgentMessage(role: .assistant, blocks: [.toolUse(id: "gate", name: "mcp__nexgen__approve_gate",
+                inputJSON: #"{"phase":"production_design"}"#)]),
+            AgentMessage(role: .user, blocks: [.toolResult(toolUseId: "gate", content: [.text(result)], isError: false)]),
+            AgentMessage(role: .assistant, blocks: [.text("The approval for Production Design is waiting for you.")]),
+        ]
+        if let record {
+            turn.append(AgentMessage(role: .assistant, blocks: [], hostStateRecords: [
+                AgentHostStateRecord(state: record, phase: "production_design", toolName: "approve_gate", action: .none,
+                    artifactPath: nil, byteComparison: nil, previousSHA256: nil, currentSHA256: nil),
+            ]))
+        }
+        return turn
+    }
+
+    private static func texts(_ items: [AgentTranscriptItem]) -> [String] {
+        items.flatMap { item -> [String] in
+            guard case .assistantResult(let message) = item else { return [] }
+            return message.blocks.compactMap { if case .text(let text) = $0 { text } else { nil } }
+        }
+    }
+
+    @Test("a line about an approval disappears once that approval is decided")
+    func decidedApprovalLineIsDropped() throws {
+        let waiting = "The approval for Production Design is waiting for you."
+        let open = Self.approvalTurn(note: nil, request: "one", record: nil)
+        let pending = AgentTranscriptProjection.finishedResults(messages: open, isStreaming: false, openApprovalID: "one")
+        #expect(pending.first?.prose?.blocks.contains(.text(waiting)) == true)
+        #expect(pending.first?.summary?.outcome == .needsReview)
+
+        let approved = Self.approvalTurn(note: nil, request: "one", record: .approved)
+        for current in [nil, "two"] as [String?] {
+            let results = AgentTranscriptProjection.finishedResults(messages: approved, isStreaming: false, openApprovalID: current)
+            #expect(results.count == 1)
+            #expect(results.first?.summary?.title == "Project set up")
+            #expect(results.first?.summary?.outcome == .done)
+            #expect(results.first?.prose == nil)
+            #expect(Self.texts(AgentTranscriptProjection.taskItems(messages: approved, isStreaming: false,
+                openApprovalID: current)).isEmpty)
+        }
+        let declined = Self.approvalTurn(note: nil, request: "one", record: .declined)
+        let later = try #require(AgentTranscriptProjection.lastResult(messages: declined, isStreaming: false, openApprovalID: nil))
+        #expect(later.prose == nil)
+        #expect(later.summary?.outcome == .needsReview)
+    }
+
+    @Test("an answer to the user's own words outlives the approval that followed it")
+    func answerBeforeApprovalIsKept() {
+        let approved = Self.approvalTurn(note: "Is the look warm? Then finish the step.", request: "one", record: .approved)
+        #expect(Self.texts(AgentTranscriptProjection.taskItems(messages: approved, isStreaming: false,
+            openApprovalID: nil)) == ["The look is warm."])
+    }
 }

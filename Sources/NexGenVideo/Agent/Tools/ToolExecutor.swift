@@ -1046,7 +1046,7 @@ final class ToolExecutor {
         case .recordPromptTechnique: return try await recordPromptTechnique(editor, args, turn: hostTurnReference)
         case .recordStoryVariants: return try await recordStoryVariantsTool(editor, args)
         case .compilePrompt: return try await compilePrompt(editor, args)
-        case .compileStoryboardSketch: return try await compileStoryboardSketchTool(editor, args)
+        case .compileStoryboardSketch: return try await compileStoryboardSketchTool(editor, args, origin: origin)
         case .assignStoryboardSketch: return try assignStoryboardSketchTool(editor, args)
         case .generateVideo:
             try await awaitOfferedModels([(.generateVideo, args.string("model"))])
@@ -1246,7 +1246,9 @@ func validateToolInput(
                     matchingTypeError = matchingTypeError ?? error
                 }
                 if preferredAlternative == index {
-                    preferredError = error
+                    // The chosen shape's own rule tells the agent how to correct the call.
+                    preferredError = (alternative["description"] as? String)
+                        .map { ToolError("\(error.message). \($0)", kind: error.kind) } ?? error
                 }
             }
         }

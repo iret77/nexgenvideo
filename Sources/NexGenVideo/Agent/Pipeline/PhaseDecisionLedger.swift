@@ -40,7 +40,7 @@ struct PhaseDecisionLedger: Codable, Equatable, Sendable {
         for section in dialog.sections {
             let answer: String
             switch section.kind {
-            case .choices, .modelChoice:
+            case .choices, .modelChoice, .text:
                 answer = result.values(section.id).joined(separator: ", ")
             case .toggle:
                 guard let value = result.toggles[section.id] else { continue }

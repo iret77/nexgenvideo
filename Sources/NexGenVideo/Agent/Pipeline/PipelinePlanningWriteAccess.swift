@@ -36,6 +36,19 @@ struct PipelinePlanningWriteAccess: Sendable {
         try publish(files, captureLineage: true, validate: validate)
     }
 
+    /// Writes host evidence that belongs to no phase artifact: no gate and no lineage changes.
+    func publishSupporting(_ files: [(path: String, bytes: Data)], validate: () throws -> Void) throws {
+        try ArtifactTransaction.perform(paths: files.map { dataRoot.appendingPathComponent($0.path) }, dataRoot: dataRoot) {
+            try revalidate()
+            for file in files {
+                _ = try ProjectLocalFile.ensureDirectory((file.path as NSString).deletingLastPathComponent, dataRoot: dataRoot)
+                try file.bytes.write(to: dataRoot.appendingPathComponent(file.path), options: .atomic)
+            }
+            try validate()
+            try revalidate()
+        }
+    }
+
     func publish(_ files: [(path: String, bytes: Data)], captureLineage: Bool, validate: () throws -> Void) throws {
         let metadata = [PipelineLayout.gatesFile, PipelineLayout.lineageFile]
         let paths = files.map { dataRoot.appendingPathComponent($0.path) }
@@ -112,7 +125,7 @@ enum PlanningWriterIO {
             evidenceReferences: PipelineStoryboardSketchEvidence.references)
         if case .bound(let binding) = ProjectPluginSettings.bindingResolution(projectURL: FrameInventory.projectHome(of: dataRoot)),
            binding.id == "musicvideo" {
-            guard binding.version == HostWorkflowKey.musicvideoV2Version,
+            guard HostWorkflowKey.isMusicvideoV2(version: binding.version),
                   binding.projectSchema == HostWorkflowKey.musicvideoV2Schema else {
                 throw GateBlocked("This Storyboard requires its exact Music Video production workflow.")
             }
@@ -120,6 +133,11 @@ enum PlanningWriterIO {
                 workflowID: HostWorkflowKey.musicvideoV2Contract)
         }
         return result
+    }
+
+    /// The Storyboard as shown to the user and to the sketch pass: later sketch assignments included.
+    static func sketchedStoryboard(dataRoot: URL) throws -> StoryboardBundleSnapshot {
+        try PipelineStoryboardSketchAssignments.apply(to: storyboard(dataRoot: dataRoot, requireVisuals: false), dataRoot: dataRoot)
     }
 }
 

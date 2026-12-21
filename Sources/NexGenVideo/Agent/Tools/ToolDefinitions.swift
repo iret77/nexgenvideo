@@ -147,7 +147,7 @@ enum ToolName: String, CaseIterable, Sendable {
         case .writeTreatment:             return "treatment"
         case .writeStoryboard:            return "storyboard"
         case .writeScript:                return "script"
-        case .writeStoryboardBundle, .assignStoryboardSketch: return "storyboard"
+        case .writeStoryboardBundle:      return "storyboard"
         case .writeShotPlanningDraft:     return "shot_planning"
         case .writeRenderReview:          return "render_review"
         case .writeBible:                 return "bible"
@@ -167,7 +167,7 @@ enum ToolName: String, CaseIterable, Sendable {
 
     var usesCurrentPipelinePhase: Bool {
         switch self {
-        case .compileStoryboardSketch, .getRenderReviewInputs, .prepareProductionAssets, .compilePrompt, .generateVideo, .generateImage, .prepareGenerationBatch, .generateAudio,
+        case .compileStoryboardSketch, .assignStoryboardSketch, .getRenderReviewInputs, .prepareProductionAssets, .compilePrompt, .generateVideo, .generateImage, .prepareGenerationBatch, .generateAudio,
              .upscaleMedia, .importMedia, .runProviderTool, .copyProjectFile,
              .cropToAspect, .setLedgerAttribute, .lockLedgerAttribute,
              .removeLedgerAttribute:
@@ -179,7 +179,7 @@ enum ToolName: String, CaseIterable, Sendable {
 
     var isCanonicalArtifactWriter: Bool {
         switch self {
-        case .assignStoryboardSketch, .writeAnalysisInterpretation, .writeBrief, .writeProductionDesign,
+        case .writeAnalysisInterpretation, .writeBrief, .writeProductionDesign,
              .writeTreatment, .writeStoryboard, .writeBible, .writeShotlist,
              .writePhaseExtension, .writeScript, .writeStoryboardBundle, .writeShotPlanningDraft, .writeRenderReview:
             true
@@ -203,7 +203,7 @@ enum ToolName: String, CaseIterable, Sendable {
         case .recordRender:
             let phase = args["phase"] as? String
             return phase == "frames" || phase == "final"
-        case .assignStoryboardSketch, .writeAnalysisInterpretation, .writeBrief,
+        case .writeAnalysisInterpretation, .writeBrief,
              .writeProductionDesign, .writeTreatment, .writeStoryboard,
              .writeBible, .writeShotlist, .writePhaseExtension, .writeScript, .writeStoryboardBundle,
              .writeShotPlanningDraft, .writeRenderReview, .runSanity, .saveFrameAudit:
@@ -298,13 +298,13 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .showDialog,
-            description: "Present a native structured dialog in the current task interaction dock for an enumerable user decision instead of asking with an option list in prose. It is the one input surface while open. Keep it focused: at most 3 sections; split larger decisions. Write every option from the user's point of view: first person always means the user, different actors must be named, and each outcome must be clear without its icon (for example, 'Create sequences for me' versus 'I'll provide sequences'). Use allowsCustom for a non-exhaustive choice set, textField only for focused typed notes, and costHint when confirmation spends money. When the decision is between concrete image assets, call get_media and give every option its exact mediaRef plus a descriptive shortLabel; the card shows clickable thumbnails and the library filename, so never use bare labels such as v1/v2. Format-pack inputs such as the track, lyrics, scripts, prepared identities, and style references are host-owned hard steps: never ask for, combine, replace, or duplicate them with this tool. During Audio Analysis, workflowDecision is mandatory and the host accepts only its three bounded decisions; story, identity, style, and later-phase questions are rejected. At the start of Treatment, workflowDecision=treatment_path is mandatory and must offer agent_proposal before user_supplied; never require the user to bring a treatment. To let the user pick between story variants, first record them with record_story_variants so they appear as cards in the Treatment workspace, then ask with workflowDecision=treatment_variant whose options are exactly those variants; never offer content candidates as bare labels. Use fileIntake only for ad-hoc media-library input the workflow did not declare. The sole recovery exception is replacing a track after run_phase(\"analysis\") proved it undecodable: collect one audio file as ordinary media, then call attach_song(media, replace:true). Only one decision may be pending; after calling, STOP and wait for the user's answer. Use projection.timelineRanges for visible timeline spans and projection.reviewShot for generated-frame choices.",
+            description: "Present a native structured dialog in the current task interaction dock for an enumerable user decision instead of asking with an option list in prose. It is the one input surface while open. Keep it focused: at most 3 sections; split larger decisions. Write every option from the user's point of view: first person always means the user, different actors must be named, and each outcome must be clear without its icon (for example, 'Create sequences for me' versus 'I'll provide sequences'). Every question is its own section with the question as its label and its own answer control: 'choices' when the answers can be listed, 'text' for a written answer, 'toggle' for on/off. Never put two questions in one section or a question into the intro. Set offersProposals on a text section when the user may prefer suggestions. Phrase an assumption as a suggestion the user can confirm or change; internal markers such as ASSUMED, phrases to type, and question counts in the title or intro are rejected. Use everyday words instead of editing jargon: ask about 'extra footage before and after each shot', never 'handles' or 'back to back', and never mix story and technical questions in one card. At most one section per card sets allowsCustom, for a non-exhaustive choice set. Use costHint when confirmation spends money. When the decision is between concrete image assets, call get_media and give every option its exact mediaRef plus a descriptive shortLabel; the card shows clickable thumbnails and the library filename, so never use bare labels such as v1/v2. Format-pack inputs such as the track, lyrics, scripts, prepared identities, and style references are host-owned hard steps: never ask for, combine, replace, or duplicate them with this tool. During Audio Analysis, workflowDecision is mandatory and the host accepts only its three bounded decisions; story, identity, style, and later-phase questions are rejected. At the start of Treatment, workflowDecision=treatment_path is mandatory and must offer agent_proposal before user_supplied; never require the user to bring a treatment. To let the user pick between story variants, first record them with record_story_variants so they appear as cards in the Treatment workspace, then ask with workflowDecision=treatment_variant whose options are exactly those variants; never offer content candidates as bare labels. Use fileIntake only for ad-hoc media-library input the workflow did not declare. The sole recovery exception is replacing a track after run_phase(\"analysis\") proved it undecodable: collect one audio file as ordinary media, then call attach_song(media, replace:true). Only one decision may be pending; after calling, STOP and wait for the user's answer. Use projection.timelineRanges for visible timeline spans and projection.reviewShot for generated-frame choices.",
             inputSchema: objectSchema(
                 properties: [
                     "imageBatchID": ["type": "string", "description": "For a question about generated images, the exact completed batch ID from get_generation_batches. The host attaches and verifies every completed image and provides Keep all / Regenerate selected controls. Do not duplicate those controls in sections."],
                     "title": ["type": "string", "description": "Short imperative title, e.g. 'Shape the B-roll'."],
                     "symbol": ["type": "string", "description": "SF Symbol for the dialog, e.g. 'film'."],
-                    "intro": ["type": "string", "description": "One short sentence of context (optional)."],
+                    "intro": ["type": "string", "description": "One short sentence of context (optional). No questions and no count of the questions; the card shows them."],
                     "costHint": ["type": "string", "description": "Approximate cost of the confirmed step, e.g. '\u{2248} \u{20AC}0.80'."],
                     "confirmLabel": ["type": "string", "description": "Confirm button label (default 'Continue')."],
                     "workflowDecision": [
@@ -319,15 +319,6 @@ enum ToolDefinitions {
                             "storyboard_input",
                         ],
                         "description": "Declares a phase-owned bounded decision. Required for Audio Analysis decisions, the initial Treatment path choice, the Treatment story-variant choice after record_story_variants, the initial Storyboard creation-mode choice and the single Storyboard text intake after user_supplied.",
-                    ],
-                    "textField": [
-                        "type": "object",
-                        "additionalProperties": false,
-                        "description": "The dialog's single free-text field (optional). Declare it only when a focused decision needs typed notes beyond its choices.",
-                        "properties": [
-                            "placeholder": ["type": "string", "description": "Placeholder / label, e.g. 'Add a note (optional)'."],
-                            "multiline": ["type": "boolean", "description": "Tall multi-line field for longer notes. Default false (single line)."],
-                        ],
                     ],
                     "fileIntake": [
                         "type": "object",
@@ -348,12 +339,15 @@ enum ToolDefinitions {
                             "type": "object",
                             "additionalProperties": false,
                             "properties": [
-                                "id": ["type": "string"],
-                                "label": ["type": "string", "description": "Question or heading shown in the dialog."],
+                                "id": ["type": "string", "minLength": 1],
+                                "label": ["type": "string", "minLength": 1, "description": "The one question this section asks, in plain words."],
                                 "shortLabel": ["type": "string", "description": "Compact transcript key without the question/explanation, e.g. 'Cut rhythm' or 'Shots'. Supply this when label is longer than a short heading."],
-                                "type": ["type": "string", "enum": ["choices", "toggle"]],
-                                "multiSelect": ["type": "boolean"],
-                                "allowsCustom": ["type": "boolean", "description": "choices sections only: also show an 'Other\u{2026}' free-text so the user isn't limited to the preset options. Set this whenever the option set isn't exhaustive."],
+                                "type": ["type": "string", "enum": ["choices", "text", "toggle"]],
+                                "required": ["type": "boolean", "description": "Whether the card needs an answer here before it can be confirmed. Default true; set false only when you can continue without the answer."],
+                                "multiSelect": ["type": "boolean", "description": "choices sections only: several answers may be combined. The control shows it; do not add a hint to the label."],
+                                "allowsCustom": ["type": "boolean", "description": "choices sections only: also show an 'Other\u{2026}' free-text for an option set that isn't exhaustive. At most one section per card."],
+                                "multiline": ["type": "boolean", "description": "text sections only: tall field for a longer answer. Default false."],
+                                "offersProposals": ["type": "boolean", "description": "text sections only: also show the answer 'Suggest options for me'. When the user picks it, reply with a choices section of concrete suggestions."],
                                 "defaultOn": ["type": "boolean", "description": "toggle sections only"],
                                 "options": [
                                     "type": "array",
@@ -382,6 +376,7 @@ enum ToolDefinitions {
                                     ],
                                 ],
                             ],
+                            "required": ["id", "label", "type"],
                         ],
                     ],
                     "projection": [
@@ -433,7 +428,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .showResultSummary,
-            description: "Present the outcome of the phase step or task you just finished as one native result card in AI activity. Call it once whenever a phase step ends or a task changed the project, before any approval request and before your closing reply; then close with one short sentence that does not repeat its facts. title is the short outcome, e.g. 'Project set up'. outcome is done, needs_review, or blocked. Each fact is one checked result row: kind classifies it, label names it in everyday words, value is the measured or chosen value (file names verbatim, the perceived tempo as '128 BPM' without its derivation, times and durations as m:ss), state is ok, info, attention, missing, or failed, and the optional note is a short qualifier such as 'from file name'. Say what a finding means for the video, e.g. 'Section names are estimates'; never show analyzer names, internal statuses, identifiers, paths or macOS versions. Technical detail belongs in your closing message. Write in the conversation language. Presentation only: it never writes project files, approves a gate, or replaces show_dialog. Unknown fields and out-of-range values are rejected with the exact violation; fix and re-call.",
+            description: "Present the outcome of the phase step or task you just finished as one native result card in AI activity. Call it once whenever a phase step ends or a task changed the project, before any approval request and before your closing reply; then close with one short sentence that does not repeat its facts, or with nothing when an approval request ends the turn. title is the short outcome, e.g. 'Project set up'. outcome is done, needs_review, or blocked. Each fact is one checked result row: kind classifies it, label names it in everyday words, value is the measured or chosen value in words (file names verbatim). The kinds duration, time_range and tempo take numbers instead of value: seconds; startSeconds and endSeconds; or bpm, the perceived tempo. The app writes them as m:ss, m:ss–m:ss and BPM; write a time inside a text as m:ss. state is ok, info, attention, missing, or failed, and the optional note is a short qualifier such as 'from file name'. Say what a finding means for the video, e.g. 'Section names are estimates'; never show analyzer names, internal statuses, identifiers, paths or macOS versions. Technical detail belongs in your closing message. Write in the interface language. Presentation only: it never writes project files, approves a gate, or replaces show_dialog. Unknown fields and out-of-range values are rejected with the exact violation; fix and re-call.",
             inputSchema: objectSchema(
                 properties: [
                     "title": ["type": "string", "minLength": 1, "maxLength": AgentResultSummary.maxTitleLength],
@@ -442,16 +437,7 @@ enum ToolDefinitions {
                         "type": "array",
                         "minItems": 1,
                         "maxItems": AgentResultSummary.maxFacts,
-                        "items": objectSchema(
-                            properties: [
-                                "kind": ["type": "string", "enum": AgentResultSummary.FactKind.allCases.map(\.rawValue)],
-                                "label": ["type": "string", "minLength": 1, "maxLength": AgentResultSummary.maxLabelLength],
-                                "value": ["type": "string", "minLength": 1, "maxLength": AgentResultSummary.maxValueLength],
-                                "state": ["type": "string", "enum": AgentResultSummary.FactState.allCases.map(\.rawValue)],
-                                "note": ["type": "string", "minLength": 1, "maxLength": AgentResultSummary.maxNoteLength],
-                            ],
-                            required: ["kind", "label", "value", "state"]
-                        ),
+                        "items": resultFactSchema,
                     ],
                 ],
                 required: ["title", "outcome", "facts"]
@@ -468,7 +454,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .recordStoryVariants,
-            description: "Treatment only, before the first Treatment exists and after the user chose agent_proposal: record 2–3 materially different story variants as the phase's candidate set. The host shows them side by side as cards in the Treatment workspace and keeps them across resume. Each variant: id (lowercase letters, digits, underscores), title (short card and option label), logline (one sentence), approach (story/performance/abstract approach and look), song_use (how it uses the measured song sections and the lyrics, by section label), key_images (1–4 concrete images). Write in the conversation language. Then ask with show_dialog workflowDecision=treatment_variant: one single-select treatment_variant section with Other enabled whose options are exactly these ids and titles, in order. Recording again replaces the set. Unknown fields and out-of-range values are rejected with the exact violation; fix and re-call.",
+            description: "Treatment only, before the first Treatment exists and after the user chose agent_proposal: record 2–3 materially different story variants as the phase's candidate set. The host shows them side by side as cards in the Treatment workspace and keeps them across resume. Each variant: id (lowercase letters, digits, underscores), title (short card and option label), logline (one sentence), approach (story/performance/abstract approach and look), song_use (how it uses the measured song sections and the lyrics, by section label), key_images (1–4 concrete images). Write in the interface language. Then ask with show_dialog workflowDecision=treatment_variant: one single-select treatment_variant section with Other enabled whose options are exactly these ids and titles, in order, followed by one text section with required false for the user's direction. Recording again replaces the set. Unknown fields and out-of-range values are rejected with the exact violation; fix and re-call.",
             inputSchema: objectSchema(
                 properties: [
                     "variants": [
@@ -1029,8 +1015,8 @@ enum ToolDefinitions {
                     "outputFormat": ["type": "string", "description": "Output format from list_models, such as png, jpeg, or webp."],
                     "outputCompression": ["type": "integer", "minimum": 0, "maximum": 100, "description": "JPEG/WebP compression quality when supported. Omit for PNG."],
                     "maskMediaRef": ["type": "string", "description": "Optional image mask asset for an edit model that reports supportsMask=true."],
-                    "referenceMediaRefs": ["type": "array", "items": ["type": "string"], "description": "Media asset IDs to use as reference images for free generation. Omit for format-pack Frames shots; the host supplies their semantic plan."],
-                    "storyboardCompileReceipt": ["type": "string", "description": "Required during Storyboard v2: this request's exact host receipt path returned by compile_storyboard_sketch. Pass its compiledPrompt as prompt, compileToken and shotId unchanged, use the same model, and set numImages=1."],
+                    "referenceMediaRefs": ["type": "array", "items": ["type": "string"], "description": "Media asset IDs to use as reference images for free generation. Omit for format-pack Frames shots and Storyboard sketches; the host supplies their plan."],
+                    "storyboardCompileReceipt": ["type": "string", "description": "Required for every image in Shot List: this request's exact host receipt path returned by compile_storyboard_sketch. Pass its compiledPrompt as prompt, compileToken and shotId unchanged, use the same model, and set numImages=1."],
                     "referenceProjectPaths": ["type": "array", "items": ["type": "string"], "description": "Project-local image paths under pipeline/ for free or design-sheet generation. Production Design and format-pack Frames shots attach their host-owned sets automatically; omit this field there."],
                     "folderId": ["type": "string", "description": "Optional. Folder id (from list_folders or create_folder) to place the result in. Omit for the project root."],
                 ],
@@ -1546,22 +1532,26 @@ enum ToolDefinitions {
             description: "Write the next canonical Script revision from approved Treatment beats and exact source anchors. Host-owned headers, immutable inputs and revision are not arguments.",
             inputSchema: PipelineArtifactWriteContract.scriptV1Schema),
         AgentTool(name: .writeStoryboardBundle,
-            description: "Atomically write Storyboard v2, adaptation, timing and stable shot identity. Omit shot id to allocate a new UUID; retain an id only for unchanged action. Sketch assets may reference existing verified host evidence; this tool cannot fabricate selection or generation receipts. Image-less plans remain drafts.",
+            description: "Atomically write Storyboard v2, adaptation, timing and stable shot identity. Omit shot id to allocate a new UUID; retain an id only for unchanged action. Sketch assets may reference existing verified host evidence; this tool cannot fabricate selection or generation receipts. Plan the moments without images; sketches follow in Shot List after the Bible is approved. proposal.continuity names what every moment shows; omitted, the current rows stay. The result lists open continuity_deficits.",
             inputSchema: PipelineArtifactWriteContract.storyboardBundleSchema),
         AgentTool(name: .compileStoryboardSketch,
-            description: "Compile an actual current Storyboard shot moment and framing into an image request. The host owns the subject, composition and compiler provenance. Pass returned compiledPrompt as prompt, compileToken, shotId=none and storyboardCompileReceipt unchanged to generate_image with the same model and numImages=1. This compiles only; generation still requires the existing phase spend approval.",
+            description: "Available in Shot List, after the Bible is approved. Compile an actual current Storyboard shot moment and framing into an image request. The host owns the subject, the cast with its Bible appearance, the setting, the project look, the ordered reference images and compiler provenance. It also owns the model: sketches run on the image model the user chose, and without a choice this call opens the native model choice. A moment that continues an earlier one is refused until that earlier sketch is assigned; compile independent moments first. Pass pronoun_characters only when the host reports an ambiguous pronoun. Pass returned compiledPrompt as prompt, compileToken, shotId=none, model and storyboardCompileReceipt unchanged to generate_image with numImages=1 and no reference arguments. references_not_sent names approved images the model cannot take; tell the user. This compiles only; generation still requires the existing phase spend approval.",
             inputSchema: objectSchema(properties: ["project_dir": projectDirProperty,
-                "shot_id": ["type": "string"], "moment_id": ["type": "string"], "model": ["type": "string"],
+                "shot_id": ["type": "string"], "moment_id": ["type": "string"],
+                "model": ["type": "string", "description": "Omit. The host uses the user's image model for this project and refuses any other."],
+                "pronoun_characters": objectSchema(properties: [
+                    "she": ["type": "string", "description": "Bible character id"], "he": ["type": "string", "description": "Bible character id"],
+                ], required: []),
                 "expected_fingerprint": ["type": "string", "pattern": "^[a-f0-9]{64}$"]],
-                required: ["shot_id", "moment_id", "model", "expected_fingerprint"])),
+                required: ["shot_id", "moment_id", "expected_fingerprint"])),
         AgentTool(name: .assignStoryboardSketch,
-            description: "Assign the exact completed generated image to its compiled Storyboard moment. The host verifies actual compiler IR, generation package, provider/spend evidence and decoded output bytes, then publishes the sketch proof and new Storyboard bundle atomically. This cannot adopt an arbitrary uploaded or unrelated generated image.",
+            description: "Assign the exact completed generated image to its compiled Storyboard moment. The host verifies actual compiler IR, generation package, provider/spend evidence and decoded output bytes, then publishes the sketch and its proof. The approved Storyboard, Shot Planning, Bible and the Storyboard fingerprint stay unchanged. This cannot adopt an arbitrary uploaded or unrelated generated image.",
             inputSchema: objectSchema(properties: ["project_dir": projectDirProperty,
                 "media_ref": ["type": "string"], "compilation_receipt": ["type": "string"],
                 "expected_fingerprint": ["type": "string", "pattern": "^[a-f0-9]{64}$"]],
                 required: ["media_ref", "compilation_receipt", "expected_fingerprint"])),
         AgentTool(name: .writeShotPlanningDraft,
-            description: "Write a technical draft for every approved planned-shot UUID. Preserve Storyboard framing/timing, declare source modes and explicit unresolved obligations; nonexistent files never count as source evidence.",
+            description: "Write a technical draft for every approved planned-shot UUID. Preserve Storyboard framing/timing, declare source modes and explicit unresolved obligations; nonexistent files never count as source evidence. continuity names the exact entity, state and holder every shot shows; omitted, the current rows stay. The host turns each row of a generated shot into required obligations with IDs starting continuity. and the exact Bible entity ID as subject: characterIdentity, locationAppearance, prop, or stateVariant for a derived entity. The result lists open continuity_deficits.",
             inputSchema: PipelineArtifactWriteContract.shotPlanningDraftSchema),
         AgentTool(name: .prepareProductionAssets,
             description: "Prepare the complete set of actual project-local Bible, Design, source-media and verified scene assets for native obligation assignment, replacing the previous preparation. An empty set is valid when no such assets are needed. The host hashes and validates the actual files, derives content identities and returns the exact graph/draft fingerprints. This does not confirm user choices or approve obligations. Future generated Frames and Takes are not planning assets.",
@@ -1574,7 +1564,7 @@ enum ToolDefinitions {
             inputSchema: ProductionPlanningToolContract.renderReview),
         AgentTool(
             name: .writeBible,
-            description: "For legacy Storyboard settings without an exact location ID, list the unmatched setting IDs under storyboard_settings on their actual location. Preserve every required view. Write bible/bible.yaml and its versioned identity-variant contract through the engine models. Use this instead of authoring YAML or JSON. The host owns schema/project/generated/generator and variant revision; validates globally unique ids, exact generated or explicitly user-confirmed Canon provenance, every Storyboard-requested entity/view, synchronized Production Design style/lighting, and variant inheritance. Represent a real outfit/state variant as its own Bible entity plus identity_variants entry; unchanged attributes must equal the base and inherited_identity_paths must name the base Canon inherited by the variant. The previous artifacts are preserved in history.",
+            description: "For legacy Storyboard settings without an exact location ID, list the unmatched setting IDs under storyboard_settings on their actual location. Preserve every required view. Write bible/bible.yaml and its versioned identity-variant contract through the engine models. Use this instead of authoring YAML or JSON. The host owns schema/project/generated/generator and variant revision; validates globally unique ids, exact generated or explicitly user-confirmed Canon provenance, every Storyboard-requested entity/view, synchronized Production Design style/lighting, and variant inheritance. Represent a real outfit/state variant as its own Bible entity plus identity_variants entry; unchanged attributes must equal the base and inherited_identity_paths must name the base Canon inherited by the variant. Declare every state of a recurring prop in entity_states: state_id is the exact Bible entity whose approved sheet shows it (the prop itself for its initial state, otherwise its variant), entity_id is the base prop, holder_entity_id a holder that belongs to the state. Omitted entity_states keep the saved ones. The previous artifacts are preserved in history.",
             inputSchema: PipelineArtifactWriteContract.bibleSchema
         ),
         AgentTool(
@@ -1613,7 +1603,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .approveGate,
-            description: "Request the user's approval for a production gate. DEFERRED WRITE.\n\nValidates the gate, opens one durable approval card, and returns immediately with `{status: 'approval_pending', request_id, phase}` without writing. End the turn after this result. Never retry while a card is open. The user's click writes the gate in the host; the in-app agent resumes automatically, while external MCP clients re-read the gate in their next turn. `project_dir` is the `pipeline/` data root; omit to use the open project.",
+            description: "Request the user's approval for a production gate. DEFERRED WRITE.\n\nValidates the gate, opens one durable approval card, and returns immediately with `{status: 'approval_pending', request_id, phase}` without writing. End the turn after this result and never write that an approval is waiting; the card says it and disappears with the decision. Never retry while a card is open. The user's click writes the gate in the host; the in-app agent resumes automatically, while external MCP clients re-read the gate in their next turn. `project_dir` is the `pipeline/` data root; omit to use the open project.",
             inputSchema: objectSchema(
                 properties: [
                     "project_dir": projectDirProperty,
@@ -1685,7 +1675,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .runPhase,
-            description: "Run a registered pipeline phase for the project. WRITES.\n\nDispatches to whatever phase runner the active pack registered under `phase` and runs it. For the musicvideo pack, `analysis` decodes the single song in the project's audio/ folder and runs the complete on-device rhythm, structure, stem, transcription, and harmony stack into `analysis/<song>.json`; a stronger Apple hierarchy is selected when its availability-gated adapter exists. The planning phases (brief/treatment/storyboard/…) are agent-driven and have no code runner; for those this returns `{phase, runner: null, note: ...}`. A deterministic-step or runner failure is a tool error and writes no synthetic success payload. On success returns `{phase, ok: true, result}` — for analysis, `result` returns the exact downbeats and canonical sections plus `structure_resolution`, non-success `stage_diagnostics`, bpm, duration_s, and the artifact path. `project_dir` is the `pipeline/` data root; omit to use the open project.",
+            description: "Run a registered pipeline phase for the project. WRITES.\n\nDispatches to whatever phase runner the active pack registered under `phase` and runs it. For the musicvideo pack, `analysis` decodes the single song in the project's audio/ folder and runs the complete on-device rhythm, structure, stem, transcription, and harmony stack into `analysis/<song>.json`; a stronger Apple hierarchy is selected when its availability-gated adapter exists. The planning phases (brief/treatment/storyboard/…) are agent-driven and have no code runner; for those this returns `{phase, runner: null, note: ...}`. A deterministic-step or runner failure is a tool error and writes no synthetic success payload. On success returns `{phase, ok: true, result}` — for analysis, `result` returns the exact downbeats and canonical sections plus `structure_resolution`, non-success `stage_diagnostics` (both with `user_text`, the wording for the user), bpm, duration_s, and the artifact path. `project_dir` is the `pipeline/` data root; omit to use the open project.",
             inputSchema: objectSchema(
                 properties: [
                     "project_dir": projectDirProperty,
@@ -1980,6 +1970,29 @@ enum ToolDefinitions {
             "required": standardAuditCheckKeys,
             "additionalProperties": checkSchema,
         ]
+    }
+
+    /// Text facts carry `value`; each measured kind is its own shape with numbers the host writes out.
+    private static var resultFactSchema: [String: Any] {
+        func shape(_ kinds: [AgentResultSummary.FactKind], _ content: [String: [String: Any]]) -> [String: Any] {
+            var properties = content
+            properties["kind"] = ["type": "string", "enum": kinds.map(\.rawValue)]
+            properties["label"] = ["type": "string", "minLength": 1, "maxLength": AgentResultSummary.maxLabelLength]
+            properties["state"] = ["type": "string", "enum": AgentResultSummary.FactState.allCases.map(\.rawValue)]
+            properties["note"] = ["type": "string", "minLength": 1, "maxLength": AgentResultSummary.maxNoteLength]
+            return objectSchema(properties: properties, required: ["kind", "label", "state"] + content.keys.sorted())
+        }
+        let text = shape(AgentResultSummary.FactKind.textKinds, [
+            "value": ["type": "string", "minLength": 1, "maxLength": AgentResultSummary.maxValueLength],
+        ])
+        let measured = AgentResultSummary.FactKind.allCases.filter { !$0.numberKeys.isEmpty }.map { kind in
+            let range = kind == .tempo ? AgentResultSummary.bpmRange : AgentResultSummary.secondsRange
+            let number: [String: Any] = ["type": "number", "minimum": range.lowerBound, "maximum": range.upperBound]
+            var schema = shape([kind], Dictionary(uniqueKeysWithValues: kind.numberKeys.map { ($0, number) }))
+            schema["description"] = AgentResultSummary.numberRule(kind)
+            return schema
+        }
+        return ["anyOf": [text] + measured]
     }
 
     private static var showBlocksItemSchema: [String: Any] { [

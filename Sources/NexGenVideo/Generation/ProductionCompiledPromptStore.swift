@@ -38,6 +38,17 @@ enum ProductionCompiledPromptStore {
         return try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes])
     }
 
+    /// A sketch compile's input without its reference text, which follows the reference limit of the model it ran on.
+    static func imageIRWithoutReferences(_ data: Data) throws -> Data {
+        var payload = try JSONDecoder().decode(ImageIR.self, from: data).payload
+        payload.directives.removeAll { $0.hasPrefix(PromptComposer.sketchReferencePrefix) }
+        return try imageIR(payload: payload)
+    }
+
+    static func imageReferenceText(_ data: Data) throws -> String {
+        try JSONDecoder().decode(ImageIR.self, from: data).directives.last { $0.hasPrefix(PromptComposer.sketchReferencePrefix) } ?? ""
+    }
+
     /// The compile identity of a 3.6.0 video prompt's projection: the fields its record keeps
     /// (revision, canonical steering, technique, technique-candidate status). Nil for legacy and
     /// non-video compiles, so their bindings, tokens and addresses keep their bytes.

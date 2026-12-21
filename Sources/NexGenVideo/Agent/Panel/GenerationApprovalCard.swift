@@ -116,6 +116,14 @@ struct GenerationApprovalActions: View {
     var identifier = "generation-approval"
     var runtimeEvidenceEnabled = false
     var revisionRequired = false
+    /// Names the unknown cost in the phase action, which then also covers later runs without a price.
+    var hasUnknownPrice = false
+
+    private func phaseTitle(_ phase: String) -> String {
+        hasUnknownPrice
+            ? String(localized: "Allow all paid AI runs in \(PhaseDisplay.label(phase)), also with unknown cost")
+            : String(localized: "Allow all paid AI runs in \(PhaseDisplay.label(phase))")
+    }
 
     var body: some View {
         if compact {
@@ -148,7 +156,7 @@ struct GenerationApprovalActions: View {
                     }
                     if let onApprovePhase, let phase {
                         Section("Until phase approval, rewind, withdrawal or app quit") {
-                            Button("Allow all paid AI runs in \(PhaseDisplay.label(phase))", action: onApprovePhase)
+                            Button(phaseTitle(phase), action: onApprovePhase)
                                 .accessibilityIdentifier("\(identifier).approve-phase")
                                 .disabled(!canApprove)
                         }
@@ -185,7 +193,9 @@ struct GenerationApprovalActions: View {
     private var expandedActions: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
             if let phase, onApprovePhase != nil {
-                Text("Allow all paid AI runs in \(PhaseDisplay.label(phase)) until phase approval, rewind, withdrawal or app quit.")
+                Text(hasUnknownPrice
+                    ? "Allow all paid AI runs in \(PhaseDisplay.label(phase)), also with unknown cost, until phase approval, rewind, withdrawal or app quit."
+                    : "Allow all paid AI runs in \(PhaseDisplay.label(phase)) until phase approval, rewind, withdrawal or app quit. Runs with unknown cost ask again.")
                     .interfaceFont(size: AppTheme.FontSize.xxs)
                     .foregroundStyle(AppTheme.Text.secondaryColor)
                     .fixedSize(horizontal: false, vertical: true)
@@ -212,7 +222,7 @@ struct GenerationApprovalActions: View {
                         .disabled(!canRetryPricing)
                 }
                 if let onApprovePhase, phase != nil {
-                    Button("Allow phase", action: onApprovePhase)
+                    Button(hasUnknownPrice ? "Allow phase with unknown cost" : "Allow phase", action: onApprovePhase)
                         .buttonStyle(.capsule(.secondary, size: .regular))
                         .accessibilityIdentifier("\(identifier).approve-phase")
                         .modifier(GenerationBatchRuntimeProbe(identifier: "\(identifier).approve-phase", enabled: runtimeEvidenceEnabled))

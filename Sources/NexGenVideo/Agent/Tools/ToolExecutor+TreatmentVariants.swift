@@ -10,6 +10,7 @@ extension ToolExecutor {
         let options = variants.variants.map { "\($0.id) “\($0.title)”" }.joined(separator: ", ")
         return .ok("Recorded \(variants.variants.count) story variants; the Treatment workspace shows them as cards. "
             + "Now call show_dialog with workflowDecision=treatment_variant: one single-select treatment_variant section "
-            + "with allowsCustom true and exactly these options in order: \(options). Then STOP and wait for the choice.")
+            + "with allowsCustom true and exactly these options in order: \(options); "
+            + "then one text section with required false for the user's direction. Then STOP and wait for the choice.")
     }
 }

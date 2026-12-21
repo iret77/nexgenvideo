@@ -49,16 +49,10 @@ struct AgentResultOutcomeBadge: View {
 }
 
 extension AgentResultSummary.Fact {
-    var displayValue: String {
-        if kind == .file, value.contains("/") {
-            let name = URL(fileURLWithPath: value).deletingPathExtension().lastPathComponent
-            if name.range(of: #"^v[0-9]+$"#, options: .regularExpression) != nil { return name }
-            return DecisionHistoryProjection.words(name)
-        }
-        return DecisionHistoryProjection.words(value)
-    }
-    var displayLabel: String { DecisionHistoryProjection.words(label) }
-    var displayNote: String? { note.map(DecisionHistoryProjection.words) }
+    /// Fact text is shown exactly as written; a name such as "Take_60_s.wav" must stay recognizable.
+    var displayValue: String { value }
+    var displayLabel: String { label }
+    var displayNote: String? { note }
 }
 
 /// Columns shared by the fact rows of one card: the state glyph, then a label column as wide as its longest label.

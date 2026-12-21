@@ -38,6 +38,16 @@ enum PromptComposer {
 
     struct ImageContext: Sendable {
         let references: [FrameReferenceBindingV1]
+        /// Sketch references carry identity, place and continuity; the look stays the project's own.
+        var isSketch = false
+    }
+
+    static let sketchReferencePrefix = "Reference images: "
+
+    static func sketchReferenceText(_ references: [FrameReferenceBindingV1]) -> String {
+        guard !references.isEmpty else { return "" }
+        let images = references.enumerated().map { "Image \($0.offset + 1): \($0.element.requirementIDs.first ?? $0.element.entityID)" }
+        return sketchReferencePrefix + images.joined(separator: "; ") + "."
     }
 
     enum ComposeError: LocalizedError {
@@ -382,10 +392,13 @@ enum PromptComposer {
                 light: acceptsFreeContext ? normalize(lighting) : "",
                 aspectRatio: aspectRatio,
                 multiRefHints: imageContext.map {
-                    frameReferenceHints($0.references)
+                    $0.isSketch ? [] : frameReferenceHints($0.references)
                 } ?? [],
                 directives: directives.all + (shot?.imageDirectives ?? [])
             )
+            if let imageContext, imageContext.isSketch, !imageContext.references.isEmpty {
+                payload.directives.append(sketchReferenceText(imageContext.references))
+            }
             if let shot {
                 payload.camera = shot.camera
                 payload.composition = shot.composition

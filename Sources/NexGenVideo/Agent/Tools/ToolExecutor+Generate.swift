@@ -1194,7 +1194,8 @@ extension ToolExecutor {
         originalModelId: String,
         approvedModelId: String,
         approvedTarget: ResolvedGenerationTarget? = nil,
-        editor: EditorViewModel
+        editor: EditorViewModel,
+        referencePlan: FrameReferencePlanV1? = nil
     ) async throws -> (text: String, token: String, binding: PromptBinding)? {
         guard let precompiled else { return nil }
         let currentBinding = try await PromptCompiler.currentBinding(
@@ -1226,7 +1227,8 @@ extension ToolExecutor {
             editor: editor,
             allowCurrentRoutingChange: true,
             preserveCompositionOverride: preserveComposition,
-            modelCatalog: modelCatalog
+            modelCatalog: modelCatalog,
+            referencePlan: referencePlan
         )
         return (compiled.text, compiled.token, compiled.binding)
     }
@@ -1884,10 +1886,17 @@ extension ToolExecutor {
         }
         let briefImageBinding = productionDesign?.binding
         let requestedModelID = args.string("model").map { self.modelCatalog.internalId(forLogical: $0) }
-        let requiredModel = try briefImageBinding.flatMap { binding in
-            try Self.requiredBriefImageModel(binding, requestedModelID: requestedModelID, catalog: self.modelCatalog.image)
+        let sketch = try storyboardSketchRequest(args, editor: editor)
+        let requiredModel: ImageModelConfig?
+        if let sketch {
+            requiredModel = try requiredSketchModel(sketch, requestedModelID: requestedModelID, editor: editor, origin: origin)
+        } else {
+            requiredModel = try briefImageBinding.flatMap { binding in
+                try Self.requiredBriefImageModel(binding, requestedModelID: requestedModelID, catalog: self.modelCatalog.image)
+            }
         }
-        let requestedEditInputs = !args.stringArray("referenceMediaRefs").isEmpty
+        let requestedEditInputs = sketch?.selection.references?.contains { !$0.path.isEmpty } == true
+            || !args.stringArray("referenceMediaRefs").isEmpty
             || !args.stringArray("referenceProjectPaths").isEmpty
             || args.string("maskMediaRef") != nil
             || productionDesignSnapshot?.paths.isEmpty == false
@@ -1926,22 +1935,28 @@ extension ToolExecutor {
             editor: editor,
             modelCatalog: self.modelCatalog
         )
-        let storyboardCompilePath: String?
-        if try PipelineProductionPromptCompiler.workflow(editor: editor)?.isProductionV2 == true,
-           let storyboardRoot = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
-           try currentPhaseIfEnforced(tool: .generateImage, editor: editor, dataRoot: storyboardRoot) == "storyboard" {
-            guard let path = args.string("storyboardCompileReceipt"), numImages == 1, !raw else {
-                throw ToolError("Compile the current Storyboard moment with compile_storyboard_sketch, then generate its one exact image request.")
+        let sketchPlan: @MainActor (ImageModelConfig) -> FrameReferencePlanV1? = { model in
+            sketch.map { StoryboardSketchReferences.plan(shotID: $0.selection.shotID, wanted: $0.selection.references ?? [],
+                capacity: model.maxReferenceImages) }
+        }
+        if let sketch {
+            guard numImages == 1, !raw, args.string("maskMediaRef") == nil else {
+                throw ToolError("Shot List generates Storyboard sketches only. Compile the current moment with compile_storyboard_sketch, then generate its one exact image request.")
             }
-            try PipelineStoryboardSketchGeneration.requireCompileForGeneration(path: path, compiled: precompiled, modelID: model.id, editor: editor)
-            storyboardCompilePath = path
-        } else { storyboardCompilePath = nil }
+            try PipelineStoryboardSketchGeneration.requireCompileForGeneration(path: sketch.path, compiled: precompiled,
+                modelID: model.id, plan: sketchPlan(model), editor: editor)
+        }
         let shotId = precompiled?.binding.shotId ?? "none"
-        let initialFramePlan = try await PromptCompiler.currentFrameReferencePlan(
-            editor: editor,
-            shotId: shotId,
-            modelId: model.id, frameRole: precompiled?.binding.frameRole
-        )
+        let initialFramePlan: FrameReferencePlanV1?
+        if sketch != nil {
+            initialFramePlan = sketchPlan(model)
+        } else {
+            initialFramePlan = try await PromptCompiler.currentFrameReferencePlan(
+                editor: editor,
+                shotId: shotId,
+                modelId: model.id, frameRole: precompiled?.binding.frameRole
+            )
+        }
         let frameReferenceDataRoot = editor.workingRoot.flatMap {
             DataRootResolver.dataRoot(of: $0)
         }
@@ -1995,7 +2010,16 @@ extension ToolExecutor {
             )
         }
         let originalModelId = model.id
-        let modelRequirement: SpendModelRequirementInput? = briefImageBinding.map { binding in
+        let sketchRequirement = sketch.map { sketch in
+            SpendModelRequirementInput(
+                modelId: model.id,
+                modelName: model.displayName,
+                source: sketch.selection.modelSource == .brief ? "the Brief's image model" : "the project's image model",
+                unavailableReason: { currentValidation ?? "\(model.displayName) has no runnable offering for this request." },
+                diagnostics: { "storyboard sketch moment=\(sketch.selection.momentID) references=\(refs.count)" }
+            )
+        }
+        let modelRequirement: SpendModelRequirementInput? = sketchRequirement ?? briefImageBinding.map { binding in
             let evaluation: @MainActor () -> CatalogImageOfferingEvaluation = {
                 self.imageOfferingEvaluation(
                     preferredModelID: model.id,
@@ -2102,11 +2126,16 @@ extension ToolExecutor {
                             "The approved image model is no longer in the live catalog. Review the refreshed provider and model choices."
                         )
                     }
-                    let framePlan = try await PromptCompiler.currentFrameReferencePlan(
-                        editor: editor,
-                        shotId: shotId,
-                        modelId: approvedModel.id, frameRole: precompiled?.binding.frameRole
-                    )
+                    let framePlan: FrameReferencePlanV1?
+                    if sketch != nil {
+                        framePlan = sketchPlan(approvedModel)
+                    } else {
+                        framePlan = try await PromptCompiler.currentFrameReferencePlan(
+                            editor: editor,
+                            shotId: shotId,
+                            modelId: approvedModel.id, frameRole: precompiled?.binding.frameRole
+                        )
+                    }
                     let generationReferences = try framePlan.map { plan in
                         guard let frameReferenceDataRoot else {
                             throw ToolError("Frame references require an open pipeline project.")
@@ -2149,9 +2178,10 @@ extension ToolExecutor {
                         precompiled,
                         originalModelId: originalModelId,
                         approvedModelId: selectedModel.id,
-                        editor: editor
+                        editor: editor,
+                        referencePlan: sketch == nil ? nil : framePlan
                     )
-                    if let framePlan {
+                    if let framePlan, sketch == nil {
                         guard approvedPrompt?.binding.frameReferencePlanSHA256
                                 == framePlan.fingerprint else {
                             throw ToolError(
@@ -2180,6 +2210,7 @@ extension ToolExecutor {
                         input.promptProjectKey = approvedPrompt?.binding.projectKey
                         input.promptShotFingerprint = approvedPrompt?.binding.shotFingerprint
                         input.frameReferencePlan = framePlan
+                        input.storyboardCompileReceipt = sketch?.path
                         input.numImages = numImages
                         input.imageBackground = background
                         input.imageOutputFormat = finalOutputFormat
@@ -2193,8 +2224,9 @@ extension ToolExecutor {
                                     modelID: finalModelID, editor: editor)
                             }
                         } catch { return error.localizedDescription }
-                        if let storyboardCompilePath {
-                            do { try PipelineStoryboardSketchGeneration.requireCompileForGeneration(path: storyboardCompilePath, compiled: approvedPrompt, modelID: finalModelID, editor: editor) }
+                        if let sketch {
+                            do { try PipelineStoryboardSketchGeneration.requireCompileForGeneration(path: sketch.path, compiled: approvedPrompt,
+                                modelID: finalModelID, plan: framePlan, editor: editor) }
                             catch { return error.localizedDescription }
                         }
                         if let productionDesignSnapshot {
@@ -2263,6 +2295,51 @@ extension ToolExecutor {
                 return try await submit(refs)
             }
         )
+    }
+
+    /// The compiled Storyboard sketch this image request runs; nil outside the sketch pass in Shot List.
+    func storyboardSketchRequest(
+        _ args: [String: Any], editor: EditorViewModel
+    ) throws -> (path: String, selection: PipelineStoryboardSketchGeneration.CompileSelection)? {
+        guard try PipelineProductionPromptCompiler.workflow(editor: editor)?.isProductionV2 == true,
+              let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
+              try currentPhaseIfEnforced(tool: .generateImage, editor: editor, dataRoot: root) == "shotlist" else { return nil }
+        guard let path = args.string("storyboardCompileReceipt") else {
+            throw ToolError("Shot List generates Storyboard sketches only. Compile the current moment with compile_storyboard_sketch, then generate its one exact image request.")
+        }
+        return (path, try PipelineStoryboardSketchGeneration.selection(path: path, editor: editor))
+    }
+
+    /// The model the user chose, as recorded by the compile; an agent-supplied or meanwhile replaced model is refused.
+    private func requiredSketchModel(
+        _ sketch: (path: String, selection: PipelineStoryboardSketchGeneration.CompileSelection),
+        requestedModelID: String?, editor: EditorViewModel, origin: ToolCallOrigin
+    ) throws -> ImageModelConfig {
+        guard let modelID = sketch.selection.modelID, let model = modelCatalog.image.first(where: { $0.id == modelID }) else {
+            throw ToolError("The sketch's image model is no longer in the live catalog. Compile the moment again.")
+        }
+        if let requestedModelID, requestedModelID != modelID {
+            throw PipelineStoryboardSketchModel.refusal(requested: requestedModelID, required: modelID)
+        }
+        let index = ModelCatalogOverview.index(catalog: modelCatalog, activation: providerActivation())
+        let references = sketch.selection.references?.contains { !$0.path.isEmpty } == true
+        if sketch.selection.modelSource == .thisTime {
+            // One choice covers one sketch: this job reserves it, and its result uses it up.
+            var once: String?
+            for task in PipelineStoryboardSketchModel.tasks(references: references) where once == nil {
+                once = reserveOneTimeModelID(for: task, editor: editor, origin: origin)
+            }
+            guard let once, PipelineStoryboardSketchModel.isSameModel(once, modelID, index: index) else {
+                throw ToolError("The user's This Time Only model covers one sketch. Generate one sketch on its own; for the next one, "
+                    + "compile again after it finished, and the user is asked for a model.")
+            }
+        } else if let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
+            guard let current = PipelineStoryboardSketchModel.standing(editor: editor, dataRoot: root, references: references,
+                catalog: modelCatalog), PipelineStoryboardSketchModel.isSameModel(current.modelID, modelID, index: index) else {
+                throw ToolError("The project's image model changed after this sketch was compiled. Compile the moment again.")
+            }
+        }
+        return model
     }
 
     /// Production Design images render with the brief's Bible-images route; nil outside that phase.

@@ -8,6 +8,13 @@ struct HostWorkflowKeyTests {
         let valid = try #require(ProjectPackBinding(id: "musicvideo", version: "0.6.0", projectSchema: "musicvideo/3.0.0"))
         let contract = resolved(version: "0.6.0", schema: "musicvideo/3.0.0", contractID: "musicvideo.pipeline.v2", engine: 12)
         #expect(try HostWorkflowKey.resolve(binding: valid, contract: contract).isProductionV2)
+        let current = try #require(ProjectPackBinding(id: "musicvideo", version: "0.7.0", projectSchema: "musicvideo/3.0.0"))
+        #expect(try HostWorkflowKey.resolve(binding: current, contract: resolved(version: "0.7.0", schema: "musicvideo/3.0.0",
+            contractID: "musicvideo.pipeline.v2", engine: 13)).isProductionV2)
+        #expect(throws: (any Error).self) {
+            try HostWorkflowKey.resolve(binding: current, contract: resolved(version: "0.7.0", schema: "musicvideo/3.0.0",
+                contractID: "musicvideo.pipeline.v2", engine: 12))
+        }
         for binding in [
             ProjectPackBinding(id: "musicvideo", version: "0.5.16", projectSchema: "musicvideo/3.0.0"),
             ProjectPackBinding(id: "musicvideo", version: "0.6.0", projectSchema: "musicvideo/2.0.0"),

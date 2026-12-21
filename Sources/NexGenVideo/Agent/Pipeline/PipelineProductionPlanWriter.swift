@@ -356,6 +356,7 @@ enum PipelineProductionPlanWriter {
                 input.endFrameBoundary.map { (input.execution.id, $0) }
             }))
         try ProductionPlanProjectionValidatorV1.validate(projection, storyboard: storyboard, draft: draft, context: context)
+        try PipelineContinuityStore.requirePlanAgreement(shots: shots, board: storyboard, dataRoot: root)
         let projectionPath = ProductionPlanProjectionV1.versionPath(revision)
         let projectionBytes = Data(try YAMLCoding.encode(projection).utf8)
         let projectionRef = PlanningWriterIO.reference(projectionPath, id: "production-plan", role: "core.production-plan", bytes: projectionBytes)

@@ -1978,7 +1978,8 @@ struct GenerationBatchTests {
                 approval: manual.totalEUR == nil ? .acceptUnknownPrices : .verifiedPrices)
             #expect(editor.generationBatchCoordinator.pending == nil)
 
-            _ = try #require(editor.phaseSpendApproval.grant(phase: "frames", editor: editor))
+            _ = try #require(editor.phaseSpendApproval.grant(phase: "frames", editor: editor,
+                coversUnknownPrices: manual.totalEUR == nil))
             #expect(!editor.agentService.isComposerBlocked)
             let automatic = try framesBatch(source)
             let result = try editor.agentService.presentGenerationBatch(automatic, recoveries: recoveries(automatic),

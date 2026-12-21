@@ -7,15 +7,12 @@ import Testing
 @MainActor
 @Suite("Production planning through real writers and approval gates")
 struct ProductionPlanningWorkflowTests {
-    @Test func missingAndChangedSketchesBlockApprovalButRemainRepairable() async throws {
+    @Test func changedSketchBlocksStoryboardApprovalButRemainsRepairable() async throws {
         let fixture = try await ProductionPlanningAcceptanceFixture.makeScript()
         defer { fixture.document.close() }
         try await ProductionPlanningAcceptanceFixture.approve("script", in: fixture)
         let missing = try await ProductionPlanningAcceptanceFixture.writeStoryboard(in: fixture)
         #expect(missing.timing.shots.count == 2)
-        await #expect(throws: (any Error).self) {
-            try await ProductionPlanningAcceptanceFixture.approve("storyboard", in: fixture)
-        }
         let assigned = try await ProductionPlanningAcceptanceFixture.attachSketches(in: fixture)
         #expect(assigned.timing.shots.map(\.id) == missing.timing.shots.map(\.id))
         let image = try #require(assigned.timing.shots.first?.moments.first?.asset?.image)
@@ -43,7 +40,8 @@ struct ProductionPlanningWorkflowTests {
         let draft = try await ProductionPlanningAcceptanceFixture.writeShotPlanning(in: fixture)
         #expect(draft.shots.map(\.shotID) == assigned.timing.shots.map(\.id))
         #expect(Set(draft.header.inputs.map(\.id)).count == draft.header.inputs.count)
-        #expect(Set(draft.header.inputs.map(\.path)) == Set(duplicated.references.map(\.path)))
+        let ledgerPath = ContinuityLedgerV1.versionPath(.shotPlanning, revision: draft.header.revision)
+        #expect(Set(draft.header.inputs.map(\.path)) == Set(duplicated.references.map(\.path)).union([ledgerPath]))
         for reference in duplicated.references {
             #expect(draft.header.inputs.contains { $0.path == reference.path && $0.sha256 == reference.sha256 && $0.role == reference.role })
         }

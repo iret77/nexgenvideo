@@ -712,7 +712,15 @@ final class PipelineAgentHarness {
                 guard contract.allowsPostPipeline(tool) else { throw ToolError("Explicitly rewind the phase that owns this work first.") }
                 return nil
             }
+            try ProductionBibleGate.require(tool: tool, phase: phase, order: contract.order, dataRoot: dataRoot,
+                superseded: workflow.isSupersededMusicvideo)
             try guardProductionPhaseWork(tool: nil, phase: phase, dataRoot: dataRoot, workflow: workflow)
+            if phase == "shotlist", ProductionWorkflowV2.sketchPassTools.contains(tool.rawValue) {
+                // Sketches rely on the Bible exactly as it was approved, not only on a valid one.
+                let registry = PackCatalog.registry(activePack: workflow.packID)
+                try PipelineGateEvidenceValidator.requireCurrent(phase: "bible", dataRoot: dataRoot,
+                    requirement: PhaseContractRuntime.gateRequirement(workflow: workflow, phase: "bible", registry: registry), workflow: workflow)
+            }
             guard contract.allowsSupporting(tool, phase: phase) else {
                 throw ToolError("\(tool.rawValue) is unavailable in the current production phase.")
             }
@@ -833,9 +841,11 @@ final class PipelineAgentHarness {
         return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
     }
 
+    /// `callerHoldsMutation`: the calling tool's own reservation, which ends with its call, is not other running work.
     func guardAgentDecision(
         _ dialog: AgentDialog,
-        editor: EditorViewModel
+        editor: EditorViewModel,
+        callerHoldsMutation: Bool = false
     ) throws {
         guard let dataRoot = editor.workingRoot.flatMap({
             DataRootResolver.dataRoot(of: $0)
@@ -847,7 +857,8 @@ final class PipelineAgentHarness {
             declaredProductionContract: editor.declaredProductionContract
         )
         guard let contract = prepared.contract, let manifest = prepared.manifest else { return }
-        if let running = editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: dataRoot) {
+        if let running = editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: dataRoot),
+           !callerHoldsMutation || editor.pipelinePhaseRunCoordinator.activeMutation(projectRoot: dataRoot) == nil {
             throw ToolError("Wait for \(PhaseDisplay.label(running)) to finish before presenting a workflow decision.")
         }
         let snapshot = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: prepared.order)
@@ -965,13 +976,14 @@ final class PipelineAgentHarness {
                 )
             }
             if creationPath == .agentProposal,
-               (dialog.fileIntake != nil || dialog.textField?.multiline == true) {
+               (dialog.fileIntake != nil || dialog.requestsLongText) {
                 throw ToolError(
                     "The user chose an agent-proposed treatment. Create 2–3 variants from the approved analysis, lyrics, Brief, and Production Design; do not request a treatment upload or long-form treatment text."
                 )
             }
             if creationPath == .agentProposal, dialog.sections.contains(where: {
-                $0.kind.options != nil
+                if case .choices = $0.kind { return true }
+                return false
             }) {
                 throw ToolError(
                     "Choices between story candidates belong in the Treatment workspace. Record them with record_story_variants, then ask with workflowDecision=treatment_variant; do not offer story content as bare labels."
@@ -984,7 +996,7 @@ final class PipelineAgentHarness {
                 if FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(path).path) {
                     _ = try ProjectLocalFile.resolve(path, dataRoot: dataRoot)
                     _ = try YAMLArtifactStore(dataRoot: dataRoot).load(StoryboardV2.self, at: path)
-                    throw ToolError("A Storyboard already exists. Show its current native workspace and request approval only after every required sketch is complete. Revise it only from an explicit user instruction.")
+                    throw ToolError("A Storyboard already exists. Show its current native workspace and request its approval once this workflow's Storyboard requirements are met. Revise it only from an explicit user instruction.")
                 }
                 try Self.guardStoryboardDecision(dialog, hasStoryboard: false,
                     creationPath: storyboardCreationPath, inputReceived: storyboardInputReceived)
@@ -1091,9 +1103,8 @@ final class PipelineAgentHarness {
             storyboardInputReceived = false
         case .storyboardInput:
             try Self.validateStoryboardInputDialog(dialog)
-            guard !result.direction.trimmingCharacters(
-                in: .whitespacesAndNewlines
-            ).isEmpty else {
+            let sequences = dialog.sections.first.flatMap { result.customValues[$0.id] } ?? ""
+            guard !sequences.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw ToolError("Paste the Storyboard sequences before continuing.")
             }
             storyboardInputReceived = true
@@ -1240,11 +1251,13 @@ final class PipelineAgentHarness {
 
     static func validateStoryboardInputDialog(_ dialog: AgentDialog) throws {
         guard dialog.workflowDecision == .storyboardInput,
-              dialog.sections.isEmpty,
               dialog.fileIntake == nil,
-              dialog.textField?.multiline == true else {
+              dialog.sections.count == 1,
+              let section = dialog.sections.first,
+              section.required,
+              case .text(multiline: true, offersProposals: false) = section.kind else {
             throw ToolError(
-                "After user_supplied, request the sequences once with workflowDecision=storyboard_input and one multiline text field; do not add choices or file intake."
+                "After user_supplied, request the sequences once with workflowDecision=storyboard_input and one required multiline text section without offersProposals; do not add choices or file intake."
             )
         }
     }

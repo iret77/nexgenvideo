@@ -38,6 +38,12 @@ enum ProductionWorkflowRecoveryMigration {
         let fingerprint: String
 
         var explanation: String {
+            if ProductionWorkflowRecoveryMigration.carriesApprovedPlanning(source: source, target: target) {
+                return "Approvals up to and including Script are kept when their evidence still checks out. "
+                    + "Storyboard and every later phase start again; the previous Storyboard, its sketches, References and shot plans stay in the project history. "
+                    + "New sketches follow after References are approved. "
+                    + "The current timeline, media library, historical Takes, generated media and their paths stay intact. The saved project changes only on Save."
+            }
             let material: String
             if case .pack = target {
                 material = "Existing story, prepared characters and locations must be confirmed again and remain available to choose; "
@@ -88,16 +94,32 @@ enum ProductionWorkflowRecoveryMigration {
             && target.projectSchema == HostWorkflowKey.musicvideoV2Schema
     }
 
+    /// Music Video 0.6.0 plans the same phases up to Script; only its Storyboard sketches predate the Bible gate.
+    nonisolated static func carriesApprovedPlanning(source: Source, target: Target) -> Bool {
+        guard case .pack(let old) = source, case .pack(let new) = target, isProductionTarget(new) else { return false }
+        return old.id == new.id && old.version == HostWorkflowKey.supersededMusicvideoV2Version && old.projectSchema == new.projectSchema
+    }
+
+    nonisolated private static func retainablePhases(source: Source, target: Target) -> [String] {
+        carriesApprovedPlanning(source: source, target: target)
+            ? Array(ProductionWorkflowV2.musicvideoPhases.prefix { $0 != "storyboard" }) : ["project_init", "analysis"]
+    }
+
     static func preview(projectURL: URL, sourceRoot: URL? = nil, source: Source, target: Target) throws -> Intent {
         let root = sourceRoot ?? projectURL
         try requireBinding(source, at: root)
         let files = try inventory(root)
         let saved = try inventory(projectURL)
+        let carriesPlanning = carriesApprovedPlanning(source: source, target: target)
         let archivesIdentities: Bool
-        if case .pack = target { archivesIdentities = true } else { archivesIdentities = false }
+        if case .pack = target { archivesIdentities = !carriesPlanning } else { archivesIdentities = false }
         // Prepared identities lose their confirmation here; the pack's intake offers them again from history.
-        let paths = files.map(\.path).filter { isCanonicalPlanningMetadata($0) || (archivesIdentities && isPreparedIdentity($0)) }
-        let proofs = try startupProofs(source: source, root: root)
+        let paths = files.map(\.path).filter {
+            (isCanonicalPlanningMetadata($0) && !(carriesPlanning && isPlanningThroughScript($0)))
+                || (carriesPlanning && $0 == "pipeline/" + OutputNamespace.relativePath)
+                || (archivesIdentities && isPreparedIdentity($0))
+        }
+        let proofs = try carriesPlanning ? planningProofs(source: source, target: target, root: root) : startupProofs(source: source, root: root)
         let name = projectURL.deletingPathExtension().lastPathComponent
         let namespaceID = UUID().uuidString.lowercased()
         let identity = try encode(PreviewIdentity(namespaceID: namespaceID, projectName: name, source: source, target: target, files: files, savedFiles: saved,
@@ -249,9 +271,9 @@ enum ProductionWorkflowRecoveryMigration {
         let registry = PackCatalog.registry(activePack: workflow.packID)
         var gates = try YAMLArtifactStore(dataRoot: root).load(Gates.self, at: PipelineLayout.gatesFile)
         var retained: [String] = []
-        for phase in contract.order.prefix(while: { $0 == "project_init" || $0 == "analysis" }) {
+        for phase in retainablePhases(source: intent.source, target: intent.target) where contract.order.contains(phase) {
             guard let original = intent.startupProofs.first(where: { $0.phase == phase }),
-                  let declaration = contract.phase(phase), let provider = declaration.nativeLineageProvider else { break }
+                  let provider = try planningLineage(phase: phase, contract: contract, workflow: workflow, registry: registry) else { break }
             let previousLineage = try Data(contentsOf: ProjectLocalFile.resolve(PipelineLayout.lineageFile, dataRoot: root))
             do {
                 let snapshot = try provider(root)
@@ -292,7 +314,7 @@ enum ProductionWorkflowRecoveryMigration {
         let history = try JSONDecoder().decode(History.self, from: Data(contentsOf: archive.appendingPathComponent("manifest.v1.json")))
         try requireCommittedHistory(intent, staging: staging)
         let replaceable = Set(["pipeline/" + PipelineLayout.gatesFile, "pipeline/" + PipelineLayout.lineageFile,
-            "pipeline/" + IntakeLedger.filename, ProjectPluginSettings.filename])
+            "pipeline/" + IntakeLedger.filename, "pipeline/" + OutputNamespace.relativePath, ProjectPluginSettings.filename])
         try ProductionMigrationPreflight.perform { control in
             for (index, original) in intent.files.enumerated() {
                 let archived = intent.archivePaths.contains(original.path)
@@ -320,7 +342,7 @@ enum ProductionWorkflowRecoveryMigration {
         guard gates.gates.filter({ $0.value.approved }).keys.sorted() == history.retainedStartupPhases.sorted(),
               Set(gates.gates.keys) == Set(expectedPhases),
               Set(lineage?.phases.keys.map { $0 } ?? []) == Set(history.retainedStartupPhases),
-              history.retainedStartupPhases.allSatisfy({ ["project_init", "analysis"].contains($0) }) else { throw MigrationError.invalidArchive }
+              history.retainedStartupPhases.allSatisfy(retainablePhases(source: intent.source, target: intent.target).contains) else { throw MigrationError.invalidArchive }
         let namespace = try JSONArtifactStore(dataRoot: root).load(OutputNamespace.self, at: OutputNamespace.relativePath)
         guard namespace.schema == "production-output-namespace/v1", namespace.id == intent.namespaceID,
               namespace.sourceFingerprint == intent.fingerprint,
@@ -419,6 +441,39 @@ enum ProductionWorkflowRecoveryMigration {
         let startupProofs: [StartupProof]
     }
 
+    /// Startup phases keep their pack-independent lineage; later planning combines host and pack lineage.
+    nonisolated private static func planningLineage(phase: String, contract: ResolvedPhaseContract, workflow: HostWorkflowKey,
+                                        registry: EngineRegistry) throws -> EngineRegistry.PhaseLineageProvider? {
+        if ["project_init", "analysis"].contains(phase) { return contract.phase(phase)?.nativeLineageProvider }
+        return try PhaseContractRuntime.lineageProvider(workflow: workflow, phase: phase, registry: registry)
+    }
+
+    /// The resident pack may already be the upgrade target; both versions verify these phases identically.
+    private static func planningProofs(source: Source, target: Target, root: URL) throws -> [StartupProof] {
+        guard case .pack(let old) = source, case .pack(let new) = target,
+              let dataRoot = DataRootResolver.dataRoot(of: root),
+              let contract = PhaseContractStore.contract(packID: old.id),
+              let resident = [old, new].first(where: { $0.version == contract.packVersion }) else { return [] }
+        guard let workflow = try? HostWorkflowKey.resolve(binding: resident, contract: contract) else { return [] }
+        let registry = PackCatalog.registry(activePack: old.id)
+        let gates = try YAMLArtifactStore(dataRoot: dataRoot).load(Gates.self, at: PipelineLayout.gatesFile)
+        var result: [StartupProof] = []
+        for phase in retainablePhases(source: source, target: target) {
+            guard gates.get(phase).approved else { break }
+            do {
+                guard let provider = try planningLineage(phase: phase, contract: contract, workflow: workflow, registry: registry) else { break }
+                try PhaseContractRuntime.gateRequirement(workflow: workflow, phase: phase, registry: registry)?(dataRoot)
+                let snapshot = try provider(dataRoot)
+                if phase != "project_init" {
+                    try PipelineLineageStore.requireCurrent(phase: phase, snapshot: snapshot, dataRoot: dataRoot)
+                }
+                result.append(.init(phase: phase, gate: gates.get(phase), inputFingerprint: snapshot.inputFingerprint,
+                                    artifactFingerprint: snapshot.artifactFingerprint))
+            } catch { break }
+        }
+        return result
+    }
+
     private static func startupProofs(source: Source, root: URL) throws -> [StartupProof] {
         guard case .pack(let binding) = source, PluginLoader.liveBinding(id: binding.id) == binding,
               let dataRoot = DataRootResolver.dataRoot(of: root),
@@ -500,7 +555,7 @@ enum ProductionWorkflowRecoveryMigration {
         let path = String(path.dropFirst("pipeline/".count))
         if [PipelineLayout.briefFile, PipelineLayout.gatesFile, PipelineLayout.lineageFile, PipelineLayout.ledgerFile,
             PipelineLayout.productionDesignFile, ResolvedProductionStyleV1.relativePath, PipelineLayout.bibleFile,
-            PipelineLayout.confirmedIdentityAdoptionsFile, PipelineLayout.bibleIdentityVariantsFile,
+            PipelineLayout.confirmedIdentityAdoptionsFile, PipelineLayout.bibleIdentityVariantsFile, PipelineLayout.bibleEntityStatesFile,
             PipelineLayout.confirmedIdentityAssetsFile, PipelineLayout.framesManifestFile, PipelineLayout.sanityReportFile,
             "bible/provenance.json", "production_design/provenance.json", PhaseDecisionLedger.filename].contains(path) { return true }
         if ["brief/", "treatment/", "storyboard/", "script/", "shot-planning/", "shotlist/", "render-review/"].contains(where: path.hasPrefix) {
@@ -513,6 +568,16 @@ enum ProductionWorkflowRecoveryMigration {
             return path.hasSuffix(".json") && !path.hasPrefix("execution/blockout/") && !path.hasPrefix("execution/resources/")
         }
         return false
+    }
+
+    /// The part of `isCanonicalPlanningMetadata` owned by Brief, Production Design, Treatment and Script.
+    private static func isPlanningThroughScript(_ path: String) -> Bool {
+        guard path.hasPrefix("pipeline/") else { return false }
+        let path = String(path.dropFirst("pipeline/".count))
+        return [PipelineLayout.briefFile, PipelineLayout.ledgerFile, PipelineLayout.productionDesignFile,
+                ResolvedProductionStyleV1.relativePath, "production_design/provenance.json",
+                PipelineLayout.confirmedIdentityAssetsFile].contains(path)
+            || ["brief/", "treatment/", "script/"].contains(where: path.hasPrefix)
     }
 
     private static func isPreparedIdentity(_ path: String) -> Bool {

@@ -822,6 +822,9 @@ enum PhaseContractResolver {
             arguments = [
                 "phase": declaredPhase == "render" ? "final" : declaredPhase,
             ]
+        // Music Video 0.6.0 declares the sketch assignment as a Storyboard writer.
+        case .assignStoryboardSketch:
+            return "storyboard"
         default:
             arguments = [:]
         }
@@ -1305,7 +1308,7 @@ enum PhaseContractRuntime {
             PhaseContractStore.remove(packID: activePack)
             throw PhaseContractError.unavailable(activePack)
         }
-        guard activePack != "musicvideo" || pack.version != HostWorkflowKey.musicvideoV2Version else {
+        guard activePack != "musicvideo" || !HostWorkflowKey.isMusicvideoV2(version: pack.version) else {
             throw PhaseContractError.registryMismatch("Music Video production requires its exact trusted project workflow")
         }
         if let loaded = PhaseContractStore.contract(packID: activePack),
@@ -1406,7 +1409,7 @@ enum PhaseContractRuntime {
     ) throws {
         guard resolved.packID == "musicvideo" else { return }
         if resolved.manifest.contractID == HostWorkflowKey.musicvideoV2Contract
-            || resolved.packVersion == HostWorkflowKey.musicvideoV2Version {
+            || HostWorkflowKey.isMusicvideoV2(version: resolved.packVersion) {
             try ProductionWorkflowV2.validate(resolved)
             return
         }
