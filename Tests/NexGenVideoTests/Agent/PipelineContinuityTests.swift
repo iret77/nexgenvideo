@@ -153,10 +153,10 @@ struct PipelineContinuityTests {
         }
         let own = ShotPlanningDraftV1.Obligation(id: "courier", kind: .characterIdentity, subject: "mara", requirement: "Same courier.", required: true)
         let first = PipelineContinuityStore.surfacingObligations([intent([own])], rows: [handedOver("shot-2")])
-        #expect(first[0].obligations.map(\.id) == ["courier", "continuity.jon", "continuity.kitchen", "continuity.parcel_torn"])
+        #expect(first[0].obligations.map(\.id) == ["courier", "continuity.mara", "continuity.jon", "continuity.kitchen", "continuity.parcel_torn"])
         let same = PipelineContinuityStore.surfacingObligations([intent([own])], rows: [opening("shot-2")])
         #expect(same[0].obligations.map(\.id) == ["courier", "continuity.mara", "continuity.kitchen", "continuity.parcel"])
-        #expect(first[0].obligations.map(\.kind) == [.characterIdentity, .characterIdentity, .locationAppearance, .stateVariant])
+        #expect(first[0].obligations.map(\.kind) == [.characterIdentity, .characterIdentity, .characterIdentity, .locationAppearance, .stateVariant])
         #expect(first[0].obligations.allSatisfy(\.required))
         #expect(PipelineContinuityStore.surfacingObligations(first, rows: [handedOver("shot-2")]) == first)
         #expect(PipelineContinuityStore.surfacingObligations([intent([], mode: .imported)], rows: [handedOver("shot-2")])[0].obligations.isEmpty)
