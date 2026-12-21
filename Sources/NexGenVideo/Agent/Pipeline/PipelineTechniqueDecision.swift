@@ -1,140 +1,61 @@
 import Foundation
 import NexGenEngine
 
-/// The prompting-technique menu (SKILL rule 4) as a bounded workflow decision of a production workflow.
 enum PipelineTechniqueDecision {
-    static let sectionID = "production_technique"
-    static let testSectionID = "technique_test"
-    /// Before the director's first answer: Project Init, and Audio Analysis until it is approved.
-    static let closedPhases: Set<String> = ["project_init", "analysis"]
-
-    struct Resolved: Equatable {
-        let technique: ProductionTechniqueV1
-        let status: ProductionTechniqueStatusV1
-        let recommended: ProductionTechniqueV1
-        let reason: String
-        let answer: ProductionTechniqueDecisionV1.Answer
-    }
-
-    /// The SKILL rule-4 menu line; returns the recommended technique, which comes first.
-    @discardableResult
-    static func validate(_ dialog: AgentDialog) throws -> ProductionTechniqueV1 {
-        let menu = Set(ProductionTechniqueV1.allCases.map(\.rawValue))
-        guard dialog.workflowDecision == .productionTechnique,
-              dialog.fileIntake == nil, dialog.textField == nil,
-              dialog.intro?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false,
-              (1...2).contains(dialog.sections.count),
-              let section = dialog.sections.first, section.id == sectionID, !section.allowsCustom,
-              case .choices(let options, let multiSelect) = section.kind, !multiSelect,
-              options.count == menu.count, Set(options.map(\.id)) == menu,
-              let recommended = options.first.flatMap({ ProductionTechniqueV1(rawValue: $0.id) }) else {
-            throw ToolError(
-                "The prompting technique dialog must contain one single-select production_technique section with exactly the options A, B and C, the recommended one first, no Other field, and the recommendation's one-sentence reason as its intro; it must not request text or a file."
-            )
-        }
-        if dialog.sections.count == 2 {
-            guard dialog.sections[1].id == testSectionID, dialog.sections[1].kind == .toggle(defaultOn: false) else {
-                throw ToolError(
-                    "The only second section of the prompting technique dialog is the technique_test toggle, off by default, for a director who is unsure."
-                )
-            }
-        }
-        return recommended
-    }
-
-    /// Resolves the dialog from its answers in the phase decision ledger.
-    static func resolve(_ dialog: AgentDialog, answers: [PhaseDecisionLedger.Answer]) throws -> Resolved {
-        let recommended = try validate(dialog)
-        guard case .choices(let options, _) = dialog.sections[0].kind,
-              let choice = answers.first(where: {
-                  $0.sectionID == sectionID && $0.optionIDs == options.map(\.id).sorted()
-              }) else {
-            throw ToolError("Choose one prompting technique before continuing.")
-        }
-        var selected = choice.selectedOptionIDs
-        if selected.isEmpty { selected = options.filter { $0.label == choice.answer }.map(\.id) }
-        guard selected.count == 1, let technique = ProductionTechniqueV1(rawValue: selected[0]) else {
-            throw ToolError("Choose one prompting technique before continuing.")
-        }
-        let test = dialog.sections.count == 2
-            && answers.first(where: { $0.sectionID == testSectionID })?.answer == "on"
-        return Resolved(
-            technique: technique,
-            status: test ? .assumed : .confirmed,
-            recommended: recommended,
-            reason: dialog.intro ?? "",
-            answer: .init(sectionID: choice.sectionID, question: choice.question, optionIDs: choice.optionIDs,
-                          selectedOptionIDs: [technique.rawValue],
-                          answer: test ? choice.answer + " · " + dialog.sections[1].label : choice.answer)
-        )
-    }
-
-    /// Whether the dialog may be presented in this phase of this project.
-    static func guardPresentation(_ dialog: AgentDialog, phase: String, dataRoot: URL) throws {
-        try validate(dialog)
-        guard try ProductionTechniqueStoreV1.offersMenu(dataRoot: dataRoot) else {
-            throw ToolError(
-                "This project runs on production knowledge 3.1.1, whose prompt shape is fixed. Do not offer a prompting technique."
-            )
-        }
-        guard !closedPhases.contains(phase) else {
-            throw ToolError(
-                "The prompting technique is decided from Brief on (in Music Video after the approved Audio Analysis), not during \(PhaseDisplay.label(phase))."
-            )
-        }
-    }
-
-    /// Treatment starts only after the project's technique is recorded.
     static func requireRecordedBeforeTreatment(dataRoot: URL) throws {
         guard TreatmentStore.versions(dataRoot: dataRoot).isEmpty,
               try ProductionTechniqueStoreV1.offersMenu(dataRoot: dataRoot),
               try ProductionTechniqueStoreV1.load(dataRoot: dataRoot) == nil else { return }
-        throw ToolError(
-            "Before the Treatment path, offer the prompting technique with show_dialog workflowDecision=production_technique and record the director's answer."
-        )
+        throw ToolError("Call record_prompt_technique from the approved Brief and Production Design before the Treatment path. Do not ask the user.")
     }
 
-    /// Records the answer the phase decision ledger holds for this dialog.
-    @discardableResult
-    static func record(
-        _ dialog: AgentDialog,
-        phase: String,
-        dataRoot: URL,
-        now: Date = Date()
-    ) throws -> ProductionTechniqueDecisionV1 {
-        try guardPresentation(dialog, phase: phase, dataRoot: dataRoot)
-        let resolved = try resolve(dialog, answers: PhaseDecisionLedger.current(phase: phase, dataRoot: dataRoot))
-        do {
-            return try ProductionTechniqueStoreV1.record(
-                technique: resolved.technique, status: resolved.status, recommended: resolved.recommended,
-                reason: resolved.reason, phase: phase, answer: resolved.answer, dataRoot: dataRoot, now: now
-            )
-        } catch let blocked as GateBlocked {
-            throw ToolError(blocked.message)
+    static func record(_ args: [String: Any], phase: String, dataRoot: URL, input: AgentMessage?) throws {
+        guard let technique = ProductionTechniqueV1(rawValue: try args.requireString("technique")) else {
+            throw ToolError("Use the pinned technique A, B or C.")
         }
+        let reason = try args.requireString("reason").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !reason.isEmpty, reason.range(of: #"[\r\n]|[.!?]\s+\S"#, options: .regularExpression) == nil else {
+            throw ToolError("Give one short sentence explaining the visual choice.")
+        }
+        let current = try ProductionTechniqueStoreV1.load(dataRoot: dataRoot)?.current
+        let answer: ProductionTechniqueDecisionV1.Answer?
+        if let direction = args.string("userDirection")?.trimmingCharacters(in: .whitespacesAndNewlines) {
+            guard current != nil, let input, input.role == .user, !direction.isEmpty,
+                  !input.hidden || input.userPresentation?.typedText != nil,
+                  AgentTranscriptProjection.authoredText(input) == direction else {
+                throw ToolError("A change needs the user's exact direction from this turn. Keep the existing technique without a new request.")
+            }
+            answer = .init(sectionID: "direction:" + input.id.uuidString, question: "Direction",
+                           optionIDs: [], selectedOptionIDs: [], answer: direction)
+        } else {
+            guard current == nil else { return }
+            answer = nil
+        }
+        try ProductionTechniqueStoreV1.record(technique: technique, status: answer == nil ? .assumed : .confirmed,
+            recommended: technique, reason: reason, phase: phase, answer: answer, dataRoot: dataRoot)
     }
 }
 
-extension PipelineAgentHarness {
-    /// Derives the technique state from the answer `recordPhaseAnswer` has just put into the ledger.
-    func recordTechniqueDecision(_ dialog: AgentDialog, editor: EditorViewModel) throws {
-        guard dialog.workflowDecision == .productionTechnique, dialog.purpose == .chatClarification,
-              let dataRoot = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return }
-        let prepared = try PipelinePhaseAccess.prepare(
-            dataRoot: dataRoot,
-            declaredPack: editor.declaredPluginName,
-            declaredBinding: editor.declaredPluginBinding,
-            declaredProductionContract: editor.declaredProductionContract
-        )
+extension ToolExecutor {
+    func recordPromptTechnique(_ editor: EditorViewModel, _ args: [String: Any],
+                               turn: AgentHostTurnReference?) async throws -> ToolResult {
+        let root = try resolveDataRoot(args, editor: editor)
+        try requirePhaseIdle(editor, dataRoot: root)
+        let prepared = try PipelinePhaseAccess.prepare(dataRoot: root, declaredPack: editor.declaredPluginName,
+            declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
+        let snapshot = try ProjectStateBuilder.buildSnapshot(dataRoot: root, order: prepared.order)
         guard let contract = prepared.contract,
               prepared.packName == "musicvideo" || contract.manifest.contractID == "core.production.v2",
-              let phase = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: prepared.order).nextPhase else {
-            throw ToolError("The prompting technique belongs to an open phase of a production workflow.")
+              let phase = snapshot.nextPhase,
+              snapshot.phases.contains(where: { $0.phase == "brief" && $0.approved }),
+              snapshot.phases.contains(where: { $0.phase == "production_design" && $0.approved }) else {
+            throw ToolError("Record the technique in an open production phase after Brief and Production Design approval.")
         }
-        let before = try ProductionTechniqueStoreV1.load(dataRoot: dataRoot)
-        try PipelineTechniqueDecision.record(dialog, phase: phase, dataRoot: dataRoot)
-        guard try ProductionTechniqueStoreV1.load(dataRoot: dataRoot) != before else { return }
-        if let key = editor.openWorkingCopyKey { try ProjectWorkingCopy.markDirty(key: key) }
-        editor.onPipelineChanged?()
+        try PipelinePhaseAccess.requireCurrentPhaseAndIntake(phase, dataRoot: root, prepared: prepared)
+        let input = turn.flatMap { reference in editor.agentService.messages.first { $0.id == reference.inputMessageID } }
+        try PipelineTechniqueDecision.record(args, phase: phase, dataRoot: root, input: input)
+        let context = try ProductionTechniqueContext.prompt(dataRoot: root, phase: phase)
+        await editor.refreshEngineState()
+        return .ok(context ?? "Technique recorded.")
     }
 }

@@ -1328,7 +1328,15 @@ struct WorkflowToolsTests {
         let refused = await h.runRaw("set_gate_state", args: ["project_dir": dir, "phase": "brief", "state": "needs_revision", "notes": "redo"])
         #expect(refused.isError)
         #expect(try Data(contentsOf: gatesURL) == before)
-        let pending = await h.runRaw("rewind", args: ["project_dir": dir, "target_phase": "brief", "reason": "Change the creative direction"])
+        for reason in ["Missing location_view_request.", "Show wide.dawn."] {
+            let invalid = await h.runRaw("rewind", args: ["project_dir": dir, "target_phase": "brief",
+                "change": "Focus on the singer.", "reason": reason])
+            #expect(invalid.isError && invalid.turnDisposition == .continueTurn)
+            #expect(ToolHarness.textOf(invalid).contains("Rewrite rewind.reason"))
+            #expect(h.editor.agentService.pendingGateApproval == nil)
+        }
+        let pending = await h.runRaw("rewind", args: ["project_dir": dir, "target_phase": "brief",
+            "change": "Focus on the singer.", "reason": "Her return needs a clearer setup."])
         #expect(!pending.isError)
         #expect(pending.turnDisposition == .suspendTurn)
         #expect(try Data(contentsOf: gatesURL) == before)
@@ -1345,7 +1353,7 @@ struct WorkflowToolsTests {
         h.editor.onPipelineChanged = {
             rewindMarkedProjectChanged = true
         }
-        let rewound = try await h.runGateOK("rewind", args: ["project_dir": dir, "target_phase": "brief", "reason": "Revise the creative brief"]) as? [String: Any]
+        let rewound = try await h.runGateOK("rewind", args: ["project_dir": dir, "target_phase": "brief", "change": "Focus on the singer.", "reason": "Revise the creative brief"]) as? [String: Any]
         #expect(rewound?["target"] as? String == "brief")
         #expect(rewindMarkedProjectChanged)
         let reset = try #require(rewound?["reset_phases"] as? [String])
@@ -1592,7 +1600,8 @@ struct WorkflowToolsTests {
         let rewindBlocked = await h.runRaw("rewind", args: [
             "project_dir": dataRoot.path,
             "target_phase": "project_init",
-            "reason": "Revise the project setup",
+            "change": "Use a wider frame.",
+            "reason": "The scene needs more space.",
         ])
         #expect(rewindBlocked.isError)
         #expect(
@@ -2236,7 +2245,8 @@ struct WorkflowToolsTests {
         let result = await h.runRaw("rewind", args: [
             "project_dir": workingDataRoot.path,
             "target_phase": "project_init",
-            "reason": "Revise the project setup",
+            "change": "Use a wider frame.",
+            "reason": "The scene needs more space.",
         ])
 
         #expect(result.isError)
@@ -2253,7 +2263,8 @@ struct WorkflowToolsTests {
         let mismatch = await h.runRaw("rewind", args: [
             "project_dir": workingDataRoot.path,
             "target_phase": "project_init",
-            "reason": "Revise the project setup",
+            "change": "Use a wider frame.",
+            "reason": "The scene needs more space.",
         ])
         #expect(mismatch.isError)
         #expect(ToolHarness.textOf(mismatch).contains("musicvideo"))
@@ -2294,7 +2305,8 @@ struct WorkflowToolsTests {
         let agentResult = await h.runRaw("rewind", args: [
             "project_dir": workingDataRoot.path,
             "target_phase": "project_init",
-            "reason": "Revise the project setup",
+            "change": "Use a wider frame.",
+            "reason": "The scene needs more space.",
         ])
         #expect(agentResult.isError)
         #expect(try Data(contentsOf: gatesURL) == gatesBefore)
@@ -2393,7 +2405,8 @@ struct WorkflowToolsTests {
         let agentResult = await h.runRaw("rewind", args: [
             "project_dir": workingDataRoot.path,
             "target_phase": "project_init",
-            "reason": "Revise the project setup",
+            "change": "Use a wider frame.",
+            "reason": "The scene needs more space.",
         ])
         #expect(agentResult.isError)
         #expect(ToolHarness.textOf(agentResult).contains("isn't the pack code active"))

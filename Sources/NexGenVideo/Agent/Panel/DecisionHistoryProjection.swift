@@ -1,4 +1,5 @@
 import Foundation
+import NexGenEngine
 
 struct DecisionHistoryProjection {
     struct Answer: Identifiable {
@@ -8,6 +9,7 @@ struct DecisionHistoryProjection {
         var values: [String]
         var userText: String?
         let scope: String?
+        var reason: String? = nil
         var recordedDetail: String? = nil
         var history: [String] = []
         var userNotes: [String] = []
@@ -20,7 +22,7 @@ struct DecisionHistoryProjection {
 
     let answers: [Answer]
 
-    init(messages: [AgentMessage]) {
+    init(messages: [AgentMessage], techniques: [ProductionTechniqueDecisionV1] = []) {
         var answers: [Answer] = []
         var seenStates: Set<UUID> = []
         func append(_ answer: Answer, replace: Bool) {
@@ -107,6 +109,11 @@ struct DecisionHistoryProjection {
                 append(Answer(id: state.id.uuidString, phase: state.phase, label: String(localized: "Decision"),
                     values: [value], scope: nil), replace: false)
             }
+        }
+        for decision in techniques {
+            let label = decision.status == .assumed ? String(localized: "Automatic prompt choice") : String(localized: "Confirmed prompt choice")
+            append(Answer(id: "technique-\(decision.sequence)", phase: decision.phase, label: label,
+                          values: [decision.technique.title], scope: nil, reason: decision.reason), replace: false)
         }
         self.answers = answers
     }

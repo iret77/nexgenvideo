@@ -862,7 +862,6 @@ final class AgentService {
                 var answered = result
                 answered.selectedOptionIDs = selectedOptionIDs
                 try editor.pipelineAgentHarness.recordPhaseAnswer(dialog, result: answered, editor: editor)
-                try editor.pipelineAgentHarness.recordTechniqueDecision(dialog, editor: editor)
             } catch {
                 dialogSubmissionError = error.localizedDescription
                 return
@@ -3183,8 +3182,8 @@ final class AgentService {
                                 kind: .reviewChangedSource)
             }
         }
-        if approval.isRewind && approval.rewindReason == nil {
-            throw ToolError("State the concrete reason for reopening this phase before asking the user.")
+        if approval.isRewind && approval.reopen == nil {
+            throw ToolError("State the proposed change and reason for reopening this phase in plain language.")
         }
         if let root = approval.dataRoot, !approval.isRewind,
            approvalWasPostponed(phase: approval.phase, dataRoot: root) {

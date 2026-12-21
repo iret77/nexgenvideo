@@ -463,8 +463,7 @@ enum PromptComposer {
         return try ProductionTechniqueStoreV1.requireForCompile(dataRoot: root)
     }
 
-    /// The technique a video prompt compiles in: the recorded one, or a candidate for the director's
-    /// draft-batch test, which exists only while the recorded technique is ASSUMED.
+    /// Only a legacy answer explicitly requested a candidate comparison.
     static func projectionTechnique(
         projectDir: URL?,
         candidate: ProductionTechniqueV1?
@@ -472,9 +471,10 @@ enum PromptComposer {
         let recorded = try promptTechnique(projectDir: projectDir)
         guard let candidate else { return recorded }
         guard let projectDir, let root = DataRootResolver.dataRoot(of: projectDir),
-              try ProductionTechniqueStoreV1.load(dataRoot: root)?.current?.status == .assumed else {
+              let current = try ProductionTechniqueStoreV1.load(dataRoot: root)?.current,
+              current.status == .assumed, current.answer != nil else {
             throw ComposeError.lintBlocked(code: "TECHNIQUE_CANDIDATE_NOT_ASSUMED",
-                message: "A technique candidate compiles only while the project's technique is ASSUMED, for the director's draft-batch test.")
+                message: "Candidate comparisons require an existing director test request. Omit techniqueCandidate to compile with the recorded technique.")
         }
         return candidate
     }

@@ -32,6 +32,18 @@ struct ChatSessionStoreTests {
         #expect(session.decision == nil)
     }
 
+    @Test("A pending technique menu from an earlier build retires without losing the chat")
+    func retiresLegacyTechniqueMenu() throws {
+        let json = """
+        {"id":"\(UUID().uuidString)","title":"Treatment","updatedAt":"2026-01-01T00:00:00Z",
+         "messages":[{"id":"\(UUID().uuidString)","role":"assistant","blocks":[]}],
+         "decision":{"dialog":{"workflowDecision":"production_technique"}}}
+        """
+        let session = try decoder.decode(ChatSession.self, from: Data(json.utf8))
+        #expect(session.decision == nil)
+        #expect(session.messages.count == 1)
+    }
+
     @Test("Reopening a project restores its latest open answer without starting a new conversation")
     @MainActor
     func latestAnswerSurvivesReopen() throws {

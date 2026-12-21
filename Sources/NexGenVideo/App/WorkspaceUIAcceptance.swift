@@ -3977,8 +3977,8 @@ extension WorkspaceUIAcceptance {
                     lineageSHA256: FileDigest.sha256(of: PipelineLayout.url(PipelineLayout.lineageFile, in: root)), phase: phase)
             }
             if operation == "approve" { service.recordUserDirection() }
-            let reason = operation == "rewind" ? "Revise the approved storyboard composition." : nil
-            _ = try service.requestGateApproval(GateApproval(phase: phase, notes: reason, dataRoot: root, action: action,
+            let reopen = operation == "rewind" ? try PhaseReopenRequest(change: "Widen the opening shot.", reason: "The doorway is out of frame.") : nil
+            _ = try service.requestGateApproval(GateApproval(phase: phase, reopen: reopen, dataRoot: root, action: action,
                 declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
                 declaredProductionContract: editor.declaredProductionContract, artifactFingerprint: fingerprint))
             editor.selectProductionPhase(phase)

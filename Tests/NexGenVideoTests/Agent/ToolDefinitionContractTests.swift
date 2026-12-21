@@ -16,6 +16,18 @@ struct ToolDefinitionContractTests {
         #expect(tool.description.contains("refuses weak or ambiguous repeated matches"))
     }
 
+    @Test("Reopen requires both short explanations and reserves consequences for the host")
+    func rewindSchema() throws {
+        let tool = try #require(ToolDefinitions.all.first { $0.name == .rewind })
+        let properties = try #require(tool.inputSchema["properties"] as? [String: [String: Any]])
+        #expect(Set(tool.inputSchema["required"] as? [String] ?? []) == ["target_phase", "change", "reason"])
+        for field in ["change", "reason"] {
+            #expect(properties[field]?["minLength"] as? Int == 1)
+            #expect(properties[field]?["maxLength"] as? Int == 100)
+        }
+        #expect(properties["consequence"] == nil)
+    }
+
     @Test("every object schema is closed or an explicitly typed dynamic map")
     func objectSchemasAreClosed() {
         let dynamicMaps: [String: String] = [
@@ -144,7 +156,7 @@ struct ToolDefinitionContractTests {
         ])
         #expect(
             ToolHarness.textOf(badWorkflowDecision)
-                .contains("expected one of analysis_tempo, analysis_interpretation_review, analysis_track_replacement, treatment_path, treatment_variant, storyboard_mode, storyboard_input, production_technique")
+                .contains("expected one of analysis_tempo, analysis_interpretation_review, analysis_track_replacement, treatment_path, treatment_variant, storyboard_mode, storyboard_input")
         )
 
         let longChoiceLabel = String(
@@ -558,7 +570,7 @@ struct ToolDefinitionContractTests {
             .writeAnalysisInterpretation, .writeBrief, .writeProductionDesign,
             .writeTreatment, .writeStoryboard, .writeBible, .writeShotlist,
             .writePhaseExtension, .nextRenderShot,
-            .cropToAspect, .assembleTimeline, .runSanity, .recordStoryVariants,
+            .cropToAspect, .assembleTimeline, .runSanity, .recordStoryVariants, .recordPromptTechnique,
         ]
 
         #expect(Set(ToolName.allCases.filter(\.isDurableWrite)) == expected)

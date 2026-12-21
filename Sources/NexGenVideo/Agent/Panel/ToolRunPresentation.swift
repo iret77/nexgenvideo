@@ -90,6 +90,7 @@ enum ToolRunPresentation {
         "show_dialog": "Asking for your direction",
         "show_blocks": "Preparing a report",
         "show_result_summary": "Summarizing the result",
+        "record_prompt_technique": "Recording prompt settings",
         "record_story_variants": "Recording story variants",
         "compile_prompt": "Compiling the prompt",
         "generate_video": "Generating video",

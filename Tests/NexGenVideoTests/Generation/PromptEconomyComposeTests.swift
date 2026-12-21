@@ -164,6 +164,15 @@ struct PromptEconomyComposeTests {
         await #expect(throws: GateBlocked.self) {
             _ = try await Self.compose(shot, home: undecided)
         }
+        let root = try #require(DataRootResolver.dataRoot(of: undecided))
+        try PipelineTechniqueDecision.record(["technique": "A", "reason": "The simple action needs no camera cues."],
+            phase: "treatment", dataRoot: root, input: nil)
+        let first = try await Self.compose(shot, home: undecided)
+        #expect(first.projection?.technique == .captionSpine)
+        #expect(first.projection?.techniqueCandidate == false)
+        await #expect(throws: PromptComposer.ComposeError.self) {
+            _ = try await Self.compose(shot, home: undecided, techniqueCandidate: .blockStructure)
+        }
     }
 
     @Test("a technique candidate compiles only while the technique is ASSUMED and never counts as a production compile")

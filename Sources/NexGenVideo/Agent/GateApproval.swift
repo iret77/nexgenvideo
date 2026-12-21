@@ -51,6 +51,32 @@ struct GatePriorApproval: Equatable, Sendable {
     var text: String? = nil
 }
 
+struct PhaseReopenRequest: Equatable, Sendable {
+    static let maxLength = 100
+    let change: String
+    let reason: String
+
+    init(change: String, reason: String) throws {
+        self.change = try Self.sentence(change, field: "change")
+        self.reason = try Self.sentence(reason, field: "reason")
+    }
+
+    private static func sentence(_ value: String, field: String) throws -> String {
+        let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let identifiers = [
+            #"[_/\\`\r\n]|[\p{L}\d]\.\p{L}|\p{L}\.\d"#,
+            #"(?i)\b(?:[a-z]{1,4}|beat|shot|step|scene|phase|version|rev|revision|artifact)[-:#]?\d+[\p{L}\d-]*\b"#,
+            #"(?i)\b(?:step|beat|phase|version|revision|rev|artifact|v)\s*[-:#]?\s*\d+|#\d+"#,
+            #"(?i)\b(?:artifacts?|schema|yaml|json|sha256)\b"#,
+        ]
+        guard text.count <= maxLength, text.contains(where: { $0.isLetter }),
+              !identifiers.contains(where: { text.range(of: $0, options: .regularExpression) != nil }) else {
+            throw ToolError("Rewrite rewind.\(field) in plain language in at most \(maxLength) characters. Omit internal IDs, keys, file names and versions. Call rewind again.")
+        }
+        return text.last.map { ".!?。！？".contains($0) } == true ? text : text + "."
+    }
+}
+
 /// A durable user decision that outlives the requesting gate tool call.
 struct GateApproval: Identifiable, Equatable, Sendable {
     enum PriorComparison: Equatable, Sendable {
@@ -84,6 +110,7 @@ struct GateApproval: Identifiable, Equatable, Sendable {
     let phaseLabel: String
     /// The notes the agent proposed to attach on approval, if any.
     let notes: String?
+    let reopen: PhaseReopenRequest?
     let dataRoot: URL?
     let action: Action
     let declaredPack: String?
@@ -104,6 +131,7 @@ struct GateApproval: Identifiable, Equatable, Sendable {
     init(
         phase: String,
         notes: String? = nil,
+        reopen: PhaseReopenRequest? = nil,
         dataRoot: URL? = nil,
         action: Action = .approve,
         declaredPack: String? = nil,
@@ -121,7 +149,8 @@ struct GateApproval: Identifiable, Equatable, Sendable {
         self.artifactFingerprint = artifactFingerprint
         self.phase = phase
         self.phaseLabel = PhaseDisplay.label(phase)
-        self.notes = notes
+        self.reopen = reopen
+        self.notes = reopen.map { $0.change + " " + $0.reason } ?? notes
         self.dataRoot = dataRoot
         self.action = action
         self.declaredPack = declaredPack
@@ -151,10 +180,10 @@ struct GateApproval: Identifiable, Equatable, Sendable {
 
     var decisionTitle: String { isRewind ? "Reopen \(phaseLabel)" : "Approve \(versionedPhaseLabel)" }
 
-    /// The AI's stated reason for a rewind; a rewind without one is refused before it reaches the user.
-    var rewindReason: String? {
-        guard isRewind, let notes = notes?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty else { return nil }
-        return notes
+    var reopenSummary: String? {
+        guard isRewind, let reopen else { return nil }
+        let phases = (resetPhases ?? [phase]).map(PhaseDisplay.label).joined(separator: ", ")
+        return String(localized: "\(reopen.change) \(reopen.reason) Choose Reopen to allow changes. You’ll approve \(phases) again. Nothing generated is lost. Choose Keep \(phaseLabel) to leave all approvals in place.")
     }
 
     var priorComparison: PriorComparison? {
@@ -168,6 +197,7 @@ struct GateApproval: Identifiable, Equatable, Sendable {
         var scoped = GateApproval(
             phase: phase,
             notes: notes,
+            reopen: reopen,
             dataRoot: dataRoot,
             action: action,
             declaredPack: declaredPack,
@@ -220,6 +250,7 @@ struct GateApproval: Identifiable, Equatable, Sendable {
         artifactFingerprint == other.artifactFingerprint
             && phase == other.phase
             && notes == other.notes
+            && reopen == other.reopen
             && dataRoot == other.dataRoot
             && action == other.action
             && declaredPack == other.declaredPack
