@@ -31,6 +31,20 @@ struct ProductionKnowledgeArchiveTests {
         #expect(try EngineProductionKnowledgeResourcesV1.loadArchive(revision: .v3_1_1)?.sourceVersion == nil)
     }
 
+    @Test("the 3.8.2 archive serves its own procedures, techniques and loading map")
+    func archiveOf382() throws {
+        let archive = try #require(try EngineProductionKnowledgeResourcesV1.loadArchive(revision: .v3_8_2))
+        #expect(archive.sourceCommit == "d2b403dd01d8ebe5d51b25cffb836dbc404aa806")
+        #expect(archive.records.count == 1414)
+        #expect(try archive.read("W10").record.text.contains("Stage 3 route test, before asset orders"))
+        #expect(try archive.read("W5").record.text.contains("Sequence fit for all shots"))
+        for technique in ["A", "B"] {
+            #expect(try !archive.readTechnique(technique).isEmpty, "\(technique)")
+        }
+        let medium = try #require(archive.records.first { $0.kind == "medium-row" })
+        #expect(try archive.readTechnique("C", mediumID: medium.id).contains { $0.record.id == medium.id })
+    }
+
     @Test("technique reads use the 3.6.0 shared lint units, never the 3.4 ones")
     func blockPlanReadsSharedChecksWithoutCaptionSpineForm() throws {
         let archive = try archive()

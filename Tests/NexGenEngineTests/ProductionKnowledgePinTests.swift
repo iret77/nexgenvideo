@@ -97,9 +97,22 @@ struct ProductionKnowledgePinTests {
         #expect(legacy.library(id: "film-production-agent-models") == nil)
     }
 
-    @Test("every registered consumer validates against the 3.6.0 catalog")
-    func consumersValidate() throws {
-        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .v3_6_0)
+    @Test("the 3.8.2 catalog adds the direction examples and cites its own commit")
+    func catalogOf382() throws {
+        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .v3_8_2)
+        let source = catalog.libraries.filter {
+            $0.id.rawValue.hasPrefix(EngineProductionKnowledgeResourcesV1.sourceLibraryPrefix)
+        }
+        #expect(source.count == 22)
+        #expect(source.flatMap(\.entries).count == 367)
+        #expect(source.allSatisfy { $0.provenance.sourceCommit == "d2b403dd01d8ebe5d51b25cffb836dbc404aa806" })
+        #expect(catalog.library(id: "film-production-direction-examples") != nil)
+    }
+
+    @Test("every registered consumer validates against the pinned catalogs",
+          arguments: [ProductionKnowledgeRevisionV1.v3_6_0, .v3_8_2])
+    func consumersValidate(revision: ProductionKnowledgeRevisionV1) throws {
+        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: revision)
 
         let musicvideo = PackRegistry()
         musicvideo.load(MusicvideoPack())
