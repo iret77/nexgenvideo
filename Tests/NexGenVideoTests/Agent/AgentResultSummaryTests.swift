@@ -155,6 +155,10 @@ struct AgentResultSummaryTests {
         ("Irregular ~0–8.5 s, ~183 s", "Irregular ~0:00–0:09, ~3:03"),
         ("2.5 s per shot", "2.5 s per shot"),
         ("1980s look", "1980s look"),
+        ("Refrain 2 – 110,96 s", "Refrain 2 – 1:51"),
+        ("Refrain 2–110,96 s", "Refrain 2–110,96 s"),
+        ("12.5 – 34.2 s", "0:13 – 0:34"),
+        ("99999999999999999999 s", "99999999999999999999 s"),
         ("3:03", "3:03"),
     ])
     func timesReadAsClock(raw: String, shown: String) throws {
@@ -191,7 +195,19 @@ struct AgentResultSummaryTests {
         #expect(ToolHarness.textOf(refused).contains("show_result_summary.facts[0].value shows the internal detail"))
     }
 
+    @Test("a note is refused even beside a name or a plain tempo", arguments: [
+        ("tempo", "112 BPM", "× 0.5"), ("tempo", "112 BPM", "x2"), ("audio", "song.wav", "aus analysis/song.json"),
+    ])
+    func internalNotesAreRefused(kind: String, value: String, note: String) async {
+        let harness = ToolHarness()
+        let refused = await harness.runRaw("show_result_summary",
+            args: Self.args(["facts": [Self.fact(["kind": kind, "label": "Finding", "value": value, "note": note])]]))
+        #expect(refused.isError)
+        #expect(ToolHarness.textOf(refused).contains("show_result_summary.facts[0].note shows the internal detail"))
+    }
+
     @Test("plain analysis facts pass the tool", arguments: [
+        ("structure", "4 × 8 Takte bei 112 BPM"), ("audio", "4x4 120 BPM.wav"), ("tempo", "112 BPM, max 2 changes"),
         ("tempo", "112 BPM"), ("structure", "8 sections, names are estimates"), ("note", "Irregular bars around 0:14–0:19"),
         ("file", "treatment/v1.md"),
     ])

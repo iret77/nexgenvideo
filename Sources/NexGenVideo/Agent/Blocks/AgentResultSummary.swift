@@ -52,13 +52,13 @@ struct AgentResultSummary: Equatable, Sendable {
             let path = "\(toolName).facts[\(index)]"
             try allowKeys(fact, ["kind", "label", "value", "state", "note"], path: path)
             let kind = try value(FactKind.self, fact["kind"], path: "\(path).kind")
-            let plain = { (text: String) in AgentFactWording.kindUsesClockTimes(kind) ? AgentFactWording.clockTimes(text) : text }
+            let shown = try text(fact["value"], path: "\(path).value", maxLength: maxValueLength)
             return Fact(
                 kind: kind,
                 label: try text(fact["label"], path: "\(path).label", maxLength: maxLabelLength),
-                value: plain(try text(fact["value"], path: "\(path).value", maxLength: maxValueLength)),
+                value: AgentFactWording.isName("value", kind: kind) ? shown : AgentFactWording.clockTimes(shown),
                 state: try value(FactState.self, fact["state"], path: "\(path).state"),
-                note: try fact["note"].map { plain(try text($0, path: "\(path).note", maxLength: maxNoteLength)) }
+                note: try fact["note"].map { AgentFactWording.clockTimes(try text($0, path: "\(path).note", maxLength: maxNoteLength)) }
             )
         }
         return AgentResultSummary(title: title, outcome: outcome, facts: facts)
@@ -68,7 +68,7 @@ struct AgentResultSummary: Equatable, Sendable {
     func requirePlainWording() throws {
         for (index, fact) in facts.enumerated() {
             for (field, text) in [("label", fact.label), ("value", fact.value), ("note", fact.note ?? "")] {
-                guard let detail = AgentFactWording.internalDetail(in: text, kind: fact.kind) else { continue }
+                guard let detail = AgentFactWording.internalDetail(in: text, field: field, kind: fact.kind) else { continue }
                 throw ToolError("\(Self.toolName).facts[\(index)].\(field) shows the internal detail '\(detail)'. "
                     + "Say in plain words what the finding means for the video; technical detail belongs in your closing message.")
             }
