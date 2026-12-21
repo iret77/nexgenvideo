@@ -297,9 +297,9 @@ Never hand-edit or rewrite the measured analysis artifact.
   Missing supplied lyrics alone does not establish an instrumental track.
   Failed or unavailable recognition remains an explicit uncertainty, not silence.
 - `needs_review` structure → stop before interpretation; labels and prose cannot
-  repair a missing bar grid or acoustic evidence. Report the persisted detail
-  and stage diagnostics. Re-run only after the relevant input or failed analysis
+  repair a missing bar grid or acoustic evidence. Report the `user_text` of the
+  structure and stage diagnostics. Re-run only after the relevant input or failed analysis
   stage has changed.
 - `review_required` structure → interpret provisionally, surface every
-  single-detector boundary and the resolution detail, then let the user's
+  single-detector boundary time as m:ss and the structure's `user_text`, then let the user's
   explicit approval decide whether to continue or re-analyze.

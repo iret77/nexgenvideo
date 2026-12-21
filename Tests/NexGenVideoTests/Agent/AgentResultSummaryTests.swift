@@ -117,14 +117,17 @@ struct AgentResultSummaryTests {
     }
 
     @Test("numbers inside free text stay exactly as written", arguments: [
-        ("file", "Take 60 s.wav"), ("audio", "Take 60 s.wav"), ("structure", "Refrain 2–111 s, 120 BPM (240 × 0.5)"),
+        ("file", "Take 60 s.wav"), ("audio", "Take 60 s.wav"), ("file", "Take_60_s.wav"), ("file", "audio/Take_60_s.wav"),
+        ("structure", "Refrain 2–111 s, 120 BPM (240 × 0.5)"),
     ])
     func freeTextIsUntouched(kind: String, value: String) throws {
         let fact = try #require(try AgentResultSummary.parse(Self.args(["facts": [
-            Self.fact(["kind": kind, "value": value]),
+            Self.fact(["kind": kind, "label": "take_60", "value": value, "note": "from take_60"]),
         ]])).facts.first)
         #expect(fact.value == value)
         #expect(fact.displayValue == value)
+        #expect(fact.displayLabel == "take_60")
+        #expect(fact.displayNote == "from take_60")
     }
 
     @Test("the analysis result hands the agent plain wording and leaves out the dormant system analyzer")
