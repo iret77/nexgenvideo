@@ -1183,7 +1183,7 @@ extension ToolExecutor {
             !existing.get($0).approved
         }
         guard !existing.get(phase).approved else {
-            throw ToolError("Changing an approved phase requires rewind with a concrete reason and a user revision decision. A technical repair is not permission to reset approvals.")
+            throw ToolError("Changing an approved phase requires rewind with a concrete change, reason and a user revision decision. A technical repair is not permission to reset approvals.")
         }
         guard current == phase else {
             throw ToolError(
@@ -1441,9 +1441,7 @@ extension ToolExecutor {
     ) throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
         let target = try args.requireString("target_phase")
-        guard let reason = args.string("reason")?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty else {
-            throw ToolError("rewind was not shown to the user: `reason` is required. State the concrete content change in \(target) and why it is needed, then call rewind again.")
-        }
+        let reopen = try PhaseReopenRequest(change: args.requireString("change"), reason: args.requireString("reason"))
         let declaration = try mutationPackDeclaration(editor, dataRoot: root)
         try requirePhaseIdle(editor, dataRoot: root)
         _ = try ProjectPackGate.requireLiveMutation(projectURL: FrameInventory.projectHome(of: root),
@@ -1471,7 +1469,7 @@ extension ToolExecutor {
         }
         let hash = try FileDigest.sha256(of: PipelineLayout.url(PipelineLayout.gatesFile, in: root))
         let request = try editor.agentService.requestGateApproval(GateApproval(
-            phase: target, notes: reason, dataRoot: root,
+            phase: target, reopen: reopen, dataRoot: root,
             action: .rewind(gatesSHA256: hash, phases: affected),
             declaredPack: declaration.packName, declaredBinding: declaration.binding,
             declaredProductionContract: declaration.productionContract,

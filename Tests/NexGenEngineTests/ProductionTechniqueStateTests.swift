@@ -64,7 +64,7 @@ struct ProductionTechniqueStateTests {
 
         let reloaded = try #require(try ProductionTechniqueStoreV1.load(dataRoot: root))
         #expect(reloaded.current?.technique == .blockStructure)
-        #expect(reloaded.current?.answer.selectedOptionIDs == ["B"])
+        #expect(reloaded.current?.answer?.selectedOptionIDs == ["B"])
         #expect(try ProductionTechniqueStoreV1.requireForCompile(dataRoot: root) == .blockStructure)
     }
 
@@ -96,6 +96,27 @@ struct ProductionTechniqueStateTests {
         let lineage = try #require(try ProductionTechniqueStoreV1.load(dataRoot: root)).decisions
         #expect(lineage.map(\.technique) == [.captionSpine, .captionSpine, .masterStyleBlock])
         #expect(lineage.map(\.status) == [.assumed, .confirmed, .confirmed])
+    }
+
+    @Test("v1 decodes an absent answer only for the initial recommendation")
+    func missingAnswer() throws {
+        let root = try dataRoot(pinned: .v3_6_0)
+        let url = ProductionTechniqueStoreV1.url(dataRoot: root)
+        let json = """
+        {"schema":"production-technique/v1","knowledgeRevision":"3.6.0",
+         "sourceCommit":"46a02f2038df1944ff58ff435fb406010f76b3e8",
+         "decisions":[{"sequence":1,"technique":"C","recommended":"C","status":"ASSUMED",
+           "reason":"The painted surface needs consistent motion.","phase":"treatment",
+           "recordedAt":"2026-11-30T00:53:20Z","changesTechnique":false}]}
+        """
+        try Data(json.utf8).write(to: url)
+        let current = try #require(try ProductionTechniqueStoreV1.load(dataRoot: root)?.current)
+        #expect(current.answer == nil && current.technique == .masterStyleBlock)
+        for invalid in [json.replacingOccurrences(of: "ASSUMED", with: "confirmed"),
+                        json.replacingOccurrences(of: #""recommended":"C""#, with: #""recommended":"B""#)] {
+            try Data(invalid.utf8).write(to: url)
+            #expect(throws: ProductionKnowledgeErrorV1.self) { try ProductionTechniqueStoreV1.load(dataRoot: root) }
+        }
     }
 
     @Test("a technique cannot drift outside its recorded lineage or its knowledge pin")

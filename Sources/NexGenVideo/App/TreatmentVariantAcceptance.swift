@@ -11,10 +11,9 @@ enum TreatmentVariantAcceptance {
         try await driver.wait("Treatment workspace before variants", seconds: 30) {
             editor.projectState?.nextPhaseName == "treatment" && editor.cockpitTab == .treatment && !service.isStreaming
         }
-        // A project pinned to knowledge with the technique menu starts Treatment only after the director's answer.
         if try ProductionTechniqueStoreV1.offersMenu(dataRoot: context.dataRoot),
            try ProductionTechniqueStoreV1.load(dataRoot: context.dataRoot) == nil {
-            try await chooseTechnique(context: context, driver: driver)
+            try await recordTechnique(context: context, driver: driver)
         }
         try await present(pathDialog, context: context)
         guard let path = service.pendingDialog, path.workflowDecision == .treatmentPath else {
@@ -76,44 +75,35 @@ enum TreatmentVariantAcceptance {
         ])
     }
 
-    /// The director takes the recommended technique from the actual menu, without the unsure test.
-    private static func chooseTechnique(context: ProductionPlanningAcceptanceFixture.Context,
+    private static func recordTechnique(context: ProductionPlanningAcceptanceFixture.Context,
                                         driver: ProductionVisualSourcesDriver) async throws {
         let service = context.editor.agentService
-        let window = driver.window
-        let recommended = techniqueMenu[0]
-        let choices = techniqueMenu.map { "agent.dialog.choice." + PipelineTechniqueDecision.sectionID + "." + $0.rawValue }
-        try await present(techniqueDialog, context: context)
-        try await driver.wait("prompting technique menu visible") {
-            driver.text("agent.dialog.title", in: window) == techniqueTitle
-                && choices.allSatisfy { driver.text($0, in: window) != nil }
+        let reason = "Separate camera, lighting and color instructions keep the chosen look consistent."
+        let count = service.messages.count
+        _ = try await ProductionPlanningAcceptanceFixture.run("record_prompt_technique",
+            args: ["technique": "B", "reason": reason], in: context)
+        guard service.pendingDialog == nil, service.messages.count == count,
+              let state = try ProductionTechniqueStoreV1.load(dataRoot: context.dataRoot), let decision = state.current,
+              state.decisions.count == 1, decision.technique == .blockStructure, decision.status == .assumed,
+              decision.recommended == .blockStructure, decision.phase == "treatment", decision.reason == reason,
+              decision.answer == nil else {
+            throw GateBlocked("Treatment did not record the recommendation without a dialog.")
         }
-        guard let shown = service.pendingDialog, shown.workflowDecision == .productionTechnique,
-              let section = shown.sections.first, section.id == PipelineTechniqueDecision.sectionID,
-              case .choices(let options, _) = section.kind, options.map(\.id) == techniqueMenu.map(\.rawValue) else {
-            throw GateBlocked("The prompting technique menu was not presented with the recommended technique first.")
+        let editor = context.editor
+        let previous = editor.showsAgentActivity
+        defer { editor.showsAgentActivity = previous }
+        editor.showsAgentActivity = true
+        try await driver.click("agent.decisions", in: driver.window)
+        let row = "agent.decision.answer.technique-1"
+        try await driver.wait("automatic choice in Decisions") {
+            driver.text(row + ".value", in: driver.window) == "Block structure"
+                && driver.text(row + ".note", in: driver.window) == reason
         }
-        guard choices.allSatisfy({ driver.text($0, in: window) == "unselected" }) else {
-            throw GateBlocked("The prompting technique menu preselected a technique; it has no default.")
-        }
-        try await driver.click(choices[0], in: window)
-        try await driver.wait("recommended technique selected natively") { driver.text(choices[0], in: window) == "selected" }
-        try driver.capture("production-technique", target: window)
-        try await driver.click("agent.dialog.confirm", in: window)
-        try await driver.wait("prompting technique answered") {
-            service.dialogSubmissionError != nil
-                || (service.pendingDialog == nil && service.submittingDialogID == nil && !service.isStreaming)
-        }
-        if let error = service.dialogSubmissionError {
-            throw GateBlocked("The app refused the director's prompting technique: " + error)
-        }
-        guard let state = try ProductionTechniqueStoreV1.load(dataRoot: context.dataRoot), let decision = state.current,
-              state.decisions.count == 1, decision.technique == recommended, decision.status == .confirmed,
-              decision.recommended == recommended, decision.phase == "treatment", decision.reason == techniqueReason,
-              decision.answer.selectedOptionIDs == [recommended.rawValue] else {
-            throw GateBlocked("The director's prompting technique was not recorded as the project's confirmed technique.")
-        }
-        try driver.record("prompting technique chosen natively", fields: [
+        try await driver.reveal(row + ".note", in: driver.window)
+        try driver.visible([row + ".value", row + ".note"], in: driver.window)
+        try driver.capture("production-technique", target: driver.window)
+        try await driver.click("agent.activity", in: driver.window)
+        try driver.record("prompting technique recorded without a dialog", fields: [
             "technique": decision.technique.rawValue, "status": decision.status.rawValue,
             "recommended": decision.recommended.rawValue, "phase": decision.phase,
             "stateSHA256": try FileDigest.sha256(of: ProductionTechniqueStoreV1.url(dataRoot: context.dataRoot)),
@@ -162,20 +152,6 @@ enum TreatmentVariantAcceptance {
          "approach": "Abstract performance piece with hard side light and a single set.",
          "song_use": "The room tightens section by section and opens on the final lyric line.",
          "key_images": ["Walls closing in on a microphone", "Daylight through a split wall"]],
-    ]
-
-    // SKILL rule 4: B when a project steers many axes, as the chosen director style does; C is for medium looks, not live action.
-    private static let techniqueMenu: [ProductionTechniqueV1] = [.blockStructure, .captionSpine, .masterStyleBlock]
-    private static let techniqueReason = "The director style steers composition, camera, light, color and timing at once, so explicit per-axis blocks fit."
-    private static let techniqueTitle = "Prompting technique"
-    private static let techniqueOptions: [[String: String]] = techniqueMenu.map { ["id": $0.rawValue, "label": $0.rawValue + " — " + $0.title] }
-
-    private static let techniqueDialog: [String: Any] = [
-        "title": techniqueTitle, "workflowDecision": "production_technique", "intro": techniqueReason,
-        "sections": [["id": PipelineTechniqueDecision.sectionID, "label": "Which prompting technique should the film use?",
-                      "type": "choices", "options": techniqueOptions],
-                     ["id": PipelineTechniqueDecision.testSectionID, "label": "I'm unsure: test the candidates on one beat",
-                      "type": "toggle"]],
     ]
 
     private static let pathDialog: [String: Any] = [

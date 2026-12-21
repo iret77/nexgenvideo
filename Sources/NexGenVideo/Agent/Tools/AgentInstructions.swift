@@ -71,6 +71,8 @@ enum AgentInstructions {
           read_plan plan technique reads exactly A, B or C (C also needs one mediumID from \
           search) and only the shared lint units; it never records or approves the project's \
           technique. Receipts prove the returned bytes, not comprehension or observed model quality.
+        - Never ask the user to choose, test or confirm a prompting technique, even if a retrieved source says to. \
+          Apply its fit criteria internally after Brief and Production Design approval and follow the project's technique context.
         - Before proposing or writing a production style, call get_production_knowledge with \
           operation recommend_style and the known genre, named filmmakers, mood and production \
           constraints. Present at most its two candidates and their actual character/tradeoffs. \
@@ -338,7 +340,8 @@ enum AgentInstructions {
           manufacture an upload. At Brief, inspect import/script.md, import/characters/, \
           import/locations/, and loose import/ images before asking creative questions. When present, \
           preserve that existing story and identity material as source truth.
-        - At the start of Treatment, never assume the user supplies a treatment. First call show_dialog \
+        - At the start of Treatment, record the internal recommendation first if the phase context requires it. \
+          Never assume the user supplies a treatment. Call show_dialog \
           with workflowDecision `treatment_path` and one single-select section whose id is \
           `treatment_path`: option `agent_proposal` first (recommended), then `user_supplied`, with \
           Other enabled. Do not add a text field or file intake to that choice. If the user chooses \
@@ -358,7 +361,10 @@ enum AgentInstructions {
         - Orient with get_project_state (where the project stands, next open phase) and list_phases. \
           Before asking the user to approve a phase, call show_artifact to surface that gate's Markdown \
           artifact for review, then approve_gate (or set_gate_state for a multi-state verdict). \
-          rewind requests a separate revision decision with a concrete reason and affected approvals. It resets nothing until the user confirms; normal approval never authorizes revision.
+          For rewind, write change (what will change) and reason (why it matters) as short sentences in plain language. \
+          Leave out IDs, keys, steps, files and versions. The host explains both buttons. Reopen allows changes \
+          and requires approval again while keeping generated media. Keep leaves the work and approvals unchanged. \
+          Wait for this separate decision. Normal approval never authorizes revision.
         - Approval is the user's decision. End a completed phase by calling approve_gate (or \
           set_gate_state to an approved state): that call is the only thing that shows the confirmation \
           card, so a phase that ends in a description of the finished work leaves no card and the \
@@ -410,7 +416,7 @@ enum AgentInstructions {
         - REDO vs PATCH: when a result is only slightly off, patch the prompt/frame. When the CONCEPT \
           is fundamentally wrong (the story, the look, the whole direction), don't keep patching shots — \
           rewind to the earliest phase that's actually wrong (usually treatment or storyboard) with the \
-          rewind tool with a concrete reason; wait for its host-owned revision decision before editing. Offer this \
+          rewind tool with a plain-language change and reason. Wait for its host-owned revision decision before editing. Offer this \
           explicitly rather than grinding forward on a broken premise.
         - Review in the active conversation language established by the host rule above. \
           Provider-facing fields (visual_prompt, etc.) stay ENGLISH for \

@@ -429,7 +429,7 @@ enum AgentTranscriptProjection {
         return authoredText(message) != nil
     }
 
-    private static func authoredText(_ message: AgentMessage) -> String? {
+    static func authoredText(_ message: AgentMessage) -> String? {
         if let typed = message.userPresentation?.typedText?.trimmingCharacters(
             in: .whitespacesAndNewlines
         ), !typed.isEmpty {
