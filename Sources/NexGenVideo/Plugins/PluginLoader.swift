@@ -211,11 +211,19 @@ enum PluginLoader {
     /// `.loaded` = same version, registered, still live. `.updatePendingRestart` = a different (newer)
     /// version is on disk; using it needs a relaunch — regardless of whether the resident one registered.
     static func residentDecision(
-        diskVersion: String, residentVersion: String?, didRegister: Bool
+        diskVersion: String, residentVersion: String?, didRegister: Bool, replacement: Bool = false
     ) -> InstalledPluginRecord.State? {
         guard let residentVersion else { return nil }
-        if residentVersion != diskVersion { return .updatePendingRestart }
+        if replacement || residentVersion != diskVersion { return .updatePendingRestart }
         return didRegister ? .loaded : nil
+    }
+
+    static func replacementPending(id: String, version: String) -> Bool {
+        guard residentVersions[id] == version else { return false }
+        let destination = PluginPaths.installURL(id: id, version: version)
+        if PluginPaths.preferredBundle(for: destination).path != destination.path { return true }
+        return residentRecords[id]?.bundleURL.path == PluginPaths.installURL(id: id).path
+            && FileManager.default.fileExists(atPath: destination.path)
     }
 
     /// Scan the install directory and load every pack. Idempotent.
@@ -332,7 +340,9 @@ enum PluginLoader {
             return nil
         }
         let record = load(at: installed.url, appVersion: appVersion)
-        self.installed = self.installed.filter { $0.id != binding.id } + [record]
+        if record.incompatibility == nil {
+            self.installed = self.installed.filter { $0.id != binding.id } + [record]
+        }
         return record
     }
 
@@ -392,9 +402,24 @@ enum PluginLoader {
         if let state = residentDecision(
             diskVersion: info.version,
             residentVersion: residentVersions[info.id],
-            didRegister: loadedVersions[info.id] != nil
+            didRegister: loadedVersions[info.id] != nil,
+            replacement: replacementPending(id: info.id, version: info.version)
         ) {
             return record(info, bundleURL: bundleURL, state: state)
+        }
+
+        let destination = PluginPaths.installURL(id: info.id, version: info.version)
+        if bundleURL.path == PluginPaths.pendingURL(for: destination).path,
+           PluginPaths.preferredBundle(for: destination).path == bundleURL.path {
+            do {
+                return try PluginInstaller.placeBundle(bundleURL, at: destination) {
+                    let result = load(at: destination, appVersion: appVersion, host: host)
+                    if let reason = result.incompatibility { throw PluginInstaller.InstallError.gate(reason) }
+                    return result
+                }
+            } catch {
+                return record(info, bundleURL: bundleURL, state: .incompatible(.malformedMetadata(error.localizedDescription)))
+            }
         }
 
         guard let bundle = Bundle(url: bundleURL), bundle.load() else {

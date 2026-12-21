@@ -261,7 +261,8 @@ enum ProjectPackMigration {
         guard source.id == target.id,
               let sourceVersion = SemanticVersion(source.version),
               let targetVersion = SemanticVersion(target.version),
-              targetVersion > sourceVersion else { return nil }
+              targetVersion > sourceVersion
+                || (target.version == source.version && source.projectSchema != target.projectSchema) else { return nil }
         let kind = upgradeKind(source: source, target: target)
         if kind == .bindingOnly { return kind }
         guard targetMigratesFrom.contains(source.projectSchema),

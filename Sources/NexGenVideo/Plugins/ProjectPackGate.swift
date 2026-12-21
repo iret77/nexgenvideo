@@ -295,6 +295,15 @@ enum ProjectPackGate {
             return .missingVersion(id: binding.id, version: binding.version)
         }
         guard installed.info.projectSchema == binding.projectSchema else {
+            if let target = ProjectPackBinding(id: binding.id, version: binding.version,
+                                               projectSchema: installed.info.projectSchema),
+               installed.info.migratesFrom.contains(binding.projectSchema),
+               PluginLoader.usableInstalledInfo(for: target) != nil {
+                if !PluginLoader.isResident(binding.id) { _ = PluginLoader.activate(target) }
+                if PluginLoader.liveBinding(id: binding.id) != target || ProjectPackMigration.liveUpgradeOffer(source: binding) != nil {
+                    return .needsRestart(binding)
+                }
+            }
             return .incompatible(
                 id: binding.id,
                 reason: "Installed version \(binding.version) uses project schema "

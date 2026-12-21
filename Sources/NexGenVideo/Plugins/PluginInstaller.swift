@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 import NexGenEngine
 
@@ -61,7 +62,7 @@ enum PluginInstaller {
     ) async throws -> InstalledPluginRecord {
         if let existing = inFlight[entry.id] {
             let record = try await existing.value
-            if record.version == entry.version {
+            if record.version == entry.version, PluginPaths.matchesCatalog(entry) {
                 return record
             }
             return try await install(entry, appVersion: appVersion)
@@ -142,7 +143,7 @@ enum PluginInstaller {
         }
 
         return try installValidatedBundle(unpacked, info: info, appVersion: appVersion,
-                                          preserveVersion: false, expectedTree: expectedTree)
+                                          archiveSHA256: actual, expectedTree: expectedTree)
     }
 
     @discardableResult
@@ -171,14 +172,14 @@ enum PluginInstaller {
             throw InstallError.unpack("finish the current pack download before installing another version")
         }
         return try installValidatedBundle(staged, info: info, appVersion: appVersion,
-                                          preserveVersion: true, expectedTree: expected)
+                                          archiveSHA256: nil, expectedTree: expected)
     }
 
     private static func installValidatedBundle(
         _ unpacked: URL,
         info: PluginBundleInfo,
         appVersion: String?,
-        preserveVersion: Bool,
+        archiveSHA256: String?,
         expectedTree: String
     ) throws -> InstalledPluginRecord {
         guard PluginPaths.isValidID(info.id), PluginPaths.isValidVersion(info.version) else {
@@ -210,49 +211,38 @@ enum PluginInstaller {
             throw InstallError.unpack("the pack changed during validation; select it again")
         }
 
-        // Capture "already resident this process" BEFORE the swap. A dylib for this id can't be
-        // unloaded, so the new code can't go live until relaunch. Use RESIDENCY (was the code ever
-        // mapped in?), not registration — a pack that loaded but failed to register (a broken build)
-        // is still resident, so its update also needs a restart rather than re-showing "Damaged".
-        let alreadyLoaded = PluginLoader.isResident(info.id)
+        let resident = PluginLoader.residentVersion(id: info.id)
+        func activate(_ dest: URL) throws -> InstalledPluginRecord {
+            PluginLoader.clearRuntimeRejection(id: info.id, version: info.version)
+            if resident != nil {
+                return PluginLoader.markUpdatePendingRestart(info, bundleURL: dest)
+            }
+            guard let binding = ProjectPackBinding(id: info.id, version: info.version, projectSchema: info.projectSchema),
+                  let record = PluginLoader.activate(binding, appVersion: appVersion) else {
+                throw InstallError.unpack("the installed pack didn't reappear in the library")
+            }
+            if let reason = record.incompatibility { throw InstallError.gate(reason) }
+            return record
+        }
 
-        // All gates passed — now atomically swap the validated bundle into place.
         _ = try installDirectoryIdentities(id: info.id, create: false)
-        let existing = preserveVersion ? PluginPaths.installedBundle(id: info.id, version: info.version) : nil
-        let dest: URL
-        if let existing {
+        if archiveSHA256 == nil, let existing = PluginPaths.installedBundle(id: info.id, version: info.version) {
             try validateInstalledLocation(existing)
-            guard try localBundleFingerprint(existing) == localBundleFingerprint(unpacked) else {
+            guard try localBundleFingerprint(existing) == expectedTree else {
                 throw InstallError.versionCollision(info.version)
             }
-            dest = existing
-        } else {
-            try commitValidatedBundle(unpacked, id: info.id, version: info.version,
-                                      replaceExisting: !preserveVersion, expectedTree: expectedTree)
-            dest = PluginPaths.installURL(id: info.id, version: info.version)
-        }
-        PluginLoader.clearRuntimeRejection(
-            id: info.id,
-            version: info.version
-        )
-
-        if alreadyLoaded {
-            if existing != nil,
-               PluginLoader.liveBinding(id: info.id)?.version == info.version,
+            if PluginLoader.liveBinding(id: info.id)?.version == info.version,
                let record = PluginLoader.installed.first(where: { $0.id == info.id && $0.version == info.version }) {
                 return record
             }
-            return PluginLoader.markUpdatePendingRestart(info, bundleURL: dest)
+            return try activate(existing)
         }
 
-        guard let binding = ProjectPackBinding(
-            id: info.id,
-            version: info.version,
-            projectSchema: info.projectSchema
-        ), let record = PluginLoader.activate(binding, appVersion: appVersion) else {
-            throw InstallError.unpack("the installed pack didn't reappear in the library")
-        }
-        if let reason = record.incompatibility { throw InstallError.gate(reason) }
+        guard let record = try commitValidatedBundle(
+            unpacked, id: info.id, version: info.version, replaceExisting: archiveSHA256 != nil,
+            expectedTree: expectedTree, archiveSHA256: archiveSHA256, residentVersion: resident,
+            activate: { try activate($0) }
+        ) else { throw InstallError.unpack("the installed pack didn't reappear in the library") }
         return record
     }
 
@@ -321,7 +311,8 @@ enum PluginInstaller {
             .appendingPathComponent(id)
             .appendingPathExtension(PluginPaths.bundleExtension)
         let selected = bundleURL.standardizedFileURL
-        let allowed = [versioned, legacy].map(\.standardizedFileURL)
+        let pending = PluginPaths.pendingURL(for: versioned)
+        let allowed = [versioned, legacy, pending].map(\.standardizedFileURL)
         // Directory enumeration adds a trailing slash; URL equality treats it as a different URL.
         guard allowed.contains(where: { $0.path == selected.path }),
               isContainedInstall(selected, in: installDirectory),
@@ -340,6 +331,10 @@ enum PluginInstaller {
         }
         for target in targets {
             try FileManager.default.removeItem(at: target)
+        }
+        let receipt = PluginPaths.CatalogReceipt.url(for: versioned)
+        if isContainedInstall(receipt, in: installDirectory) {
+            try? FileManager.default.removeItem(at: receipt)
         }
         if let remaining = try? FileManager.default.contentsOfDirectory(
             at: versionDirectory,
@@ -361,6 +356,7 @@ enum PluginInstaller {
     private static func download(_ url: URL) async throws -> Data {
         do {
             var request = URLRequest(url: url)
+            request.cachePolicy = .reloadIgnoringLocalCacheData
             request.timeoutInterval = 120
             let (data, response) = try await URLSession.shared.data(for: request)
             if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
@@ -403,19 +399,24 @@ enum PluginInstaller {
         return entries.first { $0.pathExtension == PluginPaths.bundleExtension }
     }
 
-    /// Atomically place an immutable version beside every other installed version.
+    @discardableResult
     static func commitValidatedBundle(
         _ unpacked: URL,
         id: String,
         version: String,
         replaceExisting: Bool = true,
-        expectedTree: String
-    ) throws {
+        expectedTree: String,
+        archiveSHA256: String? = nil,
+        residentVersion: String? = nil,
+        activate: (URL) throws -> InstalledPluginRecord? = { _ in nil }
+    ) throws -> InstalledPluginRecord? {
         guard PluginPaths.isValidID(id), PluginPaths.isValidVersion(version) else {
             throw InstallError.unpack("the pack id or version is invalid")
         }
         let directory = PluginPaths.versionDirectory(id: id)
-        let dest = PluginPaths.installURL(id: id, version: version)
+        let destination = PluginPaths.installURL(id: id, version: version)
+        let deferReplacement = residentVersion == version && FileManager.default.fileExists(atPath: destination.path)
+        let dest = deferReplacement ? PluginPaths.pendingURL(for: destination) : destination
         let identities = try installDirectoryIdentities(id: id, create: true)
         let staging = directory
             .appendingPathComponent(".staging-\(UUID().uuidString).\(PluginPaths.bundleExtension)")
@@ -432,9 +433,22 @@ enum PluginInstaller {
             if FileManager.default.fileExists(atPath: dest.path) {
                 try validateInstalledLocation(dest)
                 guard replaceExisting else { throw InstallError.versionCollision(version) }
-                _ = try FileManager.default.replaceItemAt(dest, withItemAt: staging)
-            } else {
-                try FileManager.default.moveItem(at: staging, to: dest)
+            }
+            return try placeBundle(staging, at: dest) {
+                guard let archiveSHA256 else { return try activate(dest) }
+                guard let number = PluginPaths.CatalogReceipt.fileNumber(dest) else {
+                    throw InstallError.unpack("the installed pack didn't reappear in the library")
+                }
+                let receipt = PluginPaths.CatalogReceipt(archiveSHA256: archiveSHA256, bundleFileNumber: number)
+                let receiptURL = PluginPaths.CatalogReceipt.url(for: destination)
+                let previous = try? Data(contentsOf: receiptURL)
+                try JSONEncoder().encode(receipt).write(to: receiptURL, options: .atomic)
+                do { return try activate(dest) }
+                catch {
+                    if let previous { try previous.write(to: receiptURL, options: .atomic) }
+                    else { try FileManager.default.removeItem(at: receiptURL) }
+                    throw error
+                }
             }
         } catch {
             if (try? installDirectoryIdentities(id: id, create: false)) == identities {
@@ -442,6 +456,28 @@ enum PluginInstaller {
             }
             if let error = error as? InstallError { throw error }
             throw InstallError.unpack(error.localizedDescription)
+        }
+    }
+
+    // Keep the previous directory until the new bundle has passed runtime activation.
+    static func placeBundle<T>(_ staged: URL, at destination: URL, activate: () throws -> T) throws -> T {
+        try validateInstalledLocation(staged)
+        let replacing = FileManager.default.fileExists(atPath: destination.path)
+        if replacing { try validateInstalledLocation(destination) }
+        func move(_ source: URL, _ target: URL) throws {
+            let flags = replacing ? UInt32(RENAME_SWAP) : UInt32(RENAME_EXCL)
+            guard renameatx_np(AT_FDCWD, source.path, AT_FDCWD, target.path, flags) == 0 else {
+                throw POSIXError(.init(rawValue: errno) ?? .EIO)
+            }
+        }
+        try move(staged, destination)
+        do {
+            let result = try activate()
+            if replacing { try? FileManager.default.removeItem(at: staged) }
+            return result
+        } catch {
+            try move(destination, staged)
+            throw error
         }
     }
 

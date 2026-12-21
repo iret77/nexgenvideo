@@ -112,6 +112,39 @@ final class PluginUpdateCenter {
             : global
     }
 
+    nonisolated static func automaticUpdate(
+        for installed: InstalledPluginRecord, liveVersion: String?, catalog: [PluginCatalog.Entry],
+        appVersion: String?, matches: (PluginCatalog.Entry) -> Bool = PluginPaths.matchesCatalog
+    ) -> PluginCatalog.Entry? {
+        let version = liveVersion ?? installed.version
+        let candidates = PluginManager.selectCompatiblePerPack(
+            catalog.filter { $0.id == installed.id }, appVersion: appVersion, includeUnavailable: false
+        )
+        guard let entry = candidates.first else { return nil }
+        if entry.version == version { return matches(entry) ? nil : entry }
+        return PluginManager.newer(entry, thanInstalled: version, appVersion: appVersion)
+    }
+
+    private func waitForCheck() async {
+        if isChecking {
+            await withCheckedContinuation { continuation in
+                checkWaiters.append(continuation)
+            }
+        }
+    }
+
+    func refreshInstalledVersion(_ binding: ProjectPackBinding) async throws {
+        await waitForCheck()
+        guard PluginPaths.installedBundle(id: binding.id, version: binding.version) != nil,
+              case .success(let catalog) = await PluginCatalogService.fetch(),
+              let entry = catalog.plugins.first(where: { $0.id == binding.id && $0.version == binding.version }),
+              PluginManager.installableEntry(entry, appVersion: AppVersion.marketing) != nil,
+              !PluginPaths.matchesCatalog(entry) else { return }
+        let record = try await PluginInstaller.install(entry)
+        apply(record: record, id: binding.id)
+        NotificationCenter.default.post(name: .pluginInstallationChanged, object: binding.id)
+    }
+
     func checkAndStageUpdates() async {
         guard !isChecking else { return }
         isChecking = true
@@ -127,48 +160,20 @@ final class PluginUpdateCenter {
             return
         }
 
-        let selected = PluginManager.selectCompatiblePerPack(
-            catalog.plugins,
-            appVersion: AppVersion.marketing
-        )
         for live in PluginLoader.installed {
-            guard let candidate = selected.first(where: { $0.id == live.id }),
-                  PluginManager.newer(
-                      candidate,
-                      thanInstalled: PluginLoader.liveBinding(id: live.id)?.version
-                          ?? live.version,
-                      appVersion: AppVersion.marketing
-                  ) != nil else { continue }
+            guard let candidate = Self.automaticUpdate(
+                for: live, liveVersion: PluginLoader.liveBinding(id: live.id)?.version,
+                catalog: catalog.plugins, appVersion: AppVersion.marketing
+            ) else { continue }
             guard let target = ProjectPackBinding(
                 id: candidate.id,
                 version: candidate.version,
                 projectSchema: candidate.projectSchema
             ) else { continue }
             pendingByID[live.id] = .available(target)
-            if let existing = PluginLoader.installedInfo(
-                id: candidate.id,
-                version: candidate.version
-            ), existing.info.projectSchema == candidate.projectSchema,
-               existing.info.migratesFrom == candidate.migratesFrom,
-               PluginGate.evaluate(
-                   info: existing.info,
-                   appVersion: AppVersion.marketing
-               ) == nil,
-               PluginSignature.verify(
-                   bundleURL: existing.url,
-                   host: PluginSignature.hostSigningState()
-               ) == nil {
-                if PluginLoader.runtimeRejection(
-                    id: candidate.id,
-                    version: candidate.version
-                ) != nil {
-                    continue
-                }
-                guard let binding = ProjectPackBinding(
-                    id: candidate.id,
-                    version: candidate.version,
-                    projectSchema: existing.info.projectSchema
-                ) else { continue }
+            if PluginPaths.matchesCatalog(candidate) {
+                guard let existing = PluginLoader.usableInstalledInfo(for: target),
+                      Set(existing.info.migratesFrom) == Set(candidate.migratesFrom) else { continue }
                 if PluginLoader.isResident(live.id) {
                     apply(
                         record: PluginLoader.markUpdatePendingRestart(
@@ -177,7 +182,7 @@ final class PluginUpdateCenter {
                         ),
                         id: live.id
                     )
-                } else if let record = PluginLoader.activate(binding) {
+                } else if let record = PluginLoader.activate(target) {
                     apply(record: record, id: live.id)
                 }
                 continue
@@ -199,11 +204,7 @@ final class PluginUpdateCenter {
     }
 
     func prepareNewProject(packID: String) async -> Preparation {
-        if isChecking {
-            await withCheckedContinuation { continuation in
-                checkWaiters.append(continuation)
-            }
-        }
+        await waitForCheck()
         guard case .success(let catalog) = await PluginCatalogService.fetch() else {
             guard let live = PluginLoader.liveBinding(id: packID) else {
                 return .unavailable(
@@ -211,7 +212,7 @@ final class PluginUpdateCenter {
                 )
             }
             if let newest = PluginLoader.newestUsableInstalledInfo(id: packID),
-               newest.info.version != live.version,
+               newest.info.version != live.version || PluginLoader.replacementPending(id: packID, version: live.version),
                let binding = ProjectPackBinding(
                    id: packID,
                    version: newest.info.version,
@@ -241,7 +242,7 @@ final class PluginUpdateCenter {
             guard let entry = candidates.first else {
                 return .unavailable("No compatible version of this format pack is available.")
             }
-            if PluginPaths.installedBundle(id: packID, version: entry.version) == nil {
+            if !PluginPaths.matchesCatalog(entry) {
                 do {
                     _ = try await PluginInstaller.install(entry)
                 } catch {
@@ -284,7 +285,8 @@ final class PluginUpdateCenter {
         }
         switch Self.activationRequirement(
             live: PluginLoader.liveBinding(id: packID),
-            target: binding
+            target: binding,
+            replacementPending: PluginLoader.replacementPending(id: packID, version: binding.version)
         ) {
         case .ready:
             pendingByID.removeValue(forKey: packID)
@@ -314,8 +316,10 @@ final class PluginUpdateCenter {
 
     nonisolated static func activationRequirement(
         live: ProjectPackBinding?,
-        target: ProjectPackBinding
+        target: ProjectPackBinding,
+        replacementPending: Bool = false
     ) -> ActivationRequirement {
+        if replacementPending { return .restart }
         guard let live else { return .load }
         return live == target ? .ready : .restart
     }

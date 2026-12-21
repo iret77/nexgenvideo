@@ -691,6 +691,18 @@ final class AppState {
     /// Make sure the project's declared pack is live, offering to fetch it when it isn't. Returns
     /// false when the project must stay closed — declining is a plain choice, not an error.
     private func ensurePackAvailable(for projectURL: URL) async -> Bool {
+        if case .bound(let source) = ProjectPluginSettings.bindingResolution(projectURL: projectURL) {
+            let required = ProjectPackMigration.effectiveBinding(persisted: source, projectURL: projectURL)
+            do { try await PluginUpdateCenter.shared.refreshInstalledVersion(required) }
+            catch {
+                notify(message: "Couldn't install the “\(required.id)” format pack", informative: error.localizedDescription)
+                return false
+            }
+            if PluginLoader.replacementPending(id: required.id, version: required.version) {
+                offerProjectRestart(required: required, active: nil, projectURL: projectURL)
+                return false
+            }
+        }
         switch ProjectPackGate.evaluate(projectURL: projectURL) {
         case .satisfied:
             return true
@@ -824,8 +836,8 @@ final class AppState {
             return false
         }
         let active = PluginLoader.liveBinding(id: source.id)
-        if ProjectIdentity.existingKey(for: projectURL) != nil,
-           let offer = ProjectPackMigration.liveUpgradeOffer(source: source) {
+        if let offer = ProjectPackMigration.liveUpgradeOffer(source: source),
+           ProjectIdentity.existingKey(for: projectURL) != nil || ProductionWorkflowRecoveryMigration.isProductionTarget(offer.target) {
             let lease: ProductionUpgradeLease?
             do { lease = try acquireProductionUpgradeLease(projectURL: projectURL) }
             catch { NSAlert(error: error).runModal(); return false }
@@ -846,7 +858,8 @@ final class AppState {
                     + (reset.map { "\n\n" + $0.explanation } ?? "")
             )
             alert.addButton(withTitle: "Update and Open")
-            alert.addButton(withTitle: "Open with \(source.version)")
+            let canOpenPinned = source.version != offer.target.version
+            if canOpenPinned { alert.addButton(withTitle: "Open with \(source.version)") }
             alert.addButton(withTitle: "Cancel")
             switch alert.runModal() {
             case .alertFirstButtonReturn:
@@ -866,7 +879,7 @@ final class AppState {
                     NSAlert(error: error).runModal()
                     return false
                 }
-            case .alertSecondButtonReturn:
+            case .alertSecondButtonReturn where canOpenPinned:
                 restartAndContinue(
                     with: source,
                     intent: .openProject(projectURL)
@@ -1098,10 +1111,7 @@ final class AppState {
                 projectSchema: entry.projectSchema
             )
         }
-        let targetIsInstalled = upgradeTarget.flatMap {
-            PluginLoader.usableInstalledInfo(for: $0)
-        } != nil
-        if !targetIsInstalled {
+        if !PluginPaths.matchesCatalog(entry) {
             guard await manager.install(entry) else {
                 progress.close()
                 notify(message: "Couldn't install the “\(id)” format pack",
