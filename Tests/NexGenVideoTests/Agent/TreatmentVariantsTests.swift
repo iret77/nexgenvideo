@@ -13,11 +13,11 @@ struct TreatmentVariantsTests {
     }
 
     private func selection(_ options: [(String, String)], decision: String = "treatment_variant",
-                           section: String = TreatmentVariants.sectionID) throws -> AgentDialog {
+                           section: String = TreatmentVariants.sectionID, then extra: [[String: Any]] = []) throws -> AgentDialog {
         try AgentDialog.parse([
             "title": "Choose a story variant", "workflowDecision": decision,
             "sections": [["id": section, "label": "Which variant?", "type": "choices", "allowsCustom": true,
-                "options": options.map { ["id": $0.0, "label": $0.1] }]],
+                "options": options.map { ["id": $0.0, "label": $0.1] }]] + extra,
         ])
     }
 
@@ -59,6 +59,12 @@ struct TreatmentVariantsTests {
     @Test func variantChoiceIsBoundToTheVisibleCards() throws {
         let recorded = try TreatmentVariants.parse(["variants": [variant("gifts", "Gifts"), variant("prisoner", "Prisoner")]])
         try recorded.validateSelectionDialog(try selection([("gifts", "Gifts"), ("prisoner", "Prisoner")]))
+        let direction: [String: Any] = ["id": "direction", "label": "What should change?", "type": "text", "required": false]
+        try recorded.validateSelectionDialog(try selection([("gifts", "Gifts"), ("prisoner", "Prisoner")], then: [direction]))
+        #expect(throws: ToolError.self) {
+            try recorded.validateSelectionDialog(try selection([("gifts", "Gifts"), ("prisoner", "Prisoner")],
+                then: [direction.merging(["required": true]) { _, new in new }]))
+        }
         #expect(throws: ToolError.self) {
             try recorded.validateSelectionDialog(try selection([("a", "A · Gifts"), ("b", "B · Prisoner")]))
         }

@@ -487,7 +487,7 @@ enum AgentTranscriptProjection {
     private static func withoutDecidedApprovalLines(_ turn: [AgentMessage], openApprovalID: String?) -> [AgentMessage] {
         let decided = approvalRequests(in: turn).filter { openApprovalID == nil || $0.value.id != openApprovalID }
         guard !decided.isEmpty else { return turn }
-        var stale = !turn.contains { $0.role == .user && !$0.hidden && authoredText($0) != nil }
+        var stale = !turn.contains(where: carriesUserWords)
         return turn.map { message in
             guard message.role == .assistant else { return message }
             var visible = message
@@ -502,6 +502,12 @@ enum AgentTranscriptProjection {
             }
             return visible
         }
+    }
+
+    /// Work orders are sent hidden, but the user's own note travels as their typed text.
+    private static func carriesUserWords(_ message: AgentMessage) -> Bool {
+        message.role == .user && (!message.hidden || message.userPresentation?.typedText != nil)
+            && authoredText(message) != nil
     }
 
     /// Whether the turn asked for a phase approval that the user then gave.

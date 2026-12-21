@@ -118,10 +118,12 @@ struct AgentLastResultTests {
         #expect(visible.blocks == [Self.summaryCall("sum")])
     }
 
-    private static func approvalTurn(hidden: Bool, request: String, record: AgentHostStateRecord.State?) -> [AgentMessage] {
+    private static func approvalTurn(note: String?, request: String, record: AgentHostStateRecord.State?) -> [AgentMessage] {
         let result = #"{"status":"approval_pending","request_id":"\#(request)","phase":"production_design","new_request":true}"#
         var turn = [
-            AgentMessage(role: .user, blocks: [.text("Is the look warm? Then finish the step.")], hidden: hidden),
+            AgentMessage(role: .user, blocks: [.text("Continue the current phase.")], hidden: true,
+                userPresentation: .init(choiceRecord: .init(selections: [.init(label: "Task", values: ["Continue"])],
+                    attachmentNames: [], confirmed: true), typedText: note)),
             AgentMessage(role: .assistant, blocks: [.text("The look is warm.")]),
             AgentMessage(role: .assistant, blocks: [summaryCall("sum",
                 json: summaryJSON.replacingOccurrences(of: #""outcome":"done""#, with: #""outcome":"needs_review""#))]),
@@ -149,12 +151,12 @@ struct AgentLastResultTests {
     @Test("a line about an approval disappears once that approval is decided")
     func decidedApprovalLineIsDropped() throws {
         let waiting = "The approval for Production Design is waiting for you."
-        let open = Self.approvalTurn(hidden: true, request: "one", record: nil)
+        let open = Self.approvalTurn(note: nil, request: "one", record: nil)
         let pending = AgentTranscriptProjection.finishedResults(messages: open, isStreaming: false, openApprovalID: "one")
         #expect(pending.first?.prose?.blocks.contains(.text(waiting)) == true)
         #expect(pending.first?.summary?.outcome == .needsReview)
 
-        let approved = Self.approvalTurn(hidden: true, request: "one", record: .approved)
+        let approved = Self.approvalTurn(note: nil, request: "one", record: .approved)
         for current in [nil, "two"] as [String?] {
             let results = AgentTranscriptProjection.finishedResults(messages: approved, isStreaming: false, openApprovalID: current)
             #expect(results.count == 1)
@@ -164,7 +166,7 @@ struct AgentLastResultTests {
             #expect(Self.texts(AgentTranscriptProjection.taskItems(messages: approved, isStreaming: false,
                 openApprovalID: current)).isEmpty)
         }
-        let declined = Self.approvalTurn(hidden: true, request: "one", record: .declined)
+        let declined = Self.approvalTurn(note: nil, request: "one", record: .declined)
         let later = try #require(AgentTranscriptProjection.lastResult(messages: declined, isStreaming: false, openApprovalID: nil))
         #expect(later.prose == nil)
         #expect(later.summary?.outcome == .needsReview)
@@ -172,7 +174,7 @@ struct AgentLastResultTests {
 
     @Test("an answer to the user's own words outlives the approval that followed it")
     func answerBeforeApprovalIsKept() {
-        let approved = Self.approvalTurn(hidden: false, request: "one", record: .approved)
+        let approved = Self.approvalTurn(note: "Is the look warm? Then finish the step.", request: "one", record: .approved)
         #expect(Self.texts(AgentTranscriptProjection.taskItems(messages: approved, isStreaming: false,
             openApprovalID: nil)) == ["The look is warm."])
     }
