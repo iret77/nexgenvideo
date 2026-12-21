@@ -1929,9 +1929,9 @@ extension ToolExecutor {
         let storyboardCompilePath: String?
         if try PipelineProductionPromptCompiler.workflow(editor: editor)?.isProductionV2 == true,
            let storyboardRoot = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
-           try currentPhaseIfEnforced(tool: .generateImage, editor: editor, dataRoot: storyboardRoot) == "storyboard" {
+           try currentPhaseIfEnforced(tool: .generateImage, editor: editor, dataRoot: storyboardRoot) == "shotlist" {
             guard let path = args.string("storyboardCompileReceipt"), numImages == 1, !raw else {
-                throw ToolError("Compile the current Storyboard moment with compile_storyboard_sketch, then generate its one exact image request.")
+                throw ToolError("Shot List generates Storyboard sketches only. Compile the current moment with compile_storyboard_sketch, then generate its one exact image request.")
             }
             try PipelineStoryboardSketchGeneration.requireCompileForGeneration(path: path, compiled: precompiled, modelID: model.id, editor: editor)
             storyboardCompilePath = path

@@ -4,7 +4,8 @@ Status: locked release contract.
 
 This document distinguishes the legacy `musicvideo.pipeline.v1` workflow from production V2.
 Legacy project bindings retain their existing order and artifacts. Music Video V2 resolves the exact
-`(musicvideo, 0.6.0, musicvideo/3.0.0, pipeline-contract/v1, musicvideo.pipeline.v2, 12)` tuple;
+`(musicvideo, 0.7.0, musicvideo/3.0.0, pipeline-contract/v1, musicvideo.pipeline.v2, 13)` tuple;
+the published `0.6.0` / engine contract `12` tuple still opens until its explicit upgrade, under the same host Bible gate;
 native Core production uses the explicit `core.production.v2` / `2.0.0` project declaration without
 a pack. These are source contracts, not completed runtime or release acceptance.
 
@@ -29,6 +30,13 @@ Core V2 retains `project_init` and the same later production phases, but omits M
 selects the order. The visual workbench needs real Script and Shot Planning artifacts; its
 pre-render review needs Frames that already exist. V2 models those stages explicitly while keeping
 the legacy sequence unchanged.
+
+Script, Storyboard and Shot Planning plan in text and structure and generate nothing. The Bible then
+anchors every character, ensemble, location, recurring prop and state that Shot Planning requires.
+Only after its approval does Shot List run the sketch pass for the Storyboard moments; Frames and
+Render follow. Before the approval the host refuses `compile_storyboard_sketch`, `generate_video` and
+every `generate_image` or `prepare_generation_batch` outside Production Design and Bible, and names the
+open phases and missing anchors.
 
 Music Video `project_init` follows the separate observable intake contract in
 `docs/MUSICVIDEO_START_CONTRACT.md`. Every later phase follows the same four-part contract:
@@ -62,7 +70,7 @@ phases retain their canonical artifacts. V2 adds or replaces these planning writ
 | Phase | Canonical writer | Canonical artifact |
 |---|---|---|
 | Script | `PipelineScriptWriter` / `write_script` | `script/vN.v1.json`, `script/current.v1.json` |
-| Visual Storyboard | `PipelineStoryboardBundleWriter` / `write_storyboard_bundle`, `assign_storyboard_sketch` | `storyboard/vN.v2.yaml` and `current.v2.yaml`; versioned/current causality, timing and identity JSON alongside it |
+| Visual Storyboard | `PipelineStoryboardBundleWriter` / `write_storyboard_bundle` | `storyboard/vN.v2.yaml` and `current.v2.yaml`; versioned/current causality, timing and identity JSON alongside it |
 | Shot Planning | `PipelineShotPlanningWriter` / `write_shot_planning_draft` | `shot-planning/vN.v1.json`, `shot-planning/current.v1.json` |
 | Shot List promotion | `PipelineProductionPlanWriter` | `shotlist/vN.v5.yaml`, `shot-planning/promotion-vN.v1.json`, `shot-planning/promotion-current.v1.json` |
 | Render Review | `PipelineRenderReviewWriter` / `write_render_review` | `render-review/vN.v1.json`, `render-review/current.v1.json`, exact bound receipts under `render-review/receipts/` |
@@ -89,10 +97,17 @@ current-phase support tools. In V1, planning phases cannot invoke rendering tool
 may generate stills; Frames may generate/crop stills; Render may generate final media. A tool outside
 the current phase's capability set is rejected before it can spend money or mutate the project.
 
-V2 Storyboard adds only `compile_storyboard_sketch`, `compile_prompt`, `generate_image`,
-`prepare_generation_batch` and `import_media` as supporting capabilities for actual sketches.
-Final shot generation remains outside Storyboard. The canonical sketch assignment owns its lineage;
-compilation, generation or import alone does not approve a visual Storyboard.
+V2 Storyboard supports only `compile_prompt` and `import_media` and is approved without images; every
+shot needs at least one planned moment. V2 Shot List adds `compile_storyboard_sketch`,
+`assign_storyboard_sketch`, `generate_image` and `prepare_generation_batch` for sketches of those
+moments; `generate_image` accepts only a compiled sketch request there. An assigned sketch is written to
+`storyboard/sketch-assignments.v1.json`, which no phase lineage reads, so the approved Storyboard, Shot
+Planning and Bible stay valid. A generated sketch never replaces an image the user chose. Shot List
+approval requires a verified sketch for every Storyboard moment.
+
+Upgrading a Music Video 0.6.0 project keeps the approvals up to and including Script when their evidence
+still verifies and restarts at Storyboard. The former Storyboard, its sketches and all later planning move
+to the project history; none of those sketches counts as assigned.
 
 ## Runtime invariants
 
@@ -226,6 +241,8 @@ The release suite must fail if:
 - an artifact or generated media file changes after its recorded proof;
 - a future or approved phase can be mutated without becoming the current phase through rewind;
 - a phase-bound runner or writer is accepted outside that phase's explicit capability set;
+- a Storyboard sketch, frame or video can be generated before the Bible is approved;
+- assigning a sketch invalidates an earlier approval, or Shot List passes with an open moment;
 - an MCP reconnect duplicates or loses a running host phase, or a running phase can be approved;
 - the Pipeline UI enables approval while the shared approval check is blocked;
 - a Render passes with missing, stale, substituted, or unplanned conditioning input;

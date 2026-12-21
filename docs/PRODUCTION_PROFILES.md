@@ -24,7 +24,7 @@ project metadata so the engine does not learn pack-specific concepts.
 Always active for the musicvideo pack and reusable by any pack that generates moving images.
 
 - Build named style, character, location, prop, geometry, and reverse-view anchors before shot
-  execution. Rough V2 Storyboard sketches precede that production-asset stage.
+  execution and before any V2 Storyboard sketch, which references them.
 - Plan one primary action and one coherent camera plan per generated shot. Resolve visible-character
   and reference capacity from the selected route's effective capability profile; an ensemble
   contributes its declared `member_count`, not one reference.

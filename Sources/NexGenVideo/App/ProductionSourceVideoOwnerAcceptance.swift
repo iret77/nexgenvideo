@@ -43,6 +43,7 @@ enum ProductionSourceVideoOwnerAcceptance {
                 })
             if kind == .aiEnhanced { try await prepareSourceOnlyReferences(context: context, driver: driver) }
             else { try await ProductionV2PreRenderAcceptance.references(context: context, driver: driver) }
+            try await ProductionV2PlanningAcceptance.sketchPass(context: context, generation: generation.first, driver: driver)
             let draft = try await readDraft(root)
             guard draft.shots.count == 2 else { throw GateBlocked("The actual source-recipe plan no longer has two shots.") }
             let nativeDraftChoice = kind == .aiEnhanced

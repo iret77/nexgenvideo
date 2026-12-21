@@ -354,14 +354,14 @@ enum ProductionPlanningAcceptanceFixture {
         return context
     }
 
-    static func makePromotion(withLookObligation: Bool = false, agentService: AgentService? = nil,
+    static func makePromotion(withLookObligation: Bool = false, attachingSketches: Bool = true, agentService: AgentService? = nil,
                               presentation: Presentation = .nativeWindow) async throws -> Context {
         let context = try await makeScript(agentService: agentService, presentation: presentation)
         var ready = false
         defer { if !ready { context.document.close() } }
         try await approve("script", in: context)
         _ = try await writeStoryboard(in: context)
-        _ = try await attachSketches(in: context)
+        if attachingSketches { _ = try await attachSketches(in: context) }
         try await approve("storyboard", in: context)
         let initialDraft = try await writeShotPlanning(in: context)
         if withLookObligation {
