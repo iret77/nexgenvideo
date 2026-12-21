@@ -143,15 +143,15 @@ offer your own lyrics dialog.
 
 After a successful run, continue with A2.
 
-If `structure_resolution.status` is `needs_review`, stop before A2. Report
-its `detail` and the non-success `stage_diagnostics` exactly. Re-running is
+If `structure_resolution.status` is `needs_review`, stop before A2. Tell the user
+the `user_text` of `structure_resolution` and of each `stage_diagnostics` entry. Re-running is
 appropriate only after the reported evidence failure has changed; prose,
 label aggregation, or invented timestamps cannot resolve it.
 
 If `structure_resolution.status` is `review_required`, continue to A2 but
 keep every `single_detector` section label explicitly provisional. Before
-requesting approval, show the user `structure_resolution.detail` and the exact
-times of all single-detector boundaries. The approval request is the user's
+requesting approval, show the user `structure_resolution.user_text` and the
+times of all single-detector boundaries as m:ss. The approval request is the user's
 review decision; never summarize this state as fully resolved consensus.
 
 ### A2 — Precondition
@@ -172,9 +172,9 @@ You are spawned fresh on every `/continue`. Before doing any work:
   `workflowDecision="analysis_interpretation_review"`: "An interpretation already
   exists. Continue to its gate review, change its labels, or
   run the audio analysis again?" On `continue_to_gate` → if the current
-  `structure_resolution.status` is `review_required`, first show its `detail`
-  and the exact single-detector boundary times, keeping those labels explicitly
-  provisional; then call `approve_gate` directly.
+  `structure_resolution.status` is `review_required`, first tell the user that some
+  section starts are estimates and show the single-detector boundary times as m:ss,
+  keeping those labels explicitly provisional; then call `approve_gate` directly.
   On `change_label` → re-ask only the affected field and call
   `write_analysis_interpretation` with the complete revised interpretation and
   the existing persisted `tempo_multiplier` unchanged. Do not reset or re-ask
@@ -266,7 +266,12 @@ Never hand-edit or rewrite the measured analysis artifact.
 - **Invent nothing.** Timing comes from the measured `downbeats`/`sections`
   only. If you didn't run analysis, you have no structure — run it. The
   analysis gate will reject approval without a real artifact.
-- Surface every non-success `stage_diagnostics` entry and structural anomaly.
+- Report every `stage_diagnostics` entry returned by `run_phase` and every structural
+  anomaly to the user in plain words: the entry's `user_text`, or what it means for the
+  video. `status`, `stage`, `method`, `source` and `detail` are internal; never show their
+  names or values, a macOS version, or an analyzer name. A missing `music_understanding`
+  analyzer is the normal case and no finding. Labels chosen from the position in the song
+  read "Section names are estimates".
 - No treatment (treatment-agent). No shotlist (shotlist-agent).
 - Never demand a shell command from the user.
 - The analysis runs via `run_phase(project_dir, "analysis")`, never via the
