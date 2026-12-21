@@ -111,9 +111,10 @@ struct ProductionReferencePlanningTests {
         let similar = shotPlanning([("shot-1", [("old_lamp", .prop), ("the old lamp on the table", .prop)])])
         let lamps = try Bible(project: "fixture", generated: "2026-12-21", generator: "test", props: [
             Prop(id: "lamp", name: "Lamp", visualPrompt: "l", sheets: ["front": "lamp.png"]),
-            Prop(id: "old_lamp", name: "Old lamp", visualPrompt: "o")])
+            Prop(id: "spare", name: "Old lamp", visualPrompt: "s", sheets: ["front": "spare.png"]),
+            Prop(id: "old_lamp", name: "Antique lamp", visualPrompt: "o")])
         #expect(BibleAnchorCoverageV1.missing(bible: lamps, draft: similar)
-            == ["old_lamp (prop, no approved image)", "the old lamp on the table (prop, no approved image)"])
+            == ["old_lamp (prop, no approved image)"])
     }
 
     @Test func subjectsAreTheBibleCharactersEnsemblesAndProps() throws {

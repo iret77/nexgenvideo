@@ -108,7 +108,7 @@ def owner_planning_evidence(row, generated):
             or not all(sha256_string(single["native pre-render inspection"].get(key)) for key in ("fingerprint", "reviewEvidenceSHA256"))):
             return False
         sketches, ranges = states.get("native sketch assignment", []), states.get("native source range", [])
-        automatic = states.get("automatic Storyboard sketch through actual tools", [])
+        automatic = states.get("automatic Storyboard sketch through actual tools", []) if generated else []
         assigned = [sketch.get("momentID") for sketch in sketches + automatic]
         if (not sketches or len(set(assigned)) != len(assigned) or not set(moment_ids) <= set(assigned)
             or not all(sha256_string(sketch.get("imageSHA256")) and sha256_string(sketch.get("sourceSHA256")) for sketch in sketches)

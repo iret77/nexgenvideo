@@ -109,8 +109,9 @@ def validate_auto_sketches(native, directory):
             actions = [entry.get("id") for entry in interactions[previous + 1:position] if entry.get("kind") == "pointer"
                        and entry.get("id") in ("generation-batch.approve", "storyboard.sketch.inspect." + row["momentID"])]
             expected = ["generation-batch.approve", "storyboard.sketch.inspect." + row["momentID"]]
-            # Approved References batches precede the first sketch only.
-            if (actions[-2:] if previous < 0 else actions) != expected:
+            # Each recorded References image explains exactly one approval before the first sketch.
+            references = len(states(interactions[previous + 1:position], "actual generated Bible reference"))
+            if actions != ["generation-batch.approve"] * references + expected:
                 return False
             previous = position
             prefix = row["evidencePrefix"]

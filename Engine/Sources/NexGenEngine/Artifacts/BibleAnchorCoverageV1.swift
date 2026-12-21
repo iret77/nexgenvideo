@@ -3,6 +3,7 @@ import Foundation
 /// Which required character, location, prop and state obligations of Shot Planning still lack an anchored Bible entity.
 public enum BibleAnchorCoverageV1 {
     private struct Entity {
+        let id: String
         let names: [[String]]
         let anchored: Bool
     }
@@ -41,9 +42,10 @@ public enum BibleAnchorCoverageV1 {
         }
     }
 
-    /// An exact ID or name wins, then the longest name inside a phrase. A single word such as `old_lamp` names only
+    /// An exact ID wins, then an exact name, then the longest name inside a phrase. A single word such as `old_lamp` names only
     /// that entity, never the shorter `lamp`.
     private static func named(_ text: String, in candidates: [Entity]) -> [Entity] {
+        if let entity = candidates.first(where: { $0.id == text }) { return [entity] }
         let subject = ProductionSheetOrderGateV1.tokens(text)
         let exact = candidates.filter { $0.names.contains(subject) }
         guard exact.isEmpty, text.contains(where: \.isWhitespace) else { return exact }
@@ -55,7 +57,7 @@ public enum BibleAnchorCoverageV1 {
     }
 
     private static func entity(_ id: String, _ name: String, _ sheets: [String: String], _ references: [String]) -> Entity {
-        Entity(names: [id, name].map(ProductionSheetOrderGateV1.tokens).filter { !$0.isEmpty },
+        Entity(id: id, names: [id, name].map(ProductionSheetOrderGateV1.tokens).filter { !$0.isEmpty },
                anchored: !sheets.isEmpty || !references.isEmpty)
     }
 }
