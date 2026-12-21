@@ -8,18 +8,20 @@ import Foundation
 public enum ProductionKnowledgeRevisionV1: String, Codable, Sendable, CaseIterable {
     case v3_1_1 = "3.1.1"
     case v3_6_0 = "3.6.0"
+    case v3_8_2 = "3.8.2"
 
     /// The revision of every project that has no pin.
     public static let legacy: Self = .v3_1_1
     /// The revision new projects pin.
-    public static let current: Self = .v3_6_0
+    public static let current: Self = .v3_8_2
 
     /// The source repository commit the bundled libraries of this revision were built from.
-    /// 3.6.0 was supplied as an archive; its files are identical to tag v3.6.0 at this commit.
+    /// The archives of 3.6.0 and 3.8.2 are identical to their upstream tags at these commits.
     public var sourceCommit: String {
         switch self {
         case .v3_1_1: return "0333751214c7af17977dd33f0ba88ba9c352421e"
         case .v3_6_0: return "46a02f2038df1944ff58ff435fb406010f76b3e8"
+        case .v3_8_2: return "d2b403dd01d8ebe5d51b25cffb836dbc404aa806"
         }
     }
 
@@ -28,6 +30,7 @@ public enum ProductionKnowledgeRevisionV1: String, Codable, Sendable, CaseIterab
         switch self {
         case .v3_1_1: return nil
         case .v3_6_0: return "f962bc5b419c68a99046c04f328090d320bb82a4929914bedea0891d4abc29d4"
+        case .v3_8_2: return "aa90da709b973d60e10fa7b9d8faffe0cacd586779a2337a4f15c5e1b18e3e98"
         }
     }
 
@@ -35,6 +38,15 @@ public enum ProductionKnowledgeRevisionV1: String, Codable, Sendable, CaseIterab
     /// recorded reason instead of being projected into every prompt.
     public var appliesEconomyDoctrine: Bool {
         self != .v3_1_1
+    }
+
+    /// True when a scene is planned as one continuity plan before motion, and stills, takes and cuts
+    /// are accepted only on evidence for each requirement (skill 3.8.2 rules 1 and 8, B7, W5, W10).
+    public var appliesEvidenceDoctrine: Bool {
+        switch self {
+        case .v3_1_1, .v3_6_0: return false
+        case .v3_8_2: return true
+        }
     }
 }
 
