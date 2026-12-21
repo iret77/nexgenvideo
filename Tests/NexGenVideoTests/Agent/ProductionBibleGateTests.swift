@@ -46,7 +46,8 @@ struct ProductionBibleGateTests {
                 obligations: [.init(id: "courier", kind: .characterIdentity, subject: "Courier",
                     requirement: "Keep the same courier in every shot.", required: true)])
         }
-        try await Fixture.run("write_shot_planning_draft", args: ["origin": "agentProposal", "shots": try Fixture.object(intents)], in: context)
+        try await Fixture.run("write_shot_planning_draft", args: ["origin": "agentProposal", "shots": try Fixture.object(intents),
+            "continuity": try Fixture.object(Fixture.emptyContinuity(intents))], in: context)
         #expect(refusal(.generateImage, context)?.contains("Courier (character, not in the Bible)") == true)
         try await Fixture.approve("shot_planning", in: context)
 
