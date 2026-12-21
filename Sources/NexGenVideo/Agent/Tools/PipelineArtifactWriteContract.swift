@@ -195,6 +195,16 @@ enum PipelineArtifactWriteContract {
                     "inherited_identity_paths",
                 ]
             )),
+            "entity_states": array(object(
+                [
+                    "state_id": nonEmptyString,
+                    "entity_id": nonEmptyString,
+                    "description": nonEmptyString,
+                    "condition": nonEmptyString,
+                    "holder_entity_id": nonEmptyString,
+                ],
+                required: ["state_id", "entity_id", "description", "condition"]
+            )),
             "notes": string,
         ],
         required: ["look", "characters", "ensembles", "props", "locations"]

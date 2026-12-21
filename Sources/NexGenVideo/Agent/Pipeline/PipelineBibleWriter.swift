@@ -2,14 +2,18 @@ import Foundation
 import NexGenEngine
 
 enum PipelineBibleWriter {
-    static func write(_ bible: Bible, variants: BibleIdentityVariantsV1, dataRoot: URL) throws {
+    /// `states` replaces the saved states; omitted, the saved ones must still fit the Bible.
+    static func write(_ bible: Bible, variants: BibleIdentityVariantsV1, states: BibleEntityStatesV1? = nil, dataRoot: URL) throws {
         try bible.validate()
         for path in referencePaths(bible) {
             _ = try FrameRasterizer.loadImage(at: ProjectLocalFile.resolve(path, dataRoot: dataRoot))
         }
         try PipelineProductionAssetEvidence.requireBible(bible, dataRoot: dataRoot, validateVariants: false)
         try BibleIdentityVariantStoreV1.validate(variants, bible: bible, dataRoot: dataRoot)
-        let current = [PipelineLayout.bibleFile, PipelineLayout.bibleIdentityVariantsFile]
+        if let kept = try states ?? BibleEntityStateStoreV1.loadIfPresent(dataRoot: dataRoot) {
+            try BibleEntityStateStoreV1.validate(kept, bible: bible, variants: variants.variants)
+        }
+        let current = [PipelineLayout.bibleFile, PipelineLayout.bibleIdentityVariantsFile, PipelineLayout.bibleEntityStatesFile]
         let archives = try current.compactMap { path -> (path: String, bytes: Data)? in
             guard FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(path).path) else { return nil }
             let original = try ProjectLocalFile.resolve(path, dataRoot: dataRoot)
@@ -25,6 +29,7 @@ enum PipelineBibleWriter {
             }
             try YAMLArtifactStore(dataRoot: dataRoot).save(bible, to: PipelineLayout.bibleFile)
             try BibleIdentityVariantStoreV1.save(variants, bible: bible, dataRoot: dataRoot)
+            if let states { try BibleEntityStateStoreV1.save(states, bible: bible, variants: variants.variants, dataRoot: dataRoot) }
             try PipelineProductionAssetEvidence.requireBible(bible, dataRoot: dataRoot)
         }
     }

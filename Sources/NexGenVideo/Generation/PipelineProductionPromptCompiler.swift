@@ -42,23 +42,26 @@ enum PipelineProductionPromptCompiler {
         var visual = try PipelineMusicvideoPromptContextV2.current(projection: plan, dataRoot: dataRoot).map {
             PipelineMusicvideoPromptContextV2.visual(music: $0, shotID: shotID, still: boundaryRole != nil)
         } ?? []
+        let continuity = try PipelineContinuityStore.requirements(for: .shot(shotID), board: board, dataRoot: dataRoot, frameRole: boundaryRole)
         if let boundaryRole, let iteration = try PipelineProductionFrameCandidates.currentIteration(
             shotID: shotID, role: boundaryRole, dataRoot: dataRoot) { visual += iteration.directives }
-        return PromptComposer.ShotProjection(execution: shot, intent: intent, bible: bible, entityIDs: ids.sorted(),
-            boundaryRole: boundaryRole, visualDirectives: visual, endBoundary: plan.endFrameBoundaries[shotID])
+        return PromptComposer.ShotProjection(execution: shot, intent: intent, bible: bible, entityIDs: ids.union(continuity.subjects.map(\.shownEntityID)).sorted(),
+            boundaryRole: boundaryRole, visualDirectives: visual + continuity.directives(boundaryRole: boundaryRole), endBoundary: plan.endFrameBoundaries[shotID])
     }
 
-    static func framePlan(shotID: String, modelID: String, dataRoot: URL, catalog: ModelCatalog, frameRole: String? = nil) async throws -> FrameReferencePlanV1 {
+    static func framePlan(shotID: String, modelID: String, dataRoot: URL, catalog: ModelCatalog, frameRole: String? = nil,
+                          anchors: PipelineFrameContinuity.Anchors = .current) async throws -> FrameReferencePlanV1 {
         guard let model = catalog.image.first(where: { $0.id == modelID }) else {
             throw GateBlocked("The selected image model is unavailable.")
         }
         let capacity = model.maxReferenceImages
         return try await Task.detached(priority: .userInitiated) {
-            try makeFramePlan(shotID: shotID, dataRoot: dataRoot, capacity: capacity, frameRole: frameRole)
+            try makeFramePlan(shotID: shotID, dataRoot: dataRoot, capacity: capacity, frameRole: frameRole, anchors: anchors)
         }.value
     }
 
-    nonisolated private static func makeFramePlan(shotID: String, dataRoot: URL, capacity: Int, frameRole: String?) throws -> FrameReferencePlanV1 {
+    nonisolated private static func makeFramePlan(shotID: String, dataRoot: URL, capacity: Int, frameRole: String?,
+                                                  anchors: PipelineFrameContinuity.Anchors) throws -> FrameReferencePlanV1 {
         let projection = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot)
         guard !projection.requiredFrameRoles(for: shotID).isEmpty else {
             throw GateBlocked("This shot has no Frames work.")
@@ -104,15 +107,30 @@ enum PipelineProductionPromptCompiler {
                 bindings += PipelineProductionFrameCandidates.iterationBindings(iteration)
             }
         }
-        let required = bindings.filter(\.isRequired)
-        let optional = bindings.filter { !$0.isRequired }
-        let optionalCount = max(0, capacity - required.count)
-        if required.count > capacity {
-            deficits.append(.init(requirementID: "reference-capacity", detail: "The selected model cannot accept every required reference."))
+        let continuity = try PipelineContinuityStore.requirements(for: .shot(shotID), board: board, dataRoot: dataRoot, frameRole: frameRole)
+        if continuity.isEnforced {
+            let context = try PipelineContinuityStore.context(board: board, dataRoot: dataRoot)
+            if let frameRole, let row = context.shots?.first(where: { $0.targetID == shotID }) {
+                bindings = PipelineFrameContinuity.shownAtBoundary(bindings, row: row, role: frameRole, canon: context.canon)
+            }
+            let sheets = PipelineFrameContinuity.stateSheets(continuity, canon: context.canon, planned: bindings)
+            for sheet in sheets {
+                try PipelineProductionAssetEvidence.requireReferencePurpose(path: sheet.path, sha256: sheet.sha256,
+                    semanticJobID: ShotPlanningDraftV1.Obligation.Kind.stateVariant.rawValue, dataRoot: dataRoot)
+            }
+            bindings += sheets
+            switch anchors {
+            case .recorded(let plan):
+                bindings += try PipelineFrameContinuity.recordedAnchors(plan, projection: projection, dataRoot: dataRoot)
+            case .current:
+                bindings += PipelineFrameContinuity.anchors(shotID: shotID, role: frameRole ?? "start", rows: context.shots ?? [],
+                    order: board.timing.mode == .multicam ? [shotID] : board.timing.shots.map(\.id),
+                    predecessorShotID: continuity.predecessor?.shotID, canon: context.canon, planned: bindings) {
+                        PipelineFrameContinuity.approvedFrame(shotID: $0, role: $1, projection: projection, dataRoot: dataRoot)
+                    }
+            }
         }
-        let selected = required + Array(optional.prefix(optionalCount))
-        let result = FrameReferencePlanV1(shotID: shotID, maxReferenceImages: capacity,
-            bindings: selected, optionalDrops: Array(optional.dropFirst(optionalCount)), deficits: deficits)
+        let result = PipelineFrameContinuity.plan(shotID: shotID, capacity: capacity, bindings: bindings, deficits: deficits)
         guard result.isExecutable else { throw GateBlocked(result.deficits.map(\.detail).joined(separator: " ")) }
         return result
     }
@@ -123,6 +141,7 @@ enum PipelineProductionPromptCompiler {
         guard let shot = projection.shots.first(where: { $0.id == shotID }), let plannedRequirement = shot.generationRequirement,
               let stored = inventory.shots.first(where: { $0.shotID == shotID }), let plannedRoute = stored.route,
               let template = stored.inputTemplate else { throw GateBlocked("Resolve this shot's current route and planned inputs first.") }
+        _ = try PipelineContinuityStore.requirements(for: .shot(shotID), dataRoot: dataRoot)
         let promotion = try PipelineShotPlanningPromotionStore.requireCurrent(projection: projection, dataRoot: dataRoot)
         let chain = projection.chains.first { $0.shotID == shotID }
         let materialized: PipelineProductionInputMaterializer.Bundle? = chain == nil

@@ -29,6 +29,7 @@ public enum PipelineLayout {
         "bible/confirmed-identity-adoptions.v1.json"
     public static let bibleIdentityVariantsFile =
         "bible/identity-variants.v1.json"
+    public static let bibleEntityStatesFile = "bible/entity-states.v1.json"
 
     // MARK: Directories (relative to the data root)
 

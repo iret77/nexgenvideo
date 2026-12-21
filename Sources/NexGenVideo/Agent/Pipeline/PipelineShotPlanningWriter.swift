@@ -2,8 +2,9 @@ import Foundation
 import NexGenEngine
 
 enum PipelineShotPlanningWriter {
-    static func write(shots: [ShotPlanningDraftV1.ShotIntent], origin: PlanningArtifactHeaderV1.Origin,
-                      access: PipelinePlanningWriteAccess) throws -> ShotPlanningDraftV1 {
+    /// `continuity` holds one row per shot; omitted rows keep those of the current draft.
+    static func write(shots proposed: [ShotPlanningDraftV1.ShotIntent], continuity: [ContinuityRowV1]? = nil,
+                      origin: PlanningArtifactHeaderV1.Origin, access: PipelinePlanningWriteAccess) throws -> ShotPlanningDraftV1 {
         guard access.phase == "shot_planning" else { throw GateBlocked("Shot planning has a different phase owner.") }
         let root = access.dataRoot
         let storyboard = try PlanningWriterIO.storyboard(dataRoot: root)
@@ -12,7 +13,7 @@ enum PipelineShotPlanningWriter {
             let previous: ShotPlanningDraftV1?
             if revision > 1 { previous = try ProductionPlanningStoreV1.readShotPlanning(dataRoot: root, storyboard: storyboard) }
             else { previous = nil }
-            for shot in shots {
+            for shot in proposed {
                 let selected = previous?.shots.first { $0.shotID == shot.shotID }
                 guard shot.sourceInputRange == selected?.sourceInputRange,
                       shot.camera.spatialState == selected?.camera.spatialState,
@@ -23,7 +24,13 @@ enum PipelineShotPlanningWriter {
                 }
             }
         }
-        let inputs = try currentInputs(shots: shots, storyboard: storyboard, dataRoot: root)
+        let previousRows = revision == 1 ? nil : try PipelineContinuityStore.shotRows(
+            PlanningWriterIO.read(ShotPlanningDraftV1.self, at: ShotPlanningDraftV1.currentPath, dataRoot: root), dataRoot: root)
+        let ledger = try PipelineContinuityStore.ledgerFile(.shotPlanning, supplied: continuity, previous: previousRows,
+            targetIDs: proposed.map(\.shotID), projectID: storyboard.storyboard.header.projectID, revision: revision,
+            required: access.workflow.requiresContinuityLedger)
+        let shots = ledger.map { PipelineContinuityStore.surfacingObligations(proposed, rows: $0.rows) } ?? proposed
+        let inputs = try currentInputs(shots: shots, storyboard: storyboard, dataRoot: root) + (ledger.map { [$0.reference] } ?? [])
         let draft = ShotPlanningDraftV1(header: .init(projectID: storyboard.storyboard.header.projectID,
             revision: revision, origin: origin, inputs: inputs),
             storyboardRevision: storyboard.storyboard.header.revision, shots: shots)
@@ -34,7 +41,9 @@ enum PipelineShotPlanningWriter {
             }
         }
         let bytes = try PlanningWriterIO.json(draft)
-        try access.publish([(ShotPlanningDraftV1.versionPath(revision), bytes), (ShotPlanningDraftV1.currentPath, bytes)]) {
+        let files = [(path: ShotPlanningDraftV1.versionPath(revision), bytes: bytes), (path: ShotPlanningDraftV1.currentPath, bytes: bytes)]
+            + (ledger.map { [$0.file] } ?? [])
+        try access.publish(files) {
             let saved = try ProductionPlanningStoreV1.readShotPlanning(dataRoot: root, storyboard: storyboard)
             try requireSpatialInputs(saved, dataRoot: root)
         }

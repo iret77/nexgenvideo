@@ -27,6 +27,7 @@ enum PipelineSpatialProductionWriter {
             return
         }
         try SpatialProductionValidatorV1.validate(draft)
+        try SpatialProductionValidatorV1.requireStateSheets(draft)
         let shotIDs = Set(shotlist.shots.map(\.id))
         guard Set(draft.shots.map(\.shotID)) == shotIDs else {
             throw SpatialProductionValidationErrorV1.invalidField("shots.shot_id")

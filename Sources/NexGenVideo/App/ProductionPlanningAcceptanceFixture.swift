@@ -309,7 +309,8 @@ enum ProductionPlanningAcceptanceFixture {
                 moments: [.init(id: "moment-\(index + 1)", offsetTicks: 0, intent: step.action)])
         }
         let proposal = PipelineStoryboardBundleWriter.Proposal(summary: script.summary, steps: steps, bindings: bindings,
-            timebase: clock, mode: project.mode, rangeStartTicks: start, rangeDurationTicks: duration, audio: nil, shots: shots)
+            timebase: clock, mode: project.mode, rangeStartTicks: start, rangeDurationTicks: duration, audio: nil, shots: shots,
+            continuity: shots.flatMap(\.moments).map { .init(targetID: $0.id, shows: []) })
         try await run("write_storyboard_bundle", args: ["origin": "agentProposal", "proposal": try object(proposal)], in: context)
         return try PlanningWriterIO.storyboard(dataRoot: context.dataRoot, requireVisuals: false)
     }
@@ -328,11 +329,17 @@ enum ProductionPlanningAcceptanceFixture {
         return try PlanningWriterIO.storyboard(dataRoot: context.dataRoot)
     }
 
+    /// The abstract fixture shows no recurring element; every row says so explicitly.
+    static func emptyContinuity(_ shots: [ShotPlanningDraftV1.ShotIntent]) -> [ContinuityRowV1] {
+        shots.map { .init(targetID: $0.shotID, shows: []) }
+    }
+
     static func writeShotPlanning(in context: Context) async throws -> ShotPlanningDraftV1 {
         let board = try PlanningWriterIO.storyboard(dataRoot: context.dataRoot)
         let shots = board.timing.shots.map { ShotPlanningDraftV1.ShotIntent(shotID: $0.id, sourceMode: .generated,
             camera: .init(framing: $0.framing, movement: .static), obligations: []) }
-        try await run("write_shot_planning_draft", args: ["origin": "agentProposal", "shots": try object(shots)], in: context)
+        try await run("write_shot_planning_draft", args: ["origin": "agentProposal", "shots": try object(shots),
+            "continuity": try object(emptyContinuity(shots))], in: context)
         return try ProductionPlanningStoreV1.readShotPlanning(dataRoot: context.dataRoot, storyboard: board)
     }
 
@@ -738,7 +745,8 @@ enum ProductionPlanningAcceptanceFixture {
                 obligations: [.init(id: "blue-state", kind: .stateVariant, subject: "Shape in its blue square state",
                     requirement: "Use the explicitly declared blue state of the same geometric symbol.", required: true)])
         }
-        try await run("write_shot_planning_draft", args: ["origin": "agentProposal", "shots": try object(intents)], in: context)
+        try await run("write_shot_planning_draft", args: ["origin": "agentProposal", "shots": try object(intents),
+            "continuity": try object(emptyContinuity(intents))], in: context)
         try await approve("shot_planning", in: context)
         var destinations: [String] = []
         for (index, identity) in [("shape", "Shape"), ("shape_blue", "Shape blue")].enumerated() {

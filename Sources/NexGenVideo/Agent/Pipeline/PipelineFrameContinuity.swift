@@ -1,0 +1,165 @@
+import Foundation
+import NexGenEngine
+
+/// The continuity part of a production frame's reference plan: state sheets as required references and earlier
+/// approved frames as additional identity anchors.
+enum PipelineFrameContinuity {
+    static let stateSheetRole = "stateSheet"
+    static let predecessorRole = "predecessorFrame"
+    static let anchorRole = "identityAnchor"
+
+    /// Anchors depend on which frames are approved. A finished frame is checked against the anchors it was made with.
+    enum Anchors: Sendable {
+        case current
+        case recorded(FrameReferencePlanV1)
+    }
+
+    struct ApprovedFrame: Sendable, Equatable {
+        let shotID: String
+        let role: String
+        let path: String
+        let sha256: String
+    }
+
+    static func isAnchor(_ binding: FrameReferenceBindingV1) -> Bool { [predecessorRole, anchorRole].contains(binding.role) }
+
+    // MARK: - Reference budget
+
+    /// Required references keep their order and are never dropped: what the model cannot accept is a named deficit.
+    /// Optional ones fill the rest by fixed priority: predecessor frame, planned optional references, identity anchors.
+    static func plan(shotID: String, capacity: Int, bindings: [FrameReferenceBindingV1],
+                     deficits: [FrameReferenceDeficitV1]) -> FrameReferencePlanV1 {
+        let required = bindings.filter(\.isRequired)
+        let optional = bindings.filter { !$0.isRequired }
+        let ranked = optional.filter { $0.role == predecessorRole } + optional.filter { !isAnchor($0) } + optional.filter { $0.role == anchorRole }
+        let ordered = required + ranked
+        let limit = max(0, capacity)
+        let overflow = required.dropFirst(limit).map { value in
+            FrameReferenceDeficitV1(requirementID: value.requirementIDs.joined(separator: ","),
+                detail: "The selected model accepts \(limit) reference images, but this frame requires \(required.count): "
+                    + "\(value.entityID.isEmpty ? value.role : value.entityID) (\(value.role)) does not fit. Choose a model with a higher limit.")
+        }
+        return FrameReferencePlanV1(shotID: shotID, maxReferenceImages: limit, bindings: Array(ordered.prefix(limit)),
+            optionalDrops: ordered.dropFirst(limit).filter { !$0.isRequired }, deficits: deficits + overflow)
+    }
+
+    // MARK: - State sheets
+
+    /// A shot that changes a state plans the sheets of both; each boundary frame uses only the state it shows.
+    static func shownAtBoundary(_ bindings: [FrameReferenceBindingV1], row: ContinuityRowV1, role: String,
+                                canon: ContinuityCanonV1) -> [FrameReferenceBindingV1] {
+        let shown = row.appearances(role: role)
+        let other = row.appearances(role: role == "end" ? "start" : "end").filter { item in
+            shown.contains { $0.entityID == item.entityID && $0.shownEntityID != item.shownEntityID }
+        }
+        // A derived state may list the base sheet as an inherited reference; only its own sheets prove it.
+        let own = Set(shown.flatMap { Array(canon.sheets(of: $0.shownEntityID).values) })
+        let excluded = Set(other.flatMap { Array(canon.sheets(of: $0.shownEntityID).values) + canon.referenceImages(of: $0.shownEntityID) })
+            .subtracting(own)
+        return bindings.filter { !excluded.contains($0.path) }
+    }
+
+    /// Adds the sheet of every shown state that no planned reference carries yet.
+    static func stateSheets(_ requirements: PipelineContinuityRequirements, canon: ContinuityCanonV1,
+                            planned: [FrameReferenceBindingV1]) -> [FrameReferenceBindingV1] {
+        requirements.subjects.filter(\.isStateSheet).enumerated().compactMap { offset, subject -> FrameReferenceBindingV1? in
+            let paths = Set(canon.sheets(of: subject.shownEntityID).values)
+            guard !planned.contains(where: { paths.contains($0.path) }) else { return nil }
+            return .init(path: subject.path, sha256: subject.sha256, role: stateSheetRole, entityID: subject.shownEntityID,
+                viewID: subject.viewID, purpose: "Exact state of \(canon.name(of: subject.entityID)) in this frame.",
+                requirementIDs: ["state-sheet-" + subject.shownEntityID], isRequired: true, priority: planned.count + offset)
+        }
+    }
+
+    // MARK: - Earlier approved frames
+
+    /// The predecessor frame plus, for every element it does not show in the same state, the first approved frame
+    /// that does. `approved` returns a frame only when it is current and its audit is resolved.
+    static func anchors(shotID: String, role: String, rows: [ContinuityRowV1], order: [String], predecessorShotID: String?,
+                        canon: ContinuityCanonV1, planned: [FrameReferenceBindingV1],
+                        approved: (_ shotID: String, _ role: String) -> ApprovedFrame?) -> [FrameReferenceBindingV1] {
+        let byShot = Dictionary(rows.map { ($0.targetID, $0) }, uniquingKeysWith: { first, _ in first })
+        guard let index = order.firstIndex(of: shotID), let row = byShot[shotID] else { return [] }
+        let shown = row.appearances(role: role)
+        let subjects = shown.filter { $0.kind != .location }
+        var used = Set(planned.map(\.path))
+        var out: [FrameReferenceBindingV1] = []
+
+        func same(_ frame: ApprovedFrame) -> [ContinuityRowV1.Appearance] {
+            let visible = byShot[frame.shotID]?.appearances(role: frame.role) ?? []
+            return shown.filter { item in visible.contains { $0.entityID == item.entityID && $0.shownEntityID == item.shownEntityID } }
+        }
+        func changed(_ frame: ApprovedFrame) -> [ContinuityRowV1.Appearance] {
+            let visible = byShot[frame.shotID]?.appearances(role: frame.role) ?? []
+            return shown.filter { item in visible.contains { $0.entityID == item.entityID && $0.shownEntityID != item.shownEntityID } }
+        }
+
+        var covered = Set<String>()
+        let predecessor: ApprovedFrame? = role == "end"
+            ? approved(shotID, "start") ?? predecessorShotID.flatMap { approved($0, "end") ?? approved($0, "start") }
+            : predecessorShotID.flatMap { approved($0, "end") ?? approved($0, "start") }
+        if let predecessor, used.insert(predecessor.path).inserted {
+            let kept = same(predecessor), differs = changed(predecessor)
+            if !kept.isEmpty {
+                covered = Set(kept.map(\.entityID))
+                var purpose = "Earlier approved frame: keep " + kept.map { canon.name(of: $0.shownEntityID) }.joined(separator: ", ") + " exactly as shown here"
+                purpose += differs.isEmpty ? "." : "; take " + differs.map { canon.name(of: $0.shownEntityID) }.joined(separator: ", ")
+                    + " from its own state sheet, because its state is different now."
+                let entity = kept.first { $0.kind != .location } ?? kept[0]
+                out.append(binding(predecessor, role: predecessorRole, entityID: entity.shownEntityID, purpose: purpose, priority: planned.count))
+            }
+        }
+        for subject in subjects where !covered.contains(subject.entityID) {
+            search: for earlier in order[..<index] {
+                for earlierRole in ["start", "end"] {
+                    guard byShot[earlier]?.appearances(role: earlierRole).contains(where: { $0.entityID == subject.entityID
+                        && $0.shownEntityID == subject.shownEntityID }) == true,
+                          let frame = approved(earlier, earlierRole), changed(frame).isEmpty else { continue }
+                    covered.formUnion(same(frame).map(\.entityID))
+                    if used.insert(frame.path).inserted {
+                        out.append(binding(frame, role: anchorRole, entityID: subject.shownEntityID,
+                            purpose: "Earlier approved frame of \(canon.name(of: subject.shownEntityID)): match its identity.", priority: planned.count + out.count))
+                    }
+                    break search
+                }
+            }
+        }
+        return out
+    }
+
+    private static func binding(_ frame: ApprovedFrame, role: String, entityID: String, purpose: String, priority: Int) -> FrameReferenceBindingV1 {
+        .init(path: frame.path, sha256: frame.sha256, role: role, entityID: entityID, viewID: frame.role, purpose: purpose,
+            requirementIDs: ["earlier-frame-" + frame.shotID + "-" + frame.role], isRequired: false, priority: priority)
+    }
+
+    /// The active frame of a shot when its evidence is current and its audit has no open finding.
+    static func approvedFrame(shotID: String, role: String, projection: ProductionPlanProjectionV1, dataRoot: URL) -> ApprovedFrame? {
+        guard projection.shots.contains(where: { $0.id == shotID }), projection.requiredFrameRoles(for: shotID).contains(role),
+              let audit = try? loadFrameAudit(dataRoot: dataRoot, shotId: shotID, role: role),
+              let frame = try? PipelineProductionFramesWriter.requireFrame(shotID: shotID, role: role, projection: projection, dataRoot: dataRoot),
+              let url = try? ProjectLocalFile.resolve(frame.path, dataRoot: dataRoot),
+              let hash = try? FileDigest.sha256(of: url), audit.renderSha256 == hash,
+              (try? FrameAuditExpectations.requireCurrent(audit, dataRoot: dataRoot)) != nil,
+              (try? FrameAuditAcceptanceStoreV1.requireResolved(audit: audit, dataRoot: dataRoot)) != nil else { return nil }
+        return .init(shotID: shotID, role: role, path: frame.path, sha256: hash)
+    }
+
+    /// The anchors a finished frame was generated with, each still an unchanged host-recorded frame of this project.
+    static func recordedAnchors(_ plan: FrameReferencePlanV1, projection: ProductionPlanProjectionV1, dataRoot: URL) throws -> [FrameReferenceBindingV1] {
+        try (plan.bindings + plan.optionalDrops).filter(isAnchor).map { value in
+            _ = try ProjectLocalFile.requireHash(value.sha256, at: value.path, dataRoot: dataRoot)
+            let known = try projection.shots.contains { shot in
+                guard value.requirementIDs == ["earlier-frame-" + shot.id + "-" + value.viewID],
+                      projection.requiredFrameRoles(for: shot.id).contains(value.viewID) else { return false }
+                let index = try PipelineProductionFrameCandidates.load(shotID: shot.id, role: value.viewID,
+                    project: projection.header.projectID, dataRoot: dataRoot)
+                return try index.candidates.contains { reference in
+                    let candidate = try PipelineProductionFrameCandidates.candidate(reference, index: index, dataRoot: dataRoot)
+                    return candidate.receipt.frame.path == value.path && candidate.usage.outputSHA256 == value.sha256
+                }
+            }
+            guard known else { throw GateBlocked("An earlier frame used as an identity anchor is no longer a recorded frame of this project.") }
+            return value
+        }
+    }
+}

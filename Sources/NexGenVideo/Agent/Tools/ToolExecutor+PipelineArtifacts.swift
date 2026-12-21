@@ -429,6 +429,7 @@ extension ToolExecutor {
         let identityVariantPayload = payload.removeValue(
             forKey: "identity_variants"
         )
+        let entityStatePayload = payload.removeValue(forKey: "entity_states")
         payload["schema"] = bibleSchemaVersion
         payload["project"] = projectName(dataRoot: root)
         payload["generated"] = currentTimestamp()
@@ -506,6 +507,11 @@ extension ToolExecutor {
                 variants: []
             )
         }
+        let existingStates = try BibleEntityStateStoreV1.loadIfPresent(dataRoot: root)
+        let states: BibleEntityStatesV1? = try entityStatePayload.map { raw in
+            try decodeArtifact(["schema": BibleEntityStatesV1.schemaVersion, "project": bible.project,
+                "revision": (existingStates?.revision ?? 0) + 1, "states": raw], as: BibleEntityStatesV1.self, label: "bible entity states")
+        }
         let declaration = try mutationPackDeclaration(editor, dataRoot: root)
         let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: declaration.binding,
             expectedProductionContract: declaration.productionContract)
@@ -515,11 +521,11 @@ extension ToolExecutor {
             let publication = try await Task.detached(priority: .userInitiated) {
                 _ = try PipelinePlanningWriteAccess(dataRoot: root, declaration: declaration, phase: "bible")
                 let fence = try PipelineSpatialSceneAuthority.SourceFence.capture(dataRoot: root,
-                    additionalCanonicalPaths: [PipelineLayout.bibleFile, PipelineLayout.bibleIdentityVariantsFile])
+                    additionalCanonicalPaths: [PipelineLayout.bibleFile, PipelineLayout.bibleIdentityVariantsFile, PipelineLayout.bibleEntityStatesFile])
                 let transaction = try ProjectWorkingCopy.preparePipelineTransaction(at: root) { staging in
                     _ = try PipelinePlanningWriteAccess(dataRoot: staging, declaration: declaration, phase: "bible")
                     try PipelinePanoramaStore.requireAgentPreservesNativeSelection(bible, dataRoot: staging)
-                    try PipelineBibleWriter.write(bible, variants: variants, dataRoot: staging)
+                    try PipelineBibleWriter.write(bible, variants: variants, states: states, dataRoot: staging)
                 }
                 do { try fence.requireUnchanged(); return (transaction, fence) }
                 catch { transaction.discard(); throw error }
@@ -543,7 +549,7 @@ extension ToolExecutor {
                 _ = try StoryboardLocationMapping.resolve(board, bible: bible, plan: StoryboardLocationPlan.read(dataRoot: root))
             }
             try PipelinePanoramaStore.requireAgentPreservesNativeSelection(bible, dataRoot: root)
-            try PipelineBibleWriter.write(bible, variants: variants, dataRoot: root)
+            try PipelineBibleWriter.write(bible, variants: variants, states: states, dataRoot: root)
         }
         return try jsonResult([
             "written": true,
@@ -554,6 +560,7 @@ extension ToolExecutor {
             "locations": bible.locations.count,
             "identity_variants": variants.variants.count,
             "identity_variant_revision": variants.revision,
+            "entity_states": (states ?? existingStates)?.states.count ?? 0,
         ])
     }
 

@@ -106,6 +106,7 @@ public enum SanityArtifactStore {
             PipelineLayout.confirmedIdentityAssetsFile,
             PipelineLayout.confirmedIdentityAdoptionsFile,
             PipelineLayout.bibleIdentityVariantsFile,
+            PipelineLayout.bibleEntityStatesFile,
             PipelineLayout.assetProofFile(scope: "bible"),
             PipelineLayout.treatmentCurrentFile,
             PipelineLayout.storyboardCurrentFile,

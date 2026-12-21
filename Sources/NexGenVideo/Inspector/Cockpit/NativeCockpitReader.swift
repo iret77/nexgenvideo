@@ -451,6 +451,9 @@ enum NativeCockpitReader {
             object["identity_variants"] = []
             object["identity_variant_revision"] = 0
         }
+        if let states = try BibleEntityStateStoreV1.loadIfPresent(dataRoot: dataRoot) {
+            object["entity_states"] = try JSONSerialization.jsonObject(with: encoder.encode(states.states))
+        }
         return try serialize(object)
     }
 

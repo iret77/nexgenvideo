@@ -31,7 +31,8 @@ enum AgentReviewChildOwnerFixture {
         }
         let proposal = PipelineStoryboardBundleWriter.Proposal(summary: script.summary, steps: steps, bindings: bindings,
             timebase: ProductionPlanningAcceptanceFixture.timebase, mode: .generic, rangeStartTicks: 0,
-            rangeDurationTicks: Int64(count) * duration, audio: nil, shots: proposals)
+            rangeDurationTicks: Int64(count) * duration, audio: nil, shots: proposals,
+            continuity: proposals.flatMap(\.moments).map { .init(targetID: $0.id, shows: []) })
         try await ProductionPlanningAcceptanceFixture.run("write_storyboard_bundle",
             args: ["origin": "agentProposal", "proposal": try ProductionPlanningAcceptanceFixture.object(proposal)], in: context)
         var board = try PlanningWriterIO.storyboard(dataRoot: root, requireVisuals: false)
