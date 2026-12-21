@@ -19,11 +19,17 @@
             "Shot List model routes explicitly distinguish planning from generation pricing and direct price review to the prepared request.",
             "Bounded pre-render review runs show preparation, explicit authorization, cancellation and explicit resume without inserting generated requests as user messages.",
             "Plan/elevation blockout clips keep labels upright, show clearer camera markers and distinguish camera movement from viewing direction. Both views retain usable space in compact previews and preserve Blender’s axis directions.",
-            "The disk image includes Musicvideo 0.6.0 beside the app. File → Install Format Pack verifies local bundles and keeps installed versions immutable. New projects check the catalog without downgrading a newer usable installed pack.",
+            "The disk image includes Musicvideo 0.7.0 beside the app. File → Install Format Pack verifies local bundles and keeps installed versions immutable. New projects check the catalog without downgrading a newer usable installed pack.",
             "A pending question or file intake in the Production dock takes space from the artifact instead of scrolling inside a half-height dock at large text sizes.",
             "“Start production” is a prominent button. A running phase shows what the AI is doing now, the elapsed time and a Stop button instead of the idle empty state and an input. The result appears there for review when ready.",
             "Approval and review hints name where to respond: approvals in Production below the current phase, phase results in that phase’s review pane.",
-            "Settings → Agent sets the limit for renders that run without asking in euros. Each render is compared with the live price quote for its exact provider and model; renders without a verified quote always ask."
+            "Settings → Agent sets the limit for renders that run without asking in euros. Each render is compared with the live price quote for its exact provider and model; renders without a verified quote always ask.",
+            "AI activity facts keep labels on one line in a column as wide as the longest label, with the state in a leading glyph column. Durations, song ranges and tempo read as m:ss and BPM, and the status bar shows the budget spent.",
+            "Agent questions show each question as a labelled section. Single and multiple choice use distinct controls, required questions are marked, and Continue stays disabled while the footer names the missing answers.",
+            "Activity drops the agent lines around an approval request once it is decided. The agent answers in the interface language.",
+            "The empty Brief says whether the AI waits for an answer. The song range is locked only while a phase or the agent runs or a Brief decision is open, and the card names the reason.",
+            "Generation requests show their progress count once. A phase approval starts generations without a known price only when its card named the unknown cost.",
+            "The media viewer and inspector use toolbar glyphs with help text for Enlarge, Previous, Next, Fit and 100%; other actions show an icon with their label."
           ]
         },
         {
@@ -79,14 +85,19 @@
           "heading": "Music Video",
           "items": [
             "Songs without supplied lyrics use local speech recognition. Recognized text and timing remain explicitly unreviewed; supplied lyrics retain priority.",
-            "Music Video 0.6.0 requires NexGenVideo 0.8.0. Existing projects retain their exact pinned pack; adopting the new production contract uses an explicit Recovery-copy upgrade.",
+            "Music Video 0.7.0 requires NexGenVideo 0.8.0. Existing projects retain their exact pinned pack; adopting the new production contract uses an explicit Recovery-copy upgrade.",
             "Upgrading a project to a new format pack keeps an unsent agent draft and its staged task. A pending agent question, approval or running agent turn blocks the upgrade, and the notice names it.",
             "After an upgrade, existing story and identity intake offers verified material from the previous workflow for explicit reuse, with readable previews and editable identity names.",
             "Choosing to develop a new story advances to optional character material. An interrupted new-story decision can be retried without replacing the confirmed story choice.",
             "Track, optional lyrics, setup and approved audio analysis precede optional existing story and identity material. Imported footage and generated shots share the production and editing workspaces.",
             "Audio Analysis plays the track with its own transport and scrubbing directly in the analysis lanes instead of a separate Play slider.",
             "The Brief takes the final resolution from the project settings instead of asking again, and answered Brief questions are not asked twice.",
-            "Treatment shows proposed story variants as cards with logline, approach and key images; choosing a card selects the variant."
+            "Treatment shows proposed story variants as cards with logline, approach and key images; choosing a card selects the variant.",
+            "Storyboard and Shot Planning are text-only and approved without images. Sketches and renders start only after the Bible is approved; Shot List approval requires a sketch for every Storyboard moment, and an image the user chose is never replaced.",
+            "The Bible records every character, location and prop with its states and who holds each prop. Storyboard and Shot Planning name the state each moment and shot needs, and Bible approval requires a sheet for every state in use.",
+            "Sketch prompts name the cast with their Bible appearance, the location, the props, the approved look and the continuity state. References follow a fixed order of characters, location, earlier accepted sketches and props up to the model’s limit, and omitted ones are named. A moment that continues an earlier one waits for that sketch, and an ambiguous pronoun or place is reported instead of guessed.",
+            "Sketches run on the image model chosen for the project or in the Brief; without a choice, the model choice opens first. Every row of a generation batch names its model and provider.",
+            "Updating a Music Video 0.6.0 project keeps its approvals through Script and continues at Storyboard; the former Storyboard, its sketches and later planning move to the project history."
           ]
         },
         {
