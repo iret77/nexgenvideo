@@ -203,8 +203,8 @@ Workflow:
    - **`×2` (doubled)** — the track feels twice as fast.
 3. Carry the selected value into the mandatory
    `write_analysis_interpretation` call below. Never edit the JSON directly.
-4. Confirm to the user in chat: "Perceived tempo: <perceived> BPM
-   (= <bpm> × <multiplier>)."
+4. Confirm to the user in chat: "Perceived tempo: <perceived> BPM",
+   without the measured value or the multiplier.
 
 ### A2 — Write the interpretation
 

@@ -26,7 +26,7 @@ enum StoryboardPresentation {
     }
 
     static func sectionRange(_ section: Section) -> String {
-        String(format: "%.1f–%.1f s", section.timeStart, section.timeEnd)
+        "\(PackSurfaceFormat.position(section.timeStart))–\(PackSurfaceFormat.position(section.timeEnd))"
     }
 
     static func readable(_ value: String) -> String {
