@@ -425,7 +425,8 @@ extension PipelineProductionPlanWriter {
         let musicvideo = projection.executionPlan.extensionReferences.contains { $0.id == MusicvideoProductionExtensionV2.artifactID }
             ? try MusicvideoProductionExtensionStoreV2.requireCurrent(projection: projection, dataRoot: dataRoot).draft : nil
         let proposal = Proposal(expectedDraftFingerprint: preparation.preparation.draft.sha256,
-            expectedAssetGraphFingerprint: preparation.preparation.graph.sha256, shots: proposals, musicvideoPlan: musicvideo)
+            expectedAssetGraphFingerprint: preparation.preparation.graph.sha256, shots: proposals, musicvideoPlan: musicvideo,
+            sceneContinuity: try SceneContinuityPlanStoreV1.requireCurrent(projection: projection, dataRoot: dataRoot)?.draft)
         let refs = projection.header.inputs + promotion.header.inputs
         let hashes = try refs.sorted { $0.path < $1.path }.map { reference -> String in
             _ = try ProjectLocalFile.requireHash(reference.sha256, at: reference.path, dataRoot: dataRoot)
@@ -560,7 +561,8 @@ extension PipelineProductionPlanWriter {
             endFrameBoundary: endBoundary)
         return Proposal(expectedDraftFingerprint: snapshot.proposal.expectedDraftFingerprint,
             expectedAssetGraphFingerprint: snapshot.proposal.expectedAssetGraphFingerprint,
-            shots: snapshot.proposal.shots.map { $0.execution.id == shot.id ? replacement : $0 }, musicvideoPlan: snapshot.proposal.musicvideoPlan)
+            shots: snapshot.proposal.shots.map { $0.execution.id == shot.id ? replacement : $0 }, musicvideoPlan: snapshot.proposal.musicvideoPlan,
+            sceneContinuity: snapshot.proposal.sceneContinuity)
     }
 
     nonisolated static func requirePlannedAdapter(_ target: ResolvedGenerationTarget, requirement: GenerationRequirementV1,

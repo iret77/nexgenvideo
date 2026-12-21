@@ -98,6 +98,7 @@ struct GenerationBatchAuthorization: Sendable, Equatable {
                 throw GenerationRequestError.storage("A completed batch output changed while its receipt was verified.")
             }
         }
+        let refused = execution.transactionID.map { editor.generationService.refusedTransactions.contains($0) } ?? false
         _ = try GenerationBatchStore.updateExecution(snapshot, itemID: itemID, editor: editor) { journal in
             if [.running, .blocked].contains(execution.state), ready.count == item.package.payload.outputCount,
                Set(receipts.map(\.asset.id)) == Set(readyIDs) {
@@ -107,8 +108,10 @@ struct GenerationBatchAuthorization: Sendable, Equatable {
                     if case .failed(let message) = asset.generationStatus { return message }
                     return nil
                 }.first
-                try journal.stop(itemID: itemID, state: .blocked,
-                    detail: failure ?? "The provider job has not produced every requested output. Reconcile the recorded request before retrying.")
+                // A refused job is over; only a job whose end is open stays blocked for a later status check.
+                try journal.stop(itemID: itemID, state: refused ? .failed : .blocked,
+                    detail: failure ?? "The provider job has not produced every requested output. Reconcile the recorded request before retrying.",
+                    refusal: refused ? .refused : nil)
             }
         }
     }

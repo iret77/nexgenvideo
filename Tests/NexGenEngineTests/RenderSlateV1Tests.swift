@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import NexGenEngine
 
-@Suite("Render Slate (skill 3.6.0 rule 11, bible 22e)")
+@Suite("Render Slate (skill rule 11, bible 22e)")
 struct RenderSlateV1Tests {
     typealias RenderID = RenderSlateV1.RenderID
 
@@ -18,7 +18,8 @@ struct RenderSlateV1Tests {
     static func slate(
         prompt: String, authorship: RenderSlateV1.Authorship = .agent,
         settings: [RenderSlateV1.Setting] = [.init(kind: .ratio, value: "16:9"), .init(kind: .resolution, value: "720p"),
-                                             .init(kind: .duration, value: "10 s"), .init(kind: .audio, value: "on")]
+                                             .init(kind: .duration, value: "10 s"), .init(kind: .audio, value: "on")],
+        lintRules: VideoPromptLintV1.RuleSet = .v3_6_0, musicBleed: Bool = false
     ) throws -> RenderSlateV1 {
         try RenderSlateV1(
             prompt: prompt,
@@ -32,6 +33,8 @@ struct RenderSlateV1Tests {
             ),
             runIn: runIn,
             settings: settings,
+            lintRules: lintRules,
+            musicBleed: musicBleed,
             inputs: [
                 .init(handle: "@cat", what: "cat sheet, wet state", job: "identity only"),
                 .init(handle: "@anchor_1A", what: "approved still 1A", job: "exact background and opening composition (reference, not start frame)"),
@@ -124,6 +127,38 @@ struct RenderSlateV1Tests {
         // The genuine slate no longer matches once the prompt bytes change.
         #expect(throws: RenderSlateV1.ValidationError.self) {
             try slate.validate(prompt: prompt.replacingOccurrences(of: "no music.", with: "no music. No rain."))
+        }
+    }
+
+    @Test("the slate's schema names the lint rules, and a stored slate is recounted by its own")
+    func schemaBindsTheLintRules() throws {
+        let prompt = """
+        Create a 6-second shot on a harbour roof at dusk.
+        0–6 s, medium: the pilot folds the map.
+        End with the pilot facing the crane.
+        No marks on the landing pad. No music.
+        """
+        let stored = try Self.slate(prompt: prompt, musicBleed: true)
+        #expect(stored.schema == "render-slate/v1")
+        #expect(stored.lint?.row == VideoPromptLintV1.lint(prompt, musicBleed: true, rules: .v3_6_0).lintRow)
+        let decoded = try JSONDecoder().decode(RenderSlateV1.self, from: JSONEncoder().encode(stored))
+        try decoded.validate(prompt: prompt)
+
+        // 3.8.2 counts the ban that names no music on its own, so the agent's prompt is refused.
+        #expect(throws: RenderSlateV1.ValidationError.self) {
+            try Self.slate(prompt: prompt, lintRules: .v3_8_2, musicBleed: true)
+        }
+        let recorded = try Self.slate(prompt: prompt, authorship: .director, lintRules: .v3_8_2, musicBleed: true)
+        #expect(recorded.schema == "render-slate/v2")
+        #expect(recorded.lint?.fails == ["negations 2/1"])
+        try recorded.validate(prompt: prompt)
+
+        // Neither set of rules reproduces the other's row.
+        for (slate, schema) in [(stored, "render-slate/v2"), (recorded, "render-slate/v1"), (stored, "render-slate/v9")] {
+            var object = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(slate)) as? [String: Any])
+            object["schema"] = schema
+            let relabelled = try JSONDecoder().decode(RenderSlateV1.self, from: JSONSerialization.data(withJSONObject: object))
+            #expect(throws: RenderSlateV1.ValidationError.self) { try relabelled.validate(prompt: prompt) }
         }
     }
 

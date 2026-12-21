@@ -103,6 +103,7 @@ final class GenerationBatchCoordinator {
         let pause: Pause?
         let needsAttention: Bool
         let failed: Bool
+        let refused: Bool
     }
 
     private var acknowledgedActivity: [String: ActivityNotice] = [:]
@@ -118,7 +119,8 @@ final class GenerationBatchCoordinator {
             let failed = snapshot.journal.executions.contains { $0.state == .failed }
             guard pause != nil || blocked || failed else { return nil }
             let notice = ActivityNotice(batchID: snapshot.batch.id, revision: snapshot.journal.revision,
-                pause: pause, needsAttention: pause != nil || blocked, failed: failed)
+                pause: pause, needsAttention: pause != nil || blocked, failed: failed,
+                refused: snapshot.journal.executions.contains { $0.refusal == .refused })
             return acknowledgedActivity[notice.batchID] == notice ? nil : notice
         }
     }
@@ -497,6 +499,20 @@ final class GenerationBatchCoordinator {
         Set(snapshot.journal.executions.filter { $0.state == .complete }.map(\.itemID))
     }
 
+    static func holdReason(_ refused: GenerationBatch.Item) -> String {
+        "Not sent. The provider's content check refused “\(refused.purpose)”, which belongs to the same shot or asset. "
+            + "Decide with the director how the staging or a reference changes, or approve another route, then prepare this request again."
+    }
+
+    /// What the agent learns about refusals when the batch settles; empty without one.
+    static func refusalSummary(_ journal: GenerationBatchJournal) -> String {
+        let refused = journal.executions.filter { $0.refusal == .refused }.count
+        let held = journal.executions.filter { $0.refusal == .held }.count
+        guard refused > 0 else { return "" }
+        return " Refused by the provider's content check: \(refused). Held and not sent because they belong to the same shot or asset: \(held). "
+            + "The cause is not known. Do not prepare the same requests again; propose a change of staging or reference, or a separately approved route, to the user."
+    }
+
     func cancelRemaining(batchID: String, editor: EditorViewModel) {
         guard !preventingNewWork else { return }
         readID = UUID()
@@ -750,6 +766,12 @@ final class GenerationBatchCoordinator {
                 guard let state = snapshot.journal.executions.first(where: { $0.itemID == item.id }) else { continue }
                 let authorization = GenerationBatchAuthorization(batchID: batchID, itemID: item.id)
                 do {
+                    if state.state == .queued, let refused = manifest.refusedItem(holding: item.id, journal: snapshot.journal) {
+                        _ = try GenerationBatchStore.update(snapshot, editor: editor) {
+                            try $0.stop(itemID: item.id, state: .blocked, detail: Self.holdReason(refused), refusal: .held)
+                        }
+                        continue
+                    }
                     var lease: (root: URL, id: UUID)?
                     if [.queued, .submitting, .running].contains(state.state) || (state.state == .blocked && resumeBlocked),
                        let root = DataRootResolver.dataRoot(of: home) {
@@ -808,9 +830,11 @@ final class GenerationBatchCoordinator {
                 }
             }
             guard isCurrent() else { return }
+            let finished = try? GenerationBatchStore.load(id: batchID, home: home)
             editor.agentService.completeGenerationBatch(batchID,
-                message: "Generation batch \(batchID) has settled. Read get_generation_batches for completed outputs and any failed or blocked items before continuing the phase.",
-                completedItemIDs: (try? GenerationBatchStore.load(id: batchID, home: home)).map { Self.completedItemIDs($0) } ?? [])
+                message: "Generation batch \(batchID) has settled. Read get_generation_batches for completed outputs and any failed or blocked items before continuing the phase."
+                    + (finished.map { Self.refusalSummary($0.journal) } ?? ""),
+                completedItemIDs: finished.map { Self.completedItemIDs($0) } ?? [])
             settled = true
         } catch { if isCurrent() { self.error = error.localizedDescription } }
     }

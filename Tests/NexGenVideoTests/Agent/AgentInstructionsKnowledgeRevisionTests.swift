@@ -17,6 +17,17 @@ struct AgentInstructionsKnowledgeRevisionTests {
         #expect(AgentRuntimeHostContext.hostOwned(interfaceLanguage: language, tools: []).baseInstructions == manual)
     }
 
+    @Test("refusal and route-test guidance reaches 3.8.2 projects only")
+    func routeTestGuidance() {
+        let manual = AgentInstructions.serverInstructions(language: language, knowledgeRevision: .v3_8_2)
+        for text in [AgentInstructions.providerRefusals, AgentInstructions.routeTest] {
+            #expect(manual.components(separatedBy: text).count == 2)
+            #expect(!AgentInstructions.serverInstructions(language: language, knowledgeRevision: .v3_6_0).contains(text))
+        }
+        #expect(manual.contains("propose ONE cheap test"))
+        #expect(manual.contains("never becomes a take, a frame or a reference"))
+    }
+
     @Test("a 3.6.0 project gets the economy prompt craft instead of word counts")
     func economyManual() {
         let manual = AgentInstructions.serverInstructions(language: language, knowledgeRevision: .v3_6_0)

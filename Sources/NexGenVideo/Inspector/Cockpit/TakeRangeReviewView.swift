@@ -15,6 +15,7 @@ struct TakeRangeReviewView: View {
     @State private var observation = ""
     @State private var verdict = TakeReview.Verdict.conforms
     @State private var reviewID: String?
+    @State private var takeReview: TakeReview?
     @State private var savedRanges: [ReviewedTakeRange.Stored] = []
     @State private var productionWorkflow = false
     @State private var selectedRangeID: String?
@@ -26,6 +27,11 @@ struct TakeRangeReviewView: View {
         .init(startFrame: firstFrame, endFrame: endFrame, fps: editor.timeline.fps)
     }
     private var validRange: Bool { (try? range.validate(sourceDuration: snapshot.durationSeconds)) != nil }
+
+    /// The required result this range would lose, while the range is still being chosen.
+    private var requirementProblem: String? {
+        snapshot.requirements != nil && validRange ? range.requirementProblem(review: takeReview) : nil
+    }
 
     var body: some View {
         DisclosureSection("Review a source range", probe: "take.range.open") {
@@ -39,6 +45,10 @@ struct TakeRangeReviewView: View {
                     TextField("End frame", value: $endFrame, format: .number)
                         .reviewAcceptanceProbe("take.range.end", text: String(endFrame))
                 }.disabled(busy)
+                if let requirementProblem {
+                    Text(requirementProblem).foregroundStyle(AppTheme.Text.secondaryColor)
+                        .reviewAcceptanceProbe("take.range.requirement", text: requirementProblem)
+                }
                 Button("Play source range") { playRange() }
                     .buttonStyle(InlineActionButtonStyle()).reviewAcceptanceProbe("take.range.play")
                     .disabled(busy || !validRange)
@@ -68,7 +78,7 @@ struct TakeRangeReviewView: View {
                         .disabled(busy)
                     TextField("Describe what you observed throughout this range", text: $observation).reviewAcceptanceProbe("take.range.observation", text: observation)
                         .disabled(busy)
-                    let canRecord = !busy && validRange && player != nil
+                    let canRecord = !busy && validRange && requirementProblem == nil && player != nil
                         && !observation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     Button("Accept range pass") {
                         findings.append(.init(pass: pass, verdict: verdict, observation: observation,
@@ -91,7 +101,7 @@ struct TakeRangeReviewView: View {
                             busy = false
                         }
                     }.buttonStyle(InlineActionButtonStyle(variant: .approval)).reviewAcceptanceProbe("take.range.save")
-                        .disabled(busy || !validRange || !canWrite)
+                        .disabled(busy || !validRange || requirementProblem != nil || !canWrite)
                 }
                 if reviewID != nil || !savedRanges.isEmpty {
                     Toggle("Include take audio", isOn: $includeAudio).disabled(busy)
@@ -151,7 +161,7 @@ struct TakeRangeReviewView: View {
         .onChange(of: endFrame) { _, _ in reset() }
         .onChange(of: editor.timeline.fps) { _, _ in reset() }
         .onDisappear { player?.pause() }
-        .task(id: snapshot.take.id) { await loadSaved() }
+        .task(id: editor.engineStateRevision) { await loadSaved() }
     }
 
     private func reset() {
@@ -164,15 +174,16 @@ struct TakeRangeReviewView: View {
             guard editor.workingRoot == snapshot.home, let root = DataRootResolver.dataRoot(of: snapshot.home) else { return }
             let binding = editor.declaredPluginBinding
             let contract = editor.declaredProductionContract
-            let shotID = snapshot.take.shotID
+            let take = snapshot.take, shotID = snapshot.take.shotID, evidence = snapshot.requirements != nil
             let state = try await Task.detached(priority: .utility) {
                 let production = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: binding,
                     expectedProductionContract: contract)?.isProductionV2 == true
                 let selection = production ? try? PipelineProductionRenderWriter.requireSelected(shotID: shotID, dataRoot: root) : nil
-                return (production, selection?.selection.nativeRange?.id)
+                let review = evidence ? try TakeReview.load(take: take, dataRoot: root) : nil
+                return (production, selection?.selection.nativeRange?.id, review)
             }.value
             guard editor.workingRoot == snapshot.home else { return }
-            productionWorkflow = state.0; selectedRangeID = state.1
+            productionWorkflow = state.0; selectedRangeID = state.1; takeReview = state.2
         } catch { message = error.localizedDescription }
     }
 

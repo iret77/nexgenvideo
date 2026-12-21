@@ -1,7 +1,7 @@
 import Testing
 @testable import NexGenEngine
 
-@Suite("Knowledge 3.6.0 drafts, repairs and production take")
+@Suite("Drafts, repairs and production take")
 struct ProductionTakePolicyTests {
     @Test func theProductionTakeRendersTheApprovedDraftOnlyWhereTheRouteOffersDraftMode() {
         let draft = ProductionTakePolicyV1.ApprovedDraftV1(takeID: "draft-take", renderedInDraftMode: true)
@@ -38,6 +38,36 @@ struct ProductionTakePolicyTests {
             repairedPrompt: "The small grey mouse turns left.\nSoft window light.") != nil)
         #expect(ProductionTakePolicyV1.repairWordBudgetViolation(revision: .v3_1_1, failedPrompt: failed,
             repairedPrompt: "The small grey mouse turns left.\nSoft window light.") == nil)
+    }
+
+    @Test func protectedPassagesAreComparedAsWholeWordsAndByCount() {
+        let source = "Both porters run  for\ncover. Both porters run for cover."
+        #expect(ProductionTakePolicyV1.occurrences(of: "Both porters run for cover.", in: source) == 2)
+        #expect(ProductionTakePolicyV1.occurrences(of: "porter", in: source) == 0)
+        #expect(ProductionTakePolicyV1.occurrences(of: "both porters", in: source) == 0)
+        #expect(ProductionTakePolicyV1.occurrences(of: " ", in: source) == 0)
+        #expect(ProductionTakePolicyV1.passageMissingFromSource(["run for cover", "run for cove"], sourcePrompt: source) == "run for cove")
+
+        func violation(_ repaired: String, passage: String = "Both porters run for cover.",
+                       revision: ProductionKnowledgeRevisionV1 = .v3_8_2) -> String? {
+            ProductionTakePolicyV1.protectedPassageViolation(revision: revision, passages: [passage], sourcePrompt: source, repairedPrompt: repaired)
+        }
+        #expect(violation("Rain. Both porters run for cover. Both porters run\nfor cover.") == nil)
+        #expect(violation("Both porters run for cover.")?.contains("Both porters run for cover.") == true)
+        #expect(violation(source, passage: "Nobody moves.") != nil)
+        #expect(violation("Nobody moves.", revision: .v3_6_0) == nil)
+    }
+
+    @Test func onlyAVideoPromptWithARecordedNeedMayGrow() {
+        let failed = "The mouse turns left.", grown = "A door slams and the mouse turns left."
+        func violation(_ need: String?, revision: ProductionKnowledgeRevisionV1 = .v3_8_2) -> String? {
+            ProductionTakePolicyV1.videoRepairWordBudgetViolation(revision: revision, failedPrompt: failed, repairedPrompt: grown, recordedNeed: need)
+        }
+        #expect(violation("The trigger was missing.") == nil)
+        #expect(violation(nil) != nil)
+        #expect(violation("  ") != nil)
+        #expect(violation("The trigger was missing.", revision: .v3_6_0) != nil)
+        #expect(ProductionTakePolicyV1.repairWordBudgetViolation(revision: .v3_8_2, failedPrompt: failed, repairedPrompt: grown) != nil)
     }
 
     @Test func anAssetSwapRedraftsEveryApprovedShotThatUsedIt() {

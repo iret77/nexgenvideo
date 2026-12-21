@@ -115,6 +115,33 @@ struct GenerationRenderSlateTests {
         #expect(throws: (any Error).self) { try JSONDecoder().decode(GenerationPackageV1.self, from: forged) }
     }
 
+    @Test func thePinnedRevisionChoosesTheLintRulesTheStoredPackageKeeps() async throws {
+        let (built, params) = try await Self.videoPayload(prompt: Self.prompt)
+        let cases: [(ProductionKnowledgeRevisionV1, VideoPromptLintV1.RuleSet, String)] = [
+            (.v3_6_0, .v3_6_0, RenderSlateV1.schemaVersion),
+            (.v3_8_2, .v3_8_2, RenderSlateV1.evidenceSchemaVersion),
+        ]
+        for (revision, rules, schema) in cases {
+            var payload = built
+            let slate = try #require(try GenerationPackageV1.renderSlate(
+                payload: payload, parameters: params, projectTitle: "Lightcat", modelName: "Seedance 2.5",
+                facts: Self.facts, canonDraft: false, authorship: .agent, revision: revision
+            ))
+            #expect(slate.schema == schema)
+            #expect(slate.lint?.row == VideoPromptLintV1.lint(Self.prompt, rules: rules).lintRow)
+            payload.renderSlate = slate
+            let package = try GenerationPackageV1(payload: payload)
+            #expect(try JSONDecoder().decode(GenerationPackageV1.self, from: GenerationPackageV1.canonicalData(package)) == package)
+        }
+    }
+
+    @Test func aLandingPadDocumentsNoMusicBleedUnderTheLaterRules() {
+        let pad = TakeReview.Finding(pass: .audio, verdict: .rejected,
+            observation: "Steps thud on the landing pad.", startSeconds: 0, endSeconds: 2)
+        #expect(GenerationController.musicBleedDocumented(reviewFindings: [[pad], [pad]]))
+        #expect(!GenerationController.musicBleedDocumented(reviewFindings: [[pad], [pad]], rules: .v3_8_2))
+    }
+
     @Test func anAgentPromptThatFailsItsLintRowGetsNoPackage() async throws {
         let failing = Self.prompt.replacingOccurrences(of: "No dialogue, no subtitles, no music.",
                                                        with: "No dialogue. No music. The lamp is 3 m above the floor.")

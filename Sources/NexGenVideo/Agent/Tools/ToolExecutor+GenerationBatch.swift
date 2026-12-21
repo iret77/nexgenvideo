@@ -20,6 +20,7 @@ extension ToolExecutor {
                 let state: String
                 let outputAssetIDs: [String]
                 let detail: String?
+                var providerRefusal: String? = nil
             }
             let id: String
             let approved: Bool
@@ -33,7 +34,8 @@ extension ToolExecutor {
                 items: snapshot.batch.payload.items.map { item in
                 let execution = snapshot.journal.executions.first(where: { $0.itemID == item.id })!
                 return .init(id: item.id, purpose: item.purpose, packageID: item.package.id,
-                    state: execution.state.rawValue, outputAssetIDs: execution.outputAssetIDs, detail: execution.detail)
+                    state: execution.state.rawValue, outputAssetIDs: execution.outputAssetIDs, detail: execution.detail,
+                    providerRefusal: execution.refusal?.rawValue)
             })
         }
         if let pending = editor.generationBatchCoordinator.pending {

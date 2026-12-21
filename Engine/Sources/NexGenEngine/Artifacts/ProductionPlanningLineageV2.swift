@@ -133,6 +133,7 @@ public enum ProductionPlanningLineageV2 {
                 ShotPlanningPromotionV1.versionPath(promotion.header.revision)] + projection.header.inputs.map(\.path)
                 + projection.sourceBindings.map(\.path) + [projection.executionPlan.creativeContext.path]
                 + projection.executionPlan.extensionReferences.map(\.path) + promotion.artifactReferences.map(\.path)
+            paths += try SceneContinuityPlanStoreV1.artifactPaths(projection: projection, dataRoot: dataRoot)
         case "sanity": paths = [PipelineLayout.sanityReportFile] + (try ProductionPlanAuditV1.artifactReferences(projection: projection(dataRoot: dataRoot), dataRoot: dataRoot)).map(\.path)
         case "frames":
             let frames = try loadFramesManifest(dataRoot: dataRoot)
@@ -187,16 +188,21 @@ public enum ProductionPlanningLineageV2 {
         let directory = dataRoot.appendingPathComponent("shotlist")
         let values = try directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         guard values.isDirectory == true, values.isSymbolicLink != true else { throw ProductionPlanningError.invalid("productionPlan.directory") }
-        let versions = try FileManager.default.contentsOfDirectory(atPath: directory.path).compactMap { name -> Int? in
-            guard name.hasPrefix("v"), name.hasSuffix(".v5.yaml") else { return nil }
-            return Int(name.dropFirst().dropLast(".v5.yaml".count))
-        }
-        guard let revision = versions.max(), revision > 0 else { throw ProductionPlanningError.invalid("productionPlan.missing") }
+        guard let revision = try latestProjectionRevision(dataRoot: dataRoot), revision > 0 else { throw ProductionPlanningError.invalid("productionPlan.missing") }
         let bytes = try Data(contentsOf: ProjectLocalFile.resolve(ProductionPlanProjectionV1.versionPath(revision), dataRoot: dataRoot))
         guard let text = String(data: bytes, encoding: .utf8) else { throw ProductionPlanningError.invalid("productionPlan.utf8") }
         let value = try YAMLCoding.decode(ProductionPlanProjectionV1.self, from: text)
         try value.requireCurrentInputs(dataRoot: dataRoot)
         return value
+    }
+
+    static func latestProjectionRevision(dataRoot: URL) throws -> Int? {
+        let directory = dataRoot.appendingPathComponent("shotlist")
+        guard FileManager.default.fileExists(atPath: directory.path) else { return nil }
+        return try FileManager.default.contentsOfDirectory(atPath: directory.path).compactMap { name -> Int? in
+            guard name.hasPrefix("v"), name.hasSuffix(".v5.yaml") else { return nil }
+            return Int(name.dropFirst().dropLast(".v5.yaml".count))
+        }.max()
     }
 
     private static func fingerprint(_ paths: [String], dataRoot: URL) throws -> String {

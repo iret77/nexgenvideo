@@ -41,11 +41,12 @@ enum PipelineProductionPlanWriter {
         let expectedAssetGraphFingerprint: String
         let shots: [ShotProposal]
         let musicvideoPlan: MusicvideoProductionPlanDraftV1?
+        let sceneContinuity: SceneContinuityDraftV1?
 
         init(expectedDraftFingerprint: String, expectedAssetGraphFingerprint: String, shots: [ShotProposal],
-             musicvideoPlan: MusicvideoProductionPlanDraftV1? = nil) {
+             musicvideoPlan: MusicvideoProductionPlanDraftV1? = nil, sceneContinuity: SceneContinuityDraftV1? = nil) {
             self.expectedDraftFingerprint = expectedDraftFingerprint; self.expectedAssetGraphFingerprint = expectedAssetGraphFingerprint
-            self.shots = shots; self.musicvideoPlan = musicvideoPlan
+            self.shots = shots; self.musicvideoPlan = musicvideoPlan; self.sceneContinuity = sceneContinuity
         }
     }
 
@@ -128,6 +129,9 @@ enum PipelineProductionPlanWriter {
         let graph = try PlanningWriterIO.read(AssetGraphV1.self, at: preparation.graph.path, dataRoot: root)
         try AssetGraphValidatorV1.validateProjectFiles(graph, dataRoot: root)
         let knowledgeRevision = try ProductionKnowledgePinStoreV1.revision(dataRoot: root)
+        guard proposal.sceneContinuity == nil || knowledgeRevision.appliesEvidenceDoctrine else {
+            throw GateBlocked("proposal.sceneContinuity is unknown to production knowledge \(knowledgeRevision.rawValue), which this project is pinned to. Write the Shot List without it.")
+        }
         let identitySubjects: Set<String>
         if ProductionReferencePlanningRevisionV1.applies(knowledgeRevision), let bible = try loadBible(dataRoot: root) {
             identitySubjects = ProductionReferenceIdentityPolicyV1.subjectEntityIDs(bible: bible)
@@ -366,6 +370,14 @@ enum PipelineProductionPlanWriter {
         guard let bible = try loadBible(dataRoot: root) else { throw changed() }
         try ShotPlanningPromotionValidatorV1.validate(promotion, draft: draft, timing: storyboard.timing,
                                                      bible: bible, assetGraph: graph, projection: projection)
+        if knowledgeRevision.appliesEvidenceDoctrine {
+            try requireSceneContinuity(proposal.sceneContinuity, projection: projection, bible: bible, dataRoot: root)
+            if let continuity = proposal.sceneContinuity, !(continuity.scenes.isEmpty && continuity.boundaries.isEmpty) {
+                files.append((SceneContinuityPlanV1.versionPath(revision), try PlanningWriterIO.json(SceneContinuityPlanV1(
+                    projectID: projection.header.projectID, planRevision: revision, planSHA256: projectionRef.sha256,
+                    scenes: continuity.scenes, boundaries: continuity.boundaries))))
+            }
+        }
         let promotionBytes = try PlanningWriterIO.json(promotion)
         files += [(contextPath, contextBytes), (executionPath, executionBytes), (projectionPath, projectionBytes),
                   (ShotPlanningPromotionV1.versionPath(revision), promotionBytes)]
@@ -377,10 +389,22 @@ enum PipelineProductionPlanWriter {
         files.append((ShotPlanningPromotionV1.currentPath, promotionBytes))
         try access.publish(files) {
             _ = try PipelineShotPlanningPromotionStore.requireCurrent(projection: projection, dataRoot: root)
+            try SceneContinuityPlanStoreV1.requireCurrent(projection: projection, dataRoot: root)
             if musicvideo != nil { _ = try MusicvideoProductionExtensionStoreV2.requireCurrent(projection: projection, dataRoot: root) }
             guard try PipelineShotPlanningPromotionStore.requirePreparation(dataRoot: root) == preparation else { throw changed() }
         }
         return projection
+    }
+
+    nonisolated private static func requireSceneContinuity(_ continuity: SceneContinuityDraftV1?,
+        projection: ProductionPlanProjectionV1, bible: Bible, dataRoot: URL) throws {
+        try SceneContinuityPlanStoreV1.require(continuity, projection: projection,
+            waivedSceneIDs: SceneContinuityPlanStoreV1.waivedSceneIDs(dataRoot: dataRoot))
+        let unknown = Set(continuity?.scenes.flatMap(\.shots).flatMap(\.fixedSides).map(\.subjectID) ?? [])
+            .filter { bible.lookupId($0) == nil }.sorted()
+        guard unknown.isEmpty else {
+            throw GateBlocked("The fixed sides of the scene continuity plan name subjects that are not in the Bible: \(unknown.joined(separator: ", ")). Use the Bible IDs.")
+        }
     }
 
     nonisolated private static func sourceAsset(intent: ShotPlanningDraftV1.ShotIntent, assets: [String: AssetGraphNodeV1],

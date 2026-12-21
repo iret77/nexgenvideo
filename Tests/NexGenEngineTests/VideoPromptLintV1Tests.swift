@@ -3,9 +3,9 @@ import Testing
 @testable import NexGenEngine
 
 /// The native video lint against the conformance fixtures. `scripts/test_lint_prompt_conformance.py`
-/// checks the same fixtures against the conserved skill 3.6.0 `lint_prompt.py`, so a pass here means
-/// the native report equals the script's report.
-@Suite("Video prompt lint (skill 3.6.0 seven measures)")
+/// checks the same fixtures against the conserved `lint_prompt.py` of skill 3.6.0 and 3.8.2, so a pass
+/// here means the native report equals the script's report.
+@Suite("Video prompt lint (seven measures of skill 3.6.0 and 3.8.2)")
 struct VideoPromptLintV1Tests {
     struct Fixture: Decodable {
         struct Expected: Decodable {
@@ -22,12 +22,15 @@ struct VideoPromptLintV1Tests {
             let fails: [String]
             let findings: [[String]]
             let lint_row: String
+            let review_required: Bool?
         }
 
         let name: String
         let prompt: String
         let music_bleed: Bool
         let expected: Expected
+        /// The script's `Result:` line (3.8 fixtures only).
+        let result: String?
     }
 
     struct FixtureFile: Decodable {
@@ -35,9 +38,10 @@ struct VideoPromptLintV1Tests {
         let cases: [Fixture]
     }
 
-    static func fixtures() throws -> [Fixture] {
+    static func fixtures(_ rules: VideoPromptLintV1.RuleSet = .v3_6_0) throws -> [Fixture] {
+        let folder = rules == .v3_8_2 ? "Fixtures/lint-prompt-3.8" : "Fixtures/lint-prompt-3.6"
         let url = try #require(
-            Bundle.module.url(forResource: "conformance", withExtension: "json", subdirectory: "Fixtures/lint-prompt-3.6"),
+            Bundle.module.url(forResource: "conformance", withExtension: "json", subdirectory: folder),
             "conformance.json not found in the test bundle"
         )
         let file = try JSONDecoder().decode(FixtureFile.self, from: Data(contentsOf: url))
@@ -45,12 +49,12 @@ struct VideoPromptLintV1Tests {
         return file.cases
     }
 
-    @Test("every fixture prompt yields the conserved script's report")
-    func conformance() throws {
-        let fixtures = try Self.fixtures()
+    @Test("every fixture prompt yields the conserved script's report", arguments: VideoPromptLintV1.RuleSet.allCases)
+    func conformance(rules: VideoPromptLintV1.RuleSet) throws {
+        let fixtures = try Self.fixtures(rules)
         #expect(fixtures.count >= 13)
         for fixture in fixtures {
-            let report = VideoPromptLintV1.lint(fixture.prompt, musicBleed: fixture.music_bleed)
+            let report = VideoPromptLintV1.lint(fixture.prompt, musicBleed: fixture.music_bleed, rules: rules)
             let expected = fixture.expected
             #expect(report.technique.rawValue == expected.technique, "\(fixture.name)")
             #expect(report.words == expected.words, "\(fixture.name)")
@@ -65,7 +69,23 @@ struct VideoPromptLintV1Tests {
             #expect(report.fails == expected.fails, "\(fixture.name)")
             #expect(report.findings.map { [$0.measure, $0.sentence] } == expected.findings, "\(fixture.name)")
             #expect(report.lintRow == expected.lint_row, "\(fixture.name)")
+            #expect(rules.requiresReview == (expected.review_required ?? false), "\(fixture.name)")
+            if rules == .v3_8_2 { #expect(rules.result(of: report) == fixture.result, "\(fixture.name)") }
         }
+    }
+
+    @Test("the rule set follows the project's pin, and a call without one keeps the 3.6.0 counts")
+    func ruleSetFollowsTheRevision() throws {
+        #expect(VideoPromptLintV1.RuleSet(revision: .v3_1_1) == .v3_6_0)
+        #expect(VideoPromptLintV1.RuleSet(revision: .v3_6_0) == .v3_6_0)
+        #expect(VideoPromptLintV1.RuleSet(revision: .v3_8_2) == .v3_8_2)
+
+        let fixture = try #require(try Self.fixtures(.v3_8_2).first { $0.name == "pad-is-no-music-alone" })
+        #expect(VideoPromptLintV1.lint(fixture.prompt, musicBleed: true).passes)
+        #expect(!VideoPromptLintV1.lint(fixture.prompt, musicBleed: true, rules: .v3_8_2).passes)
+        #expect(VideoPromptLintV1.mentionsMusic("steps on the landing pad"))
+        #expect(!VideoPromptLintV1.mentionsMusic("steps on the landing pad", rules: .v3_8_2))
+        #expect(VideoPromptLintV1.mentionsMusic("an ambient pad swells", rules: .v3_8_2))
     }
 
     @Test("delivery is gated exactly on negations above 1, absolute measures above 0 and a broken timeline")

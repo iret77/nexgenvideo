@@ -31,11 +31,18 @@ struct TakeWorkspaceView: View {
         let review: TakeReview?
         let shotLabel: String
         let shotName: String?
+        var inEdit = false
         var id: String { take.id }
         var status: String {
+            if inEdit { return String(localized: "In edit") }
             if selected { return String(localized: "Selected") }
             guard let review else { return String(localized: "Needs review") }
-            return review.accepted ? String(localized: "Reviewed") : String(localized: "Rejected")
+            switch review.state {
+            case .accepted: return String(localized: "Reviewed")
+            case .rejected: return String(localized: "Rejected")
+            case .open: return String(localized: "Review not finished")
+            case .planChanged: return String(localized: "Plan changed, review again")
+            }
         }
     }
 
@@ -166,8 +173,9 @@ struct TakeWorkspaceView: View {
                     return try index.takeIDs.map { id in
                         let take = try PipelineRenderTakeStore.take(id: id, dataRoot: root)
                         let number = projection?.shots.firstIndex { $0.id == take.shotID }
+                        let expected = try projection.flatMap { try TakeReview.requiredResults(shotID: take.shotID, projection: $0, dataRoot: root) }
                         return Item(take: take, selected: index.selected[take.shotID] == id,
-                            review: try TakeReview.load(take: take, dataRoot: root),
+                            review: try TakeReview.recorded(take: take, dataRoot: root)?.checked(against: expected),
                             shotLabel: number.map { "Shot \($0 + 1)" } ?? (productionV2 ? "Previous plan shot" : take.shotID),
                             shotName: number.flatMap { projection?.shots[$0].primaryAction })
                     }
@@ -180,6 +188,10 @@ struct TakeWorkspaceView: View {
             if !takes.contains(where: { $0.id == selectedID }) { selectedID = "" }
             failure = nil
             guard productionV2 else { return }
+            let inEdit = await Self.takesInEdit(dataRoot: root)
+            guard !Task.isCancelled, token == loadGeneration, editor.workingRoot == home,
+                  editor.openWorkingCopyGeneration == generation, editor.engineStateRevision == revision else { return }
+            for index in takes.indices { takes[index].inEdit = inEdit.contains(takes[index].id) }
             let loadedQueue = try await TakeReviewQueue.load(takes: values.map(\.take), dataRoot: root)
             guard !Task.isCancelled, token == loadGeneration, editor.workingRoot == home,
                   editor.openWorkingCopyGeneration == generation, editor.engineStateRevision == revision else { return }
@@ -190,6 +202,15 @@ struct TakeWorkspaceView: View {
             takes = []; selectedID = ""; player?.pause(); player = nil; snapshot = nil
             failure = error.localizedDescription
         }
+    }
+
+    /// The takes the current assembly uses; none while the assembly is missing or out of date.
+    private static func takesInEdit(dataRoot: URL) async -> Set<String> {
+        await Task.detached(priority: .utility) { () -> Set<String> in
+            guard (try? ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot).appliesEvidenceDoctrine) == true,
+                  let proof = try? PipelineProductionAssemblyWriter.requireCurrent(dataRoot: dataRoot) else { return [] }
+            return Set(proof.placements.compactMap(\.takeID))
+        }.value
     }
 
     private func select() async {

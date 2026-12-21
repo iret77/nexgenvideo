@@ -257,6 +257,7 @@ enum ProductionFramesOwnerAcceptance {
     static func select(_ item: PipelineProductionFrameCandidates.Item,
         context: ProductionPlanningAcceptanceFixture.Context, driver: ProductionVisualSourcesDriver) async throws {
         let shot = item.candidate.receipt.shotID, role = item.candidate.receipt.role
+        _ = try await saveAudit(item, context: context)
         try await reveal(item, context: context, driver: driver)
         try await driver.wait("actual candidate shown") { driver.state("frames.use." + item.id, in: driver.window) == true }
         try await driver.inspect("production.input.image.open." + item.id, in: driver.window)
@@ -306,10 +307,12 @@ enum ProductionFramesOwnerAcceptance {
             "sourceSHA256": value.sources.map { $0.image.sha256 }, "iterationSHA256": try PipelineProductionFrameCandidates.iterationReference(value).sha256])
     }
 
-    static func audit(_ item: PipelineProductionFrameCandidates.Item,
-        context: ProductionPlanningAcceptanceFixture.Context, driver: ProductionVisualSourcesDriver) async throws {
-        let receipt = item.candidate.receipt, root = context.dataRoot
-        let expected = try await tool("get_frame_audit", args: ["shot_id": receipt.shotID, "role": receipt.role], context: context)
+    /// Inspects and audits this exact candidate; returns its observation receipt.
+    private static func saveAudit(_ item: PipelineProductionFrameCandidates.Item,
+        context: ProductionPlanningAcceptanceFixture.Context) async throws -> String {
+        let receipt = item.candidate.receipt
+        let expected = try await tool("get_frame_audit", args: ["shot_id": receipt.shotID, "role": receipt.role,
+            "path": receipt.frame.path], context: context)
         let observed = try await tool("inspect_media", args: ["mediaRef": receipt.generation.assetID], context: context)
         guard let keys = expected["current_expected"] as? [String: String], !keys.isEmpty,
               let observation = observed["observationReceipt"] as? String else { throw failed("The actual image inspection returned no current audit context.") }
@@ -324,8 +327,15 @@ enum ProductionFramesOwnerAcceptance {
         }
         _ = try await tool("save_frame_audit", args: ["shot_id": receipt.shotID, "role": receipt.role,
             "auditor": "isolated deterministic shape observer", "overall": "minor", "checks": checks,
-            "observation_receipt": observation], context: context)
+            "path": receipt.frame.path, "observation_receipt": observation], context: context)
         await context.editor.refreshEngineState()
+        return observation
+    }
+
+    static func audit(_ item: PipelineProductionFrameCandidates.Item,
+        context: ProductionPlanningAcceptanceFixture.Context, driver: ProductionVisualSourcesDriver) async throws {
+        let receipt = item.candidate.receipt, root = context.dataRoot
+        let observation = try await saveAudit(item, context: context)
         let prefix = receipt.shotID + "." + receipt.role
         try await driver.click("frames.audit.open." + prefix, in: driver.window)
         try await driver.wait("actual frame deviation form") { driver.text("frames.audit.reason." + prefix, in: driver.window) != nil }

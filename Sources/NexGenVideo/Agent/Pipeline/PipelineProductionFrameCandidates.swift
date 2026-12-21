@@ -27,6 +27,8 @@ enum PipelineProductionFrameCandidates {
         let id: String
         let candidate: Candidate
         let unavailable: String?
+        /// The still has no audit yet, so it cannot be chosen (knowledge 3.8.2 on).
+        let awaitsAudit: Bool
     }
 
     struct Snapshot: Sendable {
@@ -269,6 +271,7 @@ enum PipelineProductionFrameCandidates {
             guard let root = DataRootResolver.dataRoot(of: home) else { throw changed() }
             let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
             let hash = FileDigest.sha256(of: try PlanningWriterIO.json(projection))
+            let needsAudit = try ProductionKnowledgePinStoreV1.revision(dataRoot: root).appliesEvidenceDoctrine
             return try projection.shots.flatMap { shot in
                 try projection.requiredFrameRoles(for: shot.id).map { role in
                     let index = try load(shotID: shot.id, role: role, project: projection.header.projectID, dataRoot: root)
@@ -280,7 +283,9 @@ enum PipelineProductionFrameCandidates {
                                 projection: projection, dataRoot: root)
                             failure = nil
                         } catch { failure = error.localizedDescription }
-                        return Item(id: ref.id, candidate: value, unavailable: failure)
+                        let auditPath = PipelineFrameCandidateAudit.path(imageSHA256: value.usage.outputSHA256)
+                        return Item(id: ref.id, candidate: value, unavailable: failure,
+                            awaitsAudit: needsAudit && !FileManager.default.fileExists(atPath: root.appendingPathComponent(auditPath).path))
                     }
                     return Snapshot(home: home, index: index, projectionSHA256: hash, items: items)
                 }
@@ -290,6 +295,12 @@ enum PipelineProductionFrameCandidates {
 
     @MainActor
     static func select(candidateID: String, snapshot: Snapshot, editor: EditorViewModel) async throws {
+        let chosen = snapshot.items.first { $0.id == candidateID }?.candidate
+        let audit = try await Task.detached(priority: .userInitiated) { () -> (path: String, bytes: Data)? in
+            guard let root = DataRootResolver.dataRoot(of: snapshot.home), let chosen else { throw changed() }
+            guard try ProductionKnowledgePinStoreV1.revision(dataRoot: root).appliesEvidenceDoctrine else { return nil }
+            return try PipelineFrameCandidateAudit.selected(chosen, dataRoot: root)
+        }.value
         try await mutate(snapshot: snapshot, editor: editor, label: "Select frame") { access, index in
             guard let ref = index.candidates.first(where: { $0.id == candidateID }) else { throw changed() }
             let value = try candidate(ref, index: index, dataRoot: access.dataRoot)
@@ -299,7 +310,7 @@ enum PipelineProductionFrameCandidates {
             var updated = index
             updated.active = candidateID
             updated.decisions.append(Decision(candidateID: candidateID, recordedAt: currentTimestamp()))
-            let files = try archive(value, index: &updated, dataRoot: access.dataRoot)
+            let files = try archive(value, index: &updated, dataRoot: access.dataRoot) + (audit.map { [$0] } ?? [])
             try PipelineProductionFramesWriter.publish(candidate: value, files: files, access: access)
         }
     }

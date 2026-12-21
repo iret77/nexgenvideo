@@ -218,8 +218,12 @@ enum ProductionV2FilmAcceptance {
                 observation: "The actual cut at frame \(cut) and both adjacent pictures were played and accepted.", driver: driver)
             try driver.capture("review-boundary-\(cut)", target: window)
         }
-        try await driver.click("sequence.adjacent", in: window, enabled: false)
-        try await driver.wait("all picture boundaries explicitly confirmed") { driver.state("sequence.adjacent", in: window) == true }
+        if draft.snapshot?.input.cutScope == nil {
+            try await driver.click("sequence.adjacent", in: window, enabled: false)
+            try await driver.wait("all picture boundaries explicitly confirmed") { driver.state("sequence.adjacent", in: window) == true }
+        } else {
+            try await decideCuts(draft: draft, cuts: cuts, driver: driver)
+        }
         var performanceChecks: [ProductionMusicCoverageRequirementV2] = []
         if editor.declaredPluginBinding?.id == "musicvideo" {
             performanceChecks = try await Task.detached {
@@ -360,6 +364,37 @@ enum ProductionV2FilmAcceptance {
                 && !editor.productionSequenceReviewDraft.stale,
             "timelineUnchanged": reopenTimelineUnchanged])
         return review
+    }
+
+    private static func decideCuts(draft: ProductionSequenceReviewView.Draft, cuts: [Int],
+                                   driver: ProductionVisualSourcesDriver) async throws {
+        let window = driver.window
+        guard draft.cuts.map(\.cut.cutFrame) == cuts, draft.cuts.allSatisfy({ $0.verdict == .open && $0.measurement != nil }) else {
+            throw failed("The film review does not list every actual cut as measured and undecided.")
+        }
+        guard driver.state("sequence.record", in: window) == false else { throw failed("Undecided cuts can be recorded.") }
+        for row in draft.cuts {
+            let key = String(row.cut.cutFrame)
+            guard row.canBeCleared(plan: draft.snapshot?.input.cutScope?.plan) else {
+                throw failed("The cut at frame \(key) repeats almost the same picture (similarity \(row.measurement?.similarity ?? 0)).")
+            }
+            if driver.state("sequence.cut.light." + key, in: window) != nil {
+                try await driver.click("sequence.cut.light." + key, in: window, enabled: false)
+            }
+            try await driver.picker("sequence.cut.verdict." + key, title: "Clear",
+                expected: ProductionCutChecksV1.Verdict.clear.rawValue, in: window)
+            try await driver.fill("sequence.cut.observation." + key,
+                value: "Both pictures at frame \(key) were played; the shape and the light change as this fixture intends.", in: window)
+        }
+        for mirror in draft.mirrors {
+            for point in ProductionCutChecksV1.MirrorPoint.allCases {
+                try await driver.click("sequence.mirror." + point.rawValue + "." + mirror.id, in: window, enabled: false)
+            }
+            try await driver.fill("sequence.mirror.observation." + mirror.id,
+                value: "One plain shape on a pale wall; nothing in the picture has a side.", in: window)
+        }
+        try await driver.wait("every cut decided") { draft.cuts.allSatisfy { $0.verdict == .clear } && draft.mirrors.allSatisfy(\.isAnswered) }
+        try driver.capture("review-cuts-decided", target: window)
     }
 
     private static func reviewStyle(context: ProductionPlanningAcceptanceFixture.Context,

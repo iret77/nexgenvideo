@@ -42,6 +42,19 @@ struct ProductionDeliveryRangeExpectation: Codable, Sendable, Equatable {
     private static func invalid() -> GateBlocked { GateBlocked("The delivery has no valid bound production output interval.") }
 }
 
+extension PipelineDeliveryStore {
+    /// Whether this export is the selected delivery of exactly the cut that a current, complete film review covers.
+    static func isFinal(_ attempt: DeliveryAttemptV1, timeline: Timeline, resolver: MediaResolver, dataRoot: URL) -> Bool {
+        guard attempt.status == .succeeded,
+              (try? ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot).appliesEvidenceDoctrine) == true,
+              let selection = try? PlanningWriterIO.read(DeliverySelectionV1.self, at: selectionPath, dataRoot: dataRoot),
+              selection.masterAttemptID == attempt.id || selection.derivativeAttemptIDs.values.contains(attempt.id),
+              let review = try? PipelineProductionSequenceReviewStore.requireCurrent(dataRoot: dataRoot, timeline: timeline,
+                  resolver: resolver) else { return false }
+        return review.timeline.sha256 == attempt.finishedTimelineSHA256
+    }
+}
+
 struct ProductionFinishedEvidence: Codable, Sendable, Equatable {
     static let currentPath = "delivery/production-finished-current.v1.json"
     let schema: String

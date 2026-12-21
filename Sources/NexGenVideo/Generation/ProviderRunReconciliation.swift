@@ -23,6 +23,7 @@ enum ProviderRunStatus: Sendable, Equatable {
     case running
     case completed(GenerationProviderCost?)
     case failed(String, GenerationProviderCost?)
+    case refused(ProviderContentRefusal, String, GenerationProviderCost?)
 }
 
 /// An MCP connection that can list tools and ask a status tool about an accepted job.
@@ -229,7 +230,8 @@ extension GenerationService {
                 try Task.checkCancellation()
                 let tools = try await client.discoverTools()
                 try Task.checkCancellation()
-                status = try await MCPGenerationExecutor.status(jobID: run.requestID, tools: tools, client: client)
+                status = try await MCPGenerationExecutor.status(jobID: run.requestID, provider: event.provider,
+                    tools: tools, client: client)
             } catch {
                 status = nil
             }
@@ -276,9 +278,14 @@ extension GenerationService {
         )
         let cost: GenerationProviderCost?
         let note: String
+        var refusal: ProviderRunEndedError?
         switch status {
         case .running:
             return false
+        case .refused(let contentRefusal, let message, let reported):
+            cost = reported
+            note = "The provider confirmed the run ended without a result: \(message)"
+            refusal = ProviderRunEndedError(message: message, contentRefusal: contentRefusal)
         case .completed(let reported):
             cost = reported
             note = "The provider confirmed the run finished; its output never reached NexGenVideo."
@@ -297,6 +304,11 @@ extension GenerationService {
               Self.isOpen(run.transactionID, in: editor.generationLog),
               !ActiveSpendTransactions.current.contains(run.transactionID) else { return false }
         markFinished(authorization: authorization, billed: billed, providerCost: cost, note: note, editor: editor)
+        if let refusal {
+            recordContentRefusal(refusal, requestID: run.requestID,
+                placeholders: editor.mediaAssets.filter { $0.generationInput?.spendTransactionId == run.transactionID },
+                authorization: authorization, editor: editor)
+        }
         return !Self.isOpen(run.transactionID, in: editor.generationLog)
     }
 

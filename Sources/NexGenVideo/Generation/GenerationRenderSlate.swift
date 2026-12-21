@@ -85,8 +85,9 @@ extension GenerationController {
         recipe: GenerationCompileRecipe?, home: URL?
     ) throws -> RenderSlateCompileFactsV1? {
         guard request.modality == .video, !compiledPrompt.isEmpty,
-              let root = home.flatMap({ DataRootResolver.dataRoot(of: $0) }),
-              try ProductionKnowledgePinStoreV1.revision(dataRoot: root).appliesEconomyDoctrine else { return nil }
+              let root = home.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return nil }
+        let revision = try ProductionKnowledgePinStoreV1.revision(dataRoot: root)
+        guard revision.appliesEconomyDoctrine else { return nil }
         let record = try ProductionCompiledPromptStore.recorded(binding: binding, modelID: request.modelId,
                                                                 text: compiledPrompt, dataRoot: root)
         let steering: [PromptSteeringV1]?
@@ -101,35 +102,36 @@ extension GenerationController {
         }
         return RenderSlateCompileFactsV1.compiledVideo(
             intent: recipe?.intent ?? request.intent, steering: steering, record: record,
-            musicBleed: try documentedMusicBleed(shotID: binding.shotId, dataRoot: root)
+            musicBleed: try documentedMusicBleed(shotID: binding.shotId, rules: .init(revision: revision), dataRoot: root)
         )
     }
 
     /// Video-prompting 12b: the music-bleed escalation (`--music-bleed`) applies only on a documented
     /// repeat, music appearing twice; without one the flag stays off, so a restated exclusion fails.
     /// A take documents music when its review rejects the audio pass with an observation naming music.
-    nonisolated static func musicBleedDocumented(reviewFindings: [[TakeReview.Finding]]) -> Bool {
+    nonisolated static func musicBleedDocumented(reviewFindings: [[TakeReview.Finding]],
+                                                 rules: VideoPromptLintV1.RuleSet = .v3_6_0) -> Bool {
         reviewFindings.filter { findings in
             findings.contains { finding in
                 finding.pass == .audio && finding.verdict == .rejected
-                    && VideoPromptLintV1.mentionsMusic(finding.observation)
+                    && VideoPromptLintV1.mentionsMusic(finding.observation, rules: rules)
             }
         }.count >= 2
     }
 
     /// The reviewed preview and final takes of `shotID` against `musicBleedDocumented`.
-    static func documentedMusicBleed(shotID: String, dataRoot: URL) throws -> Bool {
+    static func documentedMusicBleed(shotID: String, rules: VideoPromptLintV1.RuleSet, dataRoot: URL) throws -> Bool {
         guard shotID != "none" else { return false }
         let project = try YAMLArtifactStore(dataRoot: dataRoot).load(ProjectMeta.self, at: PipelineLayout.projectFile).project
         var reviewFindings: [[TakeReview.Finding]] = []
         for phase in ["preview", "final"] {
             for id in try PipelineRenderTakeStore.load(dataRoot: dataRoot, project: project, phase: phase).takeIDs {
                 let take = try PipelineRenderTakeStore.take(id: id, dataRoot: dataRoot, phase: phase)
-                guard take.shotID == shotID, let review = try TakeReview.load(take: take, dataRoot: dataRoot) else { continue }
+                guard take.shotID == shotID, let review = try TakeReview.recorded(take: take, dataRoot: dataRoot) else { continue }
                 reviewFindings.append(review.findings)
             }
         }
-        return musicBleedDocumented(reviewFindings: reviewFindings)
+        return musicBleedDocumented(reviewFindings: reviewFindings, rules: rules)
     }
 }
 
@@ -270,6 +272,7 @@ extension GenerationPackageV1 {
             crewChoices: facts?.crewChoices,
             runIn: runIn,
             settings: settings,
+            lintRules: .init(revision: knowledgeRevision),
             musicBleed: facts?.musicBleed ?? false,
             admitsStyleExclusion: admitsKling4StyleExclusion(payload),
             inputs: inputs,

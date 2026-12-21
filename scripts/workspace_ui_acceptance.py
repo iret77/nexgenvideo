@@ -1513,7 +1513,7 @@ def owner_evidence(rows, output, scale, kind, performance=False):
                          "take.record-pass", "take.save", "take.use", "take.range.play", "take.range.save", "take.range.add",
                          "take.repair.save", "take.repair.continue", "production.assembly.keep", "production.assembly.rebuild",
                          "production.assembly.build", "sequence.build", "sequence.play", "sequence.pause", "sequence.whole",
-                         "sequence.inspect-boundary", "sequence.adjacent", "sequence.record", "style.begin", "style.record",
+                         "sequence.inspect-boundary", "sequence.record", "style.begin", "style.record",
                          "export.start", "export.artwork.frame", "export.artwork.remove", "export.qc.recheck"}
     states = {item.get("label"): item.get("evidence", {}) for item in interactions if item.get("kind") == "verified-state"}
     expected_states = {"native Script revision", "multiple moments with native Undo and Redo", "native shot reference",
@@ -1529,7 +1529,9 @@ def owner_evidence(rows, output, scale, kind, performance=False):
             dialog = next((row for row in interactions[index + 1:] if row.get("kind") == "verified-state"
                            and row.get("label") == "native-dialog-pointer"), {})
             rebuild_decisions.append(dialog.get("evidence", {}).get("title"))
-    if (not required_controls.issubset(pointers) or not expected_states.issubset(states)
+    # Projects with cut checks decide every cut in its own row instead of confirming all boundaries at once.
+    cuts_decided = any(value == "sequence.adjacent" or str(value).startswith("sequence.cut.verdict.") for value in pointers)
+    if (not required_controls.issubset(pointers) or not cuts_decided or not expected_states.issubset(states)
         or rebuild_decisions != ["Cancel", "Rebuild production cut"]
         or states["native delivery byte changes rejected"] != delivery.get("outputChangeRejection")
         or states["reference-only Frames contract"].get("generatedFrameClaim") is not False

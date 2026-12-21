@@ -863,6 +863,7 @@ final class AgentService {
                 answered.selectedOptionIDs = selectedOptionIDs
                 try editor.pipelineAgentHarness.recordPhaseAnswer(dialog, result: answered, editor: editor)
                 try editor.pipelineAgentHarness.recordTechniqueDecision(dialog, editor: editor)
+                try editor.pipelineAgentHarness.recordScenePlanWaiver(dialog, result: answered, editor: editor)
             } catch {
                 dialogSubmissionError = error.localizedDescription
                 return

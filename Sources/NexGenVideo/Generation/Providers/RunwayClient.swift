@@ -68,6 +68,7 @@ actor RunwayClient {
     struct TaskFailure: LocalizedError, Sendable, ProviderRunEndReporting {
         let message: String
         let cost: GenerationProviderCost?
+        var contentRefusal: ProviderContentRefusal?
 
         var errorDescription: String? { message }
         var providerRunEnded: Bool { true }
@@ -76,6 +77,7 @@ actor RunwayClient {
     private struct TerminalTaskError: LocalizedError, Sendable {
         let message: String
         var cost: GenerationProviderCost? = nil
+        var contentRefusal: ProviderContentRefusal? = nil
 
         var errorDescription: String? { message }
     }
@@ -183,7 +185,7 @@ actor RunwayClient {
         do {
             return try await waitForOutput(taskId: taskId)
         } catch let error as TerminalTaskError {
-            throw TaskFailure(message: error.message, cost: error.cost)
+            throw TaskFailure(message: error.message, cost: error.cost, contentRefusal: error.contentRefusal)
         } catch {
             let cancelled = error is CancellationError || Task.isCancelled
             if GenerationBatchExecutionLifetime.current?.isAbandoned == true { throw CancellationError() }
@@ -214,7 +216,9 @@ actor RunwayClient {
             return .completed(ProviderReportedCost.runway(terminalTask: json))
         case "FAILED", "CANCELLED":
             let reason = (json?["failure"] as? String) ?? "Runway reported the task as ended without output"
-            return .failed(reason, ProviderReportedCost.runway(terminalTask: json))
+            let cost = ProviderReportedCost.runway(terminalTask: json)
+            if let refusal = ProviderContentRefusal.runway(task: json) { return .refused(refusal, reason, cost) }
+            return .failed(reason, cost)
         case "PENDING", "THROTTLED", "RUNNING":
             return .running
         default:
@@ -378,7 +382,8 @@ actor RunwayClient {
                 return TaskResult(urls: output, cost: ProviderReportedCost.runway(terminalTask: json))
             case "FAILED", "CANCELLED":
                 let reason = (json?["failure"] as? String) ?? "Runway generation \(state.lowercased())"
-                throw TerminalTaskError(message: reason, cost: ProviderReportedCost.runway(terminalTask: json))
+                throw TerminalTaskError(message: reason, cost: ProviderReportedCost.runway(terminalTask: json),
+                    contentRefusal: ProviderContentRefusal.runway(task: json))
             case "PENDING", "THROTTLED", "RUNNING":
                 ProviderStatusSignal.confirmRunning()
                 if Date() >= deadline {

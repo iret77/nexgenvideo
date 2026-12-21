@@ -17,12 +17,19 @@ final class FirstOnlyFlag {
 /// A post-submission failure that states whether the provider confirmed the run ended.
 protocol ProviderRunEndReporting: Error {
     var providerRunEnded: Bool { get }
+    /// Set only when the provider itself typed the failure as content moderation.
+    var contentRefusal: ProviderContentRefusal? { get }
+}
+
+extension ProviderRunEndReporting {
+    var contentRefusal: ProviderContentRefusal? { nil }
 }
 
 /// The provider confirmed this run reached a terminal state, or answered without a run continuing.
 struct ProviderRunEndedError: LocalizedError, ProviderRunEndReporting {
     let message: String
     var cost: GenerationProviderCost?
+    var contentRefusal: ProviderContentRefusal?
 
     var errorDescription: String? { message }
     var providerRunEnded: Bool { true }
@@ -79,6 +86,8 @@ final class GenerationService {
     var reconciliation = ProviderRunReconciliation()
     /// Provider receipts whose write failed; retried before the run closes.
     private var pendingReceipts: [String: (authorization: GenerationAuthorization, requestID: String, resumable: Bool)] = [:]
+    /// Batch transactions a provider's content check refused in this session; settling their items reads them.
+    var refusedTransactions: Set<String> = []
     var lastReconciliation: [URL: Date] = [:]
     var reconcilingHomes: Set<URL> = []
 
@@ -553,10 +562,14 @@ final class GenerationService {
                        providerFinished || Self.providerRunEnded(after: error) {
                         billed = await self.currentBatchFalCharge(requestID, target.endpoint, key)
                     }
+                    let authorization = resumedAuthorization(transaction)
                     self.recordResumedRunFailure(error, providerFinished: providerFinished, cost: recoveredCost,
-                        billed: billed, authorization: resumedAuthorization(transaction), editor: editor)
+                        billed: billed, authorization: authorization, editor: editor)
+                    self.failRun(placeholders, error.localizedDescription, after: error, requestID: requestID,
+                        authorization: authorization, editor: editor, onFailure: nil)
+                } else {
+                    self.failJob(placeholders, error.localizedDescription, nil)
                 }
-                self.failJob(placeholders, error.localizedDescription, nil)
             }
             guard GenerationBatchExecutionLifetime.current?.isAbandoned != true else { return }
             do { try await item.settle(editor: editor) }
@@ -1193,17 +1206,39 @@ final class GenerationService {
         )
     }
 
-    private func failJob(_ placeholders: [MediaAsset], _ message: String, _ onFailure: (@MainActor () -> Void)?) {
-        Log.generation.error("generation failed: \(message)")
+    private func failJob(_ placeholders: [MediaAsset], _ message: String, _ onFailure: (@MainActor () -> Void)?,
+                         logged: String? = nil) {
+        Log.generation.error("generation failed: \(logged ?? message)")
         for placeholder in placeholders {
             placeholder.generationStatus = .failed(message)
         }
         onFailure?()
     }
 
+    /// Fails a booked run. The provider's words and request ID for a content refusal never reach the log.
+    private func failRun(
+        _ placeholders: [MediaAsset],
+        _ message: String,
+        after error: any Error,
+        requestID: String?,
+        authorization: GenerationAuthorization,
+        editor: EditorViewModel,
+        onFailure: (@MainActor () -> Void)?
+    ) {
+        guard Self.contentRefusal(in: error) != nil else { return failJob(placeholders, message, onFailure) }
+        let statement = recordContentRefusal(error, requestID: requestID, placeholders: placeholders,
+            authorization: authorization, editor: editor)
+        failJob(placeholders, statement ?? message, onFailure, logged: "the provider's content check refused the request")
+    }
+
+    nonisolated static func contentRefusal(in error: any Error) -> ProviderContentRefusal? {
+        (error as? any ProviderRunEndReporting)?.contentRefusal
+    }
+
     private func failBeforeSubmission(
         _ placeholders: [MediaAsset],
         _ message: String,
+        after error: (any Error)? = nil,
         authorization: GenerationAuthorization,
         editor: EditorViewModel,
         onFailure: (@MainActor () -> Void)?
@@ -1214,7 +1249,9 @@ final class GenerationService {
             kind: .released,
             note: message
         )
-        failJob(placeholders, message, onFailure)
+        guard let error else { return failJob(placeholders, message, onFailure) }
+        failRun(placeholders, message, after: error, requestID: nil, authorization: authorization, editor: editor,
+            onFailure: onFailure)
     }
 
     /// True once the receipt is durable; a failed write keeps the id for a retry, never a resubmission.
@@ -1294,13 +1331,15 @@ final class GenerationService {
         _ placeholders: [MediaAsset],
         _ message: String,
         after error: any Error,
+        requestID: String? = nil,
         authorization: GenerationAuthorization,
         editor: EditorViewModel,
         onFailure: (@MainActor () -> Void)?
     ) {
         guard GenerationBatchExecutionLifetime.current?.isAbandoned != true else { return }
         recordSubmittedRunFailure(error, message: message, authorization: authorization, editor: editor)
-        failJob(placeholders, message, onFailure)
+        failRun(placeholders, message, after: error, requestID: requestID, authorization: authorization, editor: editor,
+            onFailure: onFailure)
     }
 
     /// Only a typed, provider-confirmed end settles a run; anything else keeps it in flight.
@@ -1331,7 +1370,7 @@ final class GenerationService {
         default: status = nil
         }
         switch status {
-        case .completed(let cost)?, .failed(_, let cost)?: return cost
+        case .completed(let cost)?, .failed(_, let cost)?, .refused(_, _, let cost)?: return cost
         case .running?, nil: return nil
         }
     }
@@ -1407,7 +1446,8 @@ final class GenerationService {
     ) {
         retryPendingReceipt(for: authorization.transactionId, editor: editor)
         guard Self.providerRunEnded(after: error) else {
-            Log.generation.notice("provider run outcome unconfirmed; it stays in flight: \(message)")
+            let reason = Self.contentRefusal(in: error) == nil ? message : "one of its jobs was refused by the provider's content check"
+            Log.generation.notice("provider run outcome unconfirmed; it stays in flight: \(reason)")
             return
         }
         let cost = (error as? RunwayClient.TaskFailure)?.cost ?? (error as? ProviderRunEndedError)?.cost
@@ -1538,13 +1578,15 @@ final class GenerationService {
                    let billed = await currentBatchFalCharge(requestId, endpoint, apiKey) {
                     markFinished(authorization: authorization, billed: billed,
                         note: "The provider job ended without a result: \(error.localizedDescription)", editor: editor)
-                    failJob(placeholders, error.localizedDescription, onFailure)
+                    failRun(placeholders, error.localizedDescription, after: error, requestID: requestId,
+                        authorization: authorization, editor: editor, onFailure: onFailure)
                 } else {
-                    failSubmittedJob(placeholders, error.localizedDescription, after: error, authorization: authorization, editor: editor, onFailure: onFailure)
+                    failSubmittedJob(placeholders, error.localizedDescription, after: error, requestID: requestId,
+                        authorization: authorization, editor: editor, onFailure: onFailure)
                 }
             } else {
                 failBeforeSubmission(
-                    placeholders, error.localizedDescription,
+                    placeholders, error.localizedDescription, after: error,
                     authorization: authorization, editor: editor, onFailure: onFailure)
             }
         }
@@ -1677,7 +1719,7 @@ final class GenerationService {
             markFinished(authorization: authorization, editor: editor)
         } catch {
             await client.disconnect()
-            if let failure = error as? MCPGenerationExecutor.JobFailure {
+            if let failure = error as? MCPGenerationExecutor.JobFailure, failure.contentRefusal == nil {
                 Log.generation.error(
                     "MCP provider job abandoned id=\(failure.jobIDs.joined(separator: ",")) error=\(failure.message)"
                 )
@@ -1694,7 +1736,9 @@ final class GenerationService {
             case .failJob(let message):
                 markMCPSubmitted(jobIDs: (error as? MCPGenerationExecutor.JobFailure)?.jobIDs ?? [], requestID: requestId,
                     tools: discoveredTools, state: submissionState, authorization: authorization, editor: editor)
-                failSubmittedJob(placeholders, message, after: error, authorization: authorization, editor: editor, onFailure: onFailure)
+                failSubmittedJob(placeholders, message, after: error,
+                    requestID: (error as? MCPGenerationExecutor.JobFailure)?.jobID,
+                    authorization: authorization, editor: editor, onFailure: onFailure)
             case .failBeforeSubmission(let message):
                 failBeforeSubmission(
                     placeholders,
@@ -1868,7 +1912,7 @@ final class GenerationService {
                 onComplete: onComplete, onFailure: onFailure)
             markFinished(authorization: authorization, providerCost: result.cost, editor: editor)
         } catch let error as RunwayClient.TaskFailure {
-            failSubmittedJob(placeholders, error.localizedDescription, after: error,
+            failSubmittedJob(placeholders, error.localizedDescription, after: error, requestID: taskId,
                 authorization: authorization, editor: editor, onFailure: onFailure)
         } catch let error as RunwayClient.SubmissionOutcomeUnknownError {
             markSubmitted(

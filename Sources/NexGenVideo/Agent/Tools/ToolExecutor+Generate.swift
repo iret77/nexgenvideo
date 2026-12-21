@@ -2905,6 +2905,9 @@ extension ToolExecutor {
         if compiled.projection?.techniqueCandidate == true, let technique = compiled.projection?.technique {
             body["techniqueCandidate"] = technique.rawValue
         }
+        if let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
+            body.merge(try ProviderRefusalLog.report(shotID: compiled.binding.shotId, dataRoot: root)) { current, _ in current }
+        }
         guard let json = Self.jsonString(body) else { return .error("Failed to encode compiled prompt") }
         return .ok(json)
     }

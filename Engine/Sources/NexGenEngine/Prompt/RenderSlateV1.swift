@@ -1,15 +1,28 @@
 import Foundation
 
-/// The Render Slate of ai-film-production 3.6.0 (SKILL rule 11, "The Render Slate — delivery wrapper
+/// The Render Slate of ai-film-production from 3.6.0 on (SKILL rule 11, "The Render Slate — delivery wrapper
 /// for every executable prompt"): the record bound to an executed prompt, with the rows `Render ID`,
 /// `Intent`, `Crew choices`, `Run in`, `Settings`, `Lint`, `Inputs`, `Store in` and `Handoff`.
 ///
 /// Rows are applicable rows only: an unknown row is omitted, never filled with a placeholder. A video
 /// slate's `Lint` row is recomputed from the prompt bytes on every validation, so a stored slate cannot
-/// carry a Lint row its prompt does not produce. Settings never repeat inside a video prompt (no
+/// carry a Lint row its prompt does not produce; the slate's schema names the lint rules of the
+/// recount, so a stored slate keeps the rules it was built with. Settings never repeat inside a video prompt (no
 /// double control); the take's duration is the one exception the techniques carry.
 public struct RenderSlateV1: Codable, Sendable, Equatable {
+    /// Lint row counted by the 3.6.0 rules.
     public static let schemaVersion = "render-slate/v1"
+    /// Lint row counted by the 3.8.2 rules.
+    public static let evidenceSchemaVersion = "render-slate/v2"
+
+    /// The rules the Lint row of a slate with `schema` is counted by; nil for an unknown schema.
+    public static func lintRules(schema: String) -> VideoPromptLintV1.RuleSet? {
+        switch schema {
+        case schemaVersion: return .v3_6_0
+        case evidenceSchemaVersion: return .v3_8_2
+        default: return nil
+        }
+    }
 
     /// What the slate's prompt drives: the Lint row belongs to video prompts; still prompts run the
     /// 24i checks instead and keep their canvas line in the prompt.
@@ -342,7 +355,8 @@ public struct RenderSlateV1: Codable, Sendable, Equatable {
     public let storeIn: String?
     public let handoff: String?
 
-    /// Build the slate of `prompt`; a video slate's Lint row is counted from the prompt bytes.
+    /// Build the slate of `prompt`; a video slate's Lint row is counted from the prompt bytes by
+    /// `lintRules`, which the slate's schema records.
     public init(
         prompt: String,
         medium: Medium,
@@ -352,13 +366,14 @@ public struct RenderSlateV1: Codable, Sendable, Equatable {
         crewChoices: CrewChoices?,
         runIn: String?,
         settings: [Setting],
+        lintRules: VideoPromptLintV1.RuleSet = .v3_6_0,
         musicBleed: Bool = false,
         admitsStyleExclusion: Bool = false,
         inputs: [Input],
         storeIn: String?,
         handoff: String?
     ) throws {
-        schema = Self.schemaVersion
+        schema = lintRules == .v3_8_2 ? Self.evidenceSchemaVersion : Self.schemaVersion
         self.medium = medium
         self.authorship = authorship
         self.renderID = renderID
@@ -367,7 +382,7 @@ public struct RenderSlateV1: Codable, Sendable, Equatable {
         self.runIn = runIn.map(PythonText.strip).flatMap { $0.isEmpty ? nil : $0 }
         self.settings = settings.filter { !PythonText.strip($0.value).isEmpty }
         if medium == .video {
-            let report = VideoPromptLintV1.lint(prompt, musicBleed: musicBleed)
+            let report = VideoPromptLintV1.lint(prompt, musicBleed: musicBleed, rules: lintRules)
             lint = LintRow(
                 report: report,
                 styleExclusion: admitsStyleExclusion ? LintRow.styleExclusion(in: prompt, report: report) : nil
@@ -396,14 +411,14 @@ public struct RenderSlateV1: Codable, Sendable, Equatable {
     /// Requires a well-formed slate whose Lint row is the one `prompt` produces. An agent-authored
     /// video prompt must also pass its machine-counted measures and must not repeat a setting.
     public func validate(prompt: String) throws {
-        guard schema == Self.schemaVersion else { throw ValidationError.invalid("unknown schema \(schema)") }
+        guard let rules = Self.lintRules(schema: schema) else { throw ValidationError.invalid("unknown schema \(schema)") }
         guard !intent.isEmpty else { throw ValidationError.invalid("the Intent row is empty") }
         switch medium {
         case .still:
             guard lint == nil else { throw ValidationError.invalid("a still prompt carries no video Lint row") }
         case .video:
             guard let lint else { throw ValidationError.invalid("a video prompt needs its Lint row") }
-            let report = VideoPromptLintV1.lint(prompt, musicBleed: lint.musicBleed)
+            let report = VideoPromptLintV1.lint(prompt, musicBleed: lint.musicBleed, rules: rules)
             let recount = LintRow(
                 report: report,
                 styleExclusion: lint.styleExclusion == nil ? nil : LintRow.styleExclusion(in: prompt, report: report)

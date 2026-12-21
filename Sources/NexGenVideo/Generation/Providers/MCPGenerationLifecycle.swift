@@ -147,6 +147,22 @@ enum MCPGenerationLifecycle {
         firstString(keys: ["status", "state", "phase"], in: jsonObjects(payloads))
     }
 
+    /// The terminal statuses that provider job tools document as moderation, normalized.
+    private static let moderationStatuses: Set<String> = ["nsfw", "ipdetected"]
+    private static let failureMessageKeys = ["error_message", "errorMessage", "error", "message", "detail"]
+
+    /// The refusal a job payload states through its status word; its message text decides nothing.
+    static func contentRefusal(
+        from payloads: [String],
+        provider: GenerationProvider,
+        endpoint: String? = nil
+    ) -> ProviderContentRefusal? {
+        guard let status = explicitStatus(from: payloads),
+              moderationStatuses.contains(normalize(status)) else { return nil }
+        return ProviderContentRefusal(provider: provider, endpoint: endpoint, stage: nil, code: status,
+            message: firstString(keys: failureMessageKeys, in: jsonObjects(payloads)))
+    }
+
     /// True when a status field is present at all, even as JSON null or another non-string value.
     static func declaresStatus(in payloads: [String]) -> Bool {
         func declares(_ value: Any) -> Bool {
@@ -172,11 +188,9 @@ enum MCPGenerationLifecycle {
         if ["succeeded", "success", "completed", "complete", "ready", "done"].contains(value) {
             return .succeeded(output(in: objects, allowRootURL: allowRootURL))
         }
-        if ["failed", "failure", "error", "cancelled", "canceled", "rejected", "nsfw", "ipdetected"].contains(value) {
-            let message = firstString(
-                keys: ["error_message", "errorMessage", "error", "message", "detail"],
-                in: objects
-            ) ?? "Provider job failed."
+        if ["failed", "failure", "error", "cancelled", "canceled", "rejected"].contains(value)
+            || moderationStatuses.contains(value) {
+            let message = firstString(keys: failureMessageKeys, in: objects) ?? "Provider job failed."
             return .failed(message)
         }
         if ["queued", "waiting", "pending", "running", "processing", "inprogress", "submitted"].contains(value) {

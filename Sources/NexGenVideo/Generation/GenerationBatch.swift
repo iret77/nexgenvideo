@@ -7,6 +7,14 @@ struct GenerationBatch: Codable, Sendable, Equatable, Identifiable {
         let purpose: String
         let package: GenerationPackageV1
         var sheetSubject: GenerationSheetSubject? = nil
+
+        /// The same planned shot, the same ordered sheet, or the identical request.
+        func sharesShotOrAsset(with other: Self) -> Bool {
+            let shotID = package.payload.binding.shotId
+            if package.id == other.package.id || (shotID != "none" && shotID == other.package.payload.binding.shotId) { return true }
+            guard let sheetSubject, let subject = other.sheetSubject else { return false }
+            return sheetSubject.kind == subject.kind && sheetSubject.name == subject.name
+        }
     }
     struct Payload: Codable, Sendable, Equatable {
         let nonce: UUID
@@ -79,6 +87,15 @@ struct GenerationBatch: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+extension GenerationBatch {
+    /// The refused item that keeps `itemID` from being sent; unrelated items continue.
+    func refusedItem(holding itemID: String, journal: GenerationBatchJournal) -> Item? {
+        guard let item = payload.items.first(where: { $0.id == itemID }) else { return nil }
+        let refused = Set(journal.executions.filter { $0.refusal == .refused }.map(\.itemID))
+        return payload.items.first { refused.contains($0.id) && $0.sharesShotOrAsset(with: item) }
+    }
+}
+
 enum GenerationBatchApproval: Sendable, Equatable {
     case verifiedPrices
     case acceptUnknownPrices
@@ -88,6 +105,8 @@ struct GenerationBatchJournal: Codable, Sendable, Equatable {
     enum State: String, Codable, Sendable {
         case queued, submitting, running, complete, failed, canceled, blocked
     }
+    /// `refused`: the provider's content check declined the item. `held`: never sent because of such a refusal.
+    enum Refusal: String, Codable, Sendable { case refused, held }
     struct Execution: Codable, Sendable, Equatable {
         let itemID: String
         var state: State
@@ -97,6 +116,8 @@ struct GenerationBatchJournal: Codable, Sendable, Equatable {
         var placeholders: [MediaManifestEntry]
         var outputAssetIDs: [String]
         var detail: String?
+        /// Written only in 3.8.2 projects; absent from the bytes otherwise.
+        var refusal: Refusal? = nil
     }
     let batchID: String
     let authorityID: String?
@@ -160,6 +181,11 @@ struct GenerationBatchJournal: Codable, Sendable, Equatable {
             } else if !execution.placeholders.isEmpty { throw invalidState() }
             guard Set(execution.outputAssetIDs).count == execution.outputAssetIDs.count,
                   execution.outputAssetIDs.allSatisfy({ !$0.isEmpty }) else { throw invalidState() }
+            switch execution.refusal {
+            case .refused?: guard execution.state == .failed, execution.transactionID != nil else { throw invalidState() }
+            case .held?: guard execution.state == .blocked, execution.transactionID == nil else { throw invalidState() }
+            case nil: break
+            }
             switch execution.state {
             case .queued, .canceled:
                 guard execution.transactionID == nil, execution.providerRequestID == nil,
@@ -240,13 +266,14 @@ struct GenerationBatchJournal: Codable, Sendable, Equatable {
         revision += 1
     }
 
-    mutating func stop(itemID: String, state: State, detail: String) throws {
+    mutating func stop(itemID: String, state: State, detail: String, refusal: Refusal? = nil) throws {
         let index = try index(of: itemID)
         guard state == .failed || state == .blocked,
               [.queued, .submitting, .running].contains(executions[index].state),
               !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw invalidState() }
         executions[index].state = state
         executions[index].detail = detail
+        executions[index].refusal = refusal
         revision += 1
     }
 

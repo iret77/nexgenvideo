@@ -370,8 +370,8 @@ struct ProviderStatusTests {
 
         let mediaOnly = MCPStatusStub(payloads: ["job-media": #"{"job_id":"job-media","result":{"url":"https://output.invalid/a.png"}}"#])
         await #expect(throws: GenerationBackendError.self) {
-            _ = try await MCPGenerationExecutor.status(jobID: "job-media", tools: try await mediaOnly.discoverTools(),
-                client: mediaOnly)
+            _ = try await MCPGenerationExecutor.status(jobID: "job-media", provider: .higgsfield,
+                tools: try await mediaOnly.discoverTools(), client: mediaOnly)
         }
     }
 

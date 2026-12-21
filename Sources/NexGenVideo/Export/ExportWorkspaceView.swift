@@ -7,6 +7,7 @@ struct ExportWorkspaceView: View {
     @State private var queue = ExportQueue.shared
     @State private var selectedID: String?
     @State private var attempt: DeliveryAttemptV1?
+    @State private var isFinal = false
     @State private var artwork: ExportArtworkSnapshot?
     @State private var posterImage: NSImage?
     @State private var currentTimelineSHA256: String?
@@ -154,6 +155,10 @@ struct ExportWorkspaceView: View {
             Text("Verified output")
                 .reviewAcceptanceProbe("export.qc.job", text: attempt.id).fontWeight(AppTheme.FontWeight.semibold)
                 .reviewAcceptanceProbe("export.qc", text: qc.passed ? "passed" : "failed")
+            if isFinal, attempt.finishedTimelineSHA256 == currentTimelineSHA256 {
+                Text("Final").fontWeight(AppTheme.FontWeight.medium)
+                    .reviewAcceptanceProbe("export.final", text: attempt.id)
+            }
             Text("\(qc.width) × \(qc.height) · \(qc.fpsNumerator)/\(qc.fpsDenominator) fps · \(qc.videoCodec)")
             Text("Duration: \(Double(qc.durationValue) / Double(max(1, qc.durationTimescale)), format: .number.precision(.fractionLength(2))) s")
             Text(qc.audioCodec.map { "Audio: \($0) · \(qc.audioChannels) channels" } ?? "No audio track")
@@ -199,7 +204,7 @@ struct ExportWorkspaceView: View {
         let identity = evidenceKey
         let jobID = selected?.kind == .video && selected?.status.isTerminal == true ? selected?.id : nil
         let root = editor.workingRoot.flatMap { try? ExportDataRoot.resolve(in: $0) }
-        attempt = nil; artwork = nil; posterImage = nil; evidenceError = nil; loadingEvidence = jobID != nil
+        attempt = nil; isFinal = false; artwork = nil; posterImage = nil; evidenceError = nil; loadingEvidence = jobID != nil
         completedVerificationKey = nil
         do {
             let evidence = try await Task.detached(priority: .utility) {
@@ -224,5 +229,12 @@ struct ExportWorkspaceView: View {
         }
         completedVerificationKey = identity
         loadingEvidence = false
+        guard let attempt, let root else { return }
+        let timeline = editor.timeline, resolver = editor.mediaResolver.snapshot()
+        let belongsToReview = await Task.detached(priority: .utility) {
+            PipelineDeliveryStore.isFinal(attempt, timeline: timeline, resolver: resolver, dataRoot: root)
+        }.value
+        guard !Task.isCancelled, identity == evidenceKey else { return }
+        isFinal = belongsToReview
     }
 }

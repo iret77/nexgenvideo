@@ -7,6 +7,7 @@ struct TakeRepairView: View {
     let canWrite: Bool
     @State private var operation = Draft.initial.operation
     @State private var reason = Draft.initial.reason
+    @State private var note = Draft.initial.note
     @State private var policy = Draft.initial.policy
     @State private var assessment: TakeIterationAssessmentV1?
     @State private var loadFailure: String?
@@ -22,11 +23,12 @@ struct TakeRepairView: View {
     private struct Draft: Equatable {
         var operation: TakeRepairPlan.Operation
         var reason: String
+        var note: TakeRepairPlan.RevisionNote
         var policy: TakeIterationPolicyV1
-        static var initial: Draft { .init(operation: .revisePrompt, reason: "", policy: TakeIterationPolicyV1()) }
+        static var initial: Draft { .init(operation: .revisePrompt, reason: "", note: .init(), policy: TakeIterationPolicyV1()) }
     }
 
-    private var draft: Draft { .init(operation: operation, reason: reason, policy: policy) }
+    private var draft: Draft { .init(operation: operation, reason: reason, note: note, policy: policy) }
 
     private struct LoadIdentity: Equatable {
         let home: URL?
@@ -44,7 +46,8 @@ struct TakeRepairView: View {
     }
 
     private var saved: Bool {
-        reviewSHA256 != nil && persisted?.reviewSHA256 == reviewSHA256
+        guard (persisted?.note ?? TakeRepairPlan.RevisionNote()) == note else { return false }
+        return reviewSHA256 != nil && persisted?.reviewSHA256 == reviewSHA256
             && loadedIdentity?.sameScope(loadIdentity) == true && loadedIdentity?.generation != nil
             && persisted?.takeID == snapshot.take.id && persisted?.operation == operation
             && persisted?.reason == reason && persisted?.policy == policy
@@ -84,6 +87,7 @@ struct TakeRepairView: View {
                 }.disabled(busy)
                 TextField("Explain the single change, clean rewrite or stop", text: $reason).disabled(busy)
                     .reviewAcceptanceProbe("take.repair.reason", state: !busy, text: reason)
+                if snapshot.requirements != nil { noteFields.disabled(busy) }
                 DisclosureSection("Iteration limits", probe: "take.repair.limits") {
                     TextField("Rolls per prompt revision", value: $policy.rollsPerPrompt, format: .number)
                         .reviewAcceptanceProbe("take.repair.rolls", text: String(policy.rollsPerPrompt))
@@ -97,15 +101,15 @@ struct TakeRepairView: View {
                         .reviewAcceptanceProbe("take.repair.simplify-after", text: String(policy.iterationsBeforeSimplification))
                 }.disabled(busy)
                 Button("Save iteration decision") {
-                    let choice = operation, explanation = reason, limits = policy
+                    let choice = operation, explanation = reason, kept = note, limits = policy
                     guard let reviewed = reviewSHA256 else { return }
                     busy = true
                     outcome = nil
                     Task {
                         do {
                             let result = try await TakeRepairPlan.save(snapshot: snapshot, operation: choice, reason: explanation,
-                                policy: limits, reviewSHA256: reviewed, editor: editor)
-                            synced = .init(operation: choice, reason: explanation, policy: limits)
+                                note: kept, policy: limits, reviewSHA256: reviewed, editor: editor)
+                            synced = .init(operation: choice, reason: explanation, note: kept, policy: limits)
                             persisted = result.plan
                             outcome = "Decision saved. The host checks the actual request against it before generation."
                             // Supersedes a reload that started before this write and would restore the previous decision.
@@ -143,6 +147,28 @@ struct TakeRepairView: View {
         .onChange(of: draft) { outcome = nil }
     }
 
+    @ViewBuilder
+    private var noteFields: some View {
+        TextField("What went wrong in this take", text: $note.observedFault)
+            .reviewAcceptanceProbe("take.repair.fault", text: note.observedFault)
+        TextField("Possible cause, if you suspect one", text: $note.suspectedCause)
+            .reviewAcceptanceProbe("take.repair.cause", text: note.suspectedCause)
+        TextField("What to check in the new take", text: $note.check)
+            .reviewAcceptanceProbe("take.repair.check", text: note.check)
+        DisclosureSection("Keep what worked", probe: "take.repair.keep") {
+            Text("Mark the sentences behind what worked. A new prompt that changes one of them is not sent. Mark nothing if nothing worked yet.")
+                .foregroundStyle(AppTheme.Text.secondaryColor)
+            ForEach(TakeRepairPlan.sentences(of: snapshot.take.generationInput.prompt), id: \.self) { sentence in
+                Toggle(sentence, isOn: Binding(get: { note.protectedPassages.contains(sentence) }, set: { keep in
+                    note.protectedPassages.removeAll { $0 == sentence }
+                    if keep { note.protectedPassages.append(sentence) }
+                }))
+            }
+            TextField("Why the new prompt needs more words, if it does", text: $note.longerPromptNeed)
+                .reviewAcceptanceProbe("take.repair.longer", text: note.longerPromptNeed)
+        }
+    }
+
     private func load() async {
         let home = snapshot.home, take = snapshot.take, input = snapshot.take.generationInput
         let identity = loadIdentity, token = UUID()
@@ -151,7 +177,7 @@ struct TakeRepairView: View {
             let value = try await Task.detached(priority: .utility) {
                 guard let root = DataRootResolver.dataRoot(of: home), let shotID = input.promptShotId else { throw ToolError("The iteration project is unavailable.") }
                 let current = try TakeRepairPlan.current(shotID: shotID, dataRoot: root)
-                let review = try TakeReview.load(take: take, dataRoot: root)
+                let review = try TakeReview.load(take: take, dataRoot: root).flatMap { $0.isDecided ? $0 : nil }
                 let bytes = review == nil ? nil : try Data(contentsOf: ProjectLocalFile.resolve(TakeReview.path(takeID: take.id), dataRoot: root))
                 if let bytes, try JSONDecoder().decode(TakeReview.self, from: bytes) != review {
                     throw ToolError("The take review changed while loading the iteration decision.")
@@ -167,7 +193,7 @@ struct TakeRepairView: View {
             loadFailure = nil
             // Only an untouched draft follows the saved decision; an edited draft stays the user's.
             if draft == synced, let plan = value.1, plan.takeID == snapshot.take.id {
-                operation = plan.operation; reason = plan.reason; policy = plan.policy
+                operation = plan.operation; reason = plan.reason; note = plan.note ?? .init(); policy = plan.policy
                 synced = draft
             }
         } catch {
