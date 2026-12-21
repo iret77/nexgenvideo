@@ -562,9 +562,10 @@ enum ProductionPlanningAcceptanceFixture {
 
     static func makeImportedAssembly(agentService: AgentService? = nil,
         presentation: Presentation = .nativeWindow,
+        knowledge: ProductionKnowledgeRevisionV1? = nil,
         beforeRenderReview: (@MainActor (Context) async throws -> Void)? = nil) async throws -> Context {
         diagnosticStage("makeImportedAssembly.enter")
-        let context = try await makeScript(agentService: agentService, presentation: presentation)
+        let context = try await makeScript(agentService: agentService, presentation: presentation, knowledge: knowledge)
         diagnosticStage("makeImportedAssembly.script-returned")
         var ready = false
         defer {

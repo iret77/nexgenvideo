@@ -340,10 +340,9 @@ struct ProductionCutChecksTests {
     // MARK: Rendered film
 
     @Test func aFilmWithCutChecksIsCompleteOnlyWhenEveryCutIsClear() async throws {
-        let context = try await ProductionPlanningAcceptanceFixture.makeImportedAssembly(presentation: .editorSession)
+        let context = try await ProductionPlanningAcceptanceFixture.makeImportedAssembly(presentation: .editorSession, knowledge: .v3_8_2)
         defer { context.document.close() }
         let editor = context.editor
-        try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: context.dataRoot, revision: .v3_8_2)
         func requireCurrent() throws {
             _ = try PipelineProductionSequenceReviewStore.requireCurrent(dataRoot: context.dataRoot, timeline: editor.timeline,
                 resolver: editor.mediaResolver.snapshot())
@@ -397,10 +396,9 @@ struct ProductionCutChecksTests {
     }
 
     @Test func aFilmReviewHoldsOnlyWithItsOwnCutChecksAndExport() async throws {
-        let context = try await ProductionPlanningAcceptanceFixture.makeImportedAssembly(presentation: .editorSession)
+        let context = try await ProductionPlanningAcceptanceFixture.makeImportedAssembly(presentation: .editorSession, knowledge: .v3_8_2)
         defer { context.document.close() }
         let editor = context.editor, root = context.dataRoot
-        try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: root, revision: .v3_8_2)
         func requireCurrent() throws {
             _ = try PipelineProductionSequenceReviewStore.requireCurrent(dataRoot: root, timeline: editor.timeline,
                 resolver: editor.mediaResolver.snapshot())
@@ -464,9 +462,8 @@ struct ProductionCutChecksTests {
     }
 
     @Test func aProjectOnOlderKnowledgeKeepsItsReview() async throws {
-        let context = try await ProductionPlanningAcceptanceFixture.makeImportedAssembly(presentation: .editorSession)
+        let context = try await ProductionPlanningAcceptanceFixture.makeImportedAssembly(presentation: .editorSession, knowledge: .v3_6_0)
         defer { context.document.close() }
-        try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: context.dataRoot, revision: .v3_6_0)
         let film = try await PipelineProductionSequenceReviewStore.capture(editor: context.editor)
         #expect(film.input.cutScope == nil && film.cuts.isEmpty && film.mirrors.isEmpty)
         try await PipelineProductionSequenceReviewStore.save(snapshot: film, adjacentPairCompleted: true,

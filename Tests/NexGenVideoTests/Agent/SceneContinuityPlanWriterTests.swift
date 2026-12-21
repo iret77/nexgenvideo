@@ -168,6 +168,6 @@ struct SceneContinuityPlanWriterTests {
         try validateToolInput(in: object, against: schema, path: "sceneContinuity")
         object["approved"] = true
         #expect(throws: ToolError.self) { try validateToolInput(in: object, against: schema, path: "sceneContinuity") }
-        #expect(throws: ToolError.self) { try validateToolInput(in: ["scenes": []], against: schema, path: "sceneContinuity") }
+        #expect(throws: ToolError.self) { try validateToolInput(in: ["scenes": [Any]()], against: schema, path: "sceneContinuity") }
     }
 }
