@@ -13,6 +13,8 @@ enum PipelineStoryboardSketchAssignments {
         let asset: StoryboardTimingV1.SketchAsset
         /// Proof of the Storyboard's own image at assignment; a later native image there replaces this entry.
         let replacedProofSHA256: String?
+        /// The shot's story steps at assignment; a revised action needs a new sketch.
+        let actionsSHA256: String
     }
 
     private struct Record: Codable {
@@ -39,7 +41,8 @@ enum PipelineStoryboardSketchAssignments {
         for shot in base.timing.shots {
             for moment in shot.moments {
                 guard let entry = entries.first(where: { $0.shotID == shot.id && $0.momentID == moment.id }),
-                      entry.replacedProofSHA256 == moment.asset?.proof.sha256 else { continue }
+                      entry.replacedProofSHA256 == moment.asset?.proof.sha256,
+                      entry.actionsSHA256 == (try actionsSHA256(shot, in: base)) else { continue }
                 do {
                     let proof = try JSONDecoder().decode(StoryboardSketchProofV1.self, from: Data(contentsOf:
                         ProjectLocalFile.requireHash(entry.asset.proof.sha256, at: entry.asset.proof.path, dataRoot: dataRoot)))
@@ -89,17 +92,17 @@ enum PipelineStoryboardSketchAssignments {
         let root = access.dataRoot
         let base = try PlanningWriterIO.storyboard(dataRoot: root, requireVisuals: false)
         guard base.fingerprint == expectedFingerprint,
-              let moment = base.timing.shots.first(where: { $0.id == shotID })?.moments.first(where: { $0.id == momentID }) else {
-            throw changed()
-        }
+              let shot = base.timing.shots.first(where: { $0.id == shotID }),
+              let moment = shot.moments.first(where: { $0.id == momentID }) else { throw changed() }
         for file in files {
             guard !FileManager.default.fileExists(atPath: root.appendingPathComponent(file.path).path) else {
                 throw GateBlocked("Sketch evidence files are immutable.")
             }
         }
         let projectID = base.storyboard.header.projectID
-        let entries = try load(projectID: projectID, dataRoot: root).filter { $0.shotID != shotID || $0.momentID != momentID }
-            + [Entry(shotID: shotID, momentID: momentID, asset: asset, replacedProofSHA256: moment.asset?.proof.sha256)]
+        let entry = Entry(shotID: shotID, momentID: momentID, asset: asset, replacedProofSHA256: moment.asset?.proof.sha256,
+            actionsSHA256: try actionsSHA256(shot, in: base))
+        let entries = try load(projectID: projectID, dataRoot: root).filter { $0.shotID != shotID || $0.momentID != momentID } + [entry]
         let record = try PlanningWriterIO.json(Record(schema: schema, projectID: projectID, entries: entries))
         var result: StoryboardBundleSnapshot?
         try access.publishSupporting(files + [(path: path, bytes: record)]) {
@@ -110,6 +113,29 @@ enum PipelineStoryboardSketchAssignments {
         }
         guard let result else { throw changed() }
         return result
+    }
+
+    /// What a fresh Shot List turn needs to continue the sketch pass.
+    static func agentContext(dataRoot: URL) throws -> String {
+        let board = try PlanningWriterIO.sketchedStoryboard(dataRoot: dataRoot)
+        var lines = ["## Current Storyboard moments", "expected_fingerprint: " + board.fingerprint]
+        for (shotIndex, shot) in board.timing.shots.enumerated() {
+            for (momentIndex, moment) in shot.moments.enumerated() {
+                let state: String
+                if board.sketchProblems[moment.id] != nil { state = "sketch damaged, needs a new one" }
+                else if let asset = moment.asset {
+                    if case .generated = board.sketchProofs[asset.proof.path]?.source { state = "sketch assigned" }
+                    else { state = "image chosen by the user, keep it" }
+                } else { state = "sketch open" }
+                lines.append("- Shot \(shotIndex + 1), Moment \(momentIndex + 1): shot_id=\(shot.id) moment_id=\(moment.id) — \(state)")
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func actionsSHA256(_ shot: StoryboardTimingV1.PlannedShot, in board: StoryboardBundleSnapshot) throws -> String {
+        let actions = shot.stepIDs.map { id in board.storyboard.steps.first { $0.id == id }?.action ?? "" }
+        return FileDigest.sha256(of: try PlanningWriterIO.json(actions))
     }
 
     private static func load(projectID: String, dataRoot: URL) throws -> [Entry] {

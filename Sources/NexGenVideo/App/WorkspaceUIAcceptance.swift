@@ -3519,12 +3519,11 @@ extension WorkspaceUIAcceptance {
             editor.revealCockpit(.storyboard)
             try requestApproval("storyboard", path: StoryboardV2.currentPath)
             try await require({ probeText(identifier: "storyboard.moment.moment-1", in: window) == "missing"
-                && probeState(identifier: "agent.gate.approve", in: window) == false
-                && probeText(identifier: "agent.gate.approve", in: window) != "Checking the current phase…" },
-                "A Storyboard without sketches must show the missing image and refuse approval.")
-            let missingSketchBlocked = probeText(identifier: "storyboard.moment.moment-1", in: window) == "missing"
-                && probeState(identifier: "agent.gate.approve", in: window) == false
-            guard missingSketchBlocked else { throw ToolError("The Storyboard without sketches became approvable.") }
+                && probeState(identifier: "agent.gate.approve", in: window) == true },
+                "A Storyboard without sketches must show the missing image and stay approvable.")
+            let approvableWithoutSketch = probeText(identifier: "storyboard.moment.moment-1", in: window) == "missing"
+                && probeState(identifier: "agent.gate.approve", in: window) == true
+            guard approvableWithoutSketch else { throw ToolError("The Storyboard without sketches is not approvable.") }
             try capture("missing-sketch")
             try await activate("agent.gate.decline")
             try await require({
@@ -3595,7 +3594,7 @@ extension WorkspaceUIAcceptance {
                 "artifactDocument": artifactDocument, "artifactDirectory": artifactDirectory,
                 "workflow": "core.production.v2", "actualToolWriters": actualToolWriters, "nativeScriptEdit": nativeScriptEdit,
                 "scriptRevision": edited.header.revision, "storyboardFingerprint": storedBoard.fingerprint,
-                "missingSketchBlocked": missingSketchBlocked,
+                "approvableWithoutSketch": approvableWithoutSketch,
                 "nativeSketchAssignment": shownSketchSHA256 == image.sha256, "assignedSketchSHA256": image.sha256,
                 "shownSketchSHA256": shownSketchSHA256,
                 "animaticPlayedAndPaused": animaticPlayedAndPaused, "playedTick": playedTick, "pausedTick": pausedTick,

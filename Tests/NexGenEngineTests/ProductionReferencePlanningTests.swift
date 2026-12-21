@@ -108,6 +108,13 @@ struct ProductionReferencePlanningTests {
         #expect(BibleAnchorCoverageV1.missing(bible: try bible(lamp: [:]), draft: draft) == ["The old lamp, lit (prop, no approved image)"])
         #expect(throws: PhaseArtifactFailure.self) { try BibleAnchorCoverageV1.requireCovered(bible: bible(lamp: [:]), draft: draft) }
         try BibleAnchorCoverageV1.requireCovered(bible: bible(lamp: ["front": "lamp.png"]), draft: draft)
+        let similar = shotPlanning([("shot-1", [("old_lamp", .prop), ("the old lamp on the table", .prop)])])
+        let lamps = try Bible(project: "fixture", generated: "2026-12-21", generator: "test", props: [
+            Prop(id: "lamp", name: "Lamp", visualPrompt: "l", sheets: ["front": "lamp.png"]),
+            Prop(id: "spare", name: "Old lamp", visualPrompt: "s", sheets: ["front": "spare.png"]),
+            Prop(id: "old_lamp", name: "Antique lamp", visualPrompt: "o")])
+        #expect(BibleAnchorCoverageV1.missing(bible: lamps, draft: similar)
+            == ["old_lamp (prop, no approved image)"])
     }
 
     @Test func subjectsAreTheBibleCharactersEnsemblesAndProps() throws {
