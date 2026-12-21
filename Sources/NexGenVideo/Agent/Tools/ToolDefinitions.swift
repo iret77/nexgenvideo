@@ -428,7 +428,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .showResultSummary,
-            description: "Present the outcome of the phase step or task you just finished as one native result card in AI activity. Call it once whenever a phase step ends or a task changed the project, before any approval request and before your closing reply; then close with one short sentence that does not repeat its facts, or with nothing when an approval request ends the turn. title is the short outcome, e.g. 'Project set up'. outcome is done, needs_review, or blocked. Each fact is one checked result row: kind classifies it, label names it in everyday words, value is the measured or chosen value (file names verbatim, the perceived tempo as '128 BPM' without its derivation, times and durations as m:ss), state is ok, info, attention, missing, or failed, and the optional note is a short qualifier such as 'from file name'. Say what a finding means for the video, e.g. 'Section names are estimates'; never show analyzer names, internal statuses, identifiers, paths or macOS versions. Technical detail belongs in your closing message. Write in the interface language. Presentation only: it never writes project files, approves a gate, or replaces show_dialog. Unknown fields and out-of-range values are rejected with the exact violation; fix and re-call.",
+            description: "Present the outcome of the phase step or task you just finished as one native result card in AI activity. Call it once whenever a phase step ends or a task changed the project, before any approval request and before your closing reply; then close with one short sentence that does not repeat its facts, or with nothing when an approval request ends the turn. title is the short outcome, e.g. 'Project set up'. outcome is done, needs_review, or blocked. Each fact is one checked result row: kind classifies it, label names it in everyday words, value is the measured or chosen value in words (file names verbatim). The kinds duration, time_range and tempo take numbers instead of value: seconds; startSeconds and endSeconds; or bpm, the perceived tempo. The app writes them as m:ss, m:ss–m:ss and BPM; write a time inside a text as m:ss. state is ok, info, attention, missing, or failed, and the optional note is a short qualifier such as 'from file name'. Say what a finding means for the video, e.g. 'Section names are estimates'; never show analyzer names, internal statuses, identifiers, paths or macOS versions. Technical detail belongs in your closing message. Write in the interface language. Presentation only: it never writes project files, approves a gate, or replaces show_dialog. Unknown fields and out-of-range values are rejected with the exact violation; fix and re-call.",
             inputSchema: objectSchema(
                 properties: [
                     "title": ["type": "string", "minLength": 1, "maxLength": AgentResultSummary.maxTitleLength],
@@ -437,16 +437,7 @@ enum ToolDefinitions {
                         "type": "array",
                         "minItems": 1,
                         "maxItems": AgentResultSummary.maxFacts,
-                        "items": objectSchema(
-                            properties: [
-                                "kind": ["type": "string", "enum": AgentResultSummary.FactKind.allCases.map(\.rawValue)],
-                                "label": ["type": "string", "minLength": 1, "maxLength": AgentResultSummary.maxLabelLength],
-                                "value": ["type": "string", "minLength": 1, "maxLength": AgentResultSummary.maxValueLength],
-                                "state": ["type": "string", "enum": AgentResultSummary.FactState.allCases.map(\.rawValue)],
-                                "note": ["type": "string", "minLength": 1, "maxLength": AgentResultSummary.maxNoteLength],
-                            ],
-                            required: ["kind", "label", "value", "state"]
-                        ),
+                        "items": resultFactSchema,
                     ],
                 ],
                 required: ["title", "outcome", "facts"]
@@ -1680,7 +1671,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .runPhase,
-            description: "Run a registered pipeline phase for the project. WRITES.\n\nDispatches to whatever phase runner the active pack registered under `phase` and runs it. For the musicvideo pack, `analysis` decodes the single song in the project's audio/ folder and runs the complete on-device rhythm, structure, stem, transcription, and harmony stack into `analysis/<song>.json`; a stronger Apple hierarchy is selected when its availability-gated adapter exists. The planning phases (brief/treatment/storyboard/…) are agent-driven and have no code runner; for those this returns `{phase, runner: null, note: ...}`. A deterministic-step or runner failure is a tool error and writes no synthetic success payload. On success returns `{phase, ok: true, result}` — for analysis, `result` returns the exact downbeats and canonical sections plus `structure_resolution`, non-success `stage_diagnostics`, bpm, duration_s, and the artifact path. `project_dir` is the `pipeline/` data root; omit to use the open project.",
+            description: "Run a registered pipeline phase for the project. WRITES.\n\nDispatches to whatever phase runner the active pack registered under `phase` and runs it. For the musicvideo pack, `analysis` decodes the single song in the project's audio/ folder and runs the complete on-device rhythm, structure, stem, transcription, and harmony stack into `analysis/<song>.json`; a stronger Apple hierarchy is selected when its availability-gated adapter exists. The planning phases (brief/treatment/storyboard/…) are agent-driven and have no code runner; for those this returns `{phase, runner: null, note: ...}`. A deterministic-step or runner failure is a tool error and writes no synthetic success payload. On success returns `{phase, ok: true, result}` — for analysis, `result` returns the exact downbeats and canonical sections plus `structure_resolution`, non-success `stage_diagnostics` (both with `user_text`, the wording for the user), bpm, duration_s, and the artifact path. `project_dir` is the `pipeline/` data root; omit to use the open project.",
             inputSchema: objectSchema(
                 properties: [
                     "project_dir": projectDirProperty,
@@ -1975,6 +1966,29 @@ enum ToolDefinitions {
             "required": standardAuditCheckKeys,
             "additionalProperties": checkSchema,
         ]
+    }
+
+    /// Text facts carry `value`; each measured kind is its own shape with numbers the host writes out.
+    private static var resultFactSchema: [String: Any] {
+        func shape(_ kinds: [AgentResultSummary.FactKind], _ content: [String: [String: Any]]) -> [String: Any] {
+            var properties = content
+            properties["kind"] = ["type": "string", "enum": kinds.map(\.rawValue)]
+            properties["label"] = ["type": "string", "minLength": 1, "maxLength": AgentResultSummary.maxLabelLength]
+            properties["state"] = ["type": "string", "enum": AgentResultSummary.FactState.allCases.map(\.rawValue)]
+            properties["note"] = ["type": "string", "minLength": 1, "maxLength": AgentResultSummary.maxNoteLength]
+            return objectSchema(properties: properties, required: ["kind", "label", "state"] + content.keys.sorted())
+        }
+        let text = shape(AgentResultSummary.FactKind.textKinds, [
+            "value": ["type": "string", "minLength": 1, "maxLength": AgentResultSummary.maxValueLength],
+        ])
+        let measured = AgentResultSummary.FactKind.allCases.filter { !$0.numberKeys.isEmpty }.map { kind in
+            let range = kind == .tempo ? AgentResultSummary.bpmRange : AgentResultSummary.secondsRange
+            let number: [String: Any] = ["type": "number", "minimum": range.lowerBound, "maximum": range.upperBound]
+            var schema = shape([kind], Dictionary(uniqueKeysWithValues: kind.numberKeys.map { ($0, number) }))
+            schema["description"] = AgentResultSummary.numberRule(kind)
+            return schema
+        }
+        return ["anyOf": [text] + measured]
     }
 
     private static var showBlocksItemSchema: [String: Any] { [

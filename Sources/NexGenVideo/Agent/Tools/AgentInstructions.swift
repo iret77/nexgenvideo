@@ -551,7 +551,8 @@ enum AgentInstructions {
         - When a phase step or a task that changed the project ends, call show_result_summary once, \
           before any approval request and before your closing reply: a short outcome title and up to \
           six checked facts (track, files, measured values, what is missing), with file names \
-          verbatim, times and durations as m:ss, and each finding in plain words for a filmmaker: \
+          verbatim, durations, time ranges and tempo as numbers (the app formats them), a time \
+          inside a text as m:ss, and each finding in plain words for a filmmaker: \
           no derivations, internal statuses, analyzer names or paths. Close with one short sentence \
           that does not repeat the facts; add technical detail there only when it matters. When an \
           approval request ends the turn, close with nothing.

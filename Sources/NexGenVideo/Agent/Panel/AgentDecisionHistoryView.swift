@@ -108,8 +108,11 @@ struct AgentDecisionHistoryView: View {
     }
 
     private func fact(_ answer: DecisionHistoryProjection.Answer) -> AgentResultSummary.Fact {
-        .init(kind: .note, label: answer.label, value: answer.value, state: .info,
-            note: answer.scope == "oneOff" ? String(localized: "For this generation only") : answer.reason)
+        // Recorded answers can be option ids and keys, so they are worded here.
+        .init(kind: .note, label: DecisionHistoryProjection.words(answer.label),
+            value: DecisionHistoryProjection.words(answer.value), state: .info,
+            note: answer.scope == "oneOff" ? String(localized: "For this generation only")
+                : answer.reason.map(DecisionHistoryProjection.words))
     }
 
     private func factColumns(_ answers: [DecisionHistoryProjection.Answer]) -> AgentResultFactColumns {
