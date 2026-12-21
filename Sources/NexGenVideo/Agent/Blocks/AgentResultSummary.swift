@@ -51,28 +51,15 @@ struct AgentResultSummary: Equatable, Sendable {
         let facts: [Fact] = try raw.enumerated().map { index, fact in
             let path = "\(toolName).facts[\(index)]"
             try allowKeys(fact, ["kind", "label", "value", "state", "note"], path: path)
-            let kind = try value(FactKind.self, fact["kind"], path: "\(path).kind")
-            let shown = try text(fact["value"], path: "\(path).value", maxLength: maxValueLength)
             return Fact(
-                kind: kind,
+                kind: try value(FactKind.self, fact["kind"], path: "\(path).kind"),
                 label: try text(fact["label"], path: "\(path).label", maxLength: maxLabelLength),
-                value: AgentFactWording.isName("value", kind: kind) ? shown : AgentFactWording.clockTimes(shown),
+                value: try text(fact["value"], path: "\(path).value", maxLength: maxValueLength),
                 state: try value(FactState.self, fact["state"], path: "\(path).state"),
-                note: try fact["note"].map { AgentFactWording.clockTimes(try text($0, path: "\(path).note", maxLength: maxNoteLength)) }
+                note: try fact["note"].map { try text($0, path: "\(path).note", maxLength: maxNoteLength) }
             )
         }
         return AgentResultSummary(title: title, outcome: outcome, facts: facts)
-    }
-
-    /// New summaries must read plainly; recorded ones still render, so this runs only at the tool boundary.
-    func requirePlainWording() throws {
-        for (index, fact) in facts.enumerated() {
-            for (field, text) in [("label", fact.label), ("value", fact.value), ("note", fact.note ?? "")] {
-                guard let detail = AgentFactWording.internalDetail(in: text, field: field, kind: fact.kind) else { continue }
-                throw ToolError("\(Self.toolName).facts[\(index)].\(field) shows the internal detail '\(detail)'. "
-                    + "Say in plain words what the finding means for the video; technical detail belongs in your closing message.")
-            }
-        }
     }
 
     /// Rendering reads the transcript's tool-use JSON; an invalid payload renders nothing.

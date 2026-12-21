@@ -2820,7 +2820,7 @@ extension ToolExecutor {
     }
 
     func showResultSummary(_ args: [String: Any]) throws -> ToolResult {
-        try AgentResultSummary.parse(args).requirePlainWording()
+        _ = try AgentResultSummary.parse(args)
         return .ok("Rendered the result card natively in AI activity. Keep your closing reply to one short sentence and don't repeat its facts.")
     }
 
