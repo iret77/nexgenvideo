@@ -22,7 +22,7 @@ struct GeneratedImageQuestionTests {
         #expect(dialog.permitsSubmission(hasFiles: false, direction: "", isSubmitting: false))
         #expect(throws: (any Error).self) {
             try AgentDialog.parse(["title": "Review sheets", "imageBatchID": batchID,
-                "textField": ["placeholder": "Note", "multiline": true]])
+                "sections": [["id": "note", "label": "Any notes?", "type": "text", "multiline": true]]])
         }
         #expect(throws: (any Error).self) {
             try AgentDialog.parse(["title": "Review sheets", "imageBatchID": batchID,

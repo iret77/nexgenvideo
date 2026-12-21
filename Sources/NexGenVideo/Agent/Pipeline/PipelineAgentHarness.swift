@@ -965,13 +965,14 @@ final class PipelineAgentHarness {
                 )
             }
             if creationPath == .agentProposal,
-               (dialog.fileIntake != nil || dialog.textField?.multiline == true) {
+               (dialog.fileIntake != nil || dialog.requestsLongText) {
                 throw ToolError(
                     "The user chose an agent-proposed treatment. Create 2–3 variants from the approved analysis, lyrics, Brief, and Production Design; do not request a treatment upload or long-form treatment text."
                 )
             }
             if creationPath == .agentProposal, dialog.sections.contains(where: {
-                $0.kind.options != nil
+                if case .choices = $0.kind { return true }
+                return false
             }) {
                 throw ToolError(
                     "Choices between story candidates belong in the Treatment workspace. Record them with record_story_variants, then ask with workflowDecision=treatment_variant; do not offer story content as bare labels."
@@ -1091,9 +1092,8 @@ final class PipelineAgentHarness {
             storyboardInputReceived = false
         case .storyboardInput:
             try Self.validateStoryboardInputDialog(dialog)
-            guard !result.direction.trimmingCharacters(
-                in: .whitespacesAndNewlines
-            ).isEmpty else {
+            guard let section = dialog.sections.first,
+                  section.isAnswered(selections: [:], customValues: result.customValues) else {
                 throw ToolError("Paste the Storyboard sequences before continuing.")
             }
             storyboardInputReceived = true
@@ -1240,11 +1240,13 @@ final class PipelineAgentHarness {
 
     static func validateStoryboardInputDialog(_ dialog: AgentDialog) throws {
         guard dialog.workflowDecision == .storyboardInput,
-              dialog.sections.isEmpty,
               dialog.fileIntake == nil,
-              dialog.textField?.multiline == true else {
+              dialog.sections.count == 1,
+              let section = dialog.sections.first,
+              section.required,
+              case .text(multiline: true, offersProposals: false) = section.kind else {
             throw ToolError(
-                "After user_supplied, request the sequences once with workflowDecision=storyboard_input and one multiline text field; do not add choices or file intake."
+                "After user_supplied, request the sequences once with workflowDecision=storyboard_input and one required multiline text section without offersProposals; do not add choices or file intake."
             )
         }
     }

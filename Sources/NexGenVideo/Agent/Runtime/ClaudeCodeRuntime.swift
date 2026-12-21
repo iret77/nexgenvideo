@@ -315,12 +315,18 @@ final class ClaudeCodeRuntime {
     /// Environment for the spawned `claude`: inherit the app's, augment PATH with the common
     /// tool locations a Finder-launched app misses (so the plugin's python/uv/claude resolve), and
     /// inject the BYO provider keys the pipeline's render step reads (e.g. FAL_KEY).
-    private static func childEnvironment() -> [String: String] {
-        var env = ProcessInfo.processInfo.environment
+    static func childEnvironment(
+        source: [String: String] = ProcessInfo.processInfo.environment,
+        providerKey: (GenerationProvider) -> String? = { ProviderKeychain.load($0) }
+    ) -> [String: String] {
+        var env = source
         env["PATH"] = ClaudeCodeLocator.runtimePath(existing: env["PATH"], home: NSHomeDirectory())
         for (provider, name) in providerEnvNames {
-            if let key = ProviderKeychain.load(provider) { env[name] = key }
+            if let key = providerKey(provider) { env[name] = key }
         }
+        // Projects live below the home folder, so claude reads ~/.claude/CLAUDE.md as project memory despite --setting-sources.
+        env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1"
+        env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
         // Provider and pipeline operations may legitimately run for several minutes.
         env["MCP_TOOL_TIMEOUT"] = "1800000"
         env["MCP_TOOL_IDLE_TIMEOUT"] = "1800000"

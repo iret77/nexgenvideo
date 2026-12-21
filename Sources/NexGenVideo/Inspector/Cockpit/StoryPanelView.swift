@@ -125,8 +125,9 @@ struct StoryPanelView: View {
             PhaseWorkingView(work: work)
         } else {
             let phase = editor.projectState?.phases.first { $0.phase == "brief" }
-            let notStarted = phase.map { editor.phasePresentation(of: $0, current: editor.projectState?.nextPhaseName) == .notStarted } ?? false
-            let message = notStarted ? PhaseStartPresentation.message("brief") : "No brief yet — this is where the project starts."
+            let message = PhaseStartPresentation.emptyBrief(status: phase.map {
+                editor.phasePresentation(of: $0, current: editor.projectState?.nextPhaseName)
+            })
             Text(message)
                 .interfaceFont(size: AppTheme.Typography.ui)
                 .foregroundStyle(AppTheme.Text.tertiaryColor)

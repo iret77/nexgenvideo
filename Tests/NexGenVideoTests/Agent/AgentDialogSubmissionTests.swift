@@ -47,21 +47,23 @@ struct AgentDialogSubmissionTests {
     }
 
     @Test func malformedDecisionFieldsNeverBecomeAConfirmablePartialDialog() {
+        let written: [[String: Any]] = [["id": "ending", "label": "How does it end?", "type": "text"]]
+        #expect(throws: Never.self) { try AgentDialog.parse(["title": "Choose", "sections": written]) }
         let invalid: [[String: Any]] = [
-            ["title": "Choose", "textField": [:], "sections": "unsupported"],
-            ["title": "Choose", "textField": "unsupported", "sections": []],
-            ["title": "Choose", "textField": [:], "workflowDecision": "future_decision"],
-            ["title": "Choose", "textField": [:], "projection": ["timelineRanges": "unsupported"]],
-            ["title": "Choose", "textField": [:], "unknownControl": true],
+            ["title": "Choose", "sections": "unsupported"],
+            ["title": "Choose", "sections": []],
+            ["title": "Choose", "sections": written, "workflowDecision": "future_decision"],
+            ["title": "Choose", "sections": written, "projection": ["timelineRanges": "unsupported"]],
+            ["title": "Choose", "sections": written, "unknownControl": true],
             ["title": "Choose", "fileIntake": ["accept": [3]]],
-            ["title": "Choose", "textField": ["multiline": 1]],
+            ["title": "Choose", "sections": [["id": "ending", "label": "How does it end?", "type": "text", "multiline": 1]]],
             ["title": "Choose", "sections": [
-                ["id": "same", "type": "toggle"], ["id": "same", "type": "toggle"],
+                ["id": "same", "label": "One", "type": "toggle"], ["id": "same", "label": "Two", "type": "toggle"],
             ]],
-            ["title": "Choose", "sections": [["type": "choices", "options": [
+            ["title": "Choose", "sections": [["label": "Which?", "type": "choices", "options": [
                 ["id": "same", "label": "One"], ["id": "same", "label": "Two"],
             ]]]],
-            ["title": "Choose", "sections": [["type": "choices", "options": [
+            ["title": "Choose", "sections": [["label": "Which?", "type": "choices", "options": [
                 ["label": "One", "rangeRef": "missing"], ["label": "Two"],
             ]]]],
         ]
@@ -73,11 +75,11 @@ struct AgentDialogSubmissionTests {
     @Test func timelineRangesRequireExactNonnegativeRepresentableFrames() throws {
         for start in [true, 0.5, -1, Double.infinity, Double.nan, 1e100] as [Any] {
             #expect(throws: ToolError.self) {
-                try AgentDialog.parse(["title": "Range", "textField": [:],
+                try AgentDialog.parse(["title": "Range", "sections": [["id": "note", "label": "What happens here?", "type": "text"]],
                     "projection": ["timelineRanges": [["startFrame": start, "endFrame": 20]]]])
             }
         }
-        let dialog = try AgentDialog.parse(["title": "Range", "textField": [:],
+        let dialog = try AgentDialog.parse(["title": "Range", "sections": [["id": "note", "label": "What happens here?", "type": "text"]],
             "projection": ["timelineRanges": [["startFrame": 10, "endFrame": 20]]]])
         #expect(dialog.projection.timelineRanges.first?.startFrame == 10)
         #expect(dialog.projection.timelineRanges.first?.endFrame == 20)
@@ -157,10 +159,7 @@ struct AgentDialogSubmissionTests {
         let intake = try AgentDialog.parse([
             "title": "Provide storyboard sequences",
             "workflowDecision": "storyboard_input",
-            "textField": [
-                "placeholder": "Paste the step sequences",
-                "multiline": true,
-            ],
+            "sections": [["id": "sequences", "label": "Paste the step sequences", "type": "text", "multiline": true]],
         ])
         try PipelineAgentHarness.guardStoryboardDecision(
             intake,
@@ -211,11 +210,7 @@ struct AgentDialogSubmissionTests {
         let forcedUpload = try AgentDialog.parse([
             "title": "Hand me your treatment",
             "workflowDecision": "treatment_path",
-            "textField": [
-                "placeholder": "Paste your treatment here",
-                "multiline": true,
-            ],
-            "sections": [[
+            "sections": [["id": "treatment", "label": "Paste your treatment here", "type": "text", "multiline": true], [
                 "id": "treatment_path",
                 "label": "How are you giving it to me?",
                 "type": "choices",
@@ -237,13 +232,13 @@ struct AgentDialogSubmissionTests {
         harness.editor.agentService.newChat()
         let sessionID = try #require(harness.editor.agentService.currentSessionId)
         let rejected = await harness.executor.execute(name: "show_dialog",
-            args: ["title": "Choose", "textField": [:], "sections": "unsupported"],
+            args: ["title": "Choose", "sections": "unsupported"],
             origin: .inAppChat(sessionID: sessionID))
         #expect(rejected.isError)
         #expect(harness.editor.agentService.pendingDialog == nil)
 
         let repaired = await harness.executor.execute(name: "show_dialog",
-            args: ["title": "Describe the correction", "textField": ["placeholder": "Correction", "multiline": true]],
+            args: ["title": "Describe the correction", "sections": [["id": "correction", "label": "What should change?", "type": "text", "multiline": true]]],
             origin: .inAppChat(sessionID: sessionID))
         #expect(!repaired.isError)
         #expect(repaired.turnDisposition == .suspendTurn)

@@ -295,10 +295,8 @@ struct AgentDialogCard: View {
     private func sectionView(_ section: AgentDialog.Section) -> some View {
         switch section.kind {
         case .choices(let options, let multiSelect):
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-                Text(section.label)
-                    .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
-                    .foregroundStyle(AppTheme.Text.secondaryColor)
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+                questionLabel(section)
                 if let plan = dialog.mediaOrganization, section.id == "organization" {
                     HStack(spacing: AppTheme.Spacing.sm) {
                         Button("Select All") { choiceSelections[section.id] = Set(plan.rows.map(\.id)) }
@@ -380,22 +378,35 @@ struct AgentDialogCard: View {
                         toggleChoice(sectionId: section.id, optionId: optionId, multiSelect: multiSelect)
                     }
                 } else {
-                    FlowChips(options: options,
-                              selected: choiceSelections[section.id] ?? [],
-                              multiSelect: multiSelect,
-                              accent: accent,
-                              focus: $focusedControl,
-                              focusNamespace: section.id) { optionId in
+                    ChoiceControls(options: options,
+                                   selected: choiceSelections[section.id] ?? [],
+                                   multiSelect: multiSelect,
+                                   focus: $focusedControl,
+                                   focusNamespace: section.id) { optionId in
                         toggleChoice(sectionId: section.id, optionId: optionId, multiSelect: multiSelect)
                     }
+                    .disabled(isSubmitting)
                 }
                 if section.allowsCustom {
-                    dialogField("Other…", text: Binding(
-                        get: { customText[section.id] ?? "" },
-                        set: { customText[section.id] = $0 }
-                    ), focus: .custom(section.id))
+                    dialogField("Other…", text: customBinding(section.id), focus: .custom(section.id))
                 }
             }
+        case .text(let multiline, let offersProposals):
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+                questionLabel(section)
+                dialogField(String(localized: "Your answer"), text: customBinding(section.id), focus: .custom(section.id),
+                            lineLimit: multiline ? 3...12 : 1...3, accessibilityTitle: section.label)
+                if offersProposals {
+                    ChoiceControls(options: section.kind.options ?? [],
+                                   selected: choiceSelections[section.id] ?? [],
+                                   multiSelect: false,
+                                   focus: $focusedControl,
+                                   focusNamespace: section.id) { optionId in
+                        toggleChoice(sectionId: section.id, optionId: optionId, multiSelect: false)
+                    }
+                }
+            }
+            .disabled(isSubmitting)
         case .modelChoice(_, let rows, let shortlistIDs):
             modelChoiceSection(section, rows: rows, shortlistIDs: shortlistIDs)
         case .toggle:
@@ -416,6 +427,26 @@ struct AgentDialogCard: View {
         }
     }
 
+    private func questionLabel(_ section: AgentDialog.Section) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.sm) {
+            Text(section.label)
+                .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
+                .foregroundStyle(AppTheme.Text.secondaryColor)
+                .fixedSize(horizontal: false, vertical: true)
+            if section.required {
+                Text("Required")
+                    .interfaceFont(size: AppTheme.Typography.metadata)
+                    .foregroundStyle(AppTheme.Text.mutedColor)
+                    .fixedSize()
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func customBinding(_ sectionID: String) -> Binding<String> {
+        Binding(get: { customText[sectionID] ?? "" }, set: { customText[sectionID] = $0 })
+    }
+
     /// The single text-input styling for a dialog card — reused by the free-text field, per-section
     /// "Other…" inputs, and the file-intake identity name, so every input field in the AI chat looks
     /// and behaves identically (one design, no one-offs).
@@ -423,9 +454,10 @@ struct AgentDialogCard: View {
         _ placeholder: String,
         text: Binding<String>,
         focus: AgentDialogFocusTarget,
-        lineLimit: ClosedRange<Int> = 1...3
+        lineLimit: ClosedRange<Int> = 1...3,
+        accessibilityTitle: String? = nil
     ) -> some View {
-        AgentDialogTextField(placeholder: placeholder, text: text, lines: lineLimit)
+        AgentDialogTextField(placeholder: placeholder, text: text, lines: lineLimit, accessibilityTitle: accessibilityTitle)
             .focused($focusedControl, equals: focus)
             .background {
                 switch focus {
@@ -667,6 +699,11 @@ struct AgentDialogCard: View {
             if isSubmitting {
                 ProgressView()
                     .controlSize(.small)
+            } else if let missingAnswerText {
+                Text(missingAnswerText)
+                    .interfaceFont(size: AppTheme.Typography.metadata)
+                    .foregroundStyle(AppTheme.Text.mutedColor)
+                    .reviewAcceptanceProbe("agent.dialog.missing", text: missingAnswerText)
             }
             if let completionLabel = dialog.fileIntake?.completionLabel {
                 if hasRepeatableDraft {
@@ -684,7 +721,7 @@ struct AgentDialogCard: View {
                 .buttonStyle(.capsule(.prominent, size: .regular))
                 .disabled(!canSubmit)
                 .focused($focusedControl, equals: .primaryAction)
-                .accessibilityHint(canSubmit ? "" : "Complete the required fields first")
+                .accessibilityHint(canSubmit ? "" : missingAnswerText ?? "Complete the required fields first")
                 .background { acceptanceAction("confirm", enabled: canSubmit) }
         }
     }
@@ -718,6 +755,11 @@ struct AgentDialogCard: View {
         return count == 0 ? String(localized: "Keep all \(question.outputs.count)") : String(localized: "Regenerate \(count) selected")
     }
 
+    private var missingAnswerText: String? {
+        let missing = dialog.missingAnswers(selections: choiceSelections, customValues: customText)
+        return missing.isEmpty ? nil : String(localized: "Still needed: \(missing.joined(separator: ", "))")
+    }
+
     private var canSubmit: Bool {
         guard !hasStalePreviousSelection else { return false }
         if dialog.purpose == .mediaOrganization,
@@ -729,7 +771,9 @@ struct AgentDialogCard: View {
         return dialog.permitsSubmission(
             hasFiles: hasMaterial,
             direction: direction,
-            isSubmitting: isSubmitting
+            isSubmitting: isSubmitting,
+            selections: choiceSelections,
+            customValues: customText
         )
     }
 
@@ -798,6 +842,8 @@ struct AgentDialogCard: View {
                 if let id = shortlistIDs.first { return .choice("\(section.id):\(id)") }
             case .toggle:
                 return .toggle(section.id)
+            case .text:
+                return .custom(section.id)
             }
         }
         if dialog.textField != nil { return .direction }
@@ -944,56 +990,54 @@ private struct MediaChoiceGrid: View {
     }
 }
 
-/// Wrapping chip rows for compact text choices.
-private struct FlowChips: View {
+/// Exclusive answers are the shared capsule buttons; answers that combine are the shared checkboxes.
+private struct ChoiceControls: View {
     let options: [AgentDialog.Choice]
     let selected: Set<String>
     let multiSelect: Bool
-    var accent: Color = AppTheme.Accent.primary
     let focus: FocusState<AgentDialogFocusTarget?>.Binding
     let focusNamespace: String
     let onTap: (String) -> Void
 
     var body: some View {
-        WrapLayout(spacing: AppTheme.Spacing.xs) {
+        WrapLayout(spacing: AppTheme.Spacing.sm) {
             ForEach(options) { option in
-                let isOn = selected.contains(option.id)
-                Button {
-                    onTap(option.id)
-                } label: {
-                    HStack(spacing: AppTheme.Spacing.xxs) {
-                        if let symbol = option.symbol {
-                            Image(systemName: symbol)
-                                .interfaceFont(size: AppTheme.Typography.metadata)
-                        }
-                        Text(option.shortLabel)
-                            .interfaceFont(size: AppTheme.Typography.ui,
-                                          weight: isOn ? .semibold : .regular)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .frame(maxWidth: AppTheme.ComponentSize.agentChoiceChipMaxWidth)
-                    }
-                    .padding(.horizontal, AppTheme.Spacing.sm)
-                    .padding(.vertical, AppTheme.Spacing.xxs)
-                    .foregroundStyle(isOn ? AppTheme.Text.primaryColor : AppTheme.Text.tertiaryColor)
-                    .background(
-                        Capsule().fill(isOn
-                                       ? accent.opacity(AppTheme.Opacity.faint)
-                                       : AppTheme.Text.primaryColor.opacity(AppTheme.Opacity.subtle))
-                    )
-                    .overlay(
-                        Capsule().strokeBorder(
-                            isOn ? accent : AppTheme.Border.subtleColor,
-                            lineWidth: AppTheme.BorderWidth.hairline)
-                    )
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .focused(focus, equals: .choice("\(focusNamespace):\(option.id)"))
-                .help(option.label)
-                .accessibilityLabel(option.shortLabel)
-                .reviewAcceptanceProbe("agent.dialog.choice.\(focusNamespace).\(option.id)", text: isOn ? "selected" : "unselected")
+                control(option, isOn: selected.contains(option.id))
+                    .focused(focus, equals: .choice("\(focusNamespace):\(option.id)"))
+                    .help(option.label)
+                    .accessibilityLabel(option.shortLabel)
+                    .reviewAcceptanceProbe("agent.dialog.choice.\(focusNamespace).\(option.id)", text: isOnText(option))
             }
+        }
+    }
+
+    private func isOnText(_ option: AgentDialog.Choice) -> String {
+        selected.contains(option.id) ? "selected" : "unselected"
+    }
+
+    @ViewBuilder private func control(_ option: AgentDialog.Choice, isOn: Bool) -> some View {
+        if multiSelect {
+            Toggle(isOn: Binding(get: { isOn }, set: { _ in onTap(option.id) })) {
+                label(option)
+                    .interfaceFont(size: AppTheme.Typography.ui)
+                    .foregroundStyle(AppTheme.Text.primaryColor)
+            }
+            .toggleStyle(.checkbox)
+        } else {
+            Button { onTap(option.id) } label: { label(option) }
+                .buttonStyle(.capsule(.secondary, size: .small, isSelected: isOn))
+        }
+    }
+
+    private func label(_ option: AgentDialog.Choice) -> some View {
+        HStack(spacing: AppTheme.Spacing.xs) {
+            if let symbol = option.symbol {
+                Image(systemName: symbol)
+            }
+            Text(option.shortLabel)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: AppTheme.ComponentSize.agentChoiceChipMaxWidth)
         }
     }
 }

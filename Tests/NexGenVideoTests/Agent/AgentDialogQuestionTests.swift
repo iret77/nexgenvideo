@@ -1,0 +1,143 @@
+import Foundation
+import Testing
+@testable import NexGenVideo
+
+@MainActor
+@Suite("Agent questions carry their own label and answer")
+struct AgentDialogQuestionTests {
+    private func card(title: String = "Shape the story", intro: String? = nil, _ sections: [[String: Any]]) -> [String: Any] {
+        var args: [String: Any] = ["title": title, "sections": sections]
+        if let intro { args["intro"] = intro }
+        return args
+    }
+
+    private func written(_ label: String, id: String = "ending", _ extra: [String: Any] = [:]) -> [String: Any] {
+        let base: [String: Any] = ["id": id, "label": label, "type": "text"]
+        return base.merging(extra) { _, new in new }
+    }
+
+    private func pick(_ label: String, id: String = "pov", _ extra: [String: Any] = [:]) -> [String: Any] {
+        let base: [String: Any] = ["id": id, "label": label, "type": "choices", "options": [
+            ["id": "courier", "label": "The courier"], ["id": "stranger", "label": "The stranger"],
+        ]]
+        return base.merging(extra) { _, new in new }
+    }
+
+    @Test("a question that exists only as a placeholder is refused by the tool and by the parser")
+    func placeholderQuestionIsRefused() async throws {
+        for field in ["textField", "textPlaceholder"] {
+            var args = card([pick("Whose story is it?")])
+            args[field] = field == "textField" ? ["placeholder": "How does it end?"] : "How does it end?"
+            #expect(throws: ToolError.self) { try AgentDialog.parse(args) }
+        }
+        let harness = ToolHarness()
+        harness.editor.agentService.newChat()
+        let session = try #require(harness.editor.agentService.currentSessionId)
+        let hidden = await harness.executor.execute(name: "show_dialog",
+            args: ["title": "Shape the story", "textField": ["placeholder": "How does it end?"]],
+            origin: .inAppChat(sessionID: session))
+        #expect(hidden.isError)
+        #expect(harness.editor.agentService.pendingDialog == nil)
+        let unlabelled = await harness.executor.execute(name: "show_dialog",
+            args: card([["id": "ending", "type": "text"]]), origin: .inAppChat(sessionID: session))
+        #expect(unlabelled.isError)
+        let asked = await harness.executor.execute(name: "show_dialog",
+            args: card([written("How does it end?", ["offersProposals": true]), pick("Whose story is it?")]),
+            origin: .inAppChat(sessionID: session))
+        #expect(!asked.isError)
+        #expect(harness.editor.agentService.pendingDialog?.sections.map(\.label) == ["How does it end?", "Whose story is it?"])
+    }
+
+    @Test("internal markers never reach the user, wherever the agent puts them")
+    func internalMarkersAreRefused() throws {
+        let refused = [
+            card([written("ASSUMED: the courier wants to go home")]),
+            card([written("What is the premise (X leads to Y)?")]),
+            card(intro: "Assumed: the courier tells the story.", [written("How does it end?")]),
+            card([pick("Whose story is it?", ["options": [
+                ["id": "a", "label": "The courier (ASSUMED)"], ["id": "b", "label": "The stranger"],
+            ]])]),
+        ]
+        for args in refused { #expect(throws: ToolError.self) { try AgentDialog.parse(args) } }
+        let suggestion = card(intro: "I suggest the courier tells the story.",
+            [pick("Is it the courier's story?"), written("What does greed lead to in this story?")])
+        #expect(try AgentDialog.parse(suggestion).sections.count == 2)
+    }
+
+    @Test("proposals are an answer option, never a phrase to type")
+    func typedPhrasesAreRefused() throws {
+        #expect(throws: ToolError.self) {
+            try AgentDialog.parse(card([written(#"How does it end? Write "propose two" to get proposals"#)]))
+        }
+        let sign = pick("What does the sign say?", ["options": [
+            ["id": "help", "label": #"Write "HELP" on the wall"#], ["id": "blank", "label": "Leave it blank"],
+        ]])
+        #expect(throws: Never.self) { try AgentDialog.parse(card([sign])) }
+        let offered = try AgentDialog.parse(card([written("How does it end?", ["offersProposals": true])]))
+        #expect(offered.sections[0].kind.options?.map(\.id) == [AgentDialog.proposalChoice.id])
+        let plain = try AgentDialog.parse(card([written("Artist name")]))
+        #expect(plain.sections[0].kind.options == nil)
+    }
+
+    @Test("the title and intro cannot claim a number of questions")
+    func questionCountsAreRefused() throws {
+        for intro in ["Three story items are still open, plus two technical choices.", "4 questions remain."] {
+            #expect(throws: ToolError.self) { try AgentDialog.parse(card(intro: intro, [written("How does it end?")])) }
+        }
+        #expect(throws: Never.self) {
+            try AgentDialog.parse(card(intro: "The song has two verses and seven approved images.", [written("How does it end?")]))
+        }
+    }
+
+    @Test("one card offers Other… at most once")
+    func otherAppearsOnce() throws {
+        let first = pick("Whose story is it?", ["allowsCustom": true])
+        #expect(throws: ToolError.self) {
+            try AgentDialog.parse(card([first, pick("Who sees it?", id: "witness", ["allowsCustom": true])]))
+        }
+        #expect(try AgentDialog.parse(card([first, pick("Who sees it?", id: "witness")])).sections.map(\.allowsCustom) == [true, false])
+    }
+
+    @Test("Continue opens only when every required question has an answer and names what is missing")
+    func continueFollowsRequiredAnswers() throws {
+        let dialog = try AgentDialog.parse(card([
+            pick("Whose story is it?", ["shortLabel": "Point of view"]),
+            written("How does it end?", ["shortLabel": "Ending", "offersProposals": true]),
+            written("Anything else?", id: "note", ["required": false]),
+        ]))
+        func expect(_ selections: [String: Set<String>], _ typed: [String: String], missing: [String],
+                    line: SourceLocation = #_sourceLocation) {
+            #expect(dialog.missingAnswers(selections: selections, customValues: typed) == missing, sourceLocation: line)
+            #expect(dialog.permitsSubmission(hasFiles: false, direction: "", isSubmitting: false,
+                selections: selections, customValues: typed) == missing.isEmpty, sourceLocation: line)
+        }
+        expect([:], [:], missing: ["Point of view", "Ending"])
+        expect(["pov": ["courier"]], ["ending": "  \n"], missing: ["Ending"])
+        expect(["pov": ["courier"]], ["ending": "He gets home."], missing: [])
+        expect(["pov": ["courier"], "ending": [AgentDialog.proposalChoice.id]], [:], missing: [])
+        expect(["pov": [], "ending": [AgentDialog.proposalChoice.id]], [:], missing: ["Point of view"])
+        #expect(!dialog.permitsSubmission(hasFiles: false, direction: "", isSubmitting: true,
+                                          selections: ["pov": ["courier"]], customValues: ["ending": "He gets home."]))
+    }
+
+    @Test("written answers reach the agent with their questions")
+    func writtenAnswersKeepTheirQuestions() throws {
+        let dialog = try AgentDialog.parse(card([written("How does it end?"), written("What does it prove?", id: "premise")]))
+        let both = AgentService.dialogResponse(from: dialog, result: .init(selectedLabels: [:], toggles: [:], direction: "",
+            customValues: ["ending": "He gets home.", "premise": "Patience pays."]))
+        #expect(both.agentText.contains("How does it end?: He gets home."))
+        #expect(both.agentText.contains("What does it prove?: Patience pays."))
+        #expect(both.presentation.typedText == nil)
+        #expect(both.presentation.choiceRecord?.selections.map(\.userText) == ["He gets home.", "Patience pays."])
+        let one = AgentService.dialogResponse(from: dialog, result: .init(selectedLabels: [:], toggles: [:], direction: "",
+            customValues: ["ending": "He gets home."]))
+        #expect(one.presentation.typedText == "He gets home.")
+    }
+
+    @Test("a question saved before required answers existed still reopens")
+    func savedQuestionReopens() throws {
+        let saved = Data(#"{"id":"pace","label":"Pace","shortLabel":"Pace","kind":{"toggle":{"defaultOn":true}},"allowsCustom":false}"#.utf8)
+        #expect(try JSONDecoder().decode(AgentDialog.Section.self, from: saved)
+            == AgentDialog.Section(id: "pace", label: "Pace", kind: .toggle(defaultOn: true)))
+    }
+}
