@@ -117,7 +117,7 @@ struct PlaybackRangeView: View {
                         .disabled(saving || loading || (!audio.playing && !audio.preparing && inputFailure(current) != nil))
                     if audio.preparing { ProgressView().controlSize(.small) }
                     if audio.playing {
-                        Text("\(ProductionTimeEntry.seconds(audio.positionTicks, timebase: current.timebase)) s")
+                        Text(PackSurfaceFormat.mmss(current.timebase.seconds(for: audio.positionTicks)))
                             .monospacedDigit().foregroundStyle(AppTheme.Text.secondaryColor)
                     }
                 }
@@ -169,9 +169,13 @@ struct PlaybackRangeView: View {
         if value.requiresSelectionConfirmation {
             return "The track, analysis or frame rate changed. Choose the range and apply it again."
         }
-        let start = ProductionTimeEntry.seconds(value.startTicks, timebase: value.timebase)
-        let end = ProductionTimeEntry.seconds(value.startTicks + value.durationTicks, timebase: value.timebase)
-        return value.kind == .fullSong ? "Saved: full song · \(end) s" : "Saved: excerpt · \(start)–\(end) s"
+        return Self.savedRange(value.kind, start: value.timebase.seconds(for: value.startTicks),
+            end: value.timebase.seconds(for: value.startTicks + value.durationTicks))
+    }
+
+    static func savedRange(_ kind: PlaybackRangeV1.Kind, start: Double, end: Double) -> String {
+        kind == .fullSong ? "Saved: full song · \(PackSurfaceFormat.mmss(end))"
+            : "Saved: excerpt · \(PackSurfaceFormat.position(start))–\(PackSurfaceFormat.position(end))"
     }
 
     private func preview(_ value: PipelinePlaybackRangeWriter.Snapshot) async {

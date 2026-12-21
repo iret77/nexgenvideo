@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct AgentResultGlyph: Equatable {
@@ -26,32 +27,6 @@ extension AgentResultSummary.FactState {
             label: String(localized: "Needs attention"))
         case .missing: .init(symbol: "minus.circle", color: AppTheme.Text.mutedColor, label: String(localized: "Missing"))
         case .failed: .init(symbol: "xmark.octagon", color: AppTheme.Status.errorColor, label: String(localized: "Failed"))
-        }
-    }
-}
-
-extension AgentResultSummary.FactKind {
-    var systemImage: String {
-        switch self {
-        case .track: "music.note"
-        case .lyrics: "text.quote"
-        case .title: "textformat"
-        case .file: "doc"
-        case .duration: "clock"
-        case .tempo: "metronome"
-        case .key: "pianokeys"
-        case .structure: "rectangle.split.3x1"
-        case .format: "aspectratio"
-        case .image: "photo"
-        case .video: "film"
-        case .audio: "waveform"
-        case .character: "person"
-        case .location: "mappin.and.ellipse"
-        case .style: "paintpalette"
-        case .shot: "camera"
-        case .cost: "banknote"
-        case .count: "number"
-        case .note: "info.circle"
         }
     }
 }
@@ -86,23 +61,37 @@ extension AgentResultSummary.Fact {
     var displayNote: String? { note.map(DecisionHistoryProjection.words) }
 }
 
-/// One checked result row: kind icon, label, value (with optional note) and state glyph; stacked when narrow.
+/// Columns shared by the fact rows of one card: the state glyph, then a label column as wide as its longest label.
+struct AgentResultFactColumns: Equatable {
+    let labelWidth: CGFloat
+    let showsState: Bool
+    let scale: CGFloat
+
+    init(facts: [AgentResultSummary.Fact], scale: CGFloat) {
+        let font = NSFont.systemFont(ofSize: AppTheme.FontSize.sm * scale)
+        labelWidth = facts.map { ceil(($0.displayLabel as NSString).size(withAttributes: [.font: font]).width) }.max() ?? 0
+        showsState = facts.contains { $0.state.glyph != nil }
+        self.scale = scale
+    }
+
+    /// Side by side needs the glyph, the whole label and the narrowest value column.
+    func stacks(width: CGFloat) -> Bool {
+        let state = showsState ? AppTheme.ActivityPanel.factStateWidth * scale + AppTheme.Spacing.smMd : 0
+        return width < state + labelWidth + AppTheme.Spacing.smMd + AppTheme.ActivityPanel.factValueMinWidth * scale
+    }
+}
+
+/// One checked result row: state glyph, label and value (with optional note); stacked when narrow.
 struct AgentResultFactRow: View {
     @Environment(\.interfaceScale) private var interfaceScale
     let fact: AgentResultSummary.Fact
+    let columns: AgentResultFactColumns
     let stacked: Bool
     let probe: String
     @State private var measuredWidth: CGFloat?
 
     private var usesStackedLayout: Bool {
-        stacked || measuredWidth.map { Self.stacks(width: $0, scale: interfaceScale) } == true
-    }
-
-    /// Side by side needs icon, label, the narrowest value column and the glyph.
-    static func stacks(width: CGFloat, scale: CGFloat) -> Bool {
-        let fixed = AppTheme.ActivityPanel.factIconWidth + AppTheme.ActivityPanel.factLabelWidth
-            + AppTheme.ActivityPanel.factValueMinWidth + AppTheme.ActivityPanel.factStateWidth
-        return width < fixed * scale + 3 * AppTheme.Spacing.smMd
+        stacked || measuredWidth.map { columns.stacks(width: $0) } == true
     }
 
     /// A value without spaces (a file name, a key) keeps one line and truncates in the middle.
@@ -112,11 +101,7 @@ struct AgentResultFactRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.smMd) {
-            Image(systemName: fact.kind.systemImage)
-                .interfaceFont(size: AppTheme.FontSize.sm)
-                .foregroundStyle(AppTheme.Text.tertiaryColor)
-                .frame(width: AppTheme.ActivityPanel.factIconWidth * interfaceScale)
-                .accessibilityHidden(true)
+            if columns.showsState { glyph }
             if usesStackedLayout {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
                     label
@@ -125,11 +110,10 @@ struct AgentResultFactRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 label
-                    .frame(width: AppTheme.ActivityPanel.factLabelWidth * interfaceScale, alignment: .leading)
+                    .frame(width: columns.labelWidth, alignment: .leading)
                 valueColumn
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            glyph
         }
         .interfaceFont(size: AppTheme.FontSize.sm)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -142,8 +126,8 @@ struct AgentResultFactRow: View {
     private var label: some View {
         Text(fact.displayLabel)
             .foregroundStyle(AppTheme.Text.tertiaryColor)
-            .lineLimit(3)
-            .fixedSize(horizontal: false, vertical: true)
+            .lineLimit(usesStackedLayout ? 3 : 1)
+            .fixedSize(horizontal: !usesStackedLayout, vertical: true)
             .help(fact.label)
             .reviewAcceptanceProbe("\(probe).label", text: fact.displayLabel)
     }
@@ -178,6 +162,7 @@ struct AgentResultFactRow: View {
             }
         }
         .frame(width: AppTheme.ActivityPanel.factStateWidth * interfaceScale)
+        .reviewAcceptanceProbe("\(probe).state", text: fact.state.glyph?.label)
     }
 
     @ViewBuilder private var value: some View {
@@ -204,9 +189,40 @@ struct AgentResultFactRow: View {
     }
 }
 
+/// The hairline that separates the rows of an activity card.
+struct AgentCardHairline: View {
+    var body: some View {
+        Rectangle()
+            .fill(AppTheme.Border.subtleColor)
+            .frame(height: AppTheme.BorderWidth.hairline)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The fact rows of one card on shared columns, separated by hairlines.
+struct AgentResultFactList: View {
+    @Environment(\.interfaceScale) private var interfaceScale
+    let facts: [AgentResultSummary.Fact]
+    let width: CGFloat?
+    let probePrefix: String
+
+    var body: some View {
+        let columns = AgentResultFactColumns(facts: facts, scale: interfaceScale)
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
+            ForEach(Array(facts.enumerated()), id: \.offset) { index, fact in
+                if index > 0 {
+                    AgentCardHairline().reviewAcceptanceProbe("\(probePrefix).\(index).separator")
+                }
+                AgentResultFactRow(fact: fact, columns: columns,
+                    stacked: width.map { columns.stacks(width: $0) } ?? true,
+                    probe: "\(probePrefix).\(index)")
+            }
+        }
+    }
+}
+
 /// A result summary as it appears in a transcript: outcome badge, title and fact rows.
 struct AgentResultSummaryView: View {
-    @Environment(\.interfaceScale) private var interfaceScale
     let summary: AgentResultSummary
     @State private var width: CGFloat?
     var probePrefix = "agent.summary.fact"
@@ -221,11 +237,7 @@ struct AgentResultSummaryView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
             }
-            ForEach(Array(summary.facts.enumerated()), id: \.offset) { index, fact in
-                AgentResultFactRow(fact: fact,
-                    stacked: width.map { AgentResultFactRow.stacks(width: $0, scale: interfaceScale) } ?? false,
-                    probe: "\(probePrefix).\(index)")
-            }
+            AgentResultFactList(facts: summary.facts, width: width, probePrefix: probePrefix)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
