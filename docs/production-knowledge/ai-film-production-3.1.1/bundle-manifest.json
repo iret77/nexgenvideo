@@ -258,8 +258,8 @@
     },
     {
       "path": "integration.spec.md",
-      "bytes": 12554,
-      "sha256": "ae97511980676c5741c50a3144407361b110e4b67e34bb5044ad26aea1f0554f"
+      "bytes": 12532,
+      "sha256": "1b76da44fc9214f2d01d4e379d30fca28c9ace39ec760267b2c697a881a516ee"
     },
     {
       "path": "inventory.json",

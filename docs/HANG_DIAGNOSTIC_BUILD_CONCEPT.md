@@ -227,7 +227,7 @@ viele Bilder, lange Streams, Kartenwechsel, Scrollen und Fenstergrößenänderun
 4. Datenschutz, Export, Löschung sowie die komplette Fehlersimulation abnehmen.
 5. Einen Diagnose-Build als zusammenhängendes Paket vorbereiten, nicht mehrere Teil-Releases.
 
-Vorgeschlagene Versionsbezeichnung: nächste freie Patch-Version, beispielsweise 1.5.3,
+Vorgeschlagene Versionsbezeichnung: nächste freie Patch-Version
 mit neuer monotoner Buildnummer und klarer Kennzeichnung als Diagnose-Build. Version und
 Changelog gemeinsam aktualisieren. Keine unbewiesenen Layoutänderungen oder fremden
 UI-Issues in diesen Build mischen; Basis ist der tatsächlich betroffene Produktionspfad.
