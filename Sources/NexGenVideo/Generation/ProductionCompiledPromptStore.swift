@@ -38,6 +38,17 @@ enum ProductionCompiledPromptStore {
         return try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes])
     }
 
+    /// An image compile's input without its reference hints, which follow the reference limit of the model it ran on.
+    static func imageIRWithoutReferences(_ data: Data) throws -> Data {
+        var payload = try JSONDecoder().decode(ImageIR.self, from: data).payload
+        payload.multiRefHints = []
+        return try imageIR(payload: payload)
+    }
+
+    static func imageReferenceHints(_ data: Data) throws -> [String] {
+        try JSONDecoder().decode(ImageIR.self, from: data).multiRefHints
+    }
+
     /// The compile identity of a 3.6.0 video prompt's projection: the fields its record keeps
     /// (revision, canonical steering, technique, technique-candidate status). Nil for legacy and
     /// non-video compiles, so their bindings, tokens and addresses keep their bytes.

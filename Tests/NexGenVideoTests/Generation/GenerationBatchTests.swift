@@ -1,6 +1,8 @@
+import AppKit
 import Darwin
 import Foundation
 import NexGenEngine
+import SwiftUI
 import Testing
 @testable import NexGenVideo
 
@@ -1978,7 +1980,8 @@ struct GenerationBatchTests {
                 approval: manual.totalEUR == nil ? .acceptUnknownPrices : .verifiedPrices)
             #expect(editor.generationBatchCoordinator.pending == nil)
 
-            _ = try #require(editor.phaseSpendApproval.grant(phase: "frames", editor: editor))
+            _ = try #require(editor.phaseSpendApproval.grant(phase: "frames", editor: editor,
+                coversUnknownPrices: manual.totalEUR == nil))
             #expect(!editor.agentService.isComposerBlocked)
             let automatic = try framesBatch(source)
             let result = try editor.agentService.presentGenerationBatch(automatic, recoveries: recoveries(automatic),
@@ -2005,6 +2008,67 @@ struct GenerationBatchTests {
             #expect(try GenerationBatchStore.load(id: automatic.id, home: home).authorityAvailable)
             editor.phaseSpendApproval.withdraw(editor: editor)
         }
+    }
+
+    @Test func anOrdinaryPhaseApprovalNeverStartsABatchWithUnknownPrices() async throws {
+        let (root, editor, original) = try await fixture(stop: 1)
+        defer { cleanup(root) }
+        let coordinator = editor.generationBatchCoordinator
+        coordinator.startsApprovedBatches = false
+        let home = try #require(editor.workingRoot)
+        let dataRoot = try #require(DataRootResolver.dataRoot(of: home))
+        try YAMLArtifactStore(dataRoot: dataRoot).save(
+            Gates(project: "demo", gates: ["brief": Gate(approved: true), "frames": Gate()]), to: PipelineLayout.gatesFile)
+        let source = try await unpricedBatch(original, editor: editor)
+        let batch = try GenerationBatch(payload: .init(nonce: UUID(), projectKey: source.payload.projectKey,
+            phase: "frames", items: source.payload.items))
+        let recoveries = Dictionary(uniqueKeysWithValues: batch.payload.items.map { item in
+            (item.id, GenerationBatchRecovery(options: []) { _, _ in item.package })
+        })
+        _ = try #require(editor.phaseSpendApproval.grant(phase: "frames", editor: editor))
+        _ = try editor.agentService.presentGenerationBatch(batch, recoveries: recoveries, origin: .direct, editor: editor)
+        for _ in 0..<100 where coordinator.autoApprovingPhase != nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(coordinator.pending?.id == batch.id)
+        #expect(try GenerationBatchStore.all(home: home).isEmpty)
+
+        await coordinator.approveForPhase(editor: editor, expectedBatchID: batch.id)
+        #expect(coordinator.pending == nil)
+        #expect(editor.phaseSpendApproval.current?.coversUnknownPrices == true)
+        #expect(try GenerationBatchStore.all(home: home).map(\.batch.id) == [batch.id])
+    }
+
+    @Test func aRunningBatchNamesItsModelAndCountsCompletionOnce() async throws {
+        let (root, editor, batch) = try await fixture()
+        defer { cleanup(root) }
+        let coordinator = editor.generationBatchCoordinator
+        coordinator.startsApprovedBatches = false
+        coordinator.record(try await GenerationBatchStore.approve(batch, editor: editor))
+        let item = try #require(batch.payload.items.first)
+        let line = GenerationBatchProgressView.line(for: item, state: .running)
+        #expect(line.contains(ModelRegistry.displayName(for: item.package.payload.target.modelId)))
+        #expect(line.contains(item.package.payload.target.provider.displayName))
+
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 480), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = NSHostingView(rootView: GenerationBatchProgressView(editor: editor, batchID: batch.id)
+            .environment(editor).environment(\.pipelineAcceptanceProbes, true))
+        window.orderFront(nil)
+        func probes(_ identifier: String) -> Int {
+            var pending = [window.contentView].compactMap { $0 }, count = 0
+            while let view = pending.popLast() {
+                if (view as? AppRelaunchClickProbeView)?.identifier?.rawValue == identifier { count += 1 }
+                pending += view.subviews
+            }
+            return count
+        }
+        for _ in 0..<200 where probes("generation-batch.state." + item.id) == 0 {
+            window.contentView?.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(probes("generation-batch.state." + item.id) == 1)
+        #expect(probes("generation-batch.summary." + batch.id) == 1)
     }
 
     @Test func anEndedPhaseApprovalNeverGrantsBatchAuthority() async throws {

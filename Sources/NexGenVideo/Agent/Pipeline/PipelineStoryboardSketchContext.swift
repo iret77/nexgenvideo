@@ -1,0 +1,436 @@
+import Foundation
+import NexGenEngine
+
+/// Who, where and what each Storyboard moment shows, read from the approved planning artifacts and the Bible.
+enum StoryboardSketchContext {
+    struct Entity: Sendable, Equatable {
+        enum Kind: String, Sendable { case character, ensemble, location, prop }
+        struct Sheet: Sendable, Equatable {
+            let view: String
+            let path: String
+        }
+
+        let kind: Kind
+        let id: String
+        let name: String
+        let appearance: String
+        let trait: String
+        let attributes: [String: String]
+        let sheets: [Sheet]
+
+        var isPerson: Bool { kind == .character || kind == .ensemble }
+    }
+
+    struct Predecessor: Sendable, Equatable {
+        let shotID: String
+        let momentID: String
+    }
+
+    struct Moment: Sendable, Equatable {
+        let shotID: String
+        let momentID: String
+        let sceneID: String
+        let text: String
+        var cast: [Entity] = []
+        /// The pronoun the moment uses for a cast member, by entity id.
+        var pronouns: [String: String] = [:]
+        var location: Entity?
+        var props: [Entity] = []
+        var predecessors: [Predecessor] = []
+        var issues: [String] = []
+
+        var entities: [Entity] { cast + [location].compactMap { $0 } + props }
+    }
+
+    enum Gender: Sendable { case feminine, masculine }
+
+    private static let femininePronouns = ["she", "her", "hers", "herself"]
+    private static let masculinePronouns = ["he", "him", "his", "himself"]
+    private static let pluralPronouns = ["they", "them", "their", "theirs", "themselves"]
+    private static let feminineWords = Set(femininePronouns
+        + ["woman", "girl", "female", "lady", "mother", "queen", "sister", "daughter", "actress"])
+    private static let masculineWords = Set(masculinePronouns
+        + ["man", "boy", "male", "gentleman", "father", "king", "brother", "son", "actor"])
+    private static let articles: Set<String> = ["a", "an", "the"]
+
+    static func entities(_ bible: Bible) -> [Entity] {
+        func sheets(_ views: [String: String], _ references: [String]) -> [Entity.Sheet] {
+            let named = views.keys.sorted().map { Entity.Sheet(view: $0, path: views[$0] ?? "") }
+            return named + references.map { Entity.Sheet(view: "", path: $0) }
+        }
+        var result: [Entity] = []
+        for item in bible.characters {
+            result.append(Entity(kind: .character, id: item.id, name: item.name, appearance: item.visualPrompt,
+                trait: item.hardRecognitionTrait, attributes: item.attributes, sheets: sheets(item.sheets, item.referenceImages)))
+        }
+        for item in bible.ensembles {
+            let members = item.membersDescription.isEmpty ? "" : " " + item.membersDescription
+            result.append(Entity(kind: .ensemble, id: item.id, name: item.name, appearance: item.visualPrompt + members,
+                trait: item.hardRecognitionTrait, attributes: item.attributes, sheets: sheets(item.sheets, item.referenceImages)))
+        }
+        for item in bible.locations {
+            result.append(Entity(kind: .location, id: item.id, name: item.name, appearance: item.visualPrompt,
+                trait: item.hardRecognitionTrait, attributes: item.attributes, sheets: sheets(item.sheets, item.referenceImages)))
+        }
+        for item in bible.props {
+            result.append(Entity(kind: .prop, id: item.id, name: item.name, appearance: item.visualPrompt,
+                trait: item.hardRecognitionTrait, attributes: item.attributes, sheets: sheets(item.sheets, item.referenceImages)))
+        }
+        return result
+    }
+
+    static func words(_ text: String) -> [String] {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+    }
+
+    /// Finds Bible entities by name, id or one unambiguous short form; longer names win over the names inside them.
+    struct Lexicon: Sendable {
+        struct Mention: Sendable {
+            let entity: Entity
+            let position: Int
+        }
+
+        private struct Term: Sendable {
+            let words: [String]
+            let entity: Entity
+        }
+
+        private let terms: [Term]
+
+        init(_ entities: [Entity], variantIDs: Set<String> = []) {
+            let ordered = entities.filter { !variantIDs.contains($0.id) } + entities.filter { variantIDs.contains($0.id) }
+            var known = Set<[String]>()
+            var terms: [Term] = []
+            func add(_ words: [String], _ entity: Entity) {
+                guard !words.isEmpty, known.insert(words).inserted else { return }
+                terms.append(Term(words: words, entity: entity))
+            }
+            for entity in ordered {
+                add(Self.nameWords(entity.name), entity)
+                add(StoryboardSketchContext.words(entity.id), entity)
+            }
+            var short: [String: [Entity]] = [:]
+            for entity in ordered where !variantIDs.contains(entity.id) {
+                for word in Self.shortForms(entity) { short[word, default: []].append(entity) }
+            }
+            for (word, owners) in short.sorted(by: { $0.key < $1.key }) where owners.count == 1 { add([word], owners[0]) }
+            self.terms = terms.sorted { $0.words.count > $1.words.count }
+        }
+
+        func mentions(in text: String) -> [Mention] {
+            let source = StoryboardSketchContext.words(text)
+            var taken = Set<Int>()
+            var positions: [String: Mention] = [:]
+            for term in terms where term.words.count <= source.count {
+                for start in 0...(source.count - term.words.count) {
+                    let range = start..<(start + term.words.count)
+                    guard taken.isDisjoint(with: range), Array(source[range]) == term.words else { continue }
+                    taken.formUnion(range)
+                    if let earlier = positions[term.entity.id], earlier.position <= start { continue }
+                    positions[term.entity.id] = Mention(entity: term.entity, position: start)
+                }
+            }
+            return positions.values.sorted { $0.position < $1.position }
+        }
+
+        private static func nameWords(_ name: String) -> [String] {
+            let words = StoryboardSketchContext.words(name)
+            guard words.count > 1, let first = words.first, StoryboardSketchContext.articles.contains(first) else { return words }
+            return Array(words.dropFirst())
+        }
+
+        private static func shortForms(_ entity: Entity) -> Set<String> {
+            let name = nameWords(entity.name)
+            var forms: [String] = []
+            if name.count > 1, let word = entity.isPerson ? name.first : name.last { forms.append(word) }
+            if entity.isPerson {
+                for key in ["role", "species", "occupation"] {
+                    let value = StoryboardSketchContext.words(entity.attributes[key] ?? "")
+                    if value.count == 1 { forms += value }
+                }
+            }
+            return Set(forms.filter { $0.count > 2 })
+        }
+    }
+
+    static func gender(_ entity: Entity) -> Gender? {
+        let text = ([entity.name, entity.appearance, entity.trait] + Array(entity.attributes.values)).joined(separator: " ")
+        let found = Set(words(text))
+        let feminine = !found.isDisjoint(with: feminineWords), masculine = !found.isDisjoint(with: masculineWords)
+        guard feminine != masculine else { return nil }
+        return feminine ? .feminine : .masculine
+    }
+
+    /// Every moment in story order. `planned` holds the approved shot plan's reference subjects by shot id.
+    static func moments(storyboard: StoryboardV2, timing: StoryboardTimingV1, script: ScriptV1, entities: [Entity],
+                        variantIDs: Set<String> = [], planned: [String: [String]] = [:]) -> [Moment] {
+        let lexicon = Lexicon(entities, variantIDs: variantIDs)
+        let steps = Dictionary(storyboard.steps.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let scenes = Dictionary(script.scenes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let locations = entities.filter { $0.kind == .location }
+        var ordered: [(tick: Int64, index: Int, shot: StoryboardTimingV1.PlannedShot, moment: StoryboardTimingV1.Moment)] = []
+        for shot in timing.shots {
+            for moment in shot.moments {
+                ordered.append((shot.startTicks + moment.offsetTicks, ordered.count, shot, moment))
+            }
+        }
+        ordered.sort { $0.tick == $1.tick ? $0.index < $1.index : $0.tick < $1.tick }
+        var result: [Moment] = []
+        for item in ordered {
+            let shotSteps = item.shot.stepIDs.compactMap { steps[$0] }
+            let sceneID = shotSteps.first?.sceneID ?? ""
+            let scene = scenes[sceneID]
+            let eventIDs = Set(shotSteps.flatMap(\.eventIDs))
+            let events = (scene?.events ?? []).filter { eventIDs.contains($0.id) }
+            let plannedText = (planned[item.shot.id] ?? []).joined(separator: ". ")
+            let stepText = shotSteps.map(\.action).joined(separator: " ")
+            let eventText = events.map(\.action).joined(separator: " ")
+            let sources: [[Entity]] = [plannedText, stepText, eventText].map { lexicon.mentions(in: $0).map(\.entity) }
+            var value = Moment(shotID: item.shot.id, momentID: item.moment.id, sceneID: sceneID,
+                text: item.moment.intent + ". " + item.shot.framing.composition)
+            let own = lexicon.mentions(in: value.text)
+            let earlier = result.filter { $0.sceneID == sceneID }
+            resolveCast(&value, own: own, sources: sources, earlier: earlier)
+            let sceneText = scene.map { $0.title + ". " + $0.adaptation } ?? ""
+            value.location = location(own: own.map(\.entity), sources: sources,
+                scene: lexicon.mentions(in: sceneText).map(\.entity), earlier: earlier, known: locations)
+            if value.location == nil, !locations.isEmpty {
+                value.issues.append("No Bible location is named for this moment. Name one of: "
+                    + locations.map(\.name).joined(separator: ", ") + ".")
+            }
+            value.props = unique(own.map(\.entity).filter { $0.kind == .prop } + sources[0].filter { $0.kind == .prop })
+            value.predecessors = predecessors(of: value, in: result, variantIDs: variantIDs)
+            result.append(value)
+        }
+        return result
+    }
+
+    private static func resolveCast(_ value: inout Moment, own: [Lexicon.Mention], sources: [[Entity]], earlier: [Moment]) {
+        let named = own.filter { $0.entity.isPerson }
+        var cast = named.map(\.entity)
+        let earlierCast = earlier.last(where: { !$0.cast.isEmpty })?.cast ?? []
+        let pools: [[Entity]] = sources.map { $0.filter(\.isPerson) } + [earlierCast]
+        let text = words(value.text)
+        var usesPronoun = false
+        for (pronouns, gender) in [(femininePronouns, Gender.feminine), (masculinePronouns, Gender.masculine)] {
+            guard let position = text.firstIndex(where: { pronouns.contains($0) }) else { continue }
+            usesPronoun = true
+            let fits: (Entity) -> Bool = { self.gender($0) == nil || self.gender($0) == gender }
+            if let antecedent = named.last(where: { $0.position < position && fits($0.entity) }) {
+                value.pronouns[antecedent.entity.id] = pronouns[0]
+                continue
+            }
+            let taken = Set(cast.map(\.id))
+            let candidates = pools.map { unique($0.filter { fits($0) && !taken.contains($0.id) }) }.first { !$0.isEmpty } ?? []
+            if candidates.count == 1 {
+                cast.append(candidates[0])
+                value.pronouns[candidates[0].id] = pronouns[0]
+            } else if candidates.count > 1 {
+                value.issues.append("“\(pronouns[0])” could be " + candidates.map(\.name).joined(separator: " or ")
+                    + ". Name the character in the moment.")
+            } else if let later = named.first(where: { fits($0.entity) }) {
+                value.pronouns[later.entity.id] = pronouns[0]
+            } else {
+                value.issues.append("“\(pronouns[0])” names no Bible character. Name the character in the moment.")
+            }
+        }
+        if text.contains(where: { pluralPronouns.contains($0) }) {
+            usesPronoun = true
+            if cast.isEmpty {
+                let group = pools.first { !$0.isEmpty } ?? []
+                if group.isEmpty {
+                    value.issues.append("“they” names no Bible character. Name the characters in the moment.")
+                }
+                for entity in group { value.pronouns[entity.id] = pluralPronouns[0] }
+                cast = group
+            }
+        }
+        if cast.isEmpty, !usesPronoun { cast = pools[0] }
+        value.cast = unique(cast)
+    }
+
+    private static func location(own: [Entity], sources: [[Entity]], scene: [Entity], earlier: [Moment],
+                                 known: [Entity]) -> Entity? {
+        if let named = own.first(where: { $0.kind == .location }) { return named }
+        for source in sources + [scene] {
+            let named = unique(source.filter { $0.kind == .location })
+            if named.count == 1 { return named[0] }
+        }
+        if let previous = earlier.last(where: { $0.location != nil })?.location { return previous }
+        return known.count == 1 ? known[0] : nil
+    }
+
+    /// The nearest earlier moment of the same setup, then the last appearance of every prop and derived state shown here.
+    private static func predecessors(of value: Moment, in earlier: [Moment], variantIDs: Set<String>) -> [Predecessor] {
+        let shown = Set((value.cast + value.props).map(\.id))
+        var found: [Moment] = []
+        if let setup = earlier.last(where: { other in
+            guard other.sceneID == value.sceneID else { return false }
+            return other.shotID == value.shotID || other.location?.id == value.location?.id
+                || !shown.isDisjoint(with: (other.cast + other.props).map(\.id))
+        }) { found.append(setup) }
+        let carried = value.props.map(\.id) + value.cast.map(\.id).filter { variantIDs.contains($0) }
+        for id in carried {
+            if let last = earlier.last(where: { ($0.cast + $0.props).contains { $0.id == id } }) { found.append(last) }
+        }
+        var seen = Set<String>()
+        return found.filter { seen.insert($0.momentID).inserted }
+            .map { Predecessor(shotID: $0.shotID, momentID: $0.momentID) }
+    }
+
+    private static func unique(_ values: [Entity]) -> [Entity] {
+        var seen = Set<String>()
+        return values.filter { seen.insert($0.id).inserted }
+    }
+
+    // MARK: - Prompt text
+
+    enum Detail: Int, CaseIterable, Sendable {
+        case full, compact, minimal
+
+        var limit: Int? {
+            switch self {
+            case .full: nil
+            case .compact: 160
+            case .minimal: 60
+            }
+        }
+    }
+
+    /// The setting block of the compiled prompt: place and era, everyone in frame with their appearance, props, framing.
+    static func setting(_ moment: Moment, framing: StoryboardTimingV1.FramingIntent, look: String = "",
+                        detail: Detail = .full) -> String {
+        var parts: [String] = []
+        if let location = moment.location { parts.append("Location: " + description(location, detail: detail)) }
+        for entity in moment.cast {
+            let pronoun = moment.pronouns[entity.id].map { " (“\($0)”)" } ?? ""
+            parts.append("In frame: " + description(entity, pronoun: pronoun, detail: detail))
+        }
+        for prop in moment.props { parts.append("Prop: " + description(prop, detail: detail)) }
+        if !look.isEmpty { parts.append("Project look: " + shortened(look, detail: detail)) }
+        parts.append("Framing: " + [framing.scale, framing.composition, framing.cameraView].joined(separator: "; "))
+        return parts.map(sentence).joined(separator: " ")
+    }
+
+    private static func description(_ entity: Entity, pronoun: String = "", detail: Detail) -> String {
+        var facts = [shortened(entity.appearance, detail: detail)]
+        if !entity.trait.isEmpty { facts.append(shortened(entity.trait, detail: detail)) }
+        if detail == .full {
+            facts += entity.attributes.keys.sorted().map { $0.replacingOccurrences(of: "_", with: " ") + " " + (entity.attributes[$0] ?? "") }
+        }
+        return entity.name + pronoun + ": " + facts.filter { !$0.isEmpty }.joined(separator: "; ")
+    }
+
+    private static func shortened(_ text: String, detail: Detail) -> String {
+        // A second style label would fail the prompt check.
+        let plain = text.replacingOccurrences(of: "Style:", with: "style").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let limit = detail.limit else { return plain }
+        let positive = plain.components(separatedBy: CharacterSet(charactersIn: ".,;\n")).compactMap { clause -> String? in
+            let kept = clause.split(separator: " ").prefix { !["no", "not", "without", "never", "avoid"].contains($0.lowercased()) }
+            return kept.isEmpty ? nil : kept.joined(separator: " ")
+        }
+        var result = ""
+        for clause in positive {
+            let next = result.isEmpty ? clause : result + ", " + clause
+            guard next.count <= limit else { break }
+            result = next
+        }
+        return result.isEmpty ? String((positive.first ?? plain).prefix(limit)) : result
+    }
+
+    private static func sentence(_ text: String) -> String {
+        text.last.map { ".!?".contains($0) } == true ? text : text + "."
+    }
+}
+
+/// The ordered images a sketch request carries: characters, location, earlier sketches, props.
+enum StoryboardSketchReferences {
+    struct PreviousSketch: Sendable {
+        let predecessor: StoryboardSketchContext.Predecessor
+        let label: String
+        let image: CanonicalArtifactReferenceV1
+    }
+
+    /// Everything the moment should be anchored to, in priority order, before any model limit.
+    static func wanted(_ moment: StoryboardSketchContext.Moment, previous: [PreviousSketch],
+                       dataRoot: URL) throws -> [FrameReferenceBindingV1] {
+        var result: [FrameReferenceBindingV1] = []
+        var paths = Set<String>()
+        func add(_ binding: FrameReferenceBindingV1) {
+            guard binding.path.isEmpty || paths.insert(binding.path).inserted else { return }
+            result.append(binding)
+        }
+        func anchor(_ entity: StoryboardSketchContext.Entity, purpose: String, priority: Int) throws {
+            if let binding = usableBinding(entity, moment: moment, purpose: purpose, priority: priority, dataRoot: dataRoot) {
+                add(binding)
+            } else if entity.kind == .prop {
+                add(.init(path: "", sha256: "", role: entity.kind.rawValue, entityID: entity.id, viewID: "", purpose: purpose,
+                    requirementIDs: ["\(entity.name) (no approved image)"], isRequired: false, priority: priority))
+            } else {
+                throw GateBlocked("\(entity.name) has no usable approved image in the Bible. Add and approve its sheet before sketching this moment.")
+            }
+        }
+        for entity in moment.cast {
+            try anchor(entity, purpose: "match this character's design, proportions and outfit", priority: 0)
+        }
+        if let location = moment.location {
+            try anchor(location, purpose: "match this place, its buildings and layout", priority: 1)
+        }
+        for sketch in previous {
+            add(.init(path: sketch.image.path, sha256: sketch.image.sha256, role: "previous sketch",
+                entityID: sketch.predecessor.momentID, viewID: "",
+                purpose: "keep props, positions, light and drawing consistent with it and show the new moment",
+                requirementIDs: [sketch.label], isRequired: false, priority: 2))
+        }
+        for prop in moment.props { try anchor(prop, purpose: "match this object", priority: 3) }
+        return result
+    }
+
+    /// The part of the wanted images one model accepts. What it cannot take stays listed in `optionalDrops`.
+    static func plan(shotID: String, wanted: [FrameReferenceBindingV1], capacity: Int) -> FrameReferencePlanV1 {
+        let usable = wanted.filter { !$0.path.isEmpty }
+        return FrameReferencePlanV1(shotID: shotID, maxReferenceImages: capacity,
+            bindings: Array(usable.prefix(max(0, capacity))),
+            optionalDrops: Array(usable.dropFirst(max(0, capacity))) + wanted.filter { $0.path.isEmpty })
+    }
+
+    /// Names of the wanted images a request does not carry.
+    static func missing(_ plan: FrameReferencePlanV1) -> [String] {
+        plan.optionalDrops.map { $0.requirementIDs.first ?? $0.entityID }
+    }
+
+    private static func usableBinding(_ entity: StoryboardSketchContext.Entity, moment: StoryboardSketchContext.Moment, purpose: String,
+                                      priority: Int, dataRoot: URL) -> FrameReferenceBindingV1? {
+        for sheet in preferredSheets(entity, text: moment.text) {
+            guard let url = try? ProjectLocalFile.resolve(sheet.path, dataRoot: dataRoot),
+                  let sha256 = try? FileDigest.sha256(of: url),
+                  (try? FrameRasterizer.loadImage(at: url)) != nil,
+                  (try? PipelineProductionAssetEvidence.requireReferencePurpose(path: sheet.path, sha256: sha256,
+                      semanticJobID: entity.kind.rawValue, dataRoot: dataRoot)) != nil else { continue }
+            return .init(path: sheet.path, sha256: sha256, role: entity.kind.rawValue, entityID: entity.id, viewID: sheet.view,
+                purpose: purpose, requirementIDs: [entity.name], isRequired: false, priority: priority)
+        }
+        return nil
+    }
+
+    static func preferredSheets(_ entity: StoryboardSketchContext.Entity, text: String) -> [StoryboardSketchContext.Entity.Sheet] {
+        let words = Set(StoryboardSketchContext.words(text))
+        func rank(_ sheet: StoryboardSketchContext.Entity.Sheet) -> Int {
+            guard !sheet.view.isEmpty else { return 4 }
+            if entity.isPerson {
+                if sheet.view == "back", !words.isDisjoint(with: ["back", "behind", "rear"]) { return 0 }
+                if sheet.view == "side", !words.isDisjoint(with: ["profile", "sideways"]) { return 0 }
+                return sheet.view == "front" ? 1 : 2
+            }
+            let view = StoryboardSketchContext.words(sheet.view)
+            if !view.isEmpty, words.isSuperset(of: view) { return 0 }
+            return sheet.view == "wide" ? 1 : 2
+        }
+        return entity.sheets.enumerated()
+            .sorted { rank($0.element) == rank($1.element) ? $0.offset < $1.offset : rank($0.element) < rank($1.element) }
+            .map(\.element)
+    }
+}

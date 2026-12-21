@@ -322,7 +322,8 @@ final class GenerationBatchCoordinator {
               !approving, !isRecovering else { return }
         await preflight(editor: editor, expectedBatchID: expectedBatchID)
         guard pending?.id == expectedBatchID, canApprovePending, !approving, !isRecovering else { return }
-        guard let grant = editor.phaseSpendApproval.grant(phase: phase, editor: editor) else {
+        guard let grant = editor.phaseSpendApproval.grant(phase: phase, editor: editor,
+            coversUnknownPrices: manifest.totalEUR == nil) else {
             error = "This phase can't be approved as a whole right now. Approve this batch on its own."
             return
         }
@@ -332,13 +333,15 @@ final class GenerationBatchCoordinator {
     /// Approves a presented batch under an active phase approval through the same call the approve
     /// button makes, so its manifest and execution authority are identical to a manual approval.
     func approveUnderPhaseApproval(editor: EditorViewModel, expectedBatchID: String, grant: PhaseSpendApproval) {
-        guard !preventingNewWork, closeDrain == nil else { return }
+        guard !preventingNewWork, closeDrain == nil, let presented = pending, presented.id == expectedBatchID,
+              PhaseSpendApprovalController.covers(grant, priceKnown: presented.totalEUR != nil) else { return }
         let phase = grant.phase
         autoApprovingPhase = phase
         Task { @MainActor [weak self, weak editor] in
             guard let self else { return }
             defer { if self.autoApprovingPhase == phase { self.autoApprovingPhase = nil } }
             guard let editor, let manifest = self.pending, manifest.id == expectedBatchID,
+                  PhaseSpendApprovalController.covers(grant, priceKnown: manifest.totalEUR != nil),
                   editor.phaseSpendApproval.isActive(grant, editor: editor) else { return }
             await self.approveRecordingPhaseRun(manifest, editor: editor, grant: grant)
         }
@@ -351,6 +354,7 @@ final class GenerationBatchCoordinator {
 
     private func performApproveRecordingPhaseRun(_ manifest: GenerationBatch, editor: EditorViewModel,
                                                  grant: PhaseSpendApproval?) async {
+        if let grant, !PhaseSpendApprovalController.covers(grant, priceKnown: manifest.totalEUR != nil) { return }
         let approved = await approve(editor: editor, expectedBatchID: manifest.id,
             approval: manifest.totalEUR == nil ? .acceptUnknownPrices : .verifiedPrices, underPhaseApproval: grant)
         guard approved, !Task.isCancelled, GenerationBatchExecutionLifetime.current?.isAbandoned != true else { return }

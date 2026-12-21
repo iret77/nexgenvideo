@@ -833,9 +833,11 @@ final class PipelineAgentHarness {
         return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
     }
 
+    /// `callerHoldsMutation`: the calling tool's own reservation, which ends with its call, is not other running work.
     func guardAgentDecision(
         _ dialog: AgentDialog,
-        editor: EditorViewModel
+        editor: EditorViewModel,
+        callerHoldsMutation: Bool = false
     ) throws {
         guard let dataRoot = editor.workingRoot.flatMap({
             DataRootResolver.dataRoot(of: $0)
@@ -847,7 +849,8 @@ final class PipelineAgentHarness {
             declaredProductionContract: editor.declaredProductionContract
         )
         guard let contract = prepared.contract, let manifest = prepared.manifest else { return }
-        if let running = editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: dataRoot) {
+        if let running = editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: dataRoot),
+           !callerHoldsMutation || editor.pipelinePhaseRunCoordinator.activeMutation(projectRoot: dataRoot) == nil {
             throw ToolError("Wait for \(PhaseDisplay.label(running)) to finish before presenting a workflow decision.")
         }
         let snapshot = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: prepared.order)

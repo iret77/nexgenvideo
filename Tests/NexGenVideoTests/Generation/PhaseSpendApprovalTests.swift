@@ -217,7 +217,7 @@ struct PhaseSpendApprovalTests {
         let fixture = try pipelineEditor()
         defer { cleanup(fixture) }
         try writeGates(fixture.dataRoot, briefApprovedAt: "2026-10-16T08:00:00Z")
-        _ = try #require(fixture.editor.phaseSpendApproval.grant(phase: "frames", editor: fixture.editor))
+        _ = try #require(fixture.editor.phaseSpendApproval.grant(phase: "frames", editor: fixture.editor, coversUnknownPrices: true))
         let selected = option()
         var providerWasCalled = false
         let service = fixture.editor.agentService
@@ -244,12 +244,31 @@ struct PhaseSpendApprovalTests {
         service.declineSpend()
     }
 
+    @Test func aRunWithoutAKnownPriceKeepsItsCardUnderAnOrdinaryPhaseApproval() async throws {
+        let fixture = try pipelineEditor()
+        defer { cleanup(fixture) }
+        try writeGates(fixture.dataRoot, briefApprovedAt: "2026-10-16T08:00:00Z")
+        _ = try #require(fixture.editor.phaseSpendApproval.grant(phase: "frames", editor: fixture.editor))
+        let selected = option()
+        let service = fixture.editor.agentService
+        _ = try service.requestSpendApproval(
+            SpendApproval(id: "unpriced", recommendedOptionId: selected.id, options: [selected], actionLabel: "Generate image"),
+            origin: .direct, editor: fixture.editor, pipelineScope: scope(fixture, phase: "frames"),
+            execute: { _, _ in .ok("unexpected") })
+        await waitUntil { service.autoApprovingSpendPhase == nil }
+        // An automatic start would fail with "phase changed" in this fixture.
+        #expect(service.pendingSpendApproval?.id == "unpriced")
+        #expect(service.spendApprovalError == nil)
+        #expect(fixture.editor.phaseSpendApproval.current?.runs.isEmpty == true)
+        service.declineSpend()
+    }
+
     @Test func anApprovalThatEndsBeforeTheAutomaticStartLeavesTheCard() async throws {
         let fixture = try pipelineEditor()
         defer { cleanup(fixture) }
         try writeGates(fixture.dataRoot, briefApprovedAt: "2026-10-16T08:00:00Z")
         let approvals = fixture.editor.phaseSpendApproval
-        let original = try #require(approvals.grant(phase: "frames", editor: fixture.editor))
+        let original = try #require(approvals.grant(phase: "frames", editor: fixture.editor, coversUnknownPrices: true))
         let selected = option()
         var providerWasCalled = false
         let service = fixture.editor.agentService
@@ -267,7 +286,7 @@ struct PhaseSpendApprovalTests {
         )
         #expect(service.autoApprovingSpendPhase == "frames")
         approvals.withdraw(editor: fixture.editor)
-        let regranted = try #require(approvals.grant(phase: "frames", editor: fixture.editor))
+        let regranted = try #require(approvals.grant(phase: "frames", editor: fixture.editor, coversUnknownPrices: true))
         #expect(!approvals.isActive(original, editor: fixture.editor))
         #expect(approvals.isActive(regranted, editor: fixture.editor))
 
