@@ -253,8 +253,7 @@ struct DeclarativePackSurfaceView: View {
                 Stepper("Zoom: \(analysisZoom)×", value: $analysisZoom, in: 1...8)
                     .fixedSize()
                     .background { acceptanceProbe("analysis.zoom", value: Double(analysisZoom)) }
-                Button("Fit") { analysisZoom = 1 }
-                    .buttonStyle(.inlineAction())
+                ImageViewerButton(control: .fit) { analysisZoom = 1 }
                     .background { acceptanceProbe("analysis.fit") }
             }
             if loaded.sourceURL == nil {

@@ -75,7 +75,8 @@ struct AgentDecisionHistoryView: View {
                 let legacy = projection.answers.filter { $0.phase == nil }
                 if !legacy.isEmpty {
                     InspectorSectionLabel(title: String(localized: "Earlier in this session"))
-                    ForEach(legacy) { answer in answerView(answer) }
+                    let columns = factColumns(legacy)
+                    ForEach(legacy) { answer in answerView(answer, columns: columns) }
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
@@ -89,7 +90,8 @@ struct AgentDecisionHistoryView: View {
             isExpanded: Binding(get: { expandedPhases.contains(phase) }, set: {
                 if $0 { expandedPhases.insert(phase) } else { expandedPhases.remove(phase) }
             })) {
-            ForEach(answers) { answer in answerView(answer) }
+            let columns = factColumns(answers)
+            ForEach(answers) { answer in answerView(answer, columns: columns) }
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.sm) {
                 PhaseStatusGlyph(state: phaseGlyphs[phase] ?? (approvedPhases.contains(phase) ? .done : .notStarted))
@@ -105,11 +107,20 @@ struct AgentDecisionHistoryView: View {
         .modifier(ActivityCardChrome(fill: AppTheme.Background.surfaceColor, border: AppTheme.Border.subtleColor))
     }
 
-    @ViewBuilder private func answerView(_ answer: DecisionHistoryProjection.Answer) -> some View {
+    private func fact(_ answer: DecisionHistoryProjection.Answer) -> AgentResultSummary.Fact {
+        .init(kind: .note, label: answer.label, value: answer.value, state: .info,
+            note: answer.scope == "oneOff" ? String(localized: "For this generation only") : answer.reason)
+    }
+
+    private func factColumns(_ answers: [DecisionHistoryProjection.Answer]) -> AgentResultFactColumns {
+        .init(facts: answers.filter { !$0.values.isEmpty || $0.userText != nil }.map(fact), scale: scale)
+    }
+
+    @ViewBuilder private func answerView(_ answer: DecisionHistoryProjection.Answer,
+                                         columns: AgentResultFactColumns) -> some View {
         if !answer.values.isEmpty || answer.userText != nil {
-            AgentResultFactRow(fact: .init(kind: .note, label: answer.label, value: answer.value,
-                state: .info, note: answer.scope == "oneOff" ? String(localized: "For this generation only") : answer.reason),
-                stacked: AgentResultFactRow.stacks(width: width, scale: scale), probe: "agent.decision.answer.\(answer.id)")
+            AgentResultFactRow(fact: fact(answer), columns: columns, stacked: columns.stacks(width: width),
+                probe: "agent.decision.answer.\(answer.id)")
             if let detail = answer.recordedDetail, detail != answer.value {
                 DisclosureSection("Recorded answer") { Text(detail).textSelection(.enabled) }
             }
