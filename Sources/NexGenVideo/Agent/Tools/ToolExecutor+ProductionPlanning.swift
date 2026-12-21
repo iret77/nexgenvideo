@@ -96,8 +96,13 @@ extension ToolExecutor {
                     catch { throw ToolError(error.localizedDescription, kind: .reopenProject) }
                 }
             })
-        return try jsonResult(["written": true, "revision": plan.header.revision,
-            "path": ProductionPlanProjectionV1.versionPath(plan.header.revision), "shot_ids": plan.shots.map(\.id)])
+        var result: [String: Any] = ["written": true, "revision": plan.header.revision,
+            "path": ProductionPlanProjectionV1.versionPath(plan.header.revision), "shot_ids": plan.shots.map(\.id)]
+        // Sanity refuses these after approval; the agent can still correct them here.
+        let findings = SceneContinuityAuditV1.findings(projection: plan,
+            plan: try SceneContinuityPlanStoreV1.loadIfPresent(dataRoot: access.dataRoot), videoModelByShotID: [:])
+        if !findings.isEmpty { result["continuity_findings"] = findings.map(\.message) }
+        return try jsonResult(result)
     }
 
     func prepareProductionAssetsTool(_ editor: EditorViewModel, _ args: [String: Any]) async throws -> ToolResult {

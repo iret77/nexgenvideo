@@ -91,7 +91,7 @@ struct GenerationRenderSlateTests {
         var payload = built
         let slate = try #require(try GenerationPackageV1.renderSlate(
             payload: payload, parameters: params, projectTitle: "Lightcat", modelName: "Seedance 2.5",
-            facts: Self.facts, canonDraft: false, authorship: .agent
+            facts: Self.facts, canonDraft: false, authorship: .agent, revision: .v3_6_0
         ))
         #expect(slate.renderID?.description == "LIGHTCAT_s001__FAL-SEEDANCE25__T2V__P02")
         #expect(slate.intent == Self.facts.intent)
@@ -115,16 +115,43 @@ struct GenerationRenderSlateTests {
         #expect(throws: (any Error).self) { try JSONDecoder().decode(GenerationPackageV1.self, from: forged) }
     }
 
+    @Test func thePinnedRevisionChoosesTheLintRulesTheStoredPackageKeeps() async throws {
+        let (built, params) = try await Self.videoPayload(prompt: Self.prompt)
+        let cases: [(ProductionKnowledgeRevisionV1, VideoPromptLintV1.RuleSet, String)] = [
+            (.v3_6_0, .v3_6_0, RenderSlateV1.schemaVersion),
+            (.v3_8_2, .v3_8_2, RenderSlateV1.evidenceSchemaVersion),
+        ]
+        for (revision, rules, schema) in cases {
+            var payload = built
+            let slate = try #require(try GenerationPackageV1.renderSlate(
+                payload: payload, parameters: params, projectTitle: "Lightcat", modelName: "Seedance 2.5",
+                facts: Self.facts, canonDraft: false, authorship: .agent, revision: revision
+            ))
+            #expect(slate.schema == schema)
+            #expect(slate.lint?.row == VideoPromptLintV1.lint(Self.prompt, rules: rules).lintRow)
+            payload.renderSlate = slate
+            let package = try GenerationPackageV1(payload: payload)
+            #expect(try JSONDecoder().decode(GenerationPackageV1.self, from: GenerationPackageV1.canonicalData(package)) == package)
+        }
+    }
+
+    @Test func aLandingPadDocumentsNoMusicBleedUnderTheLaterRules() {
+        let pad = TakeReview.Finding(pass: .audio, verdict: .rejected,
+            observation: "Steps thud on the landing pad.", startSeconds: 0, endSeconds: 2)
+        #expect(GenerationController.musicBleedDocumented(reviewFindings: [[pad], [pad]]))
+        #expect(!GenerationController.musicBleedDocumented(reviewFindings: [[pad], [pad]], rules: .v3_8_2))
+    }
+
     @Test func anAgentPromptThatFailsItsLintRowGetsNoPackage() async throws {
         let failing = Self.prompt.replacingOccurrences(of: "No dialogue, no subtitles, no music.",
                                                        with: "No dialogue. No music. The lamp is 3 m above the floor.")
         let (payload, params) = try await Self.videoPayload(prompt: failing)
         #expect(throws: RenderSlateV1.ValidationError.self) {
             try GenerationPackageV1.renderSlate(payload: payload, parameters: params, projectTitle: "Lightcat",
-                modelName: "Seedance 2.5", facts: Self.facts, canonDraft: false, authorship: .agent)
+                modelName: "Seedance 2.5", facts: Self.facts, canonDraft: false, authorship: .agent, revision: .v3_6_0)
         }
         let director = try #require(try GenerationPackageV1.renderSlate(payload: payload, parameters: params,
-            projectTitle: "Lightcat", modelName: "Seedance 2.5", facts: nil, canonDraft: false, authorship: .director))
+            projectTitle: "Lightcat", modelName: "Seedance 2.5", facts: nil, canonDraft: false, authorship: .director, revision: .v3_6_0))
         #expect(director.lint?.fails == ["negations 2/1", "absolute measures 1/0"])
         #expect(director.renderID == nil)
         #expect(director.crewChoices == nil)
@@ -135,7 +162,7 @@ struct GenerationRenderSlateTests {
         let (built, params) = try await Self.videoPayload(prompt: Self.prompt)
         var payload = built
         let videoSlate = try #require(try GenerationPackageV1.renderSlate(payload: payload, parameters: params,
-            projectTitle: nil, modelName: "Seedance 2.5", facts: nil, canonDraft: false, authorship: .director))
+            projectTitle: nil, modelName: "Seedance 2.5", facts: nil, canonDraft: false, authorship: .director, revision: .v3_6_0))
         #expect(videoSlate.renderID == nil)
         let still = try RenderSlateV1(prompt: Self.prompt, medium: .still, authorship: .director, renderID: nil,
             intent: "Relight the lamp", crewChoices: nil, runIn: nil, settings: [], inputs: [], storeIn: nil, handoff: nil)
@@ -153,7 +180,7 @@ struct GenerationRenderSlateTests {
         #expect(GenerationPackageV1.renderOperation(payload) == .textToVideo)
         let (unbound, params) = try await Self.videoPayload(prompt: Self.prompt, shotID: "none")
         let slate = try #require(try GenerationPackageV1.renderSlate(payload: unbound, parameters: params,
-            projectTitle: "Lightcat", modelName: "Seedance 2.5", facts: Self.facts, canonDraft: false, authorship: .agent))
+            projectTitle: "Lightcat", modelName: "Seedance 2.5", facts: Self.facts, canonDraft: false, authorship: .agent, revision: .v3_6_0))
         #expect(slate.renderID == nil)
     }
 
@@ -182,10 +209,10 @@ struct GenerationRenderSlateTests {
                                                                  musicBleed: twice)
         #expect(throws: RenderSlateV1.ValidationError.self) {
             try GenerationPackageV1.renderSlate(payload: payload, parameters: params, projectTitle: "Lightcat",
-                modelName: "Seedance 2.5", facts: undocumented, canonDraft: false, authorship: .agent)
+                modelName: "Seedance 2.5", facts: undocumented, canonDraft: false, authorship: .agent, revision: .v3_6_0)
         }
         let escalated = try #require(try GenerationPackageV1.renderSlate(payload: payload, parameters: params,
-            projectTitle: "Lightcat", modelName: "Seedance 2.5", facts: documented, canonDraft: false, authorship: .agent))
+            projectTitle: "Lightcat", modelName: "Seedance 2.5", facts: documented, canonDraft: false, authorship: .agent, revision: .v3_6_0))
         #expect(escalated.lint?.musicBleed == true)
         #expect(escalated.lint?.fails == [])
         #expect(escalated.lint?.row.contains(
@@ -210,11 +237,11 @@ struct GenerationRenderSlateTests {
 
         let (payload, params) = try await Self.videoPayload(prompt: Self.prompt)
         let draft = try #require(try GenerationPackageV1.renderSlate(payload: payload, parameters: params,
-            projectTitle: "Lightcat", modelName: "Seedance 2.5", facts: Self.facts, canonDraft: true, authorship: .agent))
+            projectTitle: "Lightcat", modelName: "Seedance 2.5", facts: Self.facts, canonDraft: true, authorship: .agent, revision: .v3_6_0))
         #expect(draft.intent == "Canon: DRAFT — approve the treatment before running. "
             + "The wet cat relights the lamp — medium-wide → close-up on the lever")
         let approved = try #require(try GenerationPackageV1.renderSlate(payload: payload, parameters: params,
-            projectTitle: "Lightcat", modelName: "Seedance 2.5", facts: Self.facts, canonDraft: false, authorship: .agent))
+            projectTitle: "Lightcat", modelName: "Seedance 2.5", facts: Self.facts, canonDraft: false, authorship: .agent, revision: .v3_6_0))
         #expect(approved.intent == "The wet cat relights the lamp — medium-wide → close-up on the lever")
     }
 }

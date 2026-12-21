@@ -18,6 +18,8 @@ CORPUS_PATH = RESOURCE_DIR / "model-capability-corpus-v1.json"
 REPORT_PATH = ROOT / "docs/model-capability-coverage.md"
 OBSERVED_AT = "2026-08-31"
 CORPUS_OBSERVED_AT = "2026-09-21"
+SEEDANCE26_OBSERVED_AT = "2026-12-21"
+INVENTORY_DATE = SEEDANCE26_OBSERVED_AT
 CORPUS_SCHEMA = "model-capability-corpus/v1"
 KB_SCHEMA = "model-capability-kb/v1"
 STALE_AFTER_DAYS = 120
@@ -188,6 +190,24 @@ SOURCES: dict[str, dict[str, Any]] = {
         "confidence": 0.82,
         "primary": True,
         "scope": "Provider-published reliable subject/reference guidance, kept separate from hard API limits.",
+    },
+    "fal-seedance-2.6": {
+        "title": "fal Seedance 2.6 endpoint OpenAPI schemas",
+        "url": "https://fal.ai/models/bytedance/seedance-2.6/reference-to-video",
+        "observed_at": SEEDANCE26_OBSERVED_AT,
+        "kind": "provider_schema",
+        "confidence": 0.98,
+        "primary": True,
+        "scope": "Text, image and reference modes; reference counts and seconds, durations and resolutions. No Flash, US or draft endpoint.",
+    },
+    "runway-openapi": {
+        "title": "Runway API OpenAPI schema",
+        "url": "https://docs.dev.runwayml.com/openapi.json",
+        "observed_at": SEEDANCE26_OBSERVED_AT,
+        "kind": "provider_schema",
+        "confidence": 0.98,
+        "primary": True,
+        "scope": "Seedance 2.6 text, image and video-to-video bodies, including extension; no generation call.",
     },
     "minimax-h3": {
         "title": "MiniMax H3 open model specification",
@@ -441,6 +461,9 @@ seedance2_ref = ident("seedance", "reference-to-video", "2.0", "video")
 seedance25_text = ident("seedance", "text-to-video", "2.5", "video")
 seedance25_image = ident("seedance", "image-to-video", "2.5", "video")
 seedance25_ref = ident("seedance", "reference-to-video", "2.5", "video")
+seedance26_text = ident("seedance", "text-to-video", "2.6", "video")
+seedance26_image = ident("seedance", "image-to-video", "2.6", "video")
+seedance26_ref = ident("seedance", "reference-to-video", "2.6", "video")
 fal_offer("fal-ai/kling-video/v2.5-turbo/pro/text-to-video", "video", kling25_text)
 fal_offer("fal-ai/bytedance/seedance/v1/pro/text-to-video", "video", seedance1_text)
 fal_offer("bytedance/seedance-2.0/text-to-video", "video", seedance2_text)
@@ -468,6 +491,20 @@ fal_offer(
     seedance25_ref,
     origins=["offline_registry", "catalog/models.json", "free_provider_schema"],
 )
+for seedance26_mode, seedance26_identity in [
+    ("text-to-video", seedance26_text),
+    ("image-to-video", seedance26_image),
+    ("reference-to-video", seedance26_ref),
+]:
+    fal_offer(
+        f"bytedance/seedance-2.6/{seedance26_mode}",
+        "video",
+        seedance26_identity,
+        origins=["offline_registry", "catalog/models.json", "free_provider_schema"],
+    )
+    SOURCES[fal_source(f"bytedance/seedance-2.6/{seedance26_mode}")].update(
+        observed_at=SEEDANCE26_OBSERVED_AT
+    )
 
 eleven_tts = ident("elevenlabs", "multilingual-tts", "2", "audio")
 fal_offer("fal-ai/elevenlabs/tts/multilingual-v2", "audio", eleven_tts)
@@ -529,6 +566,7 @@ def runway_offer(
     *,
     offline: bool = False,
     notes: str | None = None,
+    sources: list[str] | None = None,
 ) -> None:
     offer(
         catalog_id,
@@ -536,7 +574,7 @@ def runway_offer(
         api_model,
         modality,
         identity=identity,
-        sources=RUNWAY_SOURCE,
+        sources=sources or RUNWAY_SOURCE,
         origins=["offline_registry", "free_provider_inventory"] if offline else ["free_provider_inventory"],
         expected="exact" if identity else "defensive",
         notes=notes,
@@ -592,6 +630,16 @@ for api_model, modality, identity in runway_public:
         identity,
         notes=None if identity else "The public provider code is unversioned or is a transformation outside the current capability field set.",
     )
+
+
+runway_offer(
+    "runway/seedance2_6",
+    "seedance2_6",
+    "video",
+    ident("seedance", "multimodal", "2.6", "video"),
+    offline=True,
+    sources=["runway-openapi"],
+)
 
 
 # Google direct image inventory, including retired candidates still named by the offline registry.
@@ -749,6 +797,9 @@ for current, predecessor in [
     (seedance2_image, "1.0"),
     (seedance25_image, "2.0"),
     (seedance25_ref, "2.0"),
+    (seedance26_text, "2.5"),
+    (seedance26_image, "2.5"),
+    (seedance26_ref, "2.5"),
 ]:
     PROFILES[current].predecessor = predecessor
 
@@ -809,6 +860,34 @@ put(seedance25_ref, "video.combined_video_reference_seconds", 30.0, "hard_api_li
 put(seedance25_ref, "video.source_video", True, "supported_value", SEEDANCE25)
 put(seedance25_ref, "video.edit", True, "supported_value", SEEDANCE25)
 put(seedance25_ref, "video.extend", True, "supported_value", SEEDANCE25)
+
+# Seedance 2.6: own schema values only; reliable subject capacity stays inherited from 2.5.
+SEEDANCE26 = ["fal-seedance-2.6"]
+for identity in [seedance26_text, seedance26_image, seedance26_ref]:
+    put(identity, "video.duration_minimum_seconds", 4.0, "hard_api_limit", SEEDANCE26)
+    put(identity, "video.duration_maximum_seconds", 30.0, "hard_api_limit", SEEDANCE26)
+    put(identity, "video.duration_automatic", True, "supported_value", SEEDANCE26)
+    put(identity, "video.native_audio", True, "supported_value", SEEDANCE26)
+    put(identity, "video.lip_sync", True, "supported_value", SEEDANCE26)
+    put(identity, "common.resolutions", ["720p", "1080p", "4k"], "supported_set", SEEDANCE26)
+    put(identity, "common.aspect_ratios", ["auto", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"], "supported_set", SEEDANCE26)
+for identity, inputs, images, videos, audios, total, frames, source in [
+    (seedance26_text, ["text"], 0, 0, 0, 0, False, False),
+    (seedance26_image, ["text", "image"], 2, 0, 0, 2, True, False),
+    (seedance26_ref, ["text", "image", "video", "audio"], 30, 10, 10, 50, False, True),
+]:
+    set_inputs(identity, inputs, SEEDANCE26)
+    put(identity, "video.reference_images", images, "hard_api_limit", SEEDANCE26)
+    put(identity, "video.reference_videos", videos, "hard_api_limit", SEEDANCE26)
+    put(identity, "video.reference_audios", audios, "hard_api_limit", SEEDANCE26)
+    put(identity, "video.total_references", total, "hard_api_limit", SEEDANCE26)
+    put(identity, "video.first_frame", frames, "supported_value", SEEDANCE26)
+    put(identity, "video.last_frame", frames, "supported_value", SEEDANCE26)
+    put(identity, "video.source_video", source, "supported_value", SEEDANCE26)
+    put(identity, "video.edit", source, "supported_value", SEEDANCE26)
+    put(identity, "video.extend", source, "supported_value", SEEDANCE26)
+put(seedance26_ref, "video.combined_video_reference_seconds", 30.2, "hard_api_limit", SEEDANCE26)
+put(seedance26_ref, "video.combined_audio_reference_seconds", 30.2, "hard_api_limit", SEEDANCE26)
 
 # Seedance 2.0 exact high-reference predecessor.
 for identity in [seedance2_text, seedance2_image, seedance2_ref]:
@@ -1083,7 +1162,7 @@ def profile_gaps() -> list[dict[str, Any]]:
 def build_corpus() -> dict[str, Any]:
     return {
         "schema": CORPUS_SCHEMA,
-        "observed_at": CORPUS_OBSERVED_AT,
+        "observed_at": INVENTORY_DATE,
         "stale_after_days": STALE_AFTER_DAYS,
         "defensive_defaults": {
             "owner_confirmation": "confirmed",

@@ -99,6 +99,73 @@ public enum ProductionTakePolicyV1 {
         return nil
     }
 
+    /// The repair budget of a video prompt. From 3.8.2 it may grow by essential words when the repair
+    /// decision records the need; a still prompt keeps `repairWordBudgetViolation`.
+    public static func videoRepairWordBudgetViolation(
+        revision: ProductionKnowledgeRevisionV1,
+        failedPrompt: String,
+        repairedPrompt: String,
+        recordedNeed: String?
+    ) -> String? {
+        guard let violation = repairWordBudgetViolation(revision: revision, failedPrompt: failedPrompt,
+                                                        repairedPrompt: repairedPrompt) else { return nil }
+        guard revision.appliesEvidenceDoctrine else { return violation }
+        guard normalizedPassage(recordedNeed ?? "").isEmpty else { return nil }
+        return violation + " A video prompt may grow only when the recorded repair decision states why the shot needs the extra words."
+    }
+
+    /// How often `passage` stands in `prompt` word for word. Only white space may differ, and a partial
+    /// word is no match (`scripts/check_revision.py`).
+    public static func occurrences(of passage: String, in prompt: String) -> Int {
+        let quote = Array(normalizedPassage(passage).unicodeScalars)
+        let text = Array(normalizedPassage(prompt).unicodeScalars)
+        guard let first = quote.first, let last = quote.last, quote.count <= text.count else { return 0 }
+        var count = 0, start = 0
+        while start + quote.count <= text.count {
+            let end = start + quote.count
+            if text[start..<end].elementsEqual(quote),
+               !(isWord(first) && start > 0 && isWord(text[start - 1])),
+               !(isWord(last) && end < text.count && isWord(text[end])) {
+                count += 1
+                start = end
+            } else {
+                start += 1
+            }
+        }
+        return count
+    }
+
+    /// The first protected passage that is no quote from `sourcePrompt`, or nil.
+    public static func passageMissingFromSource(_ passages: [String], sourcePrompt: String) -> String? {
+        passages.first { occurrences(of: $0, in: sourcePrompt) == 0 }
+    }
+
+    /// Why a repaired prompt does not keep what worked, or nil. Every protected passage of the prompt that is
+    /// repaired must survive literally and as often as before, a clean rewrite included (3.8.2, W5 and B4b).
+    public static func protectedPassageViolation(
+        revision: ProductionKnowledgeRevisionV1,
+        passages: [String],
+        sourcePrompt: String,
+        repairedPrompt: String
+    ) -> String? {
+        guard revision.appliesEvidenceDoctrine else { return nil }
+        if let foreign = passageMissingFromSource(passages, sourcePrompt: sourcePrompt) {
+            return "The protected passage \"\(foreign)\" is not in the prompt that is repaired."
+        }
+        guard let lost = passages.first(where: {
+            occurrences(of: $0, in: repairedPrompt) < occurrences(of: $0, in: sourcePrompt)
+        }) else { return nil }
+        return "The repaired prompt lost or changed a protected passage: \"\(lost)\". Restore it word for word and change only the failing part."
+    }
+
+    private static func normalizedPassage(_ value: String) -> String {
+        value.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    private static func isWord(_ scalar: Unicode.Scalar) -> Bool {
+        scalar == "_" || CharacterSet.alphanumerics.contains(scalar)
+    }
+
     /// One input an approved take used, as recorded when it was generated.
     public struct ApprovedTakeInputV1: Sendable, Equatable {
         public let shotID: String

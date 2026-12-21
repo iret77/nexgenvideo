@@ -102,4 +102,18 @@ struct ProductionKnowledgeLoadingMapTests {
         #expect(shotlist.contains("there is no fixed shot-length range"))
         #expect(ProductionKnowledgePhaseRulesV1.rules(revision: .v3_6_0, knowledgePhase: "analysis").isEmpty)
     }
+
+    @Test("3.8.2 keeps every 3.6.0 rule and adds its own only for 3.8.2")
+    func phaseRulesOf382ExtendThe360Rules() throws {
+        for phase in ["init", "brief", "production_design", "storyboard", "bible", "shotlist", "frames", "render"] {
+            let older = ProductionKnowledgePhaseRulesV1.rules(revision: .v3_6_0, knowledgePhase: phase)
+            let newer = ProductionKnowledgePhaseRulesV1.rules(revision: .v3_8_2, knowledgePhase: phase)
+            #expect(Array(newer.prefix(older.count)) == older, "\(phase)")
+        }
+        let frames = try #require(ProductionKnowledgePhaseRulesV1.prompt(revision: .v3_8_2, knowledgePhase: "frames"))
+        #expect(frames.hasPrefix("# Production knowledge 3.8.2 rules for this phase\n- "))
+        #expect(frames.contains("neighbouring shot"))
+        #expect(ProductionKnowledgePhaseRulesV1.rules(revision: .v3_6_0, knowledgePhase: "review").isEmpty)
+        #expect(!ProductionKnowledgePhaseRulesV1.rules(revision: .v3_8_2, knowledgePhase: "review").isEmpty)
+    }
 }

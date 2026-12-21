@@ -1,0 +1,273 @@
+{
+  "schemaVersion": 2,
+  "files": [
+    {
+      "path": "LICENSE.source.txt",
+      "sha256": "f303d9dd21d9d85d46b01095001baf21ea4eeb2d5662593e4044859acb4dda94"
+    },
+    {
+      "path": "README.md",
+      "sha256": "5a5c80238844fe3e48dca20b5a4b2de6557cd6c938e5d25ed88b9c1574a0f18a"
+    },
+    {
+      "path": "application-contracts.json",
+      "sha256": "d55a0f7ab85c629b064ee9fca76ca93946e043bc391b0ff022a49bb7932e1dda"
+    },
+    {
+      "path": "blueprint-bindings.md",
+      "sha256": "2b39c078adbfff6cc101864889dd82ddcba70cbd61dec02ba749be337f0fc039"
+    },
+    {
+      "path": "blueprints.json",
+      "sha256": "55255c49641f1b57c80811a4188e7919bbf43626a3863906d6f1be220047cdeb"
+    },
+    {
+      "path": "chapters/agent-models.json",
+      "sha256": "b704117d628549a0df54e95dea4165411c257276885740d304ee513a6c0f4bf6"
+    },
+    {
+      "path": "chapters/direction-examples.json",
+      "sha256": "cde01c1303985d0228165aa534f5dadece515a5ace629ced70dd390edacf87a5"
+    },
+    {
+      "path": "chapters/director-recipes.json",
+      "sha256": "5e292e0bd62df200e49e1d5ae57e1ef16f57263fa71a1572b8aadfd015765f4f"
+    },
+    {
+      "path": "chapters/film-craft.json",
+      "sha256": "a200ad58e6850ace995046ed715cf7c8c07ae7751cd1114d617c45d7eb9171ad"
+    },
+    {
+      "path": "chapters/genre-baselines.json",
+      "sha256": "6fd532609c4b4319776675c1ebd17dbb30ba2aeb216b440523656473255359a9"
+    },
+    {
+      "path": "chapters/glossary.json",
+      "sha256": "6b874a6b17852105a58ff06eb9512ca4ec3021090c09c60ab1413c3761bd63fb"
+    },
+    {
+      "path": "chapters/image-model-logic.json",
+      "sha256": "ac982a337e7001c0fd378d83b698aadda48a3e24a6d04cc48f5e53fe2c7b124c"
+    },
+    {
+      "path": "chapters/pixar-look.json",
+      "sha256": "b1a3b2fd2f73f2c97b13e3751ed198bde3baf0e9c0f1892d4a7358f5dfe5c370"
+    },
+    {
+      "path": "chapters/platform-ui-workflows.json",
+      "sha256": "4f0c3b6abc57a3f56ca5d197df6e12d97861cb523c4955099c577d3df140d64f"
+    },
+    {
+      "path": "chapters/platforms-models.json",
+      "sha256": "e23896252bb14ec9b3ba9e66e858aabfd586efb37dd57dbe591b9bb64ab5a1bb"
+    },
+    {
+      "path": "chapters/post-audio-legal.json",
+      "sha256": "7f40e7809d3acf94fbaa0673480ca9800cd7afc746d55be2e6c8829d0399b6b6"
+    },
+    {
+      "path": "chapters/production-bible.json",
+      "sha256": "41ac1b3fbb4e2c0e599a4b5d5dba41601b4245db4d6a14850423e3223def7671"
+    },
+    {
+      "path": "chapters/production-pipeline.json",
+      "sha256": "ac057701d91bcb783f40aa4494e7127dfbff7e170ada2c61556935340b6458c5"
+    },
+    {
+      "path": "chapters/renderability.json",
+      "sha256": "f0e076d16438052dfa6db0c0b2cdd8f051b0f7eb0184d599f5d54b13e4c379f4"
+    },
+    {
+      "path": "chapters/skill.json",
+      "sha256": "b0288a7b279d239953ad2e8f4c069bc61e01823e0a250a16b330038d770a2ca3"
+    },
+    {
+      "path": "chapters/sources.json",
+      "sha256": "6280e3a81f8673aa7f42bfdbd4acf81ea85df2c206aa5fc91cdc59813e3e2c84"
+    },
+    {
+      "path": "chapters/story-structures.json",
+      "sha256": "52964994bce16ceef83e191b46bb4c5086dfc9db80c94ba556ac872876642d75"
+    },
+    {
+      "path": "chapters/style-control.json",
+      "sha256": "d20c5e74ad204717b521c41162deb44f49fb6c990a29740e041d01a68c0f8d68"
+    },
+    {
+      "path": "chapters/video-prompting.json",
+      "sha256": "41fc62c9c516125098ef6e359e4d3ff6626b0428906dbd6f13c774202353379d"
+    },
+    {
+      "path": "chapters/worked-example.json",
+      "sha256": "c747d67b3c8450f4efead8efc80d75031f61d6308b571b0f453d86cdf9605c08"
+    },
+    {
+      "path": "chapters/workflows.json",
+      "sha256": "efc904b922e1cda19a227c7683f012e53970467ee50988223a074dd4e4d19f24"
+    },
+    {
+      "path": "coverage.md",
+      "sha256": "d0ac87374f4b20a1c31f9b4c372baa4042471605f91d484ff14ab06093fe30d5"
+    },
+    {
+      "path": "formats/future-packs.spec.md",
+      "sha256": "4c443bde2c01aab139ec0a27c88c3739e97179591ee05358a262c396a0fc5846"
+    },
+    {
+      "path": "formats/musicvideo-coverage.spec.md",
+      "sha256": "f67dfcf9cc0614c8e2fe71d38b16d2ec00c5ef0253fc6b243e1d56f44aae26e1"
+    },
+    {
+      "path": "formats/musicvideo-performance-sync.spec.md",
+      "sha256": "a1a05c2296c5601a5ac7cbe1d0194d1039fa367125009563ee7896b18cd9b6da"
+    },
+    {
+      "path": "formats/musicvideo-visual-arc.spec.md",
+      "sha256": "999a7ece81d7c30b2374ab8456f1c09f05d37863018e302c3b40372a3140b382"
+    },
+    {
+      "path": "handbook/agent-models.md",
+      "sha256": "9d771d50ae2e129b450859840e076ff484d4915c67f30a9943e8a99d78752299"
+    },
+    {
+      "path": "handbook/direction-examples.md",
+      "sha256": "67089d43ede29356add359330d348e0175158d4fcc9dd13d2376264ccc201e8e"
+    },
+    {
+      "path": "handbook/director-recipes.md",
+      "sha256": "53eb564c58cf30f55aa6f778252ff2825a0d1f42aa576e124ac3e09de8aa68a5"
+    },
+    {
+      "path": "handbook/film-craft.md",
+      "sha256": "443fde3443b5f09bd3be58728fa8e405e0cc54763c3d3008fe83f20390a3fa45"
+    },
+    {
+      "path": "handbook/genre-baselines.md",
+      "sha256": "7480d2df041d3b68ec126ff2cdec6496f0c7225304b0c29968e0a40178770054"
+    },
+    {
+      "path": "handbook/glossary.md",
+      "sha256": "3ee57d7301f6b535f12ff5fd5e57a600f28a058429c90576cc96eb03806db82f"
+    },
+    {
+      "path": "handbook/image-model-logic.md",
+      "sha256": "29eed57734326d5498852b88fbd72905d654ac5f16a14797037581706534c3c7"
+    },
+    {
+      "path": "handbook/pixar-look.md",
+      "sha256": "022299b412a34101e4947a0bcef7dca30784280d587a3bcb84088fa7c56aa539"
+    },
+    {
+      "path": "handbook/platform-ui-workflows.md",
+      "sha256": "123b2c34153f89b1822b354fa634cc30ac453b158a52912c1d82265973ab5365"
+    },
+    {
+      "path": "handbook/platforms-models.md",
+      "sha256": "724fa1367b048ae6ba09618b0eaf1db8f6be9b82aa1c5be50ea709e7f620ed45"
+    },
+    {
+      "path": "handbook/post-audio-legal.md",
+      "sha256": "339550f4d0db222ef58d2327a617622f23c15f4534fe23058a84d53768e113b1"
+    },
+    {
+      "path": "handbook/production-bible.md",
+      "sha256": "a684e1d249a00ea31aad30716f576c1c84551aaf202dd5480be4f6183dc11e03"
+    },
+    {
+      "path": "handbook/production-pipeline.md",
+      "sha256": "58eca79850a1ae43accfe817192eb41064f288ca5ea5af29ee0863b273d730ad"
+    },
+    {
+      "path": "handbook/renderability.md",
+      "sha256": "e99b65a39731bc8ee6e8ab4209bd7ef3db2d5d48663f23118612b938eaa4a4a0"
+    },
+    {
+      "path": "handbook/skill.md",
+      "sha256": "6b141493def5ddde435e426dfc3e6032153f45301266d93ab0e0e20c1cf874ba"
+    },
+    {
+      "path": "handbook/sources.md",
+      "sha256": "f8a907d8f9e5ba553127c3c3e86f2079c3a25cb0b11e1360640dc6f823205087"
+    },
+    {
+      "path": "handbook/story-structures.md",
+      "sha256": "523c175544ac03fac6568fee49f1a58b6629ffe89f4eeab9ecd72b44158ada24"
+    },
+    {
+      "path": "handbook/style-control.md",
+      "sha256": "027c007836cee81db083e02074ed10b1fffb27365e9a14f05bdc0277db0b35bb"
+    },
+    {
+      "path": "handbook/video-prompting.md",
+      "sha256": "2d8bf7d6e9af3927723a6864bdc27fd2935d2ae1da56cec3171160992428043e"
+    },
+    {
+      "path": "handbook/worked-example.md",
+      "sha256": "01b8bc75cedee22f2dc8677ba8bb2716b207b8d436748e94687e7fb4b844c059"
+    },
+    {
+      "path": "handbook/workflows.md",
+      "sha256": "caadf2a9285c492decdbcc9820c4c4a144e78033b8bfc37e0ebceeb8fdc23d24"
+    },
+    {
+      "path": "index.json",
+      "sha256": "c807df35cdf8e7c1bbfbcf85b606afc5cdc5dc484334dd4fb0b54ee5869a53ea"
+    },
+    {
+      "path": "inventory.json",
+      "sha256": "8178928c0ede2b5ff14ffd2f4afd63235cefb4efc6e69e1e48a9691bd56d31de"
+    },
+    {
+      "path": "locators.json",
+      "sha256": "9fe0e122fc848322b350fbfbbf6366c40360a62459ae376d5e47d844ec3a44e3"
+    },
+    {
+      "path": "migration-3.8.spec.md",
+      "sha256": "384b329fc06e007e1a087a62f02ca16522ac5fa530d62f1bf87f6dd388a7b257"
+    },
+    {
+      "path": "precedence.json",
+      "sha256": "7068cd3ddf817c1256e180434f299a404ff09c24d3389e8b747a9f95d23006e9"
+    },
+    {
+      "path": "procedures.json",
+      "sha256": "e561ebbc040c9aad5580f1e3fcd900f200147e27453b9e9a8c5b57ae3bf7d453"
+    },
+    {
+      "path": "retrieval-plans.json",
+      "sha256": "4edf90d209128a986f1804dbcdcd67d4462cc3294d072c524aeff03be9510aed"
+    },
+    {
+      "path": "scripts/check_review.py.source.txt",
+      "sha256": "23954e31d47e1530bf8cb94090658939e91b6440decb1cfbd585fc69bb8805c0"
+    },
+    {
+      "path": "scripts/check_revision.py.source.txt",
+      "sha256": "d15027fb8109f2c05ec945811981a94422a0ef1fc019ae87a771530e669c8a00"
+    },
+    {
+      "path": "scripts/lint_prompt.py.source.txt",
+      "sha256": "24fb8983acfb9beb27e87b8d3ad70459e8858961347d2215495a139f430c9cc6"
+    },
+    {
+      "path": "source-delta.json",
+      "sha256": "8d0332099cc21029adda6de45f37ee5589284eb4b3aad1cacc047f92c5f4ff01"
+    },
+    {
+      "path": "tables.json",
+      "sha256": "d9afb0a7d56a42a2c22a960ad323a5ea7ca2851892ba4ddf86eea7a476844252"
+    },
+    {
+      "path": "templates.json",
+      "sha256": "dbf8e18d472ebe9f1a0af2b64f6db52e4c98eb1e3f44869bee6070e20ad21dbe"
+    },
+    {
+      "path": "units.json",
+      "sha256": "d12e54aecb7b1d68321e0f41d9e4ed765b12da3e63775fafd66de76de1195211"
+    },
+    {
+      "path": "validate_corpus.py",
+      "sha256": "06b2afc25fa03874b565be3b06c52e4883b7d92058a7b3f7f32612688d6f3ba6"
+    }
+  ]
+}

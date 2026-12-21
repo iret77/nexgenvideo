@@ -1,12 +1,12 @@
 import Foundation
 
-/// Native port of the ai-film-production 3.6.0 `scripts/lint_prompt.py`: the seven-measure Lint row of
-/// a VIDEO prompt (video-prompting ch. 12h, SKILL checklist step 5).
+/// Native port of the ai-film-production `scripts/lint_prompt.py` of 3.6.0 and 3.8.2 (`RuleSet`): the
+/// seven-measure Lint row of a VIDEO prompt (video-prompting ch. 12h, SKILL checklist step 5).
 ///
-/// The conserved script is `docs/production-knowledge/ai-film-production-3.6/scripts/lint_prompt.py.source.txt`.
-/// NGV never executes it; this type reproduces its counting byte for byte: the same Lint row, the same
-/// fails and the same findings, in the same order. The conformance fixtures in
-/// `Tests/NexGenEngineTests/Fixtures/lint-prompt-3.6/conformance.json` are checked against the script
+/// The conserved scripts are `docs/production-knowledge/ai-film-production-<3.6|3.8>/scripts/lint_prompt.py.source.txt`.
+/// NGV never executes them; this type reproduces their counting byte for byte: the same Lint row, the
+/// same fails and the same findings, in the same order. The conformance fixtures in
+/// `Tests/NexGenEngineTests/Fixtures/lint-prompt-<3.6|3.8>/conformance.json` are checked against the script
 /// by `scripts/test_lint_prompt_conformance.py` and against this port by `VideoPromptLintV1Tests`.
 ///
 /// Machine-decided (a fail blocks delivery): negations above 1, absolute measures above 0, a broken
@@ -19,6 +19,31 @@ import Foundation
 /// connector punctuation, which ICU treats as word characters, and on U+001F, which only Python's `\s`
 /// matches inside a line.
 public enum VideoPromptLintV1 {
+    /// The script revision whose counting is reproduced.
+    public enum RuleSet: String, Sendable, Equatable, CaseIterable {
+        case v3_6_0 = "3.6.0"
+        case v3_8_2 = "3.8.2"
+
+        /// The rules a project pinned to `revision` counts with.
+        public init(revision: ProductionKnowledgeRevisionV1) {
+            self = revision.appliesEvidenceDoctrine ? .v3_8_2 : .v3_6_0
+        }
+
+        /// `review_required` of the script: a held count is no production verdict (3.8.2).
+        public var requiresReview: Bool { self == .v3_8_2 }
+
+        /// The script's `Result:` line for `report`.
+        public func result(of report: Report) -> String {
+            let fails = report.fails.joined(separator: "; ")
+            switch self {
+            case .v3_6_0:
+                return report.passes ? "PASS on the machine-counted measures" : "FAIL — " + fails
+            case .v3_8_2:
+                return report.passes ? "COUNTS ONLY. Production review pending (check_review.py)." : "FAIL: " + fails
+            }
+        }
+    }
+
     /// The prompt technique the script detects (SKILL rule 4): C when `MUST NOT APPEAR` appears, B with
     /// three or more block labels, else A.
     public enum Technique: String, Sendable, Codable, Equatable {
@@ -84,11 +109,44 @@ public enum VideoPromptLintV1 {
     static let music = Rx.compile(
         #"\b(music|musical|BGM|score|soundtrack|instrumental|melody|melodies|synth|pad)\b"#, caseInsensitive: true
     )
+    /// From 3.8.2 on a pad is music only as a synth, ambient, string, drone or musical pad.
+    static let music382 = Rx.compile(
+        #"\b(music|musical|BGM|score|soundtrack|instrumental|melody|melodies|synth|"#
+            + #"(?:ambient|synth|string|drone|musical)\s+pads?)\b"#,
+        caseInsensitive: true
+    )
+    static let clausePadding: Set<Unicode.Scalar> = [" ", ".", "!", "?"]
+    static let clauseSplit = Rx.compile(#"([;:])|,|\b(?:and|or|nor)\b"#, caseInsensitive: true)
     static let referenceBlocks: Set<String> = ["ACTIVE REFERENCES"]
 
     /// True when `text` names music the way the script's `--music-bleed` statement test does.
     public static func mentionsMusic(_ text: String) -> Bool {
-        Rx.search(text, music)
+        mentionsMusic(text, rules: .v3_6_0)
+    }
+
+    public static func mentionsMusic(_ text: String, rules: RuleSet) -> Bool {
+        Rx.search(text, rules == .v3_6_0 ? music : music382)
+    }
+
+    /// `ban_clauses(probe)` of the 3.8.2 script: whether one sentence bans music, and anything else. A
+    /// ban carries over a coordinated list; a semicolon or colon ends it.
+    static func banClauses(_ probe: String) -> (music: Bool, other: Bool) {
+        let ns = probe as NSString
+        var bans = (music: false, other: false)
+        var banning = false
+        var start = 0
+        func read(_ clause: String) {
+            if Rx.search(clause, prohibition) { banning = true }
+            guard banning, clause.unicodeScalars.contains(where: { !clausePadding.contains($0) }) else { return }
+            if mentionsMusic(clause, rules: .v3_8_2) { bans.music = true } else { bans.other = true }
+        }
+        for match in clauseSplit.matches(in: probe, range: Rx.fullRange(probe)) {
+            read(ns.substring(with: NSRange(location: start, length: match.range.location - start)))
+            if match.range(at: 1).location != NSNotFound { banning = false }
+            start = match.range.location + match.range.length
+        }
+        read(ns.substring(from: start))
+        return bans
     }
 
     static func isReferenceBlock(_ label: String?) -> Bool {
@@ -245,8 +303,13 @@ public enum VideoPromptLintV1 {
         case index(Int)
     }
 
-    /// `lint(raw, music_bleed)` of the script.
+    /// `lint(raw, music_bleed)` of the 3.6.0 script.
     public static func lint(_ raw: String, musicBleed: Bool = false) -> Report {
+        lint(raw, musicBleed: musicBleed, rules: .v3_6_0)
+    }
+
+    /// `lint(raw, music_bleed)` of the script `rules` names.
+    public static func lint(_ raw: String, musicBleed: Bool = false, rules: RuleSet) -> Report {
         let text = stripFences(raw)
         let (technique, blocks) = splitBlocks(text)
         let wordCount = words(text)
@@ -259,10 +322,12 @@ public enum VideoPromptLintV1 {
         var blocksWithBan = Set<BlockKey>()
         var blocksWithMusic = Set<BlockKey>()
         var cListSeen = false
+        var cListMusic = false
         for (index, block) in blocks.enumerated() {
             let key: BlockKey = block.label.map { .label($0) } ?? .index(index)
             if technique == .c, let label = block.label, Rx.search(label, mustNotAppear) {
                 cListSeen = true
+                if rules == .v3_8_2, mentionsMusic(block.body, rules: rules) { cListMusic = true }
                 let entry = label + ": " + PythonText.split(block.body).joined(separator: " ")
                 counted.append(String(String.UnicodeScalarView(entry.unicodeScalars.prefix(160))))
                 continue
@@ -271,6 +336,7 @@ public enum VideoPromptLintV1 {
                 let probe = Rx.sub(sentence, quoted, with: "")
                 if technique == .c, Rx.search(sentence, mustNotAppear) {
                     cListSeen = true
+                    if rules == .v3_8_2, mentionsMusic(probe, rules: rules) { cListMusic = true }
                     counted.append(sentence)
                     continue
                 }
@@ -279,10 +345,12 @@ public enum VideoPromptLintV1 {
                     referenceClauses.append(sentence)
                     continue
                 }
-                if musicBleed, Rx.search(probe, music) {
+                let bans = rules == .v3_6_0
+                    ? (music: mentionsMusic(probe, rules: rules), other: false) : banClauses(probe)
+                if musicBleed, bans.music {
                     musicStatements.append(sentence)
                     blocksWithMusic.insert(key)
-                    continue
+                    if !bans.other { continue }
                 }
                 counted.append(sentence)
                 blocksWithBan.insert(key)
@@ -294,9 +362,13 @@ public enum VideoPromptLintV1 {
         case .c: negations = blocksWithBan.count + (cListSeen ? 1 : 0)
         case .a: negations = counted.count
         }
-        if !musicStatements.isEmpty, !(technique == .b && !blocksWithMusic.isDisjoint(with: blocksWithBan)) {
+        let listCarriesMusic = cListMusic && musicBleed
+        if !listCarriesMusic, !musicStatements.isEmpty,
+           !(technique == .b && !blocksWithMusic.isDisjoint(with: blocksWithBan)),
+           !musicStatements.contains(where: { counted.contains($0) }) {
             negations += 1
         }
+        let musicStatementCount = musicStatements.count + (cListMusic ? 1 : 0)
         findings += counted.map { Finding(measure: "negation", sentence: $0) }
         findings += musicStatements.map {
             Finding(measure: "music exclusion (--music-bleed: all statements count as one negation)", sentence: $0)
@@ -325,12 +397,25 @@ public enum VideoPromptLintV1 {
         for pattern in notANumber { scrubbed = Rx.sub(scrubbed, pattern, with: " ") }
         scrubbed = Rx.sub(scrubbed, tcRange, with: " ")
         scrubbed = Rx.sub(scrubbed, tcPoint, with: " ")
+        var quotedNumerals: [(String, String)] = []
+        if rules == .v3_8_2 {
+            for quote in Rx.allGroup0(scrubbed, quoted) {
+                for value in Rx.allGroup0(quote, numeral) { quotedNumerals.append((value, quote)) }
+            }
+            scrubbed = Rx.sub(scrubbed, quoted, with: " ")
+        }
         var numerals: [(String, String)] = []
         for sentence in sentences(scrubbed) {
             for value in Rx.allGroup0(sentence, numeral) { numerals.append((value, sentence)) }
         }
         findings += numerals.map {
             Finding(measure: "CHECK numeral \($0.0) — a look control named in Crew choices, or a fault", sentence: $0.1)
+        }
+        findings += quotedNumerals.map {
+            Finding(
+                measure: "CHECK numeral \($0.0) inside quotes, not counted: in-frame text a renderability section 2 exception admits, or a quoted line",
+                sentence: $0.1
+            )
         }
 
         // --- absolute measures ---
@@ -435,11 +520,13 @@ public enum VideoPromptLintV1 {
         if !measures.isEmpty { fails.append("absolute measures \(measures.count)/0") }
         if !timelineOK { fails.append("beats: " + timelineNote) }
         let negationNote = musicBleed
-            ? " (music-bleed escalation: the music exclusion stated \(musicStatements.count)×, counted once)"
+            ? " (music-bleed escalation: the music exclusion stated \(musicStatementCount)×, counted once)"
             : ""
         let doubleCell = doubles.isEmpty ? "none" : "<CHECK \(doubles.count)>"
         let beatsCell: String
-        if timelineOK, !ranges.isEmpty {
+        if rules == .v3_8_2 {
+            beatsCell = "<CHECK action and outcome: \(timelineNote)>"
+        } else if timelineOK, !ranges.isEmpty {
             beatsCell = "complete"
         } else if !ranges.isEmpty {
             beatsCell = "<CHECK: \(timelineNote)>"
@@ -454,7 +541,7 @@ public enum VideoPromptLintV1 {
             words: wordCount,
             negations: negations,
             musicBleed: musicBleed,
-            musicStatements: musicStatements.count,
+            musicStatements: musicStatementCount,
             numeralsOutsideTC: numerals.count,
             absoluteMeasures: measures.count,
             doubleMentionCandidates: doubles.count,

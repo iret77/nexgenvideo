@@ -91,7 +91,7 @@ public enum VideoPromptDialectCompilerV1 {
     ) throws -> String {
         try validate(ir, dialect: dialect)
         guard projection.appliesEconomy else { return compileLegacy(ir, dialect: dialect) }
-        return try compileEconomy(ir, dialect: dialect, technique: projection.technique)
+        return try compileEconomy(ir, dialect: dialect, projection: projection)
     }
 
     private static func compileLegacy(_ ir: VideoPromptIRV1, dialect: VideoPromptDialectV1) -> String {
@@ -164,8 +164,9 @@ public enum VideoPromptDialectCompilerV1 {
     private static func compileEconomy(
         _ ir: VideoPromptIRV1,
         dialect: VideoPromptDialectV1,
-        technique: ProductionTechniqueV1?
+        projection: VideoPromptProjectionV1
     ) throws -> String {
+        let technique = projection.technique
         let notation: SeedanceAudioNotationV1 = try dialect.family == .seedance
             ? SeedanceAudioNotationV1.detect(in: ir) : .none
         if VideoPromptCameraDutyV1.requiresCameraLine(dialect: dialect) {
@@ -181,7 +182,8 @@ public enum VideoPromptDialectCompilerV1 {
             ir: ir,
             family: dialect.family,
             syntax: dialect.family == .seedance ? .seedance : .descriptive,
-            bracketsIdentity: notation != .symbols
+            bracketsIdentity: notation != .symbols,
+            listsMusicExclusion: projection.revision.appliesEvidenceDoctrine
         )
         switch dialect.family {
         case .h3:
@@ -215,6 +217,7 @@ public enum VideoPromptDialectCompilerV1 {
         let family: VideoPromptDialectFamilyV1
         let syntax: ReferenceSyntax
         let bracketsIdentity: Bool
+        let listsMusicExclusion: Bool
 
         /// The single-take clause when the take is meant as one shot on a model that cuts by default.
         var singleTake: String? {
@@ -264,6 +267,14 @@ public enum VideoPromptDialectCompilerV1 {
         }
 
         var exclusions: [String] { ir.exclusions.map(clean).filter { !$0.isEmpty } }
+
+        /// Technique C's one terminal list. From 3.8.2 on it also carries the music exclusion, once
+        /// (SKILL rule 10); no music sentence follows it.
+        func terminalList(_ bans: [String]) -> String? {
+            let namesMusic = bans.contains { VideoPromptLintV1.mentionsMusic($0, rules: .v3_8_2) }
+            let entries = listsMusicExclusion && !namesMusic ? bans + ["music"] : bans
+            return entries.isEmpty ? nil : "MUST NOT APPEAR: " + entries.joined(separator: "; ")
+        }
 
         /// The one style exclusion Kling 4.x admits, written beside the style statement (rule 6).
         var styleExclusion: String? {
@@ -353,8 +364,7 @@ public enum VideoPromptDialectCompilerV1 {
             parts += ir.directives
             if let singleTakePositive { parts.append(singleTakePositive) }
             if let locksLine { parts.append(locksLine) }
-            let terminal = singleTakeBans + exclusions
-            if !terminal.isEmpty { parts.append("MUST NOT APPEAR: " + terminal.joined(separator: "; ")) }
+            if let terminal = terminalList(singleTakeBans + exclusions) { parts.append(terminal) }
             return lines(parts)
         }
 

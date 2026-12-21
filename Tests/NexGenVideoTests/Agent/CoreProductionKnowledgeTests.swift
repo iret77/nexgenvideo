@@ -3,11 +3,11 @@ import NexGenEngine
 import Testing
 @testable import NexGenVideo
 
-@Suite("Generic production receives 3.6.0 phase knowledge only when pinned")
+@Suite("Generic production receives the pinned phase knowledge only when pinned")
 struct CoreProductionKnowledgeTests {
-    private let loadingMap = "# New-project loading map (production knowledge 3.6.0"
+    private let loadingMap = "# New-project loading map (production knowledge 3.8.2"
     private let selected = "Follow this selected core production knowledge"
-    private let rules = "# Production knowledge 3.6.0 rules for this phase"
+    private let rules = "# Production knowledge 3.8.2 rules for this phase"
 
     private func project(pinned: Bool, brief: Brief? = nil) throws -> (home: URL, root: URL) {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("core-knowledge-\(UUID().uuidString)")
@@ -58,7 +58,7 @@ struct CoreProductionKnowledgeTests {
         let unchanged = try context(legacy.root, "project_init")
         let document = try PhaseContractRuntime.contract(workflow: HostWorkflowKey.core(.current)).instructions(for: "project_init")
         #expect(unchanged.hasPrefix(document))
-        for marker in [loadingMap, selected, rules, "Production knowledge 3.6.0"] {
+        for marker in [loadingMap, selected, rules, "Production knowledge 3."] {
             #expect(!unchanged.contains(marker))
         }
     }

@@ -2382,9 +2382,14 @@ extension ToolExecutor {
             }
             let result = try await PipelineProductionFramesWriter.record(shotID: shotID, role: role, media: media,
                 access: access, editor: editor)
-            return try jsonResult(["phase": phase, "shot_id": shotID, "role": role,
+            var body: [String: Any] = ["phase": phase, "shot_id": shotID, "role": role,
                 "status": result.isActive ? "rendered" : "candidate", "selected": result.isActive,
-                "candidate_id": result.candidateID, "output": result.frame.path])
+                "candidate_id": result.candidateID, "output": result.frame.path]
+            if try ProductionKnowledgePinStoreV1.revision(dataRoot: root).appliesEvidenceDoctrine {
+                body["media_ref"] = media.id
+                body["next_step"] = "Check this still before the director sees it: inspect_media with media_ref, get_frame_audit with path set to output, then save_frame_audit with the same path."
+            }
+            return try jsonResult(body)
         }
         if phase == "final", try resolvedWorkflow(dataRoot: root, editor: editor)?.isProductionV2 == true {
             guard args.string("expected_take_id") == nil else {
@@ -2789,14 +2794,16 @@ extension ToolExecutor {
         let takeIndex = try PipelineRenderTakeStore.load(dataRoot: root, project: manifest.project, phase: phase)
         let requestedTake = args.string("take_id")
         if let requestedTake, !takeIndex.takeIDs.contains(requestedTake) { throw ToolError("The requested take is not recorded in this render phase.") }
+        let requiredResults: (String) throws -> [TakeReview.Requirement]? = takeIndex.takeIDs.isEmpty
+            ? { _ in nil } : try TakeReview.requiredResults(dataRoot: root)
         let takes: [[String: Any]] = try takeIndex.takeIDs.filter { requestedTake == nil || $0 == requestedTake }.map { id in
             let take = try PipelineRenderTakeStore.take(id: id, dataRoot: root)
-            let review = try TakeReview.load(take: take, dataRoot: root)
+            let review = try TakeReview.recorded(take: take, dataRoot: root)?.checked(against: requiredResults(take.shotID))
             var result: [String: Any] = ["take_id": id, "shot_id": take.shotID, "planned_generation_id": take.plannedGenerationID,
                     "prompt_revision_id": take.promptRevisionID, "generation_event_id": take.generationEventID,
                     "output": take.output.path, "output_sha256": take.output.sha256,
                     "selected_candidate": takeIndex.selected[take.shotID] == id,
-                    "review_status": review.map { $0.accepted ? "accepted" : "rejected" } ?? "pending", "recorded_at": take.recordedAt]
+                    "review_status": review?.state.rawValue ?? "pending", "recorded_at": take.recordedAt]
             if let packageID = take.generationInput.generationPackageID {
                 result["generation_package_id"] = packageID
                 if requestedTake != nil {
@@ -2816,6 +2823,7 @@ extension ToolExecutor {
                          "observation": finding.observation, "start_seconds": finding.startSeconds,
                          "end_seconds": finding.endSeconds] as [String: Any]
                     }] as [String: Any]
+                if let required = review.requirements { result["required_results"] = required.map(\.payload) }
             }
             return result
         }
@@ -2832,6 +2840,10 @@ extension ToolExecutor {
                     "clean_failures_before_model_limit": current.plan.policy.cleanFailuresBeforeModelLimit,
                     "channels_before_model_limit": current.plan.policy.channelsBeforeModelLimit,
                     "iterations_before_simplification": current.plan.policy.iterationsBeforeSimplification] as [String: Any]
+                if let note = current.plan.note, var decision = iterationDecisions[shotID] as? [String: Any] {
+                    decision["keep_and_check"] = note.payload
+                    iterationDecisions[shotID] = decision
+                }
             } catch {
                 iterationDecisionErrors[shotID] = error.localizedDescription
             }
@@ -2853,6 +2865,7 @@ extension ToolExecutor {
         ]
         payload.merge(try PipelineProductionTakeGate.manifestReport(phase: phase, shotIDs: ordered,
             takeShotIDs: Set(takes.compactMap { $0["shot_id"] as? String }), project: manifest.project, dataRoot: root)) { current, _ in current }
+        payload.merge(try ProviderRefusalLog.report(dataRoot: root)) { current, _ in current }
         return try jsonResult(payload)
     }
 
@@ -2971,11 +2984,21 @@ extension ToolExecutor {
             throw ToolError("Rendered frame not readable on disk: \(fileURL.path).")
         }
         let sha = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let evidence = try ProductionKnowledgePinStoreV1.revision(dataRoot: root).appliesEvidenceDoctrine
+        var candidate: PipelineFrameCandidateAudit.Candidate?
+        var correctionAttempts = 0, isCurrentFrame = true
 
         // Expected per standard check comes from the shot spec, never the model.
         var expected: [String: String]
-        if let normalized = try FrameAuditExpectations.productionExpected(shotID: shotId, role: role, dataRoot: root) {
+        if let normalized = try FrameAuditExpectations.productionExpected(shotID: shotId, role: role, image: fileURL, dataRoot: root) {
             expected = normalized
+            if evidence {
+                let history = try PipelineFrameCandidateAudit.history(shotID: shotId, role: role, dataRoot: root)
+                let audited = try PipelineFrameCandidateAudit.recorded(at: fileURL, in: history, dataRoot: root)
+                correctionAttempts = try PipelineFrameCandidateAudit.correctionAttempts(before: audited, in: history, dataRoot: root)
+                candidate = audited
+                isCurrentFrame = resolveAuditedFrame(shotId: shotId, role: role, explicitPath: nil, home: home, dataRoot: root)?.fileURL == fileURL
+            }
         } else {
             let shotlist = try readShotlist(dataRoot: root)
             guard let shot = shotlist?.shots.first(where: { $0.id == shotId }) else {
@@ -3034,8 +3057,14 @@ extension ToolExecutor {
         guard overall == worst else {
             throw ToolError("The overall verdict must match the most severe concrete check finding. Record the corresponding observed finding before assigning minor or blocking.")
         }
+        if evidence {
+            let unjudged = FrameAuditExpectations.alwaysJudgedKeys.filter { checks[$0]?.status == .notApplicable }
+            guard unjudged.isEmpty else {
+                throw ToolError("These checks need a verdict from the image, not n/a: " + unjudged.joined(separator: ", "))
+            }
+        }
         var observation: ImageObservationCache.Entry?
-        if style != nil {
+        if style != nil || evidence {
             let entry = try imageObservations.require(try args.requireString("observation_receipt"),
                                                       project: home, sourceSHA256: sha)
             observation = entry
@@ -3052,6 +3081,19 @@ extension ToolExecutor {
             }
             checks[FrameObservationStoreV1.auditKey] = AuditCheck(status: .clean, expected: receipt.sourceSHA256,
                 observed: receipt.id, note: receipt.transmittedImageSHA256)
+            if evidence {
+                guard let coverage = entry.coverage else {
+                    throw ToolError("That receipt covers no complete inspection. Open this generated image with inspect_media without coordinateGrid, read the whole picture and its tiles, then pass the new observationReceipt.")
+                }
+                checks[FrameInspectionCoverageV1.auditKey] = try coverage.auditCheck()
+            }
+        }
+        if evidence {
+            let missing = FrameAuditExpectations.reviewOrder(standardAuditCheckKeys + expected.keys).filter { checks[$0] == nil }
+            guard missing.isEmpty else {
+                throw ToolError("`checks` is missing required keys: \(missing.joined(separator: ", ")). "
+                    + "Read each expectation in current_expected of get_frame_audit; a changed image needs every check again.")
+            }
         }
         let missing = standardAuditCheckKeys.filter { checks[$0] == nil }
         guard missing.isEmpty else {
@@ -3061,9 +3103,10 @@ extension ToolExecutor {
 
         // auto_rerender_attempt is machine-owned: bump only when a PRIOR blocking audit is being
         // replaced by a genuinely different render (new sha). Same sha, or a non-blocking prior,
-        // preserves the counter. The model never touches it.
+        // preserves the counter. The model never touches it. Recorded candidates count over their history.
         let prior = try readFrameAudit(dataRoot: root, shotId: shotId, role: role)
         let attempt: Int = {
+            if candidate != nil { return correctionAttempts }
             guard let prior else { return 0 }
             let reRendered = prior.hasBlocking && prior.renderSha256 != sha
             return prior.autoRerenderAttempt + (reRendered ? 1 : 0)
@@ -3079,15 +3122,21 @@ extension ToolExecutor {
             throw ToolError("Frame audit rejected: \(frameAuditViolation(e)). Fix and re-call.")
         }
         do {
-            var paths = [frameAuditPath(dataRoot: root, shotId: shotId, role: role)]
+            var paths = isCurrentFrame ? [frameAuditPath(dataRoot: root, shotId: shotId, role: role)] : []
+            if let candidate { paths.append(root.appendingPathComponent(try PipelineFrameCandidateAudit.path(candidate))) }
             if let observation {
-                paths += [".json", ".image"].map { root.appendingPathComponent("frames/observations/" + observation.receipt.id + $0) }
+                paths += [".json", ".image", ".coverage.json"].map { root.appendingPathComponent("frames/observations/" + observation.receipt.id + $0) }
             }
             try ArtifactTransaction.perform(paths: paths, dataRoot: root) {
                 if let observation {
                     _ = try FrameObservationStoreV1.persist(observation.receipt, transmittedImage: observation.bytes, dataRoot: root)
+                    if evidence, let coverage = observation.coverage {
+                        try PlanningWriterIO.json(coverage).write(to: root.appendingPathComponent(
+                            FrameInspectionCoverageV1.path(receiptID: observation.receipt.id)), options: .atomic)
+                    }
                 }
-                try saveFrameAudit(audit, dataRoot: root)
+                if let candidate { try PipelineFrameCandidateAudit.save(audit, for: candidate, dataRoot: root) }
+                if isCurrentFrame { try saveFrameAudit(audit, dataRoot: root) }
             }
         } catch {
             throw ToolError("Couldn't save frame audit: \(error)")
@@ -3102,17 +3151,32 @@ extension ToolExecutor {
         guard role == "start" || role == "end" else {
             throw ToolError("Unknown frame audit role. Expected start or end.")
         }
-        let audit = try readFrameAudit(
-            dataRoot: root,
-            shotId: shotId,
-            role: role
-        )
+        let evidence = try ProductionKnowledgePinStoreV1.revision(dataRoot: root).appliesEvidenceDoctrine
+        var image: URL?
+        let audit: FrameAudit?
+        if evidence, let path = args.string("path"), try resolvedWorkflow(dataRoot: root, editor: editor)?.isProductionV2 == true {
+            guard let still = resolveAuditedFrame(shotId: shotId, role: role, explicitPath: path,
+                home: FrameInventory.projectHome(of: root), dataRoot: root)?.fileURL else {
+                throw ToolError("No recorded still at \(path). Pass the output returned by record_render.")
+            }
+            image = still
+            let history = try PipelineFrameCandidateAudit.history(shotID: shotId, role: role, dataRoot: root)
+            audit = try PipelineFrameCandidateAudit.load(
+                PipelineFrameCandidateAudit.recorded(at: still, in: history, dataRoot: root), dataRoot: root)
+        } else {
+            audit = try readFrameAudit(
+                dataRoot: root,
+                shotId: shotId,
+                role: role
+            )
+        }
         var body = audit.map { frameAuditJSON($0, exists: true, dataRoot: root) }
             ?? ["exists": false, "shot_id": shotId, "role": role]
         do {
             var expected: [String: String]
-            if let normalized = try FrameAuditExpectations.productionExpected(shotID: shotId, role: role, dataRoot: root) {
+            if let normalized = try FrameAuditExpectations.productionExpected(shotID: shotId, role: role, image: image, dataRoot: root) {
                 expected = normalized
+                if evidence { body["neighbour_stills"] = try FrameAuditExpectations.neighbourStills(of: shotId, dataRoot: root) }
             } else {
                 guard let shot = try readShotlist(dataRoot: root)?.shots.first(where: { $0.id == shotId }) else {
                     throw ToolError("The canonical shot is missing. The saved audit is historical only.")
@@ -3133,6 +3197,10 @@ extension ToolExecutor {
             body["current_expected"] = expected
             body["current_expected_available"] = true
             body["inspection_instruction"] = "Inspect the actual image against current_expected. The legacy anchor_at_t0 key describes the requested start or end boundary. Supply concrete observations, or explain why a check is not applicable."
+            if evidence {
+                body["check_order"] = FrameAuditExpectations.reviewOrder(expected.keys)
+                body["inspection_instruction"] = FrameAuditExpectations.evidenceInstruction
+            }
         } catch {
             body["expected_unavailable"] = error.localizedDescription
             body["current_expected_available"] = false

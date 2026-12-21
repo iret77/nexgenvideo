@@ -203,6 +203,39 @@ struct VideoPromptContainerTests {
         #expect(try compile(ir(), family: .h3, technique: .captionSpine) == compile(ir(), family: .h3))
     }
 
+    @Test("from 3.8.2 on technique C's list carries the music exclusion once; 3.6.0 keeps its bytes")
+    func masterStyleBlockMusicExclusion() throws {
+        func master(_ revision: ProductionKnowledgeRevisionV1, _ family: VideoPromptDialectFamilyV1,
+                    negatives: [String] = []) throws -> String {
+            try VideoPromptDialectCompilerV1.compile(
+                ir(negatives: negatives), dialect: dialect(family),
+                projection: VideoPromptProjectionV1(revision: revision, technique: .masterStyleBlock)
+            )
+        }
+        let earlier = try master(.v3_6_0, .seedance, negatives: ["text overlays"])
+        let current = try master(.v3_8_2, .seedance, negatives: ["text overlays"])
+        #expect(earlier.hasSuffix("\nMUST NOT APPEAR: text overlays."))
+        #expect(current == earlier.replacingOccurrences(of: "text overlays.", with: "text overlays; music."))
+
+        #expect(try !master(.v3_6_0, .generic).contains("MUST NOT APPEAR"))
+        let listOnly = try master(.v3_8_2, .generic)
+        #expect(listOnly.hasSuffix("\nMUST NOT APPEAR: music."))
+        let report = VideoPromptLintV1.lint(listOnly, rules: .v3_8_2)
+        #expect(report.musicStatements == 1)
+        #expect(report.negations == 1)
+        #expect(report.passes, "\(report.lintRow)")
+
+        // A plan that already excludes music, and Kling's own list, state it once.
+        #expect(try master(.v3_8_2, .seedance, negatives: ["background music"]).hasSuffix("\nMUST NOT APPEAR: background music."))
+        #expect(try master(.v3_8_2, .kling4) == master(.v3_6_0, .kling4))
+        // The other techniques keep their closing sentence.
+        for technique in [ProductionTechniqueV1.captionSpine, .blockStructure] {
+            #expect(try VideoPromptDialectCompilerV1.compile(
+                ir(), dialect: dialect(.seedance), projection: VideoPromptProjectionV1(revision: .v3_8_2, technique: technique)
+            ) == compile(ir(), family: .seedance, technique: technique))
+        }
+    }
+
     @Test("legacy projects compile Kling 4.x and Gemini Omni ids in the legacy camera-first and generic bytes")
     func legacyBytesForNewFamilies() throws {
         let kling = try VideoPromptDialectCompilerV1.compile(ir(), dialect: dialect(.kling4))

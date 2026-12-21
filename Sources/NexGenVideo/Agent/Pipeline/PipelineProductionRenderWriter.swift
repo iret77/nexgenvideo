@@ -367,9 +367,15 @@ enum PipelineProductionRenderWriter {
                   range.takeID == take.id, range.source == take.output, range.sourceDurationValue == record.durationValue,
                   range.sourceDurationTimescale == record.durationTimescale else { throw changed() }
         } else {
-            guard let review = try TakeReview.load(take: take, dataRoot: dataRoot), review.accepted,
+            let evidence = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot).appliesEvidenceDoctrine
+            let projection = evidence ? try ProductionPlanningLineageV2.projection(dataRoot: dataRoot) : nil
+            let expected = try projection.flatMap { try TakeReview.requiredResults(shotID: shotID, projection: $0, dataRoot: dataRoot) }
+            guard let review = try TakeReview.recorded(take: take, dataRoot: dataRoot)?.checked(against: expected), review.accepted,
                   review.durationValue == record.durationValue, review.durationTimescale == record.durationTimescale,
                   try PlanningWriterIO.read(TakeReview.self, at: selection.review.path, dataRoot: dataRoot) == review else { throw changed() }
+            if let projection, let problem = TakeReview.FilmRange(shotID: shotID, projection: projection)?.problem(for: review) {
+                throw GateBlocked(problem)
+            }
         }
         if let frame = selection.lastFrame {
             let publication = try PipelineRenderRecordWriter.requireCurrentPublicationIfPresent(dataRoot: dataRoot, phase: "final")

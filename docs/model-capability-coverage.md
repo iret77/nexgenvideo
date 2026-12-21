@@ -1,13 +1,13 @@
 # Model capability coverage
 
-Inventory date: `2026-09-21`. Stale threshold: `120 days`.
+Inventory date: `2026-12-21`. Stale threshold: `120 days`.
 The report is generated offline from the checked-in corpus; web access is not part of CI.
 
 ## Summary
 
 | Offers | Non-fixture | Exact | Inherited | Defensive | Stale | Conflicting | Research-needed | Unclassified |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 90 | 88 | 77 | 1 | 12 | 3 | 4 | 90 | 0 |
+| 94 | 92 | 81 | 1 | 12 | 3 | 4 | 94 | 0 |
 
 `exact` identifies a concrete intrinsic profile. `inherited` is an explicit family/variant lineage miss. `defensive` is used for unknown or deliberately unversioned IDs. Stale and conflicting evidence stays visible and forces research-needed.
 
@@ -89,6 +89,9 @@ These explicit conservative values are the production fallback for unresolved ca
 | video | fal | `bytedance/seedance-2.5/image-to-video` | `bytedance/seedance-2.5/image-to-video` | `seedance/image-to-video/2.5` | exact | research-needed |
 | video | fal | `bytedance/seedance-2.5/reference-to-video` | `bytedance/seedance-2.5/reference-to-video` | `seedance/reference-to-video/2.5` | exact | research-needed |
 | video | fal | `bytedance/seedance-2.5/text-to-video` | `bytedance/seedance-2.5/text-to-video` | `seedance/text-to-video/2.5` | exact | research-needed |
+| video | fal | `bytedance/seedance-2.6/image-to-video` | `bytedance/seedance-2.6/image-to-video` | `seedance/image-to-video/2.6` | exact | research-needed |
+| video | fal | `bytedance/seedance-2.6/reference-to-video` | `bytedance/seedance-2.6/reference-to-video` | `seedance/reference-to-video/2.6` | exact | research-needed |
+| video | fal | `bytedance/seedance-2.6/text-to-video` | `bytedance/seedance-2.6/text-to-video` | `seedance/text-to-video/2.6` | exact | research-needed |
 | video | fal | `fal-ai/bytedance/seedance/v1/pro/image-to-video` | `fal-ai/bytedance/seedance/v1/pro/image-to-video` | `seedance/image-to-video/1.0` | exact | research-needed |
 | video | fal | `fal-ai/bytedance/seedance/v1/pro/text-to-video` | `fal-ai/bytedance/seedance/v1/pro/text-to-video` | `seedance/text-to-video/1.0` | exact | research-needed |
 | video | fal | `fal-ai/kling-video/v2.5-turbo/pro/image-to-video` | `fal-ai/kling-video/v2.5-turbo/pro/image-to-video` | `kling/image-to-video/2.5-turbo-pro` | exact | research-needed |
@@ -112,6 +115,7 @@ These explicit conservative values are the production fallback for unresolved ca
 | video | runway | `ruby` | `runway/ruby` | `—` | defensive | research-needed |
 | video | runway | `seedance2` | `runway/seedance2` | `seedance/multimodal/2.0` | exact | research-needed |
 | video | runway | `seedance2_5` | `runway/seedance2_5` | `seedance/multimodal/2.5` | exact | research-needed |
+| video | runway | `seedance2_6` | `runway/seedance2_6` | `seedance/multimodal/2.6` | exact | research-needed |
 | video | runway | `seedance2_fast` | `runway/seedance2_fast` | `seedance/multimodal-fast/2.0` | exact | research-needed |
 | video | runway | `seedance2_mini` | `runway/seedance2_mini` | `seedance/multimodal-mini/2.0` | exact | research-needed |
 | video | runway | `veo3.1` | `runway/veo3.1` | `veo/multimodal/3.1` | exact | research-needed |
@@ -127,6 +131,7 @@ These explicit conservative values are the production fallback for unresolved ca
 - [fal Model Search API and endpoint OpenAPI schemas](https://fal.ai/docs/platform-apis/v1/models) — Free endpoint-id and OpenAPI lookups for the shipped fal registry plus MiniMax H3; no generation calls.
 - [fal Seedance 2.5 endpoint documentation](https://fal.ai/models/bytedance/seedance-2.5/reference-to-video) — Text, image and reference modes; reference counts and duration/resolution contracts.
 - [fal Seedance 2.5 production guidance](https://fal.ai/learn/devs/how-to-use-seedance-2-5) — Provider-published reliable subject/reference guidance, kept separate from hard API limits.
+- [fal Seedance 2.6 endpoint OpenAPI schemas](https://fal.ai/models/bytedance/seedance-2.6/reference-to-video) — Text, image and reference modes; reference counts and seconds, durations and resolutions. No Flash, US or draft endpoint.
 - [fal Bria video upscale endpoint schema](https://fal.ai/models/bria/video/increase-resolution/api) — Free live catalog, endpoint schema and published pricing lookups; no generation call.
 - [fal endpoint metadata: bytedance/seedance-2.0/image-to-video](https://api.fal.ai/v1/models?endpoint_id=bytedance%2Fseedance-2.0%2Fimage-to-video) — Free endpoint metadata lookup; no generation call.
 - [fal endpoint metadata: bytedance/seedance-2.0/reference-to-video](https://api.fal.ai/v1/models?endpoint_id=bytedance%2Fseedance-2.0%2Freference-to-video) — Free endpoint metadata lookup; no generation call.
@@ -134,6 +139,9 @@ These explicit conservative values are the production fallback for unresolved ca
 - [fal endpoint metadata: bytedance/seedance-2.5/image-to-video](https://api.fal.ai/v1/models?endpoint_id=bytedance%2Fseedance-2.5%2Fimage-to-video) — Free endpoint metadata lookup; no generation call.
 - [fal endpoint metadata: bytedance/seedance-2.5/reference-to-video](https://api.fal.ai/v1/models?endpoint_id=bytedance%2Fseedance-2.5%2Freference-to-video) — Free endpoint metadata lookup; no generation call.
 - [fal endpoint metadata: bytedance/seedance-2.5/text-to-video](https://api.fal.ai/v1/models?endpoint_id=bytedance%2Fseedance-2.5%2Ftext-to-video) — Free endpoint metadata lookup; no generation call.
+- [fal endpoint metadata: bytedance/seedance-2.6/image-to-video](https://api.fal.ai/v1/models?endpoint_id=bytedance%2Fseedance-2.6%2Fimage-to-video) — Free endpoint metadata lookup; no generation call.
+- [fal endpoint metadata: bytedance/seedance-2.6/reference-to-video](https://api.fal.ai/v1/models?endpoint_id=bytedance%2Fseedance-2.6%2Freference-to-video) — Free endpoint metadata lookup; no generation call.
+- [fal endpoint metadata: bytedance/seedance-2.6/text-to-video](https://api.fal.ai/v1/models?endpoint_id=bytedance%2Fseedance-2.6%2Ftext-to-video) — Free endpoint metadata lookup; no generation call.
 - [fal endpoint metadata: fal-ai/bytedance/seedance/v1/pro/image-to-video](https://api.fal.ai/v1/models?endpoint_id=fal-ai%2Fbytedance%2Fseedance%2Fv1%2Fpro%2Fimage-to-video) — Free endpoint metadata lookup; no generation call.
 - [fal endpoint metadata: fal-ai/bytedance/seedance/v1/pro/text-to-video](https://api.fal.ai/v1/models?endpoint_id=fal-ai%2Fbytedance%2Fseedance%2Fv1%2Fpro%2Ftext-to-video) — Free endpoint metadata lookup; no generation call.
 - [fal endpoint metadata: fal-ai/clarity-upscaler](https://api.fal.ai/v1/models?endpoint_id=fal-ai%2Fclarity-upscaler) — Free endpoint metadata lookup; no generation call.
@@ -172,6 +180,7 @@ These explicit conservative values are the production fallback for unresolved ca
 - [OpenAI GPT Image 2.5 image generation guide](https://developers.openai.com/api/docs/guides/image-generation) — Flare default routing, Sunburst precision routing, editing, identity preservation, and transparency.
 - [Runway Dev API changelog](https://docs.dev.runwayml.com/api-details/api_changelog/) — Version-specific limits for newly added Runway models.
 - [Runway Dev available models](https://docs.dev.runwayml.com/guides/models/) — Complete public Runway model inventory at the inventory date.
+- [Runway API OpenAPI schema](https://docs.dev.runwayml.com/openapi.json) — Seedance 2.6 text, image and video-to-video bodies, including extension; no generation call.
 - [World Labs API model inventory](https://docs.worldlabs.ai/api/models) — Complete public Marble model inventory at the inventory date.
 
 ## Unresolved inventory access

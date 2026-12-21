@@ -95,6 +95,11 @@ extension CostsConfig {
                 minDurationS: 4.0,
                 eurPerSecondByResolution: ["480p": 0.2205, "720p": 0.473]
             ),
+            "fal:bytedance/seedance-2.6/pro": ModelPricing(
+                eurPerSecond: 0.4882, maxDurationS: 30.0, defaultRatio: "16:9",
+                minDurationS: 4.0,
+                eurPerSecondByResolution: ["720p": 0.4882, "1080p": 1.2053, "4k": 1.944]
+            ),
         ],
         modelMap: ["SEEDANCE_2_0": "seedance2"],
         defaults: [
@@ -140,6 +145,15 @@ extension CostsConfig {
             eur_per_second_by_resolution:
               480p: 0.2205
               720p: 0.473
+          "fal:bytedance/seedance-2.6/pro":
+            eur_per_second: 0.4882
+            max_duration_s: 30.0
+            default_ratio: "16:9"
+            min_duration_s: 4.0
+            eur_per_second_by_resolution:
+              720p: 0.4882
+              1080p: 1.2053
+              4k: 1.944
         model_map:
           SEEDANCE_2_0: seedance2
         defaults:

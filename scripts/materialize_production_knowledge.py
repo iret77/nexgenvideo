@@ -234,16 +234,19 @@ def materialize():
 
 
 # ---------------------------------------------------------------------------
-# ai-film-production 3.6.0: a separate, versioned resource set. The 3.1.1 output above stays
+# ai-film-production 3.6.0 and 3.8.2: separate, versioned resource sets. The 3.1.1 output above stays
 # byte-identical; projects without a knowledge pin keep it. This path only reads the corpus.
 # ---------------------------------------------------------------------------
 
-SOURCE_360 = ROOT / "docs/production-knowledge/ai-film-production-3.6"
-DESTINATION_360 = DESTINATION / "versions/3.6.0"
+# Every file of the supplied archive (SHA256 in the corpus inventory) has the same Git blob IDs as
+# the upstream tag of the public source repository, which points at the commit named here.
+REVISIONS = {
+    "3.6.0": {"source": ROOT / "docs/production-knowledge/ai-film-production-3.6",
+              "commit": "46a02f2038df1944ff58ff435fb406010f76b3e8"},
+    "3.8.2": {"source": ROOT / "docs/production-knowledge/ai-film-production-3.8",
+              "commit": "d2b403dd01d8ebe5d51b25cffb836dbc404aa806"},
+}
 VERSION_360 = "3.6.0"
-# All 22 files of the supplied archive (SHA256 in SOURCE_360/inventory.json) have the same Git blob
-# IDs as tag v3.6.0 of the public source repository, which points at this commit.
-UPSTREAM_COMMIT_360 = "46a02f2038df1944ff58ff435fb406010f76b3e8"
 RUNBOOK_PHASES_BY_NUMBER = {
     "W1": PHASES,
     "W2": ["production_design", "bible", "frames", "generic"],
@@ -274,22 +277,33 @@ def runbook_phases_360(section, contract_id):
     return CONTRACT_PHASES_360[contract_id]
 
 
-def materialize_360():
-    inventory = json.loads((SOURCE_360 / "inventory.json").read_text())
-    if inventory["sourceVersion"] != VERSION_360:
+def materialize_revision(version):
+    source = REVISIONS[version]["source"]
+    destination = DESTINATION / "versions" / version
+    upstream_commit = REVISIONS[version]["commit"]
+    inventory = json.loads((source / "inventory.json").read_text())
+    if inventory["sourceVersion"] != version:
         raise ValueError("Unexpected corpus version: " + inventory["sourceVersion"])
-    contracts = {item["id"]: item for item in json.loads((SOURCE_360 / "application-contracts.json").read_text())}
-    precedence = json.loads((SOURCE_360 / "precedence.json").read_text())
+    contracts = {item["id"]: item for item in json.loads((source / "application-contracts.json").read_text())}
+    precedence = json.loads((source / "precedence.json").read_text())
     adaptation = "\n".join(item["id"] + ": " + item["ngvApplication"] for item in precedence["overrides"])
-    chapters = {Path(item["output"]).stem: json.loads((SOURCE_360 / item["output"]).read_text())
+    chapters = {Path(item["output"]).stem: json.loads((source / item["output"]).read_text())
                 for item in inventory["files"]}
     entry_locations = {section["id"]: "film-production-" + chapter + "/" + section["id"]
                        for chapter, sections in chapters.items() for section in sections}
     provenance_base = {"sourceURL": "https://github.com/iret77/ai-film-production",
-                       "sourceCommit": UPSTREAM_COMMIT_360}
+                       "sourceCommit": upstream_commit}
     license_value = {"spdxIdentifier": "MIT", "copyrightNotice": "Copyright (c) 2026 iret77",
-                     "sourceURL": "https://github.com/iret77/ai-film-production/blob/" + UPSTREAM_COMMIT_360 + "/LICENSE"}
-    (DESTINATION_360 / "libraries").mkdir(parents=True, exist_ok=True)
+                     "sourceURL": "https://github.com/iret77/ai-film-production/blob/" + upstream_commit + "/LICENSE"}
+    (destination / "libraries").mkdir(parents=True, exist_ok=True)
+
+    def write_library(library):
+        relative = "libraries/" + library["id"] + ".json"
+        data = encoded(library)
+        (destination / relative).write_bytes(data)
+        return {"kind": "library", "id": library["id"], "version": library["version"],
+                "path": relative, "sha256": hashlib.sha256(data).hexdigest()}
+
     resources = []
     for source_file in inventory["files"]:
         chapter = Path(source_file["output"]).stem
@@ -315,15 +329,15 @@ def materialize_360():
             })
         contract_ids = sorted({section["applicationContract"] for section in chapters[chapter]})
         library = {
-            "schemaVersion": "creative-library.v1", "id": library_id, "version": VERSION_360,
+            "schemaVersion": "creative-library.v1", "id": library_id, "version": version,
             "applicability": {"packIDs": [], "phases": sorted({phase for entry in entries for phase in entry["applicability"]["phases"]}), "intentTags": ordered_unique([chapter] + contract_ids), "activeProfileIDs": []},
             "entries": entries,
             "provenance": dict(provenance_base, sourceSections=[source_file["sourcePath"]],
                                adaptation="Complete source sections. Apply these NGV adaptations before source imperatives:\n" + adaptation),
             "license": license_value,
         }
-        resources.append(write_library_360(library))
-    recipes = json.loads((SOURCE_360 / "blueprints.json").read_text())
+        resources.append(write_library(library))
+    recipes = json.loads((source / "blueprints.json").read_text())
     director_sections = {section["id"]: section for section in chapters["director-recipes"]}
     selection_procedure = "".join(director_sections[item]["contentMarkdown"] for item in SELECTION_SECTIONS_360).rstrip()
     harmony = director_sections[HARMONY_SECTION_360]["contentMarkdown"].rstrip()
@@ -344,7 +358,7 @@ def materialize_360():
             "incompatibilities": ["Do not claim sequence criteria from a still or replace the Musicvideo master song with the recipe's score suggestions."],
         })
     blueprint_library = {
-        "schemaVersion": "creative-library.v1", "id": "film-production-blueprints", "version": VERSION_360,
+        "schemaVersion": "creative-library.v1", "id": "film-production-blueprints", "version": version,
         "applicability": {"packIDs": [], "phases": CONTRACT_PHASES["blueprints"], "intentTags": ["style", "director", "cinematography", "blueprints"], "activeProfileIDs": []},
         "entries": blueprint_entries,
         "provenance": dict(provenance_base,
@@ -352,25 +366,18 @@ def materialize_360():
                            adaptation="Complete named recipes with separately retrieved governing selection and synthesis rules.\n" + adaptation),
         "license": license_value,
     }
-    resources.append(write_library_360(blueprint_library))
+    resources.append(write_library(blueprint_library))
     manifest = {"schemaVersion": "production-knowledge-manifest.v1",
                 "resources": sorted(resources, key=lambda item: item["id"])}
-    (DESTINATION_360 / "manifest.json").write_bytes(encoded(manifest))
-
-
-def write_library_360(library):
-    relative = "libraries/" + library["id"] + ".json"
-    data = encoded(library)
-    (DESTINATION_360 / relative).write_bytes(data)
-    return {"kind": "library", "id": library["id"], "version": library["version"],
-            "path": relative, "sha256": hashlib.sha256(data).hexdigest()}
+    (destination / "manifest.json").write_bytes(encoded(manifest))
 
 
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--version", choices=["3.1.1", VERSION_360], default="3.1.1")
-    if parser.parse_args().version == VERSION_360:
-        materialize_360()
+    parser.add_argument("--version", choices=["3.1.1", *REVISIONS], default="3.1.1")
+    chosen = parser.parse_args().version
+    if chosen in REVISIONS:
+        materialize_revision(chosen)
     else:
         materialize()

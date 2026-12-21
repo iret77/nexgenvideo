@@ -14,6 +14,8 @@ struct ProductionRenderabilityTests {
         #expect(ProductionVideoModelFamilyV1.classify("gemini-omni-1.2-flash") == .geminiOmni)
         #expect(ProductionVideoModelFamilyV1.classify("bytedance/omnihuman gemini") == .other)
         #expect(ProductionVideoModelFamilyV1.classify("bytedance/seedance-2.5/reference-to-video") == .seedance25)
+        #expect(ProductionVideoModelFamilyV1.classify("bytedance/seedance-2.6/reference-to-video") == .seedance25)
+        #expect(ProductionVideoModelFamilyV1.classify("seedance_2_6_flash") == .seedance25)
         #expect(ProductionVideoModelFamilyV1.classify("minimax-h3") == .minimaxH3)
     }
 

@@ -74,7 +74,8 @@ enum ProductionPlanningAcceptanceFixture {
                            beforeBriefApproval: (@MainActor (Context) async throws -> Void)? = nil,
                            documentFixture: Bool = false,
                            beforeTreatmentApproval: (@MainActor (Context) async throws -> Void)? = nil,
-                           stopBeforeTreatment: Bool = false) async throws -> Context {
+                           stopBeforeTreatment: Bool = false,
+                           knowledge: ProductionKnowledgeRevisionV1? = nil) async throws -> Context {
         diagnosticStage("makeScript.enter")
         let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("Production planning \(UUID().uuidString).ngv")
@@ -100,6 +101,7 @@ enum ProductionPlanningAcceptanceFixture {
             diagnosticStage("startup.workflow-state.before")
             try startWorkflowWithoutVerificationModal(dataRoot: root)
             diagnosticStage("startup.workflow-state.after")
+            if let knowledge { try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: root, revision: knowledge) }
         } catch {
             diagnosticStage("startup.failed", error: error)
             throw error
@@ -349,8 +351,9 @@ enum ProductionPlanningAcceptanceFixture {
     }
 
     static func makePromotion(withLookObligation: Bool = false, agentService: AgentService? = nil,
-                              presentation: Presentation = .nativeWindow) async throws -> Context {
-        let context = try await makeScript(agentService: agentService, presentation: presentation)
+                              presentation: Presentation = .nativeWindow,
+                              knowledge: ProductionKnowledgeRevisionV1? = nil) async throws -> Context {
+        let context = try await makeScript(agentService: agentService, presentation: presentation, knowledge: knowledge)
         var ready = false
         defer { if !ready { context.document.close() } }
         try await approve("script", in: context)
@@ -408,7 +411,7 @@ enum ProductionPlanningAcceptanceFixture {
                 coreInputs: .init(), referenceDemands: demands, selectedModelID: nil, selectedOffering: nil)
         }
         let proposal = PipelineProductionPlanWriter.Proposal(expectedDraftFingerprint: preparation.draft.sha256,
-            expectedAssetGraphFingerprint: preparation.graph.sha256, shots: shots)
+            expectedAssetGraphFingerprint: preparation.graph.sha256, shots: shots, sceneContinuity: try sceneContinuity(in: context))
         try await run("write_shotlist", args: ["origin": "agentProposal", "proposal": try object(proposal)], in: context)
         ready = true
         return context
@@ -503,7 +506,36 @@ enum ProductionPlanningAcceptanceFixture {
                 coreInputs: nil, referenceDemands: [], selectedModelID: nil, selectedOffering: nil)
         }
         return PipelineProductionPlanWriter.Proposal(expectedDraftFingerprint: prepared.draft.sha256,
-            expectedAssetGraphFingerprint: prepared.graph.sha256, shots: shots, musicvideoPlan: musicvideoPlan)
+            expectedAssetGraphFingerprint: prepared.graph.sha256, shots: shots, musicvideoPlan: musicvideoPlan,
+            sceneContinuity: try sceneContinuity(in: context))
+    }
+
+    /// A complete continuity plan in which every cut changes the camera angle; nil where the pinned knowledge has none
+    /// or every shot is imported.
+    static func sceneContinuity(in context: Context) throws -> SceneContinuityDraftV1? {
+        guard try ProductionKnowledgePinStoreV1.revision(dataRoot: context.dataRoot).appliesEvidenceDoctrine else { return nil }
+        let board = try PlanningWriterIO.storyboard(dataRoot: context.dataRoot)
+        let intents = try ProductionPlanningStoreV1.readShotPlanning(dataRoot: context.dataRoot, storyboard: board).shots
+        guard intents.contains(where: { $0.sourceMode != .imported }) else { return nil }
+        let steps = Dictionary(uniqueKeysWithValues: board.storyboard.steps.map { ($0.id, $0) })
+        var order: [String] = []
+        var lines: [String: [SceneShotContinuityV1]] = [:]
+        for (index, planned) in board.timing.shots.enumerated() {
+            guard let scene = steps[planned.primaryStepID]?.sceneID else { throw GateBlocked("The fixture lost a canonical story step.") }
+            if lines[scene] == nil { order.append(scene) }
+            lines[scene, default: []].append(.init(shotID: planned.id, framingSize: .wide,
+                cameraPosition: "Mark \(index + 1) in front of the pale wall, looking toward it.", background: "The pale wall."))
+        }
+        let scenes = order.map { scene in
+            SceneContinuityV1(sceneID: scene, groundPlan: "A pale wall closes the room. The shape moves along it, the camera marks lie in front of it.",
+                timeAndLight: "Midday, soft light from the left.", shots: lines[scene] ?? [])
+        }
+        let boundaries = zip(intents, intents.dropFirst()).map { outgoing, incoming -> SceneBoundaryV1 in
+            let continues = incoming.chainKind != .none && incoming.predecessorShotID == outgoing.shotID
+            return .init(outgoingShotID: outgoing.shotID, incomingShotID: incoming.shotID, kind: continues ? .continuation : .cut,
+                changesCameraAngle: !continues, handover: "The shape keeps its colour and direction and starts its next move.")
+        }
+        return .init(scenes: scenes, boundaries: boundaries)
     }
 
     static func prepareImportedSanity(in context: Context) async throws {
@@ -530,9 +562,10 @@ enum ProductionPlanningAcceptanceFixture {
 
     static func makeImportedAssembly(agentService: AgentService? = nil,
         presentation: Presentation = .nativeWindow,
+        knowledge: ProductionKnowledgeRevisionV1? = nil,
         beforeRenderReview: (@MainActor (Context) async throws -> Void)? = nil) async throws -> Context {
         diagnosticStage("makeImportedAssembly.enter")
-        let context = try await makeScript(agentService: agentService, presentation: presentation)
+        let context = try await makeScript(agentService: agentService, presentation: presentation, knowledge: knowledge)
         diagnosticStage("makeImportedAssembly.script-returned")
         var ready = false
         defer {

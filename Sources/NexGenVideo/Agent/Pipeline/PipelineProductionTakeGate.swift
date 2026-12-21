@@ -48,7 +48,7 @@ enum PipelineProductionTakeGate {
     static func requireDraftToFinal(input: GenerationInput, dataRoot: URL, revision: ProductionKnowledgeRevisionV1) throws {
         guard let draftTakeID = input.draftTakeID else { return }
         guard revision.appliesProductionTakeDoctrine else {
-            throw ToolError("Draft→Final is a production take of knowledge 3.6.0; this project is pinned to \(revision.rawValue).")
+            throw ToolError("Draft→Final is a production take of knowledge 3.6.0 or later; this project is pinned to \(revision.rawValue).")
         }
         guard let capabilities = input.productionRouting?.offeringCapabilities, capabilities.offersDraftToFinal,
               let draftToFinal = capabilities.draftToFinal else {

@@ -92,7 +92,7 @@ struct ProductionTechniqueDecisionTests {
     private func expectedCompilerInputs(technique: String?) throws -> String {
         var hashes = [PipelineLayout.ledgerFile: "absent", PipelineLayout.briefFile: "absent"]
         if let technique {
-            hashes["production-technique.json"] = FileDigest.sha256(of: Data("production-technique/v1|3.6.0|\(technique)".utf8))
+            hashes["production-technique.json"] = FileDigest.sha256(of: Data("production-technique/v1|3.8.2|\(technique)".utf8))
         }
         return FileDigest.sha256(of: try GenerationPackageV1.canonicalData(CompilerInputs(
             compositionPolicy: "approved-artifacts/v2", artifactHashes: hashes, directives: [], locked: [])))

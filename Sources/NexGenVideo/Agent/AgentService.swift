@@ -863,6 +863,7 @@ final class AgentService {
                 answered.selectedOptionIDs = selectedOptionIDs
                 try editor.pipelineAgentHarness.recordPhaseAnswer(dialog, result: answered, editor: editor)
                 try editor.pipelineAgentHarness.recordTechniqueDecision(dialog, editor: editor)
+                try editor.pipelineAgentHarness.recordScenePlanWaiver(dialog, result: answered, editor: editor)
             } catch {
                 dialogSubmissionError = error.localizedDescription
                 return
@@ -2392,9 +2393,11 @@ final class AgentService {
                       prepared.generationPackage != nil else { return }
                 selected = prepared
             }
-            // The grant may have ended while this task waited; then the card decides.
+            // The grant may have ended, or be older than a refusal of this shot or request; then the card decides.
             guard self.pendingSpendApproval?.id == approvalID,
-                  editor.phaseSpendApproval.isActive(grant, editor: editor) else { return }
+                  editor.phaseSpendApproval.isActive(grant, editor: editor),
+                  ProviderRefusalLog.permitsAutomaticStart(of: [selected.generationPackage].compactMap { $0?.refusalScope() },
+                      approvedAt: grant.grantedAt, home: editor.workingRoot) else { return }
             await self.approveSpendRecordingPhaseRun(selected, approvalID: approvalID, editor: editor,
                 recordSelection: false)
         }

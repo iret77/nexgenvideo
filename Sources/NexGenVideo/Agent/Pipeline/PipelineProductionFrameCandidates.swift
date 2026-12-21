@@ -27,6 +27,8 @@ enum PipelineProductionFrameCandidates {
         let id: String
         let candidate: Candidate
         let unavailable: String?
+        /// The still has no audit yet, so it cannot be chosen (knowledge 3.8.2 on).
+        let awaitsAudit: Bool
     }
 
     struct Snapshot: Sendable {
@@ -269,6 +271,7 @@ enum PipelineProductionFrameCandidates {
             guard let root = DataRootResolver.dataRoot(of: home) else { throw changed() }
             let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
             let hash = FileDigest.sha256(of: try PlanningWriterIO.json(projection))
+            let needsAudit = try ProductionKnowledgePinStoreV1.revision(dataRoot: root).appliesEvidenceDoctrine
             return try projection.shots.flatMap { shot in
                 try projection.requiredFrameRoles(for: shot.id).map { role in
                     let index = try load(shotID: shot.id, role: role, project: projection.header.projectID, dataRoot: root)
@@ -280,7 +283,8 @@ enum PipelineProductionFrameCandidates {
                                 projection: projection, dataRoot: root)
                             failure = nil
                         } catch { failure = error.localizedDescription }
-                        return Item(id: ref.id, candidate: value, unavailable: failure)
+                        let awaitsAudit = try needsAudit && !PipelineFrameCandidateAudit.isRecorded(value, dataRoot: root)
+                        return Item(id: ref.id, candidate: value, unavailable: failure, awaitsAudit: awaitsAudit)
                     }
                     return Snapshot(home: home, index: index, projectionSHA256: hash, items: items)
                 }
@@ -299,7 +303,10 @@ enum PipelineProductionFrameCandidates {
             var updated = index
             updated.active = candidateID
             updated.decisions.append(Decision(candidateID: candidateID, recordedAt: currentTimestamp()))
-            let files = try archive(value, index: &updated, dataRoot: access.dataRoot)
+            var files = try archive(value, index: &updated, dataRoot: access.dataRoot)
+            if try ProductionKnowledgePinStoreV1.revision(dataRoot: access.dataRoot).appliesEvidenceDoctrine {
+                files.append(try PipelineFrameCandidateAudit.selected(value, dataRoot: access.dataRoot))
+            }
             try PipelineProductionFramesWriter.publish(candidate: value, files: files, access: access)
         }
     }

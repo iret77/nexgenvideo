@@ -317,8 +317,9 @@ enum ToolDefinitions {
                             "storyboard_mode",
                             "storyboard_input",
                             "production_technique",
+                            "scene_plan_waiver",
                         ],
-                        "description": "Declares a phase-owned bounded decision. Required for Audio Analysis decisions, the initial Treatment path choice, the Treatment story-variant choice after record_story_variants, the initial Storyboard creation-mode choice, the single Storyboard text intake after user_supplied, and the prompting technique choice when the phase context asks for it.",
+                        "description": "Declares a phase-owned bounded decision. Required for Audio Analysis decisions, the initial Treatment path choice, the Treatment story-variant choice after record_story_variants, the initial Storyboard creation-mode choice, the single Storyboard text intake after user_supplied, the prompting technique choice when the phase context asks for it, and the scene plan waiver after the director asked to skip a scene's continuity plan.",
                     ],
                     "textField": [
                         "type": "object",
@@ -500,7 +501,7 @@ enum ToolDefinitions {
                     "steering": [
                         "type": "array",
                         "maxItems": PromptSteeringAxisV1.allCases.count,
-                        "description": "Video prompts in projects on production knowledge 3.6.0 only. The prompt states the approved action, scene, blocking and end state; camera, continuity locks, match-action cue and rescue cut are model-owned axes, stated only when listed here with a recorded reason. One entry per axis. A planned shot takes each steered value from its plan. A free compile (shotId \"none\") steers only the camera, with the camera line in `camera`; Veo writes a camera line in every prompt, so a free Veo compile needs this entry. Rejected for older projects, which state every plan directive.",
+                        "description": "Video prompts in projects on production knowledge 3.6.0 or later only. The prompt states the approved action, scene, blocking and end state; camera, continuity locks, match-action cue and rescue cut are model-owned axes, stated only when listed here with a recorded reason. One entry per axis. A planned shot takes each steered value from its plan. A free compile (shotId \"none\") steers only the camera, with the camera line in `camera`; Veo writes a camera line in every prompt, so a free Veo compile needs this entry. Rejected for older projects, which state every plan directive.",
                         "items": [
                             "type": "object",
                             "additionalProperties": false,
@@ -516,7 +517,7 @@ enum ToolDefinitions {
                     "techniqueCandidate": [
                         "type": "string",
                         "enum": ProductionTechniqueV1.allCases.map(\.rawValue),
-                        "description": "Video only, production knowledge 3.6.0, while the project's prompting technique is ASSUMED: compile this prompt in a candidate technique (A Caption Spine, B block structure, C Master Style Block) for the director's draft-batch test, one batch per candidate with the same references. The compile records its candidate origin and never counts as a production compile.",
+                        "description": "Video only, production knowledge 3.6.0 or later, while the project's prompting technique is ASSUMED: compile this prompt in a candidate technique (A Caption Spine, B block structure, C Master Style Block) for the director's draft-batch test, one batch per candidate with the same references. The compile records its candidate origin and never counts as a production compile.",
                     ],
                 ],
                 required: ["intent", "model", "shotId"]
@@ -996,7 +997,7 @@ enum ToolDefinitions {
                     "referenceVideoMediaRefs": ["type": "array", "items": ["type": "string"], "description": "Media asset IDs of video references. See the selected runnable offering in list_models for its exact maximum and combined-duration limit."],
                     "referenceAudioMediaRefs": ["type": "array", "items": ["type": "string"], "description": "Media asset IDs of audio references. See the selected runnable offering in list_models for its exact maximum and combined-duration limit."],
                     "folderId": ["type": "string", "description": "Optional. Folder id (from list_folders or create_folder) to place the result in. Omit for the project root."],
-                    "draftTakeId": ["type": "string", "description": "Optional, final phase of a project on knowledge 3.6.0 only. The draft_take_id that get_render_manifest reports under production_take draft_to_final: renders that approved draft roll as its final (Draft→Final) at a final resolution. Prompt, references, duration and aspect ratio must equal the draft's. Omit for every other generation."],
+                    "draftTakeId": ["type": "string", "description": "Optional, final phase of a project on knowledge 3.6.0 or later only. The draft_take_id that get_render_manifest reports under production_take draft_to_final: renders that approved draft roll as its final (Draft→Final) at a final resolution. Prompt, references, duration and aspect ratio must equal the draft's. Omit for every other generation."],
                 ],
                 required: ["prompt", "shotId"]
             )
@@ -1043,7 +1044,7 @@ enum ToolDefinitions {
                     "lyrics": ["type": "string", "description": "MiniMax Music only. Lyrics with optional [Verse]/[Chorus] section tags. If omitted and instrumental=false, MiniMax auto-writes lyrics from the prompt."],
                     "styleInstructions": ["type": "string", "description": "Gemini TTS only. Optional delivery instructions (e.g. 'warm and slow', 'British accent')."],
                     "voiceStability": ["type": "number", "description": "ElevenLabs TTS only, on the ElevenLabs API. A performance control, not a quality setting: lower values give a more expressive, varied delivery, higher values keep it closer to a fixed baseline. The value is the director's: set it in the direction of the performance the director wants for this character or line (voice profile, script note, or one question), name it in your crew choices and reuse it for that voice across scenes. Omit it to keep the voice's stored settings."],
-                    "voiceCharacterId": ["type": "string", "description": "ElevenLabs TTS only, projects on knowledge 3.6.0. The Bible character who speaks this line. With voiceStability, the value (and voice) is recorded in that character's voice profile, bible/voice-profiles.v1.json; without it, the recorded stability applies, and the recorded voice when 'voice' is omitted, so the voice keeps its performance across scenes. Restate voiceStability only when the director changes the performance."],
+                    "voiceCharacterId": ["type": "string", "description": "ElevenLabs TTS only, projects on knowledge 3.6.0 or later. The Bible character who speaks this line. With voiceStability, the value (and voice) is recorded in that character's voice profile, bible/voice-profiles.v1.json; without it, the recorded stability applies, and the recorded voice when 'voice' is omitted, so the voice keeps its performance across scenes. Restate voiceStability only when the director changes the performance."],
                     "instrumental": ["type": "boolean", "description": "Music models only. true = no vocals when the selected model supports it. Defaults to false."],
                     "duration": ["type": "integer", "minimum": 1, "maximum": ToolIntegerArgument.maximumFrame, "description": "Length in seconds. ElevenLabs Music: 3–600. Sonilo text-to-music: up to 600. For a video source, defaults to the span/clip length. Ignored by TTS, MiniMax, and Lyria 3 Pro."],
                     "videoSourceStartFrame": ["type": "integer", "minimum": 0, "maximum": ToolIntegerArgument.maximumFrame, "description": "Video-to-audio models only. Start frame (timeline) of a span to render and score — pair with videoSourceEndFrame. Use get_timeline for frame numbers; for the whole timeline use 0 to the timeline's end frame."],
@@ -1570,7 +1571,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .writeShotlist,
-            description: "Write the next validated Shot List and its execution plan as one transaction. For Production v2, supply `origin` and `proposal` with `expectedDraftFingerprint`, `expectedAssetGraphFingerprint`, and `shots`; Music Video also requires `proposal.musicvideoPlan`. Each proposal shot uses `execution`, `sourceInTicks`, and `referenceDemands`, with `coreInputs` where required by the approved draft. The host derives source input ranges from the approved draft or its resolved source obligation: omit `sourceInputRange` for imported and unsourced shots; for AI-enhanced shots omit it or echo the exact projected range. A missing approved source range must be resolved in the draft before promotion, not supplied through this proposal. Its generation requirements belong in `execution.generation_requirement`. For legacy pipelines, supply root-level `shots`, matching `execution_shots`, and any activated `spatial_plan`; Music Video requires `musicvideo_plan`. Legacy reference bindings use `reference_demands` and `core_inputs`. The host validates the proposal against the current approved draft and assets, derives project metadata, hashes and provenance, and publishes only a complete valid plan. Generated and AI-enhanced shots carry generation requirements; imported shots keep directorial execution semantics without generation requirements. Read get_project_state.execution_input_contract and list_models.production_routes before authoring execution: bind required references, core inputs and generation_requirement.mode_ids to one activated route within its input limits. Every optional demand must also use an offered slot and mode. Entity kinds (location, character, prop) are not semantic_job_id values. Resolve validation errors from these host contracts; never guess internal identifiers or ask the user to supply them.",
+            description: "Write the next validated Shot List and its execution plan as one transaction. For Production v2, supply `origin` and `proposal` with `expectedDraftFingerprint`, `expectedAssetGraphFingerprint`, and `shots`; Music Video also requires `proposal.musicvideoPlan`, and production knowledge 3.8.2 requires `proposal.sceneContinuity`. Each proposal shot uses `execution`, `sourceInTicks`, and `referenceDemands`, with `coreInputs` where required by the approved draft. The host derives source input ranges from the approved draft or its resolved source obligation: omit `sourceInputRange` for imported and unsourced shots; for AI-enhanced shots omit it or echo the exact projected range. A missing approved source range must be resolved in the draft before promotion, not supplied through this proposal. Its generation requirements belong in `execution.generation_requirement`. For legacy pipelines, supply root-level `shots`, matching `execution_shots`, and any activated `spatial_plan`; Music Video requires `musicvideo_plan`. Legacy reference bindings use `reference_demands` and `core_inputs`. The host validates the proposal against the current approved draft and assets, derives project metadata, hashes and provenance, and publishes only a complete valid plan. Generated and AI-enhanced shots carry generation requirements; imported shots keep directorial execution semantics without generation requirements. Read get_project_state.execution_input_contract and list_models.production_routes before authoring execution: bind required references, core inputs and generation_requirement.mode_ids to one activated route within its input limits. Every optional demand must also use an offered slot and mode. Entity kinds (location, character, prop) are not semantic_job_id values. Resolve validation errors from these host contracts; never guess internal identifiers or ask the user to supply them.",
             inputSchema: shotlistWriteSchema
         ),
         AgentTool(
@@ -1750,7 +1751,7 @@ enum ToolDefinitions {
             description: "Record a vision-audit verdict for a rendered keyframe and get the routing decision. WRITES.\n\nCall this AFTER record_render for a keyframe and BEFORE surfacing it to the user: inspect the rendered image against the shot spec (framing, character count, gaze, blocking at t=0, forbidden elements, visible zones, proportion anchor) and report one status per audit point. The result's `verdict` routes deterministically — APPROVE (clean) → surface for approval; RERENDER (blocking, budget left) → repair the owning artifact when the patch identifies a spec defect, otherwise recompile the unchanged current shot and rerender; USER_DECIDES (minor, or blocking with budget spent) → surface the findings and let the user decide. Never inject the patch into a provider prompt and never exceed 2 auto re-renders per shot+role.\n\nYou judge; the machine measures. Supply only `status`/`observed`/`note` per check plus `overall`, `auditor`, and (when blocking) `auto_rerender_patch`. The executor fills `render_sha256`, `generated`, each `expected` (from the shot spec), and the `auto_rerender_attempt` counter — values you pass for those are ignored. All 10 standard check keys are required; extra keys are allowed. Strictly validated: `overall` must match the worst check status (a blocking check with a non-blocking overall is rejected), `pending` is never a valid end state — fix and re-call on any violation. `project_dir` is the `pipeline/` data root; omit to use the open project.",
             inputSchema: objectSchema(
                 properties: [
-                    "observation_receipt": ["type": "string", "description": "Receipt returned with the current image by inspect_media. Required when the project has a selected production style."],
+                    "observation_receipt": ["type": "string", "description": "Receipt returned with the current image by inspect_media. Required when the project has a selected production style or runs on production knowledge 3.8.2 or later."],
                     "project_dir": projectDirProperty,
                     "shot_id": ["type": "string", "description": "The audited shot id."],
                     "role": ["type": "string", "enum": ["start", "end"], "description": "Keyframe role (default \"start\")."],
@@ -1760,7 +1761,7 @@ enum ToolDefinitions {
                         "description": "Aggregate verdict — must match the worst check status.",
                     ],
                     "auto_rerender_patch": ["type": "string", "description": "STRICT/MUST/NOT correction instructions for the next re-render; set when overall=blocking."],
-                    "path": ["type": "string", "description": "Explicit image path (project-home-relative or absolute) to audit — only needed when the frame isn't in the frames manifest yet."],
+                    "path": ["type": "string", "description": "Explicit image path (project-home-relative or absolute) to audit — only needed when the frame isn't in the frames manifest yet, or for a recorded candidate that is not the current frame: pass the output of record_render."],
                     "checks": frameAuditChecksSchema,
                 ],
                 required: ["shot_id", "auditor", "overall", "checks"]
@@ -1774,6 +1775,7 @@ enum ToolDefinitions {
                     "project_dir": projectDirProperty,
                     "shot_id": ["type": "string", "description": "The shot id."],
                     "role": ["type": "string", "enum": ["start", "end"], "description": "Keyframe role (default \"start\")."],
+                    "path": ["type": "string", "description": "Production knowledge 3.8.2 or later: output of record_render, to read the expectations and audit of that exact candidate instead of the current frame."],
                 ],
                 required: ["shot_id"]
             )

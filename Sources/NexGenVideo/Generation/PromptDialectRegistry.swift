@@ -17,7 +17,7 @@ enum PromptDialectRegistry {
             .lowercased()
         if identity.contains("seedance") {
             return VideoPromptDialectV1(
-                id: identity.contains("2.5") ? "seedance-2.5" : "seedance",
+                id: isSeedance26(identity) ? "seedance-2.6" : identity.contains("2.5") ? "seedance-2.5" : "seedance",
                 version: 1,
                 family: .seedance,
                 evidence: "ai-film-production/video-prompting ch.12,14"
@@ -87,6 +87,12 @@ enum PromptDialectRegistry {
             family: .generic,
             evidence: "No model-specific prompt guide verified; generic structured prompt"
         )
+    }
+
+    /// Seedance 2.6 ids and labels: `bytedance/seedance-2.6/...`, `seedance_2_6_flash`, `seedance2_6`.
+    /// It has no prompt guide of its own and compiles on the 2.5 guide (video-prompting ch. 14b).
+    static func isSeedance26(_ identity: String) -> Bool {
+        identity.range(of: #"seedance[-_ ]?2[._-]6(?!\d)"#, options: .regularExpression) != nil
     }
 
     /// Kling 4.x ids and labels: `kling/v4/...`, `kling-video/v4...`, `kling_4_0`, "Kling 4.0".

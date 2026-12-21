@@ -84,6 +84,7 @@ enum HostProductionPhaseGate {
         case "shotlist":
             let projection = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot)
             _ = try PipelineShotPlanningPromotionStore.requireCurrent(projection: projection, dataRoot: dataRoot)
+            try SceneContinuityPlanStoreV1.requireCurrent(projection: projection, dataRoot: dataRoot)
         case "render_review":
             guard let review = try PipelineRenderReviewWriter.loadIfPresent(dataRoot: dataRoot) else {
                 throw GateBlocked("Review the actual compiled production inputs before rendering.")

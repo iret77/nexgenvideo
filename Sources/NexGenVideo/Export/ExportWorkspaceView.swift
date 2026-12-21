@@ -7,6 +7,7 @@ struct ExportWorkspaceView: View {
     @State private var queue = ExportQueue.shared
     @State private var selectedID: String?
     @State private var attempt: DeliveryAttemptV1?
+    @State private var isFinal = false
     @State private var artwork: ExportArtworkSnapshot?
     @State private var posterImage: NSImage?
     @State private var currentTimelineSHA256: String?
@@ -20,6 +21,12 @@ struct ExportWorkspaceView: View {
     private var selected: ExportJob? { jobs.first { $0.id == selectedID } ?? jobs.first }
     private var evidenceKey: String {
         "\(editor.openWorkingCopyKey ?? "closed")/\(selected?.id ?? "none")/\(selected?.status.rawValue ?? "none")/\(verificationRevision)"
+    }
+
+    private var showsCurrentCut: Bool { attempt.map { $0.finishedTimelineSHA256 == currentTimelineSHA256 } ?? false }
+    /// Changes with the shown export, the cut, the production state and every newly recorded film review.
+    private var finalKey: String {
+        "\(attempt?.id ?? "none")/\(showsCurrentCut)/\(editor.engineStateRevision)/\(editor.productionSequenceReviewDraft.recordings)"
     }
 
     var body: some View {
@@ -62,6 +69,7 @@ struct ExportWorkspaceView: View {
             currentTimelineSHA256 = try? ExportArtwork.timelineHash(editor.timeline)
         }
         .task(id: evidenceKey) { await loadEvidence() }
+        .task(id: finalKey) { await checkFinal() }
     }
 
     private var filmSummary: some View {
@@ -154,6 +162,10 @@ struct ExportWorkspaceView: View {
             Text("Verified output")
                 .reviewAcceptanceProbe("export.qc.job", text: attempt.id).fontWeight(AppTheme.FontWeight.semibold)
                 .reviewAcceptanceProbe("export.qc", text: qc.passed ? "passed" : "failed")
+            if isFinal, showsCurrentCut {
+                Text("Final").fontWeight(AppTheme.FontWeight.medium)
+                    .reviewAcceptanceProbe("export.final", text: attempt.id)
+            }
             Text("\(qc.width) × \(qc.height) · \(qc.fpsNumerator)/\(qc.fpsDenominator) fps · \(qc.videoCodec)")
             Text("Duration: \(Double(qc.durationValue) / Double(max(1, qc.durationTimescale)), format: .number.precision(.fractionLength(2))) s")
             Text(qc.audioCodec.map { "Audio: \($0) · \(qc.audioChannels) channels" } ?? "No audio track")
@@ -224,5 +236,16 @@ struct ExportWorkspaceView: View {
         }
         completedVerificationKey = identity
         loadingEvidence = false
+    }
+
+    private func checkFinal() async {
+        isFinal = false
+        guard let attempt, showsCurrentCut, let root = editor.workingRoot.flatMap({ try? ExportDataRoot.resolve(in: $0) }) else { return }
+        let identity = finalKey, timeline = editor.timeline, resolver = editor.mediaResolver.snapshot()
+        let belongsToReview = await Task.detached(priority: .utility) {
+            PipelineDeliveryStore.isFinal(attempt, timeline: timeline, resolver: resolver, dataRoot: root)
+        }.value
+        guard !Task.isCancelled, identity == finalKey else { return }
+        isFinal = belongsToReview
     }
 }

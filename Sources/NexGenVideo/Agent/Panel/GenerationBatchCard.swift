@@ -714,7 +714,7 @@ struct GenerationBatchProgressView: View {
                             }
                             ForEach(snapshot.batch.payload.items) { item in
                                 if let execution = snapshot.journal.executions.first(where: { $0.itemID == item.id }) {
-                                    Text("\(item.purpose) · \(label(execution.state))")
+                                    Text("\(item.purpose) · \(label(execution))")
                                         .reviewAcceptanceProbe("generation-batch.state." + item.id, text: execution.state.rawValue)
                                     if let detail = execution.detail {
                                         DisclosureSection("Diagnostic details") {
@@ -785,8 +785,13 @@ struct GenerationBatchProgressView: View {
         }
     }
 
-    private func label(_ state: GenerationBatchJournal.State) -> String {
-        switch state {
+    private func label(_ execution: GenerationBatchJournal.Execution) -> String {
+        switch execution.refusal {
+        case .refused?: return String(localized: "Refused by the provider's content check")
+        case .held?: return String(localized: "On hold, not sent")
+        case nil: break
+        }
+        return switch execution.state {
         case .queued: String(localized: "Queued")
         case .submitting: String(localized: "Submitting")
         case .running: String(localized: "Running")

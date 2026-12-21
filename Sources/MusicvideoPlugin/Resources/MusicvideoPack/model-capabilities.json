@@ -109,6 +109,42 @@
       "supportsReferenceMode": true,
       "maxReferenceImages": 30,
       "notes": "Seedance 2.5 at 480p or 720p, with 4–30 second or automatic duration and up to 50 references across image, video and audio inputs."
+    },
+    {
+      "ids": [
+        "fal:bytedance/seedance-2.6/pro",
+        "bytedance/seedance-2.6/text-to-video",
+        "bytedance/seedance-2.6/image-to-video",
+        "bytedance/seedance-2.6/reference-to-video",
+        "seedance_2_6",
+        "higgsfield/seedance_2_6"
+      ],
+      "maxDurationS": 30,
+      "minimumDurationS": 4,
+      "supportedRatios": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+      "maxCharactersInFrame": 4,
+      "supportsKeyframeStart": true,
+      "supportsKeyframeEnd": true,
+      "supportsImageToVideo": true,
+      "supportsReferenceMode": true,
+      "maxReferenceImages": 30,
+      "notes": "Seedance 2.6 at 720p, 1080p or 4K, with 4–30 second or automatic duration and up to 50 references across image, video and audio inputs. No 480p and no Draft mode."
+    },
+    {
+      "ids": [
+        "seedance_2_6_flash",
+        "higgsfield/seedance_2_6_flash"
+      ],
+      "maxDurationS": 30,
+      "minimumDurationS": 4,
+      "supportedRatios": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+      "maxCharactersInFrame": 4,
+      "supportsKeyframeStart": true,
+      "supportsKeyframeEnd": true,
+      "supportsImageToVideo": true,
+      "supportsReferenceMode": true,
+      "maxReferenceImages": 10,
+      "notes": "Seedance 2.6 Flash at 720p or 1080p, with 4–30 seconds and up to 10 image, 5 video and 5 audio references. No Draft mode."
     }
   ]
 }

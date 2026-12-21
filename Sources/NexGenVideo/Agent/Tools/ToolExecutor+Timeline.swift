@@ -476,6 +476,16 @@ extension ToolExecutor {
         if let props = Self.imagePropertiesSummary(at: url) {
             meta["imageProperties"] = props
         }
+        let wholeImage = Data(base64Encoded: encoded.base64)
+        var detail: (coverage: FrameInspectionCoverageV1, tiles: [ImageEncoder.Output])?
+        if !coordinateGrid, asset.isGenerated, let wholeImage,
+           let root = inspectedProject.flatMap({ DataRootResolver.dataRoot(of: $0) }),
+           try ProductionKnowledgePinStoreV1.revision(dataRoot: root).appliesEvidenceDoctrine {
+            detail = await Task.detached(priority: .userInitiated) {
+                FrameInspectionCoverageV1.inspect(url: url, sourceSHA256: before, whole: wholeImage)
+            }.value
+            guard detail != nil else { throw ToolError("The generated image could not be read at source resolution.") }
+        }
         let after = try await Task.detached(priority: .utility) { try FileDigest.sha256(of: url) }.value
         guard before == after else {
             throw ToolError("The image changed during inspection. Inspect it again.")
@@ -484,19 +494,29 @@ extension ToolExecutor {
             throw ToolError("The project changed during image inspection. Inspect the image in the active project again.")
         }
         if let home = inspectedProject, DataRootResolver.dataRoot(of: home) != nil,
-           let imageBytes = Data(base64Encoded: encoded.base64) {
-            let receipt = try imageObservations.observe(project: home, sourceSHA256: before, image: imageBytes, mediaID: asset.id)
+           let wholeImage {
+            let receipt = try imageObservations.observe(project: home, sourceSHA256: before, image: wholeImage, mediaID: asset.id,
+                                                        coverage: detail?.coverage)
             meta["observationReceipt"] = receipt.id
             meta["observationNote"] = "This receipt identifies the image supplied in this tool result; it is not a visual verdict."
+        }
+        if let coverage = detail?.coverage {
+            meta["coverage"] = coverage.statement
+            meta["detailTiles"] = coverage.tiles.enumerated().map { index, tile in
+                ["image": index + 2, "x": tile.x, "y": tile.y, "width": tile.width, "height": tile.height]
+            }
+            meta["inspectionNote"] = "Image 1 is the whole picture: read it first, with its edges and background. The following images are its tiles in the listed order, located in source pixels from the top left; neighbouring tiles overlap. Trace limbs, grips and contacts across tile edges."
         }
 
         guard let metaJSON = Self.jsonString(roundJSONFloatingPointNumbers(meta, toPlaces: 3)) else {
             throw ToolError("Failed to encode metadata")
         }
-        return ToolResult(
-            content: [.image(base64: encoded.base64, mediaType: encoded.mime), .text(metaJSON)],
-            isError: false
-        )
+        var content: [ToolResult.Block] = [.image(base64: encoded.base64, mediaType: encoded.mime)]
+        for tile in detail?.tiles ?? [] {
+            content.append(.image(base64: tile.data.base64EncodedString(), mediaType: tile.mime))
+        }
+        content.append(.text(metaJSON))
+        return ToolResult(content: content, isError: false)
     }
 
     private func readVideo(

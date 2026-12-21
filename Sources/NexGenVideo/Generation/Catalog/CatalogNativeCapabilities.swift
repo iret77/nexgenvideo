@@ -55,15 +55,16 @@ enum CatalogNativeCapabilities {
                 value: (known ?? true) && caps.supportsLyrics, semantics: .hardAPILimit,
                 origin: origin, evidence: (current?.evidence ?? []) + [evidence]
             )
-        case .video(let caps) where offer.provider == .runway && entry.id == "runway/seedance2_5"
-                && caps.sourceVideoOperation == .extendForward:
+        case .video(let caps) where offer.provider == .runway && caps.sourceVideoOperation == .extendForward:
+            let isSeedance26 = entry.id == "runway/seedance2_6"
             func flag(_ id: String, _ supported: Bool) {
                 let prior = fields.booleans[id]
                 let known = prior.flatMap { $0.semantics == .defensiveDefault ? nil : $0.value }
                 fields.booleans[id] = .init(value: (known ?? true) && supported, semantics: .hardAPILimit,
                     origin: origin, evidence: (prior?.evidence ?? []) + [CapabilityEvidenceV1(
                         sourceURL: "https://docs.dev.runwayml.com/openapi.json",
-                        sourceTitle: "Runway Seedance 2.5 video-to-video OpenAPI", observedAt: "2026-10-18T00:00:00Z",
+                        sourceTitle: "Runway Seedance \(isSeedance26 ? "2.6" : "2.5") video-to-video OpenAPI",
+                        observedAt: isSeedance26 ? "2026-12-21T00:00:00Z" : "2026-10-18T00:00:00Z",
                         kind: .documentedAPI, confidence: 1)])
             }
             flag(CapabilityFieldIDV1.sourceVideo, true)

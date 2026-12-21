@@ -1716,7 +1716,7 @@ enum PipelineProductionRouting {
                 return false
             }
             if inputPolicy.sourceOperation == .extendForward {
-                guard model.apiModel == "seedance2_5" else { return false }
+                guard ["seedance2_5", "seedance2_6"].contains(model.apiModel) else { return false }
                 return sourceCount == 1 && startCount == 0 && endCount == 0
                     && imageCount == 0 && videoCount == 0 && audioCount == 0 && geometryCount == 0
             }

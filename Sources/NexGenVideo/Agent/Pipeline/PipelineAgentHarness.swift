@@ -849,6 +849,9 @@ final class PipelineAgentHarness {
         if dialog.workflowDecision == .productionTechnique, prepared.contract == nil {
             throw ToolError("The prompting technique belongs to a production workflow.")
         }
+        if dialog.workflowDecision == .scenePlanWaiver, prepared.contract == nil {
+            throw ToolError("The scene continuity plan belongs to a production workflow.")
+        }
         guard let contract = prepared.contract, let manifest = prepared.manifest else { return }
         if let running = editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: dataRoot) {
             throw ToolError("Wait for \(PhaseDisplay.label(running)) to finish before presenting a workflow decision.")
@@ -877,6 +880,10 @@ final class PipelineAgentHarness {
                 throw ToolError("The prompting technique belongs to a production workflow that records phase decisions.")
             }
             try PipelineTechniqueDecision.guardPresentation(dialog, phase: phase, dataRoot: dataRoot)
+            return
+        }
+        if dialog.workflowDecision == .scenePlanWaiver {
+            try PipelineScenePlanWaiver.guardPresentation(dialog, phase: phase, dataRoot: dataRoot)
             return
         }
         guard prepared.packName == "musicvideo" || contract.manifest.contractID == "core.production.v2" else { return }

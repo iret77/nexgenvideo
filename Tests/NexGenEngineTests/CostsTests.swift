@@ -289,6 +289,11 @@ struct CostsTests {
             ) == "720p")
         #expect(
             resolutionForPhase(modelId: "fal:bytedance/seedance-2.5/pro", phase: .preview) == "480p")
+        // Seedance 2.6 has no 480p: drafts and a 480p project both run at 720p.
+        let seedance26 = "fal:bytedance/seedance-2.6/pro"
+        #expect(resolutionForPhase(modelId: seedance26, phase: .preview) == "720p")
+        #expect(resolutionForPhase(modelId: seedance26, phase: .final, finalResolution: "480p") == "720p")
+        #expect(resolutionForPhase(modelId: seedance26, phase: .final, finalResolution: "1080p") == "1080p")
     }
 
     /// `stitchedSegments` — `max(1, ceil(total/limit))`.

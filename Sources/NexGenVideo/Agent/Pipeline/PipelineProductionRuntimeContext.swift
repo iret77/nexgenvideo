@@ -62,6 +62,7 @@ enum PipelineProductionRuntimeContext {
         }
         if let style = try ProductionStyleContext.prompt(dataRoot: dataRoot, phase: phase) { prompt += "\n\n" + style }
         if let technique = try ProductionTechniqueContext.prompt(dataRoot: dataRoot, phase: phase) { prompt += "\n\n" + technique }
+        if let continuity = try SceneContinuityContext.prompt(dataRoot: dataRoot, phase: phase) { prompt += "\n\n" + continuity }
         if let packName = workflow.packID {
             if let lyrics = try PipelineRecognizedLyricsContext.prompt(dataRoot: dataRoot, phase: phase, packName: packName) {
                 prompt += "\n\n" + lyrics
@@ -90,6 +91,9 @@ enum PipelineProductionRuntimeContext {
             if let bytes = try? Data(contentsOf: root.appendingPathComponent(ProductionSequenceReviewV2.relativePath)),
                let review = try? JSONDecoder().decode(ProductionSequenceReviewV2.self, from: bytes) {
                 paths += review.artifactReferences.compactMap { try? ProjectLocalFile.resolve($0.path, dataRoot: root) }
+                if let head = try? PipelineProductionSequenceReviewStore.inputHeadPath(review.inputFingerprint) {
+                    paths.append(root.appendingPathComponent(head))
+                }
             }
             return ReadFence(states: try Dictionary(uniqueKeysWithValues: Set(paths).map { ($0, try stamp($0)) }))
         }

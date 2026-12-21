@@ -37,6 +37,8 @@ enum PipelineProductionSequenceReviewStore {
         let edl: CanonicalArtifactReferenceV1
         let reel: CanonicalArtifactReferenceV1
         let reelByteCount: Int64
+        let cuts: [ProductionCutChecksV1.Cut]
+        let mirrors: [ProductionCutChecksV1.Mirror]
         var durationFrames: Int { input.durationFrames }
         var cutFrames: [Int] { input.edl.cutFrames }
         var shotIDs: [String] { input.shotIDs }
@@ -70,12 +72,16 @@ enum PipelineProductionSequenceReviewStore {
         let durationFrames: Int
         let soundtrackEndTicks: Int64?
         let musicRequirements: [ProductionMusicCoverageRequirementV2]
+        /// Nil for a project whose production knowledge has no cut checks.
+        let cutScope: ProductionCutScope?
     }
 
     private struct InputReviewHead: Codable, Sendable {
         let projectID: String
         let inputFingerprint: String
         let review: CanonicalArtifactReferenceV1
+        /// The cut checks recorded with this review; absent for a project without cut checks.
+        var cutChecks: CanonicalArtifactReferenceV1? = nil
     }
 
     struct ReelAuthorization: Sendable {
@@ -185,6 +191,12 @@ enum PipelineProductionSequenceReviewStore {
             guard CMTimeCompare(first.actualTime, .zero) == 0, CMTimeCompare(last.actualTime, lastTime) == 0 else {
                 throw GateBlocked("The actual review film's first or last decoded frame does not match its output interval.")
             }
+            let pictureCuts = input.cutScope?.cuts ?? []
+            let measurements = try await ProductionCutMeasurement.measure(film: output, cuts: pictureCuts, fps: actualTimeline.fps)
+            let previousChecks = input.cutScope == nil ? nil
+                : ProductionCutChecksV1.newestReadable(fingerprint: input.fingerprint, projectID: input.projectID, dataRoot: access.root)
+            let cuts = ProductionCutChecksV1.rows(cuts: pictureCuts, measurements: measurements, previous: previousChecks?.checks)
+            let mirrors = (input.cutScope?.mirrored ?? []).map { ProductionCutChecksV1.Mirror(clip: $0) }
             let audio = try await film.loadTracks(withMediaType: .audio)
             if expectsAudibleAudio(timeline: actualTimeline, outputStartTicks: input.edl.outputStartTicks,
                 outputDurationTicks: input.edl.outputDurationTicks, timebase: input.edl.timebase) {
@@ -221,7 +233,7 @@ enum PipelineProductionSequenceReviewStore {
                 } else { try FileManager.default.copyItem(at: output, to: destination) }
                 _ = try ProjectLocalFile.requireHash(reel.sha256, at: reel.path, dataRoot: staging)
                 return Snapshot(home: access.home, key: access.key, input: input,
-                    timeline: timeline, edl: edl, reel: reel, reelByteCount: Int64(size))
+                    timeline: timeline, edl: edl, reel: reel, reelByteCount: Int64(size), cuts: cuts, mirrors: mirrors)
             }
             do { try fence.requireUnchanged(); try originalSources.requireUnchanged(); return (transaction, fence, originalSources) }
             catch { transaction.discard(); throw error }
@@ -240,7 +252,10 @@ enum PipelineProductionSequenceReviewStore {
         return written
     }
 
-    static func loadCurrent(editor: EditorViewModel, matchingInputFingerprint: String? = nil) async throws -> (Snapshot, ProductionSequenceReviewV2)? {
+    /// Without `includingCutChecks` the recorded review is read alone, so a rebuilt film never depends on the checks
+    /// it is about to replace.
+    static func loadCurrent(editor: EditorViewModel, matchingInputFingerprint: String? = nil,
+                            includingCutChecks: Bool = true) async throws -> (Snapshot, ProductionSequenceReviewV2)? {
         guard let home = editor.workingRoot, let root = DataRootResolver.dataRoot(of: home), let key = editor.openWorkingCopyKey else { return nil }
         let timeline = editor.timeline
         let resolver = editor.mediaResolver.snapshot()
@@ -250,8 +265,9 @@ enum PipelineProductionSequenceReviewStore {
                   let head = try readInputHead(input.fingerprint, projectID: input.projectID, dataRoot: root) else { return nil }
             let bytes = try Data(contentsOf: ProjectLocalFile.requireHash(head.review.sha256, at: head.review.path, dataRoot: root))
             let review = try requireReview(bytes: bytes, inputs: input, dataRoot: root, rejectBlocking: false)
+            let checks = includingCutChecks ? try requireCutChecks(review, inputs: input, dataRoot: root, requireClear: false) : nil
             return (Snapshot(home: home, key: key, input: input, timeline: review.timeline, edl: review.edl,
-                reel: review.reel, reelByteCount: review.reelByteCount), review)
+                reel: review.reel, reelByteCount: review.reelByteCount, cuts: checks?.cuts ?? [], mirrors: checks?.mirrors ?? []), review)
         }
         guard editor.workingRoot == home, editor.openWorkingCopyKey == key,
               try timelineHash(editor.timeline) == timelineHash(timeline) else { throw changed() }
@@ -292,7 +308,9 @@ enum PipelineProductionSequenceReviewStore {
 
     static func save(snapshot: Snapshot, adjacentPairCompleted: Bool, wholePlaybackCompleted: Bool,
                      findings: [SequenceReviewFindingV1], musicCoverage: [ProductionMusicCoverageObservationV2] = [],
-                     findingResolutions: [ProductionSequenceReviewV2.FindingResolution] = [], editor: EditorViewModel) async throws {
+                     findingResolutions: [ProductionSequenceReviewV2.FindingResolution] = [],
+                     cuts: [ProductionCutChecksV1.Cut] = [], mirrors: [ProductionCutChecksV1.Mirror] = [],
+                     editor: EditorViewModel) async throws {
         let access = try PipelineNativeEditAccess(editor: editor, label: "Record film review")
         defer { access.end(editor: editor) }
         guard access.home == snapshot.home, access.key == snapshot.key else { throw changed() }
@@ -308,11 +326,12 @@ enum PipelineProductionSequenceReviewStore {
             let prior = try priorBytes.map { try JSONDecoder().decode(ProductionSequenceReviewV2.self, from: $0) }
             let previous = head?.review
             if let priorBytes { _ = try requireReview(bytes: priorBytes, inputs: snapshot.input, dataRoot: access.root, rejectBlocking: false) }
+            let checks = try cutChecks(snapshot: snapshot, cuts: cuts, mirrors: mirrors, reviewedAt: reviewedAt, dataRoot: access.root)
             let review = ProductionSequenceReviewV2(projectID: snapshot.input.projectID, assembly: snapshot.input.assembly,
                 projection: snapshot.input.projection, inputFingerprint: snapshot.input.fingerprint,
                 timeline: snapshot.timeline, edl: snapshot.edl, reel: snapshot.reel, reelByteCount: snapshot.reelByteCount,
                 durationFrames: snapshot.durationFrames, cutFrames: snapshot.cutFrames, inputs: snapshot.input.references,
-                adjacentPairCompleted: adjacentPairCompleted, wholePlaybackCompleted: wholePlaybackCompleted,
+                adjacentPairCompleted: checks != nil || adjacentPairCompleted, wholePlaybackCompleted: wholePlaybackCompleted,
                 findings: findings.map(nativeFinding), reviewedAt: reviewedAt, musicCoverage: musicCoverage,
                 findingResolutions: findingResolutions, supersedes: previous)
             try review.validate(edl: snapshot.input.edl, shotIDs: Set(snapshot.shotIDs), rejectBlocking: false,
@@ -323,12 +342,15 @@ enum PipelineProductionSequenceReviewStore {
             let headPath = try inputHeadPath(snapshot.input.fingerprint)
             let fence = try PipelineSpatialSceneAuthority.SourceFence.capture(dataRoot: access.root,
                 additionalCanonicalPaths: review.artifactReferences.map(\.path) + [headPath, ProductionSequenceReviewV2.relativePath])
+            let checkBytes = try checks.map { try PlanningWriterIO.json($0) }
+            let checkReference = checkBytes.map(ProductionCutChecksV1.reference)
             let transaction = try ProjectWorkingCopy.preparePipelineTransaction(at: access.root) { staging in
                 try writeImmutable(bytes, reference: archive, dataRoot: staging)
                 _ = try ProjectLocalFile.ensureDirectory((headPath as NSString).deletingLastPathComponent, dataRoot: staging)
                 try PlanningWriterIO.json(InputReviewHead(projectID: review.projectID, inputFingerprint: review.inputFingerprint,
-                    review: archive)).write(to: staging.appendingPathComponent(headPath), options: .atomic)
+                    review: archive, cutChecks: checkReference)).write(to: staging.appendingPathComponent(headPath), options: .atomic)
                 try bytes.write(to: staging.appendingPathComponent(ProductionSequenceReviewV2.relativePath), options: .atomic)
+                if let checkBytes, let checkReference { try writeImmutable(checkBytes, reference: checkReference, dataRoot: staging) }
                 let stagedResolver = try rebase(resolver: resolver, timeline: timeline, from: access.root, to: staging)
                 _ = try requireCurrent(dataRoot: staging, timeline: timeline, resolver: stagedResolver, rejectBlocking: false, sourceOrigins: snapshot.input.sources)
                 return true
@@ -346,6 +368,35 @@ enum PipelineProductionSequenceReviewStore {
             try ProjectWorkingCopy.markDirty(key: access.key)
         }
         editor.onPipelineChanged?()
+    }
+
+    /// The reviewer's decisions on the cuts this film was measured at; nil for a project without cut checks.
+    nonisolated private static func cutChecks(snapshot: Snapshot, cuts: [ProductionCutChecksV1.Cut], mirrors: [ProductionCutChecksV1.Mirror],
+                                              reviewedAt: String, dataRoot: URL) throws -> ProductionCutChecksV1? {
+        guard let scope = snapshot.input.cutScope else { return nil }
+        guard cuts.map(\.cut) == snapshot.cuts.map(\.cut), cuts.map(\.measurement) == snapshot.cuts.map(\.measurement),
+              mirrors.map(\.clip) == snapshot.mirrors.map(\.clip) else { throw changed() }
+        let previous = ProductionCutChecksV1.newestReadable(fingerprint: snapshot.input.fingerprint,
+            projectID: snapshot.input.projectID, dataRoot: dataRoot)
+        let checks = ProductionCutChecksV1(projectID: snapshot.input.projectID, inputFingerprint: snapshot.input.fingerprint,
+            reel: snapshot.reel, edl: snapshot.edl, cuts: cuts, mirrors: mirrors, reviewedAt: reviewedAt, supersedes: previous?.reference)
+        guard checks.isDecided(plan: scope.plan) else {
+            throw GateBlocked("Decide every cut and answer every mirrored shot before recording the film review.")
+        }
+        if let previous { try checks.requireRetainedRejections(from: previous.checks) }
+        return checks
+    }
+
+    /// The checks bound in the review's own head, never another record of the same film; nil without cut checks.
+    nonisolated private static func requireCutChecks(_ review: ProductionSequenceReviewV2, inputs: Inputs, dataRoot: URL,
+                                                     requireClear: Bool) throws -> ProductionCutChecksV1? {
+        guard let scope = inputs.cutScope else { return nil }
+        guard let bound = try readInputHead(review.inputFingerprint, projectID: review.projectID, dataRoot: dataRoot)?.cutChecks else {
+            throw GateBlocked("The cuts of this film have not been checked. Build the review film and decide every cut.")
+        }
+        let checks = try ProductionCutChecksV1.load(bound, dataRoot: dataRoot)
+        try checks.validate(review: review, scope: scope, requireClear: requireClear)
+        return checks
     }
 
     /// `assembly` is the caller's verification from the same synchronous checkpoint; nil verifies here.
@@ -400,12 +451,18 @@ enum PipelineProductionSequenceReviewStore {
             let resolved = Set(review.findingResolutions.map(\.findingID))
             let findings = review.findings.filter { !resolved.contains($0.id) && ($0.severity != .info || $0.recommendedAction != .accept) }
             let failedRoles = review.musicCoverage.filter { !$0.visible }
-            guard !findings.isEmpty || !failedRoles.isEmpty else { return nil }
+            let plan = try? SceneContinuityPlanStoreV1.loadIfPresent(dataRoot: dataRoot)
+            let bound = try readInputHead(review.inputFingerprint, projectID: review.projectID, dataRoot: dataRoot)?.cutChecks
+            let checks = bound.flatMap { try? ProductionCutChecksV1.load($0, dataRoot: dataRoot) }
+            let openCuts = checks?.cuts.filter { !$0.blockers(plan: plan).isEmpty } ?? []
+            guard !findings.isEmpty || !failedRoles.isEmpty || !openCuts.isEmpty else { return nil }
             let observations = String(decoding: try PlanningWriterIO.json(findings), as: UTF8.self)
             let music = String(decoding: try PlanningWriterIO.json(failedRoles), as: UTF8.self)
+            let openCutRows = String(decoding: try PlanningWriterIO.json(openCuts), as: UTF8.self)
+            let cuts = openCuts.isEmpty ? "" : "\nCuts that are not clear, with their measurements: " + openCutRows
             return """
             Historical native film-review observations, bound to the exact retained reel and unchanged cut: \(observations)
-            Observed missing musical/spatial roles: \(music)
+            Observed missing musical/spatial roles: \(music)\(cuts)
             These observations are repair context, not current phase approval or delivery authorization. Propose only attributed repairs for the recorded shots and ranges. Explicit rewind, canonical writer validation and host-owned paid-generation approval remain required. Never mutate a take, timeline, canon, approval or budget from a finding.
             """
         } catch { return nil }
@@ -417,7 +474,9 @@ enum PipelineProductionSequenceReviewStore {
         guard let resolver else { throw GateBlocked("Restore the current film's media before validating its native review.") }
         let inputs = try readInputs(dataRoot: dataRoot, timeline: timeline, resolver: resolver, sourceOrigins: sourceOrigins, assembly: assembly)
         let bytes = try Data(contentsOf: ProjectLocalFile.resolve(ProductionSequenceReviewV2.relativePath, dataRoot: dataRoot))
-        return try requireReview(bytes: bytes, inputs: inputs, dataRoot: dataRoot, rejectBlocking: rejectBlocking)
+        let review = try requireReview(bytes: bytes, inputs: inputs, dataRoot: dataRoot, rejectBlocking: rejectBlocking)
+        _ = try requireCutChecks(review, inputs: inputs, dataRoot: dataRoot, requireClear: rejectBlocking)
+        return review
     }
 
     nonisolated private static func requireReview(bytes: Data, inputs: Inputs, dataRoot: URL,
@@ -440,7 +499,8 @@ enum PipelineProductionSequenceReviewStore {
         return review
     }
 
-    nonisolated private static func inputHeadPath(_ fingerprint: String) throws -> String {
+    /// The one record that binds the current review of a film input and its cut checks.
+    nonisolated static func inputHeadPath(_ fingerprint: String) throws -> String {
         guard fingerprint.count == 64, fingerprint.allSatisfy({ $0.isHexDigit && !$0.isUppercase }) else { throw changed() }
         return "reviews/sequence/by-input/" + fingerprint + ".v2.json"
     }
@@ -595,9 +655,28 @@ enum PipelineProductionSequenceReviewStore {
             let relative = min(end.partialValue, outputEnd.partialValue) - output.startTicks
             soundtrackEnd = relative > 0 ? relative : nil
         } else { soundtrackEnd = nil }
+        let cutScope: ProductionCutScope?
+        if try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot).appliesEvidenceDoctrine {
+            let assembled = Dictionary(uniqueKeysWithValues: verified.receipt.tracks.flatMap(\.clips).map { ($0.id, $0) })
+            let picture = ProductionVisiblePicture(timeline: timeline,
+                shotID: { ProductionCutScope.shotID(of: $0, sourceSHA256: sourceByMedia[$0.mediaRef]?.sha256,
+                    placements: assembly.placements, assembled: assembled) },
+                isOpaqueImage: { urls[$0.mediaRef].map(ProductionVisiblePicture.isOpaqueImage) ?? true })
+            let range = firstFrame..<endFrame, fps = Double(timeline.fps)
+            let usedSeconds = picture.usedSource(in: range).mapValues { used in used.map { ($0.lowerBound / fps)..<($0.upperBound / fps) } }
+            // A multicam edit chooses between parallel cameras, so no single camera has to keep its whole action.
+            let expected = projection.mode == .multicam ? [] : ProductionLostResult.expected(assembly.placements,
+                timeline: timeline, sourceSHA256: { sourceByMedia[$0.mediaRef]?.sha256 })
+            cutScope = ProductionCutScope(cuts: picture.cuts(in: range),
+                mirrored: picture.mirrored(in: range, shotIDs: Set(projection.shots.filter { $0.sourceMode != .imported }.map(\.id))),
+                lostResults: try ProductionLostResult.find(used: usedSeconds, placements: expected,
+                    shotIDs: projection.shots.map(\.id), fps: timeline.fps, dataRoot: dataRoot),
+                plan: try SceneContinuityPlanStoreV1.loadIfPresent(dataRoot: dataRoot))
+        } else { cutScope = nil }
         try sourceFence.requireUnchanged()
         return Inputs(projectID: projection.header.projectID, fingerprint: fingerprint, assembly: assemblyRef,
-            projection: projectionRef, references: refs, sources: sourceSnapshots, edl: edl, shotIDs: projection.shots.map(\.id), durationFrames: frames, soundtrackEndTicks: soundtrackEnd, musicRequirements: musicRequirements)
+            projection: projectionRef, references: refs, sources: sourceSnapshots, edl: edl, shotIDs: projection.shots.map(\.id), durationFrames: frames, soundtrackEndTicks: soundtrackEnd, musicRequirements: musicRequirements,
+            cutScope: cutScope)
     }
 
     nonisolated static func expectsAudibleAudio(timeline: Timeline, outputStartTicks: Int64, outputDurationTicks: Int64,

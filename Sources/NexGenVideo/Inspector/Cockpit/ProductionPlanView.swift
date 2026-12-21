@@ -81,9 +81,7 @@ struct ProductionPlanView: View {
                         if editor.declaredPluginName == "musicvideo", let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
                             MusicvideoProductionReviewView(snapshot: snapshot, dataRoot: root)
                         }
-                        ForEach(snapshot.projection.shots.filter { filter == nil || $0.sourceMode == filter }, id: \.id) { shot in
-                            row(shot, in: snapshot)
-                        }
+                        shotRows(in: snapshot)
                         if !snapshot.projection.shots.contains(where: { filter == nil || $0.sourceMode == filter }) {
                             Text("No shots use this source.").foregroundStyle(AppTheme.Text.secondaryColor)
                         }
@@ -112,6 +110,50 @@ struct ProductionPlanView: View {
         }
     }
 
+    private func shotRows(in snapshot: ProductionPlanPresentation.Snapshot) -> some View {
+        let shots = snapshot.projection.shots.filter { filter == nil || $0.sourceMode == filter }
+        let openings = snapshot.continuity.openings(shots.map(\.id))
+        return ForEach(shots, id: \.id) { shot in
+            if filter == nil, let cut = snapshot.continuity.cuts[shot.id] { cutRow(cut, shotID: shot.id) }
+            if let scene = openings[shot.id] { sceneRow(scene) }
+            row(shot, in: snapshot)
+        }
+    }
+
+    private func sceneRow(_ scene: ProductionPlanPresentation.Continuity.Scene) -> some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+            Text(scene.title).interfaceFont(size: AppTheme.Typography.section, weight: AppTheme.FontWeight.semibold)
+            if let groundPlan = scene.groundPlan { field("Ground plan", groundPlan) }
+            if let timeAndLight = scene.timeAndLight { field("Time and light", timeAndLight) }
+            if let waiver = scene.waiver { field("Scene plan skipped by the director", waiver) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .reviewAcceptanceProbe("production.plan.scene." + scene.id, text: scene.groundPlan ?? scene.waiver)
+    }
+
+    private func cutRow(_ cut: ProductionPlanPresentation.Continuity.Cut, shotID: String) -> some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+            Text([cut.title, cut.change].compactMap { $0 }.joined(separator: " · "))
+                .fontWeight(AppTheme.FontWeight.medium)
+            Text(cut.handover).foregroundStyle(AppTheme.Text.secondaryColor)
+            if let directed = cut.directed {
+                Text(directed).foregroundStyle(AppTheme.Status.warningColor)
+            }
+        }
+        .textSelection(.enabled)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, AppTheme.Spacing.md)
+        .reviewAcceptanceProbe("production.plan.cut." + shotID, text: cut.directed ?? cut.change)
+    }
+
+    private func field(_ title: LocalizedStringKey, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+            Text(title).foregroundStyle(AppTheme.Text.secondaryColor)
+            Text(value).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     private func row(_ shot: ExecutionShotV1, in snapshot: ProductionPlanPresentation.Snapshot) -> some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
             HStack(alignment: .firstTextBaseline) {
@@ -133,6 +175,12 @@ struct ProductionPlanView: View {
             }
             Text([shot.camera.framingID, shot.camera.movementID, shot.camera.movementDetail].compactMap { $0 }.joined(separator: " · "))
                 .textSelection(.enabled)
+            if let line = snapshot.continuity.lines[shot.id] {
+                field("Camera on the ground plan", line.view)
+                field("Background", line.background)
+                if !line.extras.isEmpty { field("Extras", line.extras.joined(separator: "\n")) }
+                if !line.fixedSides.isEmpty { field("Fixed sides", line.fixedSides.joined(separator: "\n")) }
+            }
             if let source = snapshot.projection.source(for: shot.id) {
                 Label((source.path as NSString).lastPathComponent, systemImage: "film")
                     .textSelection(.enabled)

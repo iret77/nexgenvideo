@@ -172,7 +172,7 @@ actor FalClient {
             )
         }
         let json = Self.parse(response.data)
-        try Self.throwIfError(response, request: request, operation: "submit", json: json)
+        try Self.throwIfError(response, request: request, operation: "submit", endpoint: endpoint, json: json)
         guard let requestId = json?["request_id"] as? String else {
             throw SubmissionAcknowledgedError(
                 ledgerRequestID: "missing-request-id",
@@ -246,7 +246,7 @@ actor FalClient {
                 )
                 let json = Self.parse(response.data)
                 try Self.throwIfError(
-                    response, request: statusRequest, operation: "status", json: json
+                    response, request: statusRequest, operation: "status", endpoint: endpoint, json: json
                 )
                 guard let status = json?["status"] as? String, !status.isEmpty else {
                     invalidStatusResponses += 1
@@ -272,7 +272,7 @@ actor FalClient {
                         deadline: Date().addingTimeInterval(30)
                     )
                     try Self.throwIfError(
-                        resultResponse, request: resultRequest, operation: "result",
+                        resultResponse, request: resultRequest, operation: "result", endpoint: endpoint,
                         json: Self.parse(resultResponse.data)
                     )
                     return resultResponse.data
@@ -327,8 +327,8 @@ actor FalClient {
             throw CancellationError()
         } catch {
             if GenerationBatchExecutionLifetime.current?.isAbandoned == true { throw CancellationError() }
+            if error is ProviderRunEndedError { throw error }
             guard !providerReachedTerminalState else {
-                if error is ProviderRunEndedError { throw error }
                 throw ProviderRunEndedError(message: error.localizedDescription)
             }
             if let warning = await cancellationFailureWarning(url: cancelURL) {
@@ -340,25 +340,43 @@ actor FalClient {
         }
     }
 
-    /// One status read for a queued request; never retries, cancels or fetches the result.
+    /// One status read for a queued request, and its result once it completed; never retries or cancels.
     func status(endpoint: String, requestId: String) async throws -> ProviderRunStatus {
         let url = try Self.route(endpoint: endpoint).lifecycleURL(requestId: requestId, suffix: "status")
         let request = makeRequest(url: url, method: "GET", body: nil)
         let response = try await send(request)
         let json = Self.parse(response.data)
-        try Self.throwIfError(response, request: request, operation: "status", json: json)
+        try Self.throwIfError(response, request: request, operation: "status", endpoint: endpoint, json: json)
         guard let state = json?["status"] as? String else {
             throw GenerationBackendError.transport("fal.ai returned no usable request status.")
         }
         switch state {
         case "COMPLETED":
-            return .completed(nil)
+            return try await completionStatus(endpoint: endpoint, requestId: requestId)
         case "FAILED", "ERROR", "CANCELLED":
             return .failed(Self.errorMessage(in: json) ?? "fal.ai reported the request as failed", nil)
         case "IN_QUEUE", "IN_PROGRESS":
             return .running
         default:
             throw GenerationBackendError.transport("fal.ai returned no usable request status.")
+        }
+    }
+
+    /// fal states a refusal or a model error only in the result of a completed request.
+    private func completionStatus(endpoint: String, requestId: String) async throws -> ProviderRunStatus {
+        let url = try Self.route(endpoint: endpoint).lifecycleURL(requestId: requestId)
+        let request = makeRequest(url: url, method: "GET", body: nil)
+        let response = try await send(request)
+        let json = Self.parse(response.data)
+        do {
+            try Self.throwIfError(response, request: request, operation: "result", endpoint: endpoint, json: json)
+            return .completed(nil)
+        } catch {
+            if let refusal = GenerationService.contentRefusal(in: error) { return .refused(refusal, error.localizedDescription, nil) }
+            // Without fal's typed error, an access or server failure says nothing about the request itself.
+            let typed = json?["detail"] is [[String: Any]] || json?["error_type"] is String
+            guard typed || (response.status < 500 && ![401, 403, 408, 429].contains(response.status)) else { throw error }
+            return .failed(error.localizedDescription, nil)
         }
     }
 
@@ -755,17 +773,18 @@ actor FalClient {
         _ response: Response,
         request: URLRequest,
         operation: String,
+        endpoint: String? = nil,
         json: [String: Any]?
     ) throws {
         guard response.status >= 400 else { return }
-        let message = errorMessage(in: json) ?? "fal request failed"
+        let reason = errorMessage(in: json) ?? "fal request failed"
         let method = request.httpMethod ?? "request"
         let location = safeLocation(response.url ?? request.url)
-        throw GenerationBackendError.api(
-            status: response.status,
-            code: "\(response.status)",
-            message: "fal.ai \(operation) \(method) \(location) returned HTTP \(response.status): \(message)"
-        )
+        let message = "fal.ai \(operation) \(method) \(location) returned HTTP \(response.status): \(reason)"
+        if let endpoint, let refusal = ProviderContentRefusal.fal(json, endpoint: endpoint) {
+            throw ProviderRunEndedError(message: message, contentRefusal: refusal)
+        }
+        throw GenerationBackendError.api(status: response.status, code: "\(response.status)", message: message)
     }
 
     private static func safeLocation(_ url: URL?) -> String {
