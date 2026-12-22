@@ -123,6 +123,78 @@ struct ContinuityLedgerV1Tests {
         }
     }
 
+    @Test func anOwnObligationNamingABibleEntityAcceptsOnlyThatEntityAndState() throws {
+        func asset(_ entityID: String, state: String? = nil, _ path: String) -> AssetGraphNodeV1 {
+            .init(id: "asset-" + entityID, version: 1, path: path, sha256: String(repeating: "a", count: 64), modality: .image, entityID: entityID,
+                stateID: state, approval: .approved, provenance: .init(kindID: "core.planning-asset", recordedAt: "2026-12-21T00:00:00Z"), allowedUseIDs: [])
+        }
+        let courier = ShotPlanningDraftV1.Obligation(id: "courier", kind: .characterIdentity, subject: "Mara", requirement: "Same courier.", required: true)
+        try ShotPlanningPromotionValidatorV1.requireAsset(asset("mara", "bible/mara/front.png"), for: courier, bible: try bible())
+        #expect(throws: ProductionPlanningError.invalid("promotion.exactEntity")) {
+            try ShotPlanningPromotionValidatorV1.requireAsset(asset("jon", "bible/jon/front.png"), for: courier, bible: try bible())
+        }
+        let torn = ShotPlanningDraftV1.Obligation(id: "torn", kind: .stateVariant, subject: "parcel_torn", requirement: "The torn parcel.", required: true)
+        try ShotPlanningPromotionValidatorV1.requireAsset(asset("parcel", state: "parcel_torn", "bible/parcel-torn/front.png"), for: torn, bible: try bible())
+        #expect(throws: ProductionPlanningError.invalid("promotion.stateSheet")) {
+            try ShotPlanningPromotionValidatorV1.requireAsset(asset("parcel", state: "parcel_torn", "bible/parcel/front.png"), for: torn, bible: try bible())
+        }
+        // A Bible name binds its entity, and a state's inherited reference never proves it.
+        let named = ShotPlanningDraftV1.Obligation(id: "torn-prop", kind: .prop, subject: "Torn parcel", requirement: "The torn parcel.", required: true)
+        try ShotPlanningPromotionValidatorV1.requireAsset(asset("parcel", state: "parcel_torn", "bible/parcel-torn/front.png"), for: named, bible: try bible())
+        #expect(throws: ProductionPlanningError.invalid("promotion.entityAnchor")) {
+            try ShotPlanningPromotionValidatorV1.requireAsset(asset("parcel", state: "parcel_torn", "bible/parcel/front.png"), for: named, bible: try bible())
+        }
+        #expect(throws: ProductionPlanningError.invalid("promotion.exactEntity")) {
+            try ShotPlanningPromotionValidatorV1.requireAsset(asset("parcel", "bible/parcel/front.png"), for: named, bible: try bible())
+        }
+        // Registered as the state entity itself, the inherited image still does not prove the state.
+        let tornID = ShotPlanningDraftV1.Obligation(id: "torn-id", kind: .prop, subject: "parcel_torn", requirement: "The torn parcel.", required: true)
+        try ShotPlanningPromotionValidatorV1.requireAsset(asset("parcel_torn", "bible/parcel-torn/front.png"), for: tornID, bible: try bible())
+        #expect(throws: ProductionPlanningError.invalid("promotion.entityAnchor")) {
+            try ShotPlanningPromotionValidatorV1.requireAsset(asset("parcel_torn", "bible/parcel/front.png"), for: tornID, bible: try bible())
+        }
+        // The base keeps its own sheet even though the state lists it as inherited.
+        let base = ShotPlanningDraftV1.Obligation(id: "base", kind: .prop, subject: "parcel", requirement: "The parcel.", required: true)
+        try ShotPlanningPromotionValidatorV1.requireAsset(asset("parcel", "bible/parcel/front.png"), for: base, bible: try bible())
+        // A subject that describes rather than names an entity keeps the kind check only.
+        let described = ShotPlanningDraftV1.Obligation(id: "someone", kind: .characterIdentity, subject: "a courier at the door",
+            requirement: "A courier.", required: true)
+        try ShotPlanningPromotionValidatorV1.requireAsset(asset("jon", "bible/jon/front.png"), for: described, bible: try bible())
+    }
+
+    @Test func aChangeOfAnElementFirstShownAtTheEndIsExplainedAtTheEnd() throws {
+        let arrival = ContinuityRowV1(targetID: "shot-2", shows: [.init(kind: .character, entityID: "jon")],
+            changes: [.init(entityID: "parcel", causeBeatID: "beat-tear", reason: "Jon brings the torn parcel in.", at: .end)],
+            ends: [.init(kind: .prop, entityID: "parcel", stateID: "parcel_torn", holderEntityID: "jon", holding: .held)])
+        #expect(codes([opening, arrival], target: "shot-2", canon: try canon()).isEmpty)
+        let unexplained = ContinuityRowV1(targetID: "shot-2", shows: arrival.shows, ends: arrival.ends)
+        #expect(codes([opening, unexplained], target: "shot-2", canon: try canon()) == [.stateChangeWithoutCause, .holderChangeWithoutCause])
+    }
+
+    @Test func anImplicitHoldingIsHeldOnBothSidesOfTheComparison() throws {
+        let declared = [BibleEntityStateV1(stateID: "parcel", entityID: "parcel", description: "Brown paper parcel", condition: "intact",
+                                           holderEntityID: "mara"), states[1]]
+        let canon = ContinuityCanonV1(bible: try bible(), variants: variants, states: declared)
+        let worn = ContinuityRowV1(targetID: "shot-1", shows: [.init(kind: .character, entityID: "mara"),
+            .init(kind: .prop, entityID: "parcel", stateID: "parcel", holderEntityID: "mara", holding: .worn)])
+        let implicit = ContinuityRowV1(targetID: "shot-2", shows: [.init(kind: .character, entityID: "mara"),
+            .init(kind: .prop, entityID: "parcel", stateID: "parcel")])
+        #expect(ContinuityTextV1.lines(implicit.shows, canon: canon) == ["Parcel: Brown paper parcel; condition: intact; held by Mara."])
+        #expect(codes([worn, implicit], target: "shot-2", canon: canon) == [.holderChangeWithoutCause])
+        let explicit = ContinuityRowV1(targetID: "shot-1", shows: [.init(kind: .character, entityID: "mara"),
+            .init(kind: .prop, entityID: "parcel", stateID: "parcel", holderEntityID: "mara", holding: .held)])
+        #expect(codes([explicit, implicit], target: "shot-2", canon: canon).isEmpty)
+    }
+
+    @Test func aPropWithDeclaredStatesNeedsItsDeclaredInitialState() throws {
+        let row = ContinuityRowV1(targetID: "shot-1", shows: [.init(kind: .prop, entityID: "parcel", stateID: "parcel_torn")])
+        let withoutInitial = ContinuityCanonV1(bible: try bible(), variants: variants, states: [states[1]])
+        let found = ContinuityLedgerValidatorV1.deficits(targetID: "shot-1", rows: [row], sequence: sequence, canon: withoutInitial)
+        #expect(found.map(\.code) == [.unknownState])
+        #expect(found.first?.detail.contains("initial state of parcel") == true)
+        #expect(codes([row], target: "shot-1", canon: try canon()).isEmpty)
+    }
+
     @Test func unexplainedChangeIsRefusedBeforeTheBibleExists() {
         let planned = ContinuityCanonV1(bible: nil)
         #expect(codes([opening, handedOver()], target: "shot-2", canon: planned) == [.stateChangeWithoutCause, .holderChangeWithoutCause])

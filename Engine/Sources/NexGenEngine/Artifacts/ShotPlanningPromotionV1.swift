@@ -177,8 +177,10 @@ public enum ShotPlanningPromotionValidatorV1 {
                                     bible: Bible, source: CanonicalArtifactReferenceV1? = nil) throws {
         try PlanningValidation.require(asset.approval == .approved, "promotion.actualApprovedAsset")
         try PlanningSpatialAssetV1.requireObligationPurpose(obligation, asset: asset)
-        if obligation.id.hasPrefix(ContinuityLedgerV1.obligationPrefix) {
-            try PlanningValidation.require((asset.stateID ?? asset.entityID) == obligation.subject, "promotion.exactContinuityEntity")
+        // An obligation whose subject is a Bible entity, derived from a row or declared by the draft, accepts only that entity.
+        let exactSubject = exactBibleSubject(obligation, bible: bible)
+        if let exactSubject {
+            try PlanningValidation.require((asset.stateID ?? asset.entityID) == exactSubject, "promotion.exactEntity")
         }
         switch obligation.kind {
         case .sourceFootage:
@@ -192,16 +194,16 @@ public enum ShotPlanningPromotionValidatorV1 {
         case .stateVariant:
             try PlanningValidation.require(asset.modality == .image && asset.stateID != nil
                 && asset.entityID.flatMap(bible.lookupId) != nil, "promotion.stateAsset")
-            if obligation.id.hasPrefix(ContinuityLedgerV1.obligationPrefix) {
+            if let exactSubject {
                 // An inherited reference shows the base state, so only the state's own sheets prove it.
-                try PlanningValidation.require(ContinuityCanonV1(bible: bible).sheets(of: obligation.subject).values.contains(asset.path),
+                try PlanningValidation.require(ContinuityCanonV1(bible: bible).sheets(of: exactSubject).values.contains(asset.path),
                                                "promotion.stateSheet")
             }
         case .characterIdentity, .locationAppearance, .prop:
-            guard asset.modality == .image, let id = asset.entityID, let entity = bible.lookupId(id) else {
+            guard asset.modality == .image, let id = exactSubject ?? asset.entityID, let entity = bible.lookupId(id) else {
                 throw ProductionPlanningError.invalid("promotion.bibleEntity")
             }
-            let paths: [String]
+            var paths: [String]
             switch (obligation.kind, entity) {
             case (.characterIdentity, .character(let item)): paths = item.referenceImages + Array(item.sheets.values)
             case (.characterIdentity, .ensemble(let item)): paths = item.referenceImages + Array(item.sheets.values)
@@ -210,9 +212,39 @@ public enum ShotPlanningPromotionValidatorV1 {
             case (.prop, .prop(let item)): paths = item.referenceImages + Array(item.sheets.values)
             default: throw ProductionPlanningError.invalid("promotion.entityKind")
             }
+            // A state's reference images may be inherited from its base; only its own sheets show it.
+            if exactSubject != nil, asset.stateID != nil { paths = Array(ContinuityCanonV1(bible: bible).sheets(of: id).values) }
+            if exactSubject != nil {
+                let inherited = inheritedImages(of: id, bible: bible)
+                paths = paths.filter { !inherited.contains($0) }
+            }
             try PlanningValidation.require(paths.contains(asset.path), "promotion.entityAnchor")
         case .look:
             try PlanningValidation.require(asset.modality == .image, "promotion.lookAsset")
         }
+    }
+
+    /// Images an entity lists that another Bible entity also lists, as a sheet or reference image. Its own sheets never count.
+    static func inheritedImages(of id: String, bible: Bible) -> Set<String> {
+        let canon = ContinuityCanonV1(bible: bible)
+        let own = canon.sheets(of: id)
+        let others = (bible.characters.map(\.id) + bible.ensembles.map(\.id) + bible.props.map(\.id) + bible.locations.map(\.id))
+            .filter { $0 != id }
+        let foreign = others.flatMap { Array(canon.sheets(of: $0).values) + canon.referenceImages(of: $0) }
+        return Set(foreign).subtracting(own.values)
+    }
+
+    /// The exact Bible entity a characterIdentity, locationAppearance, prop or stateVariant obligation names. A derived
+    /// obligation names it exactly; a draft's own obligation counts when its subject is a Bible ID or the name of exactly
+    /// one entity, not a description.
+    static func exactBibleSubject(_ obligation: ShotPlanningDraftV1.Obligation, bible: Bible) -> String? {
+        guard [.characterIdentity, .locationAppearance, .prop, .stateVariant].contains(obligation.kind) else { return nil }
+        if obligation.id.hasPrefix(ContinuityLedgerV1.obligationPrefix) { return obligation.subject }
+        let entities = bible.characters.map { ($0.id, $0.name) } + bible.ensembles.map { ($0.id, $0.name) }
+            + bible.props.map { ($0.id, $0.name) } + bible.locations.map { ($0.id, $0.name) }
+        if let id = entities.first(where: { ProductionIdentifierNormalizerV1.matches($0.0, obligation.subject) })?.0 { return id }
+        let subject = ProductionSheetOrderGateV1.tokens(obligation.subject)
+        let named = entities.filter { !subject.isEmpty && ProductionSheetOrderGateV1.tokens($0.1) == subject }
+        return named.count == 1 ? named[0].0 : nil
     }
 }

@@ -43,7 +43,12 @@ enum PipelineFrameContinuity {
             optionalDrops: ordered.dropFirst(limit).filter { !$0.isRequired }, deficits: deficits + overflow)
     }
 
-    /// The draft's own obligation and the derived one may use the same sheet; it takes only one place in the budget.
+    /// Separates the roles of one image that serves several obligations.
+    static let roleSeparator = "+"
+
+    static func roles(of binding: FrameReferenceBindingV1) -> [String] { binding.role.components(separatedBy: roleSeparator) }
+
+    /// The draft's own obligation and the derived one may use the same sheet; it takes only one place in the budget and keeps every role.
     static func mergingSameImage(_ bindings: [FrameReferenceBindingV1]) -> [FrameReferenceBindingV1] {
         var out: [FrameReferenceBindingV1] = []
         for value in bindings {
@@ -52,7 +57,8 @@ enum PipelineFrameContinuity {
                 continue
             }
             let first = out[index]
-            out[index] = .init(path: first.path, sha256: first.sha256, role: first.role, entityID: first.entityID, viewID: first.viewID,
+            let role = roles(of: first).contains(value.role) ? first.role : first.role + roleSeparator + value.role
+            out[index] = .init(path: first.path, sha256: first.sha256, role: role, entityID: first.entityID, viewID: first.viewID,
                 purpose: first.purpose == value.purpose ? first.purpose : first.purpose + " " + value.purpose,
                 requirementIDs: first.requirementIDs + value.requirementIDs, isRequired: first.isRequired || value.isRequired, priority: first.priority)
         }
@@ -61,11 +67,13 @@ enum PipelineFrameContinuity {
 
     // MARK: - State sheets
 
-    /// A shot plans the sheets of everything it shows; each boundary frame uses only what that boundary shows.
+    /// A shot plans the sheets of everything it shows; each boundary frame uses only what that boundary shows. A binding of
+    /// an element the row names, or of any state of it, stays only at a boundary that shows exactly that state, whatever its path.
     static func shownAtBoundary(_ bindings: [FrameReferenceBindingV1], row: ContinuityRowV1, role: String,
                                 canon: ContinuityCanonV1) -> [FrameReferenceBindingV1] {
         let shown = row.appearances(role: role)
         let visible = Set(shown.map(\.shownEntityID))
+        let families = Set((row.shows + row.ends).map(\.entityID))
         // A derived state may list the base sheet as an inherited reference; only its own sheets prove it.
         let own = Set(shown.flatMap { item in
             Array(canon.sheets(of: item.shownEntityID).values) + (item.stateID == nil ? canon.referenceImages(of: item.shownEntityID) : [])
@@ -73,7 +81,10 @@ enum PipelineFrameContinuity {
         let excluded = Set((row.shows + row.ends).filter { !visible.contains($0.shownEntityID) }.flatMap {
             Array(canon.sheets(of: $0.shownEntityID).values) + canon.referenceImages(of: $0.shownEntityID)
         }).subtracting(own)
-        return bindings.filter { !excluded.contains($0.path) }
+        return bindings.filter { binding in
+            !excluded.contains(binding.path)
+                && (binding.entityID.isEmpty || !families.contains(canon.families.root(of: binding.entityID)) || visible.contains(binding.entityID))
+        }
     }
 
     /// Every shown state keeps its sheet as a required reference: a missing one is added, an optional one is raised.
@@ -87,7 +98,8 @@ enum PipelineFrameContinuity {
             let purpose = "Exact state of \(canon.name(of: subject.entityID)) in this frame."
             if let index = out.firstIndex(where: { paths.contains($0.path) }) {
                 let value = out[index]
-                out[index] = .init(path: value.path, sha256: value.sha256, role: stateSheetRole, entityID: subject.shownEntityID,
+                let role = ([stateSheetRole] + roles(of: value).filter { $0 != stateSheetRole }).joined(separator: roleSeparator)
+                out[index] = .init(path: value.path, sha256: value.sha256, role: role, entityID: subject.shownEntityID,
                     viewID: value.viewID, purpose: purpose + " " + value.purpose, requirementIDs: value.requirementIDs + [id],
                     isRequired: true, priority: value.priority)
             } else {
@@ -132,7 +144,7 @@ enum PipelineFrameContinuity {
                 let visible = byShot[predecessor.shotID]?.appearances(role: predecessor.role) ?? []
                 let moved = kept.filter { item in
                     guard item.kind == .prop, let before = visible.first(where: { $0.entityID == item.entityID }) else { return false }
-                    return canon.holder(of: before) != canon.holder(of: item) || before.holding != item.holding
+                    return canon.holder(of: before) != canon.holder(of: item) || canon.holding(of: before) != canon.holding(of: item)
                 }
                 var purpose = "Earlier approved frame: keep " + kept.map { canon.name(of: $0.shownEntityID) }.joined(separator: ", ") + " exactly as shown here"
                 if !moved.isEmpty {
@@ -168,21 +180,22 @@ enum PipelineFrameContinuity {
             requirementIDs: ["earlier-frame-" + frame.shotID + "-" + frame.role], isRequired: false, priority: priority)
     }
 
-    /// The active frame of a shot when its evidence is current and its audit has no open finding.
+    /// The active frame of a shot when its evidence is current and it passes the per-frame checks of Frames approval.
     static func approvedFrame(shotID: String, role: String, projection: ProductionPlanProjectionV1, dataRoot: URL) -> ApprovedFrame? {
-        guard projection.shots.contains(where: { $0.id == shotID }), projection.requiredFrameRoles(for: shotID).contains(role),
-              let audit = try? loadFrameAudit(dataRoot: dataRoot, shotId: shotID, role: role),
-              let frame = try? PipelineProductionFramesWriter.requireFrame(shotID: shotID, role: role, projection: projection, dataRoot: dataRoot),
-              let url = try? ProjectLocalFile.resolve(frame.path, dataRoot: dataRoot),
-              let hash = try? FileDigest.sha256(of: url), audit.renderSha256 == hash,
-              (try? FrameAuditExpectations.requireCurrent(audit, dataRoot: dataRoot)) != nil,
-              (try? FrameAuditAcceptanceStoreV1.requireResolved(audit: audit, dataRoot: dataRoot)) != nil else { return nil }
-        return .init(shotID: shotID, role: role, path: frame.path, sha256: hash)
+        guard projection.shots.contains(where: { $0.id == shotID }), projection.requiredFrameRoles(for: shotID).contains(role) else { return nil }
+        do {
+            let frame = try PipelineProductionFramesWriter.requireFrame(shotID: shotID, role: role, projection: projection, dataRoot: dataRoot)
+            let audit = try ProductionPlanFramesV1.requireApprovableFrame(shotID: shotID, role: role, path: frame.path,
+                style: ProductionStyleStoreV1.load(dataRoot: dataRoot), dataRoot: dataRoot)
+            try FrameAuditExpectations.requireCurrent(audit, dataRoot: dataRoot)
+            return .init(shotID: shotID, role: role, path: frame.path, sha256: audit.renderSha256)
+        } catch { return nil }
     }
 
-    /// The anchors a finished frame was generated with, each still an unchanged host-recorded frame of this project.
+    /// The anchors a finished frame was generated with. Each submitted one is still an unchanged host-recorded frame of this
+    /// project; omitted ones were never sent, so they stay as recorded.
     static func recordedAnchors(_ plan: FrameReferencePlanV1, projection: ProductionPlanProjectionV1, dataRoot: URL) throws -> [FrameReferenceBindingV1] {
-        try (plan.bindings + plan.optionalDrops).filter(isAnchor).map { value in
+        try recordedAnchors(plan) { value in
             _ = try ProjectLocalFile.requireHash(value.sha256, at: value.path, dataRoot: dataRoot)
             let known = try projection.shots.contains { shot in
                 guard value.requirementIDs == ["earlier-frame-" + shot.id + "-" + value.viewID],
@@ -195,7 +208,12 @@ enum PipelineFrameContinuity {
                 }
             }
             guard known else { throw GateBlocked("An earlier frame used as an identity anchor is no longer a recorded frame of this project.") }
-            return value
         }
+    }
+
+    static func recordedAnchors(_ plan: FrameReferencePlanV1, verifySubmitted: (FrameReferenceBindingV1) throws -> Void) rethrows -> [FrameReferenceBindingV1] {
+        let submitted = plan.bindings.filter(isAnchor)
+        for value in submitted { try verifySubmitted(value) }
+        return submitted + plan.optionalDrops.filter(isAnchor)
     }
 }

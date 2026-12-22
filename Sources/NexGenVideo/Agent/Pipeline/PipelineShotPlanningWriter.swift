@@ -38,7 +38,7 @@ enum PipelineShotPlanningWriter {
             PlanningWriterIO.read(ShotPlanningDraftV1.self, at: ShotPlanningDraftV1.currentPath, dataRoot: root), dataRoot: root)
         let ledger = try PipelineContinuityStore.ledgerFile(.shotPlanning, supplied: continuity, previous: previousRows,
             targetIDs: proposed.map(\.shotID), projectID: storyboard.storyboard.header.projectID, revision: revision,
-            required: access.workflow.requiresContinuityLedger)
+            workflowKeepsLedger: access.workflow.requiresContinuityLedger)
         let shots = ledger.map { PipelineContinuityStore.surfacingObligations(proposed, rows: $0.rows) } ?? proposed
         let inputs = try currentInputs(shots: shots, storyboard: storyboard, dataRoot: root) + (ledger.map { [$0.reference] } ?? [])
         let draft = ShotPlanningDraftV1(header: .init(projectID: storyboard.storyboard.header.projectID,

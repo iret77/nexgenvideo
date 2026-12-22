@@ -4,42 +4,79 @@ import Foundation
 public enum BibleAnchorCoverageV1 {
     private struct Entity {
         let id: String
+        let name: String
         let names: [[String]]
         let anchored: Bool
     }
 
+    public enum Kind: String, Sendable, Equatable {
+        case character, location, prop, state
+    }
+
+    /// One required subject without an anchored Bible entity. `name` is the Bible name of the matched entity, otherwise
+    /// the subject as Shot Planning wrote it.
+    public struct Gap: Sendable, Equatable {
+        public let subject: String
+        public let name: String
+        public let kind: Kind
+        public let isInBible: Bool
+
+        public init(subject: String, name: String, kind: Kind, isInBible: Bool) {
+            self.subject = subject
+            self.name = name
+            self.kind = kind
+            self.isInBible = isInBible
+        }
+
+        var line: String { subject + " (" + kind.rawValue + (isInBible ? ", no approved image)" : ", not in the Bible)") }
+    }
+
+    /// Bible approval found required subjects without an anchor; the diagnostic is agent-facing, `gaps` names them for the user.
+    public struct Missing: Error, Sendable, Equatable, LocalizedError {
+        public let gaps: [Gap]
+
+        public init(gaps: [Gap]) { self.gaps = gaps }
+
+        public var errorDescription: String? {
+            "The Bible needs an anchored entry for: " + gaps.map(\.line).joined(separator: "; ")
+                + ". Add the entity with a sheet or reference image under an ID or name that Shot Planning uses."
+        }
+    }
+
     /// One line per missing anchor, in shot order and without repeats. Without a Bible every obligation is missing.
     public static func missing(bible: Bible?, draft: ShotPlanningDraftV1) -> [String] {
+        gaps(bible: bible, draft: draft).map(\.line)
+    }
+
+    /// The missing anchors in shot order and without repeats.
+    public static func gaps(bible: Bible?, draft: ShotPlanningDraftV1) -> [Gap] {
         let people = (bible?.characters ?? []).map { entity($0.id, $0.name, $0.sheets, $0.referenceImages) }
             + (bible?.ensembles ?? []).map { entity($0.id, $0.name, $0.sheets, $0.referenceImages) }
         let props = (bible?.props ?? []).map { entity($0.id, $0.name, $0.sheets, $0.referenceImages) }
         let locations = (bible?.locations ?? []).map { entity($0.id, $0.name, $0.sheets, $0.referenceImages) }
         var seen = Set<String>()
-        var result: [String] = []
+        var result: [Gap] = []
         for obligation in draft.shots.flatMap(\.obligations) where obligation.required {
             let candidates: [Entity]
-            let label: String
+            let kind: Kind
             switch obligation.kind {
-            case .characterIdentity: (candidates, label) = (people, "character")
-            case .locationAppearance: (candidates, label) = (locations, "location")
-            case .prop: (candidates, label) = (props, "prop")
-            case .stateVariant: (candidates, label) = (people + props + locations, "state")
+            case .characterIdentity: (candidates, kind) = (people, .character)
+            case .locationAppearance: (candidates, kind) = (locations, .location)
+            case .prop: (candidates, kind) = (props, .prop)
+            case .stateVariant: (candidates, kind) = (people + props + locations, .state)
             case .look, .geometry, .sourceFootage: continue
             }
             let matches = named(obligation.subject, in: candidates)
             guard !matches.contains(where: \.anchored) else { continue }
-            let line = obligation.subject + " (" + label + (matches.isEmpty ? ", not in the Bible)" : ", no approved image)")
-            if seen.insert(line).inserted { result.append(line) }
+            let gap = Gap(subject: obligation.subject, name: matches.first?.name ?? obligation.subject, kind: kind, isInBible: !matches.isEmpty)
+            if seen.insert(gap.line).inserted { result.append(gap) }
         }
         return result
     }
 
     public static func requireCovered(bible: Bible, draft: ShotPlanningDraftV1) throws {
-        let open = Self.missing(bible: bible, draft: draft)
-        guard open.isEmpty else {
-            throw PhaseArtifactFailure(.document, diagnostic: "The Bible needs an anchored entry for: " + open.joined(separator: "; ")
-                + ". Add the entity with a sheet or reference image under an ID or name that Shot Planning uses.")
-        }
+        let open = gaps(bible: bible, draft: draft)
+        guard open.isEmpty else { throw Missing(gaps: open) }
     }
 
     /// An exact ID wins, then an exact name, then the longest name inside a phrase. A single word such as `old_lamp` names only
@@ -57,7 +94,7 @@ public enum BibleAnchorCoverageV1 {
     }
 
     private static func entity(_ id: String, _ name: String, _ sheets: [String: String], _ references: [String]) -> Entity {
-        Entity(id: id, names: [id, name].map(ProductionSheetOrderGateV1.tokens).filter { !$0.isEmpty },
+        Entity(id: id, name: name, names: [id, name].map(ProductionSheetOrderGateV1.tokens).filter { !$0.isEmpty },
                anchored: !sheets.isEmpty || !references.isEmpty)
     }
 }

@@ -106,7 +106,9 @@ struct ProductionReferencePlanningTests {
                 locations: [Location(id: "kitchen", name: "Kitchen", visualPrompt: "k", referenceImages: ["kitchen.png"])])
         }
         #expect(BibleAnchorCoverageV1.missing(bible: try bible(lamp: [:]), draft: draft) == ["The old lamp, lit (prop, no approved image)"])
-        #expect(throws: PhaseArtifactFailure.self) { try BibleAnchorCoverageV1.requireCovered(bible: bible(lamp: [:]), draft: draft) }
+        #expect(throws: BibleAnchorCoverageV1.Missing(gaps: [.init(subject: "The old lamp, lit", name: "Lamp", kind: .prop, isInBible: true)])) {
+            try BibleAnchorCoverageV1.requireCovered(bible: bible(lamp: [:]), draft: draft)
+        }
         try BibleAnchorCoverageV1.requireCovered(bible: bible(lamp: ["front": "lamp.png"]), draft: draft)
         let similar = shotPlanning([("shot-1", [("old_lamp", .prop), ("the old lamp on the table", .prop)])])
         let lamps = try Bible(project: "fixture", generated: "2026-12-21", generator: "test", props: [
@@ -154,6 +156,24 @@ struct ProductionReferencePlanningTests {
     private func demand(_ id: String, asset: String, modality: AssetPhysicalModalityV1, job: String) -> ReferenceDemandV1 {
         ReferenceDemandV1(id: id, assetID: asset, modality: modality, semanticJobID: job, isRequired: true, priority: 100,
                           inputSlotID: "core.input.reference-image", modeID: "reference")
+    }
+
+    @Test func referenceImagesJoinTheBibleLineageOnlyOnceTheWriterMarksIt() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("reference-lineage-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let root = try ProjectScaffold.initProject(home: home, name: "lineage")
+        let reference = "bible/anna/reference.png"
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("bible/anna"), withIntermediateDirectories: true)
+        try Data("anna".utf8).write(to: root.appendingPathComponent(reference))
+        let bible = try Bible(project: "lineage", generated: "2026-12-22", generator: "test",
+            characters: [Character(id: "anna", name: "Anna", visualPrompt: "a", referenceImages: [reference])])
+        try YAMLArtifactStore(dataRoot: root).save(bible, to: PipelineLayout.bibleFile)
+        // A Bible approved before the marker keeps exactly its recorded paths.
+        let before = try ProductionPlanningLineageV2.artifactPaths(phase: "bible", dataRoot: root)
+        #expect(!before.contains(reference))
+        try BibleReferenceLineageV1.bytes.write(to: root.appendingPathComponent(BibleReferenceLineageV1.path))
+        let after = try ProductionPlanningLineageV2.artifactPaths(phase: "bible", dataRoot: root)
+        #expect(Set(after) == Set(before + [reference, BibleReferenceLineageV1.path]))
     }
 
     private func shotPlanning(_ shots: [(String, [(String, ShotPlanningDraftV1.Obligation.Kind)])]) -> ShotPlanningDraftV1 {
