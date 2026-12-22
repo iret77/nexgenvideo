@@ -100,7 +100,7 @@ struct ProductionInputPreview: View {
                     .reviewAcceptanceProbe("production.input.\(isImage ? "image" : "video").open.\(reference.id)")
             }
             if let sourceRange {
-                Text("Source \(ProductionTimeEntry.seconds(sourceRange.startTicks, timebase: sourceRange.timebase)) s · \(ProductionTimeEntry.seconds(sourceRange.durationTicks, timebase: sourceRange.timebase)) s duration")
+                Text("Source \(PackSurfaceFormat.position(sourceRange.timebase.seconds(for: sourceRange.startTicks))) · \(PackSurfaceFormat.position(sourceRange.timebase.seconds(for: sourceRange.durationTicks))) duration")
                     .foregroundStyle(AppTheme.Text.secondaryColor)
             }
         }

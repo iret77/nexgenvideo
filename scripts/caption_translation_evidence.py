@@ -39,8 +39,8 @@ def validate(directory, expected_scale=None):
     seen = states(actions, "translated proposal visible")
     require(len(requests) == len(seen) == 2 and [row["index"] for row in seen] == [1, 2], "complete actual translation proposals missing")
     expected_args = {"kind": "captions", "changes": [{"clipId": "translate-first", "text": "Guten Morgen."}, {"clipId": "translate-second", "text": "Wir sind bereit."}]}
-    expected_rows = [{"id": "translate-first", "before": "Good morning.", "after": "Guten Morgen.", "timeRange": "0.00–2.00 s"},
-                     {"id": "translate-second", "before": "We are ready.", "after": "Wir sind bereit.", "timeRange": "2.50–4.00 s"}]
+    expected_rows = [{"id": "translate-first", "before": "Good morning.", "after": "Guten Morgen.", "timeRange": "0:00–0:02"},
+                     {"id": "translate-second", "before": "We are ready.", "after": "Wir sind bereit.", "timeRange": "0:02.50–0:04"}]
     sessions, turns, projects, roots, generations = set(), set(), set(), set(), set()
     for index, (request, observed) in enumerate(zip(requests, seen), 1):
         require(request["tool"] == "propose_caption_revision" and request["arguments"] == expected_args

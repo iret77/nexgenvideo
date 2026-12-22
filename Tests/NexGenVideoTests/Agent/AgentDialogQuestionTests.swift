@@ -97,6 +97,55 @@ struct AgentDialogQuestionTests {
             try AgentDialog.parse(card(intro: "Who tells the story?", [written("How does it end?")]))
         }
         #expect(throws: Never.self) { try AgentDialog.parse(card(title: "How does it end?", [written("How does it end?")])) }
+        for joined in ["Who tells the story, and how does it end?", "Who tells the story and how does it end?",
+                       "Wer erzählt die Geschichte und was passiert am Ende?"] {
+            #expect(throws: ToolError.self, "\(joined)") { try AgentDialog.parse(card([written(joined)])) }
+        }
+        #expect(throws: Never.self) {
+            try AgentDialog.parse(card([written("Should the chorus show the line “Who am I?” on screen?")]))
+        }
+        #expect(throws: Never.self) { try AgentDialog.parse(card([written("Is it day or night?")])) }
+        #expect(throws: Never.self) { try AgentDialog.parse(card([written("Should we contrast what she says and what she does?")])) }
+    }
+
+    @Test("a listed Other option is dropped when the card adds its own Other field")
+    func listedOtherIsNotDoubled() throws {
+        let options: [[String: Any]] = [["id": "courier", "label": "The courier"], ["id": "stranger", "label": "The stranger"],
+                                        ["id": "other", "label": "Other…"]]
+        let open = try AgentDialog.parse(card([pick("Whose story is it?", ["allowsCustom": true, "options": options])]))
+        #expect(open.sections[0].kind.options?.map(\.id) == ["courier", "stranger"])
+        let closed = try AgentDialog.parse(card([pick("Whose story is it?", ["options": options])]))
+        #expect(closed.sections[0].kind.options?.map(\.id) == ["courier", "stranger", "other"])
+    }
+
+    @Test("a typed answer replaces the request for suggestions")
+    func typedAnswerReplacesSuggestionRequest() throws {
+        let dialog = try AgentDialog.parse(card([written("How does it end?", ["offersProposals": true]), pick("Whose story is it?")]))
+        let asked: [String: Set<String>] = ["ending": [AgentDialog.proposalChoice.id], "pov": ["courier"]]
+        let typed = dialog.submittedSelections(asked, customValues: ["ending": "He gets home."])
+        #expect(typed["ending"] == nil)
+        #expect(typed["pov"] == ["courier"])
+        #expect(dialog.submittedSelections(asked, customValues: ["ending": "  "]) == asked)
+    }
+
+    @Test("a question from the AI offers no way to dismiss it; a task the user started does")
+    func onlyUserTasksAreDismissible() throws {
+        let question = try AgentDialog.parse(card([pick("Whose story is it?")]))
+        #expect(!AgentDialogCard.offersDismiss(question))
+        let organize = AgentDialog(id: "o", title: "Organize media", symbol: "folder", intro: nil, costHint: nil,
+            confirmLabel: "Apply", textField: nil, sections: [], purpose: .mediaOrganization)
+        #expect(AgentDialogCard.offersDismiss(organize))
+        let models = AgentDialog(id: "m", title: "Choose a model", symbol: "square.stack.3d.up", intro: nil, costHint: nil,
+            confirmLabel: "Use Model", textField: nil, sections: [], purpose: .modelChoice)
+        #expect(AgentDialogCard.offersDismiss(models))
+    }
+
+    @Test("one image answer and several image answers use different selection marks")
+    func imageChoiceShowsSingleOrMultiple() {
+        let single = [false, true].map { MediaChoiceMark.symbol(isOn: $0, multiSelect: false) }
+        let multiple = [false, true].map { MediaChoiceMark.symbol(isOn: $0, multiSelect: true) }
+        #expect(Set(single + multiple).count == 4)
+        #expect(single[0] != single[1] && multiple[0] != multiple[1])
     }
 
     @Test("Storyboard sequences are accepted from the text section and refused when blank")

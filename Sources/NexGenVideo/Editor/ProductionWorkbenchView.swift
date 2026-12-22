@@ -246,17 +246,17 @@ struct WorkbenchStatusBar: View {
                 }
             } else if decisions == 0 && (state == .needsAttention || state == .failed) {
                 Image(systemName: "exclamationmark.circle.fill")
-                    .foregroundStyle(state == .failed ? AppTheme.Status.errorColor : AppTheme.Status.warningColor)
+                    .foregroundStyle(state == .failed ? AppTheme.Status.errorColor : AppTheme.Text.secondaryColor)
             }
             Text(title).fixedSize(horizontal: false, vertical: true)
             if decisions > 0 {
                 Text("\(decisions)")
                     .interfaceFont(size: AppTheme.Typography.metadata, weight: AppTheme.FontWeight.bold)
                     .monospacedDigit()
-                    .foregroundStyle(AppTheme.Background.baseColor)
+                    .foregroundStyle(AppTheme.Text.primaryColor)
                     .padding(.horizontal, AppTheme.Spacing.sm)
                     .padding(.vertical, AppTheme.Spacing.micro)
-                    .background(Capsule().fill(AppTheme.Status.warningColor))
+                    .background(Capsule().fill(AppTheme.Background.prominentColor))
             }
         }
         .accessibilityElement(children: .ignore)
