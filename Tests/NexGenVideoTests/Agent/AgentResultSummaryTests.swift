@@ -258,7 +258,8 @@ struct AgentResultSummaryTests {
     func approvalWordingIsRefused() throws {
         for refused in [Self.args(["title": "Brief awaiting approval"]),
                         Self.args(["facts": [Self.fact(["label": "Status", "value": "Approve to continue"])]]),
-                        Self.args(["facts": [Self.fact(["note": "approval pending"])]])] {
+                        Self.args(["facts": [Self.fact(["note": "approval pending"])]]),
+                        Self.args(["title": "Brief not yet approved"]), Self.args(["title": "Awaiting your sign-off"])] {
             #expect(throws: ToolError.self) { try AgentResultSummary.parse(refused) }
         }
         #expect(try AgentResultSummary.parse(Self.args(["title": "Brief approved"])).title == "Brief approved")

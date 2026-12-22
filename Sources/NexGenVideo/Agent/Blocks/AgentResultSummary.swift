@@ -112,9 +112,10 @@ struct AgentResultSummary: Equatable, Sendable {
         return AgentResultSummary(title: title, outcome: outcome, facts: facts)
     }
 
-    /// Approval wording stays visible after the approval, so only the past tense "approved" may appear.
+    /// Approval wording stays visible after the approval, so only a given approval ("approved") may be named.
     static func requestsApproval(_ text: String) -> Bool {
-        text.range(of: #"\bapprov(?!ed\b)\w*"#, options: [.regularExpression, .caseInsensitive]) != nil
+        let request = #"\bapprov(?!ed\b)\w*|\b(?:not|un|yet to be|awaiting|pending)\W*(?:yet\W*)?approved\b|\bsign\W?off\b|\bawaiting\b"#
+        return text.range(of: request, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     /// Rendering reads the transcript's tool-use JSON; an invalid payload renders nothing.

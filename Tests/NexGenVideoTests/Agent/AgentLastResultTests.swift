@@ -191,6 +191,12 @@ struct AgentLastResultTests {
                 isStreaming: false, openApprovalID: open))
             #expect(shown.prose?.blocks == [.text("The look is warm.")])
         }
+        let shownBeside = AgentMessage(role: .assistant, blocks: [.text("The look is warm."),
+            .toolUse(id: "show", name: "mcp__nexgen__show_artifact", inputJSON: #"{"path":"brief.yaml"}"#),
+            .toolUse(id: "gate", name: "mcp__nexgen__approve_gate", inputJSON: #"{"phase":"production_design"}"#)])
+        let withTool = try #require(AgentTranscriptProjection.lastResult(messages: [question, shownBeside, request],
+            isStreaming: false, openApprovalID: "one"))
+        #expect(withTool.prose?.blocks == [.text("The look is warm.")])
         let order = Self.workOrder("Continue", phase: "production_design")
         #expect(AgentTranscriptProjection.lastResult(messages: [order, answer, request], isStreaming: false,
             openApprovalID: "one") == nil)

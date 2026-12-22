@@ -167,15 +167,22 @@ struct AgentActivityPanelStateTests {
         #expect(AgentActivityComposer.sendBlocker(hasText: true, isStreaming: false, canStream: true) == nil)
     }
 
-    @Test("a running batch names what it makes and counts the request in progress")
+    @Test("a running batch names what it makes and counts the request in progress, without canceled requests")
     func batchProgressLabel() throws {
         let sketching = try #require(AgentBatchProgress(states: [.complete, .complete, .running, .queued],
-            phase: "storyboard", modality: "image"))
+            phase: "storyboard", modalities: ["image", "image", "image", "image"]))
         #expect(sketching.finished == 2)
         #expect(sketching.label == "Sketching moment 3 of 4")
-        #expect(AgentBatchProgress(states: [.failed, .queued], phase: "bible", modality: "image")?.label == "Generating image 2 of 2")
-        #expect(AgentBatchProgress(states: [.complete, .canceled], phase: nil, modality: "video")?.label == "2 of 2 finished")
-        #expect(AgentBatchProgress(states: [], phase: nil, modality: nil) == nil)
+        #expect(AgentBatchProgress(states: [.running, .canceled, .canceled], phase: "storyboard",
+            modalities: ["image", "image", "image"])?.label == "Sketching moment 1 of 1")
+        #expect(AgentBatchProgress(states: [.failed, .queued], phase: "bible", modalities: ["image", "image"])?.label
+            == "Generating image 2 of 2")
+        #expect(AgentBatchProgress(states: [.complete, .running], phase: nil, modalities: ["image", "video"])?.label
+            == "Generating video 2 of 2")
+        #expect(AgentBatchProgress(states: [.complete, .canceled], phase: nil, modalities: ["video", "video"])?.label
+            == "1 of 1 finished")
+        #expect(AgentBatchProgress(states: [.canceled], phase: nil, modalities: ["image"]) == nil)
+        #expect(AgentBatchProgress(states: [], phase: nil, modalities: []) == nil)
     }
 
     @Test("the live strip keeps the newest images and one loading tile")

@@ -298,7 +298,8 @@ enum AgentTranscriptProjection {
                         text: String(localized: "Response interrupted. This partial answer is not included in the agent’s context. Send a new request to continue.")
                     )))
                 }
-                let hasActivityTool = message.blocks.contains { isActivityTool($0) && !isCall($0, in: answerApprovals) }
+                let hasActivityTool = message.blocks.contains(where: isActivityTool)
+                let answersBesideApproval = message.blocks.contains { isCall($0, in: answerApprovals) }
                 let persistentBlocks = message.blocks.filter { block in
                     if message.isIncompleteAPIResponse {
                         if case .text = block { return true }
@@ -306,9 +307,9 @@ enum AgentTranscriptProjection {
                     }
                     switch block {
                     case .thinking, .serverTool: return false
+                    case .text where answersBesideApproval: return true
                     default: break
                     }
-                    if isCall(block, in: answerApprovals) { return false }
                     guard hasActivityTool else { return true }
                     return isPersistentTool(block)
                 }
@@ -404,7 +405,8 @@ enum AgentTranscriptProjection {
 
         for message in turn where message.role == .assistant {
             let hasActivityTool = !message.isIncompleteAPIResponse
-                && message.blocks.contains { isActivityTool($0) && !isCall($0, in: answerApprovals) }
+                && message.blocks.contains(where: isActivityTool)
+                && !message.blocks.contains { isCall($0, in: answerApprovals) }
             for block in message.blocks {
                 switch block {
                 case .thinking(let block):

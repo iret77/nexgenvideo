@@ -458,12 +458,12 @@ struct AgentPanelView: View {
         } else if surfaceState.statusOwner == .batchRun, let batch = activeBatchSnapshot {
             let id = batch.batch.id
             let progress = AgentBatchProgress(states: batch.journal.executions.map(\.state), phase: batch.batch.payload.phase,
-                modality: batch.batch.payload.items.first?.package.payload.modality)
+                modalities: batch.batch.payload.items.map(\.package.payload.modality))
             AgentActivityProgressView(timing: .init(startedAt: batch.journal.approvedAt,
                 lastEventAt: editor.generationBatchCoordinator.lastProgressAt[id],
                 providerConfirmedAt: editor.generationBatchCoordinator.providerConfirmedAt[id]),
                 completed: progress?.finished ?? 0,
-                total: batch.journal.executions.count,
+                total: progress?.total ?? 0,
                 scope: "generations in this batch",
                 countLabel: progress?.label,
                 events: batch.journal.executions.enumerated().map {

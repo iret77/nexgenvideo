@@ -249,23 +249,28 @@ enum AgentActivityComposer: Equatable {
 }
 
 /// Count line of a running generation batch, named for what it makes, e.g. "Sketching moment 7 of 24".
+/// Canceled requests are no longer part of the work; the request in progress is the first one still open.
 struct AgentBatchProgress: Equatable {
     let finished: Int
     let total: Int
+    let current: Int
     let phase: String?
     let modality: String?
 
-    init?(states: [GenerationBatchJournal.State], phase: String?, modality: String?) {
-        guard !states.isEmpty else { return nil }
-        finished = states.filter { [.complete, .failed, .canceled, .blocked].contains($0) }.count
-        total = states.count
+    init?(states: [GenerationBatchJournal.State], phase: String?, modalities: [String]) {
+        let kept = states.indices.filter { states[$0] != .canceled }
+        guard !kept.isEmpty else { return nil }
+        let finishedStates: Set<GenerationBatchJournal.State> = [.complete, .failed, .blocked]
+        let open = kept.firstIndex { !finishedStates.contains(states[$0]) }
+        finished = kept.filter { finishedStates.contains(states[$0]) }.count
+        total = kept.count
+        current = open.map { $0 + 1 } ?? total
         self.phase = phase
-        self.modality = modality
+        modality = open.flatMap { kept[$0] < modalities.count ? modalities[kept[$0]] : nil } ?? modalities.first
     }
 
     var label: String {
         guard finished < total else { return String(localized: "\(total) of \(total) finished") }
-        let current = finished + 1
         if phase == "storyboard" { return String(localized: "Sketching moment \(current) of \(total)") }
         return switch modality {
         case "image": String(localized: "Generating image \(current) of \(total)")
