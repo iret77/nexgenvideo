@@ -137,6 +137,20 @@ struct StoryboardBoardPresentationTests {
         #expect(StoryboardBoardPresentation.section(at: -1, song: song) == nil)
     }
 
+    @Test func ticksWithoutASongTimeShowNoTimeAndNoSection() {
+        let track = CanonicalArtifactReferenceV1(id: "audio", role: "musicvideo.track", path: "audio/song.wav", sha256: String(repeating: "c", count: 64))
+        let far = StoryboardTimingV1(header: Self.header, timebase: Self.timing.timebase, mode: .generic, rangeDurationTicks: Int64.max,
+            audio: .init(source: track, offsetTicks: -100, durationTicks: 30 * 24), shots: [
+                .init(id: "shot-far", primaryStepID: "step-a", startTicks: Int64.max - 10, durationTicks: 1, framing: Self.framing,
+                      moments: [.init(id: "moment-far", offsetTicks: 0, intent: "Far away")]),
+            ])
+        let tiles = StoryboardBoardPresentation.tiles(timing: far, steps: Self.steps, problems: [:], images: [])
+        #expect(tiles.map(\.meta) == ["Shot 1"])
+        #expect(tiles.first?.seconds == nil)
+        let groups = StoryboardBoardPresentation.groups(timing: far, steps: Self.steps, problems: [:], song: Self.song, images: [])
+        #expect(groups.count == 1 && groups.first?.section == nil)
+    }
+
     @Test func legacyCardsNoLongerRepeatTheSectionRangeOrStepID() throws {
         let step = try Step(id: "verse2.04", function: .story, subject: "Sheriff lowers his hat at the saloon door", camera: "static")
         let section = try NexGenEngine.Section(id: "verse2", label: "Verse 2", timeStart: 85.3, timeEnd: 111, steps: [step])

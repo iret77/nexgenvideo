@@ -33,7 +33,8 @@ struct StoryboardBoardTile: Identifiable, Equatable {
     let isFirstOfShot: Bool
     let title: String
     let meta: String
-    let seconds: Double
+    /// Song time of the tile; nil when its ticks do not map to a representable song time.
+    let seconds: Double?
     let sketch: Sketch
 
     var id: String { momentID ?? "shot." + shotID }
@@ -81,14 +82,19 @@ enum StoryboardBoardPresentation {
             .map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
     }
 
-    static func meta(shotNumber: Int, seconds: Double) -> String {
-        "Shot \(shotNumber) · \(PackSurfaceFormat.position(seconds))"
+    static func meta(shotNumber: Int, seconds: Double?) -> String {
+        seconds.map { "Shot \(shotNumber) · \(PackSurfaceFormat.position($0))" } ?? "Shot \(shotNumber)"
     }
+
+    /// Song times beyond this are not a song position; the timecode formatter only takes values it can count.
+    private static let maximumSongSeconds = Double(Int32.max)
 
     /// Song time of a timeline tick; the bound track starts `offsetTicks` into the timeline. Nil when it does not fit.
     static func songSeconds(_ tick: Int64, timing: StoryboardTimingV1) -> Double? {
         let source = tick.subtractingReportingOverflow(timing.audio?.offsetTicks ?? 0)
-        return source.overflow ? nil : timing.timebase.seconds(for: source.partialValue)
+        guard !source.overflow else { return nil }
+        let seconds = timing.timebase.seconds(for: source.partialValue)
+        return seconds.isFinite && seconds >= 0 && seconds <= maximumSongSeconds ? seconds : nil
     }
 
     /// The section containing a song time, compared in seconds; the last section also holds the song's end.
@@ -115,15 +121,13 @@ enum StoryboardBoardPresentation {
             let number = index + 1
             guard !shot.moments.isEmpty else {
                 let seconds = songSeconds(shot.startTicks, timing: timing)
-                    ?? timing.timebase.seconds(for: shot.startTicks)
                 let action = steps.first { $0.id == shot.primaryStepID }?.action ?? ""
                 return [.init(shotID: shot.id, shotNumber: number, momentID: nil, isFirstOfShot: true, title: title(action),
                     meta: meta(shotNumber: number, seconds: seconds), seconds: seconds, sketch: .notMade)]
             }
             return shot.moments.enumerated().map { offset, moment in
                 let tick = shot.startTicks.addingReportingOverflow(moment.offsetTicks)
-                let seconds = (tick.overflow ? nil : songSeconds(tick.partialValue, timing: timing))
-                    ?? timing.timebase.seconds(for: shot.startTicks)
+                let seconds = tick.overflow ? nil : songSeconds(tick.partialValue, timing: timing)
                 return .init(shotID: shot.id, shotNumber: number, momentID: moment.id, isFirstOfShot: offset == 0,
                     title: title(moment.intent), meta: meta(shotNumber: number, seconds: seconds), seconds: seconds,
                     sketch: sketch(moment, hasImage: images.contains(moment.id), problem: problems[moment.id]))
