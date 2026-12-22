@@ -147,6 +147,15 @@ struct ContinuityLedgerV1Tests {
         #expect(throws: ProductionPlanningError.invalid("promotion.exactEntity")) {
             try ShotPlanningPromotionValidatorV1.requireAsset(asset("parcel", "bible/parcel/front.png"), for: named, bible: try bible())
         }
+        // Registered as the state entity itself, the inherited image still does not prove the state.
+        let tornID = ShotPlanningDraftV1.Obligation(id: "torn-id", kind: .prop, subject: "parcel_torn", requirement: "The torn parcel.", required: true)
+        try ShotPlanningPromotionValidatorV1.requireAsset(asset("parcel_torn", "bible/parcel-torn/front.png"), for: tornID, bible: try bible())
+        #expect(throws: ProductionPlanningError.invalid("promotion.entityAnchor")) {
+            try ShotPlanningPromotionValidatorV1.requireAsset(asset("parcel_torn", "bible/parcel/front.png"), for: tornID, bible: try bible())
+        }
+        // The base keeps its own sheet even though the state lists it as inherited.
+        let base = ShotPlanningDraftV1.Obligation(id: "base", kind: .prop, subject: "parcel", requirement: "The parcel.", required: true)
+        try ShotPlanningPromotionValidatorV1.requireAsset(asset("parcel", "bible/parcel/front.png"), for: base, bible: try bible())
         // A subject that describes rather than names an entity keeps the kind check only.
         let described = ShotPlanningDraftV1.Obligation(id: "someone", kind: .characterIdentity, subject: "a courier at the door",
             requirement: "A courier.", required: true)

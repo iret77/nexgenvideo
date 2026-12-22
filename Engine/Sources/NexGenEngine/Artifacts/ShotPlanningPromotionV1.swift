@@ -214,10 +214,25 @@ public enum ShotPlanningPromotionValidatorV1 {
             }
             // A state's reference images may be inherited from its base; only its own sheets show it.
             if exactSubject != nil, asset.stateID != nil { paths = Array(ContinuityCanonV1(bible: bible).sheets(of: id).values) }
+            if exactSubject != nil {
+                let inherited = inheritedImages(of: id, bible: bible)
+                paths = paths.filter { !inherited.contains($0) }
+            }
             try PlanningValidation.require(paths.contains(asset.path), "promotion.entityAnchor")
         case .look:
             try PlanningValidation.require(asset.modality == .image, "promotion.lookAsset")
         }
+    }
+
+    /// Images an entity lists that belong to another entity: another's sheet, or, for an entity with sheets of its own (as
+    /// every identity variant has), another's reference image. Its own sheets never count.
+    static func inheritedImages(of id: String, bible: Bible) -> Set<String> {
+        let canon = ContinuityCanonV1(bible: bible)
+        let own = canon.sheets(of: id)
+        let others = (bible.characters.map(\.id) + bible.ensembles.map(\.id) + bible.props.map(\.id) + bible.locations.map(\.id))
+            .filter { $0 != id }
+        let foreign = others.flatMap { Array(canon.sheets(of: $0).values) + (own.isEmpty ? [] : canon.referenceImages(of: $0)) }
+        return Set(foreign).subtracting(own.values)
     }
 
     /// The exact Bible entity a characterIdentity, locationAppearance, prop or stateVariant obligation names. A derived
