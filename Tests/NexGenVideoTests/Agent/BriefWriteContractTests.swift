@@ -335,6 +335,24 @@ struct BriefWriteContractTests {
 
     }
 
+    @Test("an image model named in write_brief is the user's choice for Storyboard sketches, also Gemini 3 Pro")
+    func namedImageModelIsTheSketchChoice() async throws {
+        let (h, dataRoot, cleanup) = try scaffold()
+        defer { try? FileManager.default.removeItem(at: cleanup) }
+        let editor = EditorViewModel(agentService: AgentService(refreshBackendStatusOnInit: false))
+        func standing() -> PipelineStoryboardSketchModel.Choice? {
+            PipelineStoryboardSketchModel.standing(editor: editor, dataRoot: dataRoot, references: true, catalog: ModelCatalog())
+        }
+        _ = try await h.runOK("write_brief", args: validArgs(dataRoot: dataRoot))
+        #expect(standing() == nil)
+        var named = validArgs(dataRoot: dataRoot)
+        named["frame_image_model"] = FrameImageModel.googleGemini3Pro.rawValue
+        _ = try await h.runOK("write_brief", args: named)
+        #expect(standing() == PipelineStoryboardSketchModel.Choice(modelID: "google/gemini-3-pro-image", source: .brief))
+        _ = try await h.runOK("write_brief", args: validArgs(dataRoot: dataRoot))
+        #expect(standing() == nil)
+    }
+
     @Test("an invalid enum value is rejected and names the field")
     func invalidEnumRejected() async throws {
         let (h, dataRoot, cleanup) = try scaffold()

@@ -72,7 +72,8 @@ extension ToolExecutor {
                 reason: String(localized: "No image model is chosen for this project's Storyboard sketches."))
         }
         guard index.isRunnable(choice.modelID),
-              let model = PipelineStoryboardSketchModel.variant(of: choice.modelID, references: usesReferences, index: index, catalog: modelCatalog) else {
+              let model = PipelineStoryboardSketchModel.variant(of: choice.modelID, references: usesReferences, index: index,
+                catalog: modelCatalog, isEnabled: isModelEnabled) else {
             let name = ProjectModelRouting.displayName(choice.modelID, index: index)
             return try presentSketchModelChoice(editor, dataRoot: root, references: usesReferences, index: index, origin: origin,
                 reason: String(localized: "\(name) can't run this project's Storyboard sketches right now."))
@@ -96,11 +97,14 @@ extension ToolExecutor {
 
     private func presentSketchModelChoice(_ editor: EditorViewModel, dataRoot: URL, references: Bool, index: ModelCatalogIndex,
                                           origin: ToolCallOrigin, reason: String) throws -> ToolResult {
-        let task: GenerationTask = references ? .imageEdit : .imageConcept
         let state = ModelSetupState(index: index, choices: modelSetupChoices(), protectedIDs: [])
-        let choices = ProjectModelRouting.choices(for: task, state: state)
+        guard let offered = PipelineStoryboardSketchModel.offeredChoices(references: references, state: state) else {
+            throw ToolError("No usable image model serves Storyboard sketches. Ask the user to activate a provider in Settings → Providers.")
+        }
+        let (task, choices) = offered
         let briefModel = PipelineStoryboardSketchModel.proposal(dataRoot: dataRoot, catalog: modelCatalog).flatMap {
-            PipelineStoryboardSketchModel.variant(of: $0, references: references, index: index, catalog: modelCatalog)?.id
+            PipelineStoryboardSketchModel.variant(of: $0, references: references, index: index, catalog: modelCatalog,
+                isEnabled: isModelEnabled)?.id
         }
         guard let proposed = [briefModel, routedModelID(for: task, editor: editor), choices.first].compactMap({ $0 })
             .first(where: { choices.contains($0) }) else {

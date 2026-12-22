@@ -458,6 +458,8 @@ extension ToolExecutor {
         }
         try BriefWriteContract.bindFrameImageModel(&brief, models: modelCatalog.image)
         try PipelineBriefArtifactWriter.write(brief, dataRoot: root)
+        // Without this record Storyboard sketches ask the user for their model once.
+        try? PipelineStoryboardSketchModel.recordBriefChoice(named: args["frame_image_model"] != nil, dataRoot: root)
         return try jsonResult([
             "written": true,
             "project": brief.project,

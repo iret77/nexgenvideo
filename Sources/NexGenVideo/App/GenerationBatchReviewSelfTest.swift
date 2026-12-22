@@ -426,7 +426,8 @@ enum GenerationBatchReviewSelfTest {
                 menuReceipt.menu = menu
                 menuReceipt.titles = menu.items.map(\.title)
                 menuReceipt.revisionEnabled = menu.items.first { $0.title == "Ask agent to revise" }?.isEnabled
-                menuReceipt.phaseEnabled = menu.items.first { $0.title.hasPrefix("Allow all paid AI runs in References") }?.isEnabled
+                // The batch has no price, so the phase action names that it also covers unknown cost.
+                menuReceipt.phaseEnabled = menu.items.first { $0.title == "Allow all paid AI runs in References, also with unknown cost" }?.isEnabled
                 do { try postKey(code: 53, characters: "\u{1b}", in: window) }
                 catch { menuReceipt.keyFailure = error.localizedDescription }
             }
