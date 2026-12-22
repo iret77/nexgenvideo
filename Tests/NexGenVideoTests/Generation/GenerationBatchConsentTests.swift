@@ -142,4 +142,13 @@ struct GenerationBatchConsentTests {
         #expect(rows.contains { $0.hasPrefix(running.purpose) && $0.contains(model) && $0.hasSuffix("Running") }, "\(texts)")
         #expect(texts.filter { $0.contains("of 3 complete") } == ["1 of 3 complete"], "\(texts)")
     }
+
+    @Test func theCompactCardKeepsModelAndProviderBesideTheCost() async throws {
+        let (root, _, batch) = try await fixture()
+        defer { cleanup(root) }
+        let projection = GenerationBatchReviewProjection(batch: batch, modelName: { _ in "Fixture image" })
+        #expect(GenerationBatchCard.compactSubtitle(projection, totalEUR: nil) == "Fixture image · fal.ai API · Cost unknown · Provider charges apply")
+        let priced = GenerationBatchCard.compactSubtitle(projection, totalEUR: 0.4)
+        #expect(priced.hasPrefix("Fixture image · fal.ai API · Estimated total: "))
+    }
 }
