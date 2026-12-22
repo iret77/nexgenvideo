@@ -124,8 +124,8 @@ enum PipelineContinuityStore {
         try refuse(found)
     }
 
-    /// Shot List: each boundary names every element and state the shot's continuity row shows there and nothing else, blocking
-    /// places the shown characters, and a prop that blocking places keeps the holder the row gives it.
+    /// Shot List: each boundary names every element and state the shot's continuity row shows there and nothing else, and
+    /// blocking places the shown characters and ensembles. A left-out holder is named as the holder of its prop.
     static func requirePlanAgreement(shots: [ExecutionShotV1], board: StoryboardBundleSnapshot, dataRoot: URL) throws {
         let context = try context(board: board, dataRoot: dataRoot)
         guard let rows = context.shots else { return }
@@ -138,7 +138,6 @@ enum PipelineContinuityStore {
             .init(code: .planMismatch, targetID: shot.id, entityID: id, detail: "\(shot.id): " + detail)
         }
         func names(_ ids: [String]) -> String { ids.isEmpty ? "nothing" : ids.map(canon.name(of:)).joined(separator: ", ") }
-        let generated = shot.sourceMode == .generated
         let blocked = shot.blocking.map(\.entityID)
         var out: [ContinuityDeficitV1] = []
         for (place, field, ids, shown) in [("start", "start_state", shot.startState.entityStateIDs, row.shows),
@@ -149,28 +148,21 @@ enum PipelineContinuityStore {
                     ? deficit(id, "\(field) names \(id), which is no element or state of the Bible. Name the exact elements Shot Planning shows.")
                     : deficit(id, "\(field) names \(canon.name(of: id)), but Shot Planning shows \(names(exact)) at the \(place). Use the exact element or state."))
             }
-            if generated {
-                for id in exact where !ids.contains(id) {
-                    out.append(deficit(id, "\(field) leaves out \(canon.name(of: id)), which Shot Planning shows at the \(place)."))
-                }
-            }
-            let named = Set((ids + blocked).map(canon.families.root))
-            for item in shown where item.kind == .prop && (blocked.contains(item.entityID) || blocked.contains(item.shownEntityID)) {
-                guard let holder = canon.holder(of: item), canon.kind(of: holder) != nil, !named.contains(canon.families.root(of: holder)) else { continue }
-                out.append(deficit(item.entityID, "Shot Planning gives \(canon.name(of: item.shownEntityID)) to \(canon.name(of: holder)) at the \(place), "
-                    + "but the Shot List names \(canon.name(of: holder)) neither in \(field) nor in blocking."))
+            for id in exact where !ids.contains(id) {
+                let held = shown.filter { $0.kind == .prop && canon.holder(of: $0).map(canon.families.root) == canon.families.root(of: id) }
+                out.append(deficit(id, held.isEmpty
+                    ? "\(field) leaves out \(canon.name(of: id)), which Shot Planning shows at the \(place)."
+                    : "\(field) leaves out \(canon.name(of: id)), who holds \(names(held.map(\.shownEntityID))) at the \(place) in Shot Planning."))
             }
         }
         let shown = (row.shows + row.ends).map(\.shownEntityID)
         for id in blocked where canon.kind(of: id) != nil && !shown.contains(id) {
             out.append(deficit(id, "blocking places \(canon.name(of: id)), but Shot Planning shows \(names(shown)). Use the exact element or state."))
         }
-        if generated {
-            var placed = Set<String>()
-            for item in row.shows + row.ends where [.character, .ensemble].contains(item.kind) && !blocked.contains(item.shownEntityID) {
-                guard placed.insert(item.shownEntityID).inserted else { continue }
-                out.append(deficit(item.shownEntityID, "blocking does not place \(canon.name(of: item.shownEntityID)), whom Shot Planning shows."))
-            }
+        var placed = Set<String>()
+        for item in row.shows + row.ends where [.character, .ensemble].contains(item.kind) && !blocked.contains(item.shownEntityID) {
+            guard placed.insert(item.shownEntityID).inserted else { continue }
+            out.append(deficit(item.shownEntityID, "blocking does not place \(canon.name(of: item.shownEntityID)), whom Shot Planning shows."))
         }
         var unique: [ContinuityDeficitV1] = []
         for value in out where !unique.contains(value) { unique.append(value) }
@@ -340,6 +332,11 @@ enum PipelineContinuityStore {
     // MARK: - Context
 
     static func context(board: StoryboardBundleSnapshot, dataRoot: URL, canon planned: ContinuityCanonV1? = nil) throws -> Context {
+        // Rows an earlier build stored for a Music Video 0.6.0 project do not apply, as its writer no longer stores them.
+        if case .bound(let binding) = ProjectPluginSettings.bindingResolution(projectURL: FrameInventory.projectHome(of: dataRoot)),
+           binding.id == "musicvideo", binding.version == HostWorkflowKey.supersededMusicvideoV2Version {
+            return Context(board: board, moments: nil, shots: nil, canon: try planned ?? canon(dataRoot: dataRoot))
+        }
         let shots: [ContinuityRowV1]?
         var obligations: [String: [ShotPlanningDraftV1.Obligation]] = [:]
         var predecessors: [String: String] = [:]

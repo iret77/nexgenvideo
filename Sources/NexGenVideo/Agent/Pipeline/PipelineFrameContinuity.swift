@@ -44,9 +44,9 @@ enum PipelineFrameContinuity {
     }
 
     /// Separates the roles of one image that serves several obligations.
-    static let roleSeparator: Character = "+"
+    static let roleSeparator = "+"
 
-    static func roles(of binding: FrameReferenceBindingV1) -> [String] { binding.role.split(separator: roleSeparator).map(String.init) }
+    static func roles(of binding: FrameReferenceBindingV1) -> [String] { binding.role.components(separatedBy: roleSeparator) }
 
     /// The draft's own obligation and the derived one may use the same sheet; it takes only one place in the budget and keeps every role.
     static func mergingSameImage(_ bindings: [FrameReferenceBindingV1]) -> [FrameReferenceBindingV1] {
@@ -57,7 +57,7 @@ enum PipelineFrameContinuity {
                 continue
             }
             let first = out[index]
-            let role = roles(of: first).contains(value.role) ? first.role : first.role + String(roleSeparator) + value.role
+            let role = roles(of: first).contains(value.role) ? first.role : first.role + roleSeparator + value.role
             out[index] = .init(path: first.path, sha256: first.sha256, role: role, entityID: first.entityID, viewID: first.viewID,
                 purpose: first.purpose == value.purpose ? first.purpose : first.purpose + " " + value.purpose,
                 requirementIDs: first.requirementIDs + value.requirementIDs, isRequired: first.isRequired || value.isRequired, priority: first.priority)
@@ -68,12 +68,12 @@ enum PipelineFrameContinuity {
     // MARK: - State sheets
 
     /// A shot plans the sheets of everything it shows; each boundary frame uses only what that boundary shows. A binding of
-    /// an element or state the row names stays only at a boundary that shows exactly it, whatever its path.
+    /// an element the row names, or of any state of it, stays only at a boundary that shows exactly that state, whatever its path.
     static func shownAtBoundary(_ bindings: [FrameReferenceBindingV1], row: ContinuityRowV1, role: String,
                                 canon: ContinuityCanonV1) -> [FrameReferenceBindingV1] {
         let shown = row.appearances(role: role)
         let visible = Set(shown.map(\.shownEntityID))
-        let named = Set((row.shows + row.ends).map(\.shownEntityID))
+        let families = Set((row.shows + row.ends).map(\.entityID))
         // A derived state may list the base sheet as an inherited reference; only its own sheets prove it.
         let own = Set(shown.flatMap { item in
             Array(canon.sheets(of: item.shownEntityID).values) + (item.stateID == nil ? canon.referenceImages(of: item.shownEntityID) : [])
@@ -81,7 +81,10 @@ enum PipelineFrameContinuity {
         let excluded = Set((row.shows + row.ends).filter { !visible.contains($0.shownEntityID) }.flatMap {
             Array(canon.sheets(of: $0.shownEntityID).values) + canon.referenceImages(of: $0.shownEntityID)
         }).subtracting(own)
-        return bindings.filter { !excluded.contains($0.path) && (!named.contains($0.entityID) || visible.contains($0.entityID)) }
+        return bindings.filter { binding in
+            !excluded.contains(binding.path)
+                && (binding.entityID.isEmpty || !families.contains(canon.families.root(of: binding.entityID)) || visible.contains(binding.entityID))
+        }
     }
 
     /// Every shown state keeps its sheet as a required reference: a missing one is added, an optional one is raised.
@@ -95,7 +98,7 @@ enum PipelineFrameContinuity {
             let purpose = "Exact state of \(canon.name(of: subject.entityID)) in this frame."
             if let index = out.firstIndex(where: { paths.contains($0.path) }) {
                 let value = out[index]
-                let role = ([stateSheetRole] + roles(of: value).filter { $0 != stateSheetRole }).joined(separator: String(roleSeparator))
+                let role = ([stateSheetRole] + roles(of: value).filter { $0 != stateSheetRole }).joined(separator: roleSeparator)
                 out[index] = .init(path: value.path, sha256: value.sha256, role: role, entityID: subject.shownEntityID,
                     viewID: value.viewID, purpose: purpose + " " + value.purpose, requirementIDs: value.requirementIDs + [id],
                     isRequired: true, priority: value.priority)

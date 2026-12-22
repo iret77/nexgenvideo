@@ -200,10 +200,10 @@ public enum ShotPlanningPromotionValidatorV1 {
                                                "promotion.stateSheet")
             }
         case .characterIdentity, .locationAppearance, .prop:
-            guard asset.modality == .image, let id = asset.entityID, let entity = bible.lookupId(id) else {
+            guard asset.modality == .image, let id = exactSubject ?? asset.entityID, let entity = bible.lookupId(id) else {
                 throw ProductionPlanningError.invalid("promotion.bibleEntity")
             }
-            let paths: [String]
+            var paths: [String]
             switch (obligation.kind, entity) {
             case (.characterIdentity, .character(let item)): paths = item.referenceImages + Array(item.sheets.values)
             case (.characterIdentity, .ensemble(let item)): paths = item.referenceImages + Array(item.sheets.values)
@@ -212,6 +212,8 @@ public enum ShotPlanningPromotionValidatorV1 {
             case (.prop, .prop(let item)): paths = item.referenceImages + Array(item.sheets.values)
             default: throw ProductionPlanningError.invalid("promotion.entityKind")
             }
+            // A state's reference images may be inherited from its base; only its own sheets show it.
+            if exactSubject != nil, asset.stateID != nil { paths = Array(ContinuityCanonV1(bible: bible).sheets(of: id).values) }
             try PlanningValidation.require(paths.contains(asset.path), "promotion.entityAnchor")
         case .look:
             try PlanningValidation.require(asset.modality == .image, "promotion.lookAsset")
@@ -219,11 +221,16 @@ public enum ShotPlanningPromotionValidatorV1 {
     }
 
     /// The exact Bible entity a characterIdentity, locationAppearance, prop or stateVariant obligation names. A derived
-    /// obligation names it exactly; a draft's own obligation counts when its subject is a Bible ID, not a description.
+    /// obligation names it exactly; a draft's own obligation counts when its subject is a Bible ID or the name of exactly
+    /// one entity, not a description.
     static func exactBibleSubject(_ obligation: ShotPlanningDraftV1.Obligation, bible: Bible) -> String? {
         guard [.characterIdentity, .locationAppearance, .prop, .stateVariant].contains(obligation.kind) else { return nil }
         if obligation.id.hasPrefix(ContinuityLedgerV1.obligationPrefix) { return obligation.subject }
-        let ids = bible.characters.map(\.id) + bible.ensembles.map(\.id) + bible.props.map(\.id) + bible.locations.map(\.id)
-        return ids.first { ProductionIdentifierNormalizerV1.matches($0, obligation.subject) }
+        let entities = bible.characters.map { ($0.id, $0.name) } + bible.ensembles.map { ($0.id, $0.name) }
+            + bible.props.map { ($0.id, $0.name) } + bible.locations.map { ($0.id, $0.name) }
+        if let id = entities.first(where: { ProductionIdentifierNormalizerV1.matches($0.0, obligation.subject) })?.0 { return id }
+        let subject = ProductionSheetOrderGateV1.tokens(obligation.subject)
+        let named = entities.filter { !subject.isEmpty && ProductionSheetOrderGateV1.tokens($0.1) == subject }
+        return named.count == 1 ? named[0].0 : nil
     }
 }

@@ -138,6 +138,15 @@ struct ContinuityLedgerV1Tests {
         #expect(throws: ProductionPlanningError.invalid("promotion.stateSheet")) {
             try ShotPlanningPromotionValidatorV1.requireAsset(asset("parcel", state: "parcel_torn", "bible/parcel/front.png"), for: torn, bible: try bible())
         }
+        // A Bible name binds its entity, and a state's inherited reference never proves it.
+        let named = ShotPlanningDraftV1.Obligation(id: "torn-prop", kind: .prop, subject: "Torn parcel", requirement: "The torn parcel.", required: true)
+        try ShotPlanningPromotionValidatorV1.requireAsset(asset("parcel", state: "parcel_torn", "bible/parcel-torn/front.png"), for: named, bible: try bible())
+        #expect(throws: ProductionPlanningError.invalid("promotion.entityAnchor")) {
+            try ShotPlanningPromotionValidatorV1.requireAsset(asset("parcel", state: "parcel_torn", "bible/parcel/front.png"), for: named, bible: try bible())
+        }
+        #expect(throws: ProductionPlanningError.invalid("promotion.exactEntity")) {
+            try ShotPlanningPromotionValidatorV1.requireAsset(asset("parcel", "bible/parcel/front.png"), for: named, bible: try bible())
+        }
         // A subject that describes rather than names an entity keeps the kind check only.
         let described = ShotPlanningDraftV1.Obligation(id: "someone", kind: .characterIdentity, subject: "a courier at the door",
             requirement: "A courier.", required: true)
@@ -163,7 +172,7 @@ struct ContinuityLedgerV1Tests {
             .init(kind: .prop, entityID: "parcel", stateID: "parcel")])
         #expect(ContinuityTextV1.lines(implicit.shows, canon: canon) == ["Parcel: Brown paper parcel; condition: intact; held by Mara."])
         #expect(codes([worn, implicit], target: "shot-2", canon: canon) == [.holderChangeWithoutCause])
-        let explicit = ContinuityRowV1(targetID: "shot-2", shows: [.init(kind: .character, entityID: "mara"),
+        let explicit = ContinuityRowV1(targetID: "shot-1", shows: [.init(kind: .character, entityID: "mara"),
             .init(kind: .prop, entityID: "parcel", stateID: "parcel", holderEntityID: "mara", holding: .held)])
         #expect(codes([explicit, implicit], target: "shot-2", canon: canon).isEmpty)
     }

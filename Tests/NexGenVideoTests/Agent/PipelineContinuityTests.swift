@@ -100,9 +100,11 @@ struct PipelineContinuityTests {
     }
 
     @Test func theShotListNamesEveryElementAndStateOfEachBoundary() throws {
-        let row = ContinuityRowV1(targetID: "shot-1", shows: opening("shot-1").shows, ends: [handedOver("shot-1").shows[3]])
-        func shot(start: [String] = ["mara", "kitchen", "parcel"], end: [String] = ["mara", "kitchen", "parcel_torn"],
-                  blocking: [String] = ["mara"], mode: ExecutionSourceModeV1 = .generated) -> ExecutionShotV1 {
+        // Jon enters at the end and holds the torn parcel there.
+        let row = ContinuityRowV1(targetID: "shot-1", shows: opening("shot-1").shows,
+            ends: [.init(kind: .character, entityID: "jon"), handedOver("shot-1").shows[3]])
+        func shot(start: [String] = ["mara", "kitchen", "parcel"], end: [String] = ["mara", "kitchen", "jon", "parcel_torn"],
+                  blocking: [String] = ["mara", "jon"], mode: ExecutionSourceModeV1 = .generated) -> ExecutionShotV1 {
             .init(id: "shot-1", sourceMode: mode, startState: .init(summary: "Start", entityStateIDs: start),
                 endState: .init(summary: "End", entityStateIDs: end), primaryAction: "Jon takes the parcel.",
                 camera: .init(movementID: "static", framingID: "wide"), blocking: blocking.map { .init(entityID: $0, relation: "at the table") },
@@ -112,20 +114,18 @@ struct PipelineContinuityTests {
             PipelineContinuityStore.planDeficits(shot: value, rows: [row], canon: try canon())
         }
         #expect(try deficits(shot()).isEmpty)
-        #expect(try deficits(shot(start: ["mara", "kitchen", "parcel_torn"], end: ["mara", "kitchen", "parcel"])).map(\.entityID)
+        #expect(try deficits(shot(start: ["mara", "kitchen", "parcel_torn"], end: ["mara", "kitchen", "jon", "parcel"])).map(\.entityID)
             == ["parcel_torn", "parcel", "parcel", "parcel_torn"])
-        // Empty state lists leave out every shown element; an imported shot keeps its own description.
-        #expect(try deficits(shot(start: [], end: [])).map(\.entityID) == ["mara", "kitchen", "parcel", "mara", "kitchen", "parcel_torn"])
-        #expect(try deficits(shot(start: [], end: [], mode: .imported)).isEmpty)
+        let empty = try deficits(shot(start: [], end: []))
+        #expect(empty.map(\.entityID) == ["mara", "kitchen", "parcel", "mara", "kitchen", "jon", "parcel_torn"])
+        #expect(try deficits(shot(start: [], end: [], mode: .imported)) == empty)
         let unknown = try deficits(shot(start: ["mara", "kitchen", "parcel", "parcel_burnt"]))
         #expect(unknown.map(\.entityID) == ["parcel_burnt"])
-        #expect(try deficits(shot(blocking: [])).map(\.entityID) == ["mara"])
-        #expect(try deficits(shot(blocking: ["jon"])).map(\.entityID) == ["jon", "mara"])
-        // Blocking places the parcel, so the holder the row gives it at each boundary must be named there.
-        let holder = try deficits(shot(blocking: ["mara", "parcel"]))
-        #expect(holder.map(\.entityID) == ["parcel"])
-        #expect(holder.first?.detail.contains("gives Torn parcel to Jon at the end") == true)
-        #expect(try deficits(shot(end: ["mara", "kitchen", "parcel_torn"], blocking: ["mara", "parcel", "jon"])).map(\.entityID) == ["jon"])
+        #expect(try deficits(shot(blocking: [])).map(\.entityID) == ["mara", "jon"])
+        // Leaving out the holder at a boundary names it as the holder of its prop.
+        let holder = try deficits(shot(end: ["mara", "kitchen", "parcel_torn"]))
+        #expect(holder.map(\.entityID) == ["jon"])
+        #expect(holder.first?.detail.contains("leaves out Jon, who holds Torn parcel at the end") == true)
     }
 
     @Test func aFrameOfAnotherPropStateNeverBecomesAnIdentityAnchor() throws {
@@ -157,6 +157,10 @@ struct PipelineContinuityTests {
         let start = PipelineFrameContinuity.shownAtBoundary([binding("mara", path: "bible/mara/front.png"), inherited],
             row: row, role: "start", canon: try canon())
         #expect(start.map(\.entityID) == ["mara"])
+        // The base parcel is another state of an element the row shows only torn.
+        let base = PipelineFrameContinuity.shownAtBoundary([binding("parcel", path: "bible/parcel/front.png", role: "prop")],
+            row: handedOver("shot-2"), role: "start", canon: try canon())
+        #expect(base.isEmpty)
     }
 
     @Test func oneImageForTwoObligationsKeepsBothRolesInThePrompt() {
