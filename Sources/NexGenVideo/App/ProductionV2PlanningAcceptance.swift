@@ -204,14 +204,16 @@ enum ProductionV2PlanningAcceptance {
 
         let initial = try await ProductionPlanningAcceptanceFixture.writeStoryboard(in: context)
         try await selectPhase("storyboard", context: context, driver: driver)
-        guard let first = initial.timing.shots.first, first.durationTicks > 1 else { throw failed("Storyboard has no usable shot.") }
+        guard let first = initial.timing.shots.first, first.durationTicks > 1, let firstMoment = first.moments.first else {
+            throw failed("Storyboard has no usable shot.")
+        }
         let clock = initial.timing.timebase
         try clock.validate()
         let frameTicks = clock.ticksPerSecond * clock.fpsDenominator / clock.fpsNumerator
         let offset = first.durationTicks / 2 / frameTicks * frameTicks
         guard offset > 0, offset < first.durationTicks else { throw failed("The planned shot has no distinct interior source frame.") }
         let seconds = ProductionTimeEntry.seconds(offset, timebase: initial.timing.timebase)
-        try await driver.click("storyboard.moment.add." + first.id, in: window)
+        try await driver.contextMenu("storyboard.moment." + firstMoment.id, path: ["Add sketch moment…"], in: window)
         let momentSheet = try await driver.sheet("storyboard.edit.first")
         try await driver.fill("storyboard.edit.first", value: seconds, in: momentSheet)
         let intent = "The same action reaches its second visible position."
@@ -395,7 +397,7 @@ enum ProductionV2PlanningAcceptance {
                 try await driver.revealStoryboardMoment(id, shotID: shot.id, orderedShots: current.timing.shots.map(\.id),
                                                         fingerprint: fingerprint)
                 try await driver.waitForPresentation(of: window, control: id, ready: ready)
-                try await driver.menu(id, title: "Capture source video frame…", in: window, preDown: ready)
+                try await driver.contextMenu(id, path: ["Capture source video frame…"], in: window)
                 let sheet = try await driver.sheet("storyboard.native-sketch.choose", waitForControl: true)
                 guard driver.state("storyboard.native-sketch.confirm", in: sheet) == false else { throw failed("An unprepared sketch is assignable.") }
                 try await driver.chooseFile(sourceVideo, in: sheet)
@@ -451,9 +453,9 @@ enum ProductionV2PlanningAcceptance {
               firstImage.sha256 != secondImage.sha256 else { throw failed("The two actual source moments need distinct decoded images.") }
         let timelineBefore = try FileDigest.sha256(of: PlanningWriterIO.json(editor.timeline))
         // The lazy Board may have unloaded this row while the sketch assignments scrolled to the last shot.
-        try await driver.revealStoryboardMoment("storyboard.animatic." + shot.id, shotID: shot.id,
+        try await driver.revealStoryboardMoment("storyboard.moment." + first.id, shotID: shot.id,
                                                 orderedShots: board.timing.shots.map(\.id), fingerprint: board.fingerprint)
-        try await driver.click("storyboard.animatic." + shot.id, in: driver.window)
+        try await driver.contextMenu("storyboard.moment." + first.id, path: ["Open in Animatic"], in: driver.window)
         try await driver.wait("first Animatic moment") { driver.text("animatic.image", in: driver.window) == first.id + ":" + firstImage.sha256 }
         try driver.capture("animatic-first-moment", target: driver.window)
         guard let playback = editor.storyboardAnimaticPlayback else { throw failed("The actual Animatic playback is missing.") }
