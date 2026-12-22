@@ -86,6 +86,12 @@ def storyboard_review(interactions):
                      "production.note.send", "Storyboard direction after Later"]
 
 
+def sketch_inspected(entry, moment):
+    """The Board opens a sketch from its tile's context menu."""
+    return (entry.get("kind") == "context-menu" and entry.get("id") == "storyboard.sketch.inspect." + moment
+            and entry.get("item") == "Inspect sketch")
+
+
 def validate_auto_sketches(native, directory):
     try:
         interactions = native["interactions"]
@@ -106,8 +112,9 @@ def validate_auto_sketches(native, directory):
             if event.get("kind") != "verified-state" or event.get("label") != "automatic Storyboard sketch through actual tools":
                 continue
             row = event["evidence"]
-            actions = [entry.get("id") for entry in interactions[previous + 1:position] if entry.get("kind") == "pointer"
-                       and entry.get("id") in ("generation-batch.approve", "storyboard.sketch.inspect." + row["momentID"])]
+            actions = [entry.get("id") for entry in interactions[previous + 1:position]
+                       if (entry.get("kind") == "pointer" and entry.get("id") == "generation-batch.approve")
+                       or sketch_inspected(entry, row["momentID"])]
             expected = ["generation-batch.approve", "storyboard.sketch.inspect." + row["momentID"]]
             # Each recorded References image explains exactly one approval before the first sketch.
             references = len(states(interactions[previous + 1:position], "actual generated Bible reference"))
@@ -122,7 +129,7 @@ def validate_auto_sketches(native, directory):
                 or row.get("fingerprintAfterStaleAssignment") != row["fingerprintBeforeStaleAssignment"]
                 or row.get("liveProvider") is not False or row.get("livePricing") is not False
                 or prefix != "automatic-sketch-" + row["momentID"] or not files(directory, row["files"])
-                or clicks["storyboard.sketch.inspect." + row["momentID"]] < 1):
+                or not any(sketch_inspected(entry, row["momentID"]) for entry in interactions)):
                 return False
             proof_bytes = read(directory, prefix + "-proof.json")
             proof = json.loads(proof_bytes)

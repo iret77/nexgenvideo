@@ -3540,7 +3540,8 @@ extension WorkspaceUIAcceptance {
                 "The Storyboard did not show its assigned sketch.")
             let shownSketchSHA256 = probeText(identifier: "storyboard.moment.moment-1", in: window) ?? ""
             try capture("sketches")
-            try await activate("storyboard.animatic.\(first.id)")
+            try await ProductionVisualSourcesDriver(window: window, output: evidenceURL, name: "scale-\(scaleLabel(scale))-planning-storyboard-animatic")
+                .contextMenu("storyboard.moment.\(moment.id)", path: ["Open in Animatic"], in: window)
             try await require({ probeText(identifier: "animatic.image", in: window) == "\(moment.id):\(image.sha256)" },
                 "The Animatic did not show the assigned first sketch.")
             try await activate("animatic.play")
@@ -3740,9 +3741,10 @@ extension WorkspaceUIAcceptance {
                     let subject = actions[index]
                     let tokens = forbidden + shot.moments.compactMap { $0.asset.map { String($0.image.sha256.prefix(12)) } }
                     let sketchMomentIDs = shot.moments.filter { $0.asset != nil }.map(\.id)
-                    let framingText = ["Shot scale: Wide", "Camera view: Frontal", shot.framing.composition, "Moment 1"]
-                    // The action heads the card and returns as the moment intent below its sketch.
-                    let cardOrder = [subject] + framingText + [subject]
+                    // A tile shows one truncated title line from the moment intent and its "Shot n · time" line, nothing else.
+                    let title = subject.split(whereSeparator: \.isWhitespace).prefix(3).joined(separator: " ")
+                    let cardOrder = [title, "Shot \(index + 1)"]
+                    let framingText = ["Shot scale", "Camera view", shot.framing.composition]
                     func contentRead(_ pass: StoryboardCardPass) -> Bool {
                         pass.slicesHaveText && pass.showsInOrder(cardOrder)
                     }
@@ -3753,15 +3755,17 @@ extension WorkspaceUIAcceptance {
                         in: window, artifactHost: artifactHost)
                     let clock = ContinuousClock()
                     let deadline = clock.now.advanced(by: .seconds(5))
-                    while pass.error == nil, !pass.rendered.contains(subject) || !pass.leaked(tokens).isEmpty || !contentRead(pass),
+                    while pass.error == nil, pass.occurrences(of: title) == 0 || !pass.leaked(tokens).isEmpty || !contentRead(pass),
                           clock.now < deadline, await revealBoardCard(card, in: window) {
                         pass = await pageStoryboardCard(shot: shot, sketchMomentIDs: sketchMomentIDs,
                             in: window, artifactHost: artifactHost)
                     }
                     let leaked = pass.leaked(tokens)
-                    let renderedDescription = pass.rendered.contains(subject)
-                    let missingText = framingText.filter { pass.occurrences(of: $0) == 0 }
-                    let framingRendered = missingText.isEmpty && pass.showsInOrder([subject] + framingText)
+                    let renderedDescription = pass.occurrences(of: title) > 0
+                    let missingText = cardOrder.filter { pass.occurrences(of: $0) == 0 }
+                    let repeatedFraming = framingText.filter { pass.occurrences(of: $0) > 0 }
+                    // The framing moved to the inspector; the tile must not repeat it.
+                    let framingRendered = missingText.isEmpty && repeatedFraming.isEmpty
                     let momentIntentRendered = pass.showsInOrder(cardOrder)
                     let coveredFraction = pass.coveredFraction
                     let sketchThumbnailsShown = !sketchMomentIDs.isEmpty && pass.thumbnails.count == sketchMomentIDs.count
@@ -3782,7 +3786,7 @@ extension WorkspaceUIAcceptance {
                         && sketchThumbnailsShown && renderedDescription && leaked.isEmpty
                         && framingRendered && momentIntentRendered && pass.slicesHaveText
                     var diagnostic: [String: Any] = ["shotID": shot.id, "missingSubject": !renderedDescription,
-                        "missingText": missingText, "momentIntentRendered": momentIntentRendered,
+                        "missingText": missingText, "repeatedFraming": repeatedFraming, "momentIntentRendered": momentIntentRendered,
                         "slicesHaveText": pass.slicesHaveText,
                         "leakedTokens": leaked, "renderedText": pass.rendered, "languageCorrectedText": pass.corrected,
                         "coveredFraction": coveredFraction, "fitsBoard": pass.fits, "frame": frameDescription(pass.frame),
@@ -3796,7 +3800,7 @@ extension WorkspaceUIAcceptance {
                         _ = snapshot(host, at: evidenceURL.appendingPathComponent(name))
                         diagnostic["screenshot"] = name
                         emit("storyboard-text-diagnostic", scale: scale, fields: diagnostic)
-                        fail("storyboard card was not read whole, lacks its action, framing, moment or sketch, or leaks planning fields: \(shot.id)", scale: scale)
+                        fail("storyboard tile was not read whole, lacks its title, shot line or sketch, repeats framing, or leaks planning fields: \(shot.id)", scale: scale)
                     }
                     let screenshot = slices[0]["screenshot"] as? String ?? ""
                     storyboardCards.append(["shotID": shot.id, "stepID": shot.primaryStepID, "subject": subject,

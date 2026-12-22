@@ -2092,8 +2092,10 @@ final class ProductionVisualSourcesDriver {
         for event in events { event.post(tap: .cghidEventTap) }
     }
 
-    func inspect(_ id: String, in parent: NSWindow) async throws {
-        try await click(id, in: parent)
+    /// With `contextItem`, the viewer opens from that item of the control's context menu instead of a click.
+    func inspect(_ id: String, contextItem: String? = nil, in parent: NSWindow) async throws {
+        if let contextItem { try await contextMenu(id, path: [contextItem], in: parent) }
+        else { try await click(id, in: parent) }
         try await wait("image inspection presented") {
             self.state("production.image.rendered", in: parent) == true
                 || parent.attachedSheet != nil

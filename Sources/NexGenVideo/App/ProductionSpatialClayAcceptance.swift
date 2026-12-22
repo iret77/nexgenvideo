@@ -177,7 +177,7 @@ enum ProductionSpatialClayAcceptance {
                     }
                     try driver.visible([control, "production.changes", approve], in: window)
                 }
-                try await driver.menu(control, title: "Create from location…", in: window, preDown: boardReady)
+                try await driver.contextMenu(control, path: ["Create from location…"], in: window)
                 let sheet = try await driver.sheet("storyboard.spatial.sheet")
                 try await driver.waitForSpatialLocations(scene, prefix: "storyboard.spatial.", in: sheet)
                 guard driver.state("storyboard.spatial.assign", in: sheet) == false else { throw failed("A location sketch without a camera is assignable.") }
@@ -225,7 +225,7 @@ enum ProductionSpatialClayAcceptance {
                         try BpyRuntimeSelfTest.retainAssignment([asset.image, asset.proof, timing] + references,
                             label: "storyboard-" + String(Int(scale * 100)), root: root, output: output)
                     }.value
-                    try await driver.inspect("storyboard.sketch.inspect." + momentID, in: window)
+                    try await driver.inspect("storyboard.sketch.inspect." + momentID, contextItem: "Inspect sketch", in: window)
                     try driver.capture("spatial-sketch-assigned", target: window)
                     try driver.record("native location sketch assigned", fields: ["shotID": shotID, "momentID": momentID,
                         "imageSHA256": asset.image.sha256, "proofSHA256": asset.proof.sha256,
