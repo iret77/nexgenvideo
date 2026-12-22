@@ -302,6 +302,11 @@ public struct ContinuityCanonV1: Sendable, Equatable {
         appearance.holderEntityID ?? appearance.stateID.flatMap { states[$0]?.holderEntityID }
     }
 
+    /// How the holder has the element; an omitted holding of a held element means `held`, as the prompt text says.
+    public func holding(of appearance: ContinuityRowV1.Appearance) -> ContinuityRowV1.Holding? {
+        holder(of: appearance) == nil ? appearance.holding : appearance.holding ?? .held
+    }
+
     public func sheets(of entityID: String) -> [String: String] {
         switch bible?.lookupId(entityID) {
         case .character(let item)?: item.sheets
@@ -383,12 +388,14 @@ public enum ContinuityLedgerValidatorV1 {
         let opened = Set(row.shows.map(\.entityID))
         for appearance in row.shows + row.ends.filter({ !opened.contains($0.entityID) }) {
             guard let index, let prior = predecessor(of: appearance.entityID, before: index, rows: byTarget, sequence: sequence) else { continue }
-            out += changeDeficits(from: prior.appearance, to: appearance, row: row, boundary: .start,
+            // An element first shown at the end enters there; a cause named at the start still explains it.
+            let entry: [ContinuityRowV1.Boundary] = opened.contains(appearance.entityID) ? [.start] : [.end, .start]
+            out += changeDeficits(from: prior.appearance, to: appearance, row: row, boundaries: entry,
                 visible: sequence[prior.index...index].flatMap(\.beatIDs), place: "since \(prior.targetID)", canon: canon)
         }
         for appearance in row.ends {
             guard let start = row.shows.first(where: { $0.entityID == appearance.entityID }) else { continue }
-            out += changeDeficits(from: start, to: appearance, row: row, boundary: .end,
+            out += changeDeficits(from: start, to: appearance, row: row, boundaries: [.end],
                 visible: index.map { sequence[$0].beatIDs } ?? [], place: "inside \(targetID)", canon: canon)
         }
         var unique: [ContinuityDeficitV1] = []
@@ -463,7 +470,7 @@ public enum ContinuityLedgerValidatorV1 {
     private static func holderDiffers(_ left: ContinuityRowV1.Appearance, _ right: ContinuityRowV1.Appearance, canon: ContinuityCanonV1) -> Bool {
         guard left.kind == .prop else { return false }
         let first = canon.holder(of: left).map(canon.families.root), second = canon.holder(of: right).map(canon.families.root)
-        if let before = left.holding, let after = right.holding, before != after { return true }
+        if let before = canon.holding(of: left), let after = canon.holding(of: right), before != after { return true }
         return first != second && (canon.bible != nil || (first != nil && second != nil))
     }
 
@@ -488,6 +495,9 @@ public enum ContinuityLedgerValidatorV1 {
         } else if canon.declaresStates(value.entityID) {
             out.append(deficit(.stateNotNamed, "\(value.entityID) has several states in the Bible. Name the exact state it shows."))
         }
+        if value.kind == .prop, canon.declaresStates(value.entityID), canon.states[value.entityID] == nil {
+            out.append(deficit(.unknownState, "the initial state of \(value.entityID) is missing in entity_states. Declare \(value.entityID) itself as a state with description and condition."))
+        }
         if canon.anchor(of: value) == nil {
             out.append(canon.requiresStateSheet(value)
                 ? deficit(.missingStateSheet, "state \(value.shownEntityID) of \(value.entityID) has no approved state sheet in the Bible.")
@@ -505,12 +515,13 @@ public enum ContinuityLedgerValidatorV1 {
     }
 
     private static func changeDeficits(from before: ContinuityRowV1.Appearance, to after: ContinuityRowV1.Appearance, row: ContinuityRowV1,
-                                       boundary: ContinuityRowV1.Boundary, visible: [String], place: String, canon: ContinuityCanonV1) -> [ContinuityDeficitV1] {
+                                       boundaries: [ContinuityRowV1.Boundary], visible: [String], place: String, canon: ContinuityCanonV1) -> [ContinuityDeficitV1] {
         let stateChanged = before.shownEntityID != after.shownEntityID
         let holderChanged = holderDiffers(before, after, canon: canon)
         guard stateChanged || holderChanged else { return [] }
         let id = after.entityID
-        if let change = row.changes.first(where: { $0.entityID == id && $0.boundary == boundary }) {
+        let boundary = boundaries[0]
+        if let change = boundaries.lazy.compactMap({ at in row.changes.first { $0.entityID == id && $0.boundary == at } }).first {
             guard !visible.contains(change.causeBeatID) else { return [] }
             return [.init(code: .causeNotVisible, targetID: row.targetID, entityID: id,
                 detail: "\(row.targetID): beat \(change.causeBeatID) does not become visible \(place), so it cannot cause the change of \(id).")]
@@ -541,7 +552,7 @@ public enum ContinuityTextV1 {
             }
             if let holder {
                 let name = canon.name(of: holder)
-                switch value.holding ?? .held {
+                switch canon.holding(of: value) ?? .held {
                 case .held: line += "; held by \(name)"
                 case .worn: line += "; worn by \(name)"
                 case .placed: line += "; placed at \(name)"

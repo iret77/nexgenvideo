@@ -165,7 +165,7 @@ enum PipelineStoryboardBundleWriter {
         let previousRows = try previousTiming.flatMap { try PipelineContinuityStore.storyboardRows($0, dataRoot: root) }
         let continuity = try PipelineContinuityStore.ledgerFile(.storyboard, supplied: proposal.continuity, previous: previousRows,
             targetIDs: shots.flatMap(\.moments).map(\.id), projectID: header.projectID, revision: revision,
-            required: access.workflow.requiresContinuityLedger)
+            workflowKeepsLedger: access.workflow.requiresContinuityLedger)
         if let continuity {
             try PipelineContinuityStore.requireSketchesMatch(continuity.rows, previous: previousRows, before: previousTiming, after: shots)
         }

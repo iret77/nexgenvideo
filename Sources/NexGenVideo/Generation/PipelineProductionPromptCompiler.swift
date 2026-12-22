@@ -71,6 +71,7 @@ enum PipelineProductionPromptCompiler {
         let draft = try ProductionPlanningStoreV1.readShotPlanning(dataRoot: dataRoot, storyboard: board)
         guard let intent = draft.shots.first(where: { $0.shotID == shotID }) else { throw GateBlocked("The current shot draft is missing.") }
         let graph = try PipelineShotPlanningPromotionStore.plannedGraph(promotion: promotion, dataRoot: dataRoot)
+        let continuity = try PipelineContinuityStore.requirements(for: .shot(shotID), board: board, dataRoot: dataRoot, frameRole: frameRole)
         var bindings: [FrameReferenceBindingV1] = []
         var deficits: [FrameReferenceDeficitV1] = []
         for obligation in intent.obligations where obligation.kind != .sourceFootage && obligation.kind != .geometry {
@@ -90,8 +91,10 @@ enum PipelineProductionPromptCompiler {
                 }
                 try PipelineProductionAssetEvidence.requireReferencePurpose(path: evidence.path, sha256: evidence.sha256,
                     semanticJobID: obligation.kind.rawValue, dataRoot: dataRoot)
+                // With continuity rows a binding names the exact state it shows, so each boundary keeps only its own state.
+                let entityID = continuity.isEnforced ? asset.stateID ?? asset.entityID : asset.entityID
                 bindings.append(.init(path: evidence.path, sha256: evidence.sha256, role: obligation.kind.rawValue,
-                    entityID: asset.entityID ?? "", viewID: asset.viewID ?? "", purpose: obligation.requirement, requirementIDs: [obligation.id],
+                    entityID: entityID ?? "", viewID: asset.viewID ?? "", purpose: obligation.requirement, requirementIDs: [obligation.id],
                     isRequired: obligation.required, priority: bindings.count))
             }
         }
@@ -107,7 +110,6 @@ enum PipelineProductionPromptCompiler {
                 bindings += PipelineProductionFrameCandidates.iterationBindings(iteration)
             }
         }
-        let continuity = try PipelineContinuityStore.requirements(for: .shot(shotID), board: board, dataRoot: dataRoot, frameRole: frameRole)
         if continuity.isEnforced {
             let context = try PipelineContinuityStore.context(board: board, dataRoot: dataRoot)
             bindings = PipelineFrameContinuity.mergingSameImage(bindings)
@@ -115,7 +117,7 @@ enum PipelineProductionPromptCompiler {
                 bindings = PipelineFrameContinuity.shownAtBoundary(bindings, row: row, role: frameRole, canon: context.canon)
             }
             bindings = PipelineFrameContinuity.requiringStateSheets(continuity, canon: context.canon, planned: bindings)
-            for sheet in bindings where sheet.role == PipelineFrameContinuity.stateSheetRole {
+            for sheet in bindings where PipelineFrameContinuity.roles(of: sheet).contains(PipelineFrameContinuity.stateSheetRole) {
                 try PipelineProductionAssetEvidence.requireReferencePurpose(path: sheet.path, sha256: sheet.sha256,
                     semanticJobID: ShotPlanningDraftV1.Obligation.Kind.stateVariant.rawValue, dataRoot: dataRoot)
             }

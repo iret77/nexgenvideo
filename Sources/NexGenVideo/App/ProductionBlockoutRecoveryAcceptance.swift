@@ -113,7 +113,8 @@ enum ProductionBlockoutRecoveryAcceptance {
             let undoRevision = removed.draft.header.revision + 1
             let ledger = try PipelineContinuityStore.ledgerFile(.shotPlanning, supplied: nil,
                 previous: PipelineContinuityStore.shotRows(prior.draft, dataRoot: root), targetIDs: prior.draft.shots.map(\.shotID),
-                projectID: prior.draft.header.projectID, revision: undoRevision, required: false)
+                projectID: prior.draft.header.projectID, revision: undoRevision,
+                workflowKeepsLedger: PipelineProductionPromptCompiler.workflow(editor: context.editor)?.requiresContinuityLedger == true)
             let priorLedger = ContinuityLedgerV1.versionPath(.shotPlanning, revision: prior.draft.header.revision)
             let undoInputs = prior.draft.header.inputs.filter { $0.path != priorLedger } + (ledger.map { [$0.reference] } ?? [])
             let expectedUndo = try PlanningWriterIO.json(ShotPlanningDraftV1(header: .init(projectID: prior.draft.header.projectID,
