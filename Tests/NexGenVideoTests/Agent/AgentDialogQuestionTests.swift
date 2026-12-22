@@ -97,7 +97,10 @@ struct AgentDialogQuestionTests {
             try AgentDialog.parse(card(intro: "Who tells the story?", [written("How does it end?")]))
         }
         #expect(throws: Never.self) { try AgentDialog.parse(card(title: "How does it end?", [written("How does it end?")])) }
-        #expect(throws: ToolError.self) { try AgentDialog.parse(card([written("Who tells the story, and how does it end?")])) }
+        for joined in ["Who tells the story, and how does it end?", "Who tells the story and how does it end?",
+                       "Wer erzählt die Geschichte und was passiert am Ende?"] {
+            #expect(throws: ToolError.self, "\(joined)") { try AgentDialog.parse(card([written(joined)])) }
+        }
         #expect(throws: Never.self) {
             try AgentDialog.parse(card([written("Should the chorus show the line “Who am I?” on screen?")]))
         }
@@ -131,6 +134,9 @@ struct AgentDialogQuestionTests {
         let organize = AgentDialog(id: "o", title: "Organize media", symbol: "folder", intro: nil, costHint: nil,
             confirmLabel: "Apply", textField: nil, sections: [], purpose: .mediaOrganization)
         #expect(AgentDialogCard.offersDismiss(organize))
+        let models = AgentDialog(id: "m", title: "Choose a model", symbol: "square.stack.3d.up", intro: nil, costHint: nil,
+            confirmLabel: "Use Model", textField: nil, sections: [], purpose: .modelChoice)
+        #expect(AgentDialogCard.offersDismiss(models))
     }
 
     @Test("one image answer and several image answers use different selection marks")

@@ -338,7 +338,7 @@ struct BriefSongFacts: Equatable, Sendable {
             tempo: analysis.flatMap { $0.hasBeatGrid && $0.perceivedBpm.isFinite && $0.perceivedBpm > 0 ? $0.perceivedBpm : nil },
             problem: analysis.flatMap {
                 AnalysisHeaderProblem.resolve(hasBeatGrid: $0.hasBeatGrid, canonicalStructure: $0.hasCanonicalStructure,
-                    needsReview: $0.requiresStructureReview, reducedEvidence: !$0.nonSuccessStageDiagnostics.isEmpty)
+                    needsReview: $0.requiresStructureReview, reducedEvidence: !$0.degradedStageDiagnostics.isEmpty)
             })
     }
 

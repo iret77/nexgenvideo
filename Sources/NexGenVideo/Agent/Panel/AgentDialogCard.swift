@@ -790,8 +790,11 @@ struct AgentDialogCard: View {
 
     /// A question from the AI is the next step, not a notification: only a task the user started can be dismissed.
     static func offersDismiss(_ dialog: AgentDialog) -> Bool {
+        // A model or image choice can go stale (models withdrawn, images replaced); it keeps a way out.
+        if dialog.generatedImageQuestion != nil { return true }
         switch dialog.purpose {
-        case .chatClarification, .modelChoice: false
+        case .chatClarification: false
+        case .modelChoice: true
         case .workflowIntake: dialog.fileIntake?.required != true
         case .generationIntent, .mediaOrganization, .captionRevision: true
         }

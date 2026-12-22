@@ -16,7 +16,7 @@ enum AgentDialogWording {
     private static let quotation = #"“[^”]*”|„[^“”]*[“”]|"[^"]*"|‘[^’]*’|«[^»]*»"#
     /// A second question joined to the first, e.g. "Who tells the story, and how does it end?"
     private static let joinedQuestion =
-        #"(?i)[,;]\s*(?:and|or|but|und|oder|aber)\s+(?:who|what|when|where|why|how|which|whose|whom|wer|wann|wo|warum|wie|welche[rsmn]?|wessen|wem|wen)\b"#
+        #"(?i)(?:[,;]\s*(?:or|oder)|(?:[,;]\s*|\s)(?:and|but|und|aber))\s+(?:who|what|when|where|why|how|which|whose|whom|wer|was|wann|wo|warum|wie|welche[rsmn]?|wessen|wem|wen)\b"#
 
     static func validate(_ dialog: AgentDialog) throws {
         let framing = [dialog.title, dialog.intro].compactMap { $0 }

@@ -409,8 +409,11 @@ struct DeclarativePackSurfaceView: View {
 
     private func stageDiagnosticsBanner(_ data: AnalysisSurfaceData) -> some View {
         let failures = data.nonSuccessStageDiagnostics
+        // An optional analyzer this Mac does not offer is a normal state: neutral, not a problem (#1344).
+        let degraded = !data.degradedStageDiagnostics.isEmpty
         return AnalysisProblemRow(
-            consequence: AnalysisProblemWording.reducedEvidence,
+            consequence: degraded ? AnalysisProblemWording.reducedEvidence : AnalysisProblemWording.optionalStepsUnavailable,
+            isProblem: degraded,
             details: failures.map { "\($0.stage.replacingOccurrences(of: "_", with: " ")): \($0.detail)" },
             probe: "analysis.diagnostics", probeText: failures.map { $0.stage + ": " + $0.detail }.joined(separator: "\n"))
     }
@@ -562,6 +565,7 @@ enum AnalysisProblemWording {
     static let uncertainBoundaries = String(localized: "Some section boundaries are uncertain. Check them so cuts land where the song changes.")
     static let reducedEvidence = String(localized: "Part of the analysis could not run, so cuts rely on fewer measurements.")
     static let noBeatGrid = String(localized: "No steady beat was found, so the video cuts on sections, not on beats.")
+    static let optionalStepsUnavailable = String(localized: "Some optional analysis steps are not available on this Mac. The video uses the other measurements.")
 }
 
 /// The one analysis problem the song header names: a red glyph on a neutral chip and its consequence for the video.
@@ -598,16 +602,17 @@ enum AnalysisHeaderProblem: Equatable, Sendable {
 /// A problem that degrades the video: a red glyph, the consequence for the video, and the recorded detail behind Details.
 private struct AnalysisProblemRow: View {
     let consequence: String
+    var isProblem = true
     let details: [String]
     var probe: String?
     var probeText: String?
 
     var body: some View {
         HStack(alignment: .top, spacing: AppTheme.Spacing.sm) {
-            Image(systemName: "exclamationmark.triangle.fill")
+            Image(systemName: isProblem ? "exclamationmark.triangle.fill" : "minus.circle")
                 .interfaceFont(size: AppTheme.Typography.ui)
-                .foregroundStyle(AppTheme.Status.errorColor)
-                .accessibilityLabel(String(localized: "Problem"))
+                .foregroundStyle(isProblem ? AppTheme.Status.errorColor : AppTheme.Text.mutedColor)
+                .accessibilityLabel(isProblem ? String(localized: "Problem") : String(localized: "Not available"))
             VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
                 consequenceText
                 if !details.isEmpty {
