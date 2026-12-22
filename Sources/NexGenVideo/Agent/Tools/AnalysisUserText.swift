@@ -22,7 +22,10 @@ enum AnalysisUserText {
         case "chord_recognition": "The chords could not be recognized"
         case "lyrics_input": "The lyrics could not be read"
         case "lyrics_alignment": "The lyrics could not be matched to the song reliably"
-        case "lyrics_recognition": "The sung words could not be recognized reliably"
+        case "lyrics_recognition":
+            // Degraded is a recognition with partial uncertainty (for example removed annotations), not a failure.
+            status == "degraded" ? "The sung words were recognized; some may be inaccurate"
+                : "The sung words could not be recognized"
         default: "One part of the audio analysis did not finish"
         }
     }

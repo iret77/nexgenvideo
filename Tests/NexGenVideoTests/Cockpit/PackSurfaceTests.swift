@@ -208,6 +208,17 @@ struct PackSurfaceTests {
         #expect(!unnestedData.hasCanonicalStructure)
     }
 
+    @Test("whole-song and whole-film totals read m:ss in every view; excerpts keep their precise seconds")
+    func totalsUseWholeSeconds() {
+        #expect(PackSurfaceFormat.totalDuration(value: 18_342, timescale: 100) == "3:03")
+        #expect(PackSurfaceFormat.totalDuration(value: 18_342, timescale: 0) == "0:00")
+        let timebase = RationalTimebaseV1(ticksPerSecond: 100, fpsNumerator: 1)
+        let song = ProductionInputRange(timebase: timebase, startTicks: 0, durationTicks: 18_342)
+        #expect(ProductionInputRange.progressText(song, positionTicks: 6_150, excerpt: false) == "1:02 / 3:03")
+        let excerpt = ProductionInputRange(timebase: timebase, startTicks: 1_000, durationTicks: 1_250)
+        #expect(ProductionInputRange.progressText(excerpt, positionTicks: 0, excerpt: true) == "0 / 12.5 s")
+    }
+
     @Test("measured hierarchy timecodes preserve centisecond evidence")
     func measuredHierarchyTimecodes() {
         #expect(PackSurfaceFormat.measuredTimecode(59.999) == "1:00.00")

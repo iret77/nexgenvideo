@@ -82,6 +82,8 @@ struct AgentResultFactRow: View {
     let columns: AgentResultFactColumns
     let stacked: Bool
     let probe: String
+    /// The recorded wording when the row shows a reworded label or value.
+    var help: String? = nil
     @State private var measuredWidth: CGFloat?
 
     private var usesStackedLayout: Bool {
@@ -112,7 +114,7 @@ struct AgentResultFactRow: View {
         .interfaceFont(size: AppTheme.FontSize.sm)
         .frame(maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { measuredWidth = $0 }
-        .help([fact.label, fact.value, fact.note].compactMap { $0 }.joined(separator: " · "))
+        .help(help ?? [fact.label, fact.value, fact.note].compactMap { $0 }.joined(separator: " · "))
         .reviewAcceptanceProbe(probe, text: fact.displayLabel)
         .accessibilityElement(children: .combine)
     }

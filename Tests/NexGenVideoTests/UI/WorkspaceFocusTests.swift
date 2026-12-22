@@ -259,7 +259,7 @@ struct WorkspaceFocusTests {
 
     @Test func briefChoicesUseReadableLabels() {
         let raw = ["live_action_realistic", "artist_only", "full_song", "with_overlap"]
-        #expect(raw.map(BriefPresentation.choice) == ["Realistic live action", "Artist Only", "Full Song", "With overlap"])
+        #expect(raw.map(BriefPresentation.choice) == ["Realistic live action", "Artist Only", "Full Song", "Before and after every shot"])
     }
 
     @Test func panelToggleExitsMaximizeAndRevealsRequestedSide() {

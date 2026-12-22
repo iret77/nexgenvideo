@@ -143,6 +143,42 @@ struct AgentResultSummaryTests {
         }
     }
 
+    @Test("the analysis read-back words each finding, keeps partial lyrics apart from failures and leaves the artifact as written")
+    func analysisSummaryCarriesUserText() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("analysis-summary-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        for folder in ["audio", "analysis"] {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(folder), withIntermediateDirectories: true)
+        }
+        try Data("synthetic".utf8).write(to: root.appendingPathComponent("audio/song.wav"))
+        let artifact: [String: Any] = [
+            "bpm": 120, "duration_s": 12, "beats": [0, 0.5, 1], "downbeats": [0, 2],
+            "sections": [["index": 0, "start": 0, "end": 12, "label": NSNull(), "source": "librosa"]],
+            "structure_resolution": ["status": "review_required"],
+            "stage_diagnostics": [
+                ["stage": "music_understanding", "status": "unavailable", "detail": "No system analyzer."],
+                ["stage": "lyrics_recognition", "status": "degraded", "detail": "Non-lexical annotations were excluded."],
+                ["stage": "lyrics_alignment", "status": "failed", "detail": "No match."],
+                ["stage": "chord_recognition", "status": "succeeded", "detail": "Measured."],
+            ],
+        ]
+        let url = root.appendingPathComponent("analysis/song.json")
+        let bytes = try JSONSerialization.data(withJSONObject: artifact, options: [.sortedKeys])
+        try bytes.write(to: url)
+        let executor = ToolExecutor(editor: EditorViewModel(agentService: AgentService(refreshBackendStatusOnInit: false)))
+
+        let summary = executor.analysisSummary(dataRoot: root, phase: "analysis")
+        let resolution = try #require(summary["structure_resolution"] as? [String: Any])
+        #expect(resolution["user_text"] as? String == "Some section starts are estimates; please check them")
+        let diagnostics = try #require(summary["stage_diagnostics"] as? [[String: Any]])
+        #expect(diagnostics.compactMap { $0["stage"] as? String } == ["lyrics_recognition", "lyrics_alignment"])
+        #expect(diagnostics.first?["user_text"] as? String == "The sung words were recognized; some may be inaccurate")
+        #expect(diagnostics.first?["detail"] as? String == "Non-lexical annotations were excluded.")
+        #expect(diagnostics.last?["user_text"] as? String == "The lyrics could not be matched to the song reliably")
+        #expect(AnalysisUserText.stage("lyrics_recognition", status: "failed") == "The sung words could not be recognized")
+        #expect(try Data(contentsOf: url) == bytes)
+    }
+
     @Test("the tool is a presentation tool: no writes, no phase guard, no lineage, always loaded")
     func toolIsPresentationOnly() {
         let tool = ToolName.showResultSummary

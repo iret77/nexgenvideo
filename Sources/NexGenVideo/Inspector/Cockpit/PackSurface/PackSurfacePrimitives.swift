@@ -26,6 +26,11 @@ enum PackSurfaceFormat {
         abs(seconds - seconds.rounded()) < 0.005 ? mmss(seconds) : measuredTimecode(seconds)
     }
 
+    /// Whole-song or whole-film length; precise timecodes stay with excerpts and positions.
+    static func totalDuration(value: Int64, timescale: Int32) -> String {
+        timescale > 0 ? mmss(Double(value) / Double(timescale)) : mmss(0)
+    }
+
     static func measuredTimecode(_ seconds: Double) -> String {
         guard seconds.isFinite, seconds >= 0 else { return "0:00.00" }
         let centiseconds = Int((seconds * 100).rounded())

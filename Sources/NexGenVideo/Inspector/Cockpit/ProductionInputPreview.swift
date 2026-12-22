@@ -15,6 +15,13 @@ struct ProductionInputRange: Sendable, Equatable {
         return CMTimeRange(start: CMTime(value: startTicks, timescale: Int32(timebase.ticksPerSecond)),
             duration: CMTime(value: durationTicks, timescale: Int32(timebase.ticksPerSecond)))
     }
+
+    static func progressText(_ range: ProductionInputRange, positionTicks: Int64, excerpt: Bool) -> String {
+        guard excerpt else {
+            return "\(PackSurfaceFormat.mmss(range.timebase.seconds(for: positionTicks))) / \(PackSurfaceFormat.mmss(range.timebase.seconds(for: range.durationTicks)))"
+        }
+        return "\(ProductionTimeEntry.seconds(positionTicks, timebase: range.timebase)) / \(ProductionTimeEntry.seconds(range.durationTicks, timebase: range.timebase)) s"
+    }
 }
 
 @MainActor
@@ -162,7 +169,8 @@ private struct ProductionAudioInputPreview: View {
                         }
                     }.buttonStyle(InlineActionButtonStyle())
                     if controller.preparing { ProgressView().controlSize(.small) }
-                    Text("\(ProductionTimeEntry.seconds(controller.playing ? controller.positionTicks - range.startTicks : 0, timebase: range.timebase)) / \(ProductionTimeEntry.seconds(range.durationTicks, timebase: range.timebase)) s")
+                    Text(ProductionInputRange.progressText(range, positionTicks: controller.playing ? controller.positionTicks - range.startTicks : 0,
+                        excerpt: sourceRange != nil))
                         .monospacedDigit().foregroundStyle(AppTheme.Text.secondaryColor)
                 }
             } else if failure == nil { ProgressView("Reading audio…") }

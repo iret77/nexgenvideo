@@ -48,6 +48,19 @@ struct ClaudeCodeLaunchTests {
         #expect(valueAfter("--append-system-prompt", ClaudeCodeLaunch.arguments(cfg)) == manual)
     }
 
+    @Test func resumedChatsRenderTheCurrentSystemPromptWhereTheCLISupportsIt() {
+        func args(_ version: String?) -> [String] {
+            ClaudeCodeLaunch.arguments(ClaudeCodeLaunchConfig(workingDirectory: URL(fileURLWithPath: "/tmp/proj"),
+                appendSystemPrompt: "manual", resumeSessionId: "11111111-2222-3333-4444-555555555555", cliVersion: version))
+        }
+        for version in ["2.1.267", "2.1.351", "2.2.0", "3.0"] {
+            #expect(valueAfter("--system-prompt-snapshot", args(version)) == "off", "\(version)")
+        }
+        for version: String? in [nil, "2.1.266", "2.0.999", "2.1", "beta"] {
+            #expect(!args(version).contains("--system-prompt-snapshot"), "\(String(describing: version))")
+        }
+    }
+
     @Test func coreFlagsArePresent() {
         let cfg = ClaudeCodeLaunchConfig(workingDirectory: URL(fileURLWithPath: "/tmp/proj"))
         let args = ClaudeCodeLaunch.arguments(cfg)
