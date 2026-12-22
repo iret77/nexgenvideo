@@ -401,7 +401,7 @@ private extension SequenceReviewCategoryV1 {
     }
 }
 
-private struct ReviewAcceptanceProbe: View {
+struct ReviewAcceptanceProbe: View {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.pipelineAcceptanceProbes) private var forced
     let identifier: String
