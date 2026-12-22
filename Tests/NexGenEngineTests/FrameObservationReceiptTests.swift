@@ -35,4 +35,43 @@ struct FrameObservationReceiptTests {
         audit.checks[composition.auditKey]?.observed = " "
         #expect(throws: (any Error).self) { try FrameObservationStoreV1.requireStyleAudit(audit, style: style, dataRoot: root) }
     }
+
+    @Test("a frame is approvable only with an audit of its exact file and, with a project style, its style review")
+    func approvableFrame() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("approvable-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let root = try ProjectScaffold.initProject(home: home, name: "review")
+        let style = try ResolvedProductionStyleV1.resolve(.init(directorID: "director-wes-anderson-symmetry-deadpan"),
+            catalog: EngineProductionKnowledgeResourcesV1.loadCatalog())
+        let path = "frames/shot-1-start.png"
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("frames"), withIntermediateDirectories: true)
+        try FrameRasterizer.savePNG(FrameRasterizerTests.solidColorImage(), to: root.appendingPathComponent(path))
+        let hash = try FileDigest.sha256(of: root.appendingPathComponent(path))
+        var checks = Dictionary(uniqueKeysWithValues: standardAuditCheckKeys.map {
+            ($0, AuditCheck(status: .clean, expected: "As planned", observed: "As planned"))
+        })
+        for criterion in style.criteria where criterion.source.scope == .frame {
+            checks[criterion.auditKey] = AuditCheck(status: .clean, expected: criterion.expected, observed: "Attributed fixture observation")
+        }
+        var audit = try FrameAudit(shotId: "shot-1", renderPath: path, renderSha256: hash, generated: "2026-12-22",
+            auditor: "fixture-reviewer", checks: checks, overall: .clean)
+        try saveFrameAudit(audit, dataRoot: root)
+        try ProductionPlanFramesV1.requireApprovableFrame(shotID: "shot-1", role: "start", path: path, style: nil, dataRoot: root)
+        #expect(throws: (any Error).self) {
+            try ProductionPlanFramesV1.requireApprovableFrame(shotID: "shot-1", role: "start", path: path, style: style, dataRoot: root)
+        }
+        let receipt = try FrameObservationStoreV1.record(sourceSHA256: hash,
+            transmittedImage: Data("fixture transmitted image".utf8), mediaID: "image-1", dataRoot: root)
+        audit.checks[FrameObservationStoreV1.auditKey] = AuditCheck(status: .clean, expected: hash, observed: receipt.id,
+            note: receipt.transmittedImageSHA256)
+        try saveFrameAudit(audit, dataRoot: root)
+        let approved = try ProductionPlanFramesV1.requireApprovableFrame(shotID: "shot-1", role: "start", path: path, style: style, dataRoot: root)
+        #expect(approved.renderSha256 == hash)
+        try FrameRasterizer.savePNG(FrameRasterizerTests.solidColorImage(), to: root.appendingPathComponent("frames/other.png"))
+        audit.renderPath = "frames/other.png"
+        try saveFrameAudit(audit, dataRoot: root)
+        #expect(throws: ProductionPlanningError.invalid("frames.auditTarget")) {
+            try ProductionPlanFramesV1.requireApprovableFrame(shotID: "shot-1", role: "start", path: path, style: style, dataRoot: root)
+        }
+    }
 }

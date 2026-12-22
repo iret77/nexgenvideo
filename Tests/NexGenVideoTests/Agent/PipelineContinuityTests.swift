@@ -99,20 +99,33 @@ struct PipelineContinuityTests {
         #expect(anchors.first?.purpose.contains("only the look of Parcel") == true)
     }
 
-    @Test func theShotListNamesTheStateOfEachBoundary() throws {
+    @Test func theShotListNamesEveryElementAndStateOfEachBoundary() throws {
         let row = ContinuityRowV1(targetID: "shot-1", shows: opening("shot-1").shows, ends: [handedOver("shot-1").shows[3]])
-        func shot(start: String, end: String, blocking: String = "mara") -> ExecutionShotV1 {
-            .init(id: "shot-1", sourceMode: .generated, startState: .init(summary: "Start", entityStateIDs: [start]),
-                endState: .init(summary: "End", entityStateIDs: [end]), primaryAction: "Jon takes the parcel.",
-                camera: .init(movementID: "static", framingID: "wide"), blocking: [.init(entityID: blocking, relation: "at the table")],
+        func shot(start: [String] = ["mara", "kitchen", "parcel"], end: [String] = ["mara", "kitchen", "parcel_torn"],
+                  blocking: [String] = ["mara"], mode: ExecutionSourceModeV1 = .generated) -> ExecutionShotV1 {
+            .init(id: "shot-1", sourceMode: mode, startState: .init(summary: "Start", entityStateIDs: start),
+                endState: .init(summary: "End", entityStateIDs: end), primaryAction: "Jon takes the parcel.",
+                camera: .init(movementID: "static", framingID: "wide"), blocking: blocking.map { .init(entityID: $0, relation: "at the table") },
                 renderability: .green, acceptance: [])
         }
-        func deficits(_ value: ExecutionShotV1) throws -> [String?] {
-            PipelineContinuityStore.planDeficits(shot: value, rows: [row], canon: try canon()).map(\.entityID)
+        func deficits(_ value: ExecutionShotV1) throws -> [ContinuityDeficitV1] {
+            PipelineContinuityStore.planDeficits(shot: value, rows: [row], canon: try canon())
         }
-        #expect(try deficits(shot(start: "parcel", end: "parcel_torn")).isEmpty)
-        #expect(try deficits(shot(start: "parcel_torn", end: "parcel")) == ["parcel_torn", "parcel"])
-        #expect(try deficits(shot(start: "parcel", end: "parcel_torn", blocking: "jon")) == ["jon"])
+        #expect(try deficits(shot()).isEmpty)
+        #expect(try deficits(shot(start: ["mara", "kitchen", "parcel_torn"], end: ["mara", "kitchen", "parcel"])).map(\.entityID)
+            == ["parcel_torn", "parcel", "parcel", "parcel_torn"])
+        // Empty state lists leave out every shown element; an imported shot keeps its own description.
+        #expect(try deficits(shot(start: [], end: [])).map(\.entityID) == ["mara", "kitchen", "parcel", "mara", "kitchen", "parcel_torn"])
+        #expect(try deficits(shot(start: [], end: [], mode: .imported)).isEmpty)
+        let unknown = try deficits(shot(start: ["mara", "kitchen", "parcel", "parcel_burnt"]))
+        #expect(unknown.map(\.entityID) == ["parcel_burnt"])
+        #expect(try deficits(shot(blocking: [])).map(\.entityID) == ["mara"])
+        #expect(try deficits(shot(blocking: ["jon"])).map(\.entityID) == ["jon", "mara"])
+        // Blocking places the parcel, so the holder the row gives it at each boundary must be named there.
+        let holder = try deficits(shot(blocking: ["mara", "parcel"]))
+        #expect(holder.map(\.entityID) == ["parcel"])
+        #expect(holder.first?.detail.contains("gives Torn parcel to Jon at the end") == true)
+        #expect(try deficits(shot(end: ["mara", "kitchen", "parcel_torn"], blocking: ["mara", "parcel", "jon"])).map(\.entityID) == ["jon"])
     }
 
     @Test func aFrameOfAnotherPropStateNeverBecomesAnIdentityAnchor() throws {
@@ -128,7 +141,7 @@ struct PipelineContinuityTests {
     @Test func eachBoundaryFrameUsesOnlyTheStateItShows() throws {
         let row = ContinuityRowV1(targetID: "shot-1", shows: opening("shot-1").shows, ends: [handedOver("shot-1").shows[3]])
         let bindings = [binding("mara", path: "bible/mara/front.png"), binding("parcel", path: "bible/parcel/front.png", role: "prop"),
-                        binding("parcel", path: "bible/parcel-torn/front.png", role: "stateVariant")]
+                        binding("parcel_torn", path: "bible/parcel-torn/front.png", role: "stateVariant")]
         let start = PipelineFrameContinuity.shownAtBoundary(bindings, row: row, role: "start", canon: try canon())
         let end = PipelineFrameContinuity.shownAtBoundary(bindings, row: row, role: "end", canon: try canon())
         #expect(start.map(\.path) == ["bible/mara/front.png", "bible/parcel/front.png"])
@@ -136,6 +149,47 @@ struct PipelineContinuityTests {
         let arrival = ContinuityRowV1(targetID: "shot-1", shows: [.init(kind: .character, entityID: "mara")], ends: [handedOver("shot-1").shows[3]])
         let empty = PipelineFrameContinuity.shownAtBoundary(bindings, row: arrival, role: "start", canon: try canon())
         #expect(empty.map(\.path) == ["bible/mara/front.png"])
+    }
+
+    @Test func aStateBindingLeavesTheBoundaryThatDoesNotShowItWhateverItsPath() throws {
+        let row = ContinuityRowV1(targetID: "shot-1", shows: opening("shot-1").shows, ends: [handedOver("shot-1").shows[3]])
+        let inherited = binding("parcel_torn", path: "bible/parcel/front.png", role: "stateVariant")
+        let start = PipelineFrameContinuity.shownAtBoundary([binding("mara", path: "bible/mara/front.png"), inherited],
+            row: row, role: "start", canon: try canon())
+        #expect(start.map(\.entityID) == ["mara"])
+    }
+
+    @Test func oneImageForTwoObligationsKeepsBothRolesInThePrompt() {
+        let look = binding("mara", path: "bible/mara/front.png", role: "look")
+        let identity = binding("mara", path: "bible/mara/front.png", role: "characterIdentity")
+        let merged = PipelineFrameContinuity.mergingSameImage([look, identity, identity])
+        #expect(merged.count == 1)
+        #expect(PipelineFrameContinuity.roles(of: merged[0]) == ["look", "characterIdentity"])
+        let hint = PromptComposer.frameReferenceHints(merged)
+        #expect(hint == ["defines look and characterIdentity <mara>, view front; Identity"])
+    }
+
+    @Test func onlySubmittedAnchorsOfAFinishedFrameAreVerified() throws {
+        let anchor = FrameReferenceBindingV1(path: "frames/gone.png", sha256: String(repeating: "c", count: 64),
+            role: PipelineFrameContinuity.anchorRole, entityID: "mara", viewID: "start", purpose: "Earlier approved frame",
+            requirementIDs: ["earlier-frame-shot-1-start"], isRequired: false, priority: 1)
+        struct Missing: Error {}
+        let omitted = FrameReferencePlanV1(shotID: "shot-2", maxReferenceImages: 1, bindings: [binding("mara", path: "bible/mara/front.png")],
+            optionalDrops: [anchor], deficits: [])
+        #expect(try PipelineFrameContinuity.recordedAnchors(omitted) { _ in throw Missing() } == [anchor])
+        let submitted = FrameReferencePlanV1(shotID: "shot-2", maxReferenceImages: 2, bindings: [binding("mara", path: "bible/mara/front.png"), anchor],
+            optionalDrops: [], deficits: [])
+        #expect(throws: Missing.self) { try PipelineFrameContinuity.recordedAnchors(submitted) { _ in throw Missing() } }
+    }
+
+    @Test func aWorkflowWithoutTheLedgerStoresNoRowsEvenWhenTheyArePassed() throws {
+        let rows = [opening("shot-1")]
+        #expect(try PipelineContinuityStore.ledgerFile(.shotPlanning, supplied: rows, previous: rows, targetIDs: ["shot-1"],
+            projectID: "demo", revision: 2, workflowKeepsLedger: false) == nil)
+        let kept = try PipelineContinuityStore.ledgerFile(.shotPlanning, supplied: nil, previous: rows, targetIDs: ["shot-1"],
+            projectID: "demo", revision: 2, workflowKeepsLedger: true)
+        #expect(kept?.rows == rows)
+        #expect(kept?.reference.id == "continuity-shotPlanning")
     }
 
     @Test func theSameSheetOfTwoObligationsTakesOnePlace() {

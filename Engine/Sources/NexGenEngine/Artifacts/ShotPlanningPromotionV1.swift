@@ -177,8 +177,10 @@ public enum ShotPlanningPromotionValidatorV1 {
                                     bible: Bible, source: CanonicalArtifactReferenceV1? = nil) throws {
         try PlanningValidation.require(asset.approval == .approved, "promotion.actualApprovedAsset")
         try PlanningSpatialAssetV1.requireObligationPurpose(obligation, asset: asset)
-        if obligation.id.hasPrefix(ContinuityLedgerV1.obligationPrefix) {
-            try PlanningValidation.require((asset.stateID ?? asset.entityID) == obligation.subject, "promotion.exactContinuityEntity")
+        // An obligation whose subject is a Bible entity, derived from a row or declared by the draft, accepts only that entity.
+        let exactSubject = exactBibleSubject(obligation, bible: bible)
+        if let exactSubject {
+            try PlanningValidation.require((asset.stateID ?? asset.entityID) == exactSubject, "promotion.exactEntity")
         }
         switch obligation.kind {
         case .sourceFootage:
@@ -192,9 +194,9 @@ public enum ShotPlanningPromotionValidatorV1 {
         case .stateVariant:
             try PlanningValidation.require(asset.modality == .image && asset.stateID != nil
                 && asset.entityID.flatMap(bible.lookupId) != nil, "promotion.stateAsset")
-            if obligation.id.hasPrefix(ContinuityLedgerV1.obligationPrefix) {
+            if let exactSubject {
                 // An inherited reference shows the base state, so only the state's own sheets prove it.
-                try PlanningValidation.require(ContinuityCanonV1(bible: bible).sheets(of: obligation.subject).values.contains(asset.path),
+                try PlanningValidation.require(ContinuityCanonV1(bible: bible).sheets(of: exactSubject).values.contains(asset.path),
                                                "promotion.stateSheet")
             }
         case .characterIdentity, .locationAppearance, .prop:
@@ -214,5 +216,14 @@ public enum ShotPlanningPromotionValidatorV1 {
         case .look:
             try PlanningValidation.require(asset.modality == .image, "promotion.lookAsset")
         }
+    }
+
+    /// The exact Bible entity a characterIdentity, locationAppearance, prop or stateVariant obligation names. A derived
+    /// obligation names it exactly; a draft's own obligation counts when its subject is a Bible ID, not a description.
+    static func exactBibleSubject(_ obligation: ShotPlanningDraftV1.Obligation, bible: Bible) -> String? {
+        guard [.characterIdentity, .locationAppearance, .prop, .stateVariant].contains(obligation.kind) else { return nil }
+        if obligation.id.hasPrefix(ContinuityLedgerV1.obligationPrefix) { return obligation.subject }
+        let ids = bible.characters.map(\.id) + bible.ensembles.map(\.id) + bible.props.map(\.id) + bible.locations.map(\.id)
+        return ids.first { ProductionIdentifierNormalizerV1.matches($0, obligation.subject) }
     }
 }
