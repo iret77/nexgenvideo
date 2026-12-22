@@ -79,16 +79,46 @@ struct GenerationBatchConsentTests {
         #expect(try GenerationBatchStore.all(home: home).map(\.batch.id) == [batch.id])
     }
 
+    private func placeholders(_ item: GenerationBatch.Item, transaction: String) -> [MediaManifestEntry] {
+        var input = item.package.payload.generationInput
+        input.spendTransactionId = transaction
+        input.generationPackageID = item.package.id
+        let root = URL(fileURLWithPath: "/fixture.ngv")
+        return (0..<item.package.payload.outputCount).map { index in
+            MediaAsset(id: "output-\(item.id)-\(index)", url: root.appendingPathComponent(Project.mediaDirectoryName + "/fixture-\(index).png"),
+                type: .image, name: item.purpose, duration: 1, generationInput: input).toManifestEntry(projectURL: root)
+        }
+    }
+
+    /// The texts of every rendered element, read from the accessibility tree rather than from the view's own helpers.
+    private func renderedTexts(in window: NSWindow) -> [String] {
+        guard let root = window.contentView else { return [] }
+        var pending: [any NSAccessibilityProtocol] = [root], visited = Set<ObjectIdentifier>(), texts: [String] = []
+        while visited.count < 4096, let element = pending.popLast() {
+            guard visited.insert(ObjectIdentifier(element)).inserted else { continue }
+            // A disclosure keeps its text in the label and its state in the value; each element counts once per text.
+            let own = [element.accessibilityValue() as? String, element.accessibilityLabel(), element.accessibilityTitle()]
+                .compactMap { $0 }.filter { !$0.isEmpty }
+            texts += own.enumerated().filter { !own.prefix($0.offset).contains($0.element) }.map(\.element)
+            pending += (element.accessibilityChildren() ?? []).compactMap { $0 as? any NSAccessibilityProtocol }
+        }
+        return texts
+    }
+
     @Test func aRunningBatchNamesItsModelAndCountsCompletionOnce() async throws {
         let (root, editor, batch) = try await fixture()
         defer { cleanup(root) }
         let coordinator = editor.generationBatchCoordinator
         coordinator.startsApprovedBatches = false
-        coordinator.record(try await GenerationBatchStore.approve(batch, editor: editor))
-        let item = try #require(batch.payload.items.first)
-        let line = GenerationBatchProgressView.line(for: item, state: .running)
-        #expect(line.contains(ModelRegistry.displayName(for: item.package.payload.target.modelId)))
-        #expect(line.contains(item.package.payload.target.provider.displayName))
+        let done = batch.payload.items[0], running = batch.payload.items[1]
+        var journal = try GenerationBatchJournal(approving: batch, authorityID: "test-authority")
+        for (item, transaction) in [(done, "done"), (running, "running")] {
+            try journal.beginSubmission(itemID: item.id, packageID: item.package.id, transactionID: transaction,
+                placeholders: placeholders(item, transaction: transaction), batch: batch)
+            try journal.recordProviderRequest(itemID: item.id, transactionID: transaction, requestID: "provider-" + transaction)
+        }
+        try journal.finish(itemID: done.id, outputAssetIDs: placeholders(done, transaction: "done").map(\.id), batch: batch)
+        coordinator.record(GenerationBatchStore.Snapshot(batch: batch, journal: journal))
 
         _ = NSApplication.shared
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 480), styleMask: [.titled], backing: .buffered, defer: false)
@@ -97,19 +127,28 @@ struct GenerationBatchConsentTests {
         window.contentView = NSHostingView(rootView: GenerationBatchProgressView(editor: editor, batchID: batch.id)
             .environment(editor).environment(\.pipelineAcceptanceProbes, true))
         window.orderFront(nil)
-        func probes(_ identifier: String) -> Int {
-            var pending = [window.contentView].compactMap { $0 }, count = 0
-            while let view = pending.popLast() {
-                if (view as? AppRelaunchClickProbeView)?.identifier?.rawValue == identifier { count += 1 }
-                pending += view.subviews
-            }
-            return count
-        }
-        for _ in 0..<200 where probes("generation-batch.state." + item.id) == 0 {
+        let model = ModelRegistry.displayName(for: done.package.payload.target.modelId)
+        let provider = done.package.payload.target.provider.displayName
+        var texts: [String] = []
+        for _ in 0..<200 {
             window.contentView?.layoutSubtreeIfNeeded()
+            texts = renderedTexts(in: window)
+            if texts.contains(where: { $0.hasPrefix(done.purpose) }) { break }
             try await Task.sleep(for: .milliseconds(10))
         }
-        #expect(probes("generation-batch.state." + item.id) == 1)
-        #expect(probes("generation-batch.summary." + batch.id) == 1)
+        let rows = texts.filter { $0.hasPrefix("Character view ") }
+        #expect(rows.contains { $0.hasPrefix(done.purpose) && $0.contains(model) && $0.contains(provider) && $0.hasSuffix("Complete") },
+            "\(texts)")
+        #expect(rows.contains { $0.hasPrefix(running.purpose) && $0.contains(model) && $0.hasSuffix("Running") }, "\(texts)")
+        #expect(texts.filter { $0.contains("of 3 complete") } == ["1 of 3 complete"], "\(texts)")
+    }
+
+    @Test func theCompactCardKeepsModelAndProviderBesideTheCost() async throws {
+        let (root, _, batch) = try await fixture()
+        defer { cleanup(root) }
+        let projection = GenerationBatchReviewProjection(batch: batch, modelName: { _ in "Fixture image" })
+        #expect(GenerationBatchCard.compactSubtitle(projection, totalEUR: nil) == "Fixture image · fal.ai API · Cost unknown · Provider charges apply")
+        let priced = GenerationBatchCard.compactSubtitle(projection, totalEUR: 0.4)
+        #expect(priced.hasPrefix("Fixture image · fal.ai API · Estimated total: "))
     }
 }

@@ -161,6 +161,25 @@ struct AgentDialogQuestionTests {
         #expect(throws: ToolError.self) { try submit(" ") }
     }
 
+    @Test("a saved Storyboard sequences card is accepted after a relaunch, also in its Build 180 form")
+    func savedStoryboardSequencesSurviveARelaunch() throws {
+        let chosen = PhaseDecisionLedger.Answer(sectionID: "storyboard_mode", question: "How should the Storyboard be created?",
+            optionIDs: ["agent_created", "user_supplied"], selectedOptionIDs: ["user_supplied"], answer: "Paste my own sequences")
+        #expect(PipelineAgentHarness.storyboardCreationPath(answers: [chosen]) == .userSupplied)
+        #expect(PipelineAgentHarness.storyboardCreationPath(answers: []) == nil)
+        let saved = AgentDialog(id: "saved", title: "Provide the sequences", symbol: "text.alignleft", intro: nil, costHint: nil,
+            confirmLabel: "Continue", textField: .init(placeholder: "Sequences", multiline: true), sections: [],
+            workflowDecision: .storyboardInput)
+        try PipelineAgentHarness.guardStoryboardDecision(saved, hasStoryboard: false,
+            creationPath: PipelineAgentHarness.storyboardCreationPath(answers: [chosen]), inputReceived: false)
+        let harness = PipelineAgentHarness()
+        try harness.recordAgentDecision(saved, result: .init(selectedLabels: [:], toggles: [:], direction: "1. Door opens"),
+            selectedOptionIDs: [:])
+        #expect(throws: ToolError.self) {
+            try harness.recordAgentDecision(saved, result: .init(selectedLabels: [:], toggles: [:], direction: " "), selectedOptionIDs: [:])
+        }
+    }
+
     @Test("one card offers Other… at most once")
     func otherAppearsOnce() throws {
         let first = pick("Whose story is it?", ["allowsCustom": true])

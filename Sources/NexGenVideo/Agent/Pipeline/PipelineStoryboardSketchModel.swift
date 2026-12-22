@@ -18,7 +18,7 @@ enum PipelineStoryboardSketchModel {
     /// The user's This Time Only choice, the project's preferred model, then the Brief's image model; nil when the
     /// user chose none.
     static func choice(editor: EditorViewModel, sessionID: UUID?, dataRoot: URL, references: Bool,
-                       catalog: ModelCatalog) -> Choice? {
+                       catalog: ModelCatalog, isRunnable: (String) -> Bool = { _ in true }) -> Choice? {
         let tasks = tasks(references: references)
         if let sessionID {
             // The same order as the reservation at generation.
@@ -27,20 +27,31 @@ enum PipelineStoryboardSketchModel {
                 if let once = open.first(where: { $0.task == task }) { return Choice(modelID: once.modelID, source: .thisTime) }
             }
         }
-        return standing(editor: editor, dataRoot: dataRoot, references: references, catalog: catalog)
+        return standing(editor: editor, dataRoot: dataRoot, references: references, catalog: catalog, isRunnable: isRunnable)
     }
 
     static func tasks(references: Bool) -> [GenerationTask] {
         references ? [.imageEdit, .imageConcept] : [.imageConcept, .imageEdit]
     }
 
-    static func standing(editor: EditorViewModel, dataRoot: URL, references: Bool, catalog: ModelCatalog) -> Choice? {
+    /// The models the choice dialog offers. A sketch with references still runs on a text-to-image model when no
+    /// image-editing model is available; its references are then named as not sent.
+    static func offeredChoices(references: Bool, state: ModelSetupState) -> (task: GenerationTask, choices: [String])? {
+        (references ? [GenerationTask.imageEdit, .imageConcept] : [.imageConcept])
+            .map { (task: $0, choices: ProjectModelRouting.choices(for: $0, state: state)) }
+            .first { !$0.choices.isEmpty }
+    }
+
+    /// A preference whose model no longer runs gives way to the next one, so a choice made for the other task counts.
+    static func standing(editor: EditorViewModel, dataRoot: URL, references: Bool, catalog: ModelCatalog,
+                         isRunnable: (String) -> Bool = { _ in true }) -> Choice? {
         let tasks = tasks(references: references)
         let preferences = editor.projectModelPreferences
-        if !preferences.isUnreadable, let id = tasks.compactMap({ preferences.modelID(for: $0) }).first {
+        if !preferences.isUnreadable, let id = tasks.compactMap({ preferences.modelID(for: $0) }).first(where: isRunnable) {
             return Choice(modelID: id, source: .project)
         }
-        guard let brief = loadBrief(dataRoot: dataRoot), brief.frameImageModel != unansweredBriefModel,
+        guard let brief = loadBrief(dataRoot: dataRoot),
+              brief.frameImageModel != unansweredBriefModel || briefNamesModel(dataRoot: dataRoot),
               let id = briefModelID(brief, catalog: catalog) else { return nil }
         return Choice(modelID: id, source: .brief)
     }
@@ -50,8 +61,34 @@ enum PipelineStoryboardSketchModel {
         loadBrief(dataRoot: dataRoot).flatMap { briefModelID($0, catalog: catalog) }
     }
 
-    /// `write_brief` stores this value when the user named no image model, so it proves no choice.
+    /// `write_brief` stores this value when the user named no image model, so on its own it proves no choice.
     private static let unansweredBriefModel = FrameImageModel.googleGemini3Pro
+
+    static let briefChoicePath = "brief/image-model-choice.v1.json"
+    private static let briefChoiceSchema = "brief-image-model-choice/v1"
+
+    private struct BriefChoice: Codable {
+        let schema: String
+        let briefSHA256: String
+        let frameImageModel: String
+        let named: Bool
+    }
+
+    /// Records whether `write_brief` named the image model, bound to the exact Brief it wrote.
+    static func recordBriefChoice(named: Bool, dataRoot: URL) throws {
+        let bytes = try Data(contentsOf: ProjectLocalFile.resolve(PipelineLayout.briefFile, dataRoot: dataRoot))
+        guard let brief = loadBrief(dataRoot: dataRoot) else { return }
+        _ = try ProjectLocalFile.ensureDirectory((briefChoicePath as NSString).deletingLastPathComponent, dataRoot: dataRoot)
+        try PlanningWriterIO.json(BriefChoice(schema: briefChoiceSchema, briefSHA256: FileDigest.sha256(of: bytes),
+            frameImageModel: brief.frameImageModel.rawValue, named: named))
+            .write(to: dataRoot.appendingPathComponent(briefChoicePath), options: .atomic)
+    }
+
+    private static func briefNamesModel(dataRoot: URL) -> Bool {
+        guard let record = try? PlanningWriterIO.read(BriefChoice.self, at: briefChoicePath, dataRoot: dataRoot),
+              let bytes = try? Data(contentsOf: ProjectLocalFile.resolve(PipelineLayout.briefFile, dataRoot: dataRoot)) else { return false }
+        return record.schema == briefChoiceSchema && record.named && record.briefSHA256 == FileDigest.sha256(of: bytes)
+    }
 
     private static func loadBrief(dataRoot: URL) -> Brief? {
         try? YAMLArtifactStore(dataRoot: dataRoot).load(Brief.self, at: PipelineLayout.briefFile)
@@ -64,15 +101,16 @@ enum PipelineStoryboardSketchModel {
         return brief.frameImageModelOther.flatMap { BriefImageModelBinding.catalogMatch($0, in: catalog.image).model?.id }
     }
 
-    /// The chosen model, or the endpoint of the same model that takes reference images (or needs none).
-    static func variant(of modelID: String, references: Bool, index: ModelCatalogIndex, catalog: ModelCatalog) -> ImageModelConfig? {
+    /// The chosen model, or the enabled endpoint of the same model that takes reference images (or needs none).
+    static func variant(of modelID: String, references: Bool, index: ModelCatalogIndex, catalog: ModelCatalog,
+                        isEnabled: @MainActor (String) -> Bool) -> ImageModelConfig? {
         func serves(_ model: ImageModelConfig) -> Bool {
             references ? model.supportsImageReference && model.maxReferenceImages > 0 : !model.requiresImageReference
         }
         guard let base = catalog.image.first(where: { $0.id == modelID }) else { return nil }
         if serves(base) { return base }
         let siblings = catalog.image.filter {
-            serves($0) && index.isRunnable($0.id) && isSameModel($0.id, modelID, index: index)
+            serves($0) && index.isRunnable($0.id) && isEnabled($0.id) && isSameModel($0.id, modelID, index: index)
         }
         let providers = Set(index.tags[modelID]?.providers ?? [])
         let sameProvider = siblings.filter { !providers.isDisjoint(with: index.tags[$0.id]?.providers ?? []) }
