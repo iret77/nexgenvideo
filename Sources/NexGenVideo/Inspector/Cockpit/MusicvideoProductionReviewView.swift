@@ -79,7 +79,7 @@ struct MusicvideoProductionReviewView: View {
             field("Generated song audio", mix.providerSongAudioMuted ? "Muted in the final mix" : "Included in the final mix")
             field("Additional audio layers", mix.approvedAdditionalLayerIDs.isEmpty ? "None" : mix.approvedAdditionalLayerIDs.map(details.name).joined(separator: ", "))
             if let note = mix.creditAndUsageNote { field("Credits and usage", note) }
-            ProductionInputPreview(reference: details.value.track, dataRoot: dataRoot, title: "Original song")
+            ProductionInputPreview(reference: details.value.track, dataRoot: dataRoot, title: "Original song", wholeSong: true)
         }.padding(.top, AppTheme.Spacing.sm)
     }
 

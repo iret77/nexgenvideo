@@ -293,9 +293,9 @@ struct StoryboardPlanningView: View {
                 AnalysisTimeRuler(scale: scale, height: rulerHeight, position: position) { time in selectBand(at: time) }
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
                     BeatTimeline(duration: song.duration, beats: [], downbeats: [], sections: song.sections,
-                        selectedSectionIndex: selectedSection, height: AppTheme.ComponentSize.beatTimelineBandHeight)
+                        selectedSectionIndex: selectedSection, showsBeats: false)
                         .reviewAcceptanceProbe("storyboard.song.sections", text: selectedSection.map(String.init) ?? "none")
-                    if let waveform = song.waveform { AnalysisWaveformTimeline(samples: waveform, caption: nil) }
+                    if let waveform = song.waveform { AnalysisWaveformTimeline(samples: waveform, showsCaption: false) }
                 }
             }
             .frame(width: scale.contentWidth, alignment: .leading)
