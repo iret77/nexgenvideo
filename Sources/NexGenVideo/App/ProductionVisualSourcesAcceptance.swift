@@ -36,7 +36,7 @@ enum ProductionVisualSourcesAcceptance {
                     try await driver.revealStoryboardMoment(control, shotID: shot.id, orderedShots: current.timing.shots.map(\.id),
                                                             fingerprint: current.fingerprint)
                     try await driver.waitForPresentation(of: window, control: control, ready: ready)
-                    try await driver.menu(control, title: title, in: window, preDown: ready)
+                    try await driver.contextMenu(control, path: [title], in: window)
                     let sheet = try await driver.sheet(prefix + "sheet")
                     try await driver.wait("native sketch mode " + mode) { driver.text(prefix + "sheet", in: sheet) == mode }
                     try driver.visible([prefix + "choose", prefix + "cancel", prefix + "confirm"], in: sheet)
@@ -82,7 +82,7 @@ enum ProductionVisualSourcesAcceptance {
                 let sourcePreviewAndAssignment = video.sha256 == sourceSHA && sourceProof.image.sha256 == sourcePreviewSHA
                 try await driver.wait("source image in Storyboard") { WorkspaceUIAcceptance.probeText(identifier: "storyboard.moment." + moment.id, in: window) == sourceProof.image.sha256 }
                 try driver.capture("source-assigned", target: window)
-                try await driver.inspect("storyboard.sketch.inspect." + moment.id, in: window)
+                try await driver.inspect("storyboard.sketch.inspect." + moment.id, contextItem: "Inspect sketch", in: window)
 
                 var sourcePreparedCancelUnchanged = false, sourceStaleAssignmentUnchanged = false
                 for stale in [false, true] {

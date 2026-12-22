@@ -58,6 +58,11 @@ enum StoryboardPresentation {
     static func purpose(_ step: Step) -> String {
         function(step.function)
     }
+
+    /// A card shows what is unique to its shot; the section header above the grid carries the section and its range.
+    static func cardLines(_ step: Step) -> (subject: String, purpose: String) {
+        (step.subject, purpose(step))
+    }
 }
 
 struct StoryboardDocumentView: View {
@@ -104,21 +109,14 @@ struct StoryboardDocumentView: View {
     private func shot(_ step: Step, section: Section) -> some View {
         let selected = editor.storyboardSelection?.step.id == step.id
         return Button { editor.inspectStoryboardShot(step, section: section) } label: {
+            let lines = StoryboardPresentation.cardLines(step)
             VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-                HStack {
-                    Text(step.id)
-                        .interfaceFont(size: AppTheme.Typography.metadata, design: .monospaced)
-                    Spacer()
-                    Text("Section · \(StoryboardPresentation.sectionRange(section))")
-                        .interfaceFont(size: AppTheme.Typography.metadata, design: .monospaced)
-                }
-                .foregroundStyle(AppTheme.Text.tertiaryColor)
-                Text(step.subject)
-                    .interfaceFont(size: AppTheme.Typography.reading, weight: AppTheme.FontWeight.semibold)
+                Text(lines.subject)
+                    .interfaceFont(size: AppTheme.Typography.reading)
                     .foregroundStyle(AppTheme.Text.primaryColor)
-                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Text(StoryboardPresentation.purpose(step))
+                Text(lines.purpose)
                     .interfaceFont(size: AppTheme.Typography.ui)
                     .foregroundStyle(AppTheme.Text.secondaryColor)
                     .lineLimit(1)
@@ -132,7 +130,7 @@ struct StoryboardDocumentView: View {
                               lineWidth: selected ? AppTheme.BorderWidth.medium : AppTheme.BorderWidth.thin))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(step.id), \(step.subject), \(StoryboardPresentation.sectionRange(section))")
+        .accessibilityLabel("\(step.subject), \(StoryboardPresentation.purpose(step))")
         .background {
             if WorkspaceUIAcceptance.isRequested {
                 AppRelaunchClickProbe(identifier: "storyboard.shot.\(step.id)",
