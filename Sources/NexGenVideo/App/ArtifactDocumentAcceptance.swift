@@ -70,6 +70,11 @@ enum ArtifactDocumentAcceptance {
                 try driver.capture("timed-section-" + id, target: window)
             }
             try await driver.click("pipeline.overview.select.brief", in: window, enabled: false)
+            // Production detail and notes sit behind disclosure in the Brief card.
+            for disclosure in ["brief.production.open", "brief.notes.open"] {
+                try await driver.reveal(disclosure, in: window)
+                try await driver.click(disclosure, in: window)
+            }
             let expectedRows = ["Video model": "Seedance 2.5", "Frame images": "Nano Banana 3",
                 "Reference images": "Nano Banana 3", "Composite images": "Nano Banana 3"]
             try await driver.wait("Brief display values, unchanged mission and mode") {

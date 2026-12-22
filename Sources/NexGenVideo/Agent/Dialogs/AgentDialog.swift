@@ -664,7 +664,8 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
                 sections.append(Section(id: id, label: label, shortLabel: shortLabel,
                                         kind: .toggle(defaultOn: (raw["defaultOn"] as? Bool) ?? false)))
             case "choices":
-                let options: [Choice] = try objectArray(raw["options"], field: "sections[\(index)].options").enumerated().map { i, opt in
+                let allowsCustom = (raw["allowsCustom"] as? Bool) ?? false
+                let listed: [Choice] = try objectArray(raw["options"], field: "sections[\(index)].options").enumerated().map { i, opt in
                     try validateFields(opt, field: "option[\(i)]", strings: ["id", "label", "shortLabel", "symbol", "mediaRef", "rangeRef"])
                     let optionID = (opt["id"] as? String) ?? "option\(i)"
                     guard let optLabel = opt["label"] as? String,
@@ -676,6 +677,8 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
                         symbol: opt["symbol"] as? String, mediaRef: opt["mediaRef"] as? String,
                         rangeRef: opt["rangeRef"] as? String)
                 }
+                // The host adds its own "Other…" field; a listed "Other" option would show it twice.
+                let options = allowsCustom ? listed.filter { !Self.isOtherOption($0) } : listed
                 guard !options.contains(where: {
                     $0.label.localizedCaseInsensitiveContains("Caption Spine") || $0.label.localizedCaseInsensitiveContains("Master Style Block")
                 }) else {
@@ -703,7 +706,7 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
                 sections.append(Section(id: id, label: label, shortLabel: shortLabel,
                                         kind: .choices(options: options,
                                                        multiSelect: (raw["multiSelect"] as? Bool) ?? false),
-                                        allowsCustom: (raw["allowsCustom"] as? Bool) ?? false,
+                                        allowsCustom: allowsCustom,
                                         required: required))
             case let other:
                 throw ToolError("show_dialog: unknown section type '\(other)' (use 'choices', 'text' or 'toggle').")
@@ -818,6 +821,24 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
     static let maxSections = 3
     static let maxOptionsPerSection = 8
     static let maxChoiceDisplayLength = 48
+
+    static func isOtherOption(_ choice: Choice) -> Bool {
+        let label = choice.label.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".…:")))
+        return label.compare(String(localized: "Other"), options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+            || label.compare("Other", options: [.caseInsensitive]) == .orderedSame
+    }
+
+    /// The answers a submitted card sends: a typed answer replaces the request for suggestions on its question.
+    func submittedSelections(_ selections: [String: Set<String>], customValues: [String: String]) -> [String: Set<String>] {
+        var result = selections
+        for section in sections {
+            guard case .text(_, true) = section.kind,
+                  customValues[section.id]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else { continue }
+            result[section.id]?.remove(Self.proposalChoice.id)
+            if result[section.id]?.isEmpty == true { result[section.id] = nil }
+        }
+        return result
+    }
 
     /// The host's own answer option on a text question whose section offers proposals.
     static let proposalChoice = Choice(id: "propose_options", label: String(localized: "Suggest options for me"))

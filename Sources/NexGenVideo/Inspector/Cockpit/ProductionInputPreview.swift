@@ -91,7 +91,7 @@ struct ProductionInputPreview: View {
                     .reviewAcceptanceProbe("production.input.\(isImage ? "image" : "video").open.\(reference.id)")
             }
             if let sourceRange {
-                Text("Source \(ProductionTimeEntry.seconds(sourceRange.startTicks, timebase: sourceRange.timebase)) s · \(ProductionTimeEntry.seconds(sourceRange.durationTicks, timebase: sourceRange.timebase)) s duration")
+                Text("Source \(PackSurfaceFormat.position(sourceRange.timebase.seconds(for: sourceRange.startTicks))) · \(PackSurfaceFormat.position(sourceRange.timebase.seconds(for: sourceRange.durationTicks))) duration")
                     .foregroundStyle(AppTheme.Text.secondaryColor)
             }
         }
@@ -162,7 +162,7 @@ private struct ProductionAudioInputPreview: View {
                         }
                     }.buttonStyle(InlineActionButtonStyle())
                     if controller.preparing { ProgressView().controlSize(.small) }
-                    Text("\(ProductionTimeEntry.seconds(controller.playing ? controller.positionTicks - range.startTicks : 0, timebase: range.timebase)) / \(ProductionTimeEntry.seconds(range.durationTicks, timebase: range.timebase)) s")
+                    Text("\(PackSurfaceFormat.position(range.timebase.seconds(for: controller.playing ? controller.positionTicks - range.startTicks : 0))) / \(PackSurfaceFormat.position(range.timebase.seconds(for: range.durationTicks)))")
                         .monospacedDigit().foregroundStyle(AppTheme.Text.secondaryColor)
                 }
             } else if failure == nil { ProgressView("Reading audio…") }

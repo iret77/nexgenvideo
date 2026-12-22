@@ -246,6 +246,6 @@ struct CaptionRevisionPlan: Codable, Equatable, Sendable {
     }
 
     private static func interval(_ start: Int, _ end: Int, fps: Int) -> String {
-        String(format: "%.2f–%.2f s", Double(start) / Double(max(1, fps)), Double(end) / Double(max(1, fps)))
+        PackSurfaceFormat.position(Double(start) / Double(max(1, fps))) + "–" + PackSurfaceFormat.position(Double(end) / Double(max(1, fps)))
     }
 }

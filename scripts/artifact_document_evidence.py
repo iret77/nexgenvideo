@@ -42,7 +42,8 @@ def validate(directory, expected_scale):
     interactions = result["native"]["interactions"]
     clicks = [row.get("id") for row in interactions if row.get("kind") == "pointer"]
     require(clicks == ["pipeline.overview.select.treatment", "treatment.finding.endingTurn.beat-blue",
-                       "pipeline.overview.select.brief"], "Production navigation or passage click missing")
+                       "pipeline.overview.select.brief", "brief.production.open", "brief.notes.open"],
+            "Production navigation or passage click missing")
     visible = {identifier for row in interactions if row.get("kind") == "visible-group" and visible_group(row)
                for identifier in row["ids"]}
     require({"treatment.document.block.8", "treatment.document.block.12", "brief.notes.block.1",

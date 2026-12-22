@@ -281,6 +281,13 @@ struct PipelinePanelView: View {
             executionCoordinator: editor.pipelinePhaseRunCoordinator)
     }
 
+    private var hostsQuestion: Bool {
+        AgentSurfaceState.resolve(.init(
+            hasSpendApproval: editor.agentService.pendingSpendApproval != nil || editor.generationBatchCoordinator.pending != nil,
+            hasGateApproval: editor.agentService.pendingGateApproval != nil,
+            hasDialog: editor.agentService.pendingDialog != nil)).dockOwner == .dialog
+    }
+
     private var hasHostDecision: Bool {
         editor.agentService.isComposerBlocked || editor.generationBatchCoordinator.pending != nil
     }
@@ -393,7 +400,6 @@ struct PipelinePanelView: View {
             availablePackSurfaces: editor.availableCockpitPackSurfaces) != nil
         let selected = editor.productionSelectedPhase == phase.phase
         let word = status.rowWord(phase: phase.phase)
-        let tint = status.glyphState.tint(accent: editor.projectPalette.accent)
         return Button { selectPhase(phase.phase) } label: {
             HStack(spacing: AppTheme.Spacing.smMd) {
                 PhaseStatusGlyph(state: status.glyphState, label: status.chipText)
@@ -403,26 +409,19 @@ struct PipelinePanelView: View {
                     .foregroundStyle(status == .upcoming ? AppTheme.Text.secondaryColor : AppTheme.Text.primaryColor)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: AppTheme.Spacing.sm)
+                // The glyph carries the state's colour; the word and the row stay neutral (#1344).
                 if let word {
                     Text(word)
                         .interfaceFont(size: AppTheme.Typography.metadata, weight: AppTheme.FontWeight.semibold)
-                        .foregroundStyle(status.glyphState == .current ? AppTheme.Text.secondaryColor : tint)
+                        .foregroundStyle(AppTheme.Text.secondaryColor)
                         .fixedSize()
                 }
             }
             .padding(.horizontal, AppTheme.Spacing.sm)
             .padding(.vertical, AppTheme.Spacing.sm)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(word != nil ? tint.opacity(AppTheme.Opacity.soft)
-                        : selected ? editor.projectPalette.accent.opacity(AppTheme.Opacity.subtle)
-                        : AppTheme.Background.clearColor,
+            .background(selected ? editor.projectPalette.accent.opacity(AppTheme.Opacity.subtle) : AppTheme.Background.clearColor,
                         in: RoundedRectangle(cornerRadius: AppTheme.Radius.sm))
-            .overlay {
-                if selected && word != nil {
-                    RoundedRectangle(cornerRadius: AppTheme.Radius.sm)
-                        .strokeBorder(tint.opacity(AppTheme.Opacity.moderate), lineWidth: AppTheme.BorderWidth.thin)
-                }
-            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.inlineAction(.neutral))
@@ -525,7 +524,8 @@ struct PipelinePanelView: View {
             acceptanceProbe("dock.readiness", enabled: !sharedReadiness.isRefreshing && mutationReadiness.isReady && runningPhase == nil
                 && readinessRevision == editor.engineStateRevision, text: readinessRevision.map(String.init))
         }
-        .background(AppTheme.Background.raisedColor)
+        // An open question leads the step on the workspace surface; other decisions keep the raised dock band.
+        .background(hostsQuestion ? AppTheme.Background.clearColor : AppTheme.Background.raisedColor)
         .overlay(alignment: .top) {
             if awaitsApproval {
                 Rectangle().fill(AppTheme.Status.warningColor).frame(height: AppTheme.BorderWidth.medium)

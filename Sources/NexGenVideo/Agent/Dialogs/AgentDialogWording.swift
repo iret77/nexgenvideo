@@ -12,6 +12,11 @@ enum AgentDialogWording {
     private static let questionCount =
         #"(?i)\b(?:(?:[2-9]|[1-9]\d|two|three|four|five|six|seven|eight|nine|ten)\s+(?:[\p{L}-]+\s+){0,3}(?:questions|choices|decisions|items|gaps|answers|details)|(?:1|one|a\s+single)\s+(?:[\p{L}-]+\s+){0,2}(?:question|choice|decision|(?:item|gap|answer|detail)\s+(?:is\s+)?(?:still|left|open|missing|needed|remains|remaining)))\b"#
     private static let questionMark = #"[?？](?=[\s"“”'‘’)\]]|$)"#
+    /// Quoted text, such as a song title or a line of dialogue, is not the card's own question.
+    private static let quotation = #"“[^”]*”|„[^“”]*[“”]|"[^"]*"|‘[^’]*’|«[^»]*»"#
+    /// A second question joined to the first, e.g. "Who tells the story, and how does it end?"
+    private static let joinedQuestion =
+        #"(?i)[,;]\s*(?:and|or|but|und|oder|aber)\s+(?:who|what|when|where|why|how|which|whose|whom|wer|wann|wo|warum|wie|welche[rsmn]?|wessen|wem|wen)\b"#
 
     static func validate(_ dialog: AgentDialog) throws {
         let framing = [dialog.title, dialog.intro].compactMap { $0 }
@@ -29,10 +34,10 @@ enum AgentDialogWording {
         for text in questions where firstMatch(of: [typedPhrase], in: text) != nil {
             throw ToolError("show_dialog: the user never types a phrase to get something. Set offersProposals on the text section, or make it an option.")
         }
-        guard dialog.intro.map({ questionMarks(in: $0) == 0 }) ?? true else {
+        guard dialog.intro.map({ questionMarks(in: ownText($0)) == 0 }) ?? true else {
             throw ToolError("show_dialog: the intro asks a question, but only a section has an answer control. Move the question into its own section.")
         }
-        for text in [dialog.title] + dialog.sections.map(\.label) where questionMarks(in: text) > 1 {
+        for text in [dialog.title] + dialog.sections.map(\.label) where asksSeveralQuestions(text) {
             throw ToolError("show_dialog: “\(text)” asks more than one question. Give each question its own section.")
         }
         for text in framing {
@@ -40,6 +45,16 @@ enum AgentDialogWording {
                 throw ToolError("show_dialog: drop “\(count)” from the title and intro. The card shows its own questions, so a written count can be wrong.")
             }
         }
+    }
+
+    static func asksSeveralQuestions(_ text: String) -> Bool {
+        let own = ownText(text)
+        let marks = questionMarks(in: own)
+        return marks > 1 || (marks == 1 && own.range(of: joinedQuestion, options: .regularExpression) != nil)
+    }
+
+    private static func ownText(_ text: String) -> String {
+        text.replacingOccurrences(of: quotation, with: "…", options: .regularExpression)
     }
 
     private static func questionMarks(in text: String) -> Int {

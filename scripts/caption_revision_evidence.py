@@ -274,7 +274,7 @@ def validate(directory, expected_scale=None):
         if index <= 3:
             require(scope["kind"] == "captions" and scope["sources"] == [] and not plan.get("wordRemoval")
                     and [row["id"] for row in rows] == ["caption-one", "caption-two"]
-                    and [row["timeRange"] for row in rows] == ["0.00–3.00 s", "3.00–4.00 s"]
+                    and [row["timeRange"] for row in rows] == ["0:00–0:03", "0:03–0:04"]
                     and [row["before"] for row in rows] == (["Hello um wurld", "Fal cloud"] if index <= 2 else ["Hello um world", "Fal cloud"])
                     and [row["after"] for row in rows] == (["Hello um world", "fal.ai"] if index <= 2 else ["Hello um world!", "fal.ai!"]),
                     "Native caption proposal lost its exact visible before/after or unchanged timing")
@@ -285,7 +285,7 @@ def validate(directory, expected_scale=None):
                     and edits["fps"] == 30 and edits["ranges"] == [{"start": 30, "end": 60}] and edits["removedTexts"] == ["um"]
                     and edits["ignored"] == [] and edits["aggressiveness"] == "balanced"
                     and edits["contexts"] == [{"start": 30, "end": 60, "before": "Hello um world", "after": "Hello world"}]
-                    and rows == [{"id": "speech-cuts", "before": "Hello um world", "after": "Hello world", "timeRange": "1.00–2.00 s"}],
+                    and rows == [{"id": "speech-cuts", "before": "Hello um world", "after": "Hello world", "timeRange": "0:01–0:02"}],
                     "The canonical speech proposal does not remove actual transcript word index one")
             require([source["assetID"] for source in scope["sources"]] == ["picture", "voice"]
                     and [source["sha256"] for source in scope["sources"]] == [digest(read(directory, "original-movement.mov")), source_hash]
@@ -341,7 +341,7 @@ def validate(directory, expected_scale=None):
     require(len(impacts) == 2 and [row["proposal"] for row in impacts] == [4, 5]
             and all(row["ids"] == ["caption-track/caption-one", "caption-track/caption-two"] and row["before"] == ["Hello um world", "Fal cloud"]
                 and row["after"] == ["Hello world", "Fal cloud"]
-                and row["times"] == ["0.00–3.00 s → 0.00–2.00 s", "3.00–4.00 s → 2.00–3.00 s"] for row in impacts),
+                and row["times"] == ["0:00–0:03 → 0:00–0:02", "0:03–0:04 → 0:02–0:03"] for row in impacts),
             "The spanning caption and its follower were not explicitly shown before native speech approval")
     for label in ("stale caption timeline refused", "stale caption source refused"):
         errors = states(interactions, label)

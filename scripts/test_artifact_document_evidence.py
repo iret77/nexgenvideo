@@ -26,7 +26,8 @@ def fixture(directory, scale=1.5):
     for name, data in files.items():
         (directory / name).write_bytes(data)
     interactions = [{"kind": "pointer", "id": control} for control in (
-        "pipeline.overview.select.treatment", "treatment.finding.endingTurn.beat-blue", "pipeline.overview.select.brief")]
+        "pipeline.overview.select.treatment", "treatment.finding.endingTurn.beat-blue", "pipeline.overview.select.brief",
+        "brief.production.open", "brief.notes.open")]
     for control in ["treatment.document.block.8", "treatment.document.block.12", "brief.notes.block.1",
                     "treatment.document.time.4", "treatment.document.time.7",
                     *("brief.row." + label for label in MODELS)]:

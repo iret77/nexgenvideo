@@ -395,89 +395,24 @@ struct DeclarativePackSurfaceView: View {
     private func structureBanner(_ data: AnalysisSurfaceData) -> some View {
         let detail = data.structureResolution?.detail
             ?? "This analysis predates structural confidence tracking. Re-run analysis before approval."
-        return HStack(alignment: .top, spacing: AppTheme.Spacing.sm) {
-            Image(systemName: "xmark.octagon")
-                .interfaceFont(size: AppTheme.Typography.ui)
-                .foregroundStyle(AppTheme.Status.errorColor)
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-                Text("Section structure unresolved")
-                    .reviewAcceptanceProbe("analysis.structure.unresolved", text: detail)
-                    .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
-                    .foregroundStyle(AppTheme.Text.primaryColor)
-                Text(detail)
-                    .interfaceFont(size: AppTheme.Typography.ui)
-                    .foregroundStyle(AppTheme.Text.secondaryColor)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(AppTheme.Spacing.md)
-        .background(AppTheme.Status.errorColor.opacity(AppTheme.Opacity.faint))
-        .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.sm))
-        .overlay(
-            RoundedRectangle(cornerRadius: AppTheme.Radius.sm)
-                .strokeBorder(AppTheme.Status.errorColor.opacity(AppTheme.Opacity.moderate),
-                              lineWidth: AppTheme.BorderWidth.hairline)
-        )
+        return AnalysisProblemRow(
+            consequence: AnalysisProblemWording.unresolvedStructure,
+            details: [detail], probe: "analysis.structure.unresolved", probeText: detail)
     }
 
     private func structureReviewBanner(_ data: AnalysisSurfaceData) -> some View {
-        HStack(alignment: .top, spacing: AppTheme.Spacing.sm) {
-            Image(systemName: "exclamationmark.triangle")
-                .interfaceFont(size: AppTheme.Typography.ui)
-                .foregroundStyle(AppTheme.Status.warningColor)
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-                Text("Review section boundaries")
-                    .reviewAcceptanceProbe("analysis.structure.review", text: data.structureResolution?.detail ?? "Some boundaries have one acoustic detector source.")
-                    .interfaceFont(
-                        size: AppTheme.Typography.ui,
-                        weight: AppTheme.FontWeight.semibold
-                    )
-                    .foregroundStyle(AppTheme.Text.primaryColor)
-                Text(data.structureResolution?.detail ?? "Some boundaries have one acoustic detector source.")
-                    .interfaceFont(size: AppTheme.Typography.ui)
-                    .foregroundStyle(AppTheme.Text.secondaryColor)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(AppTheme.Spacing.md)
-        .background(AppTheme.Status.warningColor.opacity(AppTheme.Opacity.faint))
-        .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.sm))
-        .overlay(
-            RoundedRectangle(cornerRadius: AppTheme.Radius.sm)
-                .strokeBorder(
-                    AppTheme.Status.warningColor.opacity(AppTheme.Opacity.moderate),
-                    lineWidth: AppTheme.BorderWidth.hairline
-                )
-        )
+        let detail = data.structureResolution?.detail ?? "Some boundaries have one acoustic detector source."
+        return AnalysisProblemRow(
+            consequence: AnalysisProblemWording.uncertainBoundaries,
+            details: [detail], probe: "analysis.structure.review", probeText: detail)
     }
 
     private func stageDiagnosticsBanner(_ data: AnalysisSurfaceData) -> some View {
         let failures = data.nonSuccessStageDiagnostics
-        return HStack(alignment: .top, spacing: AppTheme.Spacing.sm) {
-            Image(systemName: "exclamationmark.triangle")
-                .interfaceFont(size: AppTheme.Typography.ui)
-                .foregroundStyle(AppTheme.Status.warningColor)
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-                Text("Analysis completed with reduced evidence")
-                    .reviewAcceptanceProbe("analysis.diagnostics", text: failures.map { $0.stage + ": " + $0.detail }.joined(separator: "\n"))
-                    .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
-                    .foregroundStyle(AppTheme.Text.primaryColor)
-                ForEach(Array(failures.enumerated()), id: \.offset) { item in
-                    Text("\(item.element.stage.replacingOccurrences(of: "_", with: " ")): \(item.element.detail)")
-                        .interfaceFont(size: AppTheme.Typography.ui)
-                        .foregroundStyle(AppTheme.Text.secondaryColor)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(AppTheme.Spacing.md)
-        .background(AppTheme.Status.warningColor.opacity(AppTheme.Opacity.faint))
-        .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.sm))
-        .overlay(
-            RoundedRectangle(cornerRadius: AppTheme.Radius.sm)
-                .strokeBorder(AppTheme.Status.warningColor.opacity(AppTheme.Opacity.moderate),
-                              lineWidth: AppTheme.BorderWidth.hairline)
-        )
+        return AnalysisProblemRow(
+            consequence: AnalysisProblemWording.reducedEvidence,
+            details: failures.map { "\($0.stage.replacingOccurrences(of: "_", with: " ")): \($0.detail)" },
+            probe: "analysis.diagnostics", probeText: failures.map { $0.stage + ": " + $0.detail }.joined(separator: "\n"))
     }
 
     private func provenance(
@@ -526,23 +461,8 @@ struct DeclarativePackSurfaceView: View {
     }
 
     private var degradedBanner: some View {
-        HStack(alignment: .top, spacing: AppTheme.Spacing.sm) {
-            Image(systemName: "exclamationmark.triangle")
-                .interfaceFont(size: AppTheme.Typography.ui)
-                .foregroundStyle(AppTheme.Status.warningColor)
-            Text("No stable beat grid detected — this track is rubato / beatless. Beat-synced cutting is unavailable; the key and duration are still usable.")
-                .interfaceFont(size: AppTheme.Typography.ui)
-                .foregroundStyle(AppTheme.Text.secondaryColor)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(AppTheme.Spacing.md)
-        .background(AppTheme.Status.warningColor.opacity(AppTheme.Opacity.faint))
-        .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.sm))
-        .overlay(
-            RoundedRectangle(cornerRadius: AppTheme.Radius.sm)
-                .strokeBorder(AppTheme.Status.warningColor.opacity(AppTheme.Opacity.moderate),
-                              lineWidth: AppTheme.BorderWidth.hairline)
-        )
+        AnalysisProblemRow(consequence: AnalysisProblemWording.noBeatGrid,
+            details: [String(localized: "The track is rubato or beatless. Its key and duration are still usable.")])
     }
 
     private func remeasurementProgress(_ progress: AnalysisRemeasurementPresentation) -> some View {
@@ -633,5 +553,92 @@ struct DeclarativePackSurfaceView: View {
             self.selectedAnalysisSection = nil
         }
         state = .loaded(loaded)
+    }
+}
+
+/// What an analysis problem means for the video, in one plain sentence; the recorded detail stays behind Details.
+enum AnalysisProblemWording {
+    static let unresolvedStructure = String(localized: "The song's sections are not settled yet, so the video cannot follow them. Run the analysis again.")
+    static let uncertainBoundaries = String(localized: "Some section boundaries are uncertain. Check them so cuts land where the song changes.")
+    static let reducedEvidence = String(localized: "Part of the analysis could not run, so cuts rely on fewer measurements.")
+    static let noBeatGrid = String(localized: "No steady beat was found, so the video cuts on sections, not on beats.")
+}
+
+/// The one analysis problem the song header names: a red glyph on a neutral chip and its consequence for the video.
+/// A clean analysis has none, so normal states never show a warning (#1344).
+enum AnalysisHeaderProblem: Equatable, Sendable {
+    case noBeatGrid, unresolvedStructure, uncertainBoundaries, reducedEvidence
+
+    static func resolve(hasBeatGrid: Bool, canonicalStructure: Bool, needsReview: Bool, reducedEvidence: Bool) -> Self? {
+        if !hasBeatGrid { return .noBeatGrid }
+        if !canonicalStructure { return .unresolvedStructure }
+        if needsReview { return .uncertainBoundaries }
+        return reducedEvidence ? .reducedEvidence : nil
+    }
+
+    var chipText: String {
+        switch self {
+        case .noBeatGrid: String(localized: "No steady beat")
+        case .unresolvedStructure: String(localized: "Sections unresolved")
+        case .uncertainBoundaries: String(localized: "Section boundaries uncertain")
+        case .reducedEvidence: String(localized: "Analysis incomplete")
+        }
+    }
+
+    var consequence: String {
+        switch self {
+        case .noBeatGrid: String(localized: "The video cuts on sections, not on beats.")
+        case .unresolvedStructure: String(localized: "The video cannot follow the song's sections yet.")
+        case .uncertainBoundaries: String(localized: "Some cuts may miss where the song changes.")
+        case .reducedEvidence: String(localized: "Cuts rely on fewer measurements.")
+        }
+    }
+}
+
+/// A problem that degrades the video: a red glyph, the consequence for the video, and the recorded detail behind Details.
+private struct AnalysisProblemRow: View {
+    let consequence: String
+    let details: [String]
+    var probe: String?
+    var probeText: String?
+
+    var body: some View {
+        HStack(alignment: .top, spacing: AppTheme.Spacing.sm) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .interfaceFont(size: AppTheme.Typography.ui)
+                .foregroundStyle(AppTheme.Status.errorColor)
+                .accessibilityLabel(String(localized: "Problem"))
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+                consequenceText
+                if !details.isEmpty {
+                    DisclosureSection(String(localized: "Details")) {
+                        ForEach(Array(details.enumerated()), id: \.offset) { item in
+                            Text(item.element)
+                                .interfaceFont(size: AppTheme.Typography.ui)
+                                .foregroundStyle(AppTheme.Text.tertiaryColor)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    .interfaceFont(size: AppTheme.Typography.ui)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(AppTheme.Spacing.md)
+        .background(AppTheme.Background.raisedColor)
+        .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.sm))
+        .overlay(
+            RoundedRectangle(cornerRadius: AppTheme.Radius.sm)
+                .strokeBorder(AppTheme.Border.subtleColor, lineWidth: AppTheme.BorderWidth.hairline)
+        )
+    }
+
+    @ViewBuilder private var consequenceText: some View {
+        let text = Text(consequence)
+            .interfaceFont(size: AppTheme.Typography.ui)
+            .foregroundStyle(AppTheme.Text.primaryColor)
+            .fixedSize(horizontal: false, vertical: true)
+        if let probe { text.reviewAcceptanceProbe(probe, text: probeText ?? consequence) } else { text }
     }
 }

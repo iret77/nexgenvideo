@@ -11,7 +11,7 @@ extension AgentResultSummary.Outcome {
     var glyph: AgentResultGlyph {
         switch self {
         case .done: .init(symbol: "checkmark", color: AppTheme.Status.successColor, label: String(localized: "Done"))
-        case .needsReview: .init(symbol: "exclamationmark", color: AppTheme.Status.warningColor, label: String(localized: "Needs review"))
+        case .needsReview: .init(symbol: "exclamationmark", color: AppTheme.Text.secondaryColor, label: String(localized: "Needs review"))
         case .blocked: .init(symbol: "xmark", color: AppTheme.Status.errorColor, label: String(localized: "Blocked"))
         }
     }
@@ -23,7 +23,8 @@ extension AgentResultSummary.FactState {
         switch self {
         case .ok: .init(symbol: "checkmark", color: AppTheme.Status.successColor, label: String(localized: "Done"))
         case .info: nil
-        case .attention: .init(symbol: "exclamationmark.triangle.fill", color: AppTheme.Status.warningColor,
+        // A finding that degrades the video is a problem: red glyph, its note states the consequence (#1344).
+        case .attention: .init(symbol: "exclamationmark.triangle.fill", color: AppTheme.Status.errorColor,
             label: String(localized: "Needs attention"))
         case .missing: .init(symbol: "minus.circle", color: AppTheme.Text.mutedColor, label: String(localized: "Missing"))
         case .failed: .init(symbol: "xmark.octagon", color: AppTheme.Status.errorColor, label: String(localized: "Failed"))

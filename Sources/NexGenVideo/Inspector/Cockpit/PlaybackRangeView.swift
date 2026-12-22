@@ -1,3 +1,4 @@
+import AVFoundation
 import NexGenEngine
 import SwiftUI
 
@@ -45,7 +46,7 @@ struct PlaybackRangeView: View {
         return PlaybackRangeLock.reason(
             nextPhase: editor.projectState?.nextPhaseName,
             runningPhase: dataRoot.flatMap { editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: $0) },
-            agentIsWorking: editor.agentService.isStreaming,
+            agentTaskPhase: editor.agentService.currentTaskPhase,
             blocker: editor.agentService.composerBlocker)
     }
 
@@ -56,70 +57,132 @@ struct PlaybackRangeView: View {
         return draft.hasChanges && baseline.fingerprint != current.fingerprint
     }
 
+    @State private var song: BriefSongFacts?
+
+    private var fallbackTitle: String {
+        let anchor = editor.mediaManifest.songAnchorAssetId
+        let name = anchor.flatMap { id in editor.mediaAssets.first { $0.id == id }?.userFacingFilename }
+        return name.map { ($0 as NSString).deletingPathExtension } ?? String(localized: "Song")
+    }
+
+    /// Brief's song header (#1339): the waveform across the card, the song's chips, and the range controls on the chip line.
     var body: some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-            Text("Song range").fontWeight(AppTheme.FontWeight.semibold)
-            Text("Choose the part of the track used by the Storyboard, Animatic and final video.")
-                .foregroundStyle(AppTheme.Text.secondaryColor)
+        SongHeaderCard(title: song?.title ?? fallbackTitle, subtitle: song?.artist, samples: song?.samples,
+                       layout: .fullWidth(duration: song?.duration)) {
+            chipLine
+        } footer: {
+            rangeDetails
+        }
+        .task(id: "\(editor.workingRoot?.path ?? ""):\(editor.engineStateRevision):\(saving)") {
+            if snapshotHome != editor.workingRoot {
+                snapshot = nil; snapshotHome = editor.workingRoot; failure = nil; actionFailure = nil; audio.stop()
+            }
+            if !saving { await load() }
+        }
+        .task(id: "\(editor.workingRoot?.path ?? ""):\(editor.engineStateRevision):\(editor.mediaManifest.songAnchorAssetId ?? "")") {
+            await loadSong()
+        }
+        .onChange(of: draft.hasChanges) { _, changed in
+            if !changed, let current, draft.baseline?.fingerprint != current.fingerprint { draft.seed(current) }
+        }
+        .onChange(of: draft.kind) { _, _ in audio.stop() }
+        .onChange(of: draft.start) { _, _ in audio.stop() }
+        .onChange(of: draft.end) { _, _ in audio.stop() }
+        .onDisappear { generation = UUID(); audio.stop() }
+    }
+
+    private var chipLine: some View {
+        WrapLayout(spacing: AppTheme.Spacing.sm, trailingLastItem: true) {
+            if let duration = song?.duration {
+                ValueChip(PackSurfaceFormat.mmss(duration), systemImage: "clock", label: String(localized: "Duration"))
+            }
+            if let tempo = song?.tempo {
+                ValueChip(String(localized: "\(Int(tempo.rounded())) BPM"), systemImage: "metronome", label: String(localized: "Tempo"))
+            }
+            if let problem = song?.problem {
+                ValueChip(problem.chipText, label: String(localized: "Problem")) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(AppTheme.Status.errorColor)
+                }
+                Text(problem.consequence)
+                    .interfaceFont(size: AppTheme.Typography.ui)
+                    .foregroundStyle(AppTheme.Text.tertiaryColor)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Review") { editor.revealReviewSurface(for: "analysis") }
+                    .buttonStyle(.inlineAction(.neutral))
+                    .reviewAcceptanceProbe("playback-range.problem.review", text: problem.chipText)
+            }
+            if let current { rangeControls(current) }
+        }
+    }
+
+    private func rangeControls(_ current: PipelinePlaybackRangeWriter.Snapshot) -> some View {
+        HStack(spacing: AppTheme.Spacing.sm) {
+            Picker("Range", selection: $draft.kind) {
+                Text("Full song").tag(PlaybackRangeV1.Kind.fullSong)
+                Text("Excerpt").tag(PlaybackRangeV1.Kind.excerpt)
+            }
+            .pickerStyle(.segmented).labelsHidden().fixedSize().disabled(!editable)
+            .reviewAcceptanceProbe("playback-range.kind", state: editable, text: draft.kind == .fullSong ? "Full song" : "Excerpt")
+            if audio.preparing { ProgressView().controlSize(.small) }
+            if audio.playing {
+                Text(PackSurfaceFormat.mmss(current.timebase.seconds(for: audio.positionTicks)))
+                    .monospacedDigit().foregroundStyle(AppTheme.Text.secondaryColor)
+            }
+            Button(audio.playing || audio.preparing ? "Stop preview" : "Preview range") {
+                if audio.playing || audio.preparing { audio.stop() }
+                else { Task { await preview(current) } }
+            }.buttonStyle(.capsule(.secondary, size: .regular))
+                .reviewAcceptanceProbe("playback-range.preview")
+                .disabled(saving || loading || (!audio.playing && !audio.preparing && inputFailure(current) != nil))
+        }
+        .interfaceFont(size: AppTheme.Typography.ui)
+        .reviewAcceptanceProbe("playback-range.saved", text: savedDescription(current))
+    }
+
+    @ViewBuilder
+    private var rangeDetails: some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
             if loading { ProgressView("Reading track…").controlSize(.small) }
             if let current {
-                if editable || draft.hasChanges {
-                    Picker("Range", selection: $draft.kind) {
-                        Text("Full song").tag(PlaybackRangeV1.Kind.fullSong)
-                        Text("Excerpt").tag(PlaybackRangeV1.Kind.excerpt)
-                    }.pickerStyle(.segmented).disabled(!editable)
-                        .reviewAcceptanceProbe("playback-range.kind", state: editable, text: draft.kind == .fullSong ? "Full song" : "Excerpt")
-                    if draft.kind == .excerpt {
-                        HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.md) {
-                            LabeledContent("Start (s)") {
-                                TextField("Start", text: $draft.start).textFieldStyle(.roundedBorder)
-                                    .reviewAcceptanceProbe("playback-range.start", state: editable, text: draft.start)
-                            }
-                            LabeledContent("End (s)") {
-                                TextField("End", text: $draft.end).textFieldStyle(.roundedBorder)
-                                    .reviewAcceptanceProbe("playback-range.end", state: editable, text: draft.end)
-                            }
-                        }.disabled(!editable)
-                    }
-                    if let validation = inputFailure(current) {
-                        Text(validation).foregroundStyle(AppTheme.Status.errorColor)
-                    }
-                    if staleDraft {
-                        Text("The saved range changed. Choose Discard range edits to use the current saved range before editing again.")
-                            .foregroundStyle(AppTheme.Status.warningColor)
-                    }
+                if draft.kind == .excerpt && (editable || draft.hasChanges) {
+                    HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.md) {
+                        LabeledContent("Start (s)") {
+                            TextField("Start", text: $draft.start).textFieldStyle(.roundedBorder)
+                                .reviewAcceptanceProbe("playback-range.start", state: editable, text: draft.start)
+                        }
+                        LabeledContent("End (s)") {
+                            TextField("End", text: $draft.end).textFieldStyle(.roundedBorder)
+                                .reviewAcceptanceProbe("playback-range.end", state: editable, text: draft.end)
+                        }
+                    }.disabled(!editable)
+                }
+                if let validation = inputFailure(current) {
+                    Text(validation).foregroundStyle(AppTheme.Status.errorColor)
+                }
+                if staleDraft {
+                    Text("The saved range changed. Choose Discard range edits to use the current saved range before editing again.")
+                        .foregroundStyle(AppTheme.Text.secondaryColor)
+                }
+                if draft.hasChanges || current.requiresSelectionConfirmation {
                     WrapLayout(spacing: AppTheme.Spacing.sm) {
                         Button(saving ? "Applying…" : "Apply range") { Task { await save() } }
                             .buttonStyle(.capsule(.prominent, size: .regular))
-                            .disabled(!editable || (!draft.hasChanges && !current.requiresSelectionConfirmation)
-                                || staleDraft || inputFailure(current) != nil)
-                            .reviewAcceptanceProbe("playback-range.apply", state: editable && (draft.hasChanges || current.requiresSelectionConfirmation) && !staleDraft && inputFailure(current) == nil)
+                            .disabled(!editable || staleDraft || inputFailure(current) != nil)
+                            .reviewAcceptanceProbe("playback-range.apply", state: editable && !staleDraft && inputFailure(current) == nil)
                         if draft.hasChanges {
                             Button("Discard range edits") { audio.stop(); draft.seed(current); failure = nil; actionFailure = nil }
                                 .buttonStyle(.capsule(.secondary, size: .regular)).disabled(loading || saving)
                         }
                     }
                 }
-                Text(savedDescription(current)).foregroundStyle(AppTheme.Text.secondaryColor)
-                    .reviewAcceptanceProbe("playback-range.saved", text: savedDescription(current))
+                if current.requiresSelectionConfirmation || current.kind == .excerpt {
+                    Text(savedDescription(current)).foregroundStyle(AppTheme.Text.secondaryColor)
+                }
                 if !saving, !loading, let lockReason {
                     Text(lockReason)
                         .foregroundStyle(AppTheme.Text.secondaryColor)
                         .fixedSize(horizontal: false, vertical: true)
                         .reviewAcceptanceProbe("playback-range.lock", text: lockReason)
-                }
-                HStack(spacing: AppTheme.Spacing.md) {
-                    Button(audio.playing || audio.preparing ? "Stop preview" : "Preview range") {
-                        if audio.playing || audio.preparing { audio.stop() }
-                        else { Task { await preview(current) } }
-                    }.buttonStyle(.capsule(.secondary, size: .regular))
-                        .reviewAcceptanceProbe("playback-range.preview")
-                        .disabled(saving || loading || (!audio.playing && !audio.preparing && inputFailure(current) != nil))
-                    if audio.preparing { ProgressView().controlSize(.small) }
-                    if audio.playing {
-                        Text(PackSurfaceFormat.mmss(current.timebase.seconds(for: audio.positionTicks)))
-                            .monospacedDigit().foregroundStyle(AppTheme.Text.secondaryColor)
-                    }
                 }
             } else if !loading && displayedFailure == nil {
                 Text("Approve Audio Analysis to choose the song range in Brief.")
@@ -133,21 +196,19 @@ struct PlaybackRangeView: View {
             }
         }
         .interfaceFont(size: AppTheme.Typography.ui)
-        .padding(AppTheme.Spacing.lg)
-        .background(AppTheme.Background.raisedColor, in: RoundedRectangle(cornerRadius: AppTheme.Radius.md))
-        .task(id: "\(editor.workingRoot?.path ?? ""):\(editor.engineStateRevision):\(saving)") {
-            if snapshotHome != editor.workingRoot {
-                snapshot = nil; snapshotHome = editor.workingRoot; failure = nil; actionFailure = nil; audio.stop()
-            }
-            if !saving { await load() }
-        }
-        .onChange(of: draft.hasChanges) { _, changed in
-            if !changed, let current, draft.baseline?.fingerprint != current.fingerprint { draft.seed(current) }
-        }
-        .onChange(of: draft.kind) { _, _ in audio.stop() }
-        .onChange(of: draft.start) { _, _ in audio.stop() }
-        .onChange(of: draft.end) { _, _ in audio.stop() }
-        .onDisappear { generation = UUID(); audio.stop() }
+    }
+
+    private func loadSong() async {
+        let home = editor.workingRoot
+        guard let home else { song = nil; return }
+        let loaded = await Task.detached(priority: .utility) { () -> BriefSongFacts? in
+            guard let root = DataRootResolver.dataRoot(of: home) else { return nil }
+            let songs = AudioProjectLayout.songFiles(dataRoot: root)
+            guard songs.count == 1, let url = songs.first else { return nil }
+            return await BriefSongFacts.load(song: url, analysis: AnalysisSurfaceData.load(dataRoot: root))
+        }.value
+        guard !Task.isCancelled, editor.workingRoot == home else { return }
+        song = loaded
     }
 
     private func proposed(_ value: PipelinePlaybackRangeWriter.Snapshot) throws -> (start: Int64, end: Int64) {
@@ -252,5 +313,39 @@ struct PlaybackRangeView: View {
             guard !Task.isCancelled, editor.workingRoot == home, generation == token else { return }
             snapshot = nil; failure = error.localizedDescription
         }
+    }
+}
+
+/// What the Brief's song header shows about the track: its name, waveform and measured values.
+struct BriefSongFacts: Equatable, Sendable {
+    let title: String?
+    let artist: String?
+    let samples: [Float]?
+    let duration: Double?
+    let tempo: Double?
+    let problem: AnalysisHeaderProblem?
+
+    static func load(song: URL, analysis: AnalysisSurfaceData?) async -> BriefSongFacts {
+        let asset = AVURLAsset(url: song)
+        let metadata = (try? await asset.load(.commonMetadata)) ?? []
+        let seconds = (try? await asset.load(.duration))?.seconds
+        let samples = await MediaVisualCache.loadOrGenerateWaveform(url: song)
+        return BriefSongFacts(
+            title: await text(metadata, .commonIdentifierTitle),
+            artist: await text(metadata, .commonIdentifierArtist),
+            samples: samples,
+            duration: analysis?.durationS ?? seconds.flatMap { $0.isFinite && $0 > 0 ? $0 : nil },
+            tempo: analysis.flatMap { $0.hasBeatGrid && $0.perceivedBpm.isFinite && $0.perceivedBpm > 0 ? $0.perceivedBpm : nil },
+            problem: analysis.flatMap {
+                AnalysisHeaderProblem.resolve(hasBeatGrid: $0.hasBeatGrid, canonicalStructure: $0.hasCanonicalStructure,
+                    needsReview: $0.requiresStructureReview, reducedEvidence: !$0.nonSuccessStageDiagnostics.isEmpty)
+            })
+    }
+
+    private static func text(_ metadata: [AVMetadataItem], _ identifier: AVMetadataIdentifier) async -> String? {
+        guard let item = AVMetadataItem.metadataItems(from: metadata, filteredByIdentifier: identifier).first,
+              let value = (try? await item.load(.stringValue)) ?? nil else { return nil }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 }

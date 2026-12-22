@@ -132,7 +132,7 @@ struct AgentDialogCard: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: AppTheme.Radius.md, style: .continuous)
-                .strokeBorder(isDropTargeted ? accent : accent.opacity(AppTheme.Opacity.medium),
+                .strokeBorder(isDropTargeted ? accent : frameTint.opacity(AppTheme.Opacity.medium),
                               lineWidth: isDropTargeted ? AppTheme.BorderWidth.medium : AppTheme.BorderWidth.thin)
         )
         .padding(.horizontal, AppTheme.Spacing.mdLg)
@@ -265,7 +265,7 @@ struct AgentDialogCard: View {
         HStack(spacing: AppTheme.Spacing.sm) {
             Image(systemName: dialog.symbol)
                 .interfaceFont(size: AppTheme.Typography.ui)
-                .foregroundStyle(accent)
+                .foregroundStyle(frameTint)
             Text(dialog.title)
                 .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
                 .foregroundStyle(AppTheme.Text.primaryColor)
@@ -371,6 +371,7 @@ struct AgentDialogCard: View {
                         options: options,
                         assets: libraryAssets,
                         selected: choiceSelections[section.id] ?? [],
+                        multiSelect: multiSelect,
                         accent: accent,
                         focus: $focusedControl,
                         focusNamespace: section.id
@@ -403,6 +404,7 @@ struct AgentDialogCard: View {
                                    focus: $focusedControl,
                                    focusNamespace: section.id) { optionId in
                         toggleChoice(sectionId: section.id, optionId: optionId, multiSelect: false)
+                        if choiceSelections[section.id]?.isEmpty == false { customText[section.id] = nil }
                     }
                 }
             }
@@ -428,23 +430,25 @@ struct AgentDialogCard: View {
     }
 
     private func questionLabel(_ section: AgentDialog.Section) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.sm) {
-            Text(section.label)
-                .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
-                .foregroundStyle(AppTheme.Text.secondaryColor)
-                .fixedSize(horizontal: false, vertical: true)
-            if section.required {
-                Text("Required")
-                    .interfaceFont(size: AppTheme.Typography.metadata)
-                    .foregroundStyle(AppTheme.Text.mutedColor)
-                    .fixedSize()
-            }
-        }
-        .accessibilityElement(children: .combine)
+        Text(section.label)
+            .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
+            .foregroundStyle(AppTheme.Text.secondaryColor)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func customBinding(_ sectionID: String) -> Binding<String> {
-        Binding(get: { customText[sectionID] ?? "" }, set: { customText[sectionID] = $0 })
+        Binding(get: { customText[sectionID] ?? "" }, set: { value in
+            customText[sectionID] = value
+            // A typed answer replaces the request for suggestions.
+            if offersProposals(sectionID), !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                choiceSelections[sectionID] = nil
+            }
+        })
+    }
+
+    private func offersProposals(_ sectionID: String) -> Bool {
+        guard case .text(_, true) = dialog.sections.first(where: { $0.id == sectionID })?.kind else { return false }
+        return true
     }
 
     /// The single text-input styling for a dialog card — reused by the free-text field, per-section
@@ -777,10 +781,20 @@ struct AgentDialogCard: View {
         )
     }
 
+    /// A question from the AI is the point of work and carries the "your turn" colour (#1344).
+    private var frameTint: Color { Self.offersDismiss(dialog) ? accent : AppTheme.Status.warningColor }
+
     private var canDismiss: Bool {
-        !isSubmitting
-            && !(dialog.purpose == .workflowIntake && dialog.fileIntake?.required == true)
-            && !hasRepeatableDraft
+        Self.offersDismiss(dialog) && !isSubmitting && !hasRepeatableDraft
+    }
+
+    /// A question from the AI is the next step, not a notification: only a task the user started can be dismissed.
+    static func offersDismiss(_ dialog: AgentDialog) -> Bool {
+        switch dialog.purpose {
+        case .chatClarification, .modelChoice: false
+        case .workflowIntake: dialog.fileIntake?.required != true
+        case .generationIntent, .mediaOrganization, .captionRevision: true
+        }
     }
 
     private var hasRepeatableDraft: Bool {
@@ -864,6 +878,7 @@ struct AgentDialogCard: View {
     private func submit() {
         guard canSubmit else { return }
         sourceOperationID = UUID()
+        let choiceSelections = dialog.submittedSelections(self.choiceSelections, customValues: customText)
         var selectedLabels: [String: [String]] = [:]
         var selectedMediaFilenames: [String: [String: String]] = [:]
         for section in dialog.sections {
@@ -898,6 +913,7 @@ private struct MediaChoiceGrid: View {
     let options: [AgentDialog.Choice]
     let assets: [MediaAsset]
     let selected: Set<String>
+    let multiSelect: Bool
     var accent: Color = AppTheme.Accent.primary
     let focus: FocusState<AgentDialogFocusTarget?>.Binding
     let focusNamespace: String
@@ -939,12 +955,11 @@ private struct MediaChoiceGrid: View {
                         .frame(height: AppTheme.ComponentSize.agentMediaChoiceThumbnailHeight)
                         .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.sm))
                         .overlay(alignment: .topTrailing) {
-                            if isOn {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .interfaceFont(size: AppTheme.Typography.ui)
-                                    .foregroundStyle(accent)
-                                    .padding(AppTheme.Spacing.xs)
-                            }
+                            Image(systemName: MediaChoiceMark.symbol(isOn: isOn, multiSelect: multiSelect))
+                                .interfaceFont(size: AppTheme.Typography.ui)
+                                .foregroundStyle(isOn ? accent : AppTheme.Text.secondaryColor)
+                                .padding(AppTheme.Spacing.xs)
+                                .accessibilityHidden(true)
                         }
                         Text(option.shortLabel)
                             .interfaceFont(
@@ -985,7 +1000,20 @@ private struct MediaChoiceGrid: View {
                 .help("\(option.label) — \(filename)")
                 .accessibilityLabel("\(option.shortLabel), \(filename)")
                 .accessibilityValue(isOn ? "Selected" : "Not selected")
+                .accessibilityHint(multiSelect ? "Choose any number of images" : "Choose one image")
             }
+        }
+    }
+}
+
+/// One image answer reads as a radio button, several as checkboxes, so a second click never replaces an answer unseen.
+enum MediaChoiceMark {
+    static func symbol(isOn: Bool, multiSelect: Bool) -> String {
+        switch (multiSelect, isOn) {
+        case (true, true): "checkmark.square.fill"
+        case (true, false): "square"
+        case (false, true): "largecircle.fill.circle"
+        case (false, false): "circle"
         }
     }
 }

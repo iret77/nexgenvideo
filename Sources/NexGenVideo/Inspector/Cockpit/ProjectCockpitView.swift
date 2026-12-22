@@ -101,6 +101,7 @@ struct ProjectCockpitView: View {
         // Image review shares the pane with the viewer and has no separate status row.
         let dockInsets = AppTheme.Spacing.md * 2 + AppTheme.Spacing.xs
             + (reviewsImages ? AppTheme.Spacing.xs : AppTheme.Layout.productionDockStatusLineHeight * interfaceScale + AppTheme.Spacing.sm)
+        let dockLeads = ProductionCenterContent.dockLeadsContent(dockOwner)
         VStack(spacing: AppTheme.Spacing.none) {
             if production {
                 HStack(spacing: AppTheme.Spacing.smMd) {
@@ -117,7 +118,7 @@ struct ProjectCockpitView: View {
                        let version = PhaseArtifactVersion.current(phase: headerPhase, dataRoot: root) {
                         ValueChip("v\(version)", systemImage: "doc.text", label: "Version")
                     }
-                    if let headerPhase, let status = headerStatus(headerPhase) {
+                    if let headerPhase, let status = headerStatus(headerPhase), status.showsHeaderChip {
                         // A narrow header keeps the state as its glyph; VoiceOver reads the same words.
                         ViewThatFits(in: .horizontal) {
                             ValueChip(status.chipText, tint: status.glyphState.tint(accent: editor.projectPalette.accent)) {
@@ -151,6 +152,9 @@ struct ProjectCockpitView: View {
                     settingsButton
                 }
                 .panelHeaderBar()
+            }
+            if showsDock && dockLeads {
+                decisionDock(maximumHeight: dockMaximumHeight, insets: dockInsets)
             }
             Group {
                 if center == .startProduction {
@@ -200,26 +204,9 @@ struct ProjectCockpitView: View {
             }
             .clipped()
             .modifier(ProductionImageViewerHost(presentation: $editor.productionImagePresentation))
-            if showsDock {
+            if showsDock && !dockLeads {
                 AppDivider()
-                ScrollView {
-                    PipelinePanelView(presentation: .dock)
-                        .environment(\.productionDecisionCompact, true)
-                        .environment(\.generationDecisionMaximumHeight,
-                            max(AppTheme.Spacing.none, dockMaximumHeight - dockInsets))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { dockContentHeight = $0 }
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(height: min(dockContentHeight, dockMaximumHeight))
-                .clipped()
-                .onAppear { editor.productionDecisionDockOwners.insert(dockVisibilityID) }
-                .onDisappear { editor.productionDecisionDockOwners.remove(dockVisibilityID) }
-                .background {
-                    if GenerationBatchReviewSelfTest.isRequested || WorkspaceUIAcceptance.isRequested || MusicvideoHostFlowAcceptance.isRequested {
-                        AppRelaunchClickProbe(identifier: "production.dock")
-                    }
-                }
+                decisionDock(maximumHeight: dockMaximumHeight, insets: dockInsets)
             }
         }
         }
@@ -233,6 +220,26 @@ struct ProjectCockpitView: View {
     }
 
     private var shownPhase: String? { editor.shownProductionPhase }
+
+    private func decisionDock(maximumHeight: CGFloat, insets: CGFloat) -> some View {
+        ScrollView {
+            PipelinePanelView(presentation: .dock)
+                .environment(\.productionDecisionCompact, true)
+                .environment(\.generationDecisionMaximumHeight, max(AppTheme.Spacing.none, maximumHeight - insets))
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { dockContentHeight = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: min(dockContentHeight, maximumHeight))
+        .clipped()
+        .onAppear { editor.productionDecisionDockOwners.insert(dockVisibilityID) }
+        .onDisappear { editor.productionDecisionDockOwners.remove(dockVisibilityID) }
+        .background {
+            if GenerationBatchReviewSelfTest.isRequested || WorkspaceUIAcceptance.isRequested || MusicvideoHostFlowAcceptance.isRequested {
+                AppRelaunchClickProbe(identifier: "production.dock")
+            }
+        }
+    }
 
     private func headerStatus(_ phase: String) -> PipelinePhasePresentation? {
         guard let state = editor.projectState, let entry = state.phases.first(where: { $0.phase == phase }) else { return nil }
