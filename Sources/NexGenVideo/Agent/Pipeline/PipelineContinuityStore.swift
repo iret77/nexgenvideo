@@ -124,7 +124,8 @@ enum PipelineContinuityStore {
         try refuse(found)
     }
 
-    /// Shot List: blocking names the exact entity and state the shot's continuity row shows.
+    /// Shot List: each boundary names every element and state the shot's continuity row shows there and nothing else, and
+    /// blocking places the shown characters and ensembles. A left-out holder is named as the holder of its prop.
     static func requirePlanAgreement(shots: [ExecutionShotV1], board: StoryboardBundleSnapshot, dataRoot: URL) throws {
         let context = try context(board: board, dataRoot: dataRoot)
         guard let rows = context.shots else { return }
@@ -136,15 +137,36 @@ enum PipelineContinuityStore {
         func deficit(_ id: String, _ detail: String) -> ContinuityDeficitV1 {
             .init(code: .planMismatch, targetID: shot.id, entityID: id, detail: "\(shot.id): " + detail)
         }
-        func contradicting(_ ids: [String], _ shown: [ContinuityRowV1.Appearance], _ place: String) -> [ContinuityDeficitV1] {
-            let exact = Set(shown.map(\.shownEntityID))
-            return ids.filter { canon.kind(of: $0) != nil && !exact.contains($0) }.map {
-                deficit($0, "\(place) names \($0), but Shot Planning shows \(exact.isEmpty ? "nothing" : exact.sorted().joined(separator: ", ")) there. Use the exact entity.")
+        func names(_ ids: [String]) -> String { ids.isEmpty ? "nothing" : ids.map(canon.name(of:)).joined(separator: ", ") }
+        let blocked = shot.blocking.map(\.entityID)
+        var out: [ContinuityDeficitV1] = []
+        for (place, field, ids, shown) in [("start", "start_state", shot.startState.entityStateIDs, row.shows),
+                                           ("end", "end_state", shot.endState.entityStateIDs, row.closing)] {
+            let exact = shown.map(\.shownEntityID)
+            for id in ids where !exact.contains(id) {
+                out.append(canon.kind(of: id) == nil
+                    ? deficit(id, "\(field) names \(id), which is no element or state of the Bible. Name the exact elements Shot Planning shows.")
+                    : deficit(id, "\(field) names \(canon.name(of: id)), but Shot Planning shows \(names(exact)) at the \(place). Use the exact element or state."))
+            }
+            for id in exact where !ids.contains(id) {
+                let held = shown.filter { $0.kind == .prop && canon.holder(of: $0).map(canon.families.root) == canon.families.root(of: id) }
+                out.append(deficit(id, held.isEmpty
+                    ? "\(field) leaves out \(canon.name(of: id)), which Shot Planning shows at the \(place)."
+                    : "\(field) leaves out \(canon.name(of: id)), who holds \(names(held.map(\.shownEntityID))) at the \(place) in Shot Planning."))
             }
         }
-        return contradicting(shot.startState.entityStateIDs, row.shows, "start_state")
-            + contradicting(shot.endState.entityStateIDs, row.closing, "end_state")
-            + contradicting(shot.blocking.map(\.entityID), row.shows + row.ends, "blocking")
+        let shown = (row.shows + row.ends).map(\.shownEntityID)
+        for id in blocked where canon.kind(of: id) != nil && !shown.contains(id) {
+            out.append(deficit(id, "blocking places \(canon.name(of: id)), but Shot Planning shows \(names(shown)). Use the exact element or state."))
+        }
+        var placed = Set<String>()
+        for item in row.shows + row.ends where [.character, .ensemble].contains(item.kind) && !blocked.contains(item.shownEntityID) {
+            guard placed.insert(item.shownEntityID).inserted else { continue }
+            out.append(deficit(item.shownEntityID, "blocking does not place \(canon.name(of: item.shownEntityID)), whom Shot Planning shows."))
+        }
+        var unique: [ContinuityDeficitV1] = []
+        for value in out where !unique.contains(value) { unique.append(value) }
+        return unique
     }
 
     static func deficits(target: Target, context: Context) -> [ContinuityDeficitV1] {
@@ -255,11 +277,12 @@ enum PipelineContinuityStore {
         }
     }
 
-    /// The ledger a revision publishes: the supplied rows, otherwise the earlier rows whose target still exists.
+    /// The ledger a revision publishes: the supplied rows, otherwise the earlier rows whose target still exists. A workflow
+    /// published without the ledger stores none, so writing, approval and generation agree that its rows do not apply.
     static func ledgerFile(_ scope: ContinuityLedgerV1.Scope, supplied: [ContinuityRowV1]?, previous: [ContinuityRowV1]?,
-                           targetIDs: [String], projectID: String, revision: Int, required: Bool)
+                           targetIDs: [String], projectID: String, revision: Int, workflowKeepsLedger: Bool)
         throws -> (rows: [ContinuityRowV1], file: (path: String, bytes: Data), reference: CanonicalArtifactReferenceV1)? {
-        guard required || supplied != nil || previous != nil else { return nil }
+        guard workflowKeepsLedger else { return nil }
         let known = Set(targetIDs)
         let rows = supplied ?? (previous ?? []).filter { known.contains($0.targetID) }
         let ledger = ContinuityLedgerV1(projectID: projectID, revision: revision, scope: scope, rows: rows)
@@ -309,6 +332,11 @@ enum PipelineContinuityStore {
     // MARK: - Context
 
     static func context(board: StoryboardBundleSnapshot, dataRoot: URL, canon planned: ContinuityCanonV1? = nil) throws -> Context {
+        // Rows an earlier build stored for a Music Video 0.6.0 project do not apply, as its writer no longer stores them.
+        if case .bound(let binding) = ProjectPluginSettings.bindingResolution(projectURL: FrameInventory.projectHome(of: dataRoot)),
+           binding.id == "musicvideo", binding.version == HostWorkflowKey.supersededMusicvideoV2Version {
+            return Context(board: board, moments: nil, shots: nil, canon: try planned ?? canon(dataRoot: dataRoot))
+        }
         let shots: [ContinuityRowV1]?
         var obligations: [String: [ShotPlanningDraftV1.Obligation]] = [:]
         var predecessors: [String: String] = [:]

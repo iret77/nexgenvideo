@@ -69,23 +69,32 @@ public enum ProductionPlanFramesV1 {
             try PlanningValidation.require(proof.project == manifest.project && proof.phase == "frames"
                 && proof.shotID == shot.shotId && proof.frames == shot, "frames.provenanceTarget")
             for frame in shot.frames {
-                let image = try ProjectLocalFile.resolve(frame.path, dataRoot: dataRoot)
-                _ = try FrameRasterizer.loadImage(at: image)
-                let digest = try FileDigest.sha256(of: image)
-                try PlanningValidation.require(proof.outputs.contains(.init(path: frame.path, sha256: digest)), "frames.provenanceImage")
-                guard let audit = try loadFrameAudit(dataRoot: dataRoot, shotId: shot.shotId, role: frame.role) else {
-                    throw ProductionPlanningError.invalid("frames.auditMissing")
-                }
-                try audit.validate()
-                try PlanningValidation.require(audit.shotId == shot.shotId && audit.role == frame.role
-                    && audit.renderSha256 == digest && Set(standardAuditCheckKeys).isSubset(of: Set(audit.checks.keys))
-                    && ProjectLocalFile.resolve(audit.renderPath, dataRoot: dataRoot) == image, "frames.auditTarget")
-                try FrameAuditAcceptanceStoreV1.requireResolved(audit: audit, dataRoot: dataRoot)
-                if let style { try FrameObservationStoreV1.requireStyleAudit(audit, style: style, dataRoot: dataRoot) }
+                let audit = try requireApprovableFrame(shotID: shot.shotId, role: frame.role, path: frame.path, style: style, dataRoot: dataRoot)
+                try PlanningValidation.require(proof.outputs.contains(.init(path: frame.path, sha256: audit.renderSha256)), "frames.provenanceImage")
             }
         }
         try ProductionPlanFilesV1.require(refs, dataRoot: dataRoot)
         return manifest
+    }
+
+    /// The checks one frame must pass for Frames approval: a readable image, its audit of exactly these bytes with every
+    /// standard check, no open finding and, with a project style, its current style review. Returns that audit.
+    @discardableResult
+    public static func requireApprovableFrame(shotID: String, role: String, path: String, style: ResolvedProductionStyleV1?,
+                                              dataRoot: URL) throws -> FrameAudit {
+        let image = try ProjectLocalFile.resolve(path, dataRoot: dataRoot)
+        _ = try FrameRasterizer.loadImage(at: image)
+        let digest = try FileDigest.sha256(of: image)
+        guard let audit = try loadFrameAudit(dataRoot: dataRoot, shotId: shotID, role: role) else {
+            throw ProductionPlanningError.invalid("frames.auditMissing")
+        }
+        try audit.validate()
+        try PlanningValidation.require(audit.shotId == shotID && audit.role == role
+            && audit.renderSha256 == digest && Set(standardAuditCheckKeys).isSubset(of: Set(audit.checks.keys))
+            && ProjectLocalFile.resolve(audit.renderPath, dataRoot: dataRoot) == image, "frames.auditTarget")
+        try FrameAuditAcceptanceStoreV1.requireResolved(audit: audit, dataRoot: dataRoot)
+        if let style { try FrameObservationStoreV1.requireStyleAudit(audit, style: style, dataRoot: dataRoot) }
+        return audit
     }
 
     public static func artifactReferences(projection: ProductionPlanProjectionV1, dataRoot: URL) throws -> [CanonicalArtifactReferenceV1] {

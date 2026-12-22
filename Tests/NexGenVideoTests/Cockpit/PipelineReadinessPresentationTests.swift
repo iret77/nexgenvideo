@@ -23,6 +23,19 @@ struct PipelineReadinessPresentationTests {
         }
     }
 
+    @Test("References approval names every subject that still needs an approved image")
+    func missingAnchorNames() {
+        let missing = BibleAnchorCoverageV1.Missing(gaps: [
+            .init(subject: "mara", name: "Mara", kind: .character, isInBible: true),
+            .init(subject: "back_room", name: "back_room", kind: .location, isInBible: false),
+            .init(subject: "parcel_torn", name: "Torn parcel", kind: .state, isInBible: true),
+        ])
+        let message = PipelineReadinessPresentation.message(for: missing, phase: "bible")
+        #expect(message.contains("References"))
+        #expect(message.hasSuffix(" needs an approved image for Mara (character), back room (place), Torn parcel (state)."))
+        #expect(missing.localizedDescription.contains("back_room (location, not in the Bible)"))
+    }
+
     @Test("Missing character and location views have distinct visible explanations")
     func missingViews() {
         let characters = PipelineReadinessPresentation.message(for: .characterViews, phase: "bible")

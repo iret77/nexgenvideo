@@ -1,3 +1,4 @@
+import Foundation
 import NexGenEngine
 
 enum PipelineReadinessPresentation {
@@ -19,6 +20,21 @@ enum PipelineReadinessPresentation {
         case .props: "reference images for the props required by the Storyboard"
         }
         return "\(name) is incomplete: it needs \(missing)."
+    }
+
+    /// Names what still needs an approved image, in the words of the Bible or of Shot Planning.
+    static func message(for missing: BibleAnchorCoverageV1.Missing, phase: String) -> String {
+        let items = missing.gaps.map { gap -> String in
+            let name = gap.isInBible ? gap.name : gap.name.replacingOccurrences(of: "_", with: " ")
+            let kind = switch gap.kind {
+            case .character: "character"
+            case .location: "place"
+            case .prop: "prop"
+            case .state: "state"
+            }
+            return "\(name) (\(kind))"
+        }
+        return "\(PhaseDisplay.label(phase)) needs an approved image for " + items.joined(separator: ", ") + "."
     }
 
     static func message(for stage: NativeGateApprovalStage, phase: String) -> String {

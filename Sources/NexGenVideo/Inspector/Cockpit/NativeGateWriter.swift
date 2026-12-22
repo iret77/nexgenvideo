@@ -713,6 +713,7 @@ enum NativeGateWriter {
                 PipelineReadinessPresentation.message(for: $0.requirement, phase: context.phase)
             } ?? PipelineReadinessPresentation.message(for: stage, phase: context.phase)
             if error is PipelineStoryboardSketchAssignments.Incomplete { message = error.localizedDescription }
+            if let missing = error as? BibleAnchorCoverageV1.Missing { message = PipelineReadinessPresentation.message(for: missing, phase: context.phase) }
             if case .phaseAccess = stage {
                 let current = context.order.first { !gates.get($0).approved }
                 if current != context.phase {

@@ -496,8 +496,9 @@ enum PromptComposer {
         _ references: [FrameReferenceBindingV1]
     ) -> [String] {
         references.map { reference in
+            let role = PipelineFrameContinuity.roles(of: reference).joined(separator: " and ")
             let identity = reference.entityID.isEmpty
-                ? reference.role
+                ? role
                 : "<\(reference.entityID)>"
             let view = reference.viewID.isEmpty
                 ? ""
@@ -505,7 +506,7 @@ enum PromptComposer {
             let purpose = reference.purpose.isEmpty
                 ? ""
                 : "; \(reference.purpose)"
-            return "defines \(reference.role) \(identity)\(view)\(purpose)"
+            return "defines \(role) \(identity)\(view)\(purpose)"
         }
     }
 

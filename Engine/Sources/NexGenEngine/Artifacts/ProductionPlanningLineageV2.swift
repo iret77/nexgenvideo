@@ -19,6 +19,22 @@ public final class ProductionPlanningLineagePathMemo: @unchecked Sendable {
     }
 }
 
+/// Marks a Bible whose References lineage binds the bytes of every reference image, so replacing one at the same path
+/// makes the approval outdated. The Bible writer adds it; a Bible approved without it keeps its recorded lineage.
+public enum BibleReferenceLineageV1 {
+    public static let path = "bible/reference-lineage.v1.json"
+    public static let bytes = Data(#"{"schema":"bible-reference-lineage/v1"}"#.utf8)
+
+    public static func isEnabled(dataRoot: URL) -> Bool {
+        FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(path).path)
+    }
+
+    public static func referenceImagePaths(_ bible: Bible) -> [String] {
+        bible.characters.flatMap(\.referenceImages) + bible.ensembles.flatMap(\.referenceImages)
+            + bible.props.flatMap(\.referenceImages) + bible.locations.flatMap(\.referenceImages)
+    }
+}
+
 public enum ProductionPlanningLineageV2 {
     private static let affectProfilePath = "analysis/affect.json"
     /// Set only around one synchronous read pass that has no writes.
@@ -120,6 +136,8 @@ public enum ProductionPlanningLineageV2 {
             paths = evidence.map(\.path) + [PipelineLayout.bibleFile] + BibleViewProvenanceRequirementsV1.make(bible: bible).map(\.path)
                 + optional([PipelineLayout.assetProofFile(scope: "bible"), PipelineLayout.bibleIdentityVariantsFile,
                     PipelineLayout.bibleEntityStatesFile, PipelineLayout.confirmedIdentityAdoptionsFile], dataRoot: dataRoot)
+                + (BibleReferenceLineageV1.isEnabled(dataRoot: dataRoot)
+                    ? [BibleReferenceLineageV1.path] + BibleReferenceLineageV1.referenceImagePaths(bible) : [])
         case "shotlist":
             let projection = try projection(dataRoot: dataRoot)
             let promotion = try json(ShotPlanningPromotionV1.self, path: ShotPlanningPromotionV1.currentPath, dataRoot: dataRoot)

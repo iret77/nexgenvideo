@@ -140,6 +140,7 @@ def validate_blockout_recovery(directory, entry, scale):
             return others, None
         file = root / (name + ".continuity.json")
         require(len(ledgers) == 1 and ledgers[0]["path"] == path and ledgers[0].get("sha256") == digest(file), "continuity ledger differs from its revision")
+        require(ledgers[0].get("id") == "continuity-shotPlanning", "continuity ledger lost its stable reference ID")
         ledger = read(file)
         require(ledger.get("schema") == "continuity-ledger/v1" and ledger.get("scope") == "shotPlanning"
                 and ledger.get("revision") == header["revision"] and ledger.get("projectID") == header.get("projectID")
