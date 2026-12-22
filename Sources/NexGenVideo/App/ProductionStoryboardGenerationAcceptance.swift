@@ -119,7 +119,7 @@ enum ProductionStoryboardGenerationAcceptance {
                 throw failed("The Board shows \(shown) for \(moment.id), expected \(assigned.image.sha256) at \(assigned.image.path). "
                     + error.localizedDescription)
             }
-            try await driver.inspect("storyboard.sketch.inspect." + moment.id, in: window)
+            try await driver.inspect("storyboard.sketch.inspect." + moment.id, contextItem: "Inspect sketch", in: window)
             try driver.capture("automatic-sketch-assigned-" + moment.id, target: window)
             let prefix = "automatic-sketch-" + moment.id, evidenceOutput = driver.output
             let files = try await Task.detached { () -> [String: String] in

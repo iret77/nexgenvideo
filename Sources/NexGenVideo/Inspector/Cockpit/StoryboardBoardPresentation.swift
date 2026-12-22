@@ -1,0 +1,187 @@
+import NexGenEngine
+import SwiftUI
+
+/// The song a Storyboard Board is laid on: measured duration, canonical sections and the waveform envelope.
+struct StoryboardBoardSong: Equatable, Sendable {
+    let duration: Double
+    let sections: [AnalysisSurfaceData.Section]
+    let waveform: [Float]?
+
+    /// Only the analysis of the Storyboard's own track with a canonical structure lays out the Board.
+    static func resolve(_ analysis: AnalysisSurfaceData?, timing: StoryboardTimingV1, waveform: [Float]?) -> Self? {
+        guard let analysis, let audio = timing.audio, analysis.songSHA256 == audio.source.sha256,
+              analysis.durationS.isFinite, analysis.durationS > 0 else { return nil }
+        let sections = analysis.hasCanonicalStructure ? analysis.sections : []
+        let shown = waveform.flatMap { $0.isEmpty || !$0.allSatisfy({ $0.isFinite && (0...1).contains($0) }) ? nil : $0 }
+        return Self(duration: analysis.durationS, sections: sections, waveform: shown)
+    }
+}
+
+/// One sketch tile on the Board: a moment, or a planned shot that has no moment yet.
+struct StoryboardBoardTile: Identifiable, Equatable {
+    enum Sketch: Equatable {
+        case image
+        /// Not made yet: a calm placeholder, never a warning.
+        case notMade
+        /// Assigned but unreadable or rejected; the inspector names the problem.
+        case unavailable
+    }
+
+    let shotID: String
+    let shotNumber: Int
+    let momentID: String?
+    let isFirstOfShot: Bool
+    let title: String
+    let meta: String
+    let seconds: Double
+    let sketch: Sketch
+
+    var id: String { momentID ?? "shot." + shotID }
+    /// Everything a tile shows as text, top to bottom.
+    var lines: [String] { [title, meta] }
+}
+
+struct StoryboardBoardGroup: Identifiable, Equatable {
+    let section: AnalysisSurfaceData.Section?
+    let tiles: [StoryboardBoardTile]
+
+    var id: String { Self.id(section) }
+    static func id(_ section: AnalysisSurfaceData.Section?) -> String {
+        section.map { "storyboard.section.\($0.index)" } ?? "storyboard.section.none"
+    }
+}
+
+enum StoryboardBoardPresentation {
+    static let placeholderSymbol = "photo"
+    static let unavailableSymbol = "photo.badge.exclamationmark"
+    static let placeholderColor = AppTheme.Text.mutedColor
+    static let unavailableColor = AppTheme.Status.errorColor
+
+    static func symbol(_ sketch: StoryboardBoardTile.Sketch) -> String? {
+        switch sketch {
+        case .image: nil
+        case .notMade: placeholderSymbol
+        case .unavailable: unavailableSymbol
+        }
+    }
+
+    static func color(_ sketch: StoryboardBoardTile.Sketch) -> Color {
+        sketch == .unavailable ? unavailableColor : placeholderColor
+    }
+
+    static func sketch(_ moment: StoryboardTimingV1.Moment, hasImage: Bool, problem: String?) -> StoryboardBoardTile.Sketch {
+        if problem != nil { return .unavailable }
+        if hasImage { return .image }
+        return moment.asset == nil ? .notMade : .unavailable
+    }
+
+    /// The first line of the moment's intent; the inspector shows it whole.
+    static func title(_ intent: String) -> String {
+        intent.split(whereSeparator: \.isNewline).lazy
+            .map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
+    }
+
+    static func meta(shotNumber: Int, seconds: Double) -> String {
+        "Shot \(shotNumber) · \(PackSurfaceFormat.position(seconds))"
+    }
+
+    /// Song time of a timeline tick; the bound track starts `offsetTicks` into the timeline.
+    static func songSeconds(_ tick: Int64, timing: StoryboardTimingV1) -> Double {
+        timing.timebase.seconds(for: tick - (timing.audio?.offsetTicks ?? 0))
+    }
+
+    static func section(at seconds: Double, song: StoryboardBoardSong?) -> AnalysisSurfaceData.Section? {
+        guard let song, seconds.isFinite else { return nil }
+        return BeatTimeline.section(atFraction: min(max(seconds / song.duration, 0), 1), duration: song.duration,
+            sections: song.sections)
+    }
+
+    static func tiles(timing: StoryboardTimingV1, steps: [StoryboardV2.StoryStep], problems: [String: String],
+                      images: Set<String>) -> [StoryboardBoardTile] {
+        timing.shots.enumerated().flatMap { index, shot -> [StoryboardBoardTile] in
+            let number = index + 1
+            guard !shot.moments.isEmpty else {
+                let seconds = songSeconds(shot.startTicks, timing: timing)
+                let action = steps.first { $0.id == shot.primaryStepID }?.action ?? ""
+                return [.init(shotID: shot.id, shotNumber: number, momentID: nil, isFirstOfShot: true, title: title(action),
+                    meta: meta(shotNumber: number, seconds: seconds), seconds: seconds, sketch: .notMade)]
+            }
+            return shot.moments.enumerated().map { offset, moment in
+                let seconds = songSeconds(shot.startTicks + moment.offsetTicks, timing: timing)
+                return .init(shotID: shot.id, shotNumber: number, momentID: moment.id, isFirstOfShot: offset == 0,
+                    title: title(moment.intent), meta: meta(shotNumber: number, seconds: seconds), seconds: seconds,
+                    sketch: sketch(moment, hasImage: images.contains(moment.id), problem: problems[moment.id]))
+            }
+        }
+    }
+
+    static func groups(_ snapshot: StoryboardBundleSnapshot, song: StoryboardBoardSong?, images: Set<String>) -> [StoryboardBoardGroup] {
+        groups(timing: snapshot.timing, steps: snapshot.storyboard.steps, problems: snapshot.sketchProblems, song: song, images: images)
+    }
+
+    /// Tiles grouped under the song section they fall in, in song order; without sections, one unlabeled group.
+    static func groups(timing: StoryboardTimingV1, steps: [StoryboardV2.StoryStep], problems: [String: String],
+                       song: StoryboardBoardSong?, images: Set<String>) -> [StoryboardBoardGroup] {
+        let tiles = tiles(timing: timing, steps: steps, problems: problems, images: images)
+        guard let song, !song.sections.isEmpty else { return tiles.isEmpty ? [] : [.init(section: nil, tiles: tiles)] }
+        var grouped: [Int: [StoryboardBoardTile]] = [:]
+        var outside: [StoryboardBoardTile] = []
+        for tile in tiles {
+            if let section = section(at: tile.seconds, song: song) { grouped[section.index, default: []].append(tile) }
+            else { outside.append(tile) }
+        }
+        let sectioned = song.sections.sorted { $0.start < $1.start }.compactMap { section in
+            grouped[section.index].map { StoryboardBoardGroup(section: section, tiles: $0) }
+        }
+        return outside.isEmpty ? sectioned : sectioned + [.init(section: nil, tiles: outside)]
+    }
+
+    /// A band click selects the section under it; clicking the selected band again clears the selection.
+    static func selectBand(at seconds: Double, song: StoryboardBoardSong?, current: Int?) -> Int? {
+        guard let section = section(at: seconds, song: song) else { return current }
+        return section.index == current ? nil : section.index
+    }
+}
+
+/// The face of a sketch tile: the media library's grid thumbnail with one title line and one muted shot line.
+struct StoryboardSketchTileView: View {
+    let tile: StoryboardBoardTile
+    let image: CGImage?
+    let selected: Bool
+    let accent: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+            AssetThumbnailFrame(fill: image == nil ? AppTheme.Background.raisedColor : AppTheme.Background.overlayColor) {
+                if let image {
+                    Image(image, scale: 1, label: Text(tile.title)).resizable().aspectRatio(contentMode: .fit)
+                } else if let symbol = StoryboardBoardPresentation.symbol(tile.sketch) {
+                    Image(systemName: symbol)
+                        .interfaceFont(size: AppTheme.Typography.title)
+                        .foregroundStyle(StoryboardBoardPresentation.color(tile.sketch))
+                }
+            }
+            .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.sm)
+                .strokeBorder(selected ? accent : AppTheme.Background.clearColor, lineWidth: AppTheme.BorderWidth.thick))
+            .background {
+                if let id = tile.momentID, image != nil {
+                    AppTheme.Background.clearColor.reviewAcceptanceProbe("storyboard.sketch.inspect.\(id)")
+                }
+            }
+            Text(tile.title)
+                .interfaceFont(size: AppTheme.Typography.ui)
+                .foregroundStyle(selected ? AppTheme.Text.primaryColor : AppTheme.Text.secondaryColor)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .padding(.horizontal, AppTheme.Spacing.xs)
+                .padding(.top, AppTheme.Spacing.xxs)
+            Text(tile.meta)
+                .interfaceFont(size: AppTheme.Typography.metadata)
+                .foregroundStyle(AppTheme.Text.mutedColor)
+                .monospacedDigit()
+                .lineLimit(1)
+                .padding(.horizontal, AppTheme.Spacing.xs)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}

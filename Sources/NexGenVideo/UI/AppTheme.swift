@@ -543,7 +543,6 @@ enum AppTheme {
         static let previewMinWidth: CGFloat = 400
         static let previewMinHeight: CGFloat = 320
         static let reviewPlayerMaxHeight: CGFloat = 320
-        static let storyboardSketchThumbnailMaxHeight: CGFloat = 240
         static let spatialPosePreviewMaxHeight: CGFloat = 320
         static let inputPreviewMaxHeight: CGFloat = 320
         static let scrollPreviewViewportFraction: CGFloat = 0.6

@@ -1,5 +1,20 @@
 import SwiftUI
 
+/// The 16:9 grid thumbnail of the media library, shared by library assets and Storyboard sketches.
+struct AssetThumbnailFrame<Content: View>: View {
+    var fill: Color = AppTheme.Background.overlayColor
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        ZStack {
+            Rectangle().fill(fill)
+            content()
+        }
+        .aspectRatio(16.0 / 9.0, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.sm))
+    }
+}
+
 struct AssetThumbnailView: View {
     let asset: MediaAsset
     var onMoveToFolderMenu: AnyView? = nil
@@ -65,12 +80,7 @@ struct AssetThumbnailView: View {
 
     private var gridContent: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-            ZStack {
-                Rectangle().fill(AppTheme.Background.overlayColor)
-                thumbnailContent
-            }
-            .aspectRatio(16.0 / 9.0, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.sm))
+            AssetThumbnailFrame { thumbnailContent }
             .overlay(alignment: .topLeading) { thumbnailBadges }
             .overlay(alignment: .topTrailing) { hoverActions }
             .overlay(alignment: .bottomTrailing) { durationOverlay }

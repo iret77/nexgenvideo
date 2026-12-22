@@ -5,7 +5,12 @@ import UniformTypeIdentifiers
 struct StoryboardPlanningView: View {
     let session: UUID?
     @Environment(EditorViewModel.self) private var editor
+    @Environment(\.projectPalette) private var palette
+    @Environment(\.interfaceScale) private var interfaceScale
     @State private var snapshot: StoryboardBundleSnapshot?
+    @State private var song: StoryboardBoardSong?
+    @State private var selectedSection: Int?
+    @State private var showsDetails = false
     @State private var sketches: [String: CGImage] = [:]
     /// Moments that show the Storyboard's own image; one assigned in the sketch pass is not part of its revision.
     @State private var storyboardImages: Set<String> = []
@@ -19,6 +24,7 @@ struct StoryboardPlanningView: View {
     @State private var importFailure: String?
     @State private var loadGeneration = 0
     @State private var restoringShotID: String?
+    @State private var restoringMomentID: String?
     @State private var restoringPlayback: (timing: StoryboardTimingV1, tick: Int64, cameraID: String?)?
     @State private var editRequest: StoryboardNativeEditRequest?
     @State private var imageInspection: SketchInspection?
@@ -129,30 +135,29 @@ struct StoryboardPlanningView: View {
 
     var body: some View {
         VStack(spacing: AppTheme.Spacing.md) {
-            HStack {
+            HStack(spacing: AppTheme.Spacing.md) {
                 Picker("Storyboard view", selection: $animatic) {
                     Text("Board").tag(false)
                     Text("Animatic").tag(true)
-                }.pickerStyle(.segmented).reviewAcceptanceProbe("storyboard.view", text: animatic ? "animatic" : "board")
+                }.pickerStyle(.segmented).fixedSize().reviewAcceptanceProbe("storyboard.view", text: animatic ? "animatic" : "board")
                 if loading { ProgressView().controlSize(.small) }
-            }
-            .padding(.horizontal, AppTheme.Spacing.lg)
-            if snapshot != nil || loading {
-                HStack(spacing: AppTheme.Spacing.md) {
-                    Button("Undo") { history(redo: false) }
-                        .disabled(!canAttachSketch || !PipelineStoryboardEditor.canUndo(editor: editor))
-                        .reviewAcceptanceProbe("storyboard.undo", state: canAttachSketch && PipelineStoryboardEditor.canUndo(editor: editor))
-                    Button("Redo") { history(redo: true) }
-                        .disabled(!canAttachSketch || !PipelineStoryboardEditor.canRedo(editor: editor))
-                        .reviewAcceptanceProbe("storyboard.redo", state: canAttachSketch && PipelineStoryboardEditor.canRedo(editor: editor))
-                    Spacer(minLength: AppTheme.Spacing.sm)
-                }.buttonStyle(InlineActionButtonStyle()).padding(.horizontal, AppTheme.Spacing.lg)
-                if snapshot != nil && !loading && !canAttachSketch {
-                    Text(editingGuidance).foregroundStyle(AppTheme.Text.secondaryColor)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, AppTheme.Spacing.lg)
+                Spacer(minLength: AppTheme.Spacing.sm)
+                if snapshot != nil || loading {
+                    Group {
+                        Button("Undo") { history(redo: false) }
+                            .disabled(!canAttachSketch || !PipelineStoryboardEditor.canUndo(editor: editor))
+                            .reviewAcceptanceProbe("storyboard.undo", state: canAttachSketch && PipelineStoryboardEditor.canUndo(editor: editor))
+                        Button("Redo") { history(redo: true) }
+                            .disabled(!canAttachSketch || !PipelineStoryboardEditor.canRedo(editor: editor))
+                            .reviewAcceptanceProbe("storyboard.redo", state: canAttachSketch && PipelineStoryboardEditor.canRedo(editor: editor))
+                    }
+                    .buttonStyle(InlineActionButtonStyle())
+                    .help(canAttachSketch ? "" : editingGuidance)
+                    DecisionInfoButton { showsDetails = true }
+                        .popover(isPresented: $showsDetails) { details }
                 }
             }
+            .padding(.horizontal, AppTheme.Spacing.lg)
             if let importFailure { Text(importFailure).foregroundStyle(AppTheme.Status.errorColor).padding(.horizontal, AppTheme.Spacing.lg) }
             if let failure {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
@@ -237,133 +242,213 @@ struct StoryboardPlanningView: View {
             intent: moment.intent, fingerprint: snapshot.fingerprint), mode: mode)
     }
 
+    /// The Storyboard summary and why editing is unavailable, behind the Details button.
+    private var details: some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
+            Text("Storyboard").interfaceFont(size: AppTheme.Typography.section, weight: AppTheme.FontWeight.semibold)
+            if let summary = snapshot?.storyboard.summary, !summary.isEmpty {
+                Text(summary).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
+            if snapshot != nil && !loading && !canAttachSketch {
+                Text(editingGuidance).foregroundStyle(AppTheme.Text.secondaryColor)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .interfaceFont(size: AppTheme.Typography.ui)
+        .padding(AppTheme.Spacing.md)
+        .frame(width: AppTheme.ComponentSize.inspectorPopoverWidth, alignment: .leading)
+    }
+
     private func board(_ snapshot: StoryboardBundleSnapshot) -> some View {
-        ScrollView {
-            // Measure the summary even offscreen so a scale change cannot shift the lazy shots on refresh.
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
-                Text(snapshot.storyboard.summary).textSelection(.enabled)
-                boardShots(snapshot)
-            }.padding(AppTheme.Spacing.lg)
-                .reviewAcceptanceProbe("storyboard.board.content", state: !loading, text: loading ? nil : snapshot.fingerprint)
+        let groups = StoryboardBoardPresentation.groups(snapshot, song: song, images: Set(sketches.keys))
+        return VStack(spacing: AppTheme.Spacing.none) {
+            if let song { songLanes(song) }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
+                        ForEach(groups) { group in
+                            boardSection(group, snapshot: snapshot).id(group.id)
+                        }
+                    }
+                    .padding(AppTheme.Spacing.lg)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .reviewAcceptanceProbe("storyboard.board.content", state: !loading, text: loading ? nil : snapshot.fingerprint)
+                }
+                .onChange(of: selectedSection) { _, index in
+                    guard let index else { return }
+                    let target = StoryboardBoardGroup.id(song?.sections.first { $0.index == index })
+                    withAnimation(.easeOut(duration: AppTheme.Anim.quick)) { proxy.scrollTo(target, anchor: .top) }
+                }
+            }
         }
     }
 
-    private func boardShots(_ snapshot: StoryboardBundleSnapshot) -> some View {
-        LazyVStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
-            ForEach(Array(snapshot.timing.shots.enumerated()), id: \.element.id) { index, shot in
+    /// The song as the Board's spine: time ruler, section bands and waveform on one scale. A click selects its section.
+    private func songLanes(_ song: StoryboardBoardSong) -> some View {
+        let rulerHeight = AppTheme.Layout.rulerHeight * interfaceScale
+        let position = selectedSection.flatMap { index in song.sections.first { $0.index == index }?.start } ?? 0
+        return GeometryReader { geometry in
+            let scale = AnalysisTimelineScale(duration: song.duration, viewportWidth: geometry.size.width, zoom: 1)
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+                AnalysisTimeRuler(scale: scale, height: rulerHeight, position: position) { time in selectBand(at: time) }
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-                    HStack {
-                        Button("Shot \(index + 1)") {
-                            select(shot: shot, number: index + 1, snapshot: snapshot)
-                            editor.revealInspector()
-                        }
-                        .buttonStyle(InlineActionButtonStyle())
-                        .accessibilityLabel("Inspect Shot \(index + 1)")
-                        .accessibilityAddTraits(editor.storyboardPlanningSelection?.shot.id == shot.id ? .isSelected : [])
-                        .reviewAcceptanceProbe("storyboard.shot.\(shot.id)")
-                        Spacer(minLength: AppTheme.Spacing.sm)
-                        Text(duration(shot.durationTicks)).foregroundStyle(AppTheme.Text.secondaryColor)
-                        Menu("Edit shot") {
-                            Button("Timing…") { edit(.timing, shot: shot, snapshot: snapshot) }
-                            Button("Framing…") { edit(.framing, shot: shot, snapshot: snapshot) }
-                            Button("Story steps…") { edit(.steps, shot: shot, snapshot: snapshot) }
-                            Divider() // app-theme: native-menu-divider
-                            Button("Move earlier") { moveShot(index, offset: -1, snapshot: snapshot) }.disabled(index == 0)
-                            Button("Move later") { moveShot(index, offset: 1, snapshot: snapshot) }.disabled(index + 1 == snapshot.timing.shots.count)
-                            Button("Split…") { edit(.split, shot: shot, snapshot: snapshot) }.disabled(snapshot.timing.mode == .multicam)
-                            Button("Duplicate…") { edit(.duplicate, shot: shot, snapshot: snapshot) }.disabled(snapshot.timing.mode == .multicam)
-                            Button("Delete shot…", role: .destructive) { deletingShot = shot }
-                        }.reviewAcceptanceProbe("storyboard.shot.edit.\(shot.id)").disabled(!canAttachSketch)
-                        Button("Open in Animatic") { playback.seek(to: shot.startTicks); playback.cameraID = shot.cameraID; animatic = true }
-                            .buttonStyle(InlineActionButtonStyle())
-                            .reviewAcceptanceProbe("storyboard.animatic.\(shot.id)")
-                    }
-                    ForEach(snapshot.storyboard.steps.filter { shot.stepIDs.contains($0.id) }, id: \.id) { step in
-                        ArtifactDocumentView(text: step.action)
-                        if let binding = snapshot.causality.bindings.first(where: { $0.stepID == step.id }) {
-                            Button("Edit action…") { edit(.action(step, binding), shot: shot, snapshot: snapshot) }
-                                .buttonStyle(InlineActionButtonStyle()).disabled(!canAttachSketch)
-                        }
-                    }
-                    Text("Shot scale: \(FramingDisplay.value(shot.framing.scale)) · Camera view: \(FramingDisplay.value(shot.framing.cameraView))")
-                        .foregroundStyle(AppTheme.Text.secondaryColor).textSelection(.enabled)
-                    Text(shot.framing.composition)
-                        .foregroundStyle(AppTheme.Text.secondaryColor).textSelection(.enabled)
-                    if shot.moments.isEmpty {
-                        Label("Add a sketch moment before Storyboard approval.", systemImage: "photo.badge.exclamationmark")
-                            .foregroundStyle(AppTheme.Status.warningColor)
-                    }
-                    ForEach(Array(shot.moments.enumerated()), id: \.element.id) { momentIndex, moment in
-                        VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-                            Text("Moment \(momentIndex + 1) · \(duration(moment.offsetTicks))").fontWeight(AppTheme.FontWeight.medium)
-                            if let image = sketches[moment.id] {
-                                StoryboardSketchThumbnail(image: image, intent: moment.intent) {
-                                    guard let asset = moment.asset, let home = editor.workingRoot,
-                                          let root = DataRootResolver.dataRoot(of: home) else { return }
-                                    imageInspection = .init(url: root.appendingPathComponent(asset.image.path),
-                                        sha256: asset.image.sha256, title: moment.intent)
-                                }
-                                .reviewAcceptanceProbe("storyboard.sketch.inspect.\(moment.id)")
-                            } else {
-                                if moment.asset == nil && !sketchesDue {
-                                    Label("Sketch follows after References", systemImage: "photo")
-                                        .foregroundStyle(AppTheme.Text.secondaryColor)
-                                } else {
-                                    Label(moment.asset == nil ? "Sketch missing" : "Sketch unavailable", systemImage: "photo.badge.exclamationmark")
-                                        .foregroundStyle(AppTheme.Status.warningColor)
-                                }
-                            }
-                            if let problem = snapshot.sketchProblems[moment.id] {
-                                Text(problem).foregroundStyle(AppTheme.Status.warningColor).textSelection(.enabled)
-                            }
-                            ArtifactDocumentView(text: moment.intent)
-                            Button(moment.asset == nil ? "Choose sketch…" : "Replace sketch…") {
-                                guard let home = editor.workingRoot else { return }
-                                sketchImport = SketchImport(shotID: shot.id, momentID: moment.id,
-                                    fingerprint: snapshot.fingerprint, home: home)
-                                showingImport = true
-                            }
-                            .buttonStyle(InlineActionButtonStyle())
-                            .disabled(!canChooseSketch)
-                            .help(canChooseSketch ? "Attach an image to this planned moment." : editingGuidance)
-                            .reviewAcceptanceProbe("storyboard.sketch.import.\(moment.id)", state: canChooseSketch)
-                            Menu("Other sketch sources") {
-                                Button("Capture source video frame…") { nativeSource(.sourceFrame, shot: shot, moment: moment, snapshot: snapshot) }
-                                Button("Import external sketch…") { nativeSource(.external, shot: shot, moment: moment, snapshot: snapshot) }
-                                Button("Create from location…") {
-                                    guard let home = editor.workingRoot else { return }
-                                    spatialSketch = .init(home: home, shotID: shot.id, momentID: moment.id,
-                                        intent: moment.intent, fingerprint: snapshot.fingerprint)
-                                }
-                            }.disabled(!canAttachSketch)
-                            .reviewAcceptanceProbe("storyboard.sketch.sources.\(moment.id)", state: canAttachSketch)
-                            Menu("Edit moment") {
-                                Button("Timing and action…") { edit(.moment(moment), shot: shot, snapshot: snapshot) }
-                                Button("Move earlier") { moveMoment(momentIndex, offset: -1, shot: shot, snapshot: snapshot) }
-                                    .disabled(momentIndex == 0)
-                                Button("Move later") { moveMoment(momentIndex, offset: 1, shot: shot, snapshot: snapshot) }
-                                    .disabled(momentIndex + 1 == shot.moments.count)
-                                if storyboardImages.contains(moment.id) {
-                                    Button("Remove image") { apply(.removeSketch(shotID: shot.id, momentID: moment.id), snapshot: snapshot) }
-                                }
-                                Button("Delete moment", role: .destructive) {
-                                    apply(.deleteMoment(shotID: shot.id, momentID: moment.id), snapshot: snapshot)
-                                }.disabled(shot.moments.count <= 1)
-                            }.disabled(!canAttachSketch)
-                        }
-                        .reviewAcceptanceProbe("storyboard.moment.\(moment.id)", text: snapshot.sketchProblems[moment.id] == nil
-                            ? moment.asset?.image.sha256 ?? "missing" : "unavailable")
-                    }
-                    Button("Add sketch moment…") { edit(.addMoment, shot: shot, snapshot: snapshot) }
-                        .buttonStyle(InlineActionButtonStyle()).reviewAcceptanceProbe("storyboard.moment.add.\(shot.id)")
-                        .disabled(!canAttachSketch)
+                    BeatTimeline(duration: song.duration, beats: [], downbeats: [], sections: song.sections,
+                        selectedSectionIndex: selectedSection, height: AppTheme.ComponentSize.beatTimelineBandHeight)
+                        .reviewAcceptanceProbe("storyboard.song.sections", text: selectedSection.map(String.init) ?? "none")
+                    if let waveform = song.waveform { AnalysisWaveformTimeline(samples: waveform, caption: nil) }
                 }
-                .padding(AppTheme.Spacing.lg)
-                .background(AppTheme.Background.raisedColor)
-                .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.md))
-                .reviewAcceptanceProbe("storyboard.plan.\(shot.id)", text: shot.primaryStepID)
+            }
+            .frame(width: scale.contentWidth, alignment: .leading)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onEnded { value in
+                if let time = scale.time(atContentX: value.location.x) { selectBand(at: time) }
+            })
+            .help(song.sections.isEmpty ? "" : "Click a section to show its sketches")
+        }
+        .frame(height: rulerHeight + AppTheme.Spacing.xs + AppTheme.ComponentSize.beatTimelineBandHeight
+            + (song.waveform == nil ? AppTheme.Spacing.none : AppTheme.Spacing.md + AppTheme.ComponentSize.packSurfaceRowHeight))
+        .padding(.horizontal, AppTheme.Spacing.lg)
+    }
+
+    private func selectBand(at time: Double) {
+        selectedSection = StoryboardBoardPresentation.selectBand(at: time, song: song, current: selectedSection)
+    }
+
+    private func boardSection(_ group: StoryboardBoardGroup, snapshot: StoryboardBundleSnapshot) -> some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
+            if let section = group.section {
+                Button { selectedSection = section.index } label: {
+                    StructureSectionLabel(section: section).padding(.vertical, AppTheme.Spacing.xs).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(section.index == selectedSection ? .isSelected : [])
+                .reviewAcceptanceProbe("storyboard.section.\(section.index)", state: section.index == selectedSection)
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: AppTheme.MediaPanel.thumbnailXlarge), spacing: AppTheme.Spacing.xl)],
+                      alignment: .leading, spacing: AppTheme.Spacing.xl) {
+                ForEach(group.tiles) { tile in
+                    if snapshot.timing.shots.indices.contains(tile.shotNumber - 1) {
+                        sketchTile(tile, shot: snapshot.timing.shots[tile.shotNumber - 1], snapshot: snapshot)
+                    }
+                }
             }
         }
+    }
+
+    private func isSelected(_ tile: StoryboardBoardTile) -> Bool {
+        guard let selection = editor.storyboardPlanningSelection, selection.home == editor.workingRoot,
+              selection.shot.id == tile.shotID else { return false }
+        return selection.momentID == tile.momentID
+    }
+
+    private func sketchTile(_ tile: StoryboardBoardTile, shot: StoryboardTimingV1.PlannedShot,
+                            snapshot: StoryboardBundleSnapshot) -> some View {
+        let moment = tile.momentID.flatMap { id in shot.moments.first { $0.id == id } }
+        let image = tile.sketch == .image ? tile.momentID.flatMap { sketches[$0] } : nil
+        let selected = isSelected(tile)
+        return StoryboardSketchTileView(tile: tile, image: image, selected: selected, accent: palette.accent)
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) {
+            select(tile, snapshot: snapshot)
+            if let moment { inspect(moment) }
+        }
+        .onTapGesture { select(tile, snapshot: snapshot) }
+        .background { ContextClickActivation { select(tile, snapshot: snapshot, revealsInspector: false) } }
+        .contextMenu { tileMenu(shot: shot, number: tile.shotNumber, moment: moment, snapshot: snapshot) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(tile.lines.joined(separator: ", "))
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { select(tile, snapshot: snapshot) }
+        .background { tileProbes(tile, shot: shot, moment: moment, snapshot: snapshot) }
+    }
+
+    @ViewBuilder
+    private func tileProbes(_ tile: StoryboardBoardTile, shot: StoryboardTimingV1.PlannedShot,
+                            moment: StoryboardTimingV1.Moment?, snapshot: StoryboardBundleSnapshot) -> some View {
+        if tile.isFirstOfShot {
+            probe("storyboard.plan.\(shot.id)", text: shot.primaryStepID)
+            probe("storyboard.shot.\(shot.id)")
+        }
+        if let moment {
+            probe("storyboard.moment.\(moment.id)", text: snapshot.sketchProblems[moment.id] == nil
+                ? moment.asset?.image.sha256 ?? "missing" : "unavailable")
+            probe("storyboard.sketch.import.\(moment.id)", state: canChooseSketch)
+            probe("storyboard.sketch.sources.\(moment.id)", state: canAttachSketch)
+        }
+    }
+
+    private func probe(_ identifier: String, state: Bool? = nil, text: String? = nil) -> some View {
+        AppTheme.Background.clearColor.reviewAcceptanceProbe(identifier, state: state, text: text)
+    }
+
+    /// Sketch, moment and shot actions of a tile; the inspector shows the details they change.
+    @ViewBuilder
+    private func tileMenu(shot: StoryboardTimingV1.PlannedShot, number: Int, moment: StoryboardTimingV1.Moment?,
+                          snapshot: StoryboardBundleSnapshot) -> some View {
+        let index = number - 1
+        if let moment {
+            Button(moment.asset == nil ? "Choose sketch…" : "Replace sketch…") {
+                guard canChooseSketch, let home = editor.workingRoot else { return }
+                sketchImport = SketchImport(shotID: shot.id, momentID: moment.id, fingerprint: snapshot.fingerprint, home: home)
+                showingImport = true
+            }.disabled(!canChooseSketch)
+            Button("Capture source video frame…") { nativeSource(.sourceFrame, shot: shot, moment: moment, snapshot: snapshot) }
+                .disabled(!canAttachSketch)
+            Button("Import external sketch…") { nativeSource(.external, shot: shot, moment: moment, snapshot: snapshot) }
+                .disabled(!canAttachSketch)
+            Button("Create from location…") {
+                guard canAttachSketch, let home = editor.workingRoot else { return }
+                spatialSketch = .init(home: home, shotID: shot.id, momentID: moment.id,
+                    intent: moment.intent, fingerprint: snapshot.fingerprint)
+            }.disabled(!canAttachSketch)
+            if moment.asset != nil, sketches[moment.id] != nil {
+                Button("Inspect sketch") { inspect(moment) }
+            }
+            if storyboardImages.contains(moment.id) {
+                Button("Remove image") { apply(.removeSketch(shotID: shot.id, momentID: moment.id), snapshot: snapshot) }
+                    .disabled(!canAttachSketch)
+            }
+            Divider() // app-theme: native-menu-divider
+            let momentIndex = shot.moments.firstIndex { $0.id == moment.id } ?? 0
+            Button("Timing and action…") { edit(.moment(moment), shot: shot, snapshot: snapshot) }.disabled(!canAttachSketch)
+            Button("Move moment earlier") { moveMoment(momentIndex, offset: -1, shot: shot, snapshot: snapshot) }
+                .disabled(!canAttachSketch || momentIndex == 0)
+            Button("Move moment later") { moveMoment(momentIndex, offset: 1, shot: shot, snapshot: snapshot) }
+                .disabled(!canAttachSketch || momentIndex + 1 == shot.moments.count)
+            Button("Delete moment", role: .destructive) {
+                apply(.deleteMoment(shotID: shot.id, momentID: moment.id), snapshot: snapshot)
+            }.disabled(!canAttachSketch || shot.moments.count <= 1)
+        }
+        Button("Add sketch moment…") { edit(.addMoment, shot: shot, snapshot: snapshot) }.disabled(!canAttachSketch)
+        Divider() // app-theme: native-menu-divider
+        Menu("Shot \(number)") {
+            Button("Timing…") { edit(.timing, shot: shot, snapshot: snapshot) }
+            Button("Framing…") { edit(.framing, shot: shot, snapshot: snapshot) }
+            Button("Story steps…") { edit(.steps, shot: shot, snapshot: snapshot) }
+            let steps = snapshot.storyboard.steps.filter { shot.stepIDs.contains($0.id) }
+            ForEach(Array(steps.enumerated()), id: \.element.id) { offset, step in
+                if let binding = snapshot.causality.bindings.first(where: { $0.stepID == step.id }) {
+                    Button(steps.count > 1 ? "Edit action \(offset + 1)…" : "Edit action…") {
+                        edit(.action(step, binding), shot: shot, snapshot: snapshot)
+                    }
+                }
+            }
+            Divider() // app-theme: native-menu-divider
+            Button("Move earlier") { moveShot(index, offset: -1, snapshot: snapshot) }.disabled(index == 0)
+            Button("Move later") { moveShot(index, offset: 1, snapshot: snapshot) }.disabled(index + 1 == snapshot.timing.shots.count)
+            Button("Split…") { edit(.split, shot: shot, snapshot: snapshot) }.disabled(snapshot.timing.mode == .multicam)
+            Button("Duplicate…") { edit(.duplicate, shot: shot, snapshot: snapshot) }.disabled(snapshot.timing.mode == .multicam)
+            Button("Delete shot…", role: .destructive) { deletingShot = shot }
+        }.disabled(!canAttachSketch)
+        Button("Open in Animatic") {
+            playback.seek(to: shot.startTicks + (moment?.offsetTicks ?? 0)); playback.cameraID = shot.cameraID; animatic = true
+        }
+    }
+
+    private func inspect(_ moment: StoryboardTimingV1.Moment) {
+        guard let asset = moment.asset, sketches[moment.id] != nil, let home = editor.workingRoot,
+              let root = DataRootResolver.dataRoot(of: home) else { return }
+        imageInspection = .init(url: root.appendingPathComponent(asset.image.path), sha256: asset.image.sha256, title: moment.intent)
     }
 
     private func animaticView(_ snapshot: StoryboardBundleSnapshot) -> some View {
@@ -382,7 +467,9 @@ struct StoryboardPlanningView: View {
                         .reviewAcceptanceProbe("animatic.image", text: "\(moment.id):\(asset.image.sha256)")
                 } else {
                     CockpitStateView.empty(icon: "rectangle.slash", title: playback.tick >= playback.endTick ? "End of Animatic" : "No sketch at this time",
-                        message: playback.tick >= playback.endTick ? "Play to start again." : sketchesDue ? "This interval has no image. Add its sketch before Shot List approval."
+                        message: playback.tick >= playback.endTick ? "Play to start again." : !hasSketchPass
+                            ? "This interval has no image. Add its sketch before Storyboard approval."
+                            : sketchesDue ? "This interval has no image. Add its sketch before Shot List approval."
                             : "Sketches follow in Shot List, after References are approved.")
                 }
             }
@@ -477,6 +564,7 @@ struct StoryboardPlanningView: View {
         if !loading {
             let selection = editor.storyboardPlanningSelection
             restoringShotID = selection?.home == editor.workingRoot ? selection?.shot.id : nil
+            restoringMomentID = selection?.home == editor.workingRoot ? selection?.momentID : nil
             restoringPlayback = playback.failure == nil ? playback.timing.map { ($0, playback.tick, playback.cameraID) } : nil
         }
         editor.storyboardPlanningSelection = nil
@@ -504,12 +592,13 @@ struct StoryboardPlanningView: View {
             if request == loadGeneration {
                 loading = false
                 restoringShotID = nil
+                restoringMomentID = nil
                 restoringPlayback = nil
             }
         }
         guard let home = editor.workingRoot, let session, editor.openWorkingCopyGeneration == session,
               let root = DataRootResolver.dataRoot(of: home) else {
-            snapshot = nil; sketches = [:]
+            snapshot = nil; sketches = [:]; song = nil
             return
         }
         func current() -> Bool {
@@ -519,7 +608,7 @@ struct StoryboardPlanningView: View {
             _ = try ProjectPackGate.requireLiveMutation(projectURL: home, declaredPack: editor.declaredPluginName,
                 declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
             guard FileManager.default.fileExists(atPath: root.appendingPathComponent(StoryboardV2.currentPath).path) else {
-                snapshot = nil; sketches = [:]
+                snapshot = nil; sketches = [:]; song = nil
                 return
             }
             let value = try await Task.detached(priority: .userInitiated) {
@@ -527,7 +616,13 @@ struct StoryboardPlanningView: View {
                 let snapshot = try PipelineStoryboardSketchAssignments.apply(to: base, dataRoot: root)
                 let own = zip(base.timing.shots.flatMap(\.moments), snapshot.timing.shots.flatMap(\.moments))
                     .filter { $0.0.asset != nil && $0.0.asset == $0.1.asset }.map { $0.0.id }
-                return (snapshot, try ProductionPlanningPresentation.sketchImages(snapshot, dataRoot: root), Set(own))
+                let analysis = AnalysisSurfaceData.load(dataRoot: root)
+                var waveform: [Float]?
+                if let analysis, let source = analysis.verifiedSourceURL(dataRoot: root) {
+                    waveform = await MediaVisualCache.loadOrGenerateWaveform(url: source, expectedSourceSHA256: analysis.songSHA256)
+                }
+                return (snapshot, try ProductionPlanningPresentation.sketchImages(snapshot, dataRoot: root), Set(own),
+                    StoryboardBoardSong.resolve(analysis, timing: snapshot.timing, waveform: waveform))
             }.value
             guard current() else { return }
             await playback.configure(value.0.timing, dataRoot: root)
@@ -543,33 +638,36 @@ struct StoryboardPlanningView: View {
                 storyboardImages = value.2
                 snapshot = value.0
             }
+            if song != value.3 {
+                song = value.3
+                if let selectedSection, value.3?.sections.contains(where: { $0.index == selectedSection }) != true {
+                    self.selectedSection = nil
+                }
+            }
             if animatic { editor.storyboardAnimaticPlayback = playback }
             if let restoringShotID, let index = value.0.timing.shots.firstIndex(where: { $0.id == restoringShotID }) {
-                select(shot: value.0.timing.shots[index], number: index + 1, snapshot: value.0)
+                let shot = value.0.timing.shots[index]
+                let moment = restoringMomentID.flatMap { id in shot.moments.contains { $0.id == id } ? id : nil }
+                select(shot: shot, number: index + 1, momentID: moment ?? shot.moments.first?.id, snapshot: value.0)
             }
         } catch {
             guard current() else { return }
-            snapshot = nil; sketches = [:]; failure = error.localizedDescription
+            snapshot = nil; sketches = [:]; song = nil; failure = error.localizedDescription
         }
     }
 
-    private func select(shot: StoryboardTimingV1.PlannedShot, number: Int, snapshot: StoryboardBundleSnapshot) {
+    private func select(_ tile: StoryboardBoardTile, snapshot: StoryboardBundleSnapshot, revealsInspector: Bool = true) {
+        guard snapshot.timing.shots.indices.contains(tile.shotNumber - 1) else { return }
+        select(shot: snapshot.timing.shots[tile.shotNumber - 1], number: tile.shotNumber, momentID: tile.momentID, snapshot: snapshot)
+        if revealsInspector { editor.revealInspector() }
+    }
+
+    private func select(shot: StoryboardTimingV1.PlannedShot, number: Int, momentID: String?, snapshot: StoryboardBundleSnapshot) {
         guard let home = editor.workingRoot else { return }
+        let unavailable = Set(shot.moments.filter { $0.asset != nil && sketches[$0.id] == nil }.map(\.id))
         editor.storyboardPlanningSelection = .init(home: home, fingerprint: snapshot.fingerprint, shot: shot, number: number,
             steps: snapshot.storyboard.steps.filter { shot.stepIDs.contains($0.id) }, timebase: snapshot.timing.timebase,
-            sketchProblems: snapshot.sketchProblems, sketchesDue: sketchesDue)
-    }
-}
-
-struct StoryboardSketchThumbnail: View {
-    let image: CGImage
-    let intent: String
-    let inspect: () -> Void
-
-    var body: some View {
-        Button(action: inspect) {
-            Image(image, scale: 1, label: Text(intent)).resizable().aspectRatio(contentMode: .fit)
-                .scrollViewportFittedHeight(AppTheme.Layout.storyboardSketchThumbnailMaxHeight)
-        }.buttonStyle(.plain).accessibilityLabel("Inspect sketch: \(intent)")
+            sketchProblems: snapshot.sketchProblems, sketchesDue: sketchesDue, momentID: momentID,
+            unavailableMoments: unavailable, sketchFollowsInStoryboard: !hasSketchPass)
     }
 }

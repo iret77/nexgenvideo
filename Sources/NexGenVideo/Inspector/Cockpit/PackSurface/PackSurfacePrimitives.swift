@@ -139,6 +139,8 @@ struct BeatTimeline: View {
     let downbeats: [Double]
     let sections: [AnalysisSurfaceData.Section]
     var selectedSectionIndex: Int? = nil
+    /// The band height alone shows only the section bands, as on the Storyboard Board.
+    var height: CGFloat = AppTheme.ComponentSize.packSurfaceRowHeight
 
     static func section(atFraction fraction: Double, duration: Double,
                         sections: [AnalysisSurfaceData.Section]) -> AnalysisSurfaceData.Section? {
@@ -181,7 +183,7 @@ struct BeatTimeline: View {
                 ctx.stroke(path, with: .color(AppTheme.Accent.timecodeColor), lineWidth: AppTheme.BorderWidth.medium)
             }
         }
-        .frame(height: AppTheme.ComponentSize.packSurfaceRowHeight)
+        .frame(height: height)
         .background(AppTheme.Background.surfaceColor)
         .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.sm))
         .overlay(
@@ -237,26 +239,12 @@ struct StructureHierarchyList: View {
     }
 
     private func sectionRow(_ row: AnalysisSurfaceData.HierarchySection) -> some View {
-        HStack(spacing: AppTheme.Spacing.smMd) {
-            RoundedRectangle(cornerRadius: AppTheme.Radius.xs)
-                .fill(PackSurfacePalette.section(row.section.index))
-                .frame(width: AppTheme.IconSize.xxs, height: AppTheme.IconSize.xxs)
-            Text(row.section.label ?? "Section \(row.section.index + 1)")
-                .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.medium)
-                .foregroundStyle(AppTheme.Text.primaryColor)
-            if let source = row.section.source {
-                Text(source)
-                    .interfaceFont(size: AppTheme.Typography.ui)
-                    .foregroundStyle(AppTheme.Text.tertiaryColor)
-            }
-            Spacer(minLength: AppTheme.Spacing.sm)
-            range(row.section.start, row.section.end, color: AppTheme.Text.secondaryColor)
-        }
-        .padding(.horizontal, AppTheme.Spacing.md)
-        .padding(.vertical, AppTheme.Spacing.xs)
-        .contentShape(Rectangle())
-        .background(row.section.index == selectedSectionIndex
-            ? AppTheme.Background.raisedColor : AppTheme.Background.clearColor)
+        StructureSectionLabel(section: row.section, showsSource: true)
+            .padding(.horizontal, AppTheme.Spacing.md)
+            .padding(.vertical, AppTheme.Spacing.xs)
+            .contentShape(Rectangle())
+            .background(row.section.index == selectedSectionIndex
+                ? AppTheme.Background.raisedColor : AppTheme.Background.clearColor)
     }
 
     private func segmentRow(_ segment: AnalysisSurfaceData.HierarchySegment, number: Int) -> some View {
@@ -297,6 +285,31 @@ struct StructureHierarchyList: View {
     }
 }
 
+/// A song section's swatch, name and measured range, as in the structure list.
+struct StructureSectionLabel: View {
+    let section: AnalysisSurfaceData.Section
+    var showsSource = false
+
+    var body: some View {
+        HStack(spacing: AppTheme.Spacing.smMd) {
+            RoundedRectangle(cornerRadius: AppTheme.Radius.xs)
+                .fill(PackSurfacePalette.section(section.index))
+                .frame(width: AppTheme.IconSize.xxs, height: AppTheme.IconSize.xxs)
+            Text(section.label ?? "Section \(section.index + 1)")
+                .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.medium)
+                .foregroundStyle(AppTheme.Text.primaryColor)
+            if showsSource, let source = section.source {
+                Text(source)
+                    .interfaceFont(size: AppTheme.Typography.ui)
+                    .foregroundStyle(AppTheme.Text.tertiaryColor)
+            }
+            Spacer(minLength: AppTheme.Spacing.sm)
+            Text("\(PackSurfaceFormat.measuredTimecode(section.start)) – \(PackSurfaceFormat.measuredTimecode(section.end))")
+                .foregroundStyle(AppTheme.Text.secondaryColor)
+                .monospacedDigit()
+        }
+    }
+}
 
 struct AnalysisEnergyTimeline: View {
     let duration: Double
@@ -335,12 +348,15 @@ struct AnalysisEnergyTimeline: View {
 
 struct AnalysisWaveformTimeline: View {
     let samples: [Float]
+    var caption: String? = String(localized: "Source waveform · amplitude envelope")
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-            Text("Source waveform · amplitude envelope")
-                .interfaceFont(size: AppTheme.Typography.metadata)
-                .foregroundStyle(AppTheme.Text.secondaryColor)
+            if let caption {
+                Text(caption)
+                    .interfaceFont(size: AppTheme.Typography.metadata)
+                    .foregroundStyle(AppTheme.Text.secondaryColor)
+            }
             Canvas { context, size in
                 guard !samples.isEmpty else { return }
                 var path = Path()
