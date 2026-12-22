@@ -397,7 +397,10 @@ struct StoryPanelView: View {
     }
 
     private func treatmentBody(_ data: TreatmentData) -> some View {
-        TreatmentSummaryView(data: data, materials: materials, cast: castImages, expandedVersion: $expandedTreatmentVersion)
+        let bibleCast = castImages
+        return TreatmentSummaryView(data: data, materials: materials,
+                                    cast: bibleCast.isEmpty ? materials.confirmedCast : bibleCast,
+                                    expandedVersion: $expandedTreatmentVersion)
     }
 
     /// The character and ensemble sheets that already exist, one per member, named as in the Bible.
@@ -522,18 +525,18 @@ struct StoryPanelView: View {
         // (killing field focus) just to show a spinner.
         if case .loaded = treatment {} else { treatment = .loading }
         let result = await CockpitDataService.treatment(projectDir: dir)
-        let loaded = (try? result.get()) ?? nil
-        var materials = TreatmentMaterials()
-        if loaded != nil {
-            materials = await Task.detached(priority: .utility) { await TreatmentMaterials.load(home: dir) }.value
-        }
         guard token == loadToken else { return }
         loadStoryVariants()
-        self.materials = materials
+        if materials.home != dir { materials = TreatmentMaterials() }
+        // The current version shows at once; song and images follow without holding it back.
         switch result {
         case .success(let data): treatment = .loaded(data)
         case .failure(let error): treatment = .failed(error)
         }
+        guard (try? result.get()) != nil else { return }
+        let loaded = await Task.detached(priority: .utility) { await TreatmentMaterials.load(home: dir) }.value
+        guard token == loadToken else { return }
+        materials = loaded
     }
 }
 
@@ -675,14 +678,18 @@ struct TreatmentSummaryView: View {
 
 /// What the Treatment shows beside its text: the approved song analysis and the Production Design references.
 struct TreatmentMaterials: Equatable, Sendable {
+    var home: URL?
     var analysis: AnalysisSurfaceData?
     var waveform: [Float]?
     var lookImages: [ProductionImage] = []
     var designNotes: String?
+    /// Character images the user confirmed before the Bible exists, one per identity.
+    var confirmedCast: [ProductionImage] = []
 
     static func load(home: URL) async -> Self {
-        guard let root = NativeCockpitReader.dataRoot(of: home) else { return Self() }
-        var value = Self()
+        var value = Self(home: home)
+        guard let root = NativeCockpitReader.dataRoot(of: home) else { return value }
+        value.confirmedCast = confirmedCharacters(home: home, root: root)
         if let verified = TreatmentDocumentReader.verifiedAnalysis(dataRoot: root) {
             value.analysis = verified.analysis
             value.waveform = await MediaVisualCache.loadOrGenerateWaveform(
@@ -699,6 +706,19 @@ struct TreatmentMaterials: Equatable, Sendable {
                             title: reference.0, group: "production_design")
         }
         return value
+    }
+
+    private static func confirmedCharacters(home: URL, root: URL) -> [ProductionImage] {
+        guard let manifest = try? ConfirmedIdentityAssetStoreV1.load(dataRoot: root) else { return [] }
+        let current = manifest.entries.values
+            .filter { $0.role == .character && (try? ConfirmedIdentityAssetStoreV1.isCurrent($0.path, dataRoot: root)) == true }
+            .sorted { ($0.identityName, $0.path) < ($1.identityName, $1.path) }
+        var seen = Set<String>()
+        return current.compactMap { entry in
+            guard seen.insert(entry.identitySlug).inserted else { return nil }
+            return ProductionImage(id: "identity." + entry.identitySlug, home: home, root: root, path: entry.path,
+                                   title: entry.identityName, group: "confirmed_identity", sha256: entry.sha256)
+        }
     }
 }
 
