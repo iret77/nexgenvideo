@@ -167,6 +167,7 @@ struct BriefData: Decodable, Sendable, Equatable {
 
 struct TreatmentData: Decodable, Sendable, Equatable {
     var version: Int
+    var premise: String
     var bodyMarkdown: String
     var review: TreatmentReviewData?
     var reviewFailure: String?
@@ -180,16 +181,20 @@ struct TreatmentData: Decodable, Sendable, Equatable {
 
     private struct Meta: Decodable {
         var version: Int?
-        enum CodingKeys: String, CodingKey { case version }
+        var summary: String?
+        enum CodingKeys: String, CodingKey { case version; case summary = "summary_oneline" }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             version = try? c.decodeIfPresent(Int.self, forKey: .version)
+            summary = try? c.decodeIfPresent(String.self, forKey: .summary)
         }
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        version = ((try? c.decodeIfPresent(Meta.self, forKey: .meta)) ?? nil)?.version ?? 1
+        let meta = (try? c.decodeIfPresent(Meta.self, forKey: .meta)) ?? nil
+        version = meta?.version ?? 1
+        premise = meta?.summary ?? ""
         bodyMarkdown = try c.decodeIfPresent(String.self, forKey: .bodyMarkdown) ?? ""
         review = try c.decodeIfPresent(TreatmentReviewData.self, forKey: .review)
         reviewFailure = try c.decodeIfPresent(String.self, forKey: .reviewFailure)

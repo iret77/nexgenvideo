@@ -104,8 +104,8 @@ class NativeQualificationTests(unittest.TestCase):
         (directory / "actual-transcript.json").write_text(json.dumps(transcript))
         images = ["fixture-" + name + ".png" for name in ("retained-reply-during-retry-960", "focused-diagnostics-960", "phase-decisions-960",
                   "earlier-session-words", "stored-session-direction", "stored-session-diagnostics",
-                  "stored-earlier-session", "stored-treatment-v1-findings", "stored-treatment-v1-coda",
-                  "stored-treatment-v2-findings", "stored-treatment-v2-coda")]
+                  "stored-earlier-session", "stored-treatment-v1-summary", "stored-treatment-v1-coda",
+                  "stored-treatment-v2-summary", "stored-treatment-v2-coda")]
         for image in images:
             (directory / image).write_bytes(b"\x89PNG\r\n\x1a\n" + b"fixture" * 200)
         draft = "Keep the camera direction."
@@ -120,7 +120,7 @@ class NativeQualificationTests(unittest.TestCase):
         progress = {"screenshots": images, "interactions": reply + [{"kind": "pointer", "id": id_} for id_ in (
             "agent.decisions.phase.brief", "agent.diagnostics.copy", "agent.decision.words." + words_id,
             "agent.decision.words." + stored_words_id, "agent.history.select." + short["id"].upper(), *short_clicks,
-            "treatment.finding.endingTurn.closing", "treatment.finding.endingTurn.closing")]}
+            "treatment.full", "treatment.full")]}
         (directory / "production-activity-history.json").write_text(json.dumps(progress))
         return {"event": "production-activity-history", "viewport": "960pt", "scale": 1.5}
 

@@ -47,7 +47,8 @@ struct PhaseDecisionLedger: Codable, Equatable, Sendable {
                 answer = value ? "on" : "off"
             }
             guard !answer.isEmpty else { continue }
-            answers.removeAll { $0.sectionID == section.id }
+            let question = normalized(section.label)
+            answers.removeAll { $0.sectionID == section.id && normalized($0.question) == question }
             answers.append(Answer(sectionID: section.id, question: section.label, optionIDs: optionIDs(section),
                 selectedOptionIDs: (result.selectedOptionIDs[section.id] ?? []).sorted(), answer: answer))
         }

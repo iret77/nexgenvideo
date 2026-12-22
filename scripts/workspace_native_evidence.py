@@ -175,7 +175,7 @@ def history_evidence(row, output, scale):
             or "agent.decision.words." + stored_words[0] not in clicks
             or "agent.history.select." + short_session["id"].upper() not in clicks
             or not all(item in clicks for item in short_clicks)
-            or clicks.count("treatment.finding.endingTurn.closing") != 2
+            or clicks.count("treatment.full") != 2
             or "agent.diagnostics.copy" not in clicks or "agent.decisions.phase.brief" not in clicks):
         return False, []
     transcript = json.loads((root / "actual-transcript.json").read_text())
@@ -189,7 +189,7 @@ def history_evidence(row, output, scale):
                 "retained-reply-during-retry-960",
                 "focused-diagnostics-960", "phase-decisions-960", "earlier-session-words",
                 "stored-session-direction", "stored-session-diagnostics", "stored-earlier-session",
-                "stored-treatment-v1-findings", "stored-treatment-v1-coda", "stored-treatment-v2-findings",
+                "stored-treatment-v1-summary", "stored-treatment-v1-coda", "stored-treatment-v2-summary",
                 "stored-treatment-v2-coda"))):
         return False, []
     return True, [directory + "/" + image for image in images]

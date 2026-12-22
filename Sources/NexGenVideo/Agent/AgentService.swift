@@ -4433,7 +4433,7 @@ final class AgentService {
         let generationID = UUID()
         let projectID = projectGenerationID
         let runtimeBackendID = adapter.descriptor.identity.backendID
-        let request = AgentRuntimeSessionRequest(
+        var request = AgentRuntimeSessionRequest(
             sessionID: sessionID,
             runtimeGenerationID: generationID,
             providerSessionID: providerSessionID,
@@ -4462,6 +4462,7 @@ final class AgentService {
                 )
             }
         )
+        if backend == .claudeCode { request.providerVersion = claudeStatus?.version }
         if providerSessionID != nil || messages.dropLast().isEmpty == false {
             try adapter.resume(request)
         } else {

@@ -298,19 +298,22 @@ enum ProductionActivityHistoryAcceptance {
             try fm.copyItem(at: root.appendingPathComponent(planPath), to: destination.appendingPathComponent(planPath))
             await editor.refreshEngineState()
             try await driver.click("pipeline.overview.select.treatment", in: window, enabled: false)
-            let expected = version == 1 ? "Review of visibleCause.\nReview of endingTurn." : "Review of endingTurn."
-            try await driver.wait("restored Treatment findings") {
+            try await driver.wait("restored Treatment with collapsed prose and no open points in the document") {
                 driver.text("treatment.version", in: window) == String(version)
-                    && driver.text("treatment.open-points", in: window) == expected
+                    && driver.text("treatment.full", in: window) == "collapsed"
+                    && driver.text("treatment.open-points", in: window) == nil
+                    && driver.text("treatment.document.block.3", in: window) == nil
                     && window.contentView?.bounds.size == AppTheme.Window.projectMin
             }
-            try await driver.reveal("treatment.finding.endingTurn.closing", in: window)
-            try driver.capture("stored-treatment-v" + String(version) + "-findings", target: window)
-            try await driver.click("treatment.finding.endingTurn.closing", in: window, enabled: false)
+            try await driver.reveal("treatment.full", in: window)
+            try driver.capture("stored-treatment-v" + String(version) + "-summary", target: window)
+            try await driver.click("treatment.full", in: window, enabled: false)
             try await driver.wait("restored Treatment passage") {
-                driver.text("treatment.document.block.3", in: window) == "The square turns."
-                    && (try? driver.visible(["treatment.document.block.3"], in: window)) != nil
+                driver.text("treatment.full", in: window) == "expanded"
+                    && driver.text("treatment.document.block.3", in: window) == "The square turns."
             }
+            try await driver.reveal("treatment.document.block.3", in: window)
+            try driver.visible(["treatment.document.block.3"], in: window)
             try await driver.reveal("treatment.document.block.5", in: window)
             try driver.visible(["treatment.document.block.5"], in: window)
             guard driver.text("treatment.document.block.5", in: window) == "A shadow settles.",
