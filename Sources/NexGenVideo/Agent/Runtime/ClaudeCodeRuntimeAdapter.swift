@@ -303,6 +303,7 @@ final class ClaudeCodeRuntimeAdapter: AgentRuntimeAdapter {
             resolveWorkingDirectory: { request.workingDirectory },
             onResumeFailed: callbacks.resumeFailed,
             systemInstructions: request.hostContext.systemInstructions,
+            cliVersion: request.providerVersion,
             onRuntimeEvents: callbacks.events,
             onRuntimeFailure: callbacks.failure,
             onUpdate: { _, isStreaming in callbacks.streamingChanged(isStreaming) }

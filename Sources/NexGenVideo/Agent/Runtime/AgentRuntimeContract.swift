@@ -193,6 +193,8 @@ struct AgentRuntimeSessionRequest: @unchecked Sendable {
     let providerExtensions: Set<String>
     let mcpPort: Int
     let executeTool: AgentRuntimeToolExecutor
+    /// The provider CLI version the host last read, when the backend is a local CLI.
+    var providerVersion: String? = nil
 }
 
 struct AgentRuntimeTurnRequest: Sendable {

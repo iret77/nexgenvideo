@@ -61,5 +61,5 @@ struct StoryboardPlanningInspector: View {
         .reviewAcceptanceProbe(StoryboardShotInspector.fieldProbePrefix + title, text: value)
     }
 
-    private func seconds(_ ticks: Int64) -> String { String(format: "%.2f s", selection.timebase.seconds(for: ticks)) }
+    private func seconds(_ ticks: Int64) -> String { PackSurfaceFormat.position(selection.timebase.seconds(for: ticks)) }
 }

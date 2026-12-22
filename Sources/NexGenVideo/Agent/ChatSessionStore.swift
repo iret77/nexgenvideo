@@ -43,6 +43,9 @@ struct ChatSessionDecision: Codable, Equatable {
     var draft: AgentDialogDraft
     var selections: [String: Set<String>]
     var intakeKey: WorkflowIntakeDraftKey? = nil
+    /// The task the question belongs to, so a reopened answer continues that phase's work (#1364).
+    var taskTitle: String? = nil
+    var taskPhase: String? = nil
 
     func belongs(to sessionID: UUID) -> Bool {
         if dialog.purpose == .workflowIntake {

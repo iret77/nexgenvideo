@@ -127,6 +127,17 @@ struct WrapLayoutGeometryTests {
         #expect(result.size.width <= AppTheme.Layout.safeDimensionCeiling)
         #expect(result.size.height <= AppTheme.Layout.safeDimensionCeiling)
     }
+    @Test("A lone primary action keeps its trailing place when the text before it goes away")
+    func loneTrailingItemStaysTrailing() {
+        let withHint = WrapLayoutGeometry.arrange(sizes: [CGSize(width: 90, height: 12), CGSize(width: 60, height: 28)],
+                                                  maxWidth: 300, spacing: 6, trailingLastItem: true)
+        let alone = WrapLayoutGeometry.arrange(sizes: [CGSize(width: 60, height: 28)],
+                                               maxWidth: 300, spacing: 6, trailingLastItem: true)
+        #expect(withHint.origins.last?.x == 240)
+        #expect(alone.origins == [CGPoint(x: 240, y: 0)])
+        #expect(alone.size.width == 300)
+    }
+
     @Test func toolbarKeepsEveryGroupInsideNarrowAndWidePanes() {
         let sizes = [68.0, 108, 108, 150, 164].map { CGSize(width: $0, height: 28) }
         for width in [CGFloat(400), 600, 1000] {

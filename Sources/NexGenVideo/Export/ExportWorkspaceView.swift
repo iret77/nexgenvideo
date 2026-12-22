@@ -155,7 +155,7 @@ struct ExportWorkspaceView: View {
                 .reviewAcceptanceProbe("export.qc.job", text: attempt.id).fontWeight(AppTheme.FontWeight.semibold)
                 .reviewAcceptanceProbe("export.qc", text: qc.passed ? "passed" : "failed")
             Text("\(qc.width) × \(qc.height) · \(qc.fpsNumerator)/\(qc.fpsDenominator) fps · \(qc.videoCodec)")
-            Text("Duration: \(PackSurfaceFormat.position(Double(qc.durationValue) / Double(max(1, qc.durationTimescale))))")
+            Text("Duration: \(PackSurfaceFormat.totalDuration(value: qc.durationValue, timescale: qc.durationTimescale))")
             Text(qc.audioCodec.map { "Audio: \($0) · \(qc.audioChannels) channels" } ?? "No audio track")
             Text(attempt.sequenceReviewSHA256 != nil || attempt.spec.requirements.contains(where: { $0.id == "core.production-output-range" && $0.required })
                 ? "The reviewed film was bound to this export." : "Sequence review was optional.")

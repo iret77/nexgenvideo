@@ -101,15 +101,21 @@ struct StoryPanelView: View {
                 .foregroundStyle(AppTheme.Text.tertiaryColor)
                 .reviewAcceptanceProbe("production.phase.empty", text: message)
         } else if let brief = editor.brief {
-            if editor.declaredPluginBinding != nil { PatternRecommendationsView() }
+            let groups = briefGroups(brief)
             VStack(alignment: .leading, spacing: AppTheme.Spacing.mdLg) {
-                ForEach(briefGroups(brief)) { group in
-                    VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-                        sectionHeader(group.id)
-                        ForEach(group.rows) { row in
-                            if case .prose(let label, let text) = row, label == group.id {
-                                ArtifactDocumentView(text: text, probePrefix: "brief.notes")
-                            } else { briefRowView(row) }
+                // What the video is and where it goes stay open; production detail and notes sit behind disclosure (#1339).
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: AppTheme.Spacing.lgXl) { briefColumns(groups) }
+                    VStack(alignment: .leading, spacing: AppTheme.Spacing.mdLg) { briefColumns(groups) }
+                }
+                let collapsed = groups.filter { Self.collapsedGroups.contains($0.id) }
+                if !collapsed.isEmpty {
+                    HStack(alignment: .top, spacing: AppTheme.Spacing.lgXl) {
+                        ForEach(collapsed) { group in
+                            DisclosureSection(group.id, probe: "brief.\(group.id.lowercased()).open") {
+                                briefGroupRows(group)
+                            }
+                            .interfaceFont(size: AppTheme.Typography.ui)
                         }
                     }
                 }
@@ -121,6 +127,7 @@ struct StoryPanelView: View {
                 RoundedRectangle(cornerRadius: AppTheme.Radius.md)
                     .strokeBorder(AppTheme.Border.subtleColor, lineWidth: AppTheme.BorderWidth.hairline)
             )
+            if editor.declaredPluginBinding != nil { PatternRecommendationsView() }
         } else if let work = content.workWithoutResult {
             PhaseWorkingView(work: work)
         } else {
@@ -171,6 +178,38 @@ struct StoryPanelView: View {
         }
     }
 
+    private static let collapsedGroups: Set<String> = ["Production", "Notes"]
+    private static let trailingGroups: Set<String> = ["Delivery", "Budget"]
+
+    @ViewBuilder
+    private func briefColumns(_ groups: [BriefGroup]) -> some View {
+        let open = groups.filter { !Self.collapsedGroups.contains($0.id) }
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.mdLg) {
+            ForEach(open.filter { !Self.trailingGroups.contains($0.id) }) { group in briefGroupView(group) }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.mdLg) {
+            ForEach(open.filter { Self.trailingGroups.contains($0.id) }) { group in briefGroupView(group) }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    private func briefGroupView(_ group: BriefGroup) -> some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+            sectionHeader(group.id)
+            briefGroupRows(group)
+        }
+    }
+
+    @ViewBuilder
+    private func briefGroupRows(_ group: BriefGroup) -> some View {
+        ForEach(group.rows) { row in
+            if case .prose(let label, let text) = row, label == group.id {
+                ArtifactDocumentView(text: text, probePrefix: "brief.notes")
+            } else { briefRowView(row) }
+        }
+    }
+
     private func briefGroups(_ brief: BriefData) -> [BriefGroup] {
         [
             BriefGroup(id: "Creative", rows: creativeRows(brief)),
@@ -200,7 +239,7 @@ struct StoryPanelView: View {
         Self.add(&rows, "Audience", brief.targetAudience)
         rows.append(.editableMenu("Aspect", $drafts.editedAspect, Self.aspectRatioOptions))
         Self.add(&rows, "Length", BriefPresentation.choice(brief.lengthMode))
-        Self.add(&rows, "Cut handles", brief.cutHandlesMode.map(BriefPresentation.choice))
+        Self.add(&rows, "Extra footage", brief.cutHandlesMode.map(BriefPresentation.choice))
         return rows
     }
 
@@ -277,8 +316,9 @@ struct StoryPanelView: View {
                 .interfaceFont(size: AppTheme.Typography.ui)
                 .foregroundStyle(AppTheme.Text.tertiaryColor)
                 .frame(width: AppTheme.ComponentSize.briefLabelWidth, alignment: .leading)
+            // Editable in place, shown in the same plain style as every other value.
             TextField(label, text: text)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.plain)
                 .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.medium)
                 .foregroundStyle(AppTheme.Text.secondaryColor)
                 .labelsHidden()

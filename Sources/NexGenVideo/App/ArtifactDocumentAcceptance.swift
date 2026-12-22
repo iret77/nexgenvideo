@@ -78,6 +78,11 @@ enum ArtifactDocumentAcceptance {
                 try driver.capture("timed-section-" + id, target: window)
             }
             try await driver.click("pipeline.overview.select.brief", in: window, enabled: false)
+            // Production detail and notes sit behind disclosure in the Brief card.
+            for disclosure in ["brief.production.open", "brief.notes.open"] {
+                try await driver.reveal(disclosure, in: window)
+                try await driver.click(disclosure, in: window)
+            }
             let expectedRows = ["Video model": "Seedance 2.5", "Frame images": "Nano Banana 3",
                 "Reference images": "Nano Banana 3", "Composite images": "Nano Banana 3"]
             try await driver.wait("Brief display values, unchanged mission and mode") {
@@ -110,7 +115,17 @@ enum ArtifactDocumentAcceptance {
                 notesReadable = notesRead.snapshot.map(NativeButtonAccessibility.staticTextsReadable) ?? false
                 // Only an unusable read is repeated; the first complete, readable read decides the count.
                 if notesComplete && notesReadable {
-                    notesHeadings = notesRead.snapshot.map { NativeButtonAccessibility.staticTexts($0, text: "Notes") } ?? []
+                    // Notes is the Brief card's disclosure: one button, and no second static "Notes" beside it.
+                    if let snapshot = notesRead.snapshot {
+                        let buttons = NativeButtonAccessibility.buttons(snapshot, title: "Notes", inside: snapshot.request.windowFrame)
+                        let texts = NativeButtonAccessibility.staticTexts(snapshot, text: "Notes").filter { node in
+                            guard let parent = node.parent, snapshot.nodes.indices.contains(parent) else { return true }
+                            let owner = snapshot.nodes[parent]
+                            return !(owner.role == kAXButtonRole && [owner.title, owner.label].contains("Notes"))
+                        }
+                        // Exactly one Notes disclosure; a lone static "Notes" without its button does not count.
+                        notesHeadings = buttons.count == 1 ? buttons + texts : []
+                    }
                     break
                 }
                 try await Task.sleep(for: .milliseconds(50))
@@ -123,7 +138,7 @@ enum ArtifactDocumentAcceptance {
             if !notesFound { notesFields["reader"] = notesRead.evidence }
             try driver.record("Brief Notes heading", fields: notesFields)
             guard notesFound else {
-                throw GateBlocked("The actual Brief accessibility tree does not contain exactly one Notes heading.")
+                throw GateBlocked("The actual Brief accessibility tree does not contain exactly one Notes disclosure.")
             }
             try driver.capture("brief-notes", target: window)
             let viewport = try ProductionV2OwnerAcceptance.actualViewport(window)

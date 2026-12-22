@@ -140,7 +140,7 @@ private struct ProductionPerformanceAlignmentSheet: View {
                     if let snapshot {
                         NativeVideoPlayer(player: player).frame(height: AppTheme.Layout.productionAssetPreviewHeight)
                             .reviewAcceptanceProbe("performance.alignment.player", text: snapshot.previewSHA256)
-                        Text("Song: \(snapshot.binding.songStart.cmTime.seconds, specifier: "%.3f")–\(CMTimeAdd(snapshot.binding.songStart.cmTime, snapshot.binding.duration.cmTime).seconds, specifier: "%.3f") s · \(snapshot.phrase.sampleRate) Hz")
+                        Text("Song: \(PackSurfaceFormat.position(snapshot.binding.songStart.cmTime.seconds))–\(PackSurfaceFormat.position(CMTimeAdd(snapshot.binding.songStart.cmTime, snapshot.binding.duration.cmTime).seconds)) · \(snapshot.phrase.sampleRate) Hz")
                             .monospacedDigit().reviewAcceptanceProbe("performance.alignment.range",
                                 text: "\(snapshot.binding.songStart.value)/\(snapshot.binding.songStart.timescale):\(snapshot.binding.duration.value)/\(snapshot.binding.duration.timescale)")
                         Button("Play phrase") {
