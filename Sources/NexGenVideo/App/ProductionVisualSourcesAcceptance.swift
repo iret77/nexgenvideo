@@ -240,12 +240,31 @@ enum ProductionVisualSourcesAcceptance {
                         try await driver.click(prefix + "cancel", in: sheet)
                         try await driver.wait("Bible caller token cancelled") { sample.context.isCancelled() }
                         gate.release()
-                        try await driver.wait("Bible ready after user cancellation", seconds: 30) {
-                            driver.state(prefix + "render", in: sheet) == true || driver.text(prefix + "failure", in: sheet) != nil
+                        func cancelProbes() -> [String: Any] {
+                            ["render": driver.state(prefix + "render", in: sheet) as Any? ?? NSNull(),
+                             "assign": driver.state(prefix + "assign", in: sheet) as Any? ?? NSNull(),
+                             "cancelled": driver.text(prefix + "cancelled", in: sheet) as Any? ?? NSNull(),
+                             "failure": driver.text(prefix + "failure", in: sheet) as Any? ?? NSNull(),
+                             "gateTimedOut": gate.timedOut]
+                        }
+                        // The re-enabled control and the newly inserted notice are separate probe views; wait for both.
+                        do {
+                            try await driver.wait("Bible ready after user cancellation", seconds: 30) {
+                                driver.text(prefix + "failure", in: sheet) != nil
+                                    || (driver.state(prefix + "render", in: sheet) == true && driver.text(prefix + "cancelled", in: sheet) != nil)
+                            }
+                        } catch {
+                            try? driver.observe("Bible cancel probes at timeout", fields: cancelProbes())
+                            throw error
                         }
                         guard !gate.timedOut, driver.text(prefix + "failure", in: sheet) == nil,
                               driver.text(prefix + "cancelled", in: sheet) == "The render was cancelled. References were not changed.",
-                              driver.state(prefix + "assign", in: sheet) == false else { throw failed("User cancellation was displayed as a Bible render failure.") }
+                              driver.state(prefix + "assign", in: sheet) == false else {
+                            try driver.observe("Bible cancel probes at failure", fields: cancelProbes())
+                            try await Task.sleep(for: .milliseconds(200))
+                            try driver.observe("Bible cancel probes 200 ms after failure", fields: cancelProbes())
+                            throw failed("User cancellation was displayed as a Bible render failure.")
+                        }
                         try driver.capture("cancelled-during-hash", target: sheet)
                         hashCancelled = sample.context.isCancelled()
                         try driver.record("Bible cancel during actual caller hash", fields: ["operation": sample.context.id.uuidString,
