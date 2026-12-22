@@ -332,6 +332,31 @@ struct StructureHierarchyList: View {
     }
 }
 
+/// A song section's swatch, name and measured range, as in the structure list.
+struct StructureSectionLabel: View {
+    let section: AnalysisSurfaceData.Section
+    var showsSource = false
+
+    var body: some View {
+        HStack(spacing: AppTheme.Spacing.smMd) {
+            RoundedRectangle(cornerRadius: AppTheme.Radius.xs)
+                .fill(PackSurfacePalette.section(section.index))
+                .frame(width: AppTheme.IconSize.xxs, height: AppTheme.IconSize.xxs)
+            Text(section.label ?? "Section \(section.index + 1)")
+                .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.medium)
+                .foregroundStyle(AppTheme.Text.primaryColor)
+            if showsSource, let source = section.source {
+                Text(source)
+                    .interfaceFont(size: AppTheme.Typography.ui)
+                    .foregroundStyle(AppTheme.Text.tertiaryColor)
+            }
+            Spacer(minLength: AppTheme.Spacing.sm)
+            Text("\(PackSurfaceFormat.measuredTimecode(section.start)) – \(PackSurfaceFormat.measuredTimecode(section.end))")
+                .foregroundStyle(AppTheme.Text.secondaryColor)
+                .monospacedDigit()
+        }
+    }
+}
 
 struct AnalysisEnergyTimeline: View {
     let duration: Double

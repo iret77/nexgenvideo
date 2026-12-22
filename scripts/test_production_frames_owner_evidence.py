@@ -51,7 +51,9 @@ def auto_sketch_fixture(directory, interactions, forged_package=False):
         artifacts = {prefix + "-" + suffix: data for suffix, data in [("proof.json", proof_bytes), ("image.png", image),
             ("prompt.txt", prompt), ("output.json", output_bytes), ("package.json", package_bytes), ("generation.json", generation_bytes)]}
         hashes = {name: write(name, data) for name, data in artifacts.items()}
-        click("generation-batch.approve"); click("storyboard.sketch.inspect." + moment)
+        click("generation-batch.approve")
+        interactions.append({"kind": "context-menu", "id": "storyboard.sketch.inspect." + moment, "item": "Inspect sketch",
+                             "path": ["Inspect sketch"], "closed": True})
         state("automatic Storyboard sketch through actual tools", {"shotID": "shot", "momentID": moment, "assetID": moment,
             "evidencePrefix": prefix, "files": hashes, "itemID": "sketch-item-" + str(index), "requestsBeforeApproval": 0,
             "approvedUnpricedItemIDs": ["sketch-item-" + str(index)], "staleAssignmentError": "The Storyboard changed.",
@@ -291,6 +293,15 @@ class FrameOwnerEvidenceTests(unittest.TestCase):
         rows.insert(result + 1, action)
         self.write_progress(changed)
         self.assertFalse(validate(changed, self.directory, 1))
+
+    def test_sketch_inspection_needs_the_inspect_item_of_the_tile_menu(self):
+        for kind, item in (("context-menu", "Remove image"), ("pointer", None)):
+            changed = copy.deepcopy(self.report)
+            row = next(r for r in changed["nativeEvidence"]["interactions"] if r.get("id") == "storyboard.sketch.inspect.moment-0")
+            row["kind"] = kind
+            row["item"] = item
+            self.write_progress(changed)
+            self.assertFalse(validate(changed, self.directory, 1))
 
     def test_iteration_sources_and_visible_ids_cannot_repeat(self):
         changed = copy.deepcopy(self.report)

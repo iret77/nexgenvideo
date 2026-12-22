@@ -10,6 +10,40 @@ struct StoryboardPlanningSelection: Equatable {
     let timebase: RationalTimebaseV1
     var sketchProblems: [String: String] = [:]
     var sketchesDue = true
+    /// The moment whose tile is selected on the Board; nil for a shot without moments.
+    var momentID: String?
+    /// Moments with an assigned sketch whose image could not be read.
+    var unavailableMoments: Set<String> = []
+    /// Projects without the sketch pass attach sketches before Storyboard approval.
+    var sketchFollowsInStoryboard = false
+}
+
+/// What the inspector says about a moment's sketch. Not made yet is a neutral state; only a real failure is red.
+struct StoryboardSketchStatus: Equatable {
+    let symbol: String
+    let text: String
+    let isProblem: Bool
+
+    var color: Color { isProblem ? AppTheme.Status.errorColor : AppTheme.Text.secondaryColor }
+
+    static func resolve(_ moment: StoryboardTimingV1.Moment, in selection: StoryboardPlanningSelection) -> Self? {
+        if let problem = selection.sketchProblems[moment.id] {
+            return .init(symbol: StoryboardBoardPresentation.unavailableSymbol, text: problem, isProblem: true)
+        }
+        if moment.asset != nil {
+            return selection.unavailableMoments.contains(moment.id)
+                ? .init(symbol: StoryboardBoardPresentation.unavailableSymbol,
+                        text: String(localized: "The sketch image cannot be read. Replace it before approval."), isProblem: true)
+                : nil
+        }
+        guard selection.sketchesDue else {
+            return .init(symbol: StoryboardBoardPresentation.placeholderSymbol,
+                         text: String(localized: "Sketch follows after References"), isProblem: false)
+        }
+        return .init(symbol: StoryboardBoardPresentation.placeholderSymbol, text: selection.sketchFollowsInStoryboard
+            ? String(localized: "No sketch yet. Add it before Storyboard approval.")
+            : String(localized: "No sketch yet. Add it before Shot List approval."), isProblem: false)
+    }
 }
 
 // Framing fields are free text; agents often write tokens such as "wide" or "three_quarter_left".
@@ -34,15 +68,21 @@ struct StoryboardPlanningInspector: View {
                 field("Camera view", FramingDisplay.value(selection.shot.framing.cameraView))
                 field("Composition", selection.shot.framing.composition)
                 if let camera = selection.shot.cameraID { field("Camera", camera) }
-                Text("Sketch moments").fontWeight(AppTheme.FontWeight.semibold)
+                Text("Sketch moments").foregroundStyle(AppTheme.Text.secondaryColor)
+                if selection.shot.moments.isEmpty {
+                    Label("Add a sketch moment before Storyboard approval.", systemImage: StoryboardBoardPresentation.placeholderSymbol)
+                        .foregroundStyle(AppTheme.Text.secondaryColor)
+                }
                 ForEach(Array(selection.shot.moments.enumerated()), id: \.element.id) { index, moment in
-                    field("Moment \(index + 1) · \(seconds(moment.offsetTicks))", moment.intent)
-                    if let problem = selection.sketchProblems[moment.id] {
-                        Label(problem, systemImage: "photo.badge.exclamationmark").foregroundStyle(AppTheme.Status.warningColor)
-                    } else if moment.asset == nil, !selection.sketchesDue {
-                        Label("Sketch follows after References", systemImage: "photo").foregroundStyle(AppTheme.Text.secondaryColor)
-                    } else if moment.asset == nil {
-                        Label("Sketch missing", systemImage: "photo.badge.exclamationmark").foregroundStyle(AppTheme.Status.warningColor)
+                    field("Moment \(index + 1) · \(seconds(moment.offsetTicks))", moment.intent,
+                          selected: moment.id == selection.momentID)
+                    if let status = StoryboardSketchStatus.resolve(moment, in: selection) {
+                        Label {
+                            Text(status.text).foregroundStyle(AppTheme.Text.secondaryColor).fixedSize(horizontal: false, vertical: true)
+                        } icon: {
+                            Image(systemName: status.symbol).foregroundStyle(status.color)
+                        }
+                        .reviewAcceptanceProbe("storyboard.inspector.sketch.\(moment.id)", state: status.isProblem, text: status.text)
                     }
                 }
             }
@@ -53,9 +93,9 @@ struct StoryboardPlanningInspector: View {
         .reviewAcceptanceProbe("storyboard.inspector", text: selection.shot.id)
     }
 
-    private func field(_ title: String, _ value: String) -> some View {
+    private func field(_ title: String, _ value: String, selected: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-            Text(title).foregroundStyle(AppTheme.Text.secondaryColor)
+            Text(title).foregroundStyle(selected ? AppTheme.Text.primaryColor : AppTheme.Text.secondaryColor)
             Text(value).textSelection(.enabled)
         }
         .reviewAcceptanceProbe(StoryboardShotInspector.fieldProbePrefix + title, text: value)
