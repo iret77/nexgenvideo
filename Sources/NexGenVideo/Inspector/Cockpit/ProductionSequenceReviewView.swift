@@ -146,7 +146,7 @@ struct ProductionSequenceReviewView: View {
                                 .textSelection(.enabled)
                             Spacer(minLength: AppTheme.Spacing.sm)
                             VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-                                Button("Open in timeline") { openFinding(finding, snapshot: snapshot) }
+                                Button("Open in timeline", systemImage: "arrow.right") { openFinding(finding, snapshot: snapshot) }
                                     .buttonStyle(InlineActionButtonStyle()).disabled(!available || stale)
                                     .reviewAcceptanceProbe("sequence.finding.open." + finding.id, state: available && !stale)
                                 if finding.severity == .blocking {

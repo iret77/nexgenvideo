@@ -431,7 +431,7 @@ struct InspectorView: View {
     }
 
     private var scopedThreadButton: some View {
-        Button("Revise Object…") {
+        Button("Revise Object…", systemImage: "pencil") {
             guard let task = editor.selectedObjectRevisionTask else { return }
             _ = editor.agentService.stageTask(task)
         }
@@ -493,7 +493,7 @@ struct InspectorView: View {
     }
 
     private func openInProjectLink(_ tab: CockpitTab) -> some View {
-        Button("Open in Project") {
+        Button("Open in Project", systemImage: "arrow.right") {
             editor.revealCockpit(tab)
         }
         .buttonStyle(.capsule(.secondary))
@@ -652,7 +652,7 @@ struct InspectorView: View {
                 .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.medium)
                 .foregroundStyle(AppTheme.Text.secondaryColor)
                 .multilineTextAlignment(.center)
-            Button("Open in Project") {
+            Button("Open in Project", systemImage: "arrow.right") {
                 editor.revealCockpit(target)
             }
             .buttonStyle(.capsule(.secondary))

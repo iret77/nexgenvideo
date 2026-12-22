@@ -110,7 +110,6 @@ class NativeQualificationTests(unittest.TestCase):
             (directory / image).write_bytes(b"\x89PNG\r\n\x1a\n" + b"fixture" * 200)
         draft = "Keep the camera direction."
         reply = [
-            {"kind": "pointer", "id": "agent.transcript.reply"},
             {"kind": "pointer", "id": "agent.composer.input"},
             {"kind": "text", "field": {"id": "agent.composer.input", "actual": draft, "editorText": draft}},
             {"kind": "verified-state", "label": "reply during Treatment", "evidence": {
@@ -129,18 +128,19 @@ class NativeQualificationTests(unittest.TestCase):
         rows = self.storyboard_fixture()
         path = self.root / "production-activity-history-150/production-activity-history.json"
         original = json.loads(path.read_text())
-        for defect in ("target", "editor", "draft", "missing-send", "enabled", "reason", "clipped", "screenshot"):
+        for defect in ("target", "editor", "draft", "missing-send", "enabled", "reason", "clipped", "screenshot", "reply-button"):
             altered = copy.deepcopy(original)
             actions = altered["interactions"]
-            state = actions[3]["evidence"]
+            state = actions[2]["evidence"]
             if defect == "target": state["target"] = "00000000-0000-0000-0000-000000000001"
-            elif defect == "editor": actions[2]["field"]["editorText"] = ""
+            elif defect == "editor": actions[1]["field"]["editorText"] = ""
             elif defect == "draft": state["draft"] = ""
             elif defect == "missing-send": del state["sendEnabled"]
             elif defect == "enabled": state["sendEnabled"] = True
             elif defect == "reason": state["reason"] = ""
-            elif defect == "clipped": actions[4]["ids"].pop()
+            elif defect == "clipped": actions[3]["ids"].pop()
             elif defect == "screenshot": altered["screenshots"].pop(0)
+            elif defect == "reply-button": actions.insert(0, {"kind": "pointer", "id": "agent.transcript.reply"})
             path.write_text(json.dumps(altered))
             with self.subTest(defect=defect):
                 self.assertFalse(validate_case("storyboard", rows, self.root, 1.5)[0])

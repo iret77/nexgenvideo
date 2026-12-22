@@ -274,7 +274,7 @@ struct StoryboardPlanningView: View {
                             Button("Duplicate…") { edit(.duplicate, shot: shot, snapshot: snapshot) }.disabled(snapshot.timing.mode == .multicam)
                             Button("Delete shot…", role: .destructive) { deletingShot = shot }
                         }.reviewAcceptanceProbe("storyboard.shot.edit.\(shot.id)").disabled(!canAttachSketch)
-                        Button("Open in Animatic") { playback.seek(to: shot.startTicks); playback.cameraID = shot.cameraID; animatic = true }
+                        Button("Open in Animatic", systemImage: "arrow.right") { playback.seek(to: shot.startTicks); playback.cameraID = shot.cameraID; animatic = true }
                             .buttonStyle(InlineActionButtonStyle())
                             .reviewAcceptanceProbe("storyboard.animatic.\(shot.id)")
                     }

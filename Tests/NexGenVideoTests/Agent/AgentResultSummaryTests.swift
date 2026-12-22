@@ -253,4 +253,16 @@ struct AgentResultSummaryTests {
         #expect(missing.isError)
         #expect(ToolHarness.textOf(missing).contains("missing required field 'facts'"))
     }
+
+    @Test("an approval request in the title or a fact is refused; the past tense and stored summaries stay readable")
+    func approvalWordingIsRefused() throws {
+        for refused in [Self.args(["title": "Brief awaiting approval"]),
+                        Self.args(["facts": [Self.fact(["label": "Status", "value": "Approve to continue"])]]),
+                        Self.args(["facts": [Self.fact(["note": "approval pending"])]])] {
+            #expect(throws: ToolError.self) { try AgentResultSummary.parse(refused) }
+        }
+        #expect(try AgentResultSummary.parse(Self.args(["title": "Brief approved"])).title == "Brief approved")
+        let stored = #"{"title":"Awaiting approval","outcome":"needs_review","facts":[{"kind":"note","label":"Brief","value":"Ready","state":"ok"}]}"#
+        #expect(AgentResultSummary.parse(inputJSON: stored)?.title == "Awaiting approval")
+    }
 }

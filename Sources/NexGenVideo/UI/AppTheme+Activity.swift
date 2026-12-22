@@ -1,27 +1,20 @@
 import SwiftUI
 
 extension AppTheme {
-    /// AI activity panel: live phase card, stage stepper, result card and tab bar.
+    /// AI activity panel: live task card, result card, earlier rows and tab bar.
     enum ActivityPanel {
         static let cardPadding: CGFloat = Spacing.lg
         static let cardSpacing: CGFloat = Spacing.lg
         static let cardRadius: CGFloat = Radius.mdLg
         static let cardInset: CGFloat = Spacing.mdLg
         static let liveBorderOpacity: Double = Opacity.shadow
-        static let tintOpacity: Double = Opacity.muted
 
-        static let phaseTileSize: CGFloat = 34
-        static let phaseTileRadius: CGFloat = Radius.smMd
-        static let phaseSymbolSize: CGFloat = FontSize.xl
-
-        static let stageNodeSize: CGFloat = IconSize.sm
-        static let stageOpenNodeSize: CGFloat = IconSize.xs
-        static let stageCheckSize: CGFloat = FontSize.micro
-        static let stageConnectorHeight: CGFloat = BorderWidth.thick
-        static let stageOpenOpacity: Double = Opacity.medium
-        static let stageTrackOpacity: Double = Opacity.muted
-        static let stagePulseDuration: Double = 1.6
-        static let stagePulseScale: CGFloat = 1.45
+        /// The live card's strip of newest images: fixed columns, so a tile keeps its size while the strip fills.
+        static let liveThumbnailColumns = 4
+        static let liveThumbnailSpacing: CGFloat = Spacing.xs
+        static let liveThumbnailAspect: CGFloat = 16.0 / 9.0
+        /// An expanded activity log scrolls inside the live card, so Stop and the input stay in view.
+        static let liveEventsMaxHeight: CGFloat = ComponentSize.agentDecisionMaxHeight
 
         static let outcomeBadgeSize: CGFloat = IconSize.md
         static let outcomeTintOpacity: Double = Opacity.selection

@@ -300,7 +300,7 @@ struct AssetProvenanceSection: View {
     }
 
     private func originalButton(_ referenceID: String, action: @escaping () -> Void) -> some View {
-        Button("Show Original", action: action)
+        Button("Show Original", systemImage: "arrow.right", action: action)
             .buttonStyle(.inlineAction()).disabled(checkingOriginal)
             .background {
                 if WorkspaceUIAcceptance.isRequested {

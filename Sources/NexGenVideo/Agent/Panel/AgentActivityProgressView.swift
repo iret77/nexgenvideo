@@ -93,6 +93,7 @@ struct AgentActivityTiming: Equatable {
 
 struct AgentActivityProgressView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.projectPalette) private var palette
     let timing: AgentActivityTiming
     let completed: Int
     let total: Int
@@ -100,14 +101,20 @@ struct AgentActivityProgressView: View {
     /// Replaces "N of M" where the count names a stage in progress instead of finished units.
     var countLabel: String? = nil
     let events: [AgentActivityEvent]
+    /// Inside the live card the card's padding applies and the log scrolls within its own bound.
+    var inCard = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
             if total > 0 {
+                let count = countLabel ?? "\(completed) of \(total) \(scope)"
                 ProgressView(value: Double(min(completed, total)), total: Double(total))
                     .progressViewStyle(.linear)
-                    .accessibilityLabel(countLabel ?? "\(completed) of \(total) \(scope)")
-                Text(countLabel ?? "\(completed) of \(total) \(scope)")
+                    .tint(palette.accent)
+                    .accessibilityLabel(count)
+                Text(count)
+                    .lineLimit(1)
+                    .reviewAcceptanceProbe("agent.live.stage", text: count)
             }
             SwiftUI.TimelineView(.periodic(from: .now, by: 1)) { context in
                 let unconfirmed = timing.isUnconfirmed(at: context.date)
@@ -118,23 +125,7 @@ struct AgentActivityProgressView: View {
                             .reviewAcceptanceProbe("agent.activity.unconfirmed")
                     }
                     DisclosureSection("Show activity", probe: "agent.activity.disclosure") {
-                        VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-                            Text("Elapsed \(AgentActivityTiming.clock(timing.elapsed(at: context.date)))")
-                            if let lastEventAt = timing.lastEventAt {
-                                Text("Last progress event \(Self.ago(lastEventAt, at: context.date)) ago")
-                            }
-                            if let confirmed = timing.providerConfirmedAt {
-                                Text("Provider reports running · \(Self.ago(confirmed, at: context.date)) ago")
-                            }
-                            ForEach(Array(events.enumerated()), id: \.offset) { _, event in
-                                VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-                                    Text(eventText(event)).fixedSize(horizontal: false, vertical: true)
-                                    if let detail = event.detail {
-                                        DisclosureSection("Show details") { Text(detail).textSelection(.enabled) }
-                                    }
-                                }
-                            }
-                        }
+                        log(at: context.date)
                     }
                 }
                 .monospacedDigit()
@@ -149,8 +140,38 @@ struct AgentActivityProgressView: View {
         }
         .interfaceFont(size: AppTheme.Typography.ui)
         .foregroundStyle(AppTheme.Text.secondaryColor)
-        .padding(.horizontal, AppTheme.Spacing.mdLg)
-        .padding(.bottom, AppTheme.Spacing.sm)
+        .padding(.horizontal, inCard ? AppTheme.Spacing.none : AppTheme.Spacing.mdLg)
+        .padding(.bottom, inCard ? AppTheme.Spacing.none : AppTheme.Spacing.sm)
+    }
+
+    @ViewBuilder private func log(at now: Date) -> some View {
+        if inCard {
+            ScrollView { entries(at: now) }
+                .frame(maxHeight: AppTheme.ActivityPanel.liveEventsMaxHeight)
+        } else {
+            entries(at: now)
+        }
+    }
+
+    private func entries(at now: Date) -> some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+            Text("Elapsed \(AgentActivityTiming.clock(timing.elapsed(at: now)))")
+            if let lastEventAt = timing.lastEventAt {
+                Text("Last progress event \(Self.ago(lastEventAt, at: now)) ago")
+            }
+            if let confirmed = timing.providerConfirmedAt {
+                Text("Provider reports running · \(Self.ago(confirmed, at: now)) ago")
+            }
+            ForEach(Array(events.enumerated()), id: \.offset) { _, event in
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+                    Text(eventText(event)).fixedSize(horizontal: false, vertical: true)
+                    if let detail = event.detail {
+                        DisclosureSection("Show details") { Text(detail).textSelection(.enabled) }
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func eventText(_ event: AgentActivityEvent) -> String {

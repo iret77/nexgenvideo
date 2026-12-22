@@ -64,197 +64,192 @@ struct AgentActivityTabBar: View {
     }
 }
 
-/// One node per runner-emitted stage: done is a filled check, current a pulsing ring, open a dashed circle.
-struct AgentStageStepper: View {
-    @Environment(\.interfaceScale) private var interfaceScale
-    let progress: AgentStageProgress
-    let accent: Color
-    let onAccent: Color
-
-    var body: some View {
-        HStack(spacing: AppTheme.Spacing.none) {
-            ForEach(Array(progress.nodes.enumerated()), id: \.offset) { index, node in
-                if index > 0 {
-                    Rectangle()
-                        .fill(node == .open ? AppTheme.Text.primaryColor.opacity(AppTheme.ActivityPanel.stageTrackOpacity) : accent)
-                        .frame(height: AppTheme.ActivityPanel.stageConnectorHeight)
-                        .frame(maxWidth: .infinity)
-                }
-                nodeView(node)
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(String(localized: "Stage progress"))
-        .accessibilityValue(progress.label)
-    }
-
-    @ViewBuilder private func nodeView(_ node: AgentStageProgress.Node) -> some View {
-        let size = AppTheme.ActivityPanel.stageNodeSize * interfaceScale
-        switch node {
-        case .done:
-            Image(systemName: "checkmark")
-                .interfaceFont(size: AppTheme.ActivityPanel.stageCheckSize, weight: AppTheme.FontWeight.bold)
-                .foregroundStyle(onAccent)
-                .frame(width: size, height: size)
-                .background(Circle().fill(accent))
-        case .current:
-            Circle()
-                .strokeBorder(accent, lineWidth: AppTheme.BorderWidth.thick)
-                .background(Circle().fill(AppTheme.Background.surfaceColor))
-                .frame(width: size, height: size)
-                .background(AgentStagePulse(color: accent))
-        case .open:
-            let openSize = AppTheme.ActivityPanel.stageOpenNodeSize * interfaceScale
-            Circle()
-                .strokeBorder(AppTheme.Text.primaryColor.opacity(AppTheme.ActivityPanel.stageOpenOpacity),
-                    style: StrokeStyle(lineWidth: AppTheme.BorderWidth.medium, dash: AppTheme.Border.shortDash))
-                .frame(width: openSize, height: openSize)
-        }
-    }
+/// How the live card stops its task: the action's name, whether a stop is already requested, and what it keeps.
+struct AgentLiveStop {
+    let label: String
+    let isStopping: Bool
+    let help: String
+    let action: () -> Void
 }
 
-/// The expanding ring around the current stage; absent under Reduce Motion.
-private struct AgentStagePulse: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let color: Color
-    @State private var expanded = false
-
-    var body: some View {
-        Circle()
-            .stroke(color, lineWidth: AppTheme.BorderWidth.thick)
-            .scaleEffect(expanded ? AppTheme.ActivityPanel.stagePulseScale : 1)
-            .opacity(reduceMotion || expanded ? AppTheme.Opacity.transparent : AppTheme.ActivityPanel.liveBorderOpacity)
-            .onAppear {
-                guard !reduceMotion else { return }
-                withAnimation(.easeOut(duration: AppTheme.ActivityPanel.stagePulseDuration).repeatForever(autoreverses: false)) {
-                    expanded = true
-                }
-            }
-            .accessibilityHidden(true)
-    }
-}
-
-/// Live card of a running pipeline phase. Progress comes only from runner stage boundaries.
-struct AgentPhaseRunCard: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.interfaceScale) private var interfaceScale
-    let phase: String
-    let stageTitle: String
-    let progress: AgentStageProgress?
+/// The one framed card of AI activity: the running task, its newest images, its progress and the way to stop it.
+struct AgentLiveTaskCard<Progress: View>: View {
+    let title: String
+    let detail: String?
+    let thumbnails: [AgentLiveThumbnail]
+    let stop: AgentLiveStop?
+    let hint: String?
     let accent: Color
-    let onAccent: Color
-    /// Nil when no agent runs beside the phase, so there is nothing to stop.
-    let stopLabel: String?
-    let approvalBlocked: Bool
-    let onStop: () -> Void
     let onOpenProduction: (() -> Void)?
+    @ViewBuilder let progress: () -> Progress
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.ActivityPanel.cardSpacing) {
             header
             if let onOpenProduction {
-                Button(action: onOpenProduction) {
-                    Label(String(localized: "Open Production"), systemImage: "arrow.right")
+                Button(String(localized: "Open Production"), systemImage: "arrow.right", action: onOpenProduction)
+                    .buttonStyle(.capsule(.secondary, size: .small))
+                    .reviewAcceptanceProbe("agent.open-production")
+            }
+            if !thumbnails.isEmpty {
+                AgentLiveThumbnailStrip(thumbnails: thumbnails)
+            }
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+                if let detail, !detail.isEmpty {
+                    Text(detail)
+                        .interfaceFont(size: AppTheme.Typography.ui)
+                        .foregroundStyle(AppTheme.Text.secondaryColor)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help(detail)
+                        .reviewAcceptanceProbe("agent.live.detail", text: detail)
                 }
-                .buttonStyle(.capsule(.secondary, size: .small))
-                .reviewAcceptanceProbe("agent.open-production")
+                progress()
             }
-            if let progress {
-                AgentStageStepper(progress: progress, accent: accent, onAccent: onAccent)
-            }
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-                Text(stageTitle)
-                    .interfaceFont(size: AppTheme.Typography.section, weight: AppTheme.FontWeight.semibold)
-                    .foregroundStyle(AppTheme.Text.primaryColor)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .reviewAcceptanceProbe("agent.live.detail", text: stageTitle)
-                if let progress {
-                    Text(progress.label)
-                        .interfaceFont(size: AppTheme.FontSize.sm)
-                        .foregroundStyle(AppTheme.Text.tertiaryColor)
-                        .monospacedDigit()
-                        .reviewAcceptanceProbe("agent.live.stage", text: progress.label)
-                }
-            }
-            .accessibilityElement(children: .combine)
-            if stopLabel != nil {
-                AgentActivityHint(systemImage: "info.circle", text: String(localized: "Keeps running if you stop the agent"))
-            }
-            if approvalBlocked {
-                AgentActivityHint(systemImage: "lock", text: String(localized: "Approval opens when this phase finishes"))
+            if let hint {
+                AgentActivityHint(systemImage: "lock", text: hint)
             }
         }
         .modifier(ActivityCardChrome(fill: AppTheme.Background.raisedColor,
             border: accent.opacity(AppTheme.ActivityPanel.liveBorderOpacity)))
-        .reviewAcceptanceProbe("agent.card.phase")
+        .reviewAcceptanceProbe("agent.card.live")
         .accessibilityElement(children: .contain)
         .accessibilityLabel(String(localized: "Running now"))
-        .onChange(of: stageTitle) { _, title in
+        .onChange(of: title) { _, title in
             AccessibilityNotification.Announcement(title).post()
         }
     }
 
-    // The stop button sits beside the title only while the title fits on one line; otherwise below it.
+    // Stop sits beside the title while both fit on one line; otherwise below it.
     private var header: some View {
         WrapLayout(spacing: AppTheme.Spacing.md, trailingLastItem: true) {
-            HStack(spacing: AppTheme.Spacing.md) {
-                Image(systemName: AgentPhaseSymbol.name(for: phase))
-                    .interfaceFont(size: AppTheme.ActivityPanel.phaseSymbolSize)
-                    .foregroundStyle(accent)
-                    .frame(width: AppTheme.ActivityPanel.phaseTileSize * interfaceScale,
-                           height: AppTheme.ActivityPanel.phaseTileSize * interfaceScale)
-                    .background(RoundedRectangle(cornerRadius: AppTheme.ActivityPanel.phaseTileRadius, style: .continuous)
-                        .fill(accent.opacity(AppTheme.ActivityPanel.tintOpacity)))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-                    Text(PhaseDisplay.label(phase))
-                        .interfaceFont(size: AppTheme.Typography.reading, weight: AppTheme.FontWeight.semibold)
-                        .foregroundStyle(AppTheme.Text.primaryColor)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .reviewAcceptanceProbe("agent.live.title", text: PhaseDisplay.label(phase))
-                    HStack(spacing: AppTheme.Spacing.sm) {
-                        Group {
-                            if reduceMotion {
-                                Image(systemName: "circle.dotted.circle")
-                                    .interfaceFont(size: AppTheme.FontSize.sm, weight: AppTheme.FontWeight.semibold)
-                            } else {
-                                ProgressView().controlSize(.mini)
-                            }
-                        }
-                        .accessibilityHidden(true)
-                        Text("Running")
-                            .interfaceFont(size: AppTheme.FontSize.sm)
-                            .lineLimit(1)
-                            .reviewAcceptanceProbe("agent.live.running", text: String(localized: "Running"))
-                    }
-                    .foregroundStyle(accent)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: AppTheme.Spacing.sm) {
+                PhaseStatusGlyph(state: .running)
+                Text(title)
+                    .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
+                    .foregroundStyle(AppTheme.Text.primaryColor)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help(title)
+                    .reviewAcceptanceProbe("agent.live.title", text: title)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if let stopLabel {
-                stopButton(stopLabel)
-                    .frame(minHeight: AppTheme.ActivityPanel.phaseTileSize * interfaceScale)
+            if let stop {
+                stopButton(stop)
             }
         }
     }
 
-    private func stopButton(_ label: String) -> some View {
-        Button(action: onStop) {
+    private func stopButton(_ stop: AgentLiveStop) -> some View {
+        let label = stop.isStopping ? String(localized: "Stopping…") : stop.label
+        return Button(action: stop.action) {
             Label(label, systemImage: "stop.fill")
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
         }
         .buttonStyle(.capsule(.secondary, size: .small))
+        .disabled(stop.isStopping)
+        .accessibilityLabel(stop.isStopping ? String(localized: "Cancellation requested") : stop.label)
         .accessibilityIdentifier("agent.stop")
         .background {
             if WorkspaceUIAcceptance.isRequested {
-                AppRelaunchClickProbe(identifier: "agent.stop", acceptanceState: true, acceptanceText: label)
+                AppRelaunchClickProbe(identifier: "agent.stop", acceptanceState: !stop.isStopping, acceptanceText: stop.label)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .allowsHitTesting(false)
             }
         }
-        .help("Stops the agent. The phase keeps running.")
+        .help(stop.help)
+    }
+}
+
+/// One tile of the live card's strip: a finished image, or the one still being made.
+enum AgentLiveThumbnail: Identifiable, Equatable {
+    case image(ProductionImage)
+    case loading(String)
+
+    var id: String {
+        switch self {
+        case .image(let image): "image-\(image.id)"
+        case .loading(let id): "loading-\(id)"
+        }
+    }
+
+    /// The newest finished images of a batch in request order, with one loading tile while a request still runs.
+    static func newest(_ images: [ProductionImage], running: String?) -> [Self] {
+        let limit = AppTheme.ActivityPanel.liveThumbnailColumns
+        let loading = running.map { [Self.loading($0)] } ?? []
+        return Array(images.map(Self.image).suffix(limit - loading.count)) + loading
+    }
+}
+
+/// The newest images of the running task on fixed columns, so a tile keeps its size while the strip fills.
+struct AgentLiveThumbnailStrip: View {
+    let thumbnails: [AgentLiveThumbnail]
+
+    var body: some View {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: AppTheme.ActivityPanel.liveThumbnailSpacing),
+            count: AppTheme.ActivityPanel.liveThumbnailColumns)
+        let gallery = thumbnails.compactMap { thumbnail -> ProductionImage? in
+            if case .image(let image) = thumbnail { return image }
+            return nil
+        }
+        LazyVGrid(columns: columns, alignment: .leading, spacing: AppTheme.ActivityPanel.liveThumbnailSpacing) {
+            ForEach(thumbnails) { thumbnail in
+                switch thumbnail {
+                case .image(let image):
+                    ProductionImageThumbnail(image: image, images: gallery, backLabel: String(localized: "AI activity"),
+                        probe: "agent.live.thumbnail.\(image.id)", fitsColumn: true, showsLabel: false)
+                case .loading:
+                    RoundedRectangle(cornerRadius: AppTheme.Radius.sm, style: .continuous)
+                        .fill(AppTheme.Background.raisedColor)
+                        .aspectRatio(AppTheme.ActivityPanel.liveThumbnailAspect, contentMode: .fit)
+                        .overlay { PhaseWorkingIndicator() }
+                        .accessibilityElement()
+                        .accessibilityLabel(String(localized: "Image in progress"))
+                }
+            }
+        }
+        .reviewAcceptanceProbe("agent.live.thumbnails", text: String(thumbnails.count))
+    }
+}
+
+/// A finished result under Earlier: one collapsed row with its state glyph; facts and message behind the disclosure.
+struct AgentEarlierResultRow: View {
+    let result: AgentLastResult
+    let glyph: AgentResultGlyph
+    let toolResults: [String: ToolRunResult]
+    @State private var expanded = false
+    @State private var width: CGFloat?
+
+    var body: some View {
+        DisclosureSection(probe: "agent.earlier.\(result.message.id.uuidString)", isExpanded: $expanded,
+            accessibilityTitle: Text(result.headline)) {
+            if let summary = result.summary {
+                AgentResultFactList(facts: summary.facts, width: width, probePrefix: "agent.earlier.fact")
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+                if let prose = result.prose {
+                    DisclosureSection("Full message") { AgentMessageView(message: prose, toolResults: toolResults) }
+                }
+            } else if let prose = result.prose {
+                AgentMessageView(message: prose, toolResults: toolResults)
+            }
+        } label: {
+            HStack(spacing: AppTheme.Spacing.sm) {
+                Image(systemName: glyph.symbol)
+                    .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
+                    .foregroundStyle(glyph.color)
+                    .accessibilityLabel(glyph.label)
+                Text(result.headline)
+                    .interfaceFont(size: AppTheme.Typography.ui)
+                    .foregroundStyle(AppTheme.Text.secondaryColor)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(result.headline)
+                    .reviewAcceptanceProbe("agent.earlier.title", text: result.headline)
+            }
+        }
+        .modifier(GenerationBatchRuntimeProbe(identifier: "agent.result.\(result.message.id.uuidString)",
+            enabled: WorkspaceUIAcceptance.isRequested))
     }
 }
 
@@ -274,32 +269,26 @@ struct AgentActivityHint: View {
     }
 }
 
-/// An open decision as a first-class state: what needs the user, and one way to get there.
+/// An open decision as a neutral row that links to it; the signal itself stays at the point of work.
 struct AgentDecisionCard: View {
     let prompt: AgentDecisionPrompt
-    /// The card is the panel's live status when nothing else runs.
+    /// The row is the panel's live status when nothing else runs.
     let isLiveStatus: Bool
     let onGoToDecision: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.mdLg) {
-            HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.smMd) {
-                Image(systemName: "exclamationmark.circle.fill")
-                    .interfaceFont(size: AppTheme.Typography.reading)
-                    .foregroundStyle(AppTheme.Status.warningColor)
-                    .accessibilityLabel(String(localized: "Needs you"))
-                VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-                    Text(prompt.title)
-                        .interfaceFont(size: AppTheme.Typography.reading, weight: AppTheme.FontWeight.semibold)
-                        .foregroundStyle(AppTheme.Text.primaryColor)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .reviewAcceptanceProbe(isLiveStatus ? "agent.live.title" : "agent.decision.title", text: prompt.title)
-                    Text(prompt.detail)
-                        .interfaceFont(size: AppTheme.FontSize.sm)
-                        .foregroundStyle(AppTheme.Text.tertiaryColor)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .reviewAcceptanceProbe("agent.decision.detail", text: prompt.detail)
-                }
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+                Text(prompt.title)
+                    .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
+                    .foregroundStyle(AppTheme.Text.primaryColor)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .reviewAcceptanceProbe(isLiveStatus ? "agent.live.title" : "agent.decision.title", text: prompt.title)
+                Text(prompt.detail)
+                    .interfaceFont(size: AppTheme.Typography.ui)
+                    .foregroundStyle(AppTheme.Text.secondaryColor)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .reviewAcceptanceProbe("agent.decision.detail", text: prompt.detail)
             }
             .accessibilityElement(children: .combine)
             Button(action: onGoToDecision) {
@@ -308,17 +297,18 @@ struct AgentDecisionCard: View {
             .buttonStyle(.capsule(.prominent, size: .small))
             .reviewAcceptanceProbe("agent.go-to-decision")
         }
-        .modifier(ActivityCardChrome(fill: AppTheme.Background.raisedColor,
-            border: AppTheme.Status.warningColor.opacity(AppTheme.ActivityPanel.liveBorderOpacity)))
+        .frame(maxWidth: .infinity, alignment: .leading)
         .reviewAcceptanceProbe("agent.card.decision")
         .accessibilityElement(children: .contain)
     }
 }
 
-/// The newest finished result: outcome, checked facts, the next phase, and the prose behind Full message.
+/// The newest finished result: its state, checked facts, the next phase, and the prose behind Full message.
 struct AgentLastResultCard: View {
     @Environment(\.interfaceScale) private var interfaceScale
     let result: AgentLastResult
+    /// The outcome only while it still needs the user; otherwise the done state.
+    let glyph: AgentResultGlyph
     let next: AgentNextPhase?
     let accent: Color
     let toolResults: [String: ToolRunResult]
@@ -352,8 +342,12 @@ struct AgentLastResultCard: View {
                 nextRow(next)
             }
             if let prose = result.prose {
-                DisclosureSection("Full message", probe: "agent.result.full") {
+                if result.summary == nil {
                     AgentMessageView(message: prose, toolResults: toolResults)
+                } else {
+                    DisclosureSection("Full message", probe: "agent.result.full") {
+                        AgentMessageView(message: prose, toolResults: toolResults)
+                    }
                 }
             }
         }
@@ -368,8 +362,7 @@ struct AgentLastResultCard: View {
     }
 
     private var badge: some View {
-        AgentResultOutcomeBadge(glyph: result.summary?.outcome.glyph ?? AgentResultGlyph(symbol: "text.bubble",
-            color: AppTheme.Text.tertiaryColor, label: String(localized: "Message")))
+        AgentResultOutcomeBadge(glyph: glyph)
     }
 
     private var title: some View {
@@ -442,7 +435,8 @@ struct AgentLastResultCard: View {
     private func color(for state: AgentNextPhase.State) -> Color {
         switch state {
         case .running, .inProgress: accent
-        case .needsYou, .needsRevision: AppTheme.Status.warningColor
+        // The signal for the user's turn stays at the point of work; the result card only names the state.
+        case .needsYou, .needsRevision: AppTheme.Text.secondaryColor
         case .failed: AppTheme.Status.errorColor
         }
     }

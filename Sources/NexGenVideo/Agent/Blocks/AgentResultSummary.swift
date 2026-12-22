@@ -99,7 +99,22 @@ struct AgentResultSummary: Equatable, Sendable {
                 note: try fact["note"].map { try text($0, path: "\(path).note", maxLength: maxNoteLength) }
             )
         }
+        if !acceptsStoredText {
+            var texts: [(path: String, text: String)] = [("\(toolName).title", title)]
+            for (index, fact) in facts.enumerated() {
+                let path = "\(toolName).facts[\(index)]"
+                texts += [("\(path).label", fact.label), ("\(path).value", fact.value), ("\(path).note", fact.note ?? "")]
+            }
+            if let wording = texts.first(where: { requestsApproval($0.text) }) {
+                throw ToolError("\(wording.path) asks for an approval. The approval card asks the user; the summary states only the result, e.g. 'Brief drafted', with outcome needs_review.")
+            }
+        }
         return AgentResultSummary(title: title, outcome: outcome, facts: facts)
+    }
+
+    /// Approval wording stays visible after the approval, so only the past tense "approved" may appear.
+    static func requestsApproval(_ text: String) -> Bool {
+        text.range(of: #"\bapprov(?!ed\b)\w*"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     /// Rendering reads the transcript's tool-use JSON; an invalid payload renders nothing.

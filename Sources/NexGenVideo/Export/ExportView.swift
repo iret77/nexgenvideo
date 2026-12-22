@@ -399,7 +399,7 @@ struct ExportView: View {
                         .reviewAcceptanceProbe("export.artwork.remove")
                 }
                 if editor.activePreviewTab != .timeline {
-                    Button("Show film") { editor.selectPreviewTab(id: PreviewTab.timeline.id) }
+                    Button("Show film", systemImage: "arrow.right") { editor.selectPreviewTab(id: PreviewTab.timeline.id) }
                         .reviewAcceptanceProbe("export.artwork.show-film")
                 }
             }

@@ -146,6 +146,22 @@ struct AgentDecisionHistoryTests {
         #expect(service.messages.isEmpty)
     }
 
+    @Test("the activity input answers the newest finished result, else sends a plain message")
+    func composerAnswersNewestResult() throws {
+        let service = AgentService(refreshBackendStatusOnInit: false)
+        service.loadSessions(from: nil)
+        #expect(service.composerTask.replyToMessageID == nil)
+        #expect(service.composerTask.requiresDirection)
+        let first = AgentMessage(role: .assistant, blocks: [.text("Which ending should I use?")])
+        let request = AgentMessage(role: .user, blocks: [.text("Use the quiet one.")])
+        let second = AgentMessage(role: .assistant, blocks: [.text("The quiet ending is set.")])
+        service.messages = [first, request, second]
+        #expect(service.composerTask.replyToMessageID == second.id)
+        #expect(service.composerTask.requiresDirection)
+        #expect(service.stageTask(.init(title: "Generate B-roll", systemImage: "film", prompt: "B-roll")))
+        #expect(service.composerTask.title == "Generate B-roll")
+    }
+
     @Test func oldTasksDecodeWithoutOriginOrReplyMetadata() throws {
         let data = Data(#"{"title":"Revise","systemImage":"pencil","prompt":"Revise this","requiresDirection":true}"#.utf8)
         let task = try JSONDecoder().decode(AgentTask.self, from: data)

@@ -3553,15 +3553,32 @@ final class AgentService {
         return true
     }
 
-    @discardableResult
-    func stageReply(to messageID: UUID) -> Bool {
-        guard messages.contains(where: { $0.id == messageID && $0.role == .assistant }) else { return false }
+    func replyTask(to messageID: UUID) -> PendingFunction? {
+        guard messages.contains(where: { $0.id == messageID && $0.role == .assistant }) else { return nil }
         let title = AgentTranscriptProjection.finishedResults(messages: messages, isStreaming: isStreaming,
             openApprovalID: pendingGateApproval?.id)
             .first { $0.message.id == messageID }?.title ?? String(localized: "Agent message")
-        pendingFunction = PendingFunction(title: String(localized: "Reply to \(title)"), systemImage: "arrowshape.turn.up.left",
+        return PendingFunction(title: String(localized: "Reply to \(title)"), systemImage: "arrowshape.turn.up.left",
             prompt: "Answer the agent's preceding message. Treat the supplied text as an answer, not as a new project-change request. Preserve all phase and spending approval requirements.",
             requiresDirection: true, replyToMessageID: messageID)
+    }
+
+    /// What the activity input sends: the staged task, else an answer to the newest finished result, else a plain message.
+    var composerTask: PendingFunction {
+        if let pendingFunction { return pendingFunction }
+        if let result = AgentTranscriptProjection.lastResult(messages: messages, isStreaming: isStreaming,
+               openApprovalID: pendingGateApproval?.id), let reply = replyTask(to: result.message.id) {
+            return reply
+        }
+        return PendingFunction(title: String(localized: "Message"), systemImage: "text.bubble",
+            prompt: "Answer or carry out the user's message. Preserve all phase and spending approval requirements.",
+            requiresDirection: true)
+    }
+
+    @discardableResult
+    func stageReply(to messageID: UUID) -> Bool {
+        guard let reply = replyTask(to: messageID) else { return false }
+        pendingFunction = reply
         editor?.agentPanelVisible = true
         composerWantsFocus = true
         focusInputRequestTick &+= 1

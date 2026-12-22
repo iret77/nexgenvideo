@@ -400,15 +400,16 @@ enum AgentActivityAcceptance {
         guard column("agent.activity").first?.acceptanceText == "selected" else {
             return "The \(state) activity does not show the Activity tab as selected"
         }
-        // Reply to the last result stays reachable without scrolling, below every status block; the full transcript lives in Diagnostics.
-        guard column("agent.transcript.latest").isEmpty else {
-            return "The \(state) activity repeats the transcript's Latest message action"
+        // The input box is the one way to answer, reachable without scrolling below every status block, also while a task runs;
+        // the full transcript lives in Diagnostics.
+        guard column("agent.transcript.latest").isEmpty, column("agent.transcript.reply").isEmpty else {
+            return "The \(state) activity repeats a transcript Latest message or Reply action beside its input"
         }
         var affordances: [(id: String, frame: NSRect)] = []
-        for id in ["agent.transcript.reply"] {
+        for id in ["agent.composer.input"] {
             let probes = column(id)
             guard probes.count == 1, let probe = probes.first else {
-                return "The \(state) activity shows \(probes.count) \(id) actions instead of one"
+                return "The \(state) activity shows \(probes.count) input fields instead of one"
             }
             switch fitted(probe, id) {
             case .success(let frame): affordances.append((id, frame))
@@ -440,8 +441,7 @@ enum AgentActivityAcceptance {
             }
         }
         for part in composerParts {
-            for block in statusBlocks + affordances.map({ (name: $0.id, frame: $0.frame) })
-                where overlaps(part.frame, block.frame) {
+            for block in statusBlocks where overlaps(part.frame, block.frame) {
                 return "The \(state) \(part.id) \(NSStringFromRect(part.frame)) overlaps \(block.name) "
                     + "\(NSStringFromRect(block.frame))"
             }

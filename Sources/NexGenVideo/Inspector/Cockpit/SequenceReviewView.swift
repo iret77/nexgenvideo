@@ -133,7 +133,7 @@ struct SequenceReviewView: View {
                                         .foregroundStyle(AppTheme.Text.secondaryColor)
                                 }
                                 Spacer(minLength: AppTheme.Spacing.none)
-                                Button("Open in timeline") { openFinding(finding, snapshot: snapshot) }
+                                Button("Open in timeline", systemImage: "arrow.right") { openFinding(finding, snapshot: snapshot) }
                                     .buttonStyle(InlineActionButtonStyle()).disabled(!canOpenFinding)
                                     .reviewAcceptanceProbe("sequence.finding.open." + finding.id, state: canOpenFinding)
                                 Button("Remove") { findings.remove(at: index) }

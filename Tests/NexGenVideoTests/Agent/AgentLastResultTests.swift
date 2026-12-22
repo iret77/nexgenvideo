@@ -178,4 +178,32 @@ struct AgentLastResultTests {
         #expect(Self.texts(AgentTranscriptProjection.taskItems(messages: approved, isStreaming: false,
             openApprovalID: nil)) == ["The look is warm."])
     }
+
+    @Test("an answer written beside the approval request stays visible, open or decided")
+    func answerBesideApprovalIsKept() throws {
+        let pending = #"{"status":"approval_pending","request_id":"one","phase":"production_design","new_request":true}"#
+        let question = AgentMessage(role: .user, blocks: [.text("Is the look warm?")])
+        let answer = AgentMessage(role: .assistant, blocks: [.text("The look is warm."),
+            .toolUse(id: "gate", name: "mcp__nexgen__approve_gate", inputJSON: #"{"phase":"production_design"}"#)])
+        let request = AgentMessage(role: .user, blocks: [.toolResult(toolUseId: "gate", content: [.text(pending)], isError: false)])
+        for open in ["one", nil] as [String?] {
+            let shown = try #require(AgentTranscriptProjection.lastResult(messages: [question, answer, request],
+                isStreaming: false, openApprovalID: open))
+            #expect(shown.prose?.blocks == [.text("The look is warm.")])
+        }
+        let order = Self.workOrder("Continue", phase: "production_design")
+        #expect(AgentTranscriptProjection.lastResult(messages: [order, answer, request], isStreaming: false,
+            openApprovalID: "one") == nil)
+    }
+
+    @Test("a message without a title of its own is listed by its first line")
+    func headlineOfPlainMessage() throws {
+        let answer = AgentMessage(role: .assistant, blocks: [.text("## Ending\nThe quiet ending fits the last chorus.")])
+        let plain = try #require(AgentTranscriptProjection.lastResult(messages: [answer], isStreaming: false))
+        #expect(plain.title == "Agent message")
+        #expect(plain.headline == "Ending")
+        let ordered = try #require(AgentTranscriptProjection.lastResult(
+            messages: [Self.workOrder("Draft brief", phase: "brief"), answer], isStreaming: false))
+        #expect(ordered.headline == "Draft brief")
+    }
 }
