@@ -224,14 +224,13 @@ public enum ShotPlanningPromotionValidatorV1 {
         }
     }
 
-    /// Images an entity lists that belong to another entity: another's sheet, or, for an entity with sheets of its own (as
-    /// every identity variant has), another's reference image. Its own sheets never count.
+    /// Images an entity lists that another Bible entity also lists, as a sheet or reference image. Its own sheets never count.
     static func inheritedImages(of id: String, bible: Bible) -> Set<String> {
         let canon = ContinuityCanonV1(bible: bible)
         let own = canon.sheets(of: id)
         let others = (bible.characters.map(\.id) + bible.ensembles.map(\.id) + bible.props.map(\.id) + bible.locations.map(\.id))
             .filter { $0 != id }
-        let foreign = others.flatMap { Array(canon.sheets(of: $0).values) + (own.isEmpty ? [] : canon.referenceImages(of: $0)) }
+        let foreign = others.flatMap { Array(canon.sheets(of: $0).values) + canon.referenceImages(of: $0) }
         return Set(foreign).subtracting(own.values)
     }
 
