@@ -239,7 +239,7 @@ struct StoryPanelView: View {
         Self.add(&rows, "Audience", brief.targetAudience)
         rows.append(.editableMenu("Aspect", $drafts.editedAspect, Self.aspectRatioOptions))
         Self.add(&rows, "Length", BriefPresentation.choice(brief.lengthMode))
-        Self.add(&rows, "Cut handles", brief.cutHandlesMode.map(BriefPresentation.choice))
+        Self.add(&rows, "Extra footage", brief.cutHandlesMode.map(BriefPresentation.choice))
         return rows
     }
 

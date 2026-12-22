@@ -34,6 +34,8 @@ struct ClaudeCodeLaunchConfig: Sendable, Equatable {
     var appSessionId: UUID?
     /// The subprocess lifetime that owns suspension and retry state for its MCP calls.
     var runtimeGenerationId: UUID?
+    /// The installed CLI version (`claude --version`); gates flags older versions reject.
+    var cliVersion: String?
 
     init(
         workingDirectory: URL,
@@ -47,7 +49,8 @@ struct ClaudeCodeLaunchConfig: Sendable, Equatable {
         sessionId: String? = nil,
         resumeSessionId: String? = nil,
         appSessionId: UUID? = nil,
-        runtimeGenerationId: UUID? = nil
+        runtimeGenerationId: UUID? = nil,
+        cliVersion: String? = nil
     ) {
         self.workingDirectory = workingDirectory
         self.pluginDirectories = pluginDirectories
@@ -61,10 +64,19 @@ struct ClaudeCodeLaunchConfig: Sendable, Equatable {
         self.resumeSessionId = resumeSessionId
         self.appSessionId = appSessionId
         self.runtimeGenerationId = runtimeGenerationId
+        self.cliVersion = cliVersion
     }
 }
 
 enum ClaudeCodeLaunch {
+    /// `--system-prompt-snapshot` first shipped in Claude Code 2.1.267; older versions reject the flag.
+    static let systemPromptSnapshotMinimumVersion = [2, 1, 267]
+
+    static func supportsSystemPromptSnapshot(version: String?) -> Bool {
+        guard let parts = version?.split(separator: ".").map({ Int($0) }), !parts.isEmpty else { return false }
+        let numbers = parts.compactMap { $0 }
+        return numbers.count == parts.count && !numbers.lexicographicallyPrecedes(systemPromptSnapshotMinimumVersion)
+    }
 
     /// Inline MCP config (passed via --mcp-config). Always registers the local `nexgen` HTTP server;
     /// merges in any external plugin-contributed servers so both survive `--strict-mcp-config`.
@@ -138,6 +150,11 @@ enum ClaudeCodeLaunch {
         if let append = cfg.appendSystemPrompt, !append.isEmpty {
             args.append("--append-system-prompt")
             args.append(append)
+        }
+        // A resumed chat otherwise reuses the prompt recorded at its start: an older manual, phase or language.
+        if supportsSystemPromptSnapshot(version: cfg.cliVersion) {
+            args.append("--system-prompt-snapshot")
+            args.append("off")
         }
         if let resume = cfg.resumeSessionId {
             args.append("--resume")

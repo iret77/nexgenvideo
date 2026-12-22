@@ -115,6 +115,11 @@ struct AgentDecisionHistoryView: View {
                 : answer.reason.map(DecisionHistoryProjection.words))
     }
 
+    /// The tooltips keep the answer as recorded, so paths and identifiers stay readable there.
+    nonisolated static func recordedValue(_ answer: DecisionHistoryProjection.Answer) -> String {
+        (answer.recordedValues ?? answer.values).joined(separator: ", ")
+    }
+
     private func factColumns(_ answers: [DecisionHistoryProjection.Answer]) -> AgentResultFactColumns {
         .init(facts: answers.filter { !$0.values.isEmpty || $0.userText != nil }.map(fact), scale: scale)
     }
@@ -123,7 +128,7 @@ struct AgentDecisionHistoryView: View {
                                          columns: AgentResultFactColumns) -> some View {
         if !answer.values.isEmpty || answer.userText != nil {
             AgentResultFactRow(fact: fact(answer), columns: columns, stacked: columns.stacks(width: width),
-                probe: "agent.decision.answer.\(answer.id)")
+                probe: "agent.decision.answer.\(answer.id)", recordedLabel: answer.label, recordedValue: Self.recordedValue(answer))
             if let detail = answer.recordedDetail, detail != answer.value {
                 DisclosureSection("Recorded answer") { Text(detail).textSelection(.enabled) }
             }

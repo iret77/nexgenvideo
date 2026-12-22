@@ -83,6 +83,9 @@ struct AgentResultFactRow: View {
     let columns: AgentResultFactColumns
     let stacked: Bool
     let probe: String
+    /// The recorded wording for the tooltips when the row shows a reworded label or value.
+    var recordedLabel: String? = nil
+    var recordedValue: String? = nil
     @State private var measuredWidth: CGFloat?
 
     private var usesStackedLayout: Bool {
@@ -113,7 +116,7 @@ struct AgentResultFactRow: View {
         .interfaceFont(size: AppTheme.FontSize.sm)
         .frame(maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { measuredWidth = $0 }
-        .help([fact.label, fact.value, fact.note].compactMap { $0 }.joined(separator: " · "))
+        .help([recordedLabel ?? fact.label, recordedValue ?? fact.value, fact.note].compactMap { $0 }.joined(separator: " · "))
         .reviewAcceptanceProbe(probe, text: fact.displayLabel)
         .accessibilityElement(children: .combine)
     }
@@ -123,7 +126,7 @@ struct AgentResultFactRow: View {
             .foregroundStyle(AppTheme.Text.tertiaryColor)
             .lineLimit(usesStackedLayout ? 3 : 1)
             .fixedSize(horizontal: !usesStackedLayout, vertical: true)
-            .help(fact.label)
+            .help(recordedLabel ?? fact.label)
             .reviewAcceptanceProbe("\(probe).label", text: fact.displayLabel)
     }
 
@@ -171,7 +174,7 @@ struct AgentResultFactRow: View {
                 .padding(.vertical, AppTheme.Spacing.xxs)
                 .background(RoundedRectangle(cornerRadius: AppTheme.Radius.xsSm, style: .continuous)
                     .fill(AppTheme.Text.primaryColor.opacity(AppTheme.ActivityPanel.factValueFill)))
-                .help(fact.value)
+                .help(recordedValue ?? fact.value)
         } else {
             Text(fact.displayValue)
                 .foregroundStyle(AppTheme.Text.primaryColor)
@@ -179,7 +182,7 @@ struct AgentResultFactRow: View {
                 .truncationMode(.middle)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
-                .help(fact.value)
+                .help(recordedValue ?? fact.value)
         }
     }
 }

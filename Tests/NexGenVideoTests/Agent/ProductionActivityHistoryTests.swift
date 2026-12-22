@@ -103,6 +103,40 @@ struct ProductionActivityHistoryTests {
         }
     }
 
+    @MainActor
+    @Test("An ordinary question with the section ID scope is kept; only the model choice scope is omitted")
+    func scopeSectionIDs() throws {
+        let dialog = try AgentDialog.parse(["title": "Story", "sections": [
+            ["id": "scope", "label": "Which part of the song should the story cover?", "type": "choices",
+             "options": [["id": "chorus", "label": "Chorus"], ["id": "whole", "label": "Whole song"]]],
+        ]])
+        let response = AgentService.dialogResponse(from: dialog,
+            result: .init(selectedLabels: ["scope": ["Chorus"]], toggles: [:], direction: ""), phase: "brief")
+        let ordinary = AgentMessage(role: .user, blocks: [], userPresentation: response.presentation)
+        let model = decision([.init(label: "Video model", values: ["Model A"], questionKey: "video"),
+            .init(label: "Use", values: ["For the whole project"], questionKey: ProjectModelChoicePlan.scopeSection)], scope: "project")
+        let answers = DecisionHistoryProjection(messages: [ordinary, model]).answers
+        #expect(answers.map(\.label) == ["Which part of the song should the story cover?", "Video model"])
+        #expect(answers.first?.values == ["Chorus"])
+    }
+
+    @Test("A single written answer without a phase is quoted once; the tooltip keeps the recorded value")
+    func legacyWrittenAnswerAndRecordedTooltip() throws {
+        let written = AgentMessage(role: .user, blocks: [], userPresentation: .init(choiceRecord: .init(
+            selections: [.init(label: "Ending", values: ["A quiet ending"], questionKey: "ending", subject: "dialog:story",
+                userText: "A quiet ending ")], attachmentNames: [], confirmed: false, dialogTitle: "Story"),
+            typedText: "A quiet ending"))
+        let legacy = try #require(DecisionHistoryProjection(messages: [written]).answers.first)
+        #expect(legacy.phase == nil)
+        #expect(legacy.userText == "A quiet ending")
+
+        let recorded = decision([.init(label: "Reference", values: ["materials/hero_look.png"], questionKey: "reference"),
+            .init(label: "Ending", values: ["keep_original_ending"], questionKey: "ending")])
+        let answers = DecisionHistoryProjection(messages: [recorded]).answers
+        #expect(answers.map(\.value) == ["Attached material", "keep original ending"])
+        #expect(answers.map { AgentDecisionHistoryView.recordedValue($0) } == ["materials/hero_look.png", "keep_original_ending"])
+    }
+
     @Test("Old choice records decode without context and only host task titles are omitted")
     func legacyRecords() throws {
         let legacy = try JSONDecoder().decode(AgentChoiceRecord.self,
