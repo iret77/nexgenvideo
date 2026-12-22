@@ -83,8 +83,7 @@ struct GenerationBatchCard: View {
             GenerationApprovalCard(
                 title: [GenerationApprovalPresentation.actionLabel(packages: batch.payload.items.map(\.package)),
                     batch.payload.phase.map(PhaseDisplay.label)].compactMap { $0 }.joined(separator: " · "),
-                subtitle: compact ? (batch.totalEUR.map { "Estimated total: " + GenerationPackageReviewView.euro($0) }
-                    ?? "Cost unknown · Provider charges apply") : nil,
+                subtitle: compact ? Self.compactSubtitle(projection, totalEUR: batch.totalEUR) : nil,
                 reviewLabel: "Show all \(projection.itemCount) requests",
                 fillsMaximumHeight: !compact && projection.itemCount > 1,
                 identifier: "generation-batch",
@@ -117,17 +116,27 @@ struct GenerationBatchCard: View {
         }
     }
 
-    private func requestSummary(_ projection: GenerationBatchReviewProjection) -> String? {
-        let output = projection.commonOutputCount.map {
-            $0 == 1 ? String(localized: "1 output each") : String(localized: "\($0) outputs each")
-        }
-        let route = projection.routes.first.map { route -> String in
+    /// The compact card drops its request rows, so model, provider and cost stay in its one subtitle line.
+    static func compactSubtitle(_ projection: GenerationBatchReviewProjection, totalEUR: Double?) -> String {
+        let cost = totalEUR.map { "Estimated total: " + GenerationPackageReviewView.euro($0) } ?? "Cost unknown · Provider charges apply"
+        return [routeSummary(projection), cost].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private static func routeSummary(_ projection: GenerationBatchReviewProjection) -> String? {
+        projection.routes.first.map { route -> String in
             let differing = projection.itemCount - route.count
             guard differing > 0 else { return route.label }
             return "\(route.count) × \(route.label) · " + (differing == 1
                 ? String(localized: "1 route differs")
                 : String(localized: "\(differing) routes differ"))
         }
+    }
+
+    private func requestSummary(_ projection: GenerationBatchReviewProjection) -> String? {
+        let output = projection.commonOutputCount.map {
+            $0 == 1 ? String(localized: "1 output each") : String(localized: "\($0) outputs each")
+        }
+        let route = Self.routeSummary(projection)
         let destination = projection.commonDestinationLabel.map { String(localized: "Results: \($0)") }
         let values = [route, output, destination].compactMap { $0 }
         return values.isEmpty ? nil : values.joined(separator: " · ")

@@ -999,7 +999,7 @@ final class PipelineAgentHarness {
                     throw ToolError("A Storyboard already exists. Show its current native workspace and request its approval once this workflow's Storyboard requirements are met. Revise it only from an explicit user instruction.")
                 }
                 try Self.guardStoryboardDecision(dialog, hasStoryboard: false,
-                    creationPath: storyboardCreationPath, inputReceived: storyboardInputReceived)
+                    creationPath: try effectiveStoryboardCreationPath(dataRoot: dataRoot), inputReceived: storyboardInputReceived)
                 return
             }
             let hasStoryboard = try StoryboardStore.load(
@@ -1009,7 +1009,7 @@ final class PipelineAgentHarness {
             try Self.guardStoryboardDecision(
                 dialog,
                 hasStoryboard: hasStoryboard,
-                creationPath: storyboardCreationPath,
+                creationPath: try effectiveStoryboardCreationPath(dataRoot: dataRoot),
                 inputReceived: storyboardInputReceived
             )
         default:
@@ -1034,6 +1034,22 @@ final class PipelineAgentHarness {
             }
         }
         return variants == nil ? nil : .agentProposal
+    }
+
+    /// The answered Storyboard mode survives a relaunch, so a saved sequences card can still be sent.
+    private func effectiveStoryboardCreationPath(dataRoot: URL) throws -> StoryboardCreationPath? {
+        if let storyboardCreationPath { return storyboardCreationPath }
+        return Self.storyboardCreationPath(answers: try PhaseDecisionLedger.current(phase: "storyboard", dataRoot: dataRoot))
+    }
+
+    static func storyboardCreationPath(answers: [PhaseDecisionLedger.Answer]) -> StoryboardCreationPath? {
+        guard let answer = answers.first(where: { $0.sectionID == "storyboard_mode" }) else { return nil }
+        switch answer.selectedOptionIDs {
+        case ["agent_created"]: return .agentCreated
+        case ["user_supplied"]: return .userSupplied
+        case []: return answer.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : .custom
+        default: return nil
+        }
     }
 
     /// Keeps a clarification answer with its open production phase.
@@ -1103,7 +1119,8 @@ final class PipelineAgentHarness {
             storyboardInputReceived = false
         case .storyboardInput:
             try Self.validateStoryboardInputDialog(dialog)
-            let sequences = dialog.sections.first.flatMap { result.customValues[$0.id] } ?? ""
+            // Cards saved by Build 180 carry the sequences in their single text field.
+            let sequences = dialog.sections.isEmpty ? result.direction : dialog.sections.first.flatMap { result.customValues[$0.id] } ?? ""
             guard !sequences.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw ToolError("Paste the Storyboard sequences before continuing.")
             }
@@ -1250,6 +1267,8 @@ final class PipelineAgentHarness {
     }
 
     static func validateStoryboardInputDialog(_ dialog: AgentDialog) throws {
+        if dialog.workflowDecision == .storyboardInput, dialog.fileIntake == nil, dialog.sections.isEmpty,
+           dialog.textField?.multiline == true { return }
         guard dialog.workflowDecision == .storyboardInput,
               dialog.fileIntake == nil,
               dialog.sections.count == 1,

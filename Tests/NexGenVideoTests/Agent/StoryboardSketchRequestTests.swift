@@ -269,6 +269,65 @@ struct StoryboardSketchRequestTests {
         }
     }
 
+    @Test func anOutputServesOnlyTheMomentAndStoryActionsItWasGeneratedFor() throws {
+        func selection(_ moment: String, actions: String?) -> PipelineStoryboardSketchGeneration.CompileSelection {
+            let reference = CanonicalArtifactReferenceV1(id: moment, role: "test", path: "script/v1.v1.json", sha256: String(repeating: "b", count: 64))
+            return .init(schema: "storyboard-sketch-compilation/v1", projectKey: "demo",
+                workflow: HostWorkflowKey(packID: nil, packVersion: nil, projectSchema: "core/1", manifestSchema: "test",
+                    contractID: "core.production.v2", engineContract: 12),
+                shotID: "shot", momentID: moment, intentSHA256: "same", framingSHA256: "same", script: reference, compiled: reference,
+                modelID: "m", modelSource: .project, references: [], predecessorMomentIDs: [], actionsSHA256: actions)
+        }
+        try PipelineStoryboardSketchGeneration.requireSameMoment(selection("a", actions: "run"), selection("a", actions: "run"))
+        #expect(throws: GateBlocked.self) {
+            try PipelineStoryboardSketchGeneration.requireSameMoment(selection("a", actions: "run"), selection("b", actions: "run"))
+        }
+        #expect(throws: GateBlocked.self) {
+            try PipelineStoryboardSketchGeneration.requireSameMoment(selection("a", actions: "run"), selection("a", actions: "hide"))
+        }
+        // Recorded before compilations carried the story steps: the moment still has to match.
+        try PipelineStoryboardSketchGeneration.requireSameMoment(selection("a", actions: nil), selection("a", actions: "run"))
+    }
+
+    @Test func aSketchReopensWhenOnlyTheHolderOfItsPropChanges() throws {
+        let image = CanonicalArtifactReferenceV1(id: "sketch", role: "core.storyboard-sketch", path: "storyboard/sketches/carry.png",
+            sha256: String(repeating: "c", count: 64))
+        let moment = StoryboardTimingV1.Moment(id: "carry", offsetTicks: 0, intent: "Cleo walks away with the letter")
+        func row(holder: String) -> ContinuityRowV1 {
+            .init(targetID: "carry", shows: [.init(kind: .character, entityID: "cleo"), .init(kind: .character, entityID: "rex"),
+                .init(kind: .prop, entityID: "letter", holderEntityID: holder, holding: .held)])
+        }
+        let cleo = try PipelineStoryboardSketchAssignments.shownSHA256(row(holder: "cleo"))
+        let rex = try PipelineStoryboardSketchAssignments.shownSHA256(row(holder: "rex"))
+        func entry(shown: String?) -> PipelineStoryboardSketchAssignments.Entry {
+            .init(shotID: "shot", momentID: "carry", asset: .init(image: image, proof: image), replacedProofSHA256: nil,
+                actionsSHA256: "actions", shownSHA256: shown)
+        }
+        #expect(PipelineStoryboardSketchAssignments.stands(entry(shown: cleo), moment: moment, actionsSHA256: "actions", shownSHA256: cleo))
+        #expect(!PipelineStoryboardSketchAssignments.stands(entry(shown: cleo), moment: moment, actionsSHA256: "actions", shownSHA256: rex))
+        // Assigned before the row was recorded: only text, framing and story steps decide.
+        #expect(PipelineStoryboardSketchAssignments.stands(entry(shown: nil), moment: moment, actionsSHA256: "actions", shownSHA256: rex))
+    }
+
+    @Test func aSketchReopensWhenAnAnchorItReferencedChanged() throws {
+        let bible = try bible()
+        let root = try project(["bible/characters/rex-front.png"])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sheet = root.appendingPathComponent("bible/characters/rex-front.png")
+        let rex = FrameReferenceBindingV1(path: "bible/characters/rex-front.png", sha256: try FileDigest.sha256(of: sheet), role: "character",
+            entityID: "rex", viewID: "front", purpose: "match", requirementIDs: ["Rex"], isRequired: false, priority: 0)
+        let earlier = FrameReferenceBindingV1(path: "storyboard/sketches/missing.png", sha256: String(repeating: "d", count: 64),
+            role: StoryboardSketchReferences.previousSketchRole, entityID: "hand-over", viewID: "", purpose: "keep",
+            requirementIDs: ["Previous sketch, shot 1"], isRequired: false, priority: 2)
+        #expect(PipelineStoryboardSketchAssignments.anchorsCurrent([rex, earlier], bible: bible, dataRoot: root))
+        #expect(!PipelineStoryboardSketchAssignments.anchorsCurrent([rex], bible: nil, dataRoot: root))
+        let moved = FrameReferenceBindingV1(path: rex.path, sha256: rex.sha256, role: "character", entityID: "cleo", viewID: "front",
+            purpose: "match", requirementIDs: ["Cleo"], isRequired: false, priority: 0)
+        #expect(!PipelineStoryboardSketchAssignments.anchorsCurrent([moved], bible: bible, dataRoot: root))
+        try ProductionPlanningAcceptanceFixture.imageBytes(index: 1).write(to: sheet)
+        #expect(!PipelineStoryboardSketchAssignments.anchorsCurrent([rex], bible: bible, dataRoot: root))
+    }
+
     // MARK: - Model
 
     private func catalog() throws -> ModelCatalog {
@@ -285,13 +344,30 @@ struct StoryboardSketchRequestTests {
 
     @Test func referencesUseTheReferenceEndpointOfTheChosenModelOnly() throws {
         let catalog = try catalog(), index = index(catalog)
-        let variant = PipelineStoryboardSketchModel.variant(of: "fal-ai/nano-banana-2", references: true, index: index, catalog: catalog)
+        let variant = PipelineStoryboardSketchModel.variant(of: "fal-ai/nano-banana-2", references: true, index: index, catalog: catalog, isEnabled: { _ in true })
         #expect(variant?.id == "fal-ai/nano-banana-2/edit")
-        let back = PipelineStoryboardSketchModel.variant(of: "fal-ai/nano-banana-2/edit", references: false, index: index, catalog: catalog)
+        let back = PipelineStoryboardSketchModel.variant(of: "fal-ai/nano-banana-2/edit", references: false, index: index, catalog: catalog, isEnabled: { _ in true })
         #expect(back?.id == "fal-ai/nano-banana-2")
-        let none = PipelineStoryboardSketchModel.variant(of: "fal-ai/flux/schnell", references: true, index: index, catalog: catalog)
+        let none = PipelineStoryboardSketchModel.variant(of: "fal-ai/flux/schnell", references: true, index: index, catalog: catalog, isEnabled: { _ in true })
         #expect(none?.id == "fal-ai/flux/schnell")
         #expect(!PipelineStoryboardSketchModel.isSameModel("fal-ai/nano-banana-pro/edit", "fal-ai/nano-banana-2", index: index))
+    }
+
+    @Test func aDisabledReferenceEndpointIsNotChosenForTheSketch() throws {
+        let catalog = try catalog(), index = index(catalog)
+        let variant = PipelineStoryboardSketchModel.variant(of: "fal-ai/nano-banana-2", references: true, index: index, catalog: catalog,
+            isEnabled: { $0 != "fal-ai/nano-banana-2/edit" })
+        #expect(variant?.id == "fal-ai/nano-banana-2")
+    }
+
+    @Test func withoutAnEditingModelTheChoiceOffersTextToImageModels() throws {
+        let catalog = ModelCatalog()
+        catalog.load(entries: [try #require(FalModelRegistry.model(for: "fal-ai/flux/schnell")?.entry)])
+        catalog.applyDiscovered(FalModelRegistry.liveEntries(availableModelIds: Set(catalog.image.map(\.id))), for: .fal)
+        let state = ModelSetupState(index: index(catalog), choices: ModelSetupChoices(), protectedIDs: [])
+        let offered = PipelineStoryboardSketchModel.offeredChoices(references: true, state: state)
+        #expect(offered?.task == .imageConcept)
+        #expect(offered?.choices.contains("fal-ai/flux/schnell") == true)
     }
 
     @Test func onlyAUserChoiceNamesTheSketchModel() throws {
@@ -315,6 +391,11 @@ struct StoryboardSketchRequestTests {
         #expect(standing() == PipelineStoryboardSketchModel.Choice(modelID: "fal-ai/nano-banana-pro/edit", source: .brief))
         editor.setPreferredModel("fal-ai/nano-banana-2", for: .imageConcept)
         #expect(standing() == PipelineStoryboardSketchModel.Choice(modelID: "fal-ai/nano-banana-2", source: .project))
+        // A preferred editing model that no longer runs gives way to the text-to-image model the user chose instead.
+        editor.setPreferredModel("fal-ai/nano-banana-pro/edit", for: .imageEdit)
+        #expect(standing() == PipelineStoryboardSketchModel.Choice(modelID: "fal-ai/nano-banana-pro/edit", source: .project))
+        #expect(PipelineStoryboardSketchModel.standing(editor: editor, dataRoot: root, references: true, catalog: catalog,
+            isRunnable: { $0 != "fal-ai/nano-banana-pro/edit" }) == PipelineStoryboardSketchModel.Choice(modelID: "fal-ai/nano-banana-2", source: .project))
     }
 
     // MARK: - The tools in Shot List
@@ -465,6 +546,53 @@ struct StoryboardSketchRequestTests {
         try Fixture.imageBytes(index: 1).write(to: image)
         _ = try await PipelineStoryboardEditor.attachImage(from: image, shotID: shot.id, momentID: "moment-1",
             expectedFingerprint: board.fingerprint, editor: editor)
+        await #expect(throws: (any Error).self) { try await item.package.requireCurrentContext(editor: editor) }
+    }
+
+    @Test func aPreparedSketchIsNotSentOnceTheUserChoseThatMomentsImage() async throws {
+        let followUps = HostFollowUps()
+        let context = try await shotListProject(agentService: AgentService(backend: .claudeCode, refreshBackendStatusOnInit: false,
+            embeddedHostFollowUpSender: followUps.send, runtimeReadinessOverride: { nil }))
+        defer { context.document.close() }
+        let editor = context.editor
+        let catalog = ModelCatalog()
+        let entries = FalModelRegistry.liveEntries(availableModelIds: ["fal-ai/nano-banana-2", "fal-ai/nano-banana-2/edit"])
+            .filter { $0.kind == .image }
+        catalog.load(entries: entries)
+        catalog.applyDiscovered(entries, for: .fal)
+        let executor = ToolExecutor(editor: editor,
+            providerActivation: { ProviderActivation(active: [.init(provider: .fal, transport: .api)]) },
+            modelCatalog: catalog, catalogReadiness: { true }, catalogDiscoveryProgress: { .idle }, modelAvailability: ModelAvailabilityGate(),
+            isModelEnabled: { _ in true }, modelSetupChoices: { ModelSetupChoices() },
+            generationQuoteLoader: { _, _ in GenerationPackageFixture.money(0.1) })
+        editor.setPreferredModel("fal-ai/nano-banana-2", for: .imageConcept)
+        let board = try PlanningWriterIO.sketchedStoryboard(dataRoot: context.dataRoot)
+        let shot = try #require(board.timing.shots.first)
+        let compiled = await executor.execute(name: "compile_storyboard_sketch", args: ["shot_id": shot.id, "moment_id": "moment-1",
+            "expected_fingerprint": board.fingerprint])
+        #expect(!compiled.isError, "\(ToolHarness.textOf(compiled))")
+        let value = try #require(try JSONSerialization.jsonObject(with: Data(ToolHarness.textOf(compiled).utf8)) as? [String: Any])
+        let request: [String: Any] = ["prompt": try #require(value["compiledPrompt"]), "compileToken": try #require(value["compileToken"]),
+            "shotId": "none", "storyboardCompileReceipt": try #require(value["storyboardCompileReceipt"]),
+            "aspectRatio": "16:9", "numImages": 1]
+        let prepared = await executor.execute(name: "prepare_generation_batch", args: ["requestID": UUID().uuidString,
+            "items": [["tool": "generate_image", "purpose": "Shot 1, moment 1", "request": request]]])
+        #expect(!prepared.isError, "\(ToolHarness.textOf(prepared))")
+        let item = try #require(editor.generationBatchCoordinator.pending?.payload.items.first)
+        try await item.package.requireCurrentContext(editor: editor)
+        editor.generationBatchCoordinator.decline(editor: editor)
+
+        // A paused or restarted batch checks again before sending; the user's own image wins over the paid request.
+        let image = FileManager.default.temporaryDirectory.appendingPathComponent("sketch-" + UUID().uuidString + ".png")
+        try Fixture.imageBytes(index: 1).write(to: image)
+        defer { try? FileManager.default.removeItem(at: image) }
+        _ = try await PipelineStoryboardEditor.attachImage(from: image, shotID: shot.id, momentID: "moment-1",
+            expectedFingerprint: board.fingerprint, editor: editor)
+        let receipt = try #require(item.package.payload.generationInput.storyboardCompileReceipt)
+        #expect(throws: GateBlocked("The user chose the image of this Storyboard moment. Keep it, or ask the user to replace it in the Storyboard.")) {
+            try PipelineStoryboardSketchGeneration.requireCurrentRequest(path: receipt,
+                plan: item.package.payload.generationInput.frameReferencePlan, editor: editor)
+        }
         await #expect(throws: (any Error).self) { try await item.package.requireCurrentContext(editor: editor) }
     }
 }

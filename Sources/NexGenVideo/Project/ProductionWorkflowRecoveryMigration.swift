@@ -105,7 +105,8 @@ enum ProductionWorkflowRecoveryMigration {
             ? Array(ProductionWorkflowV2.musicvideoPhases.prefix { $0 != "storyboard" }) : ["project_init", "analysis"]
     }
 
-    static func preview(projectURL: URL, sourceRoot: URL? = nil, source: Source, target: Target) throws -> Intent {
+    static func preview(projectURL: URL, sourceRoot: URL? = nil, source: Source, target: Target,
+                        residentContract: (String) -> ResolvedPhaseContract? = { PhaseContractStore.contract(packID: $0) }) throws -> Intent {
         let root = sourceRoot ?? projectURL
         try requireBinding(source, at: root)
         let files = try inventory(root)
@@ -119,7 +120,9 @@ enum ProductionWorkflowRecoveryMigration {
                 || (carriesPlanning && $0 == "pipeline/" + OutputNamespace.relativePath)
                 || (archivesIdentities && isPreparedIdentity($0))
         }
-        let proofs = try carriesPlanning ? planningProofs(source: source, target: target, root: root) : startupProofs(source: source, root: root)
+        let proofs = try carriesPlanning
+            ? planningProofs(source: source, target: target, root: root, residentContract: residentContract)
+            : startupProofs(source: source, root: root)
         let name = projectURL.deletingPathExtension().lastPathComponent
         let namespaceID = UUID().uuidString.lowercased()
         let identity = try encode(PreviewIdentity(namespaceID: namespaceID, projectName: name, source: source, target: target, files: files, savedFiles: saved,
@@ -277,8 +280,10 @@ enum ProductionWorkflowRecoveryMigration {
             let previousLineage = try Data(contentsOf: ProjectLocalFile.resolve(PipelineLayout.lineageFile, dataRoot: root))
             do {
                 let snapshot = try provider(root)
-                guard snapshot.inputFingerprint == original.inputFingerprint,
-                      snapshot.artifactFingerprint == original.artifactFingerprint else {
+                // Project Init records no lineage; reviewed without its pack, it is proven by its gate requirement below.
+                let unrecorded = phase == "project_init" && original.inputFingerprint.isEmpty && original.artifactFingerprint.isEmpty
+                guard unrecorded || (snapshot.inputFingerprint == original.inputFingerprint
+                      && snapshot.artifactFingerprint == original.artifactFingerprint) else {
                     throw MigrationError.changedSource
                 }
                 try PipelineLineageStore.record(phase: phase, snapshot: snapshot, dataRoot: root)
@@ -449,11 +454,14 @@ enum ProductionWorkflowRecoveryMigration {
     }
 
     /// The resident pack may already be the upgrade target; both versions verify these phases identically.
-    private static func planningProofs(source: Source, target: Target, root: URL) throws -> [StartupProof] {
+    private static func planningProofs(source: Source, target: Target, root: URL,
+                                       residentContract: (String) -> ResolvedPhaseContract?) throws -> [StartupProof] {
         guard case .pack(let old) = source, case .pack(let new) = target,
-              let dataRoot = DataRootResolver.dataRoot(of: root),
-              let contract = PhaseContractStore.contract(packID: old.id),
-              let resident = [old, new].first(where: { $0.version == contract.packVersion }) else { return [] }
+              let dataRoot = DataRootResolver.dataRoot(of: root) else { return [] }
+        guard let contract = residentContract(old.id),
+              let resident = [old, new].first(where: { $0.version == contract.packVersion }) else {
+            return try recordedPlanningProofs(source: source, target: target, dataRoot: dataRoot)
+        }
         guard let workflow = try? HostWorkflowKey.resolve(binding: resident, contract: contract) else { return [] }
         let registry = PackCatalog.registry(activePack: old.id)
         let gates = try YAMLArtifactStore(dataRoot: dataRoot).load(Gates.self, at: PipelineLayout.gatesFile)
@@ -470,6 +478,25 @@ enum ProductionWorkflowRecoveryMigration {
                 result.append(.init(phase: phase, gate: gates.get(phase), inputFingerprint: snapshot.inputFingerprint,
                                     artifactFingerprint: snapshot.artifactFingerprint))
             } catch { break }
+        }
+        return result
+    }
+
+    /// Without either pack loaded, the approvals carry the lineage their phases recorded; the target pack verifies
+    /// them after the restart, before any approval is kept.
+    private static func recordedPlanningProofs(source: Source, target: Target, dataRoot: URL) throws -> [StartupProof] {
+        let gates = try YAMLArtifactStore(dataRoot: dataRoot).load(Gates.self, at: PipelineLayout.gatesFile)
+        let lineage = try PipelineLineageStore.loadIfPresent(dataRoot: dataRoot)
+        var result: [StartupProof] = []
+        for phase in retainablePhases(source: source, target: target) {
+            guard gates.get(phase).approved else { break }
+            if phase == "project_init" {
+                result.append(.init(phase: phase, gate: gates.get(phase), inputFingerprint: "", artifactFingerprint: ""))
+                continue
+            }
+            guard lineage?.schema == pipelineLineageSchemaVersion, let entry = lineage?.phases[phase] else { break }
+            result.append(.init(phase: phase, gate: gates.get(phase), inputFingerprint: entry.inputFingerprint,
+                                artifactFingerprint: entry.artifactFingerprint))
         }
         return result
     }

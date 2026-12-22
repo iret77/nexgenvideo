@@ -2335,7 +2335,8 @@ extension ToolExecutor {
             }
         } else if let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
             guard let current = PipelineStoryboardSketchModel.standing(editor: editor, dataRoot: root, references: references,
-                catalog: modelCatalog), PipelineStoryboardSketchModel.isSameModel(current.modelID, modelID, index: index) else {
+                catalog: modelCatalog, isRunnable: { index.isRunnable($0) }),
+                  PipelineStoryboardSketchModel.isSameModel(current.modelID, modelID, index: index) else {
                 throw ToolError("The project's image model changed after this sketch was compiled. Compile the moment again.")
             }
         }

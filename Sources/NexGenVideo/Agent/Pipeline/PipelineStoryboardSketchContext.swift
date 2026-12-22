@@ -472,6 +472,8 @@ enum StoryboardSketchContext {
 
 /// The ordered images a sketch request carries: characters, location, earlier sketches, props.
 enum StoryboardSketchReferences {
+    static let previousSketchRole = "previous sketch"
+
     struct PreviousSketch: Sendable {
         let predecessor: StoryboardSketchContext.Predecessor
         let label: String
@@ -504,7 +506,7 @@ enum StoryboardSketchReferences {
             try anchor(location, purpose: "match this place, its buildings and layout", priority: 1)
         }
         for sketch in previous {
-            add(.init(path: sketch.image.path, sha256: sketch.image.sha256, role: "previous sketch",
+            add(.init(path: sketch.image.path, sha256: sketch.image.sha256, role: previousSketchRole,
                 entityID: sketch.predecessor.momentID, viewID: "",
                 purpose: "keep its props, positions and light, show the new moment",
                 requirementIDs: [sketch.label], isRequired: false, priority: 2))

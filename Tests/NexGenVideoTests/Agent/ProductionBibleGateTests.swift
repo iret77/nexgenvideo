@@ -95,13 +95,19 @@ struct ProductionBibleGateTests {
 
         let moment = try #require(sketched.timing.shots.first?.moments.first)
         #expect(throws: GateBlocked.self) {
-            try PipelineStoryboardSketchAssignments.requireGeneratedReplacement(sketched, momentID: moment.id)
+            try PipelineStoryboardSketchAssignments.requireGeneratedReplacement(sketched, momentID: moment.id, dataRoot: root)
         }
         let image = root.appendingPathComponent(try #require(moment.asset).image.path)
         let bytes = try Data(contentsOf: image)
         try Data("changed".utf8).write(to: image)
         #expect(throws: PipelineStoryboardSketchAssignments.Incomplete.self) {
             try PipelineStoryboardSketchAssignments.requireComplete(dataRoot: root)
+        }
+        // A damaged image the user chose is chosen again by the user, never replaced by a paid sketch.
+        let damaged = try PlanningWriterIO.sketchedStoryboard(dataRoot: root)
+        #expect(damaged.sketchProblems[moment.id] != nil)
+        #expect(throws: GateBlocked.self) {
+            try PipelineStoryboardSketchAssignments.requireGeneratedReplacement(damaged, momentID: moment.id, dataRoot: root)
         }
         try bytes.write(to: image)
         try await Fixture.approve("shotlist", in: context)
