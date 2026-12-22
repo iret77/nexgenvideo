@@ -3699,10 +3699,10 @@ extension WorkspaceUIAcceptance {
                 for (index, shot) in shots.enumerated() {
                     let control = "storyboard.shot.\(shot.id)"
                     let fields: [(String, String)] = [
-                        ("Starts at", index == 0 ? "0.00 s" : "4.00 s"), ("Duration", "4.00 s"),
+                        ("Starts at", index == 0 ? "0:00" : "0:04"), ("Duration", "0:04"),
                         ("Shot scale", "Wide"), ("Camera view", "Frontal"),
                         ("Composition", "Shape centered against an uncluttered pale background."),
-                        ("Moment 1 · 0.00 s", actions[index]),
+                        ("Moment 1 · 0:00", actions[index]),
                     ]
                     guard await revealBoardCard("storyboard.plan.\(shot.id)", in: window),
                           await revealProbe(control, in: window), click(identifier: control, in: window) == nil,

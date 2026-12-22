@@ -68,45 +68,7 @@ struct ProjectSettingsView: View {
     }
 
     private var headerCard: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: AppTheme.Spacing.lg) {
-                waveform
-                headerInfo
-            }
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-                waveform
-                headerInfo
-            }
-        }
-        .padding(AppTheme.Spacing.lg)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: AppTheme.Radius.mdLg).fill(AppTheme.Background.raisedColor))
-        .overlay(
-            RoundedRectangle(cornerRadius: AppTheme.Radius.mdLg)
-                .strokeBorder(AppTheme.Border.subtleColor, lineWidth: AppTheme.BorderWidth.hairline)
-        )
-    }
-
-    @ViewBuilder
-    private var waveform: some View {
-        if let samples = track?.samples, !samples.isEmpty {
-            SongWaveform(samples: samples)
-                .frame(width: AppTheme.ComponentSize.projectWaveform.width * scale,
-                       height: AppTheme.ComponentSize.projectWaveform.height * scale)
-                .background(AppTheme.Background.surfaceColor)
-                .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.sm))
-                .accessibilityLabel("Song waveform")
-        }
-    }
-
-    private var headerInfo: some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
-            Text(projectName)
-                .interfaceFont(size: AppTheme.FontSize.title1, weight: AppTheme.FontWeight.bold)
-                .foregroundStyle(AppTheme.Text.primaryColor)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.isHeader)
+        SongHeaderCard(title: projectName, samples: track?.samples) {
             WrapLayout(spacing: AppTheme.Spacing.sm) {
                 ValueChip(durationText, systemImage: "clock", label: String(localized: "Duration"))
                 if let url = editor.projectURL {
@@ -405,10 +367,118 @@ struct ProjectSettingsView: View {
     }
 }
 
-/// The song's amplitude envelope, drawn in the project's accent.
+/// The song header (docs/UI_UX_CONCEPT.md §10.7): the waveform as the song's thumbnail, its title and the chips.
+/// Project Init shows the waveform beside the title; Brief lays it across the card with its time ruler.
+struct SongHeaderCard<Chips: View, Footer: View>: View {
+    enum Layout { case besideTitle, fullWidth(duration: Double?) }
+
+    let title: String
+    var subtitle: String? = nil
+    let samples: [Float]?
+    var layout: Layout = .besideTitle
+    @ViewBuilder let chips: () -> Chips
+    @ViewBuilder let footer: () -> Footer
+    @Environment(\.interfaceScale) private var scale
+
+    var body: some View {
+        Group {
+            switch layout {
+            case .besideTitle:
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: AppTheme.Spacing.lg) { thumbnail; info }
+                    VStack(alignment: .leading, spacing: AppTheme.Spacing.md) { thumbnail; info }
+                }
+            case .fullWidth(let duration):
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
+                    if let samples, !samples.isEmpty { lane(samples, duration: duration) }
+                    info
+                }
+            }
+        }
+        .padding(AppTheme.Spacing.lg)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: AppTheme.Radius.mdLg).fill(AppTheme.Background.raisedColor))
+        .overlay(
+            RoundedRectangle(cornerRadius: AppTheme.Radius.mdLg)
+                .strokeBorder(AppTheme.Border.subtleColor, lineWidth: AppTheme.BorderWidth.hairline)
+        )
+    }
+
+    @ViewBuilder private var thumbnail: some View {
+        if let samples, !samples.isEmpty {
+            SongWaveform(samples: samples)
+                .frame(width: AppTheme.ComponentSize.projectWaveform.width * scale,
+                       height: AppTheme.ComponentSize.projectWaveform.height * scale)
+                .background(AppTheme.Background.surfaceColor)
+                .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.sm))
+                .accessibilityLabel("Song waveform")
+        }
+    }
+
+    private func lane(_ samples: [Float], duration: Double?) -> some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+            if let duration, duration.isFinite, duration > 0 {
+                GeometryReader { proxy in
+                    AnalysisTimeRuler(scale: AnalysisTimelineScale(duration: duration, viewportWidth: proxy.size.width, zoom: 1),
+                                      height: AppTheme.Layout.rulerHeight * scale, position: 0) { _ in }
+                }
+                .frame(height: AppTheme.Layout.rulerHeight * scale)
+                .accessibilityHidden(true)
+            }
+            SongWaveform(samples: samples)
+                .frame(maxWidth: .infinity)
+                .frame(height: AppTheme.ComponentSize.projectWaveform.height * scale)
+                .background(AppTheme.Background.surfaceColor)
+                .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.sm))
+                .accessibilityLabel("Song waveform")
+        }
+    }
+
+    private var info: some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
+            titleRow
+            chips()
+            footer()
+        }
+    }
+
+    @ViewBuilder private var titleRow: some View {
+        switch layout {
+        case .besideTitle:
+            Text(title)
+                .interfaceFont(size: AppTheme.FontSize.title1, weight: AppTheme.FontWeight.bold)
+                .foregroundStyle(AppTheme.Text.primaryColor)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+        case .fullWidth:
+            HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.sm) {
+                Text(title)
+                    .interfaceFont(size: AppTheme.Typography.section, weight: AppTheme.FontWeight.semibold)
+                    .foregroundStyle(AppTheme.Text.primaryColor)
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                if let subtitle {
+                    Text(subtitle)
+                        .interfaceFont(size: AppTheme.Typography.ui)
+                        .foregroundStyle(AppTheme.Text.tertiaryColor)
+                        .lineLimit(1)
+                }
+            }
+        }
+    }
+}
+
+extension SongHeaderCard where Footer == EmptyView {
+    init(title: String, subtitle: String? = nil, samples: [Float]?, layout: Layout = .besideTitle,
+         @ViewBuilder chips: @escaping () -> Chips) {
+        self.init(title: title, subtitle: subtitle, samples: samples, layout: layout, chips: chips, footer: { EmptyView() })
+    }
+}
+
+/// The song's amplitude envelope in a neutral colour; the accent stays for selection, progress and the primary action.
 private struct SongWaveform: View {
     let samples: [Float]
-    @Environment(\.projectPalette) private var palette
 
     var body: some View {
         Canvas { context, size in
@@ -425,7 +495,7 @@ private struct SongWaveform: View {
                 path.move(to: CGPoint(x: x, y: size.height / 2 - amplitude))
                 path.addLine(to: CGPoint(x: x, y: size.height / 2 + amplitude))
             }
-            context.stroke(path, with: .color(palette.accent), lineWidth: AppTheme.BorderWidth.medium)
+            context.stroke(path, with: .color(AppTheme.Text.secondaryColor), lineWidth: AppTheme.BorderWidth.medium)
         }
     }
 }

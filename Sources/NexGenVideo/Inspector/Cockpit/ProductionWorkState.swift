@@ -21,6 +21,10 @@ enum ProductionCenterContent: Equatable {
     static func showsDock(hasPipeline: Bool, hostDecisionPending: Bool, shownPhaseWorking: Bool = false) -> Bool {
         hostDecisionPending || (hasPipeline && !shownPhaseWorking)
     }
+
+    /// An open question is the step's next action: it sits first, directly below the step header, and the
+    /// step's content follows below it instead of being covered (#1339). Approvals keep their bar below the result.
+    static func dockLeadsContent(_ owner: AgentSurfaceState.DockOwner) -> Bool { owner == .dialog }
 }
 
 /// Whether the one Start production action can run, and what the start state says.

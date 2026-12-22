@@ -36,6 +36,9 @@ extension PipelinePhasePresentation {
         }
     }
 
+    /// A step that waits for the user has no header chip: its question or decision at the point of work says so.
+    var showsHeaderChip: Bool { glyphState != .needsApproval }
+
     /// The state chip beside the shown phase's name.
     var chipText: String {
         switch self {
@@ -83,18 +86,54 @@ extension EditorViewModel {
     }
 }
 
+/// Colour roles of workflow state (#1344). Amber means "your turn" and marks only the phase glyph and the
+/// point of work; red marks a problem; normal pending states stay neutral.
+enum WorkflowTone: Equatable {
+    case accent, accentMuted, track, neutral, success, yourTurn, problem
+
+    func color(accent: Color) -> Color {
+        switch self {
+        case .accent: accent
+        case .accentMuted: accent.opacity(AppTheme.Opacity.balanced)
+        case .track: AppTheme.Background.prominentColor
+        case .neutral: AppTheme.Text.secondaryColor
+        case .success: AppTheme.Status.successColor
+        case .yourTurn: AppTheme.Status.warningColor
+        case .problem: AppTheme.Status.errorColor
+        }
+    }
+}
+
 /// The workflow's position for its sidebar header: "Step N of M", one segment per phase, and the one
 /// state that needs attention.
 struct WorkflowProgressSummary: Equatable {
     enum Attention: Equatable {
         case waitingForYou, aiWorking, complete
 
-        var label: String {
+        /// The word beside "Step N of M". A step that waits for the user shows none: its row says "Answer" or "Review".
+        var label: String? {
             switch self {
-            case .waitingForYou: String(localized: "Waiting for you")
+            case .waitingForYou: nil
             case .aiWorking: String(localized: "AI working")
             case .complete: String(localized: "Complete")
             }
+        }
+
+        var tone: WorkflowTone {
+            switch self {
+            case .waitingForYou: .neutral
+            case .aiWorking: .accent
+            case .complete: .success
+            }
+        }
+    }
+
+    /// A segment shows progress only; the phase row's glyph carries approval and problem states.
+    static func segmentTone(_ state: PhaseStatusGlyph.State) -> WorkflowTone {
+        switch state {
+        case .done, .running: .accent
+        case .current, .needsApproval, .failed: .accentMuted
+        case .notStarted: .track
         }
     }
 
@@ -137,16 +176,16 @@ struct WorkflowProgressHeader: View {
                     .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
                     .foregroundStyle(AppTheme.Text.primaryColor)
                 Spacer(minLength: AppTheme.Spacing.sm)
-                if let attention = summary.attention {
-                    Text(attention.label)
+                if let attention = summary.attention, let label = attention.label {
+                    Text(label)
                         .interfaceFont(size: AppTheme.Typography.metadata, weight: AppTheme.FontWeight.semibold)
-                        .foregroundStyle(color(attention))
+                        .foregroundStyle(attention.tone.color(accent: palette.accent))
                 }
             }
             HStack(spacing: AppTheme.Spacing.xxs) {
                 ForEach(Array(summary.segments.enumerated()), id: \.offset) { _, segment in
                     Capsule()
-                        .fill(color(segment))
+                        .fill(WorkflowProgressSummary.segmentTone(segment).color(accent: palette.accent))
                         .frame(maxWidth: .infinity)
                         .frame(height: AppTheme.ComponentSize.workflowProgressSegmentHeight * scale)
                         .shimmering(active: segment == .running && !reduceMotion)
@@ -155,24 +194,6 @@ struct WorkflowProgressHeader: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(summary.stepText)
             .accessibilityValue(String(localized: "\(summary.approvedCount) of \(summary.total) approved"))
-        }
-    }
-
-    private func color(_ attention: WorkflowProgressSummary.Attention) -> Color {
-        switch attention {
-        case .waitingForYou: AppTheme.Status.warningColor
-        case .aiWorking: palette.accent
-        case .complete: AppTheme.Status.successColor
-        }
-    }
-
-    private func color(_ segment: PhaseStatusGlyph.State) -> Color {
-        switch segment {
-        case .done, .running: palette.accent
-        case .current: palette.accent.opacity(AppTheme.Opacity.balanced)
-        case .needsApproval: AppTheme.Status.warningColor
-        case .failed: AppTheme.Status.errorColor
-        case .notStarted: AppTheme.Background.prominentColor
         }
     }
 }

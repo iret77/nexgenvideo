@@ -23,8 +23,8 @@ def translation_fixture(directory, scale=1.0):
     applied = copy.deepcopy(before); applied["tracks"][0]["clips"][0]["textContent"] = "Guten Morgen."
     for name in ("applied", "redo", "reopened", "Caption translation.ngv/project"): put(directory / (name + ".json"), applied)
     args = {"kind": "captions", "changes": [{"clipId": "translate-first", "text": "Guten Morgen."}, {"clipId": "translate-second", "text": "Wir sind bereit."}]}
-    rows = [{"id": "translate-first", "before": "Good morning.", "after": "Guten Morgen.", "timeRange": "0.00–2.00 s"},
-            {"id": "translate-second", "before": "We are ready.", "after": "Wir sind bereit.", "timeRange": "2.50–4.00 s"}]
+    rows = [{"id": "translate-first", "before": "Good morning.", "after": "Guten Morgen.", "timeRange": "0:00–0:02"},
+            {"id": "translate-second", "before": "We are ready.", "after": "Wir sind bereit.", "timeRange": "0:02.50–0:04"}]
     scope = {"projectID": "project", "workingRoot": "file:///fixture/project", "generation": "generation", "timelineSHA256": hashlib.sha256((directory / "before.json").read_bytes()).hexdigest(),
              "kind": "captions", "captionIDs": ["translate-first", "translate-second"], "sources": []}
     actions, requests = [], []

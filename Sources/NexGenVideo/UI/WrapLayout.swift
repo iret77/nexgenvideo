@@ -119,7 +119,7 @@ enum WrapLayoutGeometry {
             x = finiteSum(x, finiteSum(size.width, safeSpacing))
         }
         if trailingLastItem, let availableWidth, width <= availableWidth,
-           origins.count > 1, origins.allSatisfy({ $0.y == 0 }), let lastSize = subviewSizes.last {
+           !origins.isEmpty, origins.allSatisfy({ $0.y == 0 }), let lastSize = subviewSizes.last {
             origins[origins.count - 1].x = availableWidth - lastSize.width
             width = availableWidth
         }
