@@ -275,8 +275,8 @@ struct StoryboardPlanningView: View {
                     .reviewAcceptanceProbe("storyboard.board.content", state: !loading, text: loading ? nil : snapshot.fingerprint)
                 }
                 .onChange(of: selectedSection) { _, index in
-                    guard let index else { return }
-                    let target = StoryboardBoardGroup.id(song?.sections.first { $0.index == index })
+                    guard let index, let target = StoryboardBoardPresentation.scrollTarget(section: index, song: song, groups: groups)
+                    else { return }
                     withAnimation(.easeOut(duration: AppTheme.Anim.quick)) { proxy.scrollTo(target, anchor: .top) }
                 }
             }

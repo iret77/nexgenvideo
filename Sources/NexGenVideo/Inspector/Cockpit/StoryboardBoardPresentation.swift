@@ -85,15 +85,28 @@ enum StoryboardBoardPresentation {
         "Shot \(shotNumber) · \(PackSurfaceFormat.position(seconds))"
     }
 
-    /// Song time of a timeline tick; the bound track starts `offsetTicks` into the timeline.
-    static func songSeconds(_ tick: Int64, timing: StoryboardTimingV1) -> Double {
-        timing.timebase.seconds(for: tick - (timing.audio?.offsetTicks ?? 0))
+    /// Song time of a timeline tick; the bound track starts `offsetTicks` into the timeline. Nil when it does not fit.
+    static func songSeconds(_ tick: Int64, timing: StoryboardTimingV1) -> Double? {
+        let source = tick.subtractingReportingOverflow(timing.audio?.offsetTicks ?? 0)
+        return source.overflow ? nil : timing.timebase.seconds(for: source.partialValue)
     }
 
-    static func section(at seconds: Double, song: StoryboardBoardSong?) -> AnalysisSurfaceData.Section? {
-        guard let song, seconds.isFinite else { return nil }
-        return BeatTimeline.section(atFraction: min(max(seconds / song.duration, 0), 1), duration: song.duration,
-            sections: song.sections)
+    /// The section containing a song time, compared in seconds; the last section also holds the song's end.
+    static func section(at seconds: Double?, song: StoryboardBoardSong?) -> AnalysisSurfaceData.Section? {
+        guard let song, let seconds, seconds.isFinite, seconds >= 0, seconds <= song.duration else { return nil }
+        return song.sections.first {
+            $0.start.isFinite && $0.end.isFinite && $0.start >= 0 && $0.end > $0.start && $0.end <= song.duration
+                && $0.start <= seconds && (seconds < $0.end || (seconds == song.duration && $0.end == song.duration))
+        }
+    }
+
+    /// Where selecting a section scrolls: its own group, else the next group in song order, else the last one before it.
+    static func scrollTarget(section index: Int, song: StoryboardBoardSong?, groups: [StoryboardBoardGroup]) -> String? {
+        guard let section = song?.sections.first(where: { $0.index == index }) else { return nil }
+        let sectioned = groups.filter { $0.section != nil }
+        if let own = sectioned.first(where: { $0.section?.index == index }) { return own.id }
+        if let next = sectioned.first(where: { ($0.section?.start ?? 0) >= section.end }) { return next.id }
+        return sectioned.last(where: { ($0.section?.end ?? 0) <= section.start })?.id ?? groups.first?.id
     }
 
     static func tiles(timing: StoryboardTimingV1, steps: [StoryboardV2.StoryStep], problems: [String: String],
@@ -102,12 +115,15 @@ enum StoryboardBoardPresentation {
             let number = index + 1
             guard !shot.moments.isEmpty else {
                 let seconds = songSeconds(shot.startTicks, timing: timing)
+                    ?? timing.timebase.seconds(for: shot.startTicks)
                 let action = steps.first { $0.id == shot.primaryStepID }?.action ?? ""
                 return [.init(shotID: shot.id, shotNumber: number, momentID: nil, isFirstOfShot: true, title: title(action),
                     meta: meta(shotNumber: number, seconds: seconds), seconds: seconds, sketch: .notMade)]
             }
             return shot.moments.enumerated().map { offset, moment in
-                let seconds = songSeconds(shot.startTicks + moment.offsetTicks, timing: timing)
+                let tick = shot.startTicks.addingReportingOverflow(moment.offsetTicks)
+                let seconds = (tick.overflow ? nil : songSeconds(tick.partialValue, timing: timing))
+                    ?? timing.timebase.seconds(for: shot.startTicks)
                 return .init(shotID: shot.id, shotNumber: number, momentID: moment.id, isFirstOfShot: offset == 0,
                     title: title(moment.intent), meta: meta(shotNumber: number, seconds: seconds), seconds: seconds,
                     sketch: sketch(moment, hasImage: images.contains(moment.id), problem: problems[moment.id]))

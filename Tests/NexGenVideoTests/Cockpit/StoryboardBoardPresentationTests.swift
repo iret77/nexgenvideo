@@ -110,6 +110,33 @@ struct StoryboardBoardPresentationTests {
         #expect(groups.first { $0.id == target }?.tiles.map(\.id) == ["moment-3"])
     }
 
+    @Test func aBandWithoutSketchesScrollsToTheNearestSectionThatHasThem() {
+        func song(_ bounds: [(Double, Double)]) -> StoryboardBoardSong {
+            .init(duration: 30, sections: bounds.enumerated().map { .init(index: $0.offset, start: $0.element.0, end: $0.element.1,
+                label: nil, source: nil) }, waveform: nil)
+        }
+        func groups(_ song: StoryboardBoardSong) -> [StoryboardBoardGroup] {
+            StoryboardBoardPresentation.groups(timing: Self.timing, steps: Self.steps, problems: [:], song: song, images: [])
+        }
+        let gap = song([(0, 8), (8, 9), (9, 18), (18, 30)])
+        #expect(groups(gap).map { $0.section?.index } == [0, 2, 3])
+        #expect(StoryboardBoardPresentation.scrollTarget(section: 1, song: gap, groups: groups(gap)) == groups(gap)[1].id)
+        let tail = song([(0, 8), (8, 18), (18, 25), (25, 30)])
+        #expect(StoryboardBoardPresentation.scrollTarget(section: 3, song: tail, groups: groups(tail)) == groups(tail)[2].id)
+        #expect(StoryboardBoardPresentation.scrollTarget(section: 1, song: tail, groups: groups(tail)) == groups(tail)[1].id)
+    }
+
+    @Test func sectionBoundariesAndTheSongEndAreExact() {
+        let song = StoryboardBoardSong(duration: 100, sections: [
+            .init(index: 0, start: 0, end: 29, label: nil, source: nil), .init(index: 1, start: 29, end: 100, label: nil, source: nil),
+        ], waveform: nil)
+        #expect(StoryboardBoardPresentation.section(at: 29, song: song)?.index == 1)
+        #expect(StoryboardBoardPresentation.section(at: 28.99, song: song)?.index == 0)
+        #expect(StoryboardBoardPresentation.section(at: 100, song: song)?.index == 1)
+        #expect(StoryboardBoardPresentation.section(at: 100.5, song: song) == nil)
+        #expect(StoryboardBoardPresentation.section(at: -1, song: song) == nil)
+    }
+
     @Test func legacyCardsNoLongerRepeatTheSectionRangeOrStepID() throws {
         let step = try Step(id: "verse2.04", function: .story, subject: "Sheriff lowers his hat at the saloon door", camera: "static")
         let section = try NexGenEngine.Section(id: "verse2", label: "Verse 2", timeStart: 85.3, timeEnd: 111, steps: [step])
