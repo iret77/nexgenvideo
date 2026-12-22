@@ -83,4 +83,43 @@ struct WorkflowProgressPresentationTests {
                                                        hostDecisionPending: false)
         #expect(outdated.attention == nil)
     }
+
+    @Test("Amber marks only the waiting phase glyph; the progress header and step header stay neutral (#1344)")
+    func yourTurnColourStaysAtThePhaseGlyph() {
+        for state in PhaseStatusGlyph.State.allCases {
+            let tone = WorkflowProgressSummary.segmentTone(state)
+            #expect(tone != .yourTurn && tone != .problem, "\(state)")
+        }
+        #expect(WorkflowProgressSummary.segmentTone(.needsApproval) == WorkflowProgressSummary.segmentTone(.current))
+        #expect(WorkflowProgressSummary.Attention.waitingForYou.label == nil)
+        for attention in [WorkflowProgressSummary.Attention.waitingForYou, .aiWorking, .complete] {
+            #expect(attention.tone != .yourTurn, "\(attention)")
+        }
+    }
+
+    @Test("A step that waits for the user shows no status chip in its header, in every step")
+    func waitingStepHasNoHeaderChip() {
+        #expect(!PipelinePhasePresentation.question.showsHeaderChip)
+        #expect(!PipelinePhasePresentation.ready.showsHeaderChip)
+        for status in all where status != .question && status != .ready {
+            #expect(status.showsHeaderChip, "\(status)")
+        }
+    }
+
+    @Test("A clean analysis names no problem; a degraded one names exactly one, most serious first")
+    func analysisProblemOnlyForDegradedResults() {
+        #expect(AnalysisHeaderProblem.resolve(hasBeatGrid: true, canonicalStructure: true, needsReview: false, reducedEvidence: false) == nil)
+        #expect(AnalysisHeaderProblem.resolve(hasBeatGrid: false, canonicalStructure: false, needsReview: true, reducedEvidence: true) == .noBeatGrid)
+        #expect(AnalysisHeaderProblem.resolve(hasBeatGrid: true, canonicalStructure: false, needsReview: false, reducedEvidence: true) == .unresolvedStructure)
+        #expect(AnalysisHeaderProblem.resolve(hasBeatGrid: true, canonicalStructure: true, needsReview: true, reducedEvidence: false) == .uncertainBoundaries)
+        #expect(AnalysisHeaderProblem.resolve(hasBeatGrid: true, canonicalStructure: true, needsReview: false, reducedEvidence: true) == .reducedEvidence)
+    }
+
+    @Test("An open question leads the step column; approvals keep their place below the result")
+    func questionLeadsTheStep() {
+        #expect(ProductionCenterContent.dockLeadsContent(.dialog))
+        for owner in [AgentSurfaceState.DockOwner.gateApproval, .spendApproval, .handover, .repairRecovery, .backendRecovery, .composer] {
+            #expect(!ProductionCenterContent.dockLeadsContent(owner), "\(owner)")
+        }
+    }
 }

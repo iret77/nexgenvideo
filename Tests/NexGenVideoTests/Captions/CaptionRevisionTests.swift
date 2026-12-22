@@ -13,7 +13,7 @@ struct CaptionRevisionTests {
             .init(clipID: "caption-a", text: "Correct name"), .init(clipID: "caption-b", text: "Unselected")
         ], scope: await CaptionRevisionScope.capture(editor), editor: editor)
         #expect(editor.timeline == before)
-        #expect(plan.rows.map(\.timeRange) == ["0.00–1.00 s", "2.00–3.00 s"])
+        #expect(plan.rows.map(\.timeRange) == ["0:00–0:01", "0:02–0:03"])
         let restored = try JSONDecoder().decode(AgentDialog.self, from: JSONEncoder().encode(plan.makeDialog()))
         #expect(restored.captionRevision == plan && restored.purpose == .captionRevision)
         await #expect(throws: (any Error).self) { try await plan.apply(selected: [], editor: editor) }
@@ -218,7 +218,7 @@ struct CaptionRevisionTests {
         #expect(removal.ranges == [.init(start: 30, end: 60)])
         let plan = try await CaptionRevisionPlan.speech(removal, editor: editor)
         #expect(plan.rows[0].before == "Hello um world." && plan.rows[0].after == "Hello world.")
-        #expect(plan.rows[0].timeRange == "1.00–2.00 s" && editor.timeline == before)
+        #expect(plan.rows[0].timeRange == "0:01–0:02" && editor.timeline == before)
         #expect(try await plan.apply(selected: ["speech-cuts"], editor: editor) == 1)
         for track in editor.timeline.tracks.prefix(2) {
             #expect(track.clips.map(\.startFrame) == [0, 30])

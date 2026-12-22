@@ -166,7 +166,7 @@ struct ProductionPlanView: View {
     }
 
     private func seconds(_ tick: Int64, _ snapshot: ProductionPlanPresentation.Snapshot) -> String {
-        String(format: "%.2f s", snapshot.projection.timebase.seconds(for: tick))
+        PackSurfaceFormat.position(snapshot.projection.timebase.seconds(for: tick))
     }
 
     private func load() async {
@@ -228,7 +228,7 @@ struct ProductionPlanInspector: View {
                         field("Blocking", shot.blocking.map { [$0.entityID, $0.relation, $0.performance].compactMap { $0 }.joined(separator: ": ") }.joined(separator: "\n"))
                     }
                     if !shot.timedActionBeats.isEmpty {
-                        field("Action beats", shot.timedActionBeats.map { String(format: "%.2f s · %@", $0.timeSeconds, $0.action) }.joined(separator: "\n"))
+                        field("Action beats", shot.timedActionBeats.map { PackSurfaceFormat.position($0.timeSeconds) + " · " + $0.action }.joined(separator: "\n"))
                     }
                     if !shot.continuityLocks.isEmpty { field("Continuity", shot.continuityLocks.joined(separator: "\n")) }
                     if let transition = shot.transitionIntent { field("Transition", transition) }
@@ -252,7 +252,7 @@ struct ProductionPlanInspector: View {
         }
     }
 
-    private func seconds(_ tick: Int64) -> String { String(format: "%.2f s", selection.snapshot.projection.timebase.seconds(for: tick)) }
+    private func seconds(_ tick: Int64) -> String { PackSurfaceFormat.position(selection.snapshot.projection.timebase.seconds(for: tick)) }
 }
 
 private struct ProductionPlanRoutingView: View {

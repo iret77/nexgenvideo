@@ -67,7 +67,7 @@ struct TakeWorkspaceView: View {
                     NativeVideoPlayer(player: player)
                         .scrollViewportFittedHeight(AppTheme.Layout.reviewPlayerMaxHeight)
                         .reviewAcceptanceProbe("take.workspace.player", text: snapshot.take.id)
-                    Text("\(takes.first(where: { $0.id == snapshot.take.id })?.shotLabel ?? snapshot.take.shotID) · \(snapshot.take.generationInput.model) · \(snapshot.durationSeconds, specifier: "%.2f") s")
+                    Text("\(takes.first(where: { $0.id == snapshot.take.id })?.shotLabel ?? snapshot.take.shotID) · \(snapshot.take.generationInput.model) · \(PackSurfaceFormat.position(snapshot.durationSeconds))")
                         .foregroundStyle(AppTheme.Text.secondaryColor)
                     if let name = takes.first(where: { $0.id == snapshot.take.id })?.shotName { Text(name).textSelection(.enabled) }
                     TakeRangeReviewView(snapshot: snapshot, wholeTakePlayer: player, canWrite: writesAvailable)
