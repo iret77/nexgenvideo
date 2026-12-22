@@ -409,8 +409,8 @@ struct DeclarativePackSurfaceView: View {
 
     private func stageDiagnosticsBanner(_ data: AnalysisSurfaceData) -> some View {
         let failures = data.nonSuccessStageDiagnostics
-        // An optional analyzer this Mac does not offer is a normal state: neutral, not a problem (#1344).
-        let degraded = !data.degradedStageDiagnostics.isEmpty
+        // An unavailable analyzer or a partial result is a normal state: neutral, not a problem (#1344).
+        let degraded = !data.failedStageDiagnostics.isEmpty
         return AnalysisProblemRow(
             consequence: degraded ? AnalysisProblemWording.reducedEvidence : AnalysisProblemWording.optionalStepsUnavailable,
             isProblem: degraded,
@@ -565,7 +565,7 @@ enum AnalysisProblemWording {
     static let uncertainBoundaries = String(localized: "Some section boundaries are uncertain. Check them so cuts land where the song changes.")
     static let reducedEvidence = String(localized: "Part of the analysis could not run, so cuts rely on fewer measurements.")
     static let noBeatGrid = String(localized: "No steady beat was found, so the video cuts on sections, not on beats.")
-    static let optionalStepsUnavailable = String(localized: "Some optional analysis steps are not available on this Mac. The video uses the other measurements.")
+    static let optionalStepsUnavailable = String(localized: "Some analysis steps are unavailable or partial; the video uses the complete measurements.")
 }
 
 /// The one analysis problem the song header names: a red glyph on a neutral chip and its consequence for the video.

@@ -828,6 +828,14 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
             || label.compare("Other", options: [.caseInsensitive]) == .orderedSame
     }
 
+    /// Whether a question is answered by choosing library images, which can go offline after the card was saved.
+    var asksForImages: Bool {
+        sections.contains { section in
+            guard case .choices(let options, _) = section.kind else { return false }
+            return !options.isEmpty && options.allSatisfy { $0.mediaRef != nil }
+        }
+    }
+
     /// The answers a submitted card sends: a typed answer replaces the request for suggestions on its question.
     func submittedSelections(_ selections: [String: Set<String>], customValues: [String: String]) -> [String: Set<String>] {
         var result = selections

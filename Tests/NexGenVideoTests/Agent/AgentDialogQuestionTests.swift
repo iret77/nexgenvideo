@@ -105,6 +105,7 @@ struct AgentDialogQuestionTests {
             try AgentDialog.parse(card([written("Should the chorus show the line “Who am I?” on screen?")]))
         }
         #expect(throws: Never.self) { try AgentDialog.parse(card([written("Is it day or night?")])) }
+        #expect(throws: Never.self) { try AgentDialog.parse(card([written("Should we contrast what she says and what she does?")])) }
     }
 
     @Test("a listed Other option is dropped when the card adds its own Other field")

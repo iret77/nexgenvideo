@@ -115,7 +115,8 @@ enum ArtifactDocumentAcceptance {
                             let owner = snapshot.nodes[parent]
                             return !(owner.role == kAXButtonRole && [owner.title, owner.label].contains("Notes"))
                         }
-                        notesHeadings = buttons + texts
+                        // Exactly one Notes disclosure; a lone static "Notes" without its button does not count.
+                        notesHeadings = buttons.count == 1 ? buttons + texts : []
                     }
                     break
                 }

@@ -108,9 +108,9 @@ struct AnalysisSurfaceData: Decodable, Sendable, Equatable {
         stageDiagnostics.filter { $0.status != "succeeded" && $0.status != "not_applicable" }
     }
 
-    /// Stages that ran and failed. An optional analyzer this Mac does not offer is `unavailable`, a normal state.
-    var degradedStageDiagnostics: [StageDiagnostic] {
-        nonSuccessStageDiagnostics.filter { $0.status != "unavailable" }
+    /// Stages that failed. An analyzer this Mac does not offer (`unavailable`) or a partial result (`degraded`) is normal.
+    var failedStageDiagnostics: [StageDiagnostic] {
+        nonSuccessStageDiagnostics.filter { $0.status == "failed" }
     }
 
     /// The song's display name (last path component of the recorded song path).
