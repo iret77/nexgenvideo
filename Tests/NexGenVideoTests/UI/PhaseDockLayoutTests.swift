@@ -101,6 +101,31 @@ struct PhaseDockLayoutTests {
         #expect(abs((transient.actionY ?? -1) - (stable.actionY ?? 1)) < 0.5, "width=\(width): \(transient) vs \(stable)")
     }
 
+    @Test func onlyAReadyResultDropsTheLineUnderTheTitle() throws {
+        let ready = PhaseDockReadiness(phase: phase, mutation: .ready, approval: .ready)
+        let readyLayout = PhaseDockLayout.resolve(phase: phase, current: ready, settled: ready, saving: false)
+        let incomplete = blocked(artifactMessage)
+        let project = try JSONDecoder().decode(ProjectPhase.self,
+            from: Data(#"{"phase":"\#(phase)","approved":false,"state":"pending"}"#.utf8))
+        func line(_ layout: PhaseDockLayout, _ current: PhaseDockReadiness, postponed: Bool = false) -> NSView? {
+            let status = PipelinePhasePresentation.resolve(phase: project, isCurrent: true, isRunning: false,
+                checking: layout.checking, waiting: layout.waiting, ready: current.approval.isReady, artifact: current.artifact)
+            let view = PhaseDockCurrentPhaseView(phase: phase, status: status, layout: layout, approveEnabled: true,
+                controlsReady: true, showsDiagnostics: .constant(false), postponed: postponed)
+            let host = NSHostingView(rootView: view.environment(\.pipelineAcceptanceProbes, true).frame(width: 480))
+            host.setFrameSize(.init(width: 480, height: AppTheme.Window.projectMin.height))
+            host.layoutSubtreeIfNeeded()
+            #expect(find("pipeline.overview.dock.reason", in: host) != nil)
+            return find("pipeline.overview.dock.line", in: host)
+        }
+        #expect(line(readyLayout, ready) == nil)
+        let checking = PhaseDockReadiness(phase: phase, mutation: .checking, approval: checkingApproval)
+        #expect(line(.resolve(phase: phase, current: checking, settled: ready, saving: false), checking) == nil)
+        #expect(line(.resolve(phase: phase, current: ready, settled: ready, saving: true), ready) == nil)
+        #expect(line(readyLayout, ready, postponed: true) != nil)
+        #expect(line(.resolve(phase: phase, current: incomplete, settled: incomplete, saving: false), incomplete) != nil)
+    }
+
     private var artifactMessage: String { PipelineReadinessPresentation.message(for: .artifact, phase: phase) }
 
     private var longestIncompleteMessage: String {

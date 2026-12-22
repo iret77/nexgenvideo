@@ -107,14 +107,19 @@ struct PhaseDockCurrentPhaseView: View {
         return layout.settling ? layout.message : settledMessage ?? layout.message
     }
 
+    /// A result ready for approval needs no explanation under its title; the reason line stays for every other state.
+    var showsLine: Bool { !(showsActions && approves && !postponed) }
+
     var body: some View {
         let text = message
         let reserved = layout.reservedMessages(showing: text, settledMessage: settledMessage)
         DecisionBar(systemImage: !showsActions ? "sparkles" : layout.stable?.artifact.diagnostic != nil ? "exclamationmark.triangle" : approves ? "person.crop.circle.badge.checkmark" : "arrow.forward.circle",
                     tint: showsActions && layout.stable?.artifact.diagnostic != nil ? AppTheme.Status.errorColor : showsActions && approves ? AppTheme.Status.warningColor : palette.accent,
                     title: title, reservedTitles: showsActions && layout.stable == nil ? [continueTitle] : []) {
-            PhaseDockMessage(text: text, reserved: showsActions ? reserved : [])
-                .background { PipelineAcceptanceProbe(part: "dock.reason", text: text) }
+            if showsLine {
+                PhaseDockMessage(text: text, reserved: showsActions ? reserved : [])
+                    .background { PipelineAcceptanceProbe(part: "dock.line", text: text) }
+            }
             if let sendBlockReason { Text(sendBlockReason).foregroundStyle(AppTheme.Text.secondaryColor) }
         } details: {
             if showsActions { detailsButton }
@@ -124,6 +129,7 @@ struct PhaseDockCurrentPhaseView: View {
             if showsActions { primaryAction }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background { PipelineAcceptanceProbe(part: "dock.reason", text: text) }
         .background { PipelineAcceptanceProbe(part: "dock.status", text: status.label) }
     }
 
@@ -274,7 +280,7 @@ struct PhaseApproveButton: View {
     var body: some View {
         Group {
             if inDecision {
-                Button("Approve", action: action)
+                Button("Approve \(PhaseDisplay.label(phase))", action: action)
             } else {
                 Button(action: action) {
                     Text("Approve")
