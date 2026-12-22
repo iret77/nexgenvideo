@@ -2294,6 +2294,12 @@ final class ProductionVisualSourcesDriver {
         try persist()
     }
 
+    /// Keeps observed values for a failure diagnosis without moving the stage the failure reports.
+    func observe(_ label: String, fields: [String: Any]) throws {
+        interactions.append(["kind": "observation", "label": label, "uptime": ProcessInfo.processInfo.systemUptime, "evidence": fields])
+        try persist()
+    }
+
     /// Writes the whole progress document now, for a process that is stopped from outside instead of exiting.
     func writeProgress() throws { try journal?.flush() }
 
