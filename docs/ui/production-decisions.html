@@ -109,7 +109,7 @@
     /* The query measures the content box after card padding or disclosure indentation.
        In this container 1em = 10 scaled points. The three 8 pt gaps never scale. */
     .AgentResultWidth { container: fact-width / inline-size; font-size: calc(10 * var(--pt)); }
-    .AgentResultFactRow { display: grid; align-items: baseline; grid-template-columns: calc(16 * var(--pt)) calc(96 * var(--pt)) minmax(0, 1fr); column-gap: 8px; font-size: calc(12 * var(--pt)); }
+    .AgentResultFactRow { display: grid; align-items: baseline; grid-template-columns: calc(16 * var(--pt)) var(--fact-label, max-content) minmax(0, 1fr); column-gap: 8px; font-size: calc(12 * var(--pt)); }
     .AgentResultFactKind { display: none; }
     .AgentResultFactLabel { color: var(--text-3); }
     .AgentResultFactRow + .AgentResultFactRow { border-top: 0.5px solid var(--border); padding-top: 8px; }
@@ -423,7 +423,7 @@ Activity shows current work, the pending action and earlier messages. (E)</p>
 <p>The Decisions tab in AI activity answers one question: <em>what have I decided for this project, and where do I change it?</em> Today it lists every recorded choice and host step of the session as equal rows: setup receipts, file names, work-order starts, “Confirmed” without its question, free-text answers next to option values, and no approvals at all. (F)</p>
 <ul>
 <li><b>Grouped by phase.</b> Put the live prompt above recorded answers. When the dock is offscreen, <code>AgentDecisionCard</code> names the outstanding request and navigates to it. When it is visible, use <code>AgentLiveStatusView</code>. Group history in workflow order using <code>DisclosureSection</code>, the phase name, recorded decision count and <code>PhaseStatusGlyph</code> for project state. The current phase starts expanded. Put its recorded answers and Materials inside that disclosure.</li>
-<li><b>One row per question</b>: use <code>AgentResultFactRow</code> for the question and its answer, including a one-off scope note. Below the component’s width threshold, the label sits above the value. The key is the single question (dialog section) and its subject, not the dialog: a later model-only answer replaces the “Video model” row and leaves “Preview” and “Cut handles” from the same earlier dialog standing. Earlier answers to the same question sit behind “Changed 2× · show history”.</li>
+<li><b>One row per question</b>: use <code>AgentResultFactRow</code> for the question and its answer, including a one-off scope note. Below the component’s width threshold, the label sits above the value. The key is the single question (dialog section) and its subject, not the dialog: a later model-only answer replaces the “Video model” row and leaves “Preview” and “Extra footage” from the same earlier dialog standing. Earlier answers to the same question sit behind “Changed 2× · show history”.</li>
 <li><b>One-off choices stay one-off.</b> A model chosen “This Time Only” is a row “Image model for this generation: GPT Image 2.5”; it never replaces the project's preferred model in the list and has no link to change the project default.</li>
 <li><b>Approvals are decisions.</b> Approve, Later, Request changes and Reopen are recorded when the operation succeeds, with what is known at that moment (phase, version where the phase has one, the note or the AI's reason), for both the agent gate and the native bar. They show as rows of their phase: “Approved v2”, “Later”, “Changes requested: &lt;note, two lines&gt;”, “Reopened: &lt;reason&gt;”. Older sessions without these records show no approval rows; the phase header still shows the state from the project.</li>
 <li><b>The user's own words are never lost.</b> An “Other…” answer shows as the user's words in quotes under its question (two lines, then “Show all”) and does not count as an option change: “What is the best model for this comic style? Seedance or Minimax H3?” stays a quoted note under “Video model”, not a model. From this change on, the record marks such text as the user's own words when it is saved (an “Other…” value is stored apart from option values), and a plain text answer to a dialog question is saved with a choice record that carries its question key and the text. In older sessions the recorded values show as they were. The direction a user typed into a work order (Start with direction, Request changes) shows as “Direction: &lt;text&gt;” in its phase; only the host-written task title (“Task: Continue Production Design · Phase: production_design”) is dropped.</li>
@@ -1671,5 +1671,15 @@ Diagnostics; the task model and reply target in AI activity. Reply drafting uses
   for (const slot of document.querySelectorAll('#mockups .ProjectCockpitViewState')) {
     observer.observe(slot);
     observer.observe(slot.querySelector('.ValueChip'));
+  }
+  // Match AgentResultFactColumns: one label column per card, as wide as its longest label.
+  const measure = document.createElement('canvas').getContext('2d');
+  const cards = new Set([...document.querySelectorAll('.AgentResultFactRow')].map(row => row.parentElement));
+  for (const card of cards) {
+    const widths = [...card.querySelectorAll(':scope > .AgentResultFactRow > .AgentResultFactLabel')].map(label => {
+      measure.font = getComputedStyle(label).font;
+      return Math.ceil(measure.measureText(label.textContent.trim()).width);
+    });
+    card.style.setProperty('--fact-label', `${Math.max(...widths)}px`);
   }
 </script>

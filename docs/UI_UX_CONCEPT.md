@@ -254,3 +254,9 @@ workspace. Shared components implement them: `PhaseStatusGlyph`, `ValueChip` and
    ([HIG progress indicators](https://developer.apple.com/design/human-interface-guidelines/progress-indicators))
 9. **Calm density comes from hierarchy**: surface elevation, alignment and one accent, not decoration.
    ([Linear UI redesign](https://linear.app/now/how-we-redesigned-the-linear-ui))
+10. **One meaning per colour** ([#1344](https://github.com/iret77/nexgenvideo/issues/1344)). Amber
+    (`Status.warning`) means "your turn" and appears only in the phase row glyph and at the point of work:
+    the question card border and the approval decision bar marker. Red (`Status.error`) marks only a
+    problem that degrades the video and needs action: a red glyph on an otherwise neutral chip or row, one
+    line with the consequence for the video, and the way to review it. Normal pending states stay neutral
+    grey. The project accent stays for selection, progress and the primary action.

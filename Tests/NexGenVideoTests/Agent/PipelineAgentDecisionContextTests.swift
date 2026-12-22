@@ -59,6 +59,31 @@ struct PipelineAgentDecisionContextTests {
         try harness.guardAgentDecision(preview, editor: fixture.editor)
     }
 
+    @Test func differentQuestionsWithOneSectionIDKeepTheirOwnAnswers() throws {
+        let fixture = try makeCore()
+        defer { fixture.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: fixture.home) }
+        let harness = fixture.editor.pipelineAgentHarness
+        func ask(_ question: String) throws -> AgentDialog {
+            try AgentDialog.parse(["title": "Story", "sections": [
+                ["id": "answer", "label": question, "type": "choices", "options": [["id": "yes", "label": "Yes"], ["id": "no", "label": "No"]]],
+            ]])
+        }
+        func answer(_ label: String, _ id: String) -> AgentDialogResult {
+            AgentDialogResult(selectedLabels: ["answer": [label]], toggles: [:], direction: "", selectedOptionIDs: ["answer": [id]])
+        }
+        let ending = try ask("Keep the ending?"), lighting = try ask("Keep the lighting?")
+        try harness.recordPhaseAnswer(ending, result: answer("Yes", "yes"), editor: fixture.editor)
+        try harness.recordPhaseAnswer(lighting, result: answer("No", "no"), editor: fixture.editor)
+        let answers = try PhaseDecisionLedger.current(phase: "brief", dataRoot: fixture.root)
+        #expect(answers.map(\.question) == ["Keep the ending?", "Keep the lighting?"])
+        #expect(PhaseDecisionLedger.repeated(ending, in: answers)?.answer == "Yes")
+        #expect(PhaseDecisionLedger.repeated(lighting, in: answers)?.answer == "No")
+        try harness.recordPhaseAnswer(ending, result: answer("No", "no"), editor: fixture.editor)
+        let changed = try PhaseDecisionLedger.current(phase: "brief", dataRoot: fixture.root)
+        #expect(changed.map(\.question) == ["Keep the lighting?", "Keep the ending?"])
+        #expect(changed.map(\.answer) == ["No", "No"])
+    }
+
     @Test func changedCoreDeclarationCannotFallBackToAnUnrestrictedDialog() throws {
         let fixture = try makeCore()
         defer { fixture.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: fixture.home) }

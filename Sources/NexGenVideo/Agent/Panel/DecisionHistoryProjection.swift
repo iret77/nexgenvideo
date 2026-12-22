@@ -8,6 +8,8 @@ struct DecisionHistoryProjection {
         let label: String
         var values: [String]
         var userText: String?
+        /// The answer as recorded, before it is worded for the row; the tooltip keeps it.
+        var recordedValues: [String]? = nil
         let scope: String?
         var reason: String? = nil
         var recordedDetail: String? = nil
@@ -51,14 +53,16 @@ struct DecisionHistoryProjection {
                     }
                     append(Answer(id: message.id.uuidString, phase: nil,
                         label: choice.dialogTitle ?? String(localized: "Answer"), values: values,
-                        userText: ([presentation?.typedText].compactMap { $0 } + choice.selections.compactMap(\.userText))
-                            .filter { !$0.isEmpty }.joined(separator: "\n"), scope: nil,
+                        userText: Self.distinct([presentation?.typedText].compactMap { $0 } + choice.selections.compactMap(\.userText))
+                            .joined(separator: "\n"),
+                        recordedValues: choice.selections.map { $0.label + ": " + $0.values.joined(separator: ", ") }, scope: nil,
                         recordedDetail: choice.selections.map { $0.label + ": " + $0.values.joined(separator: ", ") }.joined(separator: "\n"),
                         materials: choice.attachmentNames.isEmpty ? [] : [.init(title: String(localized: "Attachments"),
                             symbol: "paperclip", detail: nil, attachmentNames: choice.attachmentNames, outcome: .attached)]), replace: false)
                 } else {
                     for (index, selection) in choice.selections.enumerated() {
-                        if selection.questionKey == ProjectModelChoicePlan.scopeSection { continue }
+                        if selection.questionKey == ProjectModelChoicePlan.scopeSection,
+                           choice.scope != nil || selection.subject.flatMap(GenerationTask.init(rawValue:)) != nil { continue }
                         let oneOff = choice.scope == "oneOff"
                         let key = [choice.phase, selection.questionKey, selection.subject].compactMap { $0 }.joined(separator: "|")
                         if !oneOff, let text = selection.userText,
@@ -71,7 +75,7 @@ struct DecisionHistoryProjection {
                         append(Answer(id: oneOff || selection.questionKey == nil || selection.userText != nil ? message.id.uuidString + "-\(index)" : key,
                             phase: choice.phase, label: oneOff ? String(localized: "\(label) for this generation") : label,
                             values: selection.values.map(Self.rowWords),
-                            userText: selection.userText, scope: choice.scope,
+                            userText: selection.userText, recordedValues: selection.values, scope: choice.scope,
                             canEdit: !oneOff && selection.userText == nil && selection.questionKey != nil,
                             editsProjectModel: selection.subject.flatMap(GenerationTask.init(rawValue:)) != nil),
                             replace: !oneOff && selection.userText == nil && selection.questionKey != nil)
@@ -116,6 +120,11 @@ struct DecisionHistoryProjection {
                           values: [decision.technique.title], scope: nil, reason: decision.reason), replace: false)
         }
         self.answers = answers
+    }
+
+    private static func distinct(_ texts: [String]) -> [String] {
+        var seen: Set<String> = []
+        return texts.filter { !$0.isEmpty && seen.insert($0.trimmingCharacters(in: .whitespacesAndNewlines)).inserted }
     }
 
     static func rowWords(_ value: String) -> String {

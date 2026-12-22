@@ -4416,7 +4416,7 @@ final class AgentService {
         let generationID = UUID()
         let projectID = projectGenerationID
         let runtimeBackendID = adapter.descriptor.identity.backendID
-        let request = AgentRuntimeSessionRequest(
+        var request = AgentRuntimeSessionRequest(
             sessionID: sessionID,
             runtimeGenerationID: generationID,
             providerSessionID: providerSessionID,
@@ -4445,6 +4445,7 @@ final class AgentService {
                 )
             }
         )
+        if backend == .claudeCode { request.providerVersion = claudeStatus?.version }
         if providerSessionID != nil || messages.dropLast().isEmpty == false {
             try adapter.resume(request)
         } else {
@@ -4929,8 +4930,10 @@ final class AgentService {
               let origin = dialogOrigins[dialog.id],
               let owner = origin.chatSessionID ?? currentSessionId,
               let index = sessions.firstIndex(where: { $0.id == owner }) else { return }
+        let activity = dialogActivities[dialog.id]
         let decision = ChatSessionDecision(dialog: dialog, origin: origin,
-            draft: dialogDraft, selections: dialogChoiceSelections, intakeKey: activeIntakeDraftKey)
+            draft: dialogDraft, selections: dialogChoiceSelections, intakeKey: activeIntakeDraftKey,
+            taskTitle: activity?.title, taskPhase: activity?.phase)
         guard decision.belongs(to: owner), sessions[index].decision != decision else { return }
         sessions[index].decision = decision
         sessions[index].updatedAt = Date()
@@ -4950,6 +4953,9 @@ final class AgentService {
         }
         if let plan = saved.dialog.captionRevision {
             dialogActivities[saved.dialog.id] = .init(title: "Revise captions", phase: nil, captionRevisionScope: plan.scope)
+        }
+        if dialogActivities[saved.dialog.id] == nil, let phase = saved.taskPhase {
+            dialogActivities[saved.dialog.id] = .init(title: saved.taskTitle ?? String(localized: "Continue production"), phase: phase)
         }
         dialogSubmissionError = nil
         suspendToolCalls(from: saved.origin)

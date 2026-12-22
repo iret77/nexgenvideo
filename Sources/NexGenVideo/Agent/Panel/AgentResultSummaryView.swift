@@ -11,7 +11,7 @@ extension AgentResultSummary.Outcome {
     var glyph: AgentResultGlyph {
         switch self {
         case .done: .init(symbol: "checkmark", color: AppTheme.Status.successColor, label: String(localized: "Done"))
-        case .needsReview: .init(symbol: "exclamationmark", color: AppTheme.Status.warningColor, label: String(localized: "Needs review"))
+        case .needsReview: .init(symbol: "exclamationmark", color: AppTheme.Text.secondaryColor, label: String(localized: "Needs review"))
         case .blocked: .init(symbol: "xmark", color: AppTheme.Status.errorColor, label: String(localized: "Blocked"))
         }
     }
@@ -23,7 +23,8 @@ extension AgentResultSummary.FactState {
         switch self {
         case .ok: .init(symbol: "checkmark", color: AppTheme.Status.successColor, label: String(localized: "Done"))
         case .info: nil
-        case .attention: .init(symbol: "exclamationmark.triangle.fill", color: AppTheme.Status.warningColor,
+        // A finding that degrades the video is a problem: red glyph, its note states the consequence (#1344).
+        case .attention: .init(symbol: "exclamationmark.triangle.fill", color: AppTheme.Status.errorColor,
             label: String(localized: "Needs attention"))
         case .missing: .init(symbol: "minus.circle", color: AppTheme.Text.mutedColor, label: String(localized: "Missing"))
         case .failed: .init(symbol: "xmark.octagon", color: AppTheme.Status.errorColor, label: String(localized: "Failed"))
@@ -82,6 +83,9 @@ struct AgentResultFactRow: View {
     let columns: AgentResultFactColumns
     let stacked: Bool
     let probe: String
+    /// The recorded wording for the tooltips when the row shows a reworded label or value.
+    var recordedLabel: String? = nil
+    var recordedValue: String? = nil
     @State private var measuredWidth: CGFloat?
 
     private var usesStackedLayout: Bool {
@@ -112,7 +116,7 @@ struct AgentResultFactRow: View {
         .interfaceFont(size: AppTheme.FontSize.sm)
         .frame(maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { measuredWidth = $0 }
-        .help([fact.label, fact.value, fact.note].compactMap { $0 }.joined(separator: " · "))
+        .help([recordedLabel ?? fact.label, recordedValue ?? fact.value, fact.note].compactMap { $0 }.joined(separator: " · "))
         .reviewAcceptanceProbe(probe, text: fact.displayLabel)
         .accessibilityElement(children: .combine)
     }
@@ -122,7 +126,7 @@ struct AgentResultFactRow: View {
             .foregroundStyle(AppTheme.Text.tertiaryColor)
             .lineLimit(usesStackedLayout ? 3 : 1)
             .fixedSize(horizontal: !usesStackedLayout, vertical: true)
-            .help(fact.label)
+            .help(recordedLabel ?? fact.label)
             .reviewAcceptanceProbe("\(probe).label", text: fact.displayLabel)
     }
 
@@ -170,7 +174,7 @@ struct AgentResultFactRow: View {
                 .padding(.vertical, AppTheme.Spacing.xxs)
                 .background(RoundedRectangle(cornerRadius: AppTheme.Radius.xsSm, style: .continuous)
                     .fill(AppTheme.Text.primaryColor.opacity(AppTheme.ActivityPanel.factValueFill)))
-                .help(fact.value)
+                .help(recordedValue ?? fact.value)
         } else {
             Text(fact.displayValue)
                 .foregroundStyle(AppTheme.Text.primaryColor)
@@ -178,7 +182,7 @@ struct AgentResultFactRow: View {
                 .truncationMode(.middle)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
-                .help(fact.value)
+                .help(recordedValue ?? fact.value)
         }
     }
 }

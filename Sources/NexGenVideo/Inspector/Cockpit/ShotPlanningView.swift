@@ -257,7 +257,7 @@ private struct ShotPlanningRow: View {
                 Text("Shot \(number)").fontWeight(AppTheme.FontWeight.semibold)
                 Spacer(minLength: AppTheme.Spacing.sm)
                 if let timing = storyboard.timing.shots.first(where: { $0.id == shot.shotID }) {
-                    Text(String(format: "%.2f s", storyboard.timing.timebase.seconds(for: timing.durationTicks)))
+                    Text(PackSurfaceFormat.position(storyboard.timing.timebase.seconds(for: timing.durationTicks)))
                         .monospacedDigit().foregroundStyle(AppTheme.Text.secondaryColor)
                 }
             }

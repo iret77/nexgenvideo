@@ -15,6 +15,13 @@ struct ProductionInputRange: Sendable, Equatable {
         return CMTimeRange(start: CMTime(value: startTicks, timescale: Int32(timebase.ticksPerSecond)),
             duration: CMTime(value: durationTicks, timescale: Int32(timebase.ticksPerSecond)))
     }
+
+    static func progressText(_ range: ProductionInputRange, positionTicks: Int64, wholeSong: Bool) -> String {
+        if wholeSong {
+            return "\(PackSurfaceFormat.mmss(range.timebase.seconds(for: positionTicks))) / \(PackSurfaceFormat.mmss(range.timebase.seconds(for: range.durationTicks)))"
+        }
+        return "\(ProductionTimeEntry.seconds(positionTicks, timebase: range.timebase)) / \(ProductionTimeEntry.seconds(range.durationTicks, timebase: range.timebase)) s"
+    }
 }
 
 @MainActor
@@ -65,6 +72,8 @@ struct ProductionInputPreview: View {
     let dataRoot: URL
     let title: String
     var sourceRange: ProductionInputRange?
+    /// The project's whole song reads in m:ss; any other audio is an excerpt and keeps precise seconds.
+    var wholeSong = false
     @State private var image: CGImage?
     @State private var failure: String?
     @State private var inspecting = false
@@ -77,7 +86,7 @@ struct ProductionInputPreview: View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
             Text(title).fontWeight(AppTheme.FontWeight.medium)
             if isAudio {
-                ProductionAudioInputPreview(reference: reference, dataRoot: dataRoot, sourceRange: sourceRange)
+                ProductionAudioInputPreview(reference: reference, dataRoot: dataRoot, sourceRange: sourceRange, wholeSong: wholeSong)
             } else if let image {
                 Button { inspecting = true } label: {
                     Image(image, scale: 1, label: Text(title)).resizable().aspectRatio(contentMode: .fit)
@@ -91,7 +100,7 @@ struct ProductionInputPreview: View {
                     .reviewAcceptanceProbe("production.input.\(isImage ? "image" : "video").open.\(reference.id)")
             }
             if let sourceRange {
-                Text("Source \(ProductionTimeEntry.seconds(sourceRange.startTicks, timebase: sourceRange.timebase)) s · \(ProductionTimeEntry.seconds(sourceRange.durationTicks, timebase: sourceRange.timebase)) s duration")
+                Text("Source \(PackSurfaceFormat.position(sourceRange.timebase.seconds(for: sourceRange.startTicks))) · \(PackSurfaceFormat.position(sourceRange.timebase.seconds(for: sourceRange.durationTicks))) duration")
                     .foregroundStyle(AppTheme.Text.secondaryColor)
             }
         }
@@ -141,6 +150,7 @@ private struct ProductionAudioInputPreview: View {
     let reference: CanonicalArtifactReferenceV1
     let dataRoot: URL
     let sourceRange: ProductionInputRange?
+    let wholeSong: Bool
     @State private var controller = PlaybackRangeAudioController()
     @State private var range: ProductionInputRange?
     @State private var failure: String?
@@ -162,7 +172,8 @@ private struct ProductionAudioInputPreview: View {
                         }
                     }.buttonStyle(InlineActionButtonStyle())
                     if controller.preparing { ProgressView().controlSize(.small) }
-                    Text("\(ProductionTimeEntry.seconds(controller.playing ? controller.positionTicks - range.startTicks : 0, timebase: range.timebase)) / \(ProductionTimeEntry.seconds(range.durationTicks, timebase: range.timebase)) s")
+                    Text(ProductionInputRange.progressText(range, positionTicks: controller.playing ? controller.positionTicks - range.startTicks : 0,
+                        wholeSong: wholeSong && sourceRange == nil))
                         .monospacedDigit().foregroundStyle(AppTheme.Text.secondaryColor)
                 }
             } else if failure == nil { ProgressView("Reading audio…") }
