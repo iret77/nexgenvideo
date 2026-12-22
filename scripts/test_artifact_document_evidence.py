@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from artifact_document_evidence import FINDINGS, MODELS, validate
+from artifact_document_evidence import FINDINGS, MODELS, PREMISE, validate
 
 
 def fixture(directory, scale=1.5):
@@ -26,9 +26,10 @@ def fixture(directory, scale=1.5):
     for name, data in files.items():
         (directory / name).write_bytes(data)
     interactions = [{"kind": "pointer", "id": control} for control in (
-        "pipeline.overview.select.treatment", "treatment.finding.endingTurn.beat-blue", "pipeline.overview.select.brief",
+        "pipeline.overview.select.treatment", "treatment.full", "pipeline.overview.select.brief",
         "brief.production.open", "brief.notes.open")]
-    for control in ["treatment.document.block.8", "treatment.document.block.12", "brief.notes.block.1",
+    for control in ["treatment.premise", "treatment.section.0", "treatment.section.1", "treatment.full",
+                    "treatment.document.block.8", "treatment.document.block.12", "brief.notes.block.1",
                     "treatment.document.time.4", "treatment.document.time.7",
                     *("brief.row." + label for label in MODELS)]:
         interactions.append({"kind": "visible-group", "ids": [control], "frames": [[270, 100, 300, 30]], "viewport": [0, 0, 960, 640]})
@@ -38,9 +39,10 @@ def fixture(directory, scale=1.5):
         (directory / name).write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 1024)
         images.append(name)
     result = {"scale": scale, "viewport": {"width": 960, "height": 640, "textScale": scale}, "shownModels": MODELS.copy(),
-              "mission": "Single release", "mode": "Standard", "notesHeadings": 1, "findings": FINDINGS,
+              "mission": "Single release", "mode": "Standard", "notesHeadings": 1, "openPointsShown": False,
+              "premise": PREMISE, "sections": ["Keep the final image still.", "The square stays.", "Let the glow fade."],
               "shownTimes": {"4": "0:00–0:06 · Red circle", "7": "0:06–0:12 · Blue square"},
-              "clickedPassage": "The square stays.", "treatmentSHA256": digest(files["treatment.md"]),
+              "treatmentSHA256": digest(files["treatment.md"]),
               "briefSHA256": digest(files["brief.yaml"]), "reviewSHA256": digest(files["review.json"]),
               "native": {"screenshots": images, "interactions": interactions}}
     (directory / "result.json").write_text(json.dumps(result))
@@ -53,8 +55,9 @@ class ArtifactDocumentEvidenceTests(unittest.TestCase):
             directory = Path(home)
             result = fixture(directory)
             self.assertEqual(validate(directory, 1.5), result)
-            for key, value in (("notesHeadings", 2), ("clickedPassage", "Other passage"),
-                               ("mission", "single_release"), ("findings", FINDINGS[:1]),
+            for key, value in (("notesHeadings", 2), ("openPointsShown", True), ("premise", "Other premise"),
+                               ("sections", ["Keep the final image still.", "Other passage", "Let the glow fade."]),
+                               ("mission", "single_release"),
                                ("viewport", {"width": 1380, "height": 950, "textScale": 1.5})):
                 changed = copy.deepcopy(result)
                 changed[key] = value

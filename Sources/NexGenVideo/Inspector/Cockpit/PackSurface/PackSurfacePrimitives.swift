@@ -139,6 +139,8 @@ struct BeatTimeline: View {
     let downbeats: [Double]
     let sections: [AnalysisSurfaceData.Section]
     var selectedSectionIndex: Int? = nil
+    /// Without beats the timeline is only its section band.
+    var showsBeats = true
 
     static func section(atFraction fraction: Double, duration: Double,
                         sections: [AnalysisSurfaceData.Section]) -> AnalysisSurfaceData.Section? {
@@ -167,6 +169,7 @@ struct BeatTimeline: View {
                         with: .color(AppTheme.Text.primaryColor), lineWidth: AppTheme.BorderWidth.medium)
                 }
             }
+            guard showsBeats else { return }
             let top = bandHeight + AppTheme.Spacing.xs
             for beat in beats {
                 var path = Path()
@@ -181,7 +184,7 @@ struct BeatTimeline: View {
                 ctx.stroke(path, with: .color(AppTheme.Accent.timecodeColor), lineWidth: AppTheme.BorderWidth.medium)
             }
         }
-        .frame(height: AppTheme.ComponentSize.packSurfaceRowHeight)
+        .frame(height: showsBeats ? AppTheme.ComponentSize.packSurfaceRowHeight : AppTheme.ComponentSize.beatTimelineBandHeight)
         .background(AppTheme.Background.surfaceColor)
         .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.sm))
         .overlay(
@@ -195,6 +198,9 @@ struct StructureHierarchyList: View {
     let sections: [AnalysisSurfaceData.HierarchySection]
     var selectedSectionIndex: Int? = nil
     var onSelectSection: ((AnalysisSurfaceData.Section) -> Void)? = nil
+    /// One story line per section index; when present it replaces the measurement source in the row.
+    var beatLines: [Int: String]? = nil
+    var probePrefix: String? = nil
 
     var body: some View {
         VStack(spacing: AppTheme.Spacing.none) {
@@ -237,26 +243,49 @@ struct StructureHierarchyList: View {
     }
 
     private func sectionRow(_ row: AnalysisSurfaceData.HierarchySection) -> some View {
-        HStack(spacing: AppTheme.Spacing.smMd) {
+        let label = row.section.label ?? "Section \(row.section.index + 1)"
+        let beat = beatLines.map { $0[row.section.index] ?? "" }
+        return HStack(spacing: AppTheme.Spacing.smMd) {
             RoundedRectangle(cornerRadius: AppTheme.Radius.xs)
                 .fill(PackSurfacePalette.section(row.section.index))
                 .frame(width: AppTheme.IconSize.xxs, height: AppTheme.IconSize.xxs)
-            Text(row.section.label ?? "Section \(row.section.index + 1)")
+            Text(label)
                 .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.medium)
                 .foregroundStyle(AppTheme.Text.primaryColor)
-            if let source = row.section.source {
-                Text(source)
+                .lineLimit(beat == nil ? nil : 1)
+                .frame(width: beat == nil ? nil : AppTheme.ComponentSize.cockpitLabelWidth, alignment: .leading)
+            if let beat {
+                Text(beat)
                     .interfaceFont(size: AppTheme.Typography.ui)
-                    .foregroundStyle(AppTheme.Text.tertiaryColor)
+                    .foregroundStyle(AppTheme.Text.secondaryColor)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .help(beat)
+            } else {
+                if let source = row.section.source {
+                    Text(source)
+                        .interfaceFont(size: AppTheme.Typography.ui)
+                        .foregroundStyle(AppTheme.Text.tertiaryColor)
+                }
+                Spacer(minLength: AppTheme.Spacing.sm)
             }
-            Spacer(minLength: AppTheme.Spacing.sm)
-            range(row.section.start, row.section.end, color: AppTheme.Text.secondaryColor)
+            if beat == nil {
+                range(row.section.start, row.section.end, color: AppTheme.Text.secondaryColor)
+            } else {
+                range(row.section.start, row.section.end, color: AppTheme.Text.tertiaryColor, format: PackSurfaceFormat.mmss)
+            }
         }
         .padding(.horizontal, AppTheme.Spacing.md)
         .padding(.vertical, AppTheme.Spacing.xs)
         .contentShape(Rectangle())
         .background(row.section.index == selectedSectionIndex
             ? AppTheme.Background.raisedColor : AppTheme.Background.clearColor)
+        .background {
+            if let probePrefix {
+                ReviewAcceptanceProbe(identifier: probePrefix + ".\(row.section.index)", state: nil, text: beat ?? label)
+            }
+        }
     }
 
     private func segmentRow(_ segment: AnalysisSurfaceData.HierarchySegment, number: Int) -> some View {
@@ -290,8 +319,9 @@ struct StructureHierarchyList: View {
         .padding(.vertical, AppTheme.Spacing.xxs)
     }
 
-    private func range(_ start: Double, _ end: Double, color: Color) -> some View {
-        Text("\(PackSurfaceFormat.measuredTimecode(start)) – \(PackSurfaceFormat.measuredTimecode(end))")
+    private func range(_ start: Double, _ end: Double, color: Color,
+                       format: (Double) -> String = PackSurfaceFormat.measuredTimecode) -> some View {
+        Text("\(format(start)) – \(format(end))")
             .foregroundStyle(color)
             .monospacedDigit()
     }
@@ -335,12 +365,15 @@ struct AnalysisEnergyTimeline: View {
 
 struct AnalysisWaveformTimeline: View {
     let samples: [Float]
+    var showsCaption = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-            Text("Source waveform · amplitude envelope")
-                .interfaceFont(size: AppTheme.Typography.metadata)
-                .foregroundStyle(AppTheme.Text.secondaryColor)
+            if showsCaption {
+                Text("Source waveform · amplitude envelope")
+                    .interfaceFont(size: AppTheme.Typography.metadata)
+                    .foregroundStyle(AppTheme.Text.secondaryColor)
+            }
             Canvas { context, size in
                 guard !samples.isEmpty else { return }
                 var path = Path()
