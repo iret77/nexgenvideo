@@ -72,9 +72,13 @@ struct AgentActivityColumnTests {
             }
             let glyph = try #require(glyphs.first), label = try #require(labels.first), value = try #require(values.first)
             #expect(glyph.maxX <= label.minX, "scale=\(scale)")
-            // The value column starts right after the longest label instead of at the far edge.
+            // The value column starts one gap after the longest label: not at the far edge, never on top of it.
             let labelEnd = try #require(labels.map(\.maxX).max())
+            #expect(value.minX - labelEnd >= AppTheme.Spacing.smMd - 1, "scale=\(scale)")
             #expect(value.minX - labelEnd < 2 * AppTheme.Spacing.smMd, "scale=\(scale)")
+            for (label, value) in zip(labels, values) {
+                #expect(abs(value.minY - label.minY) < label.height / 2, "scale=\(scale): \(label) \(value)")
+            }
             #expect(frames("separator", count: facts.count, in: host).count == facts.count - 1)
         }
     }
@@ -90,20 +94,21 @@ struct AgentActivityColumnTests {
     @Test("tab labels share one baseline whatever the height of their symbols")
     func tabLabelsShareABaseline() throws {
         for scale in scales {
-            let width = AppTheme.Layout.activityFlyoutWidth
-            let host = NSHostingView(rootView: AgentActivityTabBar(selection: .activity) { _ in }
-                .frame(width: width)
-                .environment(\.interfaceScale, scale)
-                .environment(\.pipelineAcceptanceProbes, true)
-                .fixedSize(horizontal: false, vertical: true))
-            host.setFrameSize(.init(width: width, height: AppTheme.Window.projectMin.height))
-            host.layoutSubtreeIfNeeded()
-            let labels = AgentActivityTab.allCases.flatMap {
-                AgentActivityColumnAcceptance.shown(in: host, id: "\($0.probe).label")
-            }.map { $0.convert($0.bounds, to: host) }
-            #expect(labels.count == AgentActivityTab.allCases.count)
-            let first = try #require(labels.first)
-            #expect(labels.allSatisfy { abs($0.maxY - first.maxY) < 0.5 }, "scale=\(scale): \(labels)")
+            for width in columns {
+                let host = NSHostingView(rootView: AgentActivityTabBar(selection: .activity) { _ in }
+                    .frame(width: width)
+                    .environment(\.interfaceScale, scale)
+                    .environment(\.pipelineAcceptanceProbes, true)
+                    .fixedSize(horizontal: false, vertical: true))
+                host.setFrameSize(.init(width: width, height: AppTheme.Window.projectMin.height))
+                host.layoutSubtreeIfNeeded()
+                let labels = AgentActivityTab.allCases.flatMap {
+                    AgentActivityColumnAcceptance.shown(in: host, id: "\($0.probe).label")
+                }.map { $0.convert($0.bounds, to: host) }
+                #expect(labels.count == AgentActivityTab.allCases.count)
+                let first = try #require(labels.first)
+                #expect(labels.allSatisfy { abs($0.maxY - first.maxY) < 0.5 }, "scale=\(scale) width=\(width): \(labels)")
+            }
         }
     }
 

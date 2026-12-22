@@ -34,4 +34,13 @@ struct BriefPresentationTests {
         #expect(BriefPresentation.choice("section") == "Per song section")
         #expect(BriefPresentation.choices(["ironic", "other"], other: "Warm ending") == "Ironic, Warm ending")
     }
+
+    @Test("extra footage choices say where footage is added; back to back still adds it at fades")
+    func extraFootageChoicesMatchTheRenderedHandles() throws {
+        #expect(BriefPresentation.choice("with_overlap") == "Before and after every shot")
+        #expect(BriefPresentation.choice("back_to_back") == "Only at fades")
+        let field = try #require(BriefWriteContract.fields.first { $0.key == "cut_handles_mode" })
+        #expect(!field.description.contains("adds none"))
+        #expect(field.description.contains("fade"))
+    }
 }

@@ -30,6 +30,7 @@ final class ClaudeCodeRuntime {
     private let onAuthenticationRequired: (@MainActor () -> Void)?
     private let onUpdate: @MainActor ([AgentMessage], _ isStreaming: Bool) -> Void
     private let systemInstructions: String
+    private let cliVersion: String?
     private let onRuntimeEvents: (@MainActor ([ClaudeStreamEvent]) -> Void)?
     private let onRuntimeFailure: (@MainActor (AgentRuntimeFailure) -> Void)?
 
@@ -58,6 +59,7 @@ final class ClaudeCodeRuntime {
         onResumeFailed: (@MainActor () -> Void)? = nil,
         onAuthenticationRequired: (@MainActor () -> Void)? = nil,
         systemInstructions: String = AgentInstructions.serverInstructions,
+        cliVersion: String? = nil,
         onRuntimeEvents: (@MainActor ([ClaudeStreamEvent]) -> Void)? = nil,
         onRuntimeFailure: (@MainActor (AgentRuntimeFailure) -> Void)? = nil,
         onUpdate: @MainActor @escaping ([AgentMessage], Bool) -> Void
@@ -73,6 +75,7 @@ final class ClaudeCodeRuntime {
         self.onResumeFailed = onResumeFailed
         self.onAuthenticationRequired = onAuthenticationRequired
         self.systemInstructions = systemInstructions
+        self.cliVersion = cliVersion
         self.onRuntimeEvents = onRuntimeEvents
         self.onRuntimeFailure = onRuntimeFailure
         self.onUpdate = onUpdate
@@ -171,7 +174,8 @@ final class ClaudeCodeRuntime {
             appendSystemPrompt: systemInstructions,
             resumeSessionId: resumeSessionId,
             appSessionId: appSessionId,
-            runtimeGenerationId: runtimeGenerationID
+            runtimeGenerationId: runtimeGenerationID,
+            cliVersion: cliVersion
         )
         let newProcess = ClaudeCodeProcess()
         do {
