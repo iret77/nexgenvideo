@@ -151,7 +151,8 @@ struct AgentResultSummaryTests {
             try FileManager.default.createDirectory(at: root.appendingPathComponent(folder), withIntermediateDirectories: true)
         }
         try Data("synthetic".utf8).write(to: root.appendingPathComponent("audio/song.wav"))
-        let artifact: [String: Any] = [
+        var artifact: [String: Any] = [
+            "recognized_lyrics": ["status": "recognized", "reviewed": false, "text": "Morning light"],
             "bpm": 120, "duration_s": 12, "beats": [0, 0.5, 1], "downbeats": [0, 2],
             "sections": [["index": 0, "start": 0, "end": 12, "label": NSNull(), "source": "librosa"]],
             "structure_resolution": ["status": "review_required"],
@@ -177,6 +178,11 @@ struct AgentResultSummaryTests {
         #expect(diagnostics.last?["user_text"] as? String == "The lyrics could not be matched to the song reliably")
         #expect(AnalysisUserText.stage("lyrics_recognition", status: "failed") == "The sung words could not be recognized")
         #expect(try Data(contentsOf: url) == bytes)
+
+        artifact["recognized_lyrics"] = ["status": "no_vocals_detected", "reviewed": false, "text": ""]
+        try JSONSerialization.data(withJSONObject: artifact, options: [.sortedKeys]).write(to: url)
+        let silent = try #require(executor.analysisSummary(dataRoot: root, phase: "analysis")["stage_diagnostics"] as? [[String: Any]])
+        #expect(silent.first?["user_text"] as? String == "No sung words were recognized")
     }
 
     @Test("the tool is a presentation tool: no writes, no phase guard, no lineage, always loaded")

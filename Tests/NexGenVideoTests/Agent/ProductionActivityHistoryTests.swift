@@ -134,7 +134,7 @@ struct ProductionActivityHistoryTests {
             .init(label: "Ending", values: ["keep_original_ending"], questionKey: "ending")])
         let answers = DecisionHistoryProjection(messages: [recorded]).answers
         #expect(answers.map(\.value) == ["Attached material", "keep original ending"])
-        #expect(answers.map { AgentDecisionHistoryView.recordedHelp($0) } == ["Reference · materials/hero_look.png", "Ending · keep_original_ending"])
+        #expect(answers.map { AgentDecisionHistoryView.recordedValue($0) } == ["materials/hero_look.png", "keep_original_ending"])
     }
 
     @Test("Old choice records decode without context and only host task titles are omitted")

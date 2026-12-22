@@ -214,9 +214,9 @@ struct PackSurfaceTests {
         #expect(PackSurfaceFormat.totalDuration(value: 18_342, timescale: 0) == "0:00")
         let timebase = RationalTimebaseV1(ticksPerSecond: 100, fpsNumerator: 1)
         let song = ProductionInputRange(timebase: timebase, startTicks: 0, durationTicks: 18_342)
-        #expect(ProductionInputRange.progressText(song, positionTicks: 6_150, excerpt: false) == "1:02 / 3:03")
+        #expect(ProductionInputRange.progressText(song, positionTicks: 6_150, wholeSong: true) == "1:02 / 3:03")
         let excerpt = ProductionInputRange(timebase: timebase, startTicks: 1_000, durationTicks: 1_250)
-        #expect(ProductionInputRange.progressText(excerpt, positionTicks: 0, excerpt: true) == "0 / 12.5 s")
+        #expect(ProductionInputRange.progressText(excerpt, positionTicks: 0, wholeSong: false) == "0 / 12.5 s")
     }
 
     @Test("measured hierarchy timecodes preserve centisecond evidence")

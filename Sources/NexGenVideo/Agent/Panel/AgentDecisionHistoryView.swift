@@ -115,11 +115,9 @@ struct AgentDecisionHistoryView: View {
                 : answer.reason.map(DecisionHistoryProjection.words))
     }
 
-    /// The tooltip keeps the answer as recorded, so paths and identifiers stay readable there.
-    nonisolated static func recordedHelp(_ answer: DecisionHistoryProjection.Answer) -> String {
-        let note = answer.scope == "oneOff" ? String(localized: "For this generation only") : answer.reason
-        return [answer.label, (answer.recordedValues ?? answer.values).joined(separator: ", "), note]
-            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    /// The tooltips keep the answer as recorded, so paths and identifiers stay readable there.
+    nonisolated static func recordedValue(_ answer: DecisionHistoryProjection.Answer) -> String {
+        (answer.recordedValues ?? answer.values).joined(separator: ", ")
     }
 
     private func factColumns(_ answers: [DecisionHistoryProjection.Answer]) -> AgentResultFactColumns {
@@ -130,7 +128,7 @@ struct AgentDecisionHistoryView: View {
                                          columns: AgentResultFactColumns) -> some View {
         if !answer.values.isEmpty || answer.userText != nil {
             AgentResultFactRow(fact: fact(answer), columns: columns, stacked: columns.stacks(width: width),
-                probe: "agent.decision.answer.\(answer.id)", help: Self.recordedHelp(answer))
+                probe: "agent.decision.answer.\(answer.id)", recordedLabel: answer.label, recordedValue: Self.recordedValue(answer))
             if let detail = answer.recordedDetail, detail != answer.value {
                 DisclosureSection("Recorded answer") { Text(detail).textSelection(.enabled) }
             }
