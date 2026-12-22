@@ -39,18 +39,38 @@ struct AnalysisTimelineScale: Equatable {
     }
 }
 
-/// Time labels across the zoomed lanes. Carries the playhead handle and its VoiceOver control.
+/// Time labels across the lanes; with `onAdjust` it also carries the playhead's VoiceOver control.
 struct AnalysisTimeRuler: View {
     let scale: AnalysisTimelineScale
     let height: CGFloat
-    let position: Double
-    let onAdjust: (Double) -> Void
+    var position: Double = 0
+    var onAdjust: ((Double) -> Void)? = nil
 
     private static let accessibilityStep: Double = 5
 
+    @ViewBuilder
     var body: some View {
+        if let onAdjust {
+            ruler
+                .accessibilityLabel("Playhead")
+                .accessibilityValue("\(PackSurfaceFormat.mmss(position)) of \(PackSurfaceFormat.mmss(scale.duration))")
+                .accessibilityAdjustableAction { direction in
+                    if direction == .increment {
+                        onAdjust(position + Self.accessibilityStep)
+                    } else if direction == .decrement {
+                        onAdjust(position - Self.accessibilityStep)
+                    }
+                }
+        } else {
+            ruler
+                .accessibilityLabel("Song length")
+                .accessibilityValue(PackSurfaceFormat.mmss(scale.duration))
+        }
+    }
+
+    private var ruler: some View {
         let ticks = scale.majorTicks(minimumSpacing: AppTheme.Timeline.rulerMajorTickTargetPixels)
-        ZStack(alignment: .topLeading) {
+        return ZStack(alignment: .topLeading) {
             Canvas { context, size in
                 for tick in ticks {
                     let x = scale.contentX(atTime: tick)
@@ -71,15 +91,6 @@ struct AnalysisTimeRuler: View {
         }
         .frame(width: scale.contentWidth, height: height, alignment: .topLeading)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Playhead")
-        .accessibilityValue("\(PackSurfaceFormat.mmss(position)) of \(PackSurfaceFormat.mmss(scale.duration))")
-        .accessibilityAdjustableAction { direction in
-            if direction == .increment {
-                onAdjust(position + Self.accessibilityStep)
-            } else if direction == .decrement {
-                onAdjust(position - Self.accessibilityStep)
-            }
-        }
     }
 }
 

@@ -112,19 +112,130 @@ enum TreatmentDocumentReader {
     }
 
     private static func verifiedSections(dataRoot: URL) -> [AnalysisSurfaceData.Section] {
-        guard let url = AudioProjectLayout.expectedAnalysisArtifactURL(dataRoot: dataRoot) else { return [] }
+        verifiedAnalysis(dataRoot: dataRoot)?.analysis.sections ?? []
+    }
+
+    /// The approved song analysis with canonical sections and its verified source track, or nil.
+    static func verifiedAnalysis(dataRoot: URL) -> (analysis: AnalysisSurfaceData, source: URL)? {
+        guard let url = AudioProjectLayout.expectedAnalysisArtifactURL(dataRoot: dataRoot) else { return nil }
         let relative = FrameInventory.relativePath(of: url, to: dataRoot)
         guard let resolved = try? ProjectLocalFile.resolve(relative, dataRoot: dataRoot),
               let bytes = try? Data(contentsOf: resolved),
               let analysis = try? JSONDecoder().decode(AnalysisSurfaceData.self, from: bytes),
-              analysis.verifiedSourceURL(dataRoot: dataRoot) != nil,
-              analysis.hasCanonicalStructure else { return [] }
-        return analysis.sections
+              let source = analysis.verifiedSourceURL(dataRoot: dataRoot),
+              analysis.hasCanonicalStructure else { return nil }
+        return (analysis, source)
     }
 
     private static func exists(_ path: String, root: URL) -> Bool {
         let url = root.appendingPathComponent(path)
         return FileManager.default.fileExists(atPath: url.path)
             || (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) != nil
+    }
+}
+
+/// The scannable front of a Treatment: premise, one beat line per song section, and the look in one line.
+struct TreatmentSummary: Equatable {
+    struct Row: Equatable, Identifiable {
+        let section: AnalysisSurfaceData.Section
+        let beat: String?
+        var id: Int { section.index }
+    }
+
+    let premise: String?
+    let rows: [Row]
+    let look: String?
+
+    static func make(treatment: TreatmentData, sections: [AnalysisSurfaceData.Section],
+                     designNotes: String?) -> Self {
+        let blocks = ArtifactDocumentBlock.parse(treatment.bodyMarkdown)
+        let valid = sections.filter { $0.start.isFinite && $0.end.isFinite && $0.start >= 0 && $0.end > $0.start }
+        let rows = valid.map { section in
+            Row(section: section, beat: headingBlock(for: section, in: blocks, sections: valid)
+                .flatMap { beatLine(after: $0, in: blocks) })
+        }
+        let lookFact = blocks.lazy.compactMap { block -> String? in
+            guard case .facts(let facts) = block.kind else { return nil }
+            return facts.first { $0.label.localizedCaseInsensitiveCompare("Look") == .orderedSame }?.value
+        }.first
+        let look = (lookFact.map(TreatmentDisplayText.plain) ?? designNotes.flatMap(TreatmentDisplayText.firstSentence))
+        return Self(premise: nonEmpty(TreatmentDisplayText.clean(treatment.premise)), rows: rows, look: look.flatMap(nonEmpty))
+    }
+
+    private static func headingBlock(for section: AnalysisSurfaceData.Section, in blocks: [ArtifactDocumentBlock],
+                                     sections: [AnalysisSurfaceData.Section]) -> Int? {
+        guard let label = section.label else { return nil }
+        let same: (String) -> Bool = { $0.localizedCaseInsensitiveCompare(label) == .orderedSame }
+        if let timed = blocks.first(where: { block in
+            guard let heading = TreatmentDocumentReader.timedHeading(block.source) else { return false }
+            return same(heading.name) && abs(heading.start - section.start) < 0.5
+                && (heading.end.map { abs($0 - section.end) < 0.5 } ?? true)
+        }) { return timed.id }
+        // An untimed heading names the section only when both the heading and the label are unique.
+        guard sections.filter({ $0.label.map(same) == true }).count == 1 else { return nil }
+        let plain = blocks.filter { TreatmentDocumentReader.headingText($0.source).map(same) == true }
+        return plain.count == 1 ? plain.first?.id : nil
+    }
+
+    private static func beatLine(after heading: Int, in blocks: [ArtifactDocumentBlock]) -> String? {
+        for block in blocks.dropFirst(heading + 1) {
+            if TreatmentDocumentReader.headingText(block.source) != nil { return nil }
+            if case .markdown = block.kind, let line = TreatmentDisplayText.firstSentence(block.source) { return line }
+        }
+        return nil
+    }
+
+    private static func nonEmpty(_ value: String) -> String? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+}
+
+/// Text for the user: internal agent markers such as "(ASSUMED)" or "(proposal, not canon)" never show.
+enum TreatmentDisplayText {
+    private static let markers: Set<String> = ["assumed", "assumption", "proposal", "proposed", "not canon",
+        "non-canon", "not yet canon", "tbd", "todo", "placeholder", "unconfirmed", "draft", "to be confirmed",
+        "open point", "open question"]
+    private static let parenthetical = try? NSRegularExpression(pattern: #"[ \t]*[(\[]([^()\[\]\n]{1,48})[)\]]"#)
+
+    static func clean(_ text: String) -> String {
+        guard let parenthetical else { return text }
+        var result = text
+        let matches = parenthetical.matches(in: text, range: NSRange(text.startIndex..., in: text))
+        for match in matches.reversed() {
+            guard let whole = Range(match.range, in: result), let inner = Range(match.range(at: 1), in: result) else { continue }
+            let parts = result[inner].split(whereSeparator: { ",;/".contains($0) })
+                .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+            guard !parts.isEmpty, parts.allSatisfy(markers.contains) else { continue }
+            var removed = whole
+            let atLineStart = whole.lowerBound == result.startIndex || result[result.index(before: whole.lowerBound)] == "\n"
+            if atLineStart, removed.upperBound < result.endIndex, result[removed.upperBound] == " " {
+                removed = removed.lowerBound..<result.index(after: removed.upperBound)
+            }
+            result.removeSubrange(removed)
+        }
+        return result
+    }
+
+    /// One line of plain text: markdown emphasis, list and quote markers and internal markers removed.
+    static func plain(_ markdown: String) -> String {
+        let lines = markdown.components(separatedBy: "\n").map { line -> String in
+            var text = line.trimmingCharacters(in: .whitespaces)
+            if let marker = text.range(of: #"^(?:[-*+>]|\d+[.)])\s+"#, options: .regularExpression) { text.removeSubrange(marker) }
+            return text
+        }
+        let joined = lines.filter { !$0.isEmpty }.joined(separator: " ")
+            .replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "__", with: "")
+            .replacingOccurrences(of: "*", with: "").replacingOccurrences(of: "`", with: "")
+        return clean(joined).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func firstSentence(_ markdown: String) -> String? {
+        let text = plain(markdown)
+        guard !text.isEmpty else { return nil }
+        if let end = text.range(of: #"[.!?](?=\s|$)"#, options: .regularExpression) {
+            return String(text[..<end.upperBound])
+        }
+        return text
     }
 }

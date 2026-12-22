@@ -410,6 +410,10 @@ enum AppTheme {
         static let pipelineApprovalMinWidth: CGFloat = 62
         static let cockpitLabelWidth: CGFloat = 76
         static let cockpitMessageMaxWidth: CGFloat = 320
+        /// Readable line length for treatment prose; the media column beside the story list.
+        static let treatmentReadingMaxWidth: CGFloat = 560
+        static let treatmentMediaColumnWidth: CGFloat = 500
+        static let treatmentStoryColumnMinWidth: CGFloat = 360
         static let packSurfaceRowHeight: CGFloat = 68
         static let analysisTimelineViewportHeight: CGFloat = 320
         // Badge masters are 728×193 (~3.77) — a wide header band. 224pt keeps them ≤ native @2x.

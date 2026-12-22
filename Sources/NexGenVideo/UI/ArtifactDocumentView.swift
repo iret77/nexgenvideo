@@ -61,7 +61,12 @@ struct ArtifactDocumentView: View {
     let text: String
     var report: TreatmentReviewData? = nil
     var probePrefix = "artifact.document"
+    var stripsInternalMarkers = false
     @State private var messageID = UUID()
+
+    private func shown(_ value: String) -> String {
+        stripsInternalMarkers ? TreatmentDisplayText.clean(value) : value
+    }
 
     var body: some View {
         let blocks = ArtifactDocumentBlock.parse(text)
@@ -74,13 +79,13 @@ struct ArtifactDocumentView: View {
                     }
                     switch block.kind {
                     case .markdown:
-                        MarkdownText(text: block.source)
+                        MarkdownText(text: shown(block.source))
                     case .facts(let facts):
-                        AgentBlocksView(blocks: [.keyValue(title: nil, rows: facts.map { ($0.label, $0.value) })], messageID: messageID, embedded: true)
+                        AgentBlocksView(blocks: [.keyValue(title: nil, rows: facts.map { ($0.label, shown($0.value)) })], messageID: messageID, embedded: true)
                     }
                 }
                 .id(block.id)
-                .reviewAcceptanceProbe(probePrefix + ".block.\(block.id)", text: block.source)
+                .reviewAcceptanceProbe(probePrefix + ".block.\(block.id)", text: shown(block.source))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
