@@ -33,6 +33,8 @@ struct StoryPanelView: View {
 
     @State private var treatment: TreatmentState = .idle
     @State private var storyVariants: TreatmentVariants?
+    @State private var materials = TreatmentMaterials()
+    @State private var expandedTreatmentVersion: Int?
     @State private var loadToken = 0
 
     // Inline-editable structured Brief fields — seeded from `editor.brief` and diffed against it
@@ -58,17 +60,15 @@ struct StoryPanelView: View {
                     retry: { Task { await editor.refreshEngineState() } }
                 )
             } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
-                            if document == .treatment { treatmentSection(proxy) } else { briefSection }
-                        }
-                        .padding(.horizontal, AppTheme.Spacing.lg)
-                        .padding(.vertical, AppTheme.Spacing.md)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
+                        if document == .treatment { treatmentSection } else { briefSection }
                     }
-                    .id(document)
+                    .padding(.horizontal, AppTheme.Spacing.lg)
+                    .padding(.vertical, AppTheme.Spacing.md)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .id(document)
             }
         }
         .task(id: editor.projectURL) { await loadTreatment() }
@@ -371,7 +371,7 @@ struct StoryPanelView: View {
     // MARK: - Treatment
 
     @ViewBuilder
-    private func treatmentSection(_ proxy: ScrollViewProxy) -> some View {
+    private var treatmentSection: some View {
         if editor.workspaceFocus != .production { sectionHeader("Treatment") }
         switch treatment {
         case .idle, .loading:
@@ -392,39 +392,30 @@ struct StoryPanelView: View {
         case .loaded(.some(let data)):
             let work = editor.phaseWork(for: "treatment")
             if let work { PhaseWorkingBanner(work: work) }
-            treatmentBody(data, proxy: proxy)
+            treatmentBody(data)
         }
     }
 
-    private func treatmentBody(_ data: TreatmentData, proxy: ScrollViewProxy) -> some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-            if let failure = data.reviewFailure {
-                Text(failure).interfaceFont(size: AppTheme.Typography.ui)
-                    .foregroundStyle(AppTheme.Status.warningColor)
-            }
-            if let review = data.review, !review.findings.isEmpty {
-                InspectorSection("\(review.findings.count) open points") {
-                    ForEach(review.findings) { finding in
-                        VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-                            MarkdownText(text: finding.text)
-                            ForEach(finding.passages) { passage in
-                                Button("Go to \(passage.title)") { proxy.scrollTo(passage.blockID, anchor: .top) }
-                                    .buttonStyle(InlineActionButtonStyle())
-                                    .reviewAcceptanceProbe("treatment.finding.\(finding.id).\(passage.id)", text: passage.title)
-                            }
-                        }
-                    }
-                }
-                .reviewAcceptanceProbe("treatment.open-points", text: review.findings.map(\.text).joined(separator: "\n"))
-            }
-            ArtifactDocumentView(text: data.bodyMarkdown, report: data.review, probePrefix: "treatment.document")
-                .padding(AppTheme.Spacing.mdLg)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: AppTheme.Radius.md).fill(AppTheme.Background.raisedColor))
-                .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.md)
-                    .strokeBorder(AppTheme.Border.subtleColor, lineWidth: AppTheme.BorderWidth.hairline))
-                .preference(key: TreatmentDocumentVersionKey.self, value: data.version)
-                .reviewAcceptanceProbe("treatment.document", text: data.bodyMarkdown)
+    private func treatmentBody(_ data: TreatmentData) -> some View {
+        let bibleCast = castImages
+        return TreatmentSummaryView(data: data, materials: materials,
+                                    cast: bibleCast.isEmpty ? materials.confirmedCast : bibleCast,
+                                    expandedVersion: $expandedTreatmentVersion)
+    }
+
+    /// The character and ensemble sheets that already exist, one per member, named as in the Bible.
+    private var castImages: [ProductionImage] {
+        guard let bible = editor.bible, let home = editor.workingRoot,
+              let root = NativeCockpitReader.dataRoot(of: home) else { return [] }
+        let members: [(BibleEntityKind, any BiblePanelEntity)] =
+            bible.characters.map { (BibleEntityKind.character, $0 as any BiblePanelEntity) }
+            + bible.ensembles.map { (BibleEntityKind.ensemble, $0 as any BiblePanelEntity) }
+        return members.compactMap { kind, entity in
+            guard let sheet = entity.sheets.first else { return nil }
+            let image = ProductionImage.bibleSheet(sheet, entity: entity, reference: .init(kind: kind, id: entity.id),
+                                                   home: home, root: root)
+            return ProductionImage(id: image.id, home: home, root: root, path: image.path,
+                                   title: entity.name.isEmpty ? entity.id : entity.name, group: image.group, object: image.object)
         }
     }
 
@@ -536,9 +527,197 @@ struct StoryPanelView: View {
         let result = await CockpitDataService.treatment(projectDir: dir)
         guard token == loadToken else { return }
         loadStoryVariants()
+        if materials.home != dir { materials = TreatmentMaterials() }
+        // The current version shows at once; song and images follow without holding it back.
         switch result {
         case .success(let data): treatment = .loaded(data)
         case .failure(let error): treatment = .failed(error)
+        }
+        guard (try? result.get()) != nil else { return }
+        let loaded = await Task.detached(priority: .utility) { await TreatmentMaterials.load(home: dir) }.value
+        guard token == loadToken else { return }
+        materials = loaded
+    }
+}
+
+/// The Treatment step: premise, song spine and section list, cast and look; the prose behind "Full treatment".
+struct TreatmentSummaryView: View {
+    let data: TreatmentData
+    let materials: TreatmentMaterials
+    let cast: [ProductionImage]
+    @Binding var expandedVersion: Int?
+    @Environment(\.interfaceScale) private var interfaceScale
+    @State private var treatmentWidth: CGFloat = 0
+
+    var body: some View {
+        let summary = TreatmentSummary.make(treatment: data, sections: materials.analysis?.sections ?? [],
+                                            designNotes: materials.designNotes)
+        return VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
+            if let failure = data.reviewFailure {
+                Text(failure).interfaceFont(size: AppTheme.Typography.ui)
+                    .foregroundStyle(AppTheme.Text.secondaryColor)
+            }
+            if let premise = summary.premise {
+                Text(premise)
+                    .interfaceFont(size: AppTheme.Typography.ui)
+                    .foregroundStyle(AppTheme.Text.primaryColor)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: AppTheme.ComponentSize.treatmentReadingMaxWidth, alignment: .leading)
+                    .reviewAcceptanceProbe("treatment.premise", text: premise)
+            }
+            if let analysis = materials.analysis, analysis.durationS.isFinite, analysis.durationS > 0 {
+                songSpine(analysis)
+            }
+            treatmentColumns(data, summary: summary, cast: cast)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { treatmentWidth = $0 }
+        .preference(key: TreatmentDocumentVersionKey.self, value: data.version)
+        .reviewAcceptanceProbe("treatment.document", text: data.bodyMarkdown)
+    }
+
+    @ViewBuilder
+    private func treatmentColumns(_ data: TreatmentData, summary: TreatmentSummary, cast: [ProductionImage]) -> some View {
+        let hasMedia = !cast.isEmpty || summary.look != nil || !materials.lookImages.isEmpty
+        let side = AppTheme.ComponentSize.treatmentMediaColumnWidth
+        if hasMedia && treatmentWidth >= side + AppTheme.Spacing.xl + AppTheme.ComponentSize.treatmentStoryColumnMinWidth {
+            HStack(alignment: .top, spacing: AppTheme.Spacing.xl) {
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
+                    storyList(summary)
+                    fullTreatment(data)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                mediaColumn(summary: summary, cast: cast).frame(width: side, alignment: .leading)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
+                storyList(summary)
+                if hasMedia { mediaColumn(summary: summary, cast: cast) }
+                fullTreatment(data)
+            }
+        }
+    }
+
+    private func songSpine(_ analysis: AnalysisSurfaceData) -> some View {
+        let rulerHeight = AppTheme.Layout.rulerHeight * interfaceScale
+        return VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+            GeometryReader { geometry in
+                AnalysisTimeRuler(scale: AnalysisTimelineScale(duration: analysis.durationS,
+                    viewportWidth: geometry.size.width, zoom: 1), height: rulerHeight)
+            }
+            .frame(height: rulerHeight)
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
+                BeatTimeline(duration: analysis.durationS, beats: [], downbeats: [], sections: analysis.sections,
+                             showsBeats: false)
+                if let waveform = materials.waveform, !waveform.isEmpty,
+                   waveform.allSatisfy({ $0.isFinite && (0...1).contains($0) }) {
+                    AnalysisWaveformTimeline(samples: waveform, showsCaption: false)
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .reviewAcceptanceProbe("treatment.spine", text: analysis.sections.compactMap(\.label).joined(separator: "\n"))
+    }
+
+    @ViewBuilder
+    private func storyList(_ summary: TreatmentSummary) -> some View {
+        if !summary.rows.isEmpty {
+            InspectorSection("Story") {
+                StructureHierarchyList(
+                    sections: summary.rows.map {
+                        AnalysisSurfaceData.HierarchySection(id: $0.section.index, section: $0.section, segments: [])
+                    },
+                    beatLines: Dictionary(summary.rows.map { ($0.section.index, $0.beat ?? "") }, uniquingKeysWith: { first, _ in first }),
+                    probePrefix: "treatment.section")
+            }
+        }
+    }
+
+    private func fullTreatment(_ data: TreatmentData) -> some View {
+        DisclosureSection("Full treatment", probe: "treatment.full", isExpanded: Binding(
+            get: { expandedVersion == data.version },
+            set: { expandedVersion = $0 ? data.version : nil })) {
+            ArtifactDocumentView(text: data.bodyMarkdown, report: data.review, probePrefix: "treatment.document",
+                                 stripsInternalMarkers: true)
+                .frame(maxWidth: AppTheme.ComponentSize.treatmentReadingMaxWidth, alignment: .leading)
+        }
+    }
+
+    private func mediaColumn(summary: TreatmentSummary, cast: [ProductionImage]) -> some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
+            if !cast.isEmpty {
+                InspectorSection("Cast") { thumbnailGrid(cast, showsLabels: true) }
+            }
+            if summary.look != nil || !materials.lookImages.isEmpty {
+                InspectorSection("Look") {
+                    if !materials.lookImages.isEmpty { thumbnailGrid(materials.lookImages, showsLabels: false) }
+                    if let look = summary.look {
+                        Text(look)
+                            .interfaceFont(size: AppTheme.Typography.ui)
+                            .foregroundStyle(AppTheme.Text.secondaryColor)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .reviewAcceptanceProbe("treatment.look", text: look)
+                    }
+                }
+            }
+        }
+    }
+
+    private func thumbnailGrid(_ images: [ProductionImage], showsLabels: Bool) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: AppTheme.Spacing.md, alignment: .top), count: 3),
+                  alignment: .leading, spacing: AppTheme.Spacing.md) {
+            ForEach(images) { image in
+                ProductionImageThumbnail(image: image, images: images, backLabel: "Treatment",
+                                         probe: "treatment.image." + image.id, fitsColumn: true, showsLabel: showsLabels)
+            }
+        }
+    }
+}
+
+/// What the Treatment shows beside its text: the approved song analysis and the Production Design references.
+struct TreatmentMaterials: Equatable, Sendable {
+    var home: URL?
+    var analysis: AnalysisSurfaceData?
+    var waveform: [Float]?
+    var lookImages: [ProductionImage] = []
+    var designNotes: String?
+    /// Character images the user confirmed before the Bible exists, one per identity.
+    var confirmedCast: [ProductionImage] = []
+
+    static func load(home: URL) async -> Self {
+        var value = Self(home: home)
+        guard let root = NativeCockpitReader.dataRoot(of: home) else { return value }
+        value.confirmedCast = confirmedCharacters(home: home, root: root)
+        if let verified = TreatmentDocumentReader.verifiedAnalysis(dataRoot: root) {
+            value.analysis = verified.analysis
+            value.waveform = await MediaVisualCache.loadOrGenerateWaveform(
+                url: verified.source, expectedSourceSHA256: verified.analysis.songSHA256)
+        }
+        guard FileManager.default.fileExists(atPath: root.appendingPathComponent(PipelineLayout.productionDesignFile).path),
+              let url = try? ProjectLocalFile.resolve(PipelineLayout.productionDesignFile, dataRoot: root),
+              let design = try? YAMLCoding.decode(ProductionDesign.self, from: url) else { return value }
+        value.designNotes = design.visualMediumNotes
+        let references = design.refs.enumerated().map { ("Reference \($0.offset + 1)", $0.element.path) }
+            + (design.lightingAnchor.isEmpty ? [] : [("Lighting anchor", design.lightingAnchor)])
+        value.lookImages = references.enumerated().map { index, reference in
+            ProductionImage(id: "production-design.\(index)", home: home, root: root, path: reference.1,
+                            title: reference.0, group: "production_design")
+        }
+        return value
+    }
+
+    private static func confirmedCharacters(home: URL, root: URL) -> [ProductionImage] {
+        guard let manifest = try? ConfirmedIdentityAssetStoreV1.load(dataRoot: root) else { return [] }
+        let current = manifest.entries.values
+            .filter { $0.role == .character && (try? ConfirmedIdentityAssetStoreV1.isCurrent($0.path, dataRoot: root)) == true }
+            .sorted { ($0.identityName, $0.path) < ($1.identityName, $1.path) }
+        var seen = Set<String>()
+        return current.compactMap { entry in
+            guard seen.insert(entry.identitySlug).inserted else { return nil }
+            return ProductionImage(id: "identity." + entry.identitySlug, home: home, root: root, path: entry.path,
+                                   title: entry.identityName, group: "confirmed_identity", sha256: entry.sha256)
         }
     }
 }
