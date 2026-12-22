@@ -18,7 +18,7 @@ enum PipelineStoryboardSketchModel {
     /// The user's This Time Only choice, the project's preferred model, then the Brief's image model; nil when the
     /// user chose none.
     static func choice(editor: EditorViewModel, sessionID: UUID?, dataRoot: URL, references: Bool,
-                       catalog: ModelCatalog) -> Choice? {
+                       catalog: ModelCatalog, isRunnable: (String) -> Bool = { _ in true }) -> Choice? {
         let tasks = tasks(references: references)
         if let sessionID {
             // The same order as the reservation at generation.
@@ -27,7 +27,7 @@ enum PipelineStoryboardSketchModel {
                 if let once = open.first(where: { $0.task == task }) { return Choice(modelID: once.modelID, source: .thisTime) }
             }
         }
-        return standing(editor: editor, dataRoot: dataRoot, references: references, catalog: catalog)
+        return standing(editor: editor, dataRoot: dataRoot, references: references, catalog: catalog, isRunnable: isRunnable)
     }
 
     static func tasks(references: Bool) -> [GenerationTask] {
@@ -42,10 +42,12 @@ enum PipelineStoryboardSketchModel {
             .first { !$0.choices.isEmpty }
     }
 
-    static func standing(editor: EditorViewModel, dataRoot: URL, references: Bool, catalog: ModelCatalog) -> Choice? {
+    /// A preference whose model no longer runs gives way to the next one, so a choice made for the other task counts.
+    static func standing(editor: EditorViewModel, dataRoot: URL, references: Bool, catalog: ModelCatalog,
+                         isRunnable: (String) -> Bool = { _ in true }) -> Choice? {
         let tasks = tasks(references: references)
         let preferences = editor.projectModelPreferences
-        if !preferences.isUnreadable, let id = tasks.compactMap({ preferences.modelID(for: $0) }).first {
+        if !preferences.isUnreadable, let id = tasks.compactMap({ preferences.modelID(for: $0) }).first(where: isRunnable) {
             return Choice(modelID: id, source: .project)
         }
         guard let brief = loadBrief(dataRoot: dataRoot),

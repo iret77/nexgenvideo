@@ -67,7 +67,7 @@ extension ToolExecutor {
         let usesReferences = plan.references.contains { !$0.path.isEmpty }
         let index = ModelCatalogOverview.index(catalog: modelCatalog, activation: providerActivation())
         guard let choice = PipelineStoryboardSketchModel.choice(editor: editor, sessionID: origin.chatSessionID, dataRoot: root,
-            references: usesReferences, catalog: modelCatalog) else {
+            references: usesReferences, catalog: modelCatalog, isRunnable: { index.isRunnable($0) }) else {
             return try presentSketchModelChoice(editor, dataRoot: root, references: usesReferences, index: index, origin: origin,
                 reason: String(localized: "No image model is chosen for this project's Storyboard sketches."))
         }

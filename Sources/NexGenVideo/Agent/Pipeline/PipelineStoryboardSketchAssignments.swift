@@ -91,6 +91,11 @@ enum PipelineStoryboardSketchAssignments {
         FileDigest.sha256(of: try PlanningWriterIO.json(row.appearances(role: nil)))
     }
 
+    /// What the moment's continuity row shows now; nil while the Storyboard has no rows.
+    static func shownSHA256(momentID: String, board: StoryboardBundleSnapshot, dataRoot: URL) -> String? {
+        currentlyShown(board, dataRoot: dataRoot)[momentID]
+    }
+
     private static func currentlyShown(_ board: StoryboardBundleSnapshot, dataRoot: URL) -> [String: String] {
         guard let rows = (try? PipelineContinuityStore.context(board: board, dataRoot: dataRoot, canon: .init(bible: nil)))?.moments else { return [:] }
         var result: [String: String] = [:]
@@ -114,7 +119,10 @@ enum PipelineStoryboardSketchAssignments {
 
     /// A generated sketch reopens once an approved Bible image it referenced is no longer that entity's sheet or changed.
     private static func anchorsCurrent(_ proof: StoryboardSketchProofV1, bible: Bible?, dataRoot: URL) throws -> Bool {
-        guard case .generated(_, _, _, _, let receiptRef, _) = proof.source else { return true }
+        guard case .generated(_, _, _, let event, let receiptRef, _) = proof.source else { return true }
+        // Only the images the request carried; those a model limit left out shaped nothing.
+        let completed = try GenerationOutputReceipt.load(assetID: event, home: FrameInventory.projectHome(of: dataRoot))
+        if let sent = completed.input.frameReferencePlan?.bindings { return anchorsCurrent(sent, bible: bible, dataRoot: dataRoot) }
         let receipt = try PlanningWriterIO.read(PipelineStoryboardSketchGeneration.GenerationReceipt.self, at: receiptRef.path, dataRoot: dataRoot)
         let selection = try PlanningWriterIO.read(PipelineStoryboardSketchGeneration.CompileSelection.self, at: receipt.selection.path, dataRoot: dataRoot)
         return anchorsCurrent(selection.references ?? [], bible: bible, dataRoot: dataRoot)
@@ -186,10 +194,8 @@ enum PipelineStoryboardSketchAssignments {
             }
         }
         let projectID = base.storyboard.header.projectID
-        let row = (try? PipelineContinuityStore.context(board: base, dataRoot: root, canon: .init(bible: nil)))?.moments?
-            .first { $0.targetID == momentID }
         let entry = Entry(shotID: shotID, momentID: momentID, asset: asset, replacedProofSHA256: moment.asset?.proof.sha256,
-            actionsSHA256: try actionsSHA256(shot, in: base), shownSHA256: try row.map(shownSHA256),
+            actionsSHA256: try actionsSHA256(shot, in: base), shownSHA256: shownSHA256(momentID: momentID, board: base, dataRoot: root),
             storyboardRevision: base.timing.header.revision)
         var preserved: [(path: String, bytes: Data)] = []
         let existing: [Entry]

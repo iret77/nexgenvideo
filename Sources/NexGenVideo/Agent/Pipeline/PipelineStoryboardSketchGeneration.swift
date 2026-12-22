@@ -22,6 +22,8 @@ enum PipelineStoryboardSketchGeneration {
         var pronounCharacters: [String: String]? = nil
         /// The shot's story steps at compilation; absent in compilations recorded before it.
         var actionsSHA256: String? = nil
+        /// What the moment's continuity row showed at compilation; absent before it was recorded or without rows.
+        var shownSHA256: String? = nil
     }
 
     struct Compilation {
@@ -178,7 +180,8 @@ enum PipelineStoryboardSketchGeneration {
             script: script, compiled: record, modelID: model.id, modelSource: source, references: plan.references,
             predecessorMomentIDs: plan.context.predecessors.map(\.momentID),
             pronounCharacters: plan.pronounCharacters.isEmpty ? nil : plan.pronounCharacters,
-            actionsSHA256: try PipelineStoryboardSketchAssignments.actionsSHA256(plan.shot, in: board))
+            actionsSHA256: try PipelineStoryboardSketchAssignments.actionsSHA256(plan.shot, in: board),
+            shownSHA256: PipelineStoryboardSketchAssignments.shownSHA256(momentID: plan.moment.id, board: board, dataRoot: access.dataRoot))
         let bytes = try PlanningWriterIO.json(selection)
         let identity = FileDigest.sha256(of: bytes)
         let path = "storyboard/sketch-compilations/\(identity).v1.json"
@@ -376,6 +379,9 @@ enum PipelineStoryboardSketchGeneration {
         let desired = try ProductionCompiledPromptStore.load(selection.compiled, dataRoot: dataRoot)
         let actual = try ProductionCompiledPromptStore.load(receipt.compiled, dataRoot: dataRoot)
         let completed = try GenerationOutputReceipt.load(assetID: event, home: home)
+        if let generatedFor = completed.input.storyboardCompileReceipt {
+            try requireSameMoment(recordedSelection(path: generatedFor, dataRoot: dataRoot), selection)
+        }
         guard selection.schema == "storyboard-sketch-compilation/v1", selection.projectKey == receipt.projectKey,
               selection.shotID == proof.shotID, selection.momentID == proof.momentID,
               selection.intentSHA256 == proof.intentSHA256, selection.framingSHA256 == proof.framingSHA256,
@@ -421,6 +427,8 @@ enum PipelineStoryboardSketchGeneration {
               FileDigest.sha256(of: Data(moment.intent.utf8)) == value.intentSHA256,
               try shot.framing.fingerprint() == value.framingSHA256,
               try value.actionsSHA256.map({ $0 == (try PipelineStoryboardSketchAssignments.actionsSHA256(shot, in: board)) }) ?? true,
+              value.shownSHA256 == nil
+                || value.shownSHA256 == PipelineStoryboardSketchAssignments.shownSHA256(momentID: moment.id, board: board, dataRoot: access.dataRoot),
               board.storyboard.header.inputs.contains(value.script) else { throw changed() }
         let record = try ProductionCompiledPromptStore.load(value.compiled, dataRoot: access.dataRoot)
         guard record.modality == "image", record.binding.projectKey == value.projectKey, record.shotID == "none" else { throw changed() }

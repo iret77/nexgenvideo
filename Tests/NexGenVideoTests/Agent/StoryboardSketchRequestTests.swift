@@ -391,6 +391,11 @@ struct StoryboardSketchRequestTests {
         #expect(standing() == PipelineStoryboardSketchModel.Choice(modelID: "fal-ai/nano-banana-pro/edit", source: .brief))
         editor.setPreferredModel("fal-ai/nano-banana-2", for: .imageConcept)
         #expect(standing() == PipelineStoryboardSketchModel.Choice(modelID: "fal-ai/nano-banana-2", source: .project))
+        // A preferred editing model that no longer runs gives way to the text-to-image model the user chose instead.
+        editor.setPreferredModel("fal-ai/nano-banana-pro/edit", for: .imageEdit)
+        #expect(standing() == PipelineStoryboardSketchModel.Choice(modelID: "fal-ai/nano-banana-pro/edit", source: .project))
+        #expect(PipelineStoryboardSketchModel.standing(editor: editor, dataRoot: root, references: true, catalog: catalog,
+            isRunnable: { $0 != "fal-ai/nano-banana-pro/edit" }) == PipelineStoryboardSketchModel.Choice(modelID: "fal-ai/nano-banana-2", source: .project))
     }
 
     // MARK: - The tools in Shot List

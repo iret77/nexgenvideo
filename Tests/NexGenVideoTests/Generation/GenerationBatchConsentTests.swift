@@ -90,16 +90,16 @@ struct GenerationBatchConsentTests {
         }
     }
 
-    /// One entry per rendered text element, read from the accessibility tree rather than from the view's own helpers.
+    /// The texts of every rendered element, read from the accessibility tree rather than from the view's own helpers.
     private func renderedTexts(in window: NSWindow) -> [String] {
         guard let root = window.contentView else { return [] }
         var pending: [any NSAccessibilityProtocol] = [root], visited = Set<ObjectIdentifier>(), texts: [String] = []
         while visited.count < 4096, let element = pending.popLast() {
             guard visited.insert(ObjectIdentifier(element)).inserted else { continue }
-            if let text = [element.accessibilityValue() as? String, element.accessibilityLabel(), element.accessibilityTitle()]
-                .compactMap({ $0 }).first(where: { !$0.isEmpty }) {
-                texts.append(text)
-            }
+            // A disclosure keeps its text in the label and its state in the value; each element counts once per text.
+            let own = [element.accessibilityValue() as? String, element.accessibilityLabel(), element.accessibilityTitle()]
+                .compactMap { $0 }.filter { !$0.isEmpty }
+            texts += own.enumerated().filter { !own.prefix($0.offset).contains($0.element) }.map(\.element)
             pending += (element.accessibilityChildren() ?? []).compactMap { $0 as? any NSAccessibilityProtocol }
         }
         return texts
