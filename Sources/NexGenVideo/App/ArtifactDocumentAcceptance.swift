@@ -37,24 +37,32 @@ enum ArtifactDocumentAcceptance {
                 window.contentView?.bounds.size == AppTheme.Window.projectMin && editor.isSidebarPresented && editor.isInspectorPresented
             }
             try await driver.click("pipeline.overview.select.treatment", in: window, enabled: false)
-            let expectedConcerns = "The blue square needs a deliberate arrival.\nThe ending needs a visible turn."
-            try await driver.wait("separate Treatment prose and both recorded review findings") {
+            let expectedPremise = "Two contrasting compositions in light and shadow."
+            let expectedSections = [ProductionPlanningAcceptanceFixture.actions[0], ProductionPlanningAcceptanceFixture.actions[1],
+                                    "Preserve contrast and silence through the ending."]
+            try await driver.wait("Treatment summary with collapsed prose and no open points in the document") {
                 driver.text("treatment.document", in: window) == ProductionPlanningAcceptanceFixture.documentTreatment
                     && driver.text("treatment.version", in: window) == "1"
-                    && driver.text("treatment.open-points", in: window) == expectedConcerns
+                    && driver.text("treatment.premise", in: window) == expectedPremise
+                    && expectedSections.indices.allSatisfy { driver.text("treatment.section.\($0)", in: window) == expectedSections[$0] }
+                    && driver.text("treatment.look", in: window) == "Hard side light and a pale background."
+                    && driver.text("treatment.full", in: window) == "collapsed"
+                    && driver.text("treatment.open-points", in: window) == nil
+                    && driver.text("treatment.document.block.8", in: window) == nil
             }
-            try await driver.reveal("treatment.finding.coincidenceDirection.beat-red", in: window)
-            try driver.capture("open-points", target: window)
-            try await driver.click("treatment.finding.endingTurn.beat-blue", in: window, enabled: false)
-            try await driver.wait("review passage scroll reaches the blue square") {
-                driver.text("treatment.document.block.8", in: window) == ProductionPlanningAcceptanceFixture.actions[1]
-                    && (try? driver.visible(["treatment.document.block.8"], in: window)) != nil
+            for id in ["treatment.premise", "treatment.section.0", "treatment.section.1", "treatment.full"] {
+                try await driver.reveal(id, in: window)
+                try driver.visible([id], in: window)
             }
+            try driver.capture("summary", target: window)
+            try await driver.click("treatment.full", in: window, enabled: false)
+            try await driver.wait("expanded full Treatment") {
+                driver.text("treatment.full", in: window) == "expanded"
+                    && driver.text("treatment.document.block.8", in: window) == ProductionPlanningAcceptanceFixture.actions[1]
+            }
+            try await driver.reveal("treatment.document.block.8", in: window)
             try driver.visible(["treatment.document.block.8"], in: window)
-            guard let target = WorkspaceUIAcceptance.probeFrame(identifier: "treatment.document.block.8", in: window) else {
-                throw GateBlocked("The review link did not expose its actual Treatment passage.")
-            }
-            try driver.capture("linked-passage", target: window)
+            try driver.capture("full-document-passage", target: window)
             try await driver.reveal("treatment.document.block.12", in: window)
             try driver.visible(["treatment.document.block.12"], in: window)
             try driver.capture("full-document-ending", target: window)
@@ -127,9 +135,7 @@ enum ArtifactDocumentAcceptance {
             }
             let result: [String: Any] = ["scale": scale, "viewport": viewport, "shownModels": shownRows,
                 "mission": "Single release", "mode": "Standard", "notesHeadings": notesHeadings.count,
-                "findings": expectedConcerns.components(separatedBy: "\n"), "shownTimes": expectedTimes,
-                "clickedPassage": ProductionPlanningAcceptanceFixture.actions[1],
-                "passageFrame": ["x": target.minX, "y": target.minY, "width": target.width, "height": target.height],
+                "premise": expectedPremise, "sections": expectedSections, "openPointsShown": false, "shownTimes": expectedTimes,
                 "treatmentSHA256": FileDigest.sha256(of: treatmentBytes), "briefSHA256": FileDigest.sha256(of: briefBytes),
                 "reviewSHA256": FileDigest.sha256(of: planBytes), "native": driver.result()]
             try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys, .prettyPrinted])

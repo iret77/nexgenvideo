@@ -7,6 +7,7 @@ from production_frames_owner_evidence import read, visible_group
 MODELS = {"Video model": "Seedance 2.5", "Frame images": "Nano Banana 3",
           "Reference images": "Nano Banana 3", "Composite images": "Nano Banana 3"}
 FINDINGS = ["The blue square needs a deliberate arrival.", "The ending needs a visible turn."]
+PREMISE = "Two contrasting compositions in light and shadow."
 
 
 def require(value, reason):
@@ -26,13 +27,18 @@ def validate(directory, expected_scale):
     brief = read(directory, "brief.yaml").decode()
     review = json.loads(read(directory, "review.json"))
     concerns = [check["explanation"] for check in review["changeReview"]["checks"] if check["verdict"] == "concern"]
-    require(concerns == FINDINGS == result["findings"], "Review finding omitted or substituted")
+    require(concerns == FINDINGS and result["openPointsShown"] is False,
+            "Open points must stay in the question card, not in the Treatment document")
     require(review["treatmentReference"]["sha256"] == result["treatmentSHA256"]
             and review["header"]["revision"] == 1, "Review is bound to another Treatment version")
     target = next(beat["excerpt"] for beat in review["beats"] if beat["id"] == "beat-blue")
-    require(result["clickedPassage"] == target and target in body and "## Blue square" in body
+    require(target in body and "## Blue square" in body
             and "### Final note (0:12–0:16)" in body and "1. Hold the full frame." in body
-            and "> Keep the final image still." in body, "Full artifact or linked passage lost")
+            and "> Keep the final image still." in body, "Full artifact lost")
+    sections = result["sections"]
+    require(result["premise"] == PREMISE and len(sections) == 3 and sections[1] == target
+            and all(line and line in body.replace("*", "") for line in sections),
+            "Section beat lines do not come from the Treatment")
     require("model_preference: other" in brief and "Seedance 2.5" in brief
             and "frame_image_model: other" in brief and "frame_image_model_other: google/nano-banana-3" in brief,
             "Brief fixture lost its stored choices")
@@ -41,11 +47,12 @@ def validate(directory, expected_scale):
             "The last timed passage must remain readable without a planned beat")
     interactions = result["native"]["interactions"]
     clicks = [row.get("id") for row in interactions if row.get("kind") == "pointer"]
-    require(clicks == ["pipeline.overview.select.treatment", "treatment.finding.endingTurn.beat-blue",
-                       "pipeline.overview.select.brief"], "Production navigation or passage click missing")
+    require(clicks == ["pipeline.overview.select.treatment", "treatment.full",
+                       "pipeline.overview.select.brief"], "Production navigation or full Treatment disclosure missing")
     visible = {identifier for row in interactions if row.get("kind") == "visible-group" and visible_group(row)
                for identifier in row["ids"]}
-    require({"treatment.document.block.8", "treatment.document.block.12", "brief.notes.block.1",
+    require({"treatment.premise", "treatment.section.0", "treatment.section.1", "treatment.full",
+             "treatment.document.block.8", "treatment.document.block.12", "brief.notes.block.1",
              *("brief.row." + label for label in MODELS)} <= visible, "Native content is clipped or missing")
     analysis = json.loads(read(directory, "analysis.json"))
     require(analysis["song_sha256"] == hashlib.sha256(read(directory, "track.wav")).hexdigest(), "Audio section source changed")
