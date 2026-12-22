@@ -184,8 +184,9 @@ struct PipelineContinuityTests {
 
     @Test func aWorkflowWithoutTheLedgerStoresNoRowsEvenWhenTheyArePassed() throws {
         let rows = [opening("shot-1")]
-        #expect(try PipelineContinuityStore.ledgerFile(.shotPlanning, supplied: rows, previous: rows, targetIDs: ["shot-1"],
-            projectID: "demo", revision: 2, workflowKeepsLedger: false) == nil)
+        let dropped = try PipelineContinuityStore.ledgerFile(.shotPlanning, supplied: rows, previous: rows, targetIDs: ["shot-1"],
+            projectID: "demo", revision: 2, workflowKeepsLedger: false)
+        #expect(dropped?.rows == nil)
         let kept = try PipelineContinuityStore.ledgerFile(.shotPlanning, supplied: nil, previous: rows, targetIDs: ["shot-1"],
             projectID: "demo", revision: 2, workflowKeepsLedger: true)
         #expect(kept?.rows == rows)
