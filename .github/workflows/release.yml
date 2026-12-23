@@ -2908,6 +2908,28 @@ jobs:
           echo "::error::Internal DMG $DMG_SHA256 awaits runtime and GUI acceptance."
           exit 1
 
+  ci-time-budget:
+    # Reports an internal image run over its stage budget or slower than its recorded baseline.
+    needs: [release-gate, bpy-source, release-build, release-tests, release, candidate-seal]
+    if: ${{ always() && inputs.internal_image_only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: write
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Compare job and step times with the stage budget and baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          CHECK_SHA: ${{ github.sha }}
+        run: python3 scripts/ci_time_budget.py check --stage internal-image --run-id "$RUN_ID" --attempt "$RUN_ATTEMPT" --check-run-sha "$CHECK_SHA" --exclude-job ci-time-budget
+
   publish:
     needs: [release-gate, release, candidate-seal, diagnostic-acceptance, bpy-runtime, external-user-acceptance]
     if: ${{ !cancelled() && inputs.artifact_only == false && inputs.dry_run == false && needs.release-gate.outputs.publication-resumed != 'true' && needs.release-gate.result == 'success' && needs.release.result == 'success' && needs.candidate-seal.result == 'success' && needs.diagnostic-acceptance.result == 'success' && needs.bpy-runtime.result == 'success' && needs.external-user-acceptance.result == 'success' }}

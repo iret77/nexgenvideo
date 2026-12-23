@@ -41,12 +41,6 @@ jobs:
 
       - name: Prepare the job-local temporary test home
         run: mkdir -p "$RUNNER_TEMP/nexgenvideo-test-home"
-      - name: Verify CI and fixture tooling
-        id: fixture_tooling
-        env:
-          HOME: ${{ runner.temp }}/nexgenvideo-test-home
-          CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
-        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
 
       - name: Identify changed optimized app inputs
         id: app_inputs
@@ -60,13 +54,64 @@ jobs:
               test "$status" -eq 1 || exit "$status"
               echo "changed=true" >> "$GITHUB_OUTPUT"
             }
+
+      # The tooling suite runs beside the dependency restore and the compile; its verdict is the
+      # "Verify CI and fixture tooling" step below.
+      - name: Start CI and fixture tooling
+        id: fixture_start
+        env:
+          HOME: ${{ runner.temp }}/nexgenvideo-test-home
+          CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
+        run: |
+          # The step shell runs with -e; capture the suite's exit status instead of ending the function.
+          tooling() {
+            local status=0
+            python3 -m unittest discover -s scripts -p 'test_*.py' -v > "$RUNNER_TEMP/fixture-tooling.log" 2>&1 || status=$?
+            echo "$status" > "$RUNNER_TEMP/fixture-tooling.status.partial"
+            mv "$RUNNER_TEMP/fixture-tooling.status.partial" "$RUNNER_TEMP/fixture-tooling.status"
+          }
+          tooling < /dev/null > /dev/null 2>&1 &
+
       - uses: ./.github/actions/cache-swiftpm-dependencies
         if: steps.app_inputs.outputs.changed == 'true'
         with:
           restore-only: 'true'
+      # One scheduler job, as since PR #820 after a guest kernel panic under memory pressure: four
+      # jobs saved about 70 s but raised the pressure level to warning. Memory pressure and swap stay
+      # recorded so a change to the compile shows its memory cost.
       - name: Compile the optimized app
         if: steps.app_inputs.outputs.changed == 'true'
-        run: swift build --cache-path "$NGV_SWIFTPM_CACHE_PATH" --jobs 1 -c release --target NexGenVideo
+        run: |
+          memory="$RUNNER_TEMP/compile-memory.log"
+          sample() {
+            printf '%s %s %s %s\n' "$(sysctl -n kern.memorystatus_vm_pressure_level)" \
+              "$(sysctl -n vm.swapusage | awk '{ for (i = 1; i <= NF; i++) if ($i == "used") { sub("M", "", $(i + 2)); print $(i + 2) } }')" \
+              "$(vm_stat | awk '/occupied by compressor/ { gsub("\\.", "", $NF); print $NF }')" \
+              "$(vm_stat | awk '/^Swapouts/ { gsub("\\.", "", $NF); print $NF }')"
+          }
+          ( while [ ! -e "$RUNNER_TEMP/compile.done" ]; do sample >> "$memory"; sleep 5; done ) &
+          status=0
+          swift build --cache-path "$NGV_SWIFTPM_CACHE_PATH" --scratch-path "$RUNNER_TEMP/pr-release-build" --jobs 1 -c release --target NexGenVideo || status=$?
+          touch "$RUNNER_TEMP/compile.done"
+          wait
+          page="$(vm_stat | awk '/page size of/ { print $8 }')"
+          awk -v page="$page" 'NR == 1 { first = $4 } { if ($1 > level) level = $1; if ($2 > swap) swap = $2; if ($3 > compressed) compressed = $3; last = $4 }
+            END { printf "Compile memory: %d samples, peak pressure level %d (1 normal, 2 warning, 4 critical), peak swap used %.0f MB, peak compressor %.0f MB, %d swapouts\n",
+              NR, level, swap, compressed * page / 1048576, last - first }' "$memory" | tee -a "$GITHUB_STEP_SUMMARY"
+          awk 'NR == 1 { first = $4 } { if ($1 > level) level = $1; last = $4 } END { exit !(level > 1 || last > first) }' "$memory" \
+            && echo "::warning title=Compile memory::The optimized compile ran under memory pressure or swapped; see the step summary."
+          exit "$status"
+
+      - name: Verify CI and fixture tooling
+        id: fixture_tooling
+        if: ${{ !cancelled() && steps.fixture_start.outcome == 'success' }}
+        run: |
+          status="$RUNNER_TEMP/fixture-tooling.status"
+          deadline=$((SECONDS + 1200))
+          while [ ! -s "$status" ] && [ "$SECONDS" -lt "$deadline" ]; do sleep 2; done
+          cat "$RUNNER_TEMP/fixture-tooling.log"
+          test -s "$status" || { echo "::error::The CI and fixture tooling suite did not finish within 20 minutes."; exit 1; }
+          exit "$(cat "$status")"
 
       - name: Record verified source checkout
         uses: ./.github/actions/record-source-checks
@@ -85,3 +130,27 @@ jobs:
           path: ${{ runner.temp }}/verified-source-checks
           if-no-files-found: error
           retention-days: 14
+
+  time_budget:
+    # Not a required check: it reports a stage over budget or slower than its recorded baseline.
+    name: CI time budget
+    needs: light_checks
+    if: ${{ always() && (needs.light_checks.result == 'success' || needs.light_checks.result == 'failure') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compare job and step times with the stage budget and baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          # Fork tokens cannot create check runs; a fork PR's verdict is this job's exit status instead.
+          CHECK_SHA: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha || '' }}
+        run: python3 scripts/ci_time_budget.py check --stage pr-checks --run-id "$RUN_ID" --attempt "$RUN_ATTEMPT" ${CHECK_SHA:+--check-run-sha "$CHECK_SHA"} --exclude-job "CI time budget"
