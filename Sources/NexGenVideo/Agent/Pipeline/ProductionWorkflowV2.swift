@@ -45,7 +45,7 @@ enum ProductionWorkflowV2 {
         let musicvideo = contract.manifest.contractID == HostWorkflowKey.musicvideoV2Contract
         let superseded = musicvideo && contract.packVersion == HostWorkflowKey.supersededMusicvideoV2Version
         guard (musicvideo && contract.packID == "musicvideo"
-                && HostWorkflowKey.musicvideoV2EngineContracts[contract.packVersion] == contract.engineContract)
+                && HostWorkflowKey.musicvideoV2EngineContract(version: contract.packVersion) == contract.engineContract)
                 || (!musicvideo && contract.manifest.contractID == "core.production.v2" && contract.packID == "core"),
               contract.order == (musicvideo ? musicvideoPhases : corePhases),
               Set(contract.manifest.postPipelineCapabilities)

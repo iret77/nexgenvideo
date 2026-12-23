@@ -57,6 +57,26 @@ struct HostWorkflowKeyTests {
         #expect(PluginUpdateCenter.projectAttention(global: .restartRequired, target: live, current: superseded) == .restartRequired)
     }
 
+    /// A later pack whose manifest declares engine contract 13 runs the current V2 workflow without a host version list.
+    @MainActor @Test func laterMusicvideoManifestOnTheCurrentContractNeedsNoHostChange() throws {
+        let later = try #require(ProjectPackBinding(id: "musicvideo", version: "0.7.2", projectSchema: "musicvideo/3.0.0"))
+        let live = try #require(ProjectPackBinding(id: "musicvideo", version: "0.7.1", projectSchema: "musicvideo/3.0.0"))
+        let key = try HostWorkflowKey.resolve(binding: later, contract: resolved(version: "0.7.2", schema: "musicvideo/3.0.0",
+            contractID: "musicvideo.pipeline.v2", engine: 13))
+        #expect(key.isProductionV2 && !key.isSupersededMusicvideo && key.requiresContinuityLedger)
+        for engine in [12, 14] {
+            #expect(throws: (any Error).self) {
+                try HostWorkflowKey.resolve(binding: later, contract: resolved(version: "0.7.2", schema: "musicvideo/3.0.0",
+                    contractID: "musicvideo.pipeline.v2", engine: engine))
+            }
+        }
+        #expect(ProductionWorkflowRecoveryMigration.isProductionTarget(later))
+        #expect(ProjectPackMigration.compatibleUpgradeKind(source: live, target: later,
+            targetMigratesFrom: [], hasRuntimeMigration: false) == nil)
+        #expect(HostWorkflowKey.musicvideoV2EngineContract(version: "0.6.0") == 12)
+        #expect(HostWorkflowKey.musicvideoV2EngineContract(version: "0.5.16") == nil)
+    }
+
     @Test func legacyPinDoesNotAdoptNewWorkflowFromArtifacts() throws {
         let binding = try #require(ProjectPackBinding(id: "musicvideo", version: "0.5.16", projectSchema: "musicvideo/2.0.0"))
         let key = try HostWorkflowKey.resolve(binding: binding,
