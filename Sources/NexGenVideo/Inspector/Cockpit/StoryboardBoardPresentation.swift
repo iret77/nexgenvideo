@@ -169,9 +169,11 @@ struct StoryboardSketchTileView: View {
     let image: CGImage?
     let selected: Bool
     let accent: Color
+    /// The visible Board height a whole tile has to fit into.
+    var maxHeight: CGFloat = .infinity
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+        StoryboardTileStack(maxHeight: maxHeight, spacing: AppTheme.Spacing.xs) {
             AssetThumbnailFrame(fill: image == nil ? AppTheme.Background.raisedColor : AppTheme.Background.overlayColor) {
                 if let image {
                     Image(image, scale: 1, label: Text(tile.title)).resizable().aspectRatio(contentMode: .fit)
@@ -203,5 +205,47 @@ struct StoryboardSketchTileView: View {
                 .padding(.horizontal, AppTheme.Spacing.xs)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Stacks a sketch tile's thumbnail over its caption lines. The 16:9 thumbnail shrinks until the whole tile fits `maxHeight`,
+/// so one tile stays inside the visible Board at every interface scale; it never drops below the smallest media thumbnail.
+struct StoryboardTileStack: Layout {
+    let maxHeight: CGFloat
+    let spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width.flatMap { $0.isFinite ? max(0, $0) : nil }
+            ?? subviews.first?.sizeThatFits(.unspecified).width ?? 0
+        let frames = Self.frames(width: width, maxHeight: maxHeight, spacing: spacing, captions: captionHeights(width: width, subviews: subviews))
+        return CGSize(width: width, height: frames.last?.maxY ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let frames = Self.frames(width: bounds.width, maxHeight: maxHeight, spacing: spacing,
+                                 captions: captionHeights(width: bounds.width, subviews: subviews))
+        for (subview, frame) in zip(subviews, frames) {
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private func captionHeights(width: CGFloat, subviews: Subviews) -> [CGFloat] {
+        subviews.dropFirst().map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)).height }
+    }
+
+    /// The thumbnail's frame first, then one full-width frame per caption line.
+    static func frames(width: CGFloat, maxHeight: CGFloat, spacing: CGFloat, captions: [CGFloat]) -> [CGRect] {
+        let ratio: CGFloat = 16.0 / 9.0
+        let captionHeight = captions.reduce(0, +) + spacing * CGFloat(captions.count)
+        let smallest = min(width, CGFloat(AppTheme.MediaPanel.thumbnailSmall)) / ratio
+        let thumbnailHeight = max(smallest, min(width / ratio, maxHeight - captionHeight))
+        var frames = [CGRect(x: 0, y: 0, width: thumbnailHeight * ratio, height: thumbnailHeight)]
+        var y = thumbnailHeight
+        for caption in captions {
+            y += spacing
+            frames.append(CGRect(x: 0, y: y, width: width, height: caption))
+            y += caption
+        }
+        return frames
     }
 }
