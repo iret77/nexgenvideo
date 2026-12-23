@@ -19,7 +19,7 @@ def analysis_fixture(directory, scale=1.0):
     sha = hashlib.sha256((directory / source).read_bytes()).hexdigest()
     startup = directory / "startup"
     startup.mkdir()
-    put(startup / "intake-project-ngv.json", {"activePlugin": "musicvideo", "activePluginVersion": "0.7.1",
+    put(startup / "intake-project-ngv.json", {"activePlugin": "musicvideo", "activePluginVersion": "0.7.2",
                                                "activePluginProjectSchema": "musicvideo/3.0.0"})
     for role in ("source", "assigned"):
         (startup / f"intake-track-{role}.bin").write_bytes((directory / source).read_bytes())
@@ -72,7 +72,7 @@ def analysis_fixture(directory, scale=1.0):
     images = [f"actual-{index}.png" for index in range(4)]
     for name in images: (directory / name).write_bytes(b"\x89PNG\r\n\x1a\n" + b"isolated parser image fixture" * 50)
     result = {"scale": scale, "viewport": [960, 640], "liveAnalyzer": False, "liveAgent": False, "songName": source, "songSHA256": sha,
-              "pack": {"id": "musicvideo", "version": "0.7.1", "projectSchema": "musicvideo/3.0.0", "contract": "musicvideo.pipeline.v2"},
+              "pack": {"id": "musicvideo", "version": "0.7.2", "projectSchema": "musicvideo/3.0.0", "contract": "musicvideo.pipeline.v2"},
               "projectInitGatesSHA256": digest("gates-before-refusal.yaml"),
               "gateRefusal": "Native structure remains unresolved", "visibleFailure": error, "initialJob": initial, "failedJob": failed,
               "duringJob": during, "retriedJob": complete, "interactions": actions, "screenshots": images, "progress": "analysis-owner.json"}

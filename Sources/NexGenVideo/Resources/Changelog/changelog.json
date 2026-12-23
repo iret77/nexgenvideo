@@ -19,7 +19,7 @@
             "Shot List model routes explicitly distinguish planning from generation pricing and direct price review to the prepared request.",
             "Bounded pre-render review runs show preparation, explicit authorization, cancellation and explicit resume without inserting generated requests as user messages.",
             "Plan/elevation blockout clips keep labels upright, show clearer camera markers and distinguish camera movement from viewing direction. Both views retain usable space in compact previews and preserve Blender’s axis directions.",
-            "The disk image includes Musicvideo 0.7.1 beside the app. File → Install Format Pack verifies local bundles and keeps installed versions immutable. New projects check the catalog without downgrading a newer usable installed pack.",
+            "The disk image includes Musicvideo 0.7.2 beside the app. File → Install Format Pack verifies local bundles and keeps installed versions immutable. New projects check the catalog without downgrading a newer usable installed pack.",
             "A pending question or file intake in the Production dock takes space from the artifact instead of scrolling inside a half-height dock at large text sizes.",
             "“Start production” is a prominent button. A running phase shows what the AI is doing now, the elapsed time and a Stop button instead of the idle empty state and an input. The result appears there for review when ready.",
             "Approval and review hints name where to respond: approvals in Production below the current phase, phase results in that phase’s review pane.",
@@ -91,7 +91,7 @@
           "heading": "Music Video",
           "items": [
             "Songs without supplied lyrics use local speech recognition. Recognized text and timing remain explicitly unreviewed; supplied lyrics retain priority.",
-            "Music Video 0.7.1 requires NexGenVideo 0.8.0. Existing projects retain their exact pinned pack; projects pinned to Music Video 0.7.0 continue without an upgrade, and adopting the new production contract from older versions uses an explicit Recovery-copy upgrade.",
+            "Music Video 0.7.2 requires NexGenVideo 0.8.0. Existing projects retain their exact pinned pack; projects pinned to Music Video 0.7.0 or 0.7.1 continue without an upgrade, and adopting the new production contract from older versions uses an explicit Recovery-copy upgrade.",
             "Upgrading a project to a new format pack keeps an unsent agent draft and its staged task. A pending agent question, approval or running agent turn blocks the upgrade, and the notice names it.",
             "After an upgrade, existing story and identity intake offers verified material from the previous workflow for explicit reuse, with readable previews and editable identity names.",
             "Choosing to develop a new story advances to optional character material. An interrupted new-story decision can be retried without replacing the confirmed story choice.",
@@ -104,6 +104,7 @@
             "Sketch prompts name the cast with their Bible appearance, the location, the props, the approved look and the continuity state. References follow a fixed order of characters, location, earlier accepted sketches and props up to the model’s limit, and omitted ones are named. A moment that continues an earlier one waits for that sketch, and an ambiguous pronoun or place is reported instead of guessed.",
             "Sketches run on the image model chosen for the project or in the Brief; without a choice, the model choice opens first. Every row of a generation batch names its model and provider.",
             "Updating a Music Video 0.6.0 project keeps its approvals through Script and continues at Storyboard; the former Storyboard, its sketches and later planning move to the project history.",
+            "A Music Video 0.6.0 project whose production has not started updates by switching only the format version; its song, media, chats and timeline stay as they are.",
             "Shot List and frame checks compare who holds each prop and its state at every shot boundary, refuse unknown states and images of another element or state, and References approval names the missing anchors. Music Video 0.6.0 projects keep their checks.",
             "A damaged sketch assignment no longer closes the Board and Animatic. A sketch becomes outdated when its continuity state changes, moments with different story actions never share a sketch, and the compact batch card keeps model and provider visible before approval."
           ]

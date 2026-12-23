@@ -711,6 +711,81 @@ struct ProjectWorkingCopyTests {
         }
     }
 
+    @Test("a Music Video project without started production upgrades to the current workflow by rebinding only")
+    func unstartedProductionUpgradeRebindsOnly() throws {
+        try CurrentMusicvideoFixture.load()
+        let pkg = try tempPackage(pipelineName: nil)
+        // The upgrade transaction validates editable contents, so the kept chat must be a real session.
+        let chatSession = ChatSession(title: "Saved chat", messages: [AgentMessage(role: .user, blocks: [.text("hi")])])
+        try #require(ChatSessionStore.encodeSession(chatSession))
+            .write(to: pkg.appendingPathComponent(ChatSessionStore.dirName).appendingPathComponent("saved.json"))
+        let source = try musicvideoBinding(version: HostWorkflowKey.supersededMusicvideoV2Version, schema: "musicvideo/3.0.0")
+        let target = try CurrentMusicvideoFixture.binding
+        try ProjectPluginSettings.setActivePlugin(source, projectURL: pkg)
+        let key = try ProjectIdentity.key(for: pkg)
+        defer {
+            ProjectPackMigration.complete(projectURL: pkg)
+            ProjectWorkingCopy.discard(key: key)
+            try? FileManager.default.removeItem(at: pkg)
+        }
+        let opened = try ProjectWorkingCopy.open(key: key, packageURL: pkg)
+        let keptPaths = [Project.mediaDirectoryName + "/saved.mov", ChatSessionStore.dirName + "/saved.json", Project.timelineFilename]
+        let kept = try keptPaths.map { try Data(contentsOf: opened.home.appendingPathComponent($0)) }
+        #expect(!ProjectPackMigration.requiresProductionReset(target: target, roots: [opened.home, pkg]))
+        _ = try ProjectPackMigration.prepareSchedule(projectURL: pkg, source: source, target: target, sourceRoot: opened.home)
+        UserDefaults.standard.set(try JSONEncoder().encode(ProjectPackMigration.Request(source: source, target: target)),
+                                  forKey: ProjectPackMigration.keyPrefix + key)
+        do { _ = try ProjectPackMigration.applyPending(projectURL: pkg, workingCopyKey: key) }
+        catch let error as ProductionWorkflowRecoveryMigration.MigrationError { Issue.record("Rebinding upgrade demanded a production reset: \(error)") }
+        catch {}
+
+        try ProjectPackMigration.migrateWorkingCopy(projectURL: pkg, key: key, target: target, migrate: { _ in })
+
+        let home = ProjectWorkingCopy.home(key)
+        #expect(ProjectPluginSettings.bindingResolution(projectURL: home) == .bound(target))
+        #expect(ProjectPluginSettings.bindingResolution(projectURL: pkg) == .bound(source))
+        let after = try keptPaths.map { try Data(contentsOf: home.appendingPathComponent($0)) }
+        #expect(after == kept)
+        #expect(!ProjectPackMigration.hasProductionData(home))
+        let recovered = try ProjectWorkingCopy.open(key: key, packageURL: pkg)
+        #expect(recovered.recoveredUnsaved)
+        #expect(ProjectPluginSettings.bindingResolution(projectURL: recovered.home) == .bound(target))
+
+        // Production started after the rebind stays recoverable; production data without that rebind does not.
+        try FileManager.default.createDirectory(at: home.appendingPathComponent(DataRootResolver.pipelineDirname),
+                                                withIntermediateDirectories: true)
+        #expect(ProjectPackMigration.authorizesRecoveredUpgrade(projectURL: pkg, recoveryURL: home, workingCopyKey: key))
+        UserDefaults.standard.removeObject(forKey: ProjectPackMigration.rebindKeyPrefix + key)
+        #expect(!ProjectPackMigration.authorizesRecoveredUpgrade(projectURL: pkg, recoveryURL: home, workingCopyKey: key))
+    }
+
+    @Test("a Music Video project with production data still needs the reviewed reset to upgrade")
+    func startedProductionUpgradeStillNeedsReset() throws {
+        try CurrentMusicvideoFixture.load()
+        let pkg = try tempPackage()
+        let source = try musicvideoBinding(version: HostWorkflowKey.supersededMusicvideoV2Version, schema: "musicvideo/3.0.0")
+        let target = try CurrentMusicvideoFixture.binding
+        try ProjectPluginSettings.setActivePlugin(source, projectURL: pkg)
+        let key = try ProjectIdentity.key(for: pkg)
+        defer {
+            ProjectPackMigration.complete(projectURL: pkg)
+            ProjectWorkingCopy.discard(key: key)
+            try? FileManager.default.removeItem(at: pkg)
+        }
+        let opened = try ProjectWorkingCopy.open(key: key, packageURL: pkg)
+        let planning = try Data(contentsOf: opened.home.appendingPathComponent("pipeline/bible.yaml"))
+        #expect(ProjectPackMigration.requiresProductionReset(target: target, roots: [opened.home, pkg]))
+        #expect(throws: ProductionWorkflowRecoveryMigration.MigrationError.confirmationRequired) {
+            _ = try ProjectPackMigration.prepareSchedule(projectURL: pkg, source: source, target: target, sourceRoot: opened.home)
+        }
+        #expect(throws: ProductionWorkflowRecoveryMigration.MigrationError.confirmationRequired) {
+            try ProjectPackMigration.migrateWorkingCopy(projectURL: pkg, key: key, target: target, migrate: { _ in })
+        }
+        let home = ProjectWorkingCopy.home(key)
+        #expect(ProjectPluginSettings.bindingResolution(projectURL: home) == .bound(source))
+        #expect(try Data(contentsOf: home.appendingPathComponent("pipeline/bible.yaml")) == planning)
+    }
+
     @Test("a rejected Continue action reports failure in the agent instead of only the media tab")
     func starterFailureIsVisibleInAgent() throws {
         try CurrentMusicvideoFixture.load()

@@ -432,8 +432,10 @@ final class AppState {
         guard ProductionWorkflowRecoveryMigration.isProductionTarget(target) else { return nil }
         _ = try ProjectIdentity.key(for: projectURL)
         try productionUpgradeProject(projectURL)?.checkpointForProductionUpgrade()
+        let root = try productionUpgradeSourceRoot(projectURL)
+        guard ProjectPackMigration.requiresProductionReset(target: target, roots: [root, projectURL]) else { return nil }
         return try ProductionWorkflowRecoveryMigration.preview(projectURL: projectURL,
-            sourceRoot: productionUpgradeSourceRoot(projectURL), source: source, target: .pack(target))
+            sourceRoot: root, source: source, target: .pack(target))
     }
 
     func revealGeneratedAssetFromNotification(assetId: String?, projectURL: URL?) {
