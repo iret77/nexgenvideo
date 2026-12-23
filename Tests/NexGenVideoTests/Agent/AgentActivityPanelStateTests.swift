@@ -116,4 +116,83 @@ struct AgentActivityPanelStateTests {
         #expect(AgentActivityNotices.trailing([.notice(earlier)]).map(\.text) == ["Earlier notice"])
         #expect(AgentActivityNotices.trailing([.assistantResult(result)]).isEmpty)
     }
+
+    private static func result(_ title: String, outcome: AgentResultSummary.Outcome = .done) -> AgentLastResult {
+        let summary = AgentResultSummary(title: title, outcome: outcome,
+            facts: [.init(kind: .note, label: "Step", value: title, state: .ok, note: nil)])
+        return AgentLastResult(message: AgentMessage(role: .assistant, blocks: [.text(title)]), summary: summary,
+            title: title, prose: nil)
+    }
+
+    @Test("while work runs every finished result is an Earlier row; idle, only the newest is the card")
+    func earlierResultsAreRows() {
+        let empty = AgentLastResult(message: AgentMessage(role: .assistant, blocks: []), summary: nil,
+            title: "Agent message", prose: nil)
+        let results = [Self.result("Song analyzed"), Self.result("Brief saved"), empty]
+        let running = AgentActivityResults(results: results, workRunning: true)
+        #expect(running.current == nil)
+        #expect(running.earlier.map(\.title) == ["Song analyzed", "Brief saved"])
+        let idle = AgentActivityResults(results: results, workRunning: false)
+        #expect(idle.current?.title == "Brief saved")
+        #expect(idle.earlier.map(\.title) == ["Song analyzed"])
+    }
+
+    @Test("a result shows its outcome only while it still needs the user")
+    func outcomeOnlyWhileNeeded() {
+        #expect(AgentResultState.needsUser(outcome: .needsReview, isNewest: true, decisionOpen: true, workRunning: false))
+        #expect(!AgentResultState.needsUser(outcome: .needsReview, isNewest: true, decisionOpen: false, workRunning: false))
+        #expect(!AgentResultState.needsUser(outcome: .needsReview, isNewest: false, decisionOpen: true, workRunning: false))
+        #expect(AgentResultState.needsUser(outcome: .blocked, isNewest: true, decisionOpen: false, workRunning: false))
+        #expect(!AgentResultState.needsUser(outcome: .blocked, isNewest: true, decisionOpen: false, workRunning: true))
+        #expect(AgentResultState.glyph(outcome: .needsReview, isNewest: true, decisionOpen: true, workRunning: false).symbol
+            == AgentResultSummary.Outcome.needsReview.glyph.symbol)
+        #expect(AgentResultState.glyph(outcome: .needsReview, isNewest: true, decisionOpen: false, workRunning: true).symbol
+            == AgentResultSummary.Outcome.done.glyph.symbol)
+        #expect(AgentResultState.glyph(outcome: .blocked, isNewest: false, decisionOpen: false, workRunning: false).symbol
+            != AgentResultSummary.Outcome.blocked.glyph.symbol)
+    }
+
+    @Test("the activity input is the one input place: kept while a task runs, handed to an open decision")
+    func oneInputPlace() {
+        for running in [AgentSurfaceState.Input(isStreaming: true), .init(phaseIsRunning: true), .init(hasBatchRun: true), .init()] {
+            #expect(AgentActivityComposer.resolve(dockOwner: AgentSurfaceState.resolve(running).dockOwner) == .input)
+        }
+        for decision in [AgentSurfaceState.Input(hasDialog: true, isStreaming: true), .init(hasGateApproval: true),
+                         .init(hasSpendApproval: true)] {
+            #expect(AgentActivityComposer.resolve(dockOwner: AgentSurfaceState.resolve(decision).dockOwner) == .none)
+        }
+        #expect(AgentActivityComposer.sendBlocker(hasText: true, isStreaming: true, canStream: true)
+            == "Wait for the current task to finish before sending this reply.")
+        #expect(AgentActivityComposer.sendBlocker(hasText: false, isStreaming: true, canStream: true) == nil)
+        #expect(AgentActivityComposer.sendBlocker(hasText: true, isStreaming: false, canStream: true) == nil)
+    }
+
+    @Test("a running batch names what it makes and counts the request in progress, without canceled requests")
+    func batchProgressLabel() throws {
+        let sketching = try #require(AgentBatchProgress(states: [.complete, .complete, .running, .queued],
+            phase: "storyboard", modalities: ["image", "image", "image", "image"]))
+        #expect(sketching.finished == 2)
+        #expect(sketching.label == "Sketching moment 3 of 4")
+        #expect(AgentBatchProgress(states: [.running, .canceled, .canceled], phase: "storyboard",
+            modalities: ["image", "image", "image"])?.label == "Sketching moment 1 of 1")
+        #expect(AgentBatchProgress(states: [.failed, .queued], phase: "bible", modalities: ["image", "image"])?.label
+            == "Generating image 2 of 2")
+        #expect(AgentBatchProgress(states: [.complete, .running], phase: nil, modalities: ["image", "video"])?.label
+            == "Generating video 2 of 2")
+        #expect(AgentBatchProgress(states: [.complete, .canceled], phase: nil, modalities: ["video", "video"])?.label
+            == "1 of 1 finished")
+        #expect(AgentBatchProgress(states: [.canceled], phase: nil, modalities: ["image"]) == nil)
+        #expect(AgentBatchProgress(states: [], phase: nil, modalities: []) == nil)
+    }
+
+    @Test("the live strip keeps the newest images and one loading tile")
+    func newestThumbnails() {
+        let home = URL(fileURLWithPath: "/fixture/Project.ngv")
+        let images = (1...5).map { ProductionImage(id: "i\($0)", home: home, root: home, path: "media/\($0).png",
+            title: "Sketch \($0)", group: "batch") }
+        #expect(AgentLiveThumbnail.newest(images, running: "next").map(\.id)
+            == ["image-i3", "image-i4", "image-i5", "loading-next"])
+        #expect(AgentLiveThumbnail.newest(images, running: nil).map(\.id) == ["image-i2", "image-i3", "image-i4", "image-i5"])
+        #expect(AgentLiveThumbnail.newest([], running: "first").map(\.id) == ["loading-first"])
+    }
 }

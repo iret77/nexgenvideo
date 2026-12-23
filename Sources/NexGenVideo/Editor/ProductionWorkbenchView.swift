@@ -187,7 +187,7 @@ struct WorkbenchStatusBar: View {
                     } else {
                         Text("No export running").foregroundStyle(AppTheme.Text.secondaryColor)
                     }
-                    Button("Open Export…") { showsExports = false; editor.setWorkspaceFocus(.export) }
+                    Button("Open Export…", systemImage: "arrow.right") { showsExports = false; editor.setWorkspaceFocus(.export) }
                         .buttonStyle(.capsule(.secondary, size: .regular))
                         .reviewAcceptanceProbe("production.export.open")
                 }

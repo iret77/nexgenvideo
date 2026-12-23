@@ -512,7 +512,7 @@ struct PreviewContainerView: View {
                 } else {
                     HStack(spacing: AppTheme.Spacing.sm) {
                         if let assetId {
-                            Button("Relink…") { relinkFile(assetId: assetId) }
+                            Button("Relink…", systemImage: "link") { relinkFile(assetId: assetId) }
                                 .reviewAcceptanceProbe("preview.relink.file." + assetId)
                                 .buttonStyle(.capsule(.prominent, size: .regular))
                         }

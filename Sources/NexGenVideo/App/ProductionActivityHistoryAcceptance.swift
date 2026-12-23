@@ -59,15 +59,16 @@ enum ProductionActivityHistoryAcceptance {
             driver.text("agent.live.detail", in: window) == "Planning the next step"
                 && driver.text("production.working.step", in: window) == "Planning the next step"
         }
-        guard driver.text("agent.result.title", in: window) == "Audio analysis interpreted" else {
+        // While Treatment runs, every finished result is a collapsed Earlier row and none reads as the current result.
+        guard driver.text("agent.result.title", in: window) == nil, driver.text("agent.earlier.title", in: window) != nil else {
             throw failed("The running Treatment was presented as a completed result.")
         }
         try driver.capture("rejected-write-planning-960", target: window)
-        try await driver.click("agent.transcript.reply", in: window)
+        // The input stays open while Treatment runs; what it sends answers the newest finished result.
         let reply = "Keep the camera direction."
         try await driver.fill("agent.composer.input", value: reply, in: window)
-        let target = service.pendingFunction?.replyToMessageID
-        let title = driver.text("agent.task.staged", in: window)
+        let target = service.composerTask.replyToMessageID
+        let title: String? = service.composerTask.title
         let input = driver.text("agent.composer.input", in: window)
         let send = driver.state("agent.composer.send", in: window)
         let reason = driver.text("agent.reply.blocker", in: window)
@@ -106,8 +107,13 @@ enum ProductionActivityHistoryAcceptance {
         try await driver.wait("finished result after actual successful retry") {
             !service.isStreaming && driver.text("agent.result.title", in: window) == "Treatment v1 written"
         }
-        guard service.draft == reply, service.pendingFunction?.replyToMessageID == prior.id else {
-            throw failed("Finishing the current task discarded or retargeted the staged reply.")
+        guard service.draft == reply, driver.state("agent.composer.send", in: window) == true,
+              driver.text("agent.reply.blocker", in: window) == nil else {
+            throw failed("Finishing the current task discarded the typed reply or kept Send blocked.")
+        }
+        guard let newest = service.composerTask.replyToMessageID, newest != prior.id,
+              service.composerTask.title == "Reply to Treatment v1 written" else {
+            throw failed("After the task finished, the input did not answer the newest result.")
         }
         service.pendingFunction = nil
         service.draft = ""

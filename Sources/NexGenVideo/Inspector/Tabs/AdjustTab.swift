@@ -378,7 +378,7 @@ extension InspectorView {
             }
             if !problems.isEmpty {
                 HStack(spacing: AppTheme.Spacing.sm) {
-                    Button("Relink…") { chooseLUT(clips: clips) }
+                    Button("Relink…", systemImage: "link") { chooseLUT(clips: clips) }
                         .buttonStyle(.capsule(.secondary))
                         .reviewAcceptanceProbe("inspector.lut.relink")
                     Button("Remove LUT") {

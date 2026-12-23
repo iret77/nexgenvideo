@@ -47,7 +47,7 @@ struct ProductionAssemblyView: View {
                             .foregroundStyle(AppTheme.Text.secondaryColor)
                     }
                 case .assembled:
-                    Button("Open cut") { editor.setWorkspaceFocus(.edit) }
+                    Button("Open cut", systemImage: "arrow.right") { editor.setWorkspaceFocus(.edit) }
                         .buttonStyle(InlineActionButtonStyle()).reviewAcceptanceProbe("production.assembly.open")
                         .disabled(!idle)
                 case .blocked:

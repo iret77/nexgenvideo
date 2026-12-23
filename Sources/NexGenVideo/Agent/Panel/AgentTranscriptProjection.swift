@@ -132,6 +132,20 @@ struct AgentLastResult {
     let summary: AgentResultSummary?
     let title: String
     let prose: AgentMessage?
+    var titleIsGeneric = false
+
+    /// One line for a collapsed row: the title, or the message's first line when the result has no title of its own.
+    var headline: String {
+        guard titleIsGeneric, let prose else { return title }
+        let marks = CharacterSet(charactersIn: "#*->").union(.whitespaces)
+        for case .text(let text) in prose.blocks {
+            for line in text.split(whereSeparator: \.isNewline) {
+                let trimmed = line.trimmingCharacters(in: marks)
+                if !trimmed.isEmpty { return trimmed }
+            }
+        }
+        return title
+    }
 }
 
 enum AgentTranscriptProjection {
@@ -239,6 +253,7 @@ enum AgentTranscriptProjection {
         var receipts: [AgentTranscriptItem] = []
         var notices: [AgentTranscriptItem] = []
         let streamingMessageID = isRunning ? messages.last(where: { $0.role == .assistant })?.id : nil
+        let answerApprovals = answeredApprovalCalls(in: messages)
 
         for message in messages {
             for hostState in message.hostStateRecords {
@@ -284,6 +299,7 @@ enum AgentTranscriptProjection {
                     )))
                 }
                 let hasActivityTool = message.blocks.contains(where: isActivityTool)
+                let answersBesideApproval = message.blocks.contains { isCall($0, in: answerApprovals) }
                 let persistentBlocks = message.blocks.filter { block in
                     if message.isIncompleteAPIResponse {
                         if case .text = block { return true }
@@ -291,6 +307,7 @@ enum AgentTranscriptProjection {
                     }
                     switch block {
                     case .thinking, .serverTool: return false
+                    case .text where answersBesideApproval: return true
                     default: break
                     }
                     guard hasActivityTool else { return true }
@@ -384,10 +401,12 @@ enum AgentTranscriptProjection {
         var statuses: [String] = []
         var steps: [AgentActivity.Step] = []
         var thinkingSummaries: [String] = []
+        let answerApprovals = answeredApprovalCalls(in: turn)
 
         for message in turn where message.role == .assistant {
             let hasActivityTool = !message.isIncompleteAPIResponse
                 && message.blocks.contains(where: isActivityTool)
+                && !message.blocks.contains { isCall($0, in: answerApprovals) }
             for block in message.blocks {
                 switch block {
                 case .thinking(let block):
@@ -504,6 +523,17 @@ enum AgentTranscriptProjection {
         }
     }
 
+    /// In a turn the user started with own words, text beside an approval request is the answer, not working text.
+    private static func answeredApprovalCalls(in turn: [AgentMessage]) -> Set<String> {
+        guard turn.contains(where: carriesUserWords) else { return [] }
+        return Set(approvalRequests(in: turn).keys)
+    }
+
+    private static func isCall(_ block: AgentContentBlock, in ids: Set<String>) -> Bool {
+        guard !ids.isEmpty, case .toolUse(let id, _, _) = block else { return false }
+        return ids.contains(id)
+    }
+
     /// Work orders are sent hidden, but the user's own note travels as their typed text.
     private static func carriesUserWords(_ message: AgentMessage) -> Bool {
         message.role == .user && (!message.hidden || message.userPresentation?.typedText != nil)
@@ -568,7 +598,8 @@ enum AgentTranscriptProjection {
                 message: message,
                 summary: summary,
                 title: summary?.title ?? workOrder?.title ?? String(localized: "Agent message"),
-                prose: hasProse ? prose : nil
+                prose: hasProse ? prose : nil,
+                titleIsGeneric: summary == nil && workOrder == nil
             )
         }
         return nil

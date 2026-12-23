@@ -55,9 +55,9 @@ enum AgentStructuredResultsOwnerAcceptance {
                 guard let call = runtime.calls.last, call.name == "show_blocks", !call.result.isError else { throw failed("The native result did not pass the real schema tool.") }
                 let messageID = try structuredMessageID(for: call.id, messages: service.messages)
                 let prefix = "agent.structured." + messageID.uuidString.lowercased()
-                // The Activity tab shows the current result; its blocks sit behind Full message.
+                // The Activity tab shows the current result; a result without a summary shows its blocks directly.
                 let card = try await containing("agent.result." + messageID.uuidString, driver: driver)
-                if driver.text("agent.result.full", in: card) != "expanded" {
+                if let full = driver.text("agent.result.full", in: card), full != "expanded" {
                     try await driver.click("agent.result.full", in: card)
                     try await driver.wait("current result's full message expanded") {
                         driver.text("agent.result.full", in: card) == "expanded"

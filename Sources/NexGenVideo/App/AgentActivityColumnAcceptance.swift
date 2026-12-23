@@ -19,7 +19,7 @@ enum AgentActivityColumnAcceptance {
     static let stageReport = (completed: 5, total: 7)
 
     private static let factPrefix = "agent.result.fact."
-    private static let cards = ["agent.card.phase", "agent.card.decision", "agent.card.result"]
+    private static let cards = ["agent.card.live", "agent.card.decision", "agent.card.result"]
     private static let buttons = ["agent.stop", "agent.go-to-decision", "agent.open-production"]
     private static let tolerance: CGFloat = 1
 
@@ -51,12 +51,15 @@ enum AgentActivityColumnAcceptance {
             }
             fixture.editor.pipelinePhaseExecution.update(runID: runID, progress: PhaseProgress(stageID: "measure_structure",
                 completedUnitCount: stageReport.completed, totalUnitCount: stageReport.total))
-            screenshots += try await check(fixture, state: "running phase", scale: scale, evidenceURL: evidenceURL) { host in
+            // While work runs, the finished result is one collapsed Earlier row; the live card is the only framed card.
+            screenshots += try await check(fixture, state: "running phase", scale: scale, evidenceURL: evidenceURL,
+                showsResultCard: false) { host in
                 let stops = shown(in: host, id: "agent.stop")
                 let stages = shown(in: host, id: "agent.live.stage")
-                return shown(in: host, id: "agent.card.phase").count == 1 && shown(in: host, id: "agent.live.running").count == 1
+                return shown(in: host, id: "agent.card.live").count == 1
                     && stops.count == 1 && stops.first?.acceptanceText == "Stop agent"
                     && stages.count == 1 && stages.first?.acceptanceText == stage.label
+                    && shown(in: host, id: "agent.earlier.title").map(\.acceptanceText) == ["Audio analysed"]
             }
             fixture.editor.pipelinePhaseExecution.update(runID: runID, progress: PhaseProgress(stageID: "measure_structure",
                 completedUnitCount: stageReport.completed, totalUnitCount: stageReport.total), at: Date().addingTimeInterval(-70))
@@ -112,12 +115,11 @@ enum AgentActivityColumnAcceptance {
             problems.append("\(button.id) \(NSStringFromRect(button.frame)) is clipped by its card")
         }
         var specs: [TextSpec] = [
-            .init(id: "agent.live.title", size: AppTheme.Typography.reading, weight: AppTheme.FontWeight.semibold),
-            .init(id: "agent.live.running", size: AppTheme.FontSize.sm, maxLines: 1),
-            .init(id: "agent.live.stage", size: AppTheme.FontSize.sm, maxLines: 1, mayTruncate: true),
-            .init(id: "agent.live.detail", size: AppTheme.Typography.section, weight: AppTheme.FontWeight.semibold),
-            .init(id: "agent.decision.title", size: AppTheme.Typography.reading, weight: AppTheme.FontWeight.semibold),
-            .init(id: "agent.decision.detail", size: AppTheme.FontSize.sm),
+            .init(id: "agent.live.title", size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold),
+            .init(id: "agent.live.stage", size: AppTheme.Typography.ui, maxLines: 1, mayTruncate: true),
+            .init(id: "agent.live.detail", size: AppTheme.Typography.ui, maxLines: 2),
+            .init(id: "agent.decision.title", size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold),
+            .init(id: "agent.decision.detail", size: AppTheme.Typography.ui),
             .init(id: "agent.result.title", size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold),
             .init(id: "agent.result.eyebrow", size: AppTheme.Typography.metadata, maxLines: 1),
         ]
@@ -149,8 +151,8 @@ enum AgentActivityColumnAcceptance {
                 }
                 let line = measure("Ag", size: spec.size, weight: spec.weight, scale: scale).height
                 let lines = Int((rect.height / line).rounded())
-                // The phase card's title keeps two lines; the decision title may wrap further.
-                let maxLines = spec.id == "agent.live.title" && card.id == "agent.card.phase" ? 2 : spec.maxLines
+                // The live card's title keeps two lines; the decision title may wrap further.
+                let maxLines = spec.id == "agent.live.title" && card.id == "agent.card.live" ? 2 : spec.maxLines
                 if lines <= 1 {
                     if !spec.mayTruncate, rect.width < measure(text, size: spec.size, weight: spec.weight, scale: scale).width - tolerance {
                         problems.append("\(name) is cut off on one line")
@@ -233,7 +235,7 @@ enum AgentActivityColumnAcceptance {
     }
 
     private static func check(_ fixture: Fixture, state: String, scale: Double, evidenceURL: URL,
-                              ready: (NSView) -> Bool) async throws -> [String] {
+                              showsResultCard: Bool = true, ready: (NSView) -> Bool) async throws -> [String] {
         var screenshots: [String] = []
         for (name, width) in [("minimum", AppTheme.Layout.productionInspectorMin),
                               ("default", AppTheme.Layout.productionInspectorDefault)] {
@@ -243,13 +245,15 @@ enum AgentActivityColumnAcceptance {
                 try await AgentActivityAcceptance.waitUntil {
                     host.layoutSubtreeIfNeeded()
                     return abs(host.bounds.width - width) < tolerance && ready(host)
-                        && shown(in: host, id: "agent.card.result").count == 1
-                        && factRows(in: host) == factCount
+                        && shown(in: host, id: "agent.card.result").count == (showsResultCard ? 1 : 0)
+                        && factRows(in: host) == (showsResultCard ? factCount : 0)
                 }
             } catch {
                 _ = try? AgentActivityAcceptance.capture(host, name: "agent-column-\(state.replacingOccurrences(of: " ", with: "-"))-\(name)-missing",
                     scale: scale, directory: evidenceURL)
-                throw Failure("The \(state) activity at the \(name) inspector width did not show its cards and \(factCount) result rows")
+                throw Failure(showsResultCard
+                    ? "The \(state) activity at the \(name) inspector width did not show its cards and \(factCount) result rows"
+                    : "The \(state) activity at the \(name) inspector width did not show its live card with the result collapsed under Earlier")
             }
             // Cards settle after measuring their width; the last layout is the one judged.
             _ = try? await AgentActivityAcceptance.waitUntil { defects(in: host, scale: scale).isEmpty }

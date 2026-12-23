@@ -249,9 +249,13 @@ struct AgentPanelView: View {
             let coordinator = editor.generationBatchCoordinator
             let hasQueued = coordinator.snapshots.first { $0.batch.id == coordinator.activeBatchID }?
                 .journal.executions.contains { $0.state == .queued } == true
+            // The activity card counts the batch itself and explains Stop in its help.
+            let explanation: String? = presentation == .activity ? nil : hasQueued
+                ? String(localized: "Stop requests that have not been submitted. Accepted provider jobs continue.")
+                : String(localized: "No queued requests remain. Accepted provider jobs continue; results appear in Generation batches.")
+            let detail = [attention, explanation].compactMap { $0 }.joined(separator: " · ")
             return AgentLiveStatus(state: .working, title: String(localized: "Generation batch in progress"),
-                detail: [attention, hasQueued ? String(localized: "Stop requests that have not been submitted. Accepted provider jobs continue.")
-                    : String(localized: "No queued requests remain. Accepted provider jobs continue; results appear in Generation batches.")].compactMap { $0 }.joined(separator: " · "),
+                detail: detail.isEmpty ? nil : detail,
                 canCancel: hasQueued, stopLabel: String(localized: "Stop remaining requests"))
         case .decisionWorking:
             return AgentLiveStatus(state: .working,
@@ -444,36 +448,40 @@ struct AgentPanelView: View {
         count.formatted(.number.notation(.compactName))
     }
 
-    @ViewBuilder private var activityProgress: some View {
+    @ViewBuilder private func activityProgress(inCard: Bool) -> some View {
         if surfaceState.statusOwner == .spendRun, let run = service.currentSpendRun {
             AgentActivityProgressView(timing: .init(startedAt: run.startedAt, lastEventAt: nil,
                 providerConfirmedAt: run.providerConfirmedAt),
                 completed: 0, total: 0,
-                events: [AgentActivityEvent(at: run.startedAt, label: "Requested \(run.modelName) via \(run.providerName)")])
-        } else if surfaceState.statusOwner == .batchRun,
-           let id = editor.generationBatchCoordinator.activeBatchID,
-           let batch = editor.generationBatchCoordinator.snapshots.first(where: { $0.batch.id == id }) {
+                events: [AgentActivityEvent(at: run.startedAt, label: "Requested \(run.modelName) via \(run.providerName)")],
+                inCard: inCard)
+        } else if surfaceState.statusOwner == .batchRun, let batch = activeBatchSnapshot {
+            let id = batch.batch.id
+            let progress = AgentBatchProgress(states: batch.journal.executions.map(\.state), phase: batch.batch.payload.phase,
+                modalities: batch.batch.payload.items.map(\.package.payload.modality))
             AgentActivityProgressView(timing: .init(startedAt: batch.journal.approvedAt,
                 lastEventAt: editor.generationBatchCoordinator.lastProgressAt[id],
                 providerConfirmedAt: editor.generationBatchCoordinator.providerConfirmedAt[id]),
-                completed: batch.journal.executions.filter { $0.state == .complete }.count,
-                total: batch.journal.executions.count,
+                completed: progress?.finished ?? 0,
+                total: progress?.total ?? 0,
                 scope: "generations in this batch",
+                countLabel: progress?.label,
                 events: batch.journal.executions.enumerated().map {
                     AgentActivityEvent(at: nil, label: "Generation \($0.offset + 1): \($0.element.state.rawValue)")
-                })
+                },
+                inCard: inCard)
         } else if surfaceState.statusOwner == .phaseRun,
            let run = editor.activityPhaseSnapshot, run.isRunning {
-            // The activity panel's stage stepper already shows the count.
             AgentActivityProgressView(timing: .init(startedAt: run.startedAt, lastEventAt: run.lastEventAt),
-                completed: run.completedUnitCount, total: presentation == .activity ? 0 : run.totalUnitCount,
+                completed: run.completedUnitCount, total: run.totalUnitCount,
                 countLabel: AgentStageProgress(completed: run.completedUnitCount, total: run.totalUnitCount)?.label,
                 events: [AgentActivityEvent(at: run.startedAt, label: "\(PhaseDisplay.label(run.phase)) started")]
-                    + run.stageEvents.map { AgentActivityEvent(at: $0.at, label: PipelinePhaseProgressPresentation(stageID: $0.stageID).title) })
+                    + run.stageEvents.map { AgentActivityEvent(at: $0.at, label: PipelinePhaseProgressPresentation(stageID: $0.stageID).title) },
+                inCard: inCard)
         } else if surfaceState.statusOwner == .stream,
                   service.activitySessionID == service.currentSessionId, let start = service.activityStartedAt {
             AgentActivityProgressView(timing: .init(startedAt: start, lastEventAt: service.activityLastEventAt),
-                completed: 0, total: 0, events: service.activityEvents)
+                completed: 0, total: 0, events: service.activityEvents, inCard: inCard)
         }
     }
 
@@ -540,7 +548,7 @@ struct AgentPanelView: View {
                         .modifier(AgentStatusTextColumn())
                 }
                 Group {
-                    activityProgress
+                    activityProgress(inCard: false)
                     PhaseSpendApprovalRunsView(editor: editor)
                     workTimeSummary
                     WrapLayout(spacing: AppTheme.Spacing.xs) { taskHistoryButtons }
@@ -654,39 +662,33 @@ struct AgentPanelView: View {
         }
     }
 
-    // Cards keep their height above the scroll; the scroll holds detail, progress and the last result.
+    // Cards keep their height above the scroll; the scroll holds the last result and the earlier ones.
     @ViewBuilder private func activityTabContents(items: [AgentTranscriptItem]) -> some View {
         let layout = activityLayout
         let status = liveStatus
         let accent = editor.projectPalette.accent
-        let result = AgentTranscriptProjection.lastResult(messages: service.messages, isStreaming: service.isStreaming,
-            openApprovalID: service.pendingGateApproval?.id)
+        let running = activityWorkIsRunning
+        let decisionOpen = WorkbenchActivityState.hasUsableDecision(.current(editor: editor))
+        let results = AgentActivityResults(
+            results: AgentTranscriptProjection.finishedResults(messages: service.messages, isStreaming: service.isStreaming,
+                openApprovalID: service.pendingGateApproval?.id),
+            workRunning: running)
+        let newestID = results.current?.message.id ?? results.earlier.last?.message.id
         PhaseSpendApprovalIndicator(editor: editor)
         let showsDecisionCard = layout.showsDecisionCard && !editor.productionDecisionDockVisible
-        if showsDecisionCard || layout.live == .phaseRun {
+        if showsDecisionCard || statusOwnerIsRunning {
             VStack(alignment: .leading, spacing: AppTheme.ActivityPanel.cardSpacing) {
                 if showsDecisionCard, let prompt = decisionPrompt {
                     AgentDecisionCard(prompt: prompt, isLiveStatus: layout.live == .decision,
                         onGoToDecision: { openProduction() })
                 }
-                if layout.live == .phaseRun, let snapshot = editor.activityPhaseSnapshot {
-                    AgentPhaseRunCard(
-                        phase: snapshot.phase,
-                        stageTitle: PipelinePhaseProgressPresentation(stageID: snapshot.stageID).title,
-                        progress: AgentStageProgress(completed: snapshot.completedUnitCount,
-                            total: snapshot.totalUnitCount),
-                        accent: accent,
-                        onAccent: editor.projectPalette.onAccent,
-                        stopLabel: service.isStreaming ? String(localized: "Stop agent") : nil,
-                        approvalBlocked: pendingGateIsBlockedByPhaseRun,
-                        onStop: { editor.stopRunningAgentWork() },
-                        onOpenProduction: layout.showsOpenProduction ? { openProduction() } : nil
-                    )
+                if statusOwnerIsRunning {
+                    liveTaskCard(status: status, accent: accent, layout: layout)
                 }
             }
             .padding(AppTheme.ActivityPanel.cardInset)
         }
-        if layout.live == .status || (layout.live == .decision && !showsDecisionCard) {
+        if !statusOwnerIsRunning, layout.live == .status || (layout.live == .decision && !showsDecisionCard) {
             AgentLiveStatusView(
                 status: status,
                 onCancel: { editor.stopRunningAgentWork() },
@@ -695,40 +697,31 @@ struct AgentPanelView: View {
         }
         ScrollView {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.none) {
-                if layout.live == .status {
+                if !statusOwnerIsRunning, layout.live == .status {
                     AgentLiveStatusDetailView(detail: status.detail)
                 }
-                Group {
-                    activityProgress
-                    PhaseSpendApprovalRunsView(editor: editor)
-                }
-                .modifier(AgentStatusTextColumn())
+                PhaseSpendApprovalRunsView(editor: editor)
+                    .modifier(AgentStatusTextColumn())
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-                    let results = AgentTranscriptProjection.finishedResults(messages: service.messages, isStreaming: service.isStreaming,
-                        openApprovalID: service.pendingGateApproval?.id)
-                    if (service.isStreaming || editor.activityPhaseSnapshot?.isRunning == true), !results.isEmpty {
-                        InspectorSectionLabel(title: String(localized: "Earlier"))
+                    if let current = results.current {
+                        AgentLastResultCard(result: current,
+                            glyph: AgentResultState.glyph(outcome: current.summary?.outcome, isNewest: true,
+                                decisionOpen: decisionOpen, workRunning: running),
+                            next: activityNextPhase?.state == .running || activityNextPhase?.state == .inProgress ? nil : activityNextPhase,
+                            accent: accent, toolResults: toolResults)
+                            .id(current.message.id)
                     }
-                    ForEach(results, id: \.message.id) { entry in
-                        if entry.message.id == result?.message.id {
-                            AgentLastResultCard(result: entry, next: activityNextPhase?.state == .running || activityNextPhase?.state == .inProgress ? nil : activityNextPhase,
-                                accent: accent, toolResults: toolResults)
-                        } else {
-                            VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-                                if let summary = entry.summary {
-                                    AgentResultSummaryView(summary: summary)
-                                    if let prose = entry.prose {
-                                        DisclosureSection("Full message") { AgentMessageView(message: prose, toolResults: toolResults) }
-                                    }
-                                } else if let prose = entry.prose {
-                                    AgentMessageView(message: prose, toolResults: toolResults)
-                                }
-                            }
-                            .modifier(ActivityCardChrome(fill: AppTheme.Background.surfaceColor, border: AppTheme.Border.subtleColor))
-                            .id(entry.message.id)
+                    if !results.earlier.isEmpty {
+                        InspectorSectionLabel(title: String(localized: "Earlier"))
+                        ForEach(results.earlier, id: \.message.id) { entry in
+                            AgentEarlierResultRow(result: entry,
+                                glyph: AgentResultState.glyph(outcome: entry.summary?.outcome,
+                                    isNewest: entry.message.id == newestID, decisionOpen: decisionOpen, workRunning: running),
+                                toolResults: toolResults)
+                                .id(entry.message.id)
                         }
                     }
-                    if results.isEmpty, showsTaskChoices(hasItems: !items.isEmpty) { emptyState }
+                    if results.current == nil, results.earlier.isEmpty, showsTaskChoices(hasItems: !items.isEmpty) { emptyState }
                     ForEach(AgentActivityNotices.trailing(items)) { notice in
                         Text(notice.text).textSelection(.enabled)
                             .interfaceFont(size: AppTheme.Typography.ui)
@@ -740,29 +733,126 @@ struct AgentPanelView: View {
             }
         }
         .scrollBounceBehavior(.basedOnSize)
-        if let result {
-            HStack {
-                VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-                    Button("Reply to \(result.title)") { service.stageReply(to: result.message.id) }
-                        .buttonStyle(.capsule(.secondary, size: .small))
-                        .help("Reply to the agent’s last result")
-                        .reviewAcceptanceProbe("agent.transcript.reply")
-                        .disabled(service.isComposerBlocked)
-                    if let blocker = service.composerBlocker {
-                        AgentActivityHint(systemImage: "lock", text: blocker.reason)
-                    }
-                }
-                Spacer(minLength: AppTheme.Spacing.none)
-            }
-            .padding(.horizontal, AppTheme.ActivityPanel.cardInset)
-            .padding(.bottom, AppTheme.Spacing.sm)
-        }
-        if service.pendingFunction?.replyToMessageID != nil {
-            footer.layoutPriority(2)
-        } else if surfaceState.dockOwner == .composer || surfaceState.dockOwner == .backendRecovery {
-            composerDock.layoutPriority(2)
+        switch AgentActivityComposer.resolve(dockOwner: surfaceState.dockOwner) {
+        case .input:
+            AppDivider()
+            activityFooter.layoutPriority(2)
+        case .backendRecovery:
+            AppDivider()
+            backendRecoveryDock.layoutPriority(2)
+        case .none:
+            EmptyView()
         }
         GenerationBatchProgressView(editor: editor)
+    }
+
+    private var activityWorkIsRunning: Bool {
+        statusOwnerIsRunning || editor.activityPhaseSnapshot?.isRunning == true
+    }
+
+    private var activeBatchSnapshot: GenerationBatchStore.Snapshot? {
+        let coordinator = editor.generationBatchCoordinator
+        guard let id = coordinator.activeBatchID else { return nil }
+        return coordinator.snapshots.first { $0.batch.id == id }
+    }
+
+    /// The live card of whatever runs now: a phase, a generation batch or run, or the agent's own turn.
+    private func liveTaskCard(status: AgentLiveStatus, accent: Color, layout: AgentActivityLayout) -> some View {
+        let owner = surfaceState.statusOwner
+        let phaseRun = owner == .phaseRun ? editor.activityPhaseSnapshot.flatMap { $0.isRunning ? $0 : nil } : nil
+        let batch = owner == .batchRun ? activeBatchSnapshot : nil
+        let title = phaseRun.map { PhaseDisplay.label($0.phase) }
+            ?? batch?.batch.payload.phase.map(PhaseDisplay.label) ?? status.title
+        let detail = phaseRun.map { PipelinePhaseProgressPresentation(stageID: $0.stageID).title } ?? status.detail
+        let help: String = switch owner {
+        case .phaseRun: String(localized: "Stops the agent. The phase keeps running.")
+        case .batchRun: String(localized: "Stops requests that have not been submitted. Accepted provider jobs continue.")
+        default: String(localized: "Stops the current task. Submitted provider jobs may continue.")
+        }
+        return AgentLiveTaskCard(
+            title: title,
+            detail: detail,
+            thumbnails: liveThumbnails(batch),
+            stop: status.canCancel ? AgentLiveStop(label: status.stopLabel, isStopping: status.cancellationRequested, help: help,
+                action: { editor.stopRunningAgentWork() }) : nil,
+            hint: pendingGateIsBlockedByPhaseRun ? String(localized: "Approval opens when this phase finishes") : nil,
+            accent: accent,
+            onOpenProduction: layout.showsOpenProduction ? { openProduction() } : nil
+        ) {
+            activityProgress(inCard: true)
+        }
+    }
+
+    /// The newest images of a running image batch, with a loading tile for the request still being made.
+    private func liveThumbnails(_ snapshot: GenerationBatchStore.Snapshot?) -> [AgentLiveThumbnail] {
+        guard let snapshot else { return [] }
+        let items = snapshot.batch.payload.items
+        let executions = snapshot.journal.executions
+        guard items.contains(where: { $0.package.payload.modality == ClipType.image.rawValue }) else { return [] }
+        let images = executions.filter { $0.state == .complete }.flatMap(\.outputAssetIDs).compactMap { id in
+            editor.mediaAssets.first { $0.id == id }.flatMap { editor.mediaViewerImage($0) }
+        }
+        let running = executions.first { $0.state == .submitting || $0.state == .running }?.itemID
+        return AgentLiveThumbnail.newest(images, running: running)
+    }
+
+    private var activityFooter: some View {
+        @Bindable var service = editor.agentService
+        let sessionID = service.currentSessionId
+        let task = service.composerTask
+        let blocker = AgentActivityComposer.sendBlocker(
+            hasText: AgentService.hasWorkOrderDirection(service.draft, mentions: service.mentions),
+            isStreaming: service.isStreaming, canStream: service.canStream)
+        return VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+            if let staged = service.pendingFunction, staged.replyToMessageID == nil {
+                HStack(spacing: AppTheme.Spacing.xs) {
+                    FunctionPill(title: staged.title, systemImage: staged.systemImage) {
+                        service.pendingFunction = nil
+                    }.reviewAcceptanceProbe("agent.task.staged", text: staged.title)
+                    Spacer(minLength: AppTheme.Spacing.none)
+                }
+            }
+            AgentInputBox(
+                draft: $service.draft,
+                mentions: $service.mentions,
+                composerHeight: $service.composerHeight,
+                initiallyFocused: service.composerShouldFocus,
+                isSending: false,
+                canSend: activityCanSend(task),
+                onSend: submitActivity,
+                onCancel: { service.cancel() },
+                onFocusChange: { service.recordComposerFocus($0, for: sessionID) }
+            ) {
+                if !showsTaskChoices {
+                    taskMenu(title: service.pendingFunction == nil ? "Choose a task" : "Change task", size: .small)
+                }
+                modelPicker
+            }
+            .id(sessionID)
+            if let blocker {
+                AgentActivityHint(systemImage: "lock", text: blocker)
+                    .reviewAcceptanceProbe("agent.reply.blocker", text: blocker)
+            }
+        }
+        .padding(.horizontal, AppTheme.Spacing.mdLg)
+        .padding(.bottom, AppTheme.Spacing.mdLg)
+        .padding(.top, AppTheme.Spacing.xs)
+        .reviewAcceptanceProbe("agent.composer")
+        .frame(maxWidth: AppTheme.Layout.chatColumnMax)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func activityCanSend(_ task: AgentService.PendingFunction) -> Bool {
+        !service.isComposerBlocked && !service.isStreaming && service.canStream
+            && (!task.requiresDirection || AgentService.hasWorkOrderDirection(service.draft, mentions: service.mentions))
+    }
+
+    private func submitActivity() {
+        let task = service.composerTask
+        guard activityCanSend(task), service.sendWorkOrder(task, direction: service.draft, mentions: service.mentions) else { return }
+        service.pendingFunction = nil
+        service.draft = ""
+        service.mentions.removeAll()
     }
 
     private var diagnosticsOverview: some View {
@@ -1525,7 +1615,7 @@ struct AgentPanelView: View {
         return nil
     }
 
-    private func taskMenu(title: String) -> some View {
+    private func taskMenu(title: String, size: CapsuleButtonStyle.Size = .regular) -> some View {
         Menu {
             ForEach(Self.starterPrompts) { starter in
                 Button(starter.title) { runStarter(starter) }
@@ -1538,7 +1628,7 @@ struct AgentPanelView: View {
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
-        .buttonStyle(.capsule(.secondary, size: .regular))
+        .buttonStyle(.capsule(.secondary, size: size))
         .disabled(service.isStreaming || service.isComposerBlocked)
         .reviewAcceptanceProbe("agent.task.choose", state: !service.isStreaming && !service.isComposerBlocked)
     }

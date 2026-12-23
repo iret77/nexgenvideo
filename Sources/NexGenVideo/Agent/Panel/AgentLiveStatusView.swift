@@ -134,9 +134,10 @@ struct AgentLiveStatusView: View {
                     .controlSize(.mini)
             }
         case .waiting:
+            // Waiting for the user is signalled at the point of work; the status only names it.
             Image(systemName: "clock.fill")
                 .interfaceFont(size: AppTheme.Typography.ui)
-                .foregroundStyle(AppTheme.Status.warningColor)
+                .foregroundStyle(AppTheme.Text.tertiaryColor)
         case .failed:
             Image(systemName: "exclamationmark.triangle.fill")
                 .interfaceFont(size: AppTheme.Typography.ui)
@@ -155,7 +156,6 @@ struct AgentLiveStatusView: View {
     private var titleColor: Color {
         switch status.state {
         case .failed: AppTheme.Status.errorColor
-        case .waiting: AppTheme.Status.warningColor
         default: AppTheme.Text.secondaryColor
         }
     }
