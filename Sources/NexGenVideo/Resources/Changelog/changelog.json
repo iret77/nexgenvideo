@@ -27,9 +27,15 @@
             "AI activity facts keep labels on one line in a column as wide as the longest label, with the state in a leading glyph column. Durations, song ranges and tempo read as m:ss and BPM, and the status bar shows the budget spent.",
             "Agent questions show each question as a labelled section. Single and multiple choice use distinct controls, required questions are marked, and Continue stays disabled while the footer names the missing answers.",
             "Activity drops the agent lines around an approval request once it is decided. The agent answers in the interface language.",
-            "The empty Brief says whether the AI waits for an answer. The song range is locked only while a phase or the agent runs or a Brief decision is open, and the card names the reason.",
+            "The empty Brief says whether the AI waits for an answer. The song range is locked only while the Brief itself is being worked on or a Brief decision is open, and the card names the reason.",
             "Generation requests show their progress count once. A phase approval starts generations without a known price only when its card named the unknown cost.",
-            "The media viewer and inspector use toolbar glyphs with help text for Enlarge, Previous, Next, Fit and 100%; other actions show an icon with their label."
+            "The media viewer and inspector use toolbar glyphs with help text for Enlarge, Previous, Next, Fit and 100%; other actions show an icon with their label.",
+            "The Storyboard Board follows the song: time ruler, section bands and waveform lead, and each section's moments appear as sketch tiles with one line and their shot time. A sketch not made yet shows a calm placeholder; intent, actions and problems sit in the inspector and the tile menu.",
+            "An open agent question is the first item of the step, without a close button. The Brief shows the song with a full-width waveform, its chips and range controls, and lists its values in one plain style with Production and Notes collapsed.",
+            "Amber means your turn and appears only in the phase list and at the question or approval. Red marks only problems that affect the video, with one line on the consequence; pending states are neutral.",
+            "The Treatment opens with a one-line premise, the song's sections with one story line each, and the cast and look as images; the full text sits behind Full treatment. Open points appear only in the question card, and the approval bar shows no extra line.",
+            "AI activity shows the running task as the one framed card with sketch previews and specific progress. Earlier results collapse to one line and show a badge only when they still need you; the input stays at the bottom and remains available while a task runs.",
+            "Shot times read as m:ss.hh wherever they are only shown. The Brief calls added footage Extra footage, and audio analysis banners state their effect in one sentence with details behind a disclosure."
           ]
         },
         {
@@ -97,7 +103,9 @@
             "The Bible records every character, location and prop with its states and who holds each prop. Storyboard and Shot Planning name the state each moment and shot needs, and Bible approval requires a sheet for every state in use.",
             "Sketch prompts name the cast with their Bible appearance, the location, the props, the approved look and the continuity state. References follow a fixed order of characters, location, earlier accepted sketches and props up to the model’s limit, and omitted ones are named. A moment that continues an earlier one waits for that sketch, and an ambiguous pronoun or place is reported instead of guessed.",
             "Sketches run on the image model chosen for the project or in the Brief; without a choice, the model choice opens first. Every row of a generation batch names its model and provider.",
-            "Updating a Music Video 0.6.0 project keeps its approvals through Script and continues at Storyboard; the former Storyboard, its sketches and later planning move to the project history."
+            "Updating a Music Video 0.6.0 project keeps its approvals through Script and continues at Storyboard; the former Storyboard, its sketches and later planning move to the project history.",
+            "Shot List and frame checks compare who holds each prop and its state at every shot boundary, refuse unknown states and images of another element or state, and References approval names the missing anchors. Music Video 0.6.0 projects keep their checks.",
+            "A damaged sketch assignment no longer closes the Board and Animatic. A sketch becomes outdated when its continuity state changes, moments with different story actions never share a sketch, and the compact batch card keeps model and provider visible before approval."
           ]
         },
         {
