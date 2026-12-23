@@ -104,6 +104,7 @@
             "Sketch prompts name the cast with their Bible appearance, the location, the props, the approved look and the continuity state. References follow a fixed order of characters, location, earlier accepted sketches and props up to the model’s limit, and omitted ones are named. A moment that continues an earlier one waits for that sketch, and an ambiguous pronoun or place is reported instead of guessed.",
             "Sketches run on the image model chosen for the project or in the Brief; without a choice, the model choice opens first. Every row of a generation batch names its model and provider.",
             "Updating a Music Video 0.6.0 project keeps its approvals through Script and continues at Storyboard; the former Storyboard, its sketches and later planning move to the project history.",
+            "A Music Video 0.6.0 project whose production has not started updates by switching only the format version; its song, media, chats and timeline stay as they are.",
             "Shot List and frame checks compare who holds each prop and its state at every shot boundary, refuse unknown states and images of another element or state, and References approval names the missing anchors. Music Video 0.6.0 projects keep their checks.",
             "A damaged sketch assignment no longer closes the Board and Animatic. A sketch becomes outdated when its continuity state changes, moments with different story actions never share a sketch, and the compact batch card keeps model and provider visible before approval."
           ]
