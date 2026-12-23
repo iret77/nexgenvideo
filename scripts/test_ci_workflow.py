@@ -506,13 +506,27 @@ class CIWorkflowTests(unittest.TestCase):
         for command in commands:
             with self.subTest(command=command):
                 self.assertIn(command, run_commands(light))
+        # The tooling suite starts in the background beside the compile, with the exact CI command.
+        suite = "python3 -m unittest discover -s scripts -p 'test_*.py' -v"
+        self.assertIn(suite, run_commands(light))
+        start = pr.split("      - name: Start CI and fixture tooling\n", 1)[1].split("\n      - ", 1)[0]
+        self.assertIn("            " + suite + ' > "$RUNNER_TEMP/fixture-tooling.log" 2>&1\n', start)
+        self.assertIn("HOME: ${{ runner.temp }}/nexgenvideo-test-home", start)
+        self.assertLess(pr.index("- name: Start CI and fixture tooling"), pr.index("- name: Compile the optimized app"))
+        self.assertLess(pr.index("- name: Compile the optimized app"), pr.index("- name: Verify CI and fixture tooling"))
+        verify = pr.split("      - name: Verify CI and fixture tooling\n", 1)[1].split("\n      - name:", 1)[0]
+        self.assertIn('exit "$(cat "$status")"', verify)
 
     def test_delivery_pr_compiles_the_optimized_app_when_its_inputs_change(self):
         pr = PR_CHECKS.read_text()
         self.assertIn('git diff --exit-code --quiet "$BASE_SHA" HEAD -- Sources Engine Package.swift Package.resolved', pr)
         steps = pr.split("      - name: Compile the optimized app\n", 1)[1].split("\n      - name:", 1)[0]
         self.assertIn("if: steps.app_inputs.outputs.changed == 'true'", steps)
-        self.assertIn('swift build --cache-path "$NGV_SWIFTPM_CACHE_PATH" --jobs 1 -c release --target NexGenVideo', steps)
+        # Dependencies compile in parallel; the scratch path stays outside the checkout the tooling suite reads.
+        self.assertIn('swift build --cache-path "$NGV_SWIFTPM_CACHE_PATH" --scratch-path "$RUNNER_TEMP/pr-release-build" '
+                      '--jobs 4 -c release --target NexGenVideo || status=$?', steps)
+        self.assertIn("kern.memorystatus_vm_pressure_level", steps)
+        self.assertIn('exit "$status"', steps)
 
     def test_ci_batch_is_the_manual_heavy_entry_point(self):
         text = CI_BATCH.read_text()
