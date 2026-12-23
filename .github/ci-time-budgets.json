@@ -1,0 +1,244 @@
+{
+  "schema": 1,
+  "slowerTolerance": 0.2,
+  "minimumGrowthSeconds": 30,
+  "stages": {
+    "pr-checks": {
+      "budgetMinutes": 10,
+      "jobs": [
+        "Light Checks"
+      ],
+      "baselines": {
+        "default": {
+          "runId": 51205793201,
+          "reason": "Last PR Checks run before the #1450 changes with the release compile and no other job on the lanes (23 Dec 2026).",
+          "recordedFrom": "2026-12-23T00:13:12Z",
+          "wallSeconds": 877,
+          "executionSeconds": 860,
+          "jobs": {
+            "Light Checks": {
+              "runner": "macrunner",
+              "queueSeconds": 17,
+              "runSeconds": 860,
+              "steps": {
+                "Set up job": 2,
+                "Run actions/checkout@v4": 11,
+                "Run ./.github/actions/setup-macos-source": 17,
+                "Run ./.github/actions/setup-xcode-27": 1,
+                "Enforce AppTheme": 2,
+                "Validate pack pipeline contracts": 0,
+                "Prepare the job-local temporary test home": 0,
+                "Verify CI and fixture tooling": 147,
+                "Identify changed optimized app inputs": 1,
+                "Run ./.github/actions/cache-swiftpm-dependencies": 73,
+                "Compile the optimized app": 597,
+                "Record verified source checkout": 0,
+                "Upload verified source checkout": 2,
+                "Post Run ./.github/actions/cache-swiftpm-dependencies": 0,
+                "Post Run ./.github/actions/setup-macos-source": 0,
+                "Post Run actions/checkout@v4": 0,
+                "Complete job": 2
+              }
+            }
+          }
+        }
+      }
+    },
+    "internal-image": {
+      "budgetMinutes": 45,
+      "jobs": [
+        "release-gate",
+        "bpy-source",
+        "release-build",
+        "release-tests",
+        "release",
+        "candidate-seal"
+      ],
+      "baselines": {
+        "default": {
+          "runId": 50069687559,
+          "reason": "Last internal image run within the 45-minute budget (Build 177, 17 Dec 2026); Build 181 run 50905446656 took 47.3 minutes.",
+          "recordedFrom": "2026-12-17T13:57:58Z",
+          "wallSeconds": 2670,
+          "executionSeconds": 2653,
+          "jobs": {
+            "release-gate": {
+              "runner": "macrunner",
+              "queueSeconds": 17,
+              "runSeconds": 39,
+              "steps": {
+                "Set up job": 1,
+                "Validate release input": 0,
+                "Select the candidate pipeline": 0,
+                "Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262": 10,
+                "Run ./.github/actions/setup-macos-source": 14,
+                "Derive the expected build number from the source tree": 0,
+                "Validate every retained product selector before publication or runner allocation": 0,
+                "Validate exact compiled App product selectors": 0,
+                "Validate exact external XCTest client selectors": 0,
+                "Bind exact PR source checks": 5,
+                "Prepare the job-local temporary test home": 0,
+                "Retain exact PR source proof": 2,
+                "Require distributable bpy before macOS allocation": 0,
+                "Release source preflight": 1,
+                "Retain separately acquired original component evidence": 1,
+                "Post Run ./.github/actions/setup-macos-source": 0,
+                "Post Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262": 0,
+                "Complete job": 0
+              }
+            },
+            "release-tests": {
+              "runner": "macrunner",
+              "queueSeconds": 17,
+              "runSeconds": 2572,
+              "steps": {
+                "Set up job": 2,
+                "Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262": 10,
+                "Run ./.github/actions/setup-native-test-python": 15,
+                "Run ./.github/actions/setup-xcode-27": 1,
+                "Build file dialog XCTest": 14,
+                "Run ./.github/actions/cache-swiftpm-dependencies": 39,
+                "Resolve the locked release dependencies": 13,
+                "Bump version": 0,
+                "Record release compiler configuration": 1,
+                "Prepare the job-local temporary test home": 0,
+                "Record native test product paths before compilation": 0,
+                "Build the exact release test configuration": 1742,
+                "Verify release build did not mutate tracked source": 0,
+                "Checkpoint successful native compiler products before staging": 35,
+                "Upload native compiler products before staging": 10,
+                "Confirm compiler product upload before staging": 1,
+                "Stage release test runtime inputs": 7,
+                "Retain staged runtime products before native tests": 37,
+                "Upload staged runtime products before native tests": 11,
+                "Test the exact release configuration": 620,
+                "Record every available native product after success or failure": 2,
+                "Preserve native checkpoint records after success or failure": 2,
+                "Upload release test evidence": 2,
+                "Verify release tests did not mutate tracked source": 0,
+                "Retain the Release test result for the candidate seal": 2,
+                "Post Run ./.github/actions/cache-swiftpm-dependencies": 0,
+                "Post Run ./.github/actions/setup-native-test-python": 0,
+                "Post Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262": 1,
+                "Complete job": 1
+              }
+            },
+            "release": {
+              "runner": "macrunner",
+              "queueSeconds": 38,
+              "runSeconds": 2505,
+              "steps": {
+                "Set up job": 1,
+                "Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262": 12,
+                "Run ./.github/actions/setup-native-test-python": 12,
+                "Run ./.github/actions/setup-xcode-27": 1,
+                "Resolve version + mode": 0,
+                "Start the single qualified bpy source acquisition": 0,
+                "Select the notarization mode": 0,
+                "Run ./.github/actions/cache-swiftpm-dependencies": 108,
+                "Resolve the locked release dependencies": 14,
+                "Import Developer ID cert into a temporary keychain": 0,
+                "Prepare notary + Sparkle keys": 1,
+                "Validate release credentials and DMG tooling": 2,
+                "Bump version": 0,
+                "Record release compiler configuration": 0,
+                "Stage the exact distributable bpy runtime": 71,
+                "Build and sign app": 876,
+                "Verify app bundling did not mutate tracked source": 0,
+                "Assemble format packs (.ngvpack + catalog entry)": 1,
+                "Verify the qualified bpy corresponding source": 8,
+                "Record signed build before notarization": 51,
+                "Retain signed build input": 25,
+                "Retain signed build proof": 2,
+                "Adopt the recorded signed build": 2,
+                "Notarize and staple downloadable format packs": 34,
+                "Verify pack links the SHARED engine (guards the PackEntry-cast regression)": 1,
+                "Prepare the job-local temporary test home": 0,
+                "Load-test \u2014 the SIGNED app actually loads the SIGNED pack from an EXTERNAL dir": 0,
+                "Verify pack assembly did not mutate tracked source": 0,
+                "Build and sign DMG": 69,
+                "Record DMG before notarization": 3,
+                "Retain DMG before notarization": 25,
+                "Prepare DMG notarization intent": 1,
+                "Retain DMG notarization intent before upload": 2,
+                "Submit DMG notarization exactly once": 110,
+                "Retain DMG notarization submission before waiting": 1,
+                "Notarize and staple DMG": 705,
+                "Retain notarization submissions": 1,
+                "Retain notarization status observations": 2,
+                "Prove the DMG ticket covers the exact app and pack": 3,
+                "Staple the DMG ticket to the runtime app copy": 0,
+                "Verify the exact DMG users install": 141,
+                "Check the installed image against fixed release expectations": 9,
+                "Verify DMG checks did not mutate tracked source": 0,
+                "Transfer the verified installed DMG app for workspace acceptance": 46,
+                "Upload final DMG app for selected workspace acceptance": 26,
+                "Upload final DMG workspace producer binding": 1,
+                "Bind the exact DMG for the external user journey": 3,
+                "Run actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02": 22,
+                "EdDSA-sign DMG for Sparkle": 2,
+                "Record unpublished candidate bytes": 2,
+                "Upload unpublished candidate": 22,
+                "Archive exact diagnostic app and symbols": 51,
+                "Run actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 #2": 27,
+                "Collect the candidate binding for the seal": 0,
+                "Retain the candidate binding for the seal": 2,
+                "Clean up keychain": 0,
+                "Retain separately acquired original component evidence": 0,
+                "Post Run ./.github/actions/cache-swiftpm-dependencies": 0,
+                "Post Run ./.github/actions/setup-native-test-python": 0,
+                "Post Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262": 0,
+                "Complete job": 2
+              }
+            },
+            "candidate-seal": {
+              "runner": "ubuntu-24.04",
+              "queueSeconds": 3,
+              "runSeconds": 20,
+              "steps": {
+                "Set up job": 2,
+                "Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262": 7,
+                "Seal the signed product with its native Release tests": 5,
+                "Retain the candidate seal": 2,
+                "Post Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262": 0,
+                "Complete job": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    "signed-check": {
+      "budgetMinutes": 20,
+      "jobs": [],
+      "baselines": {
+        "signed-scene-editing": {
+          "runId": 50722580336,
+          "reason": "Last passing signed scene-editing check (Build 180, 21 Dec 2026).",
+          "recordedFrom": "2026-12-21T03:38:42Z",
+          "wallSeconds": 917,
+          "executionSeconds": 899,
+          "jobs": {
+            "signed-scene-history": {
+              "runner": "macrunner",
+              "queueSeconds": 18,
+              "runSeconds": 899,
+              "steps": {
+                "Set up job": 2,
+                "Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262": 10,
+                "Run ./.github/actions/setup-macos-source": 13,
+                "Prepare the independent movie decoder": 5,
+                "Verify the disk image and exercise the selected scene workflow": 859,
+                "Run actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02": 4,
+                "Post Prepare the independent movie decoder": 0,
+                "Post Run ./.github/actions/setup-macos-source": 0,
+                "Post Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262": 0,
+                "Complete job": 2
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
