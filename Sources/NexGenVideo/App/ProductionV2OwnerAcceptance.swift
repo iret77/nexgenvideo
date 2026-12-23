@@ -283,7 +283,7 @@ enum ProductionV2OwnerAcceptance {
     }
 
     private static func musicvideoStart(output: URL) async throws -> MusicvideoHostFlowAcceptance {
-        guard let binding = PluginLoader.liveBinding(id: "musicvideo"), binding.version == HostWorkflowKey.musicvideoV2Version,
+        guard let binding = PluginLoader.liveBinding(id: "musicvideo"), HostWorkflowKey.isCurrentMusicvideoV2(version: binding.version),
               binding.projectSchema == HostWorkflowKey.musicvideoV2Schema else { throw GateBlocked("Load the exact actual Music Video V2 pack for its owner acceptance.") }
         let song = output.appendingPathComponent("owner-song.wav")
         try writeSong(to: song, duration: 8)

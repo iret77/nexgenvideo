@@ -13,14 +13,18 @@ struct HostWorkflowKey: Codable, Equatable, Sendable {
         contractID == "musicvideo.pipeline.v2" || contractID == "core.production.v2"
     }
 
-    static let musicvideoV2Version = "0.7.0"
+    static let musicvideoV2Version = "0.7.1"
+    /// Published with the same workflow contract as `musicvideoV2Version`; its projects continue without an upgrade.
+    static let currentContractMusicvideoV2Versions: Set<String> = ["0.7.0", musicvideoV2Version]
     /// Published before sketches required the approved Bible. Its projects open, and the host Bible gate still applies.
     static let supersededMusicvideoV2Version = "0.6.0"
     static let musicvideoV2Schema = "musicvideo/3.0.0"
     static let musicvideoV2Contract = "musicvideo.pipeline.v2"
-    static let musicvideoV2EngineContracts = [supersededMusicvideoV2Version: 12, musicvideoV2Version: 13]
+    static let musicvideoV2EngineContracts = [supersededMusicvideoV2Version: 12, "0.7.0": 13, musicvideoV2Version: 13]
 
     static func isMusicvideoV2(version: String) -> Bool { musicvideoV2EngineContracts[version] != nil }
+    /// True for every published Music Video version that carries the current V2 workflow contract.
+    static func isCurrentMusicvideoV2(version: String) -> Bool { currentContractMusicvideoV2Versions.contains(version) }
 
     var isSupersededMusicvideo: Bool { packID == "musicvideo" && packVersion == Self.supersededMusicvideoV2Version }
 

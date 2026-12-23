@@ -21,10 +21,10 @@ def validate(directory, expected_scale=None):
             and result.get("viewport") == [960, 640] and result.get("liveAgent") is False
             and result.get("liveAnalyzer") is False, "actual analysis presentation/fixture limits differ")
     settings = load("startup/intake-project-ngv.json")
-    require(result.get("pack") == {"id": "musicvideo", "version": "0.7.0", "projectSchema": "musicvideo/3.0.0",
+    require(result.get("pack") == {"id": "musicvideo", "version": "0.7.1", "projectSchema": "musicvideo/3.0.0",
                                    "contract": "musicvideo.pipeline.v2"}
             and (settings.get("activePlugin"), settings.get("activePluginVersion"), settings.get("activePluginProjectSchema"))
-            == ("musicvideo", "0.7.0", "musicvideo/3.0.0"), "the live Music Video V2 pack or project pin differs")
+            == ("musicvideo", "0.7.1", "musicvideo/3.0.0"), "the live Music Video V2 pack or project pin differs")
     source = result["songName"]
     require(source == "Analysis owner song.wav" and digest(source) == result["songSHA256"]
             == digest("startup/intake-track-source.bin") == digest("startup/intake-track-assigned.bin"), "actual assigned song bytes changed")

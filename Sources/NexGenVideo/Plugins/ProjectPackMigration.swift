@@ -252,6 +252,16 @@ enum ProjectPackMigration {
             : .schemaMigration
     }
 
+    /// Music Video versions on the same V2 workflow contract need no upgrade: the project keeps its pin.
+    nonisolated static func sharesProductionContract(
+        source: ProjectPackBinding,
+        target: ProjectPackBinding
+    ) -> Bool {
+        source.id == target.id && source.projectSchema == target.projectSchema
+            && ProductionWorkflowRecoveryMigration.isProductionTarget(source)
+            && ProductionWorkflowRecoveryMigration.isProductionTarget(target)
+    }
+
     nonisolated static func compatibleUpgradeKind(
         source: ProjectPackBinding,
         target: ProjectPackBinding,
@@ -259,6 +269,7 @@ enum ProjectPackMigration {
         hasRuntimeMigration: Bool
     ) -> UpgradeKind? {
         guard source.id == target.id,
+              !sharesProductionContract(source: source, target: target),
               let sourceVersion = SemanticVersion(source.version),
               let targetVersion = SemanticVersion(target.version),
               targetVersion > sourceVersion else { return nil }

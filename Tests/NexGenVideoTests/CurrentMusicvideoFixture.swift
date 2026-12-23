@@ -40,7 +40,7 @@ enum CurrentMusicvideoFixture {
 
     static var binding: ProjectPackBinding {
         get throws {
-            try #require(ProjectPackBinding(id: "musicvideo", version: "0.7.0", projectSchema: "musicvideo/3.0.0"))
+            try #require(ProjectPackBinding(id: "musicvideo", version: "0.7.1", projectSchema: "musicvideo/3.0.0"))
         }
     }
 

@@ -8,11 +8,11 @@ struct HostWorkflowKeyTests {
         let valid = try #require(ProjectPackBinding(id: "musicvideo", version: "0.6.0", projectSchema: "musicvideo/3.0.0"))
         let contract = resolved(version: "0.6.0", schema: "musicvideo/3.0.0", contractID: "musicvideo.pipeline.v2", engine: 12)
         #expect(try HostWorkflowKey.resolve(binding: valid, contract: contract).isProductionV2)
-        let current = try #require(ProjectPackBinding(id: "musicvideo", version: "0.7.0", projectSchema: "musicvideo/3.0.0"))
-        #expect(try HostWorkflowKey.resolve(binding: current, contract: resolved(version: "0.7.0", schema: "musicvideo/3.0.0",
+        let current = try #require(ProjectPackBinding(id: "musicvideo", version: "0.7.1", projectSchema: "musicvideo/3.0.0"))
+        #expect(try HostWorkflowKey.resolve(binding: current, contract: resolved(version: "0.7.1", schema: "musicvideo/3.0.0",
             contractID: "musicvideo.pipeline.v2", engine: 13)).isProductionV2)
         #expect(throws: (any Error).self) {
-            try HostWorkflowKey.resolve(binding: current, contract: resolved(version: "0.7.0", schema: "musicvideo/3.0.0",
+            try HostWorkflowKey.resolve(binding: current, contract: resolved(version: "0.7.1", schema: "musicvideo/3.0.0",
                 contractID: "musicvideo.pipeline.v2", engine: 12))
         }
         for binding in [
@@ -30,6 +30,28 @@ struct HostWorkflowKeyTests {
         ] {
             #expect(throws: (any Error).self) { try HostWorkflowKey.resolve(binding: valid, contract: bad) }
         }
+    }
+
+    /// 0.7.0 and 0.7.1 publish the same V2 contract: a 0.7.0 pin continues as current, 0.6.0 stays superseded.
+    @MainActor @Test func projectPinnedToMusicvideoSevenZeroContinuesOnTheCurrentContract() throws {
+        let pinned = try #require(ProjectPackBinding(id: "musicvideo", version: "0.7.0", projectSchema: "musicvideo/3.0.0"))
+        let live = try #require(ProjectPackBinding(id: "musicvideo", version: "0.7.1", projectSchema: "musicvideo/3.0.0"))
+        let superseded = try #require(ProjectPackBinding(id: "musicvideo", version: "0.6.0", projectSchema: "musicvideo/3.0.0"))
+        let key = try HostWorkflowKey.resolve(binding: pinned, contract: resolved(version: "0.7.0", schema: "musicvideo/3.0.0",
+            contractID: "musicvideo.pipeline.v2", engine: 13))
+        #expect(key.isProductionV2 && !key.isSupersededMusicvideo && key.requiresContinuityLedger)
+        #expect(throws: (any Error).self) {
+            try HostWorkflowKey.resolve(binding: pinned, contract: resolved(version: "0.7.0", schema: "musicvideo/3.0.0",
+                contractID: "musicvideo.pipeline.v2", engine: 12))
+        }
+        #expect(HostWorkflowKey.isCurrentMusicvideoV2(version: pinned.version))
+        #expect(!HostWorkflowKey.isCurrentMusicvideoV2(version: superseded.version))
+        #expect(ProductionWorkflowRecoveryMigration.isProductionTarget(pinned))
+        #expect(ProjectPackMigration.compatibleUpgradeKind(source: pinned, target: live,
+            targetMigratesFrom: [], hasRuntimeMigration: false) == nil)
+        #expect(ProjectPackMigration.compatibleUpgradeKind(source: superseded, target: live,
+            targetMigratesFrom: [], hasRuntimeMigration: false) == .bindingOnly)
+        #expect(ProductionWorkflowRecoveryMigration.carriesApprovedPlanning(source: .pack(superseded), target: .pack(live)))
     }
 
     @Test func legacyPinDoesNotAdoptNewWorkflowFromArtifacts() throws {
