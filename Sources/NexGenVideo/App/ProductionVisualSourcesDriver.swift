@@ -2525,7 +2525,8 @@ final class NativePointerPoster: @unchecked Sendable {
         }
         guard matches.count == 1, let top = matches.first,
               let rawBounds = top[kCGWindowBounds as String] as? [String: Any],
-              CGRect(dictionaryRepresentation: rawBounds as CFDictionary) == windowBounds else {
+              let bounds = CGRect(dictionaryRepresentation: rawBounds as CFDictionary),
+              NativeAcceptancePointer.sameWindowServerBounds(windowBounds, bounds) else {
             put("error", "The original native window changed before Down.")
             return false
         }
@@ -2581,6 +2582,13 @@ enum NativeAcceptancePointer {
     static let reapproachLimitSeconds: TimeInterval = 60
     // A control that moves before Down on every approach is refused after this many approaches.
     static let movedApproachLimit = 3
+
+    /// The window server reports one unchanged window with or without its one-point rim while AppKit's frame stays the
+    /// same (observed: 260 × 172 at 382, 157 and 258 × 170 at 383, 158 for one window); any other change of its bounds
+    /// is a moved or resized window.
+    nonisolated static func sameWindowServerBounds(_ first: CGRect, _ next: CGRect) -> Bool {
+        first == next || first.insetBy(dx: 1, dy: 1) == next || next.insetBy(dx: 1, dy: 1) == first
+    }
 
     /// The original control moved before any button input reached the app, so it can be approached again.
     struct MovedBeforeDown: LocalizedError, CustomStringConvertible {
@@ -3353,7 +3361,7 @@ enum NativeAcceptancePointer {
             "samePhysicalControl": first.actualHit === next.actualHit || (first.fieldOwner != nil && first.fieldOwner === next.fieldOwner),
             "originalEditor": first.fieldEditor == nil || first.fieldEditor === next.fieldEditor,
             "windowFrame": first.windowFrame == next.windowFrame, "probeFrame": first.probeFrame == next.probeFrame,
-            "point": first.point == next.point, "cgFrame": first.cgFrame == next.cgFrame,
+            "point": first.point == next.point, "cgFrame": sameWindowServerBounds(first.cgFrame, next.cgFrame),
             "accessibility": first.accessibility === next.accessibility,
             "accessibilityRole": first.accessibilityRole == next.accessibilityRole,
             "accessibilityFrame": first.accessibilityFrame == next.accessibilityFrame,
