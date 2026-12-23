@@ -107,9 +107,17 @@ final class PluginUpdateCenter {
         target: ProjectPackBinding?,
         current: ProjectPackBinding
     ) -> Attention? {
-        global == .restartRequired && target == current
+        if let target, target != current,
+           ProjectPackMigration.sharesProductionContract(source: current, target: target) { return nil }
+        return global == .restartRequired && target == current
             ? nil
             : global
+    }
+
+    /// True when the staged update shares the project's production contract: the project keeps its pin.
+    func keepsProjectPin(_ binding: ProjectPackBinding?) -> Bool {
+        guard let binding, let target = restartTarget(for: binding.id), target != binding else { return false }
+        return ProjectPackMigration.sharesProductionContract(source: binding, target: target)
     }
 
     func checkAndStageUpdates() async {

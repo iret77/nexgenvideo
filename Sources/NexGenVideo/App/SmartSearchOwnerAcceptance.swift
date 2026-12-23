@@ -263,7 +263,7 @@ enum SmartSearchOwnerAcceptance {
         let plugins = PluginManager(services: .init(installed: { [] }, reload: { [] }, versions: { [] }, fetch: { .success(.init(plugins: [])) },
             install: { _ in throw GateBlocked("Pack installation is outside this search acceptance.") }, uninstall: { _ in throw GateBlocked("Pack removal is outside this search acceptance.") }, refreshAttention: {}, badge: { _ in nil }))
         return SettingsServices(defaults: defaults, catalog: catalog, preferences: preferences, research: research, providers: providers, agent: agent,
-            externalMCP: mcp, storage: .live, plugins: plugins, pluginActions: .init(projectEntries: { [] }, openRoots: { [] }, relaunch: {}, activePackID: { nil }, canApplyUpdate: { _ in false }, upgradeProject: {}, applyUpdates: {}),
+            externalMCP: mcp, storage: .live, plugins: plugins, pluginActions: .init(projectEntries: { [] }, openRoots: { [] }, relaunch: {}, upgradablePackID: { nil }, canApplyUpdate: { _ in false }, upgradeProject: {}, applyUpdates: {}),
             providerActivation: { .init(active: []) }, general: .init(notifications: { false }, saveNotifications: { _ in }, configureNotifications: {}, telemetry: { false }, launchTelemetry: false, saveTelemetry: { _ in }))
     }
 }

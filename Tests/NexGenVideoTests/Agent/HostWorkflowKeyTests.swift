@@ -52,6 +52,9 @@ struct HostWorkflowKeyTests {
         #expect(ProjectPackMigration.compatibleUpgradeKind(source: superseded, target: live,
             targetMigratesFrom: [], hasRuntimeMigration: false) == .bindingOnly)
         #expect(ProductionWorkflowRecoveryMigration.carriesApprovedPlanning(source: .pack(superseded), target: .pack(live)))
+        #expect(PluginUpdateCenter.projectAttention(global: .restartRequired, target: live, current: pinned) == nil)
+        #expect(PluginUpdateCenter.projectAttention(global: .updateAvailable, target: live, current: pinned) == nil)
+        #expect(PluginUpdateCenter.projectAttention(global: .restartRequired, target: live, current: superseded) == .restartRequired)
     }
 
     @Test func legacyPinDoesNotAdoptNewWorkflowFromArtifacts() throws {

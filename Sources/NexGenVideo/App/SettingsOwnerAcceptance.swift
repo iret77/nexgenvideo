@@ -377,7 +377,7 @@ enum SettingsOwnerAcceptance {
             clearCache: { try await local.clear("cache.bin") }, clearIndex: { try await local.clear("index.bin") },
             removeModel: { try await local.clear("model.bin") })
         let actions = PluginSettingsServices(projectEntries: { local.knownProjects }, openRoots: { [] },
-            relaunch: { local.relaunchRequests += 1 }, activePackID: { nil },
+            relaunch: { local.relaunchRequests += 1 }, upgradablePackID: { nil },
             canApplyUpdate: PluginSettingsServices.live.canApplyUpdate, upgradeProject: {},
             applyUpdates: { local.relaunchRequests += 1 })
         return .init(defaults: local.defaults, catalog: catalog, preferences: preferences, research: research,

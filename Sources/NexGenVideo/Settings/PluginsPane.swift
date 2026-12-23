@@ -6,7 +6,8 @@ struct PluginSettingsServices {
     let projectEntries: () -> [ProjectEntry]
     let openRoots: () -> [[URL]]
     let relaunch: () -> Void
-    let activePackID: () -> String?
+    /// The active project's pack when its staged update would upgrade the project.
+    let upgradablePackID: () -> String?
     let canApplyUpdate: (String) -> Bool
     let upgradeProject: () -> Void
     let applyUpdates: () -> Void
@@ -16,7 +17,11 @@ struct PluginSettingsServices {
             NSDocumentController.shared.documents.compactMap { $0 as? VideoProject }.map {
                 [$0.editorViewModel.workingRoot, $0.fileURL].compactMap { $0 }
             }
-        }, relaunch: { AppRelaunch.now() }, activePackID: { AppState.shared.activeProject?.editorViewModel.activePluginName },
+        }, relaunch: { AppRelaunch.now() }, upgradablePackID: {
+            guard let editor = AppState.shared.activeProject?.editorViewModel,
+                  !PluginUpdateCenter.shared.keepsProjectPin(editor.declaredPluginBinding) else { return nil }
+            return editor.activePluginName
+        },
             canApplyUpdate: { PluginUpdateCenter.shared.restartTarget(for: $0) != nil },
             upgradeProject: { AppState.shared.upgradeActiveProjectPack() },
             applyUpdates: { PluginUpdateCenter.shared.restartToApplyUpdates() })
@@ -217,7 +222,7 @@ struct PluginsPane: View {
         } else {
             switch rowData.status {
             case .updatePendingRestart:
-                let isActiveProjectPack = services.activePackID() == rowData.id
+                let isActiveProjectPack = services.upgradablePackID() == rowData.id
                 let canApplyUpdate = services.canApplyUpdate(rowData.id)
                 Button(
                     isActiveProjectPack
