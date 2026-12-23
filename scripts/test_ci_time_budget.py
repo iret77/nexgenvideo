@@ -72,14 +72,16 @@ class EvaluationTests(unittest.TestCase):
         result = budget.evaluate(roomy, "pr-checks", "", [job("Light Checks", 0, 0, 601, [("Compile", 601)])])
         self.assertTrue(result["failed"])
         self.assertIn("more than 20 % slower than baseline run 7", result["findings"][0])
-        self.assertEqual(result["growth"], ["Light Checks / Compile grew from 500s to 601s"])
+        self.assertEqual(result["growth"], ["Light Checks ran 10.0 min instead of 8.3 min",
+                                            "Light Checks / Compile grew from 500s to 601s"])
 
     def test_grown_and_new_steps_are_named_and_small_absolute_growth_is_ignored(self):
         reference = baseline_of([job("Light Checks", 0, 0, 200, [("Checkout", 10), ("Tests", 100), ("Upload", 90)])])
         current = [job("Light Checks", 0, 0, 316, [("Checkout", 29), ("Tests", 131), ("Upload", 90), ("Compile", 45),
                                                     ("Tiny", 21)])]
         result = budget.evaluate(budgets(reference, minutes=60), "pr-checks", "", current)
-        self.assertEqual(result["growth"], ["Light Checks / Tests grew from 100s to 131s",
+        self.assertEqual(result["growth"], ["Light Checks ran 5.3 min instead of 3.3 min",
+                                            "Light Checks / Tests grew from 100s to 131s",
                                             "Light Checks / Compile is new (45s)"])
         self.assertTrue(result["failed"])
 
@@ -90,7 +92,8 @@ class EvaluationTests(unittest.TestCase):
                          {"Run actions/checkout@v4", "Run actions/checkout@v4 #2"})
         current = [job("Light Checks", 0, 0, 200, [("Run actions/checkout@v4", 100), ("Run actions/checkout@v4", 100)])]
         result = budget.evaluate(budgets(reference, minutes=60), "pr-checks", "", current)
-        self.assertEqual(result["growth"], ["Light Checks / Run actions/checkout@v4 grew from 10s to 100s"])
+        self.assertEqual(result["growth"], ["Light Checks ran 3.3 min instead of 1.8 min",
+                                            "Light Checks / Run actions/checkout@v4 grew from 10s to 100s"])
 
     def test_stage_selection_skips_the_guard_skipped_jobs_and_includes_reusable_children(self):
         jobs = [job("release", 0, 10, 100), job("bpy-source / closure", 0, 5, 400),
@@ -147,7 +150,9 @@ class EvaluationTests(unittest.TestCase):
         current = [job("Light Checks", 0, 0, 660, [("Tests", 160), ("Compile", 500)])]
         result = budget.evaluate(budgets(reference), "pr-checks", "", current)
         self.assertTrue(result["failed"])
-        self.assertEqual(result["growth"], ["Light Checks / Compile grew from 440s to 500s (within the tolerance)"])
+        self.assertEqual(result["growth"], ["Light Checks ran 660s instead of 590s (within the tolerance)",
+                                            "Light Checks / Compile grew from 440s to 500s (within the tolerance)",
+                                            "Light Checks / Tests grew from 150s to 160s (within the tolerance)"])
 
 
 class CommandTests(unittest.TestCase):
