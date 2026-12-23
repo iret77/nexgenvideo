@@ -1,5 +1,6 @@
 import Foundation
 import NexGenEngine
+import struct NexGenEngine.Section
 import SwiftUI
 import Testing
 @testable import NexGenVideo
@@ -153,7 +154,7 @@ struct StoryboardBoardPresentationTests {
 
     @Test func legacyCardsNoLongerRepeatTheSectionRangeOrStepID() throws {
         let step = try Step(id: "verse2.04", function: .story, subject: "Sheriff lowers his hat at the saloon door", camera: "static")
-        let section = try NexGenEngine.Section(id: "verse2", label: "Verse 2", timeStart: 85.3, timeEnd: 111, steps: [step])
+        let section = try Section(id: "verse2", label: "Verse 2", timeStart: 85.3, timeEnd: 111, steps: [step])
         let lines = StoryboardPresentation.cardLines(step)
         let range = StoryboardPresentation.sectionRange(section)
         #expect(lines.subject == step.subject)
