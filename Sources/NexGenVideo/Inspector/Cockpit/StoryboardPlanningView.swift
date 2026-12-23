@@ -11,6 +11,7 @@ struct StoryboardPlanningView: View {
     @State private var song: StoryboardBoardSong?
     @State private var selectedSection: Int?
     @State private var showsDetails = false
+    @State private var boardViewportHeight: CGFloat = .infinity
     @State private var sketches: [String: CGImage] = [:]
     /// Moments that show the Storyboard's own image; one assigned in the sketch pass is not part of its revision.
     @State private var storyboardImages: Set<String> = []
@@ -135,26 +136,19 @@ struct StoryboardPlanningView: View {
 
     var body: some View {
         VStack(spacing: AppTheme.Spacing.md) {
-            HStack(spacing: AppTheme.Spacing.md) {
-                Picker("Storyboard view", selection: $animatic) {
-                    Text("Board").tag(false)
-                    Text("Animatic").tag(true)
-                }.pickerStyle(.segmented).fixedSize().reviewAcceptanceProbe("storyboard.view", text: animatic ? "animatic" : "board")
-                if loading { ProgressView().controlSize(.small) }
-                Spacer(minLength: AppTheme.Spacing.sm)
-                if snapshot != nil || loading {
-                    Group {
-                        Button("Undo") { history(redo: false) }
-                            .disabled(!canAttachSketch || !PipelineStoryboardEditor.canUndo(editor: editor))
-                            .reviewAcceptanceProbe("storyboard.undo", state: canAttachSketch && PipelineStoryboardEditor.canUndo(editor: editor))
-                        Button("Redo") { history(redo: true) }
-                            .disabled(!canAttachSketch || !PipelineStoryboardEditor.canRedo(editor: editor))
-                            .reviewAcceptanceProbe("storyboard.redo", state: canAttachSketch && PipelineStoryboardEditor.canRedo(editor: editor))
+            // The history actions keep their one-line labels; a column too narrow for one row puts them below the view picker.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: AppTheme.Spacing.md) {
+                    viewPicker
+                    Spacer(minLength: AppTheme.Spacing.sm)
+                    historyActions
+                }
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+                    viewPicker
+                    HStack(spacing: AppTheme.Spacing.md) {
+                        Spacer(minLength: AppTheme.Spacing.none)
+                        historyActions
                     }
-                    .buttonStyle(InlineActionButtonStyle())
-                    .help(canAttachSketch ? "" : editingGuidance)
-                    DecisionInfoButton { showsDetails = true }
-                        .popover(isPresented: $showsDetails) { details }
                 }
             }
             .padding(.horizontal, AppTheme.Spacing.lg)
@@ -242,6 +236,37 @@ struct StoryboardPlanningView: View {
             intent: moment.intent, fingerprint: snapshot.fingerprint), mode: mode)
     }
 
+    private var viewPicker: some View {
+        HStack(spacing: AppTheme.Spacing.md) {
+            Picker("Storyboard view", selection: $animatic) {
+                Text("Board").tag(false)
+                Text("Animatic").tag(true)
+            }.pickerStyle(.segmented).fixedSize().reviewAcceptanceProbe("storyboard.view", text: animatic ? "animatic" : "board")
+            if loading { ProgressView().controlSize(.small) }
+        }
+    }
+
+    @ViewBuilder
+    private var historyActions: some View {
+        if snapshot != nil || loading {
+            HStack(spacing: AppTheme.Spacing.md) {
+                Group {
+                    Button("Undo") { history(redo: false) }
+                        .disabled(!canAttachSketch || !PipelineStoryboardEditor.canUndo(editor: editor))
+                        .reviewAcceptanceProbe("storyboard.undo", state: canAttachSketch && PipelineStoryboardEditor.canUndo(editor: editor))
+                    Button("Redo") { history(redo: true) }
+                        .disabled(!canAttachSketch || !PipelineStoryboardEditor.canRedo(editor: editor))
+                        .reviewAcceptanceProbe("storyboard.redo", state: canAttachSketch && PipelineStoryboardEditor.canRedo(editor: editor))
+                }
+                .buttonStyle(InlineActionButtonStyle())
+                .help(canAttachSketch ? "" : editingGuidance)
+                DecisionInfoButton { showsDetails = true }
+                    .popover(isPresented: $showsDetails) { details }
+            }
+            .fixedSize()
+        }
+    }
+
     /// The Storyboard summary and why editing is unavailable, behind the Details button.
     private var details: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
@@ -274,6 +299,7 @@ struct StoryboardPlanningView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .reviewAcceptanceProbe("storyboard.board.content", state: !loading, text: loading ? nil : snapshot.fingerprint)
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { boardViewportHeight = $0 }
                 .onChange(of: selectedSection) { _, index in
                     guard let index, let target = StoryboardBoardPresentation.scrollTarget(section: index, song: song, groups: groups)
                     else { return }
@@ -346,7 +372,8 @@ struct StoryboardPlanningView: View {
         let moment = tile.momentID.flatMap { id in shot.moments.first { $0.id == id } }
         let image = tile.sketch == .image ? tile.momentID.flatMap { sketches[$0] } : nil
         let selected = isSelected(tile)
-        return StoryboardSketchTileView(tile: tile, image: image, selected: selected, accent: palette.accent)
+        return StoryboardSketchTileView(tile: tile, image: image, selected: selected, accent: palette.accent,
+                                        maxHeight: boardViewportHeight - 2 * AppTheme.Spacing.lg)
         .contentShape(Rectangle())
         .onTapGesture(count: 2) {
             select(tile, snapshot: snapshot)

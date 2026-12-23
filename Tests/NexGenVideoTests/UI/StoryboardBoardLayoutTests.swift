@@ -11,10 +11,12 @@ struct StoryboardBoardLayoutTests {
               meta: StoryboardBoardPresentation.meta(shotNumber: 1, seconds: 68.5), seconds: 68.5, sketch: sketch)
     }
 
-    private func size(_ tile: StoryboardBoardTile, image: CGImage? = nil, scale: Double) -> CGSize {
-        let host = NSHostingView(rootView: StoryboardSketchTileView(tile: tile, image: image, selected: false, accent: AppTheme.Accent.primary)
+    private func size(_ tile: StoryboardBoardTile, image: CGImage? = nil, scale: Double,
+                      width: CGFloat = AppTheme.MediaPanel.thumbnailXlarge, maxHeight: CGFloat = .infinity) -> CGSize {
+        let host = NSHostingView(rootView: StoryboardSketchTileView(tile: tile, image: image, selected: false, accent: AppTheme.Accent.primary,
+                                                                    maxHeight: maxHeight)
             .environment(\.interfaceScale, scale)
-            .frame(width: AppTheme.MediaPanel.thumbnailXlarge))
+            .frame(width: width))
         host.layoutSubtreeIfNeeded()
         return host.fittingSize
     }
@@ -38,5 +40,17 @@ struct StoryboardBoardLayoutTests {
         let empty = size(tile(title: "Mara"), scale: AppTheme.Typography.standardScale)
         let sketched = size(tile(title: "Mara", sketch: .image), image: image, scale: AppTheme.Typography.standardScale)
         #expect(abs(sketched.height - empty.height) <= AppTheme.BorderWidth.thin, "empty=\(empty), sketched=\(sketched)")
+    }
+
+    @Test func aWholeTileFitsTheVisibleBoardAtEveryScale() {
+        for scale in [AppTheme.Typography.standardScale, AppTheme.Typography.largeScale, AppTheme.Typography.largestScale] {
+            let natural = size(tile(title: "Mara"), scale: scale, width: 350)
+            #expect(abs(natural.height - size(tile(title: "Mara"), scale: scale, width: 350, maxHeight: natural.height + 40).height)
+                <= AppTheme.BorderWidth.thin, "A Board with room to spare changed the tile at scale=\(scale).")
+            let visible = natural.height - 40
+            let fitted = size(tile(title: "Mara"), scale: scale, width: 350, maxHeight: visible)
+            #expect(fitted.height <= visible + AppTheme.BorderWidth.thin, "scale=\(scale), visible=\(visible), tile=\(fitted)")
+            #expect(fitted.height >= visible - AppTheme.BorderWidth.thin, "scale=\(scale), visible=\(visible), tile=\(fitted)")
+        }
     }
 }
