@@ -92,14 +92,16 @@ struct AgentInputBox<LeadingTools: View>: View {
                 .onChange(of: mentionTab) { _, _ in highlightedMentionIndex = 0 }
             bottomBar
         }
-        .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.xl))
+        // Same opaque card chrome as the activity cards above it (fill, border, radius), so the box sits in the panel.
+        .background(RoundedRectangle(cornerRadius: AppTheme.ActivityPanel.cardRadius, style: .continuous)
+            .fill(AppTheme.Background.surfaceColor))
         .overlay {
-            RoundedRectangle(cornerRadius: AppTheme.Radius.xl, style: .continuous)
+            RoundedRectangle(cornerRadius: AppTheme.ActivityPanel.cardRadius, style: .continuous)
                 .strokeBorder(
                     isDropTargeted ? AppTheme.Accent.primary.opacity(AppTheme.Opacity.strong)
                         : focused ? AppTheme.Accent.primary.opacity(AppTheme.Opacity.medium)
                         : AppTheme.Border.subtleColor,
-                    lineWidth: (focused || isDropTargeted) ? AppTheme.BorderWidth.thin : AppTheme.BorderWidth.hairline
+                    lineWidth: AppTheme.BorderWidth.thin
                 )
                 .allowsHitTesting(false)
         }
@@ -159,7 +161,7 @@ struct AgentInputBox<LeadingTools: View>: View {
                 .interfaceFont(size: AppTheme.Typography.ui)
                 .scrollContentBackground(.hidden)
                 .scrollIndicators(.never)
-                .padding(.horizontal, AppTheme.Spacing.mdLg)
+                .padding(.horizontal, AppTheme.Spacing.mdLg - AppTheme.ComponentSize.textEditorLineFragmentPadding)
                 .padding(.top, AppTheme.Spacing.smMd)
                 .padding(.bottom, AppTheme.Spacing.xs)
                 .focused($focused)
@@ -187,7 +189,7 @@ struct AgentInputBox<LeadingTools: View>: View {
                 Text(inputPlaceholder)
                     .interfaceFont(size: AppTheme.Typography.ui)
                     .foregroundStyle(AppTheme.Text.mutedColor)
-                    .padding(.horizontal, AppTheme.Spacing.lgXl)
+                    .padding(.horizontal, AppTheme.Spacing.mdLg)
                     .padding(.top, AppTheme.Spacing.mdLg)
                     .allowsHitTesting(false)
             }
@@ -213,7 +215,9 @@ struct AgentInputBox<LeadingTools: View>: View {
                     sendStopButton
                 }
             }
-            .padding(.horizontal, AppTheme.Spacing.sm)
+            // The paperclip glyph sits at the leading edge of its hit frame, so it shares the text's content edge at every scale.
+            .padding(.leading, AppTheme.Spacing.mdLg)
+            .padding(.trailing, AppTheme.Spacing.sm)
             .padding(.vertical, AppTheme.Spacing.sm)
         }
     }
@@ -278,7 +282,7 @@ struct AgentInputBox<LeadingTools: View>: View {
             Image(systemName: "paperclip")
                 .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.medium)
                 .foregroundStyle(AppTheme.Text.tertiaryColor)
-                .frame(width: AppTheme.IconSize.smMd, height: AppTheme.IconSize.smMd)
+                .frame(width: AppTheme.IconSize.smMd, height: AppTheme.IconSize.smMd, alignment: .leading)
                 .contentShape(Rectangle())
         }
         .menuStyle(.button)

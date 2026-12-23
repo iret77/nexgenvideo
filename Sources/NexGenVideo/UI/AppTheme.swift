@@ -457,6 +457,8 @@ enum AppTheme {
         static let agentComposerMinHeight: CGFloat = 92
         static let agentComposerMaxHeight: CGFloat = 280
         static let agentComposerGrabHeight: CGFloat = 10
+        /// AppKit's default line fragment padding inside a TextEditor; subtracting it puts typed text on the content edge.
+        static let textEditorLineFragmentPadding: CGFloat = 5
         static let agentTranscriptMinHeight: CGFloat = 72
         static let agentDecisionMaxHeight: CGFloat = 318
         static let productionArtifactMinHeight: CGFloat = 120

@@ -834,9 +834,7 @@ struct AgentPanelView: View {
                     .reviewAcceptanceProbe("agent.reply.blocker", text: blocker)
             }
         }
-        .padding(.horizontal, AppTheme.Spacing.mdLg)
-        .padding(.bottom, AppTheme.Spacing.mdLg)
-        .padding(.top, AppTheme.Spacing.xs)
+        .padding(AppTheme.Spacing.mdLg)
         .reviewAcceptanceProbe("agent.composer")
         .frame(maxWidth: AppTheme.Layout.chatColumnMax)
         .frame(maxWidth: .infinity)
@@ -1599,9 +1597,7 @@ struct AgentPanelView: View {
                 }
             }
         }
-        .padding(.horizontal, AppTheme.Spacing.mdLg)
-        .padding(.bottom, AppTheme.Spacing.mdLg)
-        .padding(.top, AppTheme.Spacing.xs)
+        .padding(AppTheme.Spacing.mdLg)
         .reviewAcceptanceProbe("agent.composer")
         .frame(maxWidth: AppTheme.Layout.chatColumnMax)
         .frame(maxWidth: .infinity)
