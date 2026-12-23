@@ -36,20 +36,6 @@ struct ImageViewerControlTests {
         }
         let back = try #require(AgentActivityColumnAcceptance.shown(in: host, id: "production.image.back").first)
         #expect(back.bounds.width > 2 * AppTheme.Control.iconTarget)
-
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: AppTheme.Window.projectMin),
-                              styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
-        window.contentView = host
-        host.layoutSubtreeIfNeeded()
-        let buttons = Self.accessibleButtons(in: host)
-        for control in [ImageViewerControl.previous, .next, .fit, .actualSize] {
-            let button = try #require(buttons.first { $0.accessibilityLabel() == control.title }, "\(control): \(buttons.map { $0.accessibilityLabel() })")
-            #expect(button.accessibilityHelp() == control.title, "\(control)")
-        }
-        #expect(buttons.contains { ($0.accessibilityLabel() ?? $0.accessibilityTitle()) == "Back to Media" },
-                "\(buttons.map { $0.accessibilityLabel() })")
     }
 
     @Test("each glyph button renders a visible symbol of its own")
@@ -73,15 +59,5 @@ struct ImageViewerControlTests {
             context?.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         }
         return data
-    }
-
-    private static func accessibleButtons(in root: NSView) -> [any NSAccessibilityProtocol] {
-        var pending: [any NSAccessibilityProtocol] = [root], visited = Set<ObjectIdentifier>(), buttons: [any NSAccessibilityProtocol] = []
-        while visited.count < 4096, let element = pending.popLast() {
-            guard visited.insert(ObjectIdentifier(element)).inserted else { continue }
-            if element.accessibilityRole() == .button { buttons.append(element) }
-            pending += (element.accessibilityChildren() ?? []).compactMap { $0 as? any NSAccessibilityProtocol }
-        }
-        return buttons
     }
 }

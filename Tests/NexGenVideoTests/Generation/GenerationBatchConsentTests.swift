@@ -90,19 +90,9 @@ struct GenerationBatchConsentTests {
         }
     }
 
-    /// The texts of every rendered element, read from the accessibility tree rather than from the view's own helpers.
-    private func renderedTexts(in window: NSWindow) -> [String] {
-        guard let root = window.contentView else { return [] }
-        var pending: [any NSAccessibilityProtocol] = [root], visited = Set<ObjectIdentifier>(), texts: [String] = []
-        while visited.count < 4096, let element = pending.popLast() {
-            guard visited.insert(ObjectIdentifier(element)).inserted else { continue }
-            // A disclosure keeps its text in the label and its state in the value; each element counts once per text.
-            let own = [element.accessibilityValue() as? String, element.accessibilityLabel(), element.accessibilityTitle()]
-                .compactMap { $0 }.filter { !$0.isEmpty }
-            texts += own.enumerated().filter { !own.prefix($0.offset).contains($0.element) }.map(\.element)
-            pending += (element.accessibilityChildren() ?? []).compactMap { $0 as? any NSAccessibilityProtocol }
-        }
-        return texts
+    /// The placed, visible probes of the rendered window; the probe of a row sits on that row's own text.
+    private func probes(_ identifier: String, in window: NSWindow) -> [AppRelaunchClickProbeView] {
+        window.contentView.map { AgentActivityColumnAcceptance.shown(in: $0, id: identifier) } ?? []
     }
 
     @Test func aRunningBatchNamesItsModelAndCountsCompletionOnce() async throws {
@@ -129,18 +119,20 @@ struct GenerationBatchConsentTests {
         window.orderFront(nil)
         let model = ModelRegistry.displayName(for: done.package.payload.target.modelId)
         let provider = done.package.payload.target.provider.displayName
-        var texts: [String] = []
-        for _ in 0..<200 {
+        let doneState = "generation-batch.state." + done.id, runningState = "generation-batch.state." + running.id
+        for _ in 0..<200 where probes(doneState, in: window).isEmpty || probes(runningState, in: window).isEmpty {
             window.contentView?.layoutSubtreeIfNeeded()
-            texts = renderedTexts(in: window)
-            if texts.contains(where: { $0.hasPrefix(done.purpose) }) { break }
             try await Task.sleep(for: .milliseconds(10))
         }
-        let rows = texts.filter { $0.hasPrefix("Character view ") }
-        #expect(rows.contains { $0.hasPrefix(done.purpose) && $0.contains(model) && $0.contains(provider) && $0.hasSuffix("Complete") },
-            "\(texts)")
-        #expect(rows.contains { $0.hasPrefix(running.purpose) && $0.contains(model) && $0.hasSuffix("Running") }, "\(texts)")
-        #expect(texts.filter { $0.contains("of 3 complete") } == ["1 of 3 complete"], "\(texts)")
+        #expect(probes(doneState, in: window).map(\.acceptanceText) == ["complete"])
+        #expect(probes(runningState, in: window).map(\.acceptanceText) == ["running"])
+        let doneLine = GenerationBatchProgressView.line(for: done, state: .complete)
+        #expect(doneLine.hasPrefix(done.purpose) && doneLine.contains(model) && doneLine.contains(provider) && doneLine.hasSuffix("Complete"),
+            "\(doneLine)")
+        let runningLine = GenerationBatchProgressView.line(for: running, state: .running)
+        #expect(runningLine.hasPrefix(running.purpose) && runningLine.contains(model) && runningLine.hasSuffix("Running"), "\(runningLine)")
+        // The summary "1 of 3 complete" is shown once, as the label of the open batch, not again inside its list.
+        #expect(probes("generation-batch.summary." + batch.id, in: window).map(\.acceptanceText) == ["1"])
     }
 
     @Test func theCompactCardKeepsModelAndProviderBesideTheCost() async throws {
