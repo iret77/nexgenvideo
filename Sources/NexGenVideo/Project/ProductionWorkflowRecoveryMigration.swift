@@ -90,7 +90,7 @@ enum ProductionWorkflowRecoveryMigration {
     }
 
     nonisolated static func isProductionTarget(_ target: ProjectPackBinding) -> Bool {
-        target.id == "musicvideo" && target.version == HostWorkflowKey.musicvideoV2Version
+        target.id == "musicvideo" && HostWorkflowKey.isCurrentMusicvideoV2(version: target.version)
             && target.projectSchema == HostWorkflowKey.musicvideoV2Schema
     }
 

@@ -205,10 +205,12 @@ struct PluginPickerView: View {
                 let canApplyUpdate = PluginUpdateCenter.shared.restartTarget(
                     for: row.id
                 ) != nil
-                Button(editor.activePluginName == row.id
+                let upgradesProject = editor.activePluginName == row.id
+                    && !PluginUpdateCenter.shared.keepsProjectPin(editor.declaredPluginBinding)
+                Button(upgradesProject
                        ? "Upgrade Project"
                        : "Restart now") {
-                    if editor.activePluginName == row.id {
+                    if upgradesProject {
                         AppState.shared.upgradeActiveProjectPack()
                     } else {
                         PluginUpdateCenter.shared.restartToApplyUpdates()

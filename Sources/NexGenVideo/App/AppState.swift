@@ -240,6 +240,13 @@ final class AppState {
             )
             return
         }
+        guard !ProjectPackMigration.sharesProductionContract(source: source, target: target) else {
+            notify(
+                message: "This project needs no upgrade",
+                informative: "\(Self.packDisplayName(source)) \(source.version) already uses the current workflow."
+            )
+            return
+        }
         guard ProjectPackMigration.upgradeKind(
                   source: source,
                   target: target

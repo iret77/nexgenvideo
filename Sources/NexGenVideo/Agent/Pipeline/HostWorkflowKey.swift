@@ -13,14 +13,27 @@ struct HostWorkflowKey: Codable, Equatable, Sendable {
         contractID == "musicvideo.pipeline.v2" || contractID == "core.production.v2"
     }
 
-    static let musicvideoV2Version = "0.7.0"
+    static let musicvideoV2Version = "0.7.1"
     /// Published before sketches required the approved Bible. Its projects open, and the host Bible gate still applies.
     static let supersededMusicvideoV2Version = "0.6.0"
     static let musicvideoV2Schema = "musicvideo/3.0.0"
     static let musicvideoV2Contract = "musicvideo.pipeline.v2"
-    static let musicvideoV2EngineContracts = [supersededMusicvideoV2Version: 12, musicvideoV2Version: 13]
+    static let supersededMusicvideoV2EngineContract = 12
+    /// Every Music Video version above the superseded one runs the current V2 workflow, which its manifest must declare.
+    static let currentMusicvideoV2EngineContract = 13
 
-    static func isMusicvideoV2(version: String) -> Bool { musicvideoV2EngineContracts[version] != nil }
+    /// The engine contract a V2 Music Video version must declare in its manifest; nil for legacy versions.
+    static func musicvideoV2EngineContract(version: String) -> Int? {
+        if version == supersededMusicvideoV2Version { return supersededMusicvideoV2EngineContract }
+        return isCurrentMusicvideoV2(version: version) ? currentMusicvideoV2EngineContract : nil
+    }
+
+    static func isMusicvideoV2(version: String) -> Bool { musicvideoV2EngineContract(version: version) != nil }
+    /// True for every Music Video version above the superseded 0.6.0: they share the current V2 workflow contract.
+    static func isCurrentMusicvideoV2(version: String) -> Bool {
+        guard let parsed = SemanticVersion(version), let superseded = SemanticVersion(supersededMusicvideoV2Version) else { return false }
+        return parsed > superseded
+    }
 
     var isSupersededMusicvideo: Bool { packID == "musicvideo" && packVersion == Self.supersededMusicvideoV2Version }
 
@@ -33,7 +46,7 @@ struct HostWorkflowKey: Codable, Equatable, Sendable {
             throw PhaseContractError.registryMismatch("the exact project and loaded workflow identities differ")
         }
         if binding.id == "musicvideo" {
-            let requiredEngineContract = musicvideoV2EngineContracts[binding.version]
+            let requiredEngineContract = musicvideoV2EngineContract(version: binding.version)
             if requiredEngineContract != nil || binding.projectSchema == musicvideoV2Schema
                 || contract.manifest.contractID == musicvideoV2Contract {
                 guard let requiredEngineContract,

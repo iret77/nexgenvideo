@@ -12,7 +12,7 @@ enum AnalysisRemeasurementOwnerAcceptance {
         let pack = PluginLoader.load(at: URL(fileURLWithPath: path))
         guard pack.isLoaded, pack.id == "musicvideo", PluginLoader.residentRecordsForInventory().contains(pack),
               let binding = PluginLoader.liveBinding(id: pack.id),
-              binding.version == HostWorkflowKey.musicvideoV2Version, binding.projectSchema == HostWorkflowKey.musicvideoV2Schema else {
+              HostWorkflowKey.isCurrentMusicvideoV2(version: binding.version), binding.projectSchema == HostWorkflowKey.musicvideoV2Schema else {
             throw GateBlocked("Expected the exact Music Video V2 pack, got \(pack.id) \(pack.version) \(pack.projectSchema) (\(pack.state)).")
         }
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
