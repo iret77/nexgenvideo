@@ -437,7 +437,7 @@ runner queues. Measure the resulting runs before claiming a percentage.
 PR Checks, the internal image run (`release.yml` with `internal_image_only`) and the signed checks
 (`diagnostic-acceptance.yml` with a `signed-*` kind) end with a Linux `ci-time-budget` job that runs
 `scripts/ci_time_budget.py check`. It measures the stage's wall time from the first job's creation,
-so queue wait counts, against the budget in `.github/ci-time-budgets.json` (PR Checks 10, internal
+so queue wait counts, against the budget in `.github/ci-time-budgets.json` (PR Checks 13, internal
 image 45, signed check 20 minutes), and its execution time against the recorded baseline run. A
 stage over budget or more than 20 % slower is reported as a failing `CI time budget (<stage>)` check
 run that names the jobs, steps and queue waits that grew. A stage or signed-check kind without a
@@ -452,11 +452,14 @@ A baseline changes only in a reviewed PR that names why: record it from the new 
 and replace the stage's entry.
 
 In PR Checks the tooling suite runs in the background beside the dependency restore and the
-optimized compile; the `Verify CI and fixture tooling` step reports its result. The compile builds
-the dependencies with four scheduler jobs into a scratch directory outside the checkout; the app
-module waits for all of them and compiles alone. The compile step records the guest's peak memory
-pressure level, swap and compressor use, and warns when the compile ran under pressure or swapped
-(PR #820 had serialized every Release compile after a guest kernel panic under memory pressure).
+optimized compile; the `Verify CI and fixture tooling` step reports its result. The compile keeps
+one scheduler job, as since PR #820 serialized every Release compile after a guest kernel panic
+under memory pressure, and builds into a scratch directory outside the checkout. PR #1473 measured
+four jobs: the dependencies took 73 instead of about 140 seconds, but the guest's memory pressure
+reached the warning level, while the single app-module compile (about 7.5 minutes) did not change.
+The compile step records the guest's peak memory pressure level, swap and compressor use, and warns
+when the compile ran under pressure or swapped. Light Checks takes about 12 minutes when it
+compiles, so the PR Checks budget is 13 minutes; reaching 10 needs a faster app-module compile.
 
 ## Standards adoption, 2026-10-25
 

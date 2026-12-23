@@ -250,7 +250,7 @@ class RepositoryWiringTests(unittest.TestCase):
     def test_stage_budgets_follow_the_ci_time_rule_and_every_stage_has_a_baseline(self):
         stages = self.budgets["stages"]
         self.assertEqual({name: stage["budgetMinutes"] for name, stage in stages.items()},
-                         {"pr-checks": 10, "internal-image": 45, "signed-check": 20})
+                         {"pr-checks": 13, "internal-image": 45, "signed-check": 20})
         self.assertEqual(self.budgets["slowerTolerance"], 0.2)
         for name, stage in stages.items():
             with self.subTest(stage=name):

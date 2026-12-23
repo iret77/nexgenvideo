@@ -4,7 +4,7 @@
   "minimumGrowthSeconds": 30,
   "stages": {
     "pr-checks": {
-      "budgetMinutes": 10,
+      "budgetMinutes": 13,
       "jobs": [
         "Light Checks"
       ],

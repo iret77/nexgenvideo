@@ -525,9 +525,9 @@ class CIWorkflowTests(unittest.TestCase):
         self.assertIn('git diff --exit-code --quiet "$BASE_SHA" HEAD -- Sources Engine Package.swift Package.resolved', pr)
         steps = pr.split("      - name: Compile the optimized app\n", 1)[1].split("\n      - name:", 1)[0]
         self.assertIn("if: steps.app_inputs.outputs.changed == 'true'", steps)
-        # Dependencies compile in parallel; the scratch path stays outside the checkout the tooling suite reads.
+        # One scheduler job (PR #820); the scratch path stays outside the checkout the tooling suite reads.
         self.assertIn('swift build --cache-path "$NGV_SWIFTPM_CACHE_PATH" --scratch-path "$RUNNER_TEMP/pr-release-build" '
-                      '--jobs 4 -c release --target NexGenVideo || status=$?', steps)
+                      '--jobs 1 -c release --target NexGenVideo || status=$?', steps)
         self.assertIn("kern.memorystatus_vm_pressure_level", steps)
         self.assertIn('exit "$status"', steps)
 
