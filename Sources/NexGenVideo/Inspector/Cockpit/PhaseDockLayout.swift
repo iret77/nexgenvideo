@@ -163,12 +163,13 @@ struct PhaseDockCurrentPhaseView: View {
         }
     }
 
-    @ViewBuilder
+    // Every state keeps the width of the phase-named Approve, so a result that becomes ready never rewraps the actions.
     private var primaryAction: some View {
-        if let stable = layout.stable {
-            if stable.approves { approveButton(stable) } else { continueButton }
-        } else {
-            Button("Continue") {}.disabled(true).hidden()
+        ZStack(alignment: .trailing) {
+            Button(PhaseApproveButton.decisionTitle(phase)) {}.disabled(true).hidden()
+            if let stable = layout.stable {
+                if stable.approves { approveButton(stable) } else { continueButton }
+            }
         }
     }
 
@@ -277,10 +278,13 @@ struct PhaseApproveButton: View {
     var inDecision = false
     let action: () -> Void
 
+    /// The decision bar's Approve names the phase; the dock reserves this width in every state.
+    static func decisionTitle(_ phase: String) -> String { "Approve \(PhaseDisplay.label(phase))" }
+
     var body: some View {
         Group {
             if inDecision {
-                Button("Approve \(PhaseDisplay.label(phase))", action: action)
+                Button(Self.decisionTitle(phase), action: action)
             } else {
                 Button(action: action) {
                     Text("Approve")
