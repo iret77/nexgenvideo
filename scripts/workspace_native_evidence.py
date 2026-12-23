@@ -158,7 +158,7 @@ def history_evidence(row, output, scale):
     fields = [item["field"] for item in progress["interactions"]
               if item.get("kind") == "text" and item["field"].get("id") == "agent.composer.input"]
     draft = "Keep the camera direction."
-    if (clicks[:2] != ["agent.transcript.reply", "agent.composer.input"]
+    if (clicks[:1] != ["agent.composer.input"] or "agent.transcript.reply" in clicks
             or len(fields) != 1 or fields[0]["actual"] != draft or fields[0]["editorText"] != draft
             or len(replies) != 1 or audio_ids != [replies[0]["target"]]
             or replies[0]["title"] != "Reply to Audio analysis interpreted"

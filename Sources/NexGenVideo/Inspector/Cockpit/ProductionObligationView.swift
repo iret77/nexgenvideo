@@ -32,7 +32,7 @@ struct ProductionObligationView: View {
                 if let snapshot, let home = loadedHome, let root = DataRootResolver.dataRoot(of: home) {
                     if let message = snapshot.assignmentMessage {
                         Text(message).foregroundStyle(AppTheme.Text.secondaryColor)
-                        Button("Open References") { editor.revealCockpit(.bible) }.buttonStyle(InlineActionButtonStyle())
+                        Button("Open References", systemImage: "arrow.right") { editor.revealCockpit(.bible) }.buttonStyle(InlineActionButtonStyle())
                     }
                     if snapshot.draft.shots.allSatisfy({ $0.obligations.isEmpty }) {
                         Text("No additional references are required by this Shot Planning.").foregroundStyle(AppTheme.Text.secondaryColor)

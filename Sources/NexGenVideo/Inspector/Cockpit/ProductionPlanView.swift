@@ -60,7 +60,7 @@ struct ProductionPlanView: View {
                 }.pickerStyle(.menu)
                 Spacer(minLength: AppTheme.Spacing.sm)
                 if loading { ProgressView().controlSize(.small) }
-                Button("Open Shot Planning") { editor.revealCockpit(.shotPlanning) }
+                Button("Open Shot Planning", systemImage: "arrow.right") { editor.revealCockpit(.shotPlanning) }
                     .buttonStyle(InlineActionButtonStyle())
                 Button("Inspect references…") { assigningReferences = true }.buttonStyle(InlineActionButtonStyle())
             }.padding(.horizontal, AppTheme.Spacing.lg)

@@ -60,7 +60,7 @@ struct StoryboardSpatialSketchSheet: View {
                         .reviewAcceptanceProbe("storyboard.spatial.camera", state: canChooseCamera, text: cameraID ?? "")
                     if listReady && scenes.isEmpty {
                         Text("Create a location and camera in Production Design first.").foregroundStyle(AppTheme.Text.secondaryColor)
-                        Button("Open Production Design") { editor.revealCockpit(.productionDesign); dismiss() }
+                        Button("Open Production Design", systemImage: "arrow.right") { editor.revealCockpit(.productionDesign); dismiss() }
                             .buttonStyle(InlineActionButtonStyle())
                     } else if listReady && !scenes.isEmpty {
                         Button("Inspect location and cameras…") { inspecting = true }.buttonStyle(InlineActionButtonStyle())

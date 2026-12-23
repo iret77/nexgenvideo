@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 
 enum AgentActivityTab: String, CaseIterable, Identifiable, Sendable {
     case activity, decisions, diagnostics, sessions
@@ -172,28 +172,6 @@ struct AgentDecisionPrompt: Equatable {
     }
 }
 
-enum AgentPhaseSymbol {
-    static func name(for phase: String) -> String {
-        switch phase {
-        case "project_init": "folder"
-        case "analysis": "waveform"
-        case "brief": "doc.text"
-        case "production_design": "paintpalette"
-        case "treatment": "text.alignleft"
-        case "script": "text.quote"
-        case "storyboard": "rectangle.grid.2x2"
-        case "shot_planning": "list.bullet.rectangle"
-        case "bible": "photo.on.rectangle"
-        case "shotlist": "list.bullet"
-        case "sanity": "checkmark.seal"
-        case "frames": "photo"
-        case "render_review": "checklist"
-        case "render": "film"
-        default: "gearshape.2"
-        }
-    }
-}
-
 enum AgentActivityNotices {
     /// Notices after the newest result, such as an interrupted response, stay visible beside it.
     static func trailing(_ items: [AgentTranscriptItem]) -> [AgentNoticeReceipt] {
@@ -205,6 +183,100 @@ enum AgentActivityNotices {
         return items[start...].compactMap { item -> AgentNoticeReceipt? in
             guard case .notice(let notice) = item else { return nil }
             return notice
+        }
+    }
+}
+
+/// How the Activity tab shows finished results: while work runs, every result is a collapsed row under Earlier;
+/// otherwise the newest is the result card and the older ones are rows. A result with nothing to show is left out.
+struct AgentActivityResults {
+    let current: AgentLastResult?
+    let earlier: [AgentLastResult]
+
+    init(results: [AgentLastResult], workRunning: Bool) {
+        let shown = results.filter { $0.summary != nil || $0.prose != nil }
+        current = workRunning ? nil : shown.last
+        earlier = workRunning ? shown : Array(shown.dropLast())
+    }
+}
+
+/// The state glyph of a finished result. Its outcome shows only while the result still needs the user:
+/// a review while its decision is open, a block while no newer work runs. Otherwise the work moved on.
+enum AgentResultState {
+    static func needsUser(outcome: AgentResultSummary.Outcome?, isNewest: Bool, decisionOpen: Bool, workRunning: Bool) -> Bool {
+        guard isNewest else { return false }
+        switch outcome {
+        case .needsReview: return decisionOpen
+        case .blocked: return !workRunning
+        case .done, nil: return false
+        }
+    }
+
+    static func glyph(outcome: AgentResultSummary.Outcome?, isNewest: Bool, decisionOpen: Bool, workRunning: Bool) -> AgentResultGlyph {
+        guard let outcome else {
+            return AgentResultGlyph(symbol: "text.bubble", color: AppTheme.Text.tertiaryColor, label: String(localized: "Message"))
+        }
+        if needsUser(outcome: outcome, isNewest: isNewest, decisionOpen: decisionOpen, workRunning: workRunning) {
+            return outcome.glyph
+        }
+        return outcome == .blocked
+            ? AgentResultGlyph(symbol: "minus", color: AppTheme.Text.mutedColor, label: String(localized: "Not finished"))
+            : AgentResultSummary.Outcome.done.glyph
+    }
+}
+
+/// The Activity tab's one input place. A running task keeps it; an open decision owns the input in Production instead.
+enum AgentActivityComposer: Equatable {
+    case input
+    case backendRecovery
+    case none
+
+    static func resolve(dockOwner: AgentSurfaceState.DockOwner) -> Self {
+        switch dockOwner {
+        case .composer: .input
+        case .backendRecovery: .backendRecovery
+        case .spendApproval, .gateApproval, .dialog, .repairRecovery, .handover: .none
+        }
+    }
+
+    /// Why typed text cannot be sent yet; nil while the field is empty or Send works.
+    static func sendBlocker(hasText: Bool, isStreaming: Bool, canStream: Bool) -> String? {
+        guard hasText else { return nil }
+        if isStreaming { return String(localized: "Wait for the current task to finish before sending this reply.") }
+        if !canStream { return String(localized: "Connect the agent before sending this reply.") }
+        return nil
+    }
+}
+
+/// Count line of a running generation batch, named for what it makes, e.g. "Sketching moment 7 of 24".
+/// Canceled requests are no longer part of the work; the request in progress is the first one still open.
+struct AgentBatchProgress: Equatable {
+    let finished: Int
+    let total: Int
+    let current: Int
+    let phase: String?
+    let modality: String?
+
+    init?(states: [GenerationBatchJournal.State], phase: String?, modalities: [String]) {
+        let kept = states.indices.filter { states[$0] != .canceled }
+        guard !kept.isEmpty else { return nil }
+        let finishedStates: Set<GenerationBatchJournal.State> = [.complete, .failed, .blocked]
+        let open = kept.firstIndex { !finishedStates.contains(states[$0]) }
+        finished = kept.filter { finishedStates.contains(states[$0]) }.count
+        total = kept.count
+        current = open.map { $0 + 1 } ?? total
+        self.phase = phase
+        modality = open.flatMap { kept[$0] < modalities.count ? modalities[kept[$0]] : nil } ?? modalities.first
+    }
+
+    var label: String {
+        guard finished < total else { return String(localized: "\(total) of \(total) finished") }
+        if phase == "storyboard" { return String(localized: "Sketching moment \(current) of \(total)") }
+        return switch modality {
+        case "image": String(localized: "Generating image \(current) of \(total)")
+        case "video": String(localized: "Generating video \(current) of \(total)")
+        case "audio": String(localized: "Generating audio \(current) of \(total)")
+        default: String(localized: "Generating \(current) of \(total)")
         }
     }
 }

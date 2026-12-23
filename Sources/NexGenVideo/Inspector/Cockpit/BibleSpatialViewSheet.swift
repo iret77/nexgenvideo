@@ -117,7 +117,7 @@ struct BibleSpatialViewSheet: View {
                     }
                     if scenes.isEmpty && !loading && failure == nil && location != nil {
                         Text("Create location geometry and a camera in Production Design first.").foregroundStyle(AppTheme.Text.secondaryColor)
-                        Button("Open Production Design") { editor.revealCockpit(.productionDesign); close() }.buttonStyle(InlineActionButtonStyle())
+                        Button("Open Production Design", systemImage: "arrow.right") { editor.revealCockpit(.productionDesign); close() }.buttonStyle(InlineActionButtonStyle())
                     }
                     if saving { ProgressView("Saving reference assignment…") }
                     else if operation != nil { ProgressView("Rendering location view…") }
