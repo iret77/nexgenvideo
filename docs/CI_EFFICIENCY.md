@@ -440,9 +440,12 @@ PR Checks, the internal image run (`release.yml` with `internal_image_only`) and
 so queue wait counts, against the budget in `.github/ci-time-budgets.json` (PR Checks 10, internal
 image 45, signed check 20 minutes), and its execution time against the recorded baseline run. A
 stage over budget or more than 20 % slower is reported as a failing `CI time budget (<stage>)` check
-run that names the jobs, steps and queue waits that grew. The measuring job itself stays green: the
-verified PR source proof requires a successful PR Checks run, and the internal test carry-over
-accepts only `acceptance-pending` as a failed job of an image run.
+run that names the jobs, steps and queue waits that grew. A stage or signed-check kind without a
+recorded baseline, and a run without any stage job, are reported the same way. The measuring job
+itself stays green: the verified PR source proof requires a successful PR Checks run, and the
+internal test carry-over accepts only `acceptance-pending` as a failed job of an image run. If the
+check run cannot be published after three attempts, the job reports that as an error annotation. A
+fork PR's token cannot create check runs, so there the measuring job's own exit status is the verdict.
 
 A baseline changes only in a reviewed PR that names why: record it from the new optimized run with
 `python3 scripts/ci_time_budget.py record --stage <stage> [--variant <kind>] --run-id <id> --reason "<why>"`

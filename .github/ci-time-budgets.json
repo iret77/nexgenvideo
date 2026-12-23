@@ -237,6 +237,167 @@
               }
             }
           }
+        },
+        "signed-scene-history": {
+          "runId": 48922503572,
+          "reason": "Last passing signed scene-history check (12 Dec 2026).",
+          "recordedFrom": "2026-12-12T03:00:09Z",
+          "wallSeconds": 549,
+          "executionSeconds": 270,
+          "jobs": {
+            "signed-scene-history": {
+              "runner": "macrunner",
+              "queueSeconds": 279,
+              "runSeconds": 270,
+              "steps": {
+                "Set up job": 2,
+                "Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262": 12,
+                "Run ./.github/actions/setup-macos-source": 18,
+                "Verify the disk image and exercise the selected scene workflow": 230,
+                "Run actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02": 3,
+                "Post Run ./.github/actions/setup-macos-source": 0,
+                "Post Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262": 0,
+                "Complete job": 1
+              }
+            }
+          }
+        },
+        "signed-journey": {
+          "runId": 48925496949,
+          "reason": "Last passing signed journey check (12 Dec 2026).",
+          "recordedFrom": "2026-12-12T03:30:41Z",
+          "wallSeconds": 681,
+          "executionSeconds": 510,
+          "jobs": {
+            "source": {
+              "runner": "macrunner",
+              "queueSeconds": 171,
+              "runSeconds": 41,
+              "steps": {
+                "Set up job": 2,
+                "Run actions/checkout@v4": 9,
+                "Run ./.github/actions/setup-macos-source": 14,
+                "Require exact compiled UI client selectors": 0,
+                "Require exact local Musicvideo continuation inputs": 0,
+                "Require exact public transport continuation inputs": 0,
+                "Reuse complete current merged PR source proof": 4,
+                "Prepare the job-local temporary test home": 0,
+                "Bind the successful release job and immutable artifact": 5,
+                "Run actions/upload-artifact@v4": 1,
+                "Retain separately acquired original component evidence": 0,
+                "Post Run ./.github/actions/setup-macos-source": 0,
+                "Post Run actions/checkout@v4": 1,
+                "Complete job": 0
+              }
+            },
+            "signed-journey / cases": {
+              "runner": "macrunner",
+              "queueSeconds": 66,
+              "runSeconds": 39,
+              "steps": {
+                "Set up job": 2,
+                "Run actions/checkout@v4": 10,
+                "Run ./.github/actions/setup-macos-source": 13,
+                "Select independent user journeys": 0,
+                "Prepare the job-local temporary test home": 0,
+                "Bind the retained signed DMG and unchanged product inputs": 8,
+                "Run actions/upload-artifact@v4": 2,
+                "Retain separately acquired original component evidence": 0,
+                "Post Run ./.github/actions/setup-macos-source": 0,
+                "Post Run actions/checkout@v4": 0,
+                "Complete job": 1
+              }
+            },
+            "signed-journey / test-runtime": {
+              "runner": "macrunner",
+              "queueSeconds": 19,
+              "runSeconds": 36,
+              "steps": {
+                "Set up job": 1,
+                "Run actions/checkout@v4": 11,
+                "Run ./.github/actions/setup-macos-source": 13,
+                "Bind the original successful test build and exact GitHub artifact bytes": 3,
+                "Run actions/upload-artifact@v4": 3,
+                "Retain separately acquired original component evidence": 0,
+                "Post Run ./.github/actions/setup-macos-source": 0,
+                "Post Run actions/checkout@v4": 0,
+                "Complete job": 1
+              }
+            },
+            "signed-journey / Normal app at 1.5 text size": {
+              "runner": "macrunner",
+              "queueSeconds": 74,
+              "runSeconds": 235,
+              "steps": {
+                "Set up job": 3,
+                "Run actions/checkout@v4": 8,
+                "Run actions/setup-python@v5": 9,
+                "Run actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093": 1,
+                "Retrieve the exact retained DMG artifact": 100,
+                "Run actions/download-artifact@v4": 2,
+                "Install the external DMG pack through File and start a fresh project": 101,
+                "Validate the normal local DMG installation and fresh Track intake": 1,
+                "Run actions/upload-artifact@v4": 3,
+                "Retain separately acquired original component evidence": 0,
+                "Post Run actions/setup-python@v5": 0,
+                "Post Run actions/checkout@v4": 1,
+                "Complete job": 2
+              }
+            }
+          }
+        },
+        "signed-release": {
+          "runId": 48917319736,
+          "reason": "Last passing signed release check (12 Dec 2026).",
+          "recordedFrom": "2026-12-12T02:08:34Z",
+          "wallSeconds": 3000,
+          "executionSeconds": 483,
+          "jobs": {
+            "source": {
+              "runner": "macrunner",
+              "queueSeconds": 2517,
+              "runSeconds": 44,
+              "steps": {
+                "Set up job": 2,
+                "Run actions/checkout@v4": 11,
+                "Run ./.github/actions/setup-macos-source": 14,
+                "Require exact compiled UI client selectors": 0,
+                "Require exact local Musicvideo continuation inputs": 0,
+                "Require exact public transport continuation inputs": 0,
+                "Reuse complete current merged PR source proof": 5,
+                "Prepare the job-local temporary test home": 0,
+                "Bind the successful release job and immutable artifact": 4,
+                "Run actions/upload-artifact@v4": 2,
+                "Retain separately acquired original component evidence": 0,
+                "Post Run ./.github/actions/setup-macos-source": 0,
+                "Post Run actions/checkout@v4": 0,
+                "Complete job": 1
+              }
+            },
+            "acceptance": {
+              "runner": "macrunner",
+              "queueSeconds": 115,
+              "runSeconds": 324,
+              "steps": {
+                "Set up job": 2,
+                "Run actions/checkout@v4": 11,
+                "Run ./.github/actions/setup-native-test-python": 14,
+                "Run actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093": 1,
+                "Retrieve the exact signed candidate": 115,
+                "Prepare the job-local temporary test home": 0,
+                "Verify signed capture, replay, startup and retained key bytes": 146,
+                "Exercise native Export Cancel, Retry and Reveal actions": 1,
+                "Verify generation batch pricing recovery": 0,
+                "Verify asynchronous termination, cancellation and restart": 26,
+                "Record candidate identity": 0,
+                "Run actions/upload-artifact@v4": 2,
+                "Retain separately acquired original component evidence": 0,
+                "Post Run ./.github/actions/setup-native-test-python": 0,
+                "Post Run actions/checkout@v4": 0,
+                "Complete job": 4
+              }
+            }
+          }
         }
       }
     }

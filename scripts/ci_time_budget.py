@@ -5,7 +5,8 @@ when its execution time is more than the tolerated share slower than the recorde
 and names the jobs and steps that grew. With --check-run-sha the verdict is published as its own
 check run, so a slow stage shows red without changing the conclusion of the run it measures (the
 verified PR source proof and the internal test carry-over require those conclusions). Without it
-the command exits 1 on a defect. `record` prints a baseline entry for a finished run; the
+the command exits 1 on a defect. A stage without a recorded baseline, or a run without any stage
+job, is a defect too. `record` prints a baseline entry for a finished run; the
 baselines file changes only in a reviewed PR that says why.
 """
 
@@ -16,6 +17,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -80,12 +82,17 @@ def read_jobs(repository, run_id, attempt):
         page += 1
 
 
-def publish_check_run(repository, sha, name, failed, title, summary):
-    github("/repos/%s/check-runs" % repository, {
-        "name": name, "head_sha": sha, "status": "completed",
-        "conclusion": "failure" if failed else "success",
-        "output": {"title": title, "summary": summary[:MAXIMUM_SUMMARY]},
-    })
+def publish_check_run(repository, sha, name, failed, title, summary, attempts=3, pause=10):
+    body = {"name": name, "head_sha": sha, "status": "completed", "conclusion": "failure" if failed else "success",
+            "output": {"title": title, "summary": summary[:MAXIMUM_SUMMARY]}}
+    for attempt in range(attempts):
+        try:
+            github("/repos/%s/check-runs" % repository, body)
+            return True
+        except BudgetError:
+            if attempt + 1 < attempts:
+                time.sleep(pause)
+    return False
 
 
 def load_budgets(path):
@@ -169,8 +176,9 @@ def evaluate(budgets, stage_name, variant, jobs, exclude=()):
     stage = budgets["stages"][stage_name]
     selected = stage_jobs(jobs, stage["jobs"], set(exclude))
     if not selected:
-        return {"failed": False, "lines": ["No %s job ran; nothing to compare." % stage_name],
-                "findings": [], "growth": []}
+        return {"failed": True, "lines": ["No %s job with timings was found in this run." % stage_name],
+                "findings": ["no stage job to measure; the job inventory or the stage's job list is wrong"],
+                "growth": []}
     measured = measure(selected)
     tolerance = budgets["slowerTolerance"]
     minimum = budgets["minimumGrowthSeconds"]
@@ -185,7 +193,9 @@ def evaluate(budgets, stage_name, variant, jobs, exclude=()):
         findings.append("over budget by %s" % minutes(measured["wallSeconds"] - budget))
     slower = False
     if baseline is None:
-        lines.append("No baseline recorded for this stage; only the budget was checked.")
+        slower = True
+        findings.append("no baseline recorded for %s%s; record this run's baseline in a PR that says why" % (
+            stage_name, "/" + variant if variant else ""))
     else:
         lines.append("Baseline run %d: execution %s." % (baseline["runId"], minutes(baseline["executionSeconds"])))
         slower = grown(measured["executionSeconds"], baseline["executionSeconds"], tolerance, minimum)
@@ -203,6 +213,11 @@ def evaluate(budgets, stage_name, variant, jobs, exclude=()):
             if baseline is not None:
                 growth.append("%s is new since the baseline (%s)" % (name, minutes(job["runSeconds"])))
             continue
+        if grown(job["runSeconds"], reference["runSeconds"], tolerance, minimum):
+            growth.append("%s ran %s instead of %s" % (name, minutes(job["runSeconds"]), minutes(reference["runSeconds"])))
+        elif job["runSeconds"] > reference["runSeconds"]:
+            smaller.append((job["runSeconds"] - reference["runSeconds"], "%s ran %ds instead of %ds" % (
+                name, job["runSeconds"], reference["runSeconds"])))
         if reference.get("runner") and job["runner"] != reference["runner"]:
             lines.append("%s ran on %s, the baseline on %s; its steps are not compared." % (
                 name, job["runner"] or "an unlabeled runner", reference["runner"]))
@@ -214,12 +229,12 @@ def evaluate(budgets, stage_name, variant, jobs, exclude=()):
                     growth.append("%s / %s is new (%ds)" % (name, step, duration))
             elif grown(duration, before, tolerance, minimum):
                 growth.append("%s / %s grew from %ds to %ds" % (name, step, before, duration))
-            elif duration - before >= minimum:
+            elif duration > before:
                 smaller.append((duration - before, "%s / %s grew from %ds to %ds" % (name, step, before, duration)))
     failed = over_budget or slower
     if failed and not growth:
         growth = [text + " (within the tolerance)" for _, text in sorted(smaller, reverse=True)[:3]]
-    return {"failed": failed, "lines": lines, "findings": findings, "growth": growth}
+    return {"failed": failed, "lines": lines, "findings": findings, "growth": growth, "compared": baseline is not None}
 
 
 def render(result):
@@ -227,8 +242,8 @@ def render(result):
     if result["findings"]:
         text.append("Defect: " + "; ".join(result["findings"]) + ".")
     text.extend("- " + item for item in result["growth"])
-    if result["failed"] and not result["growth"]:
-        text.append("- No job or step grew; compare the runner load of this run.")
+    if result["failed"] and not result["growth"] and result.get("compared"):
+        text.append("- No job or step grew against the baseline.")
     return text
 
 
@@ -255,8 +270,10 @@ def command_check(arguments):
             handle.write("## CI time budget\n\n" + summary)
     if arguments.check_run_sha:
         title = ("%s: " % arguments.stage) + ("; ".join(result["findings"]) if result["failed"] else "within budget")
-        publish_check_run(arguments.repository, arguments.check_run_sha, "CI time budget (%s)" % arguments.stage,
-                          result["failed"], title[:200], summary)
+        if not publish_check_run(arguments.repository, arguments.check_run_sha,
+                                 "CI time budget (%s)" % arguments.stage, result["failed"], title[:200], summary):
+            # Failing this job would fail the measured run and void its source proof and test carry-over.
+            annotate("the verdict could not be published as a check run: " + title)
         return 0
     return 1 if result["failed"] else 0
 
@@ -302,12 +319,10 @@ def main(argv=None):
         message = "cannot evaluate run timings: %s" % error
         annotate(message)
         if arguments.command == "check" and arguments.check_run_sha:
-            try:
-                publish_check_run(arguments.repository, arguments.check_run_sha,
-                                  "CI time budget (%s)" % arguments.stage, True, message[:200], message)
-                return 0
-            except BudgetError:
-                pass
+            if not publish_check_run(arguments.repository, arguments.check_run_sha,
+                                     "CI time budget (%s)" % arguments.stage, True, message[:200], message):
+                annotate("the verdict could not be published as a check run")
+            return 0
         return 2
 
 

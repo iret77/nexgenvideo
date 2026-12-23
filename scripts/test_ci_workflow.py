@@ -510,7 +510,10 @@ class CIWorkflowTests(unittest.TestCase):
         suite = "python3 -m unittest discover -s scripts -p 'test_*.py' -v"
         self.assertIn(suite, run_commands(light))
         start = pr.split("      - name: Start CI and fixture tooling\n", 1)[1].split("\n      - ", 1)[0]
-        self.assertIn("            " + suite + ' > "$RUNNER_TEMP/fixture-tooling.log" 2>&1\n', start)
+        # The step shell runs with -e: the status must be captured, and the function must run in the background.
+        self.assertIn("            " + suite + ' > "$RUNNER_TEMP/fixture-tooling.log" 2>&1 || status=$?\n', start)
+        self.assertIn('echo "$status" > "$RUNNER_TEMP/fixture-tooling.status.partial"', start)
+        self.assertTrue(start.rstrip().endswith("tooling < /dev/null > /dev/null 2>&1 &"))
         self.assertIn("HOME: ${{ runner.temp }}/nexgenvideo-test-home", start)
         self.assertLess(pr.index("- name: Start CI and fixture tooling"), pr.index("- name: Compile the optimized app"))
         self.assertLess(pr.index("- name: Compile the optimized app"), pr.index("- name: Verify CI and fixture tooling"))

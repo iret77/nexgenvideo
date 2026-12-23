@@ -46,14 +46,24 @@ def baseline_of(jobs, names=("Light Checks",)):
 
 class EvaluationTests(unittest.TestCase):
     def test_queue_wait_counts_toward_the_budget(self):
+        config = budgets(baseline_of([job("Light Checks", 0, 0, 480)]))
         within = [job("Light Checks", 0, 60, 600)]
-        self.assertFalse(budget.evaluate(budgets(), "pr-checks", "", within)["failed"])
-        # 480 s of run time fits, but 121 s of queue wait pushes the stage past 10 minutes.
+        self.assertFalse(budget.evaluate(config, "pr-checks", "", within)["failed"])
+        # 480 s of run time matches the baseline, but 121 s of queue wait pushes the stage past 10 minutes.
         queued = [job("Light Checks", 0, 121, 601)]
-        result = budget.evaluate(budgets(), "pr-checks", "", queued)
+        result = budget.evaluate(config, "pr-checks", "", queued)
         self.assertTrue(result["failed"])
         self.assertEqual(result["findings"], ["over budget by 0.0 min"])
         self.assertIn("Light Checks waited 2.0 min for a runner", result["growth"])
+
+    def test_a_run_without_stage_jobs_or_without_a_baseline_is_a_defect(self):
+        reference = baseline_of([job("Light Checks", 0, 0, 100)])
+        missing = budget.evaluate(budgets(reference), "pr-checks", "", [job("Renamed Checks", 0, 0, 100)])
+        self.assertTrue(missing["failed"])
+        self.assertIn("no stage job to measure", missing["findings"][0])
+        unrecorded = budget.evaluate(budgets(), "pr-checks", "", [job("Light Checks", 0, 0, 100)])
+        self.assertTrue(unrecorded["failed"])
+        self.assertIn("no baseline recorded for pr-checks", unrecorded["findings"][0])
 
     def test_a_stage_more_than_twenty_percent_slower_than_its_baseline_fails_within_budget(self):
         reference = baseline_of([job("Light Checks", 0, 0, 500, [("Compile", 500)])])
@@ -109,9 +119,28 @@ class EvaluationTests(unittest.TestCase):
         config = budgets(reference, minutes=60, variant="signed-scene-editing")
         slow = [job("Light Checks", 0, 0, 1000, [("Tests", 1000)])]
         self.assertTrue(budget.evaluate(config, "pr-checks", "signed-scene-editing", slow)["failed"])
-        other = budget.evaluate(config, "pr-checks", "signed-release", slow)
-        self.assertFalse(other["failed"])
-        self.assertIn("No baseline recorded for this stage; only the budget was checked.", other["lines"])
+        other = budget.evaluate(config, "pr-checks", "signed-release", [job("Light Checks", 0, 0, 100, [("Tests", 100)])])
+        self.assertTrue(other["failed"])
+        self.assertEqual(other["findings"], ["no baseline recorded for pr-checks/signed-release; "
+                                             "record this run's baseline in a PR that says why"])
+
+    def test_job_run_time_growth_is_named_even_when_its_steps_each_grew_little(self):
+        reference = baseline_of([job("release", 0, 0, 2000, [("Build", 1000), ("Notarize", 1000)]),
+                                 job("release-tests", 0, 0, 2500, [("Test", 2500)])], names=("release", "release-tests"))
+        config = budgets(reference, minutes=45, jobs=("release", "release-tests"))
+        current = [job("release", 0, 0, 2040, [("Build", 1020), ("Notarize", 1020)]),
+                   job("release-tests", 0, 0, 2720, [("Test", 2720)])]
+        result = budget.evaluate(config, "pr-checks", "", current)
+        self.assertTrue(result["failed"])
+        self.assertEqual(result["growth"], ["release-tests ran 2720s instead of 2500s (within the tolerance)",
+                                            "release-tests / Test grew from 2500s to 2720s (within the tolerance)",
+                                            "release ran 2040s instead of 2000s (within the tolerance)"])
+        # A job that grew beyond the tolerance is named although each of its steps shrank or is new.
+        split = [job("release", 0, 0, 2000, [("Build", 1000), ("Notarize", 1000)]),
+                 job("release-tests", 0, 0, 3100, [("Test", 1550), ("Test again", 1550)])]
+        growth = budget.evaluate(budgets(reference, minutes=60, jobs=("release", "release-tests")),
+                                 "pr-checks", "", split)["growth"]
+        self.assertIn("release-tests ran 51.7 min instead of 41.7 min", growth)
 
     def test_an_over_budget_stage_without_tolerated_growth_names_its_largest_growth(self):
         reference = baseline_of([job("Light Checks", 0, 0, 590, [("Tests", 150), ("Compile", 440)])])
@@ -132,14 +161,17 @@ class CommandTests(unittest.TestCase):
         self.summary = root / "summary.md"
         self.calls = []
 
-    def run_check(self, jobs, *extra):
+    def run_check(self, jobs, *extra, publish_fails=False):
         def github(path, body=None):
             self.calls.append((path, body))
             if body is None:
                 return {"total_count": len(jobs), "jobs": jobs}
+            if publish_fails:
+                raise budget.BudgetError("GitHub API request failed: " + path)
             return {"id": 1}
         output = io.StringIO()
-        with patch.object(budget, "github", side_effect=github), redirect_stdout(output):
+        with patch.object(budget, "github", side_effect=github), patch.object(budget.time, "sleep"), \
+                redirect_stdout(output):
             code = budget.main(["check", "--stage", "pr-checks", "--run-id", "41", "--attempt", "2",
                                 "--budgets", str(self.budgets), "--summary", str(self.summary),
                                 "--exclude-job", "CI time budget", *extra])
@@ -177,6 +209,14 @@ class CommandTests(unittest.TestCase):
         code, output = self.run_check(running)
         self.assertEqual(code, 2)
         self.assertIn("cannot evaluate run timings", output)
+
+    def test_an_unpublishable_verdict_is_retried_then_annotated_without_failing_the_measured_run(self):
+        slow = [job("Light Checks", 0, 300, 1000, [("Compile", 700)])]
+        code, output = self.run_check(slow, "--check-run-sha", "d" * 40, publish_fails=True)
+        self.assertEqual(code, 0)
+        self.assertEqual([path for path, body in self.calls if body is not None], ["/repos/iret77/nexgenvideo/check-runs"] * 3)
+        self.assertIn("::error title=CI time budget::the verdict could not be published as a check run: pr-checks: "
+                      "over budget by 6.7 min", output)
 
     def test_a_recorded_baseline_round_trips_through_the_check(self):
         jobs = [job("Light Checks", 3, 20, 520, [("Tests", 150), ("Compile", 350)])]
@@ -222,7 +262,8 @@ class RepositoryWiringTests(unittest.TestCase):
         self.assertEqual(guard["runs-on"], "ubuntu-24.04")
         self.assertEqual(guard["permissions"], {"actions": "read", "checks": "write", "contents": "read"})
         command = guard["steps"][-1]["run"]
-        self.assertIn('--run-id "$RUN_ID" --attempt "$RUN_ATTEMPT" --check-run-sha "$CHECK_SHA"', command)
+        self.assertTrue('--run-id "$RUN_ID" --attempt "$RUN_ATTEMPT" --check-run-sha "$CHECK_SHA"' in command or
+                        '--run-id "$RUN_ID" --attempt "$RUN_ATTEMPT" ${CHECK_SHA:+--check-run-sha "$CHECK_SHA"}' in command)
         self.assertNotIn("continue-on-error", guard["steps"][-1])
         return guard, command
 
@@ -233,7 +274,11 @@ class RepositoryWiringTests(unittest.TestCase):
         self.assertIn("needs.light_checks.result == 'failure'", guard["if"])
         self.assertIn("--stage pr-checks", command)
         self.assertIn('--exclude-job "%s"' % guard["name"], command)
-        self.assertEqual(guard["steps"][-1]["env"]["CHECK_SHA"], "${{ github.event.pull_request.head.sha }}")
+        # Same-repository PRs publish a check run; a fork PR (read-only token) fails this job instead.
+        self.assertEqual(guard["steps"][-1]["env"]["CHECK_SHA"], "${{ github.event.pull_request.head.repo.full_name == "
+                         "github.repository && github.event.pull_request.head.sha || '' }}")
+        self.assertIn('${CHECK_SHA:+--check-run-sha "$CHECK_SHA"}', command)
+        self.assertNotIn("head.repo.full_name", guard["if"])
         self.assertEqual(self.budgets["stages"]["pr-checks"]["jobs"], [jobs["light_checks"]["name"]])
 
     def test_internal_image_runs_report_after_every_stage_job(self):

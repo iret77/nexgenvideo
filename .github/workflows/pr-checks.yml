@@ -63,9 +63,11 @@ jobs:
           HOME: ${{ runner.temp }}/nexgenvideo-test-home
           CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
         run: |
+          # The step shell runs with -e; capture the suite's exit status instead of ending the function.
           tooling() {
-            python3 -m unittest discover -s scripts -p 'test_*.py' -v > "$RUNNER_TEMP/fixture-tooling.log" 2>&1
-            echo "$?" > "$RUNNER_TEMP/fixture-tooling.status.partial"
+            local status=0
+            python3 -m unittest discover -s scripts -p 'test_*.py' -v > "$RUNNER_TEMP/fixture-tooling.log" 2>&1 || status=$?
+            echo "$status" > "$RUNNER_TEMP/fixture-tooling.status.partial"
             mv "$RUNNER_TEMP/fixture-tooling.status.partial" "$RUNNER_TEMP/fixture-tooling.status"
           }
           tooling < /dev/null > /dev/null 2>&1 &
@@ -133,7 +135,7 @@ jobs:
     # Not a required check: it reports a stage over budget or slower than its recorded baseline.
     name: CI time budget
     needs: light_checks
-    if: ${{ always() && github.event.pull_request.head.repo.full_name == github.repository && (needs.light_checks.result == 'success' || needs.light_checks.result == 'failure') }}
+    if: ${{ always() && (needs.light_checks.result == 'success' || needs.light_checks.result == 'failure') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -149,5 +151,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
-          CHECK_SHA: ${{ github.event.pull_request.head.sha }}
-        run: python3 scripts/ci_time_budget.py check --stage pr-checks --run-id "$RUN_ID" --attempt "$RUN_ATTEMPT" --check-run-sha "$CHECK_SHA" --exclude-job "CI time budget"
+          # Fork tokens cannot create check runs; a fork PR's verdict is this job's exit status instead.
+          CHECK_SHA: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha || '' }}
+        run: python3 scripts/ci_time_budget.py check --stage pr-checks --run-id "$RUN_ID" --attempt "$RUN_ATTEMPT" ${CHECK_SHA:+--check-run-sha "$CHECK_SHA"} --exclude-job "CI time budget"
