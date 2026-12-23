@@ -106,11 +106,12 @@ final class FileDialogTests: XCTestCase {
         case "frames":
             let directory = base.appendingPathComponent("scale-\(scale)-frames-owner")
             let movie = Step.open(directory.appendingPathComponent("Moving shapes with tone.mov"))
-            return [movie, movie, movie, .cancel, movie]
+            // Mixed owner flows capture only the second shot's sketch natively; the first shot's sketches are generated after the Bible.
+            return [movie, .cancel, movie]
         case "corefilmreview":
             let directory = base.appendingPathComponent("scale-\(scale)-owner-v2-core")
             let movie = Step.open(directory.appendingPathComponent("Moving shapes with tone.mov"))
-            return [.save(directory.appendingPathComponent("Native Core Film.ngv")), movie, movie, movie,
+            return [.save(directory.appendingPathComponent("Native Core Film.ngv")), movie,
                     .cancel, movie, .save(directory.appendingPathComponent("owner-v2-film.mp4"))]
         case "performanceroles":
             let directory = base.appendingPathComponent("scale-\(scale)-performance-roles")
@@ -131,8 +132,10 @@ final class FileDialogTests: XCTestCase {
             } else {
                 steps = [.save(startup.appendingPathComponent("Native Music Video.ngv")), .open(directory.appendingPathComponent("owner-song.wav"))]
             }
-            steps += [.cancel, .open(startup.appendingPathComponent("Stage.png")), movie, movie, movie, .cancel, movie]
-            if isPrivate { steps += [.cancel, movie] }
+            // private-audio sketches and imports both shots; filmreview and performance are mixed owner flows like frames.
+            steps += [.cancel, .open(startup.appendingPathComponent("Stage.png")), movie]
+            if isPrivate { steps += [movie, movie, .cancel, movie] }
+            steps += [.cancel, movie]
             return steps + [effect, .save(directory.appendingPathComponent("owner-v2-film.mp4"))]
         case "appnle":
             let directory = base.appendingPathComponent("app-nle-owner-\(scale)")
