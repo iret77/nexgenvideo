@@ -78,6 +78,14 @@ enum OwnerFlowData {
     // MARK: - Chain
 
     /// Runs `step` and approves its phase the way `NativeGateWriter` does for a native click.
+    /// The prompt technique the agent records in Treatment under the current production knowledge.
+    static let promptTechniqueReason = "Separate camera, lighting and color instructions keep the chosen look consistent."
+    static var promptTechnique: [String: Any] { ["technique": "B", "reason": promptTechniqueReason] }
+
+    static func recordPromptTechnique(in context: Context) async throws {
+        try await ProductionPlanningAcceptanceFixture.run("record_prompt_technique", args: promptTechnique, in: context)
+    }
+
     static func advance(_ step: Step, state: inout State, context: Context) async throws {
         try await prepare(step, state: &state, context: context)
         try await ProductionPlanningAcceptanceFixture.approve(step.phase, in: context)

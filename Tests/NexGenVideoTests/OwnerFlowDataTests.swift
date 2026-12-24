@@ -61,9 +61,11 @@ struct OwnerFlowDataTests {
     private func startup(_ variant: OwnerFlowData.Variant, route: OwnerFlowData.Route) async throws -> (context: Context, startedAt: ContinuousClock.Instant) {
         let begin = ContinuousClock.now
         guard variant.isMusicvideo else {
-            return (try await ProductionPlanningAcceptanceFixture.makeScript(presentation: .editorSession, pinsCurrentKnowledge: true), begin)
+            return (try await ProductionPlanningAcceptanceFixture.makeScript(presentation: .editorSession,
+                beforeTreatmentApproval: { try await OwnerFlowData.recordPromptTechnique(in: $0) }, pinsCurrentKnowledge: true), begin)
         }
         return (try await CurrentMusicvideoFixture.makeScript(finalResolution: .res720p,
-            makeExecutor: { route.executor(editor: $0) }, presentation: .editorSession, pinsCurrentKnowledge: true), begin)
+            makeExecutor: { route.executor(editor: $0) }, presentation: .editorSession, pinsCurrentKnowledge: true,
+            beforeTreatmentApproval: { try await OwnerFlowData.recordPromptTechnique(in: $0) }), begin)
     }
 }

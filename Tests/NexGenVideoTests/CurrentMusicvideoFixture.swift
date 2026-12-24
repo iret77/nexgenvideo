@@ -263,7 +263,8 @@ enum CurrentMusicvideoFixture {
         lightingAnchor: (@MainActor (ProductionPlanningAcceptanceFixture.Context) async throws -> String)? = nil,
         makeExecutor: (EditorViewModel) -> ToolExecutor = { ToolExecutor(editor: $0) },
         presentation: ProductionPlanningAcceptanceFixture.Presentation = .nativeWindow,
-        pinsCurrentKnowledge: Bool = false
+        pinsCurrentKnowledge: Bool = false,
+        beforeTreatmentApproval: (@MainActor (ProductionPlanningAcceptanceFixture.Context) async throws -> Void)? = nil
     ) async throws -> ProductionPlanningAcceptanceFixture.Context {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("Current musicvideo \(UUID().uuidString).ngv")
         let root = try ProjectScaffold.initProject(home: home, name: "demo", mode: .section,
@@ -326,7 +327,10 @@ enum CurrentMusicvideoFixture {
             "color_script": [], "lighting_anchor": anchor,
         ], in: context)
         try await ProductionPlanningAcceptanceFixture.approve("production_design", in: context)
-        try await ProductionPlanningAcceptanceFixture.writeTreatmentAndScript(in: context)
+        try await ProductionPlanningAcceptanceFixture.writeTreatment(in: context)
+        try await beforeTreatmentApproval?(context)
+        try await ProductionPlanningAcceptanceFixture.approve("treatment", in: context)
+        try await ProductionPlanningAcceptanceFixture.writeScript(in: context)
         ready = true
         return context
     }
