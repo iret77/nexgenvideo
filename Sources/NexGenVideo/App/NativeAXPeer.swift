@@ -111,6 +111,15 @@ enum NativeAXPeer {
         let finishedAt: Double
 
         var clean: Bool { reaped && exitStatus == 0 && stdoutClosed && stderrClosed && !forced && protocolClean }
+        /// The failed conditions and the reader's own diagnostics, so an unclean scope names its cause.
+        var uncleanDetail: String {
+            let conditions: [(String, Bool)] = [("not-reaped", !reaped),
+                ("exit-status=" + (exitStatus.map { String($0) } ?? "none"), exitStatus != 0),
+                ("stdout-open", !stdoutClosed), ("stderr-open", !stderrClosed), ("forced", forced),
+                ("protocol-unclean", !protocolClean)]
+            let failed = conditions.filter { $0.1 }.map { $0.0 }
+            return failed.joined(separator: ",") + (stderr.isEmpty ? "" : "; stderr=" + String(stderr.suffix(2048)))
+        }
         var evidence: [String: Any] {
             ["pid": pid, "processReaped": reaped, "exitStatus": exitStatus as Any? ?? NSNull(),
                 "stdoutClosed": stdoutClosed, "stderrClosed": stderrClosed, "forced": forced,
@@ -144,6 +153,8 @@ enum NativeAXPeer {
     private struct Command: Codable { let schema: String; let kind: String; let nonce: String }
     private static func encode<T: Encodable>(_ value: T) throws -> Data {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+        encoder.nonConformingFloatEncodingStrategy = .convertToString(positiveInfinity: nonFinite.positive,
+            negativeInfinity: nonFinite.negative, nan: nonFinite.nan)
         var data = try encoder.encode(value)
         try require(data.count <= 2 * 1024 * 1024, "peer-frame-budget")
         data.append(10); return data
@@ -153,7 +164,20 @@ enum NativeAXPeer {
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any], Set(object.keys) == keys,
               object["schema"] as? String == schema else { throw Failure("peer-frame-schema") }
         try validateWireShape(object)
-        return try JSONDecoder().decode(type, from: data)
+        let decoder = JSONDecoder()
+        decoder.nonConformingFloatDecodingStrategy = .convertFromString(positiveInfinity: nonFinite.positive,
+            negativeInfinity: nonFinite.negative, nan: nonFinite.nan)
+        return try decoder.decode(type, from: data)
+    }
+    // AX reports a non-finite frame for some elements; it crosses the wire as a string and stays unknown to the queries.
+    private static let nonFinite = (positive: "+Infinity", negative: "-Infinity", nan: "NaN")
+    /// The snapshot as the parent receives it through the reader's own reply codec.
+    static func wireSnapshot(_ snapshot: Query.Snapshot, owner: Identity, image: Image) throws -> Query.Snapshot {
+        var data = try encode(Reply(schema: schema, kind: "snapshot", nonce: nonce(), owner: owner,
+            reader: owner, image: image, snapshot: snapshot))
+        data.removeLast()
+        return try decode(Reply.self, data: data,
+            keys: ["schema", "kind", "nonce", "owner", "reader", "image", "snapshot"]).snapshot
     }
     static func validateWireShape(_ object: [String: Any]) throws {
         func shape(_ value: Any?, required: Set<String>, optional: Set<String> = []) throws -> [String: Any] {
@@ -488,7 +512,7 @@ enum NativeAXPeer {
         let session = try await Session.prepare()
         do {
             let value = try await operation(session), lifecycle = await session.close()
-            try require(lifecycle.clean, "peer-scope-cleanup")
+            try require(lifecycle.clean, "peer-scope-cleanup: " + lifecycle.uncleanDetail)
             return (value, lifecycle)
         } catch { _ = await session.close(); throw error }
     }
