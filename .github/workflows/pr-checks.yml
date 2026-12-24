@@ -131,10 +131,85 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  flow_data_scope:
+    # Decides on Linux whether the flow data check needs a Mac lane at all.
+    name: Flow data scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Identify changed flow inputs
+        id: diff
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git diff --exit-code --quiet "$BASE_SHA" HEAD -- Sources Engine plugins Tests Metal Vendor Package.swift Package.resolved \
+            scripts/run_macos_tests.py scripts/verify_swift_test_output.py scripts/isolated_test_home.py scripts/app_host_zombie_diagnostic.py \
+            scripts/stage_test_runtime.sh scripts/stage_runtime_dependencies.sh scripts/compile_metal_resources.sh \
+            .github/workflows/pr-checks.yml .github/actions/setup-native-test-python .github/actions/setup-xcode-27 \
+            .github/actions/cache-swiftpm-dependencies || {
+              status=$?
+              test "$status" -eq 1 || exit "$status"
+              echo "changed=true" >> "$GITHUB_OUTPUT"
+            }
+
+  flow_data:
+    # Runs the data steps of every acceptance flow headless, beside Light Checks, with the steps of the
+    # Workspace UI Acceptance build job's unit regressions.
+    name: Flow Data
+    needs: flow_data_scope
+    if: needs.flow_data_scope.outputs.changed == 'true' && github.actor == 'iret77' && github.repository == 'iret77/nexgenvideo' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'iret77/rc-delivery-base-795'
+    # ci-lint: allow-CI006 The job condition admits only owner PRs from this repository; it never runs for external contributors.
+    # ci-lint: allow-CI008 This bounded flow data check qualifies the RC merge tree on the requested Mac.
+    runs-on: macrunner
+    timeout-minutes: 30
+    env:
+      FLOW_DATA_FILTER: StoryboardSketchRequestTests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-native-test-python
+      - uses: ./.github/actions/setup-xcode-27
+      - uses: ./.github/actions/cache-swiftpm-dependencies
+        with:
+          restore-only: 'true'
+      - name: Prepare the job-local temporary test home
+        run: mkdir -p "$RUNNER_TEMP/nexgenvideo-test-home"
+      - name: Build the test products
+        env:
+          HOME: ${{ runner.temp }}/nexgenvideo-test-home
+          CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
+        run: swift build --cache-path "$NGV_SWIFTPM_CACHE_PATH" --build-tests
+      - name: Stage the test runtime
+        env:
+          HOME: ${{ runner.temp }}/nexgenvideo-test-home
+          CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
+        run: scripts/stage_test_runtime.sh debug
+      # run_macos_tests.py fails when the filter selects no executable test.
+      - name: Run the flow data suite
+        env:
+          HOME: ${{ runner.temp }}/nexgenvideo-test-home
+          CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
+        run: |
+          python3 scripts/run_macos_tests.py --cache-path "$NGV_SWIFTPM_CACHE_PATH" \
+            --filter "$FLOW_DATA_FILTER" --evidence "$RUNNER_TEMP/flow-data-tests"
+      - name: Upload flow data evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: flow-data-tests-${{ github.run_id }}-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/flow-data-tests
+          if-no-files-found: ignore
+          retention-days: 7
+
   time_budget:
     # Not a required check: it reports a stage over budget or slower than its recorded baseline.
     name: CI time budget
-    needs: light_checks
+    needs: [light_checks, flow_data]
     if: ${{ always() && (needs.light_checks.result == 'success' || needs.light_checks.result == 'failure') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

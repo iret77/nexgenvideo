@@ -58,6 +58,7 @@ class NativeTestPythonWorkflowTests(unittest.TestCase):
                                 self.assertNotIn("actions/setup-python", content)
         self.assertEqual(callers, {
             ("ci.yml", "build_test"), ("release.yml", "release-build"), ("release.yml", "release-tests"),
+            ("pr-checks.yml", "flow_data"),
             ("workspace-ui-acceptance.yml", "build"), ("codex-app-server-acceptance.yml", "acceptance"),
             ("diagnostic-acceptance.yml", "ci-app-test"),
             ("diagnostic-acceptance.yml", "ci-app-retained-replay"),
