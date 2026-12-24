@@ -624,7 +624,7 @@ struct TreatmentSummaryView: View {
             HStack(alignment: .top, spacing: AppTheme.Spacing.xl) {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
                     storyList(summary)
-                    fullTreatment(data)
+                    fullTreatment(data, summary: summary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 mediaColumn(summary: summary, cast: cast).frame(width: side, alignment: .leading)
@@ -633,7 +633,7 @@ struct TreatmentSummaryView: View {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
                 storyList(summary)
                 if hasMedia { mediaColumn(summary: summary, cast: cast) }
-                fullTreatment(data)
+                fullTreatment(data, summary: summary)
             }
         }
     }
@@ -652,13 +652,13 @@ struct TreatmentSummaryView: View {
         }
     }
 
-    private func fullTreatment(_ data: TreatmentData) -> some View {
+    private func fullTreatment(_ data: TreatmentData, summary: TreatmentSummary) -> some View {
         DisclosureSection("Full treatment", probe: "treatment.full", isExpanded: Binding(
             get: { expandedVersion == data.version },
             set: { expandedVersion = $0 ? data.version : nil })) {
-            ArtifactDocumentView(text: data.bodyMarkdown, report: data.review, probePrefix: "treatment.document",
+            MarkdownDocumentView(text: data.bodyMarkdown, lead: summary.premise, report: data.review,
+                                 sections: materials.analysis?.sections ?? [], probePrefix: "treatment.document",
                                  stripsInternalMarkers: true)
-                .frame(maxWidth: AppTheme.ComponentSize.treatmentReadingMaxWidth, alignment: .leading)
         }
     }
 
