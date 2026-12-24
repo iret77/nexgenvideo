@@ -252,11 +252,7 @@ struct InspectorView: View {
                 }
                 if !shot.visualPrompt.trimmingCharacters(in: .whitespaces).isEmpty {
                     metadataSection(title: "Visual Prompt") {
-                        Text(shot.visualPrompt)
-                            .interfaceFont(size: AppTheme.Typography.ui)
-                            .foregroundStyle(AppTheme.Text.secondaryColor)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .textSelection(.enabled)
+                        PromptTextBlock(text: shot.visualPrompt, subject: shot.id)
                     }
                 }
                 ledgerSection(for: .shot(shot.id))
@@ -1331,7 +1327,7 @@ struct InspectorView: View {
                     }
 
                     if !gen.prompt.isEmpty {
-                        promptSection(prompt: gen.prompt)
+                        promptSection(prompt: gen.prompt, subject: asset.id)
                     }
                 }
             }
@@ -1445,7 +1441,7 @@ struct InspectorView: View {
             )
     }
 
-    private func promptSection(prompt: String) -> some View {
+    private func promptSection(prompt: String, subject: String) -> some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
             HStack(spacing: AppTheme.Spacing.sm) {
                 Text("PROMPT")
@@ -1455,11 +1451,7 @@ struct InspectorView: View {
                 Spacer()
                 PromptCopyButton(text: prompt)
             }
-            Text(prompt)
-                .interfaceFont(size: AppTheme.Typography.ui)
-                .foregroundStyle(AppTheme.Text.secondaryColor)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+            PromptTextBlock(text: prompt, subject: subject)
         }
     }
 
