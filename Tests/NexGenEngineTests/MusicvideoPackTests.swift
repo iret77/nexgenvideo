@@ -472,6 +472,15 @@ struct MusicvideoPackTests {
         #expect(!starter.prompt.contains("Apply this profile only when `concept_type`"))
     }
 
+    @Test("Production Design guidance uses confirmed identity images as look references")
+    func productionDesignUsesIdentityImagesAsLookReferences() throws {
+        let document = try PackKnowledge.phaseDoc(name: "production-design")
+        #expect(document.contains("Images the user confirmed as character or location identity can also serve as look references"))
+        #expect(document.contains("the image keeps its Bible identity role and approvals"))
+        #expect(document.contains("A generated look test image is staged directly from its media result and never needs an identity copy."))
+        #expect(document.contains("never offer to retry a refused copy with the same inputs"))
+    }
+
     @Test("sketch instructions belong to Shot List, after the Bible")
     func sketchInstructionsFollowTheBible() throws {
         let document = try PackKnowledge.phaseDoc(name: "storyboard")
