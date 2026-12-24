@@ -207,8 +207,8 @@ enum WorkspaceUIAcceptance {
                             binding: binding, evidenceURL: evidenceURL, nativeCreation: true)
                         flow.close()
                     } catch { fail("Native Music Video track intake: " + error.localizedDescription, scale: scale) }
-                case "filmreview": await captureProductionOwner(kind: .musicvideo, evidenceURL: evidenceURL, scale: scale)
-                case "performance": await captureProductionOwner(kind: .musicvideo, evidenceURL: evidenceURL, scale: scale, performance: true)
+                case "filmreview": await captureProductionSection(variant: .mixed, evidenceURL: evidenceURL, scale: scale)
+                case "performance": await captureProductionSection(variant: .performance, evidenceURL: evidenceURL, scale: scale)
                 case "performanceroles":
                     do {
                         guard let path = ProcessInfo.processInfo.environment["NGV_WORKSPACE_UI_PACK"] else { throw ToolError("Technical role acceptance requires the external Music Video pack.") }
@@ -4674,19 +4674,7 @@ extension WorkspaceUIAcceptance {
             fail("Native V2 \(variant.rawValue) owner flow runs as sections; name one in NGV_WORKSPACE_UI_SECTION.", scale: scale)
         }
         do {
-            let directory = "scale-\(scaleLabel(scale))-owner-v2-\(variant.rawValue)-\(section.rawValue)"
-            var result = try await ProductionV2SectionAcceptance.run(section, variant: variant,
-                output: evidenceURL.appendingPathComponent(directory, isDirectory: true))
-            result["evidenceDirectory"] = directory
-            emit("production-v2-section", scale: scale, fields: result)
-        } catch {
-            fail("Native V2 \(variant.rawValue) owner section \(section.rawValue): \(error.localizedDescription)", scale: scale)
-        }
-    }
-
-    private static func captureProductionOwner(kind: ProductionV2OwnerAcceptance.Kind, evidenceURL: URL, scale: Double, performance: Bool = false) async {
-        do {
-            if kind == .musicvideo {
+            if variant.isMusicvideo {
                 guard let path = ProcessInfo.processInfo.environment["NGV_WORKSPACE_UI_PACK"] else {
                     throw ToolError("Film acceptance requires the external Music Video pack.")
                 }
@@ -4695,13 +4683,13 @@ extension WorkspaceUIAcceptance {
                     throw ToolError("The external Music Video pack did not load.")
                 }
             }
-            let directory = "scale-\(scaleLabel(scale))-owner-v2-" + kind.rawValue + (performance ? "-performance" : "")
-            var result = try await ProductionV2OwnerAcceptance.run(kind: kind,
-                output: evidenceURL.appendingPathComponent(directory, isDirectory: true), performanceAlignment: performance)
+            let directory = "scale-\(scaleLabel(scale))-owner-v2-\(variant.rawValue)-\(section.rawValue)"
+            var result = try await ProductionV2SectionAcceptance.run(section, variant: variant,
+                output: evidenceURL.appendingPathComponent(directory, isDirectory: true))
             result["evidenceDirectory"] = directory
-            emit(performance ? "production-v2-performance" : "production-v2-owner", scale: scale, fields: result)
+            emit("production-v2-section", scale: scale, fields: result)
         } catch {
-            fail("Native V2 \(kind.rawValue) owner flow: \(error.localizedDescription)", scale: scale)
+            fail("Native V2 \(variant.rawValue) owner section \(section.rawValue): \(error.localizedDescription)", scale: scale)
         }
     }
 

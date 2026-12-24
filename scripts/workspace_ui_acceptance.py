@@ -1249,10 +1249,17 @@ def evidence_file(directory, name):
 
 
 def valid_v2_gates(rows, kind):
+    return valid_v2_gate_rows(rows, kind, MUSICVIDEO_V2_PHASES if kind == "musicvideo" else CORE_V2_PHASES)
+
+
+def valid_v2_gate_rows(rows, kind, phases):
+    """The native approvals of exactly `phases`, in order, each bound to its artifact, gate change and handoff."""
     expected = MUSICVIDEO_V2_PHASES if kind == "musicvideo" else CORE_V2_PHASES
-    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows) or [row.get("phase") for row in rows] != expected:
+    if (not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows)
+            or [row.get("phase") for row in rows] != list(phases) or not set(phases) <= set(expected)):
         return False
-    for index, row in enumerate(rows):
+    for row in rows:
+        index = expected.index(row["phase"])
         next_phase = expected[index + 1] if index + 1 < len(expected) else "complete"
         if (row.get("nextPhase") != next_phase or row.get("approvedPersisted") is not True or row.get("handoffHidden") is not True
             or row.get("approvalState") != "approved" or not sha256_string(row.get("artifactSHA256"))

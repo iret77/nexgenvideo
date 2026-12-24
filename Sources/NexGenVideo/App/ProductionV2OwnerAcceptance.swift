@@ -4,39 +4,20 @@ import NexGenEngine
 
 @MainActor
 enum ProductionV2OwnerAcceptance {
-    enum Kind: String { case core, musicvideo }
-
-    static func run(kind: Kind, output: URL, continuing flow: MusicvideoHostFlowAcceptance? = nil,
-                    privateSongSHA256: String? = nil, performanceAlignment: Bool = false) async throws -> [String: Any] {
-        guard WorkspaceUIAcceptance.isRequested || (MusicvideoHostFlowAcceptance.isRequested && flow != nil) else { throw GateBlocked("The owner driver requires explicit native acceptance.") }
+    /// The private-song owner film: continues the actual private Music Video document through every V2 phase with
+    /// imported footage, then saves and reopens it. The synthetic owner flows run as sections in `ProductionV2SectionAcceptance`.
+    static func run(output: URL, continuing flow: MusicvideoHostFlowAcceptance, privateSongSHA256: String) async throws -> [String: Any] {
+        guard MusicvideoHostFlowAcceptance.isRequested else { throw GateBlocked("The owner driver requires explicit native acceptance.") }
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        guard flow == nil || (kind == .musicvideo && privateSongSHA256?.count == 64) else {
+        guard privateSongSHA256.count == 64 else {
             throw GateBlocked("Continue the actual private Music Video document with its verified original song digest.")
         }
-        guard !performanceAlignment || (kind == .musicvideo && flow == nil) else { throw GateBlocked("Performance acceptance requires its own actual Music Video startup.") }
-        let mixed = flow == nil
-        let variant: OwnerFlowData.Variant = kind == .core ? .core : !mixed ? .musicvideo : performanceAlignment ? .performance : .mixed
         let generation = try ProductionV2GenerationAcceptance()
         defer { generation.close() }
-        let coreRuntime = ProductionV2RecordingRuntime()
-        let original: ProductionPlanningAcceptanceFixture.Context
-        let startup: MusicvideoHostFlowAcceptance?
-        switch kind {
-        case .core:
-            original = try await ProductionCoreStartupOwnerAcceptance.start(runtime: coreRuntime, output: output)
-            startup = nil
-        case .musicvideo:
-            let actualFlow: MusicvideoHostFlowAcceptance
-            if let flow { actualFlow = flow } else { actualFlow = try await musicvideoStart(output: output) }
-            let flow = actualFlow
-            startup = flow
-            original = .init(document: flow.document, packageURL: flow.projectURL, dataRoot: flow.dataRoot,
-                executor: generation.executor(editor: flow.editor))
-        }
-        let editor = original.editor
+        let editor = flow.editor
         generation.configure(editor: editor)
-        let context = ProductionPlanningAcceptanceFixture.Context(document: original.document, packageURL: original.packageURL,
-            dataRoot: original.dataRoot, executor: generation.executor(editor: editor))
+        let context = ProductionPlanningAcceptanceFixture.Context(document: flow.document, packageURL: flow.projectURL,
+            dataRoot: flow.dataRoot, executor: generation.executor(editor: editor))
         if !NSDocumentController.shared.documents.contains(where: { $0 === context.document }) {
             NSDocumentController.shared.addDocument(context.document)
         }
@@ -47,85 +28,43 @@ enum ProductionV2OwnerAcceptance {
         window.setContentSize(AppTheme.Window.projectMin)
         window.appearance = NSAppearance(named: .darkAqua)
         context.document.showWindows(); window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
-        let driver = ProductionVisualSourcesDriver(window: window, output: output, name: "owner-v2-" + kind.rawValue)
+        let driver = ProductionVisualSourcesDriver(window: window, output: output, name: "owner-v2-musicvideo")
         var documentOpen = true
         defer { if documentOpen { context.document.close() } }
         do {
             await editor.refreshEngineState()
             let viewport = try actualViewport(window)
-            let expectedPhases = ["project_init"] + (kind == .musicvideo ? ["analysis"] : [])
-                + ["brief", "production_design", "treatment", "script", "storyboard", "shot_planning", "bible",
-                   "shotlist", "sanity", "frames", "render_review", "render"]
+            let expectedPhases = ProductionV2SectionAcceptance.expectedPhases(.musicvideo)
             guard editor.projectState?.phases.map(\.phase) == expectedPhases else {
                 throw GateBlocked("The actual owner workflow differs from the independent V2 phase sequence.")
             }
-            if kind == .musicvideo {
-                try await seedMusicvideoScript(context: context, driver: driver, directorStyle: ProductionPlanningAcceptanceFixture.ownerDirectorStyle,
-                    storyVariants: true)
-            } else { let priorCoreTurns = coreRuntime.phases.count
-                guard editor.agentService.send(text: "Acceptance transport: retain the current Core phase context.", mentions: [], hidden: true) else {
-                    throw GateBlocked("The real Core recording runtime could not start its document session.")
-                }
-                try await driver.wait("recording Core context ready") {
-                    !editor.agentService.isStreaming && coreRuntime.phases.count > priorCoreTurns && coreRuntime.phases.last == "script" && editor.agentService.currentSessionId != nil
-                }
-            }
+            try await seedMusicvideoScript(context: context, driver: driver, directorStyle: ProductionPlanningAcceptanceFixture.ownerDirectorStyle,
+                storyVariants: true)
             try await driver.click("editor.workspace.production", in: window, enabled: false)
             try await driver.wait("production owner workspace") { editor.workspaceFocus == .production }
-            if flow != nil {
-                try driver.record("private production workspace", fields: ["projectKey": editor.projectId ?? "",
-                    "window": window.windowNumber, "workspace": editor.workspaceFocus.rawValue])
-            }
+            try driver.record("private production workspace", fields: ["projectKey": editor.projectId ?? "",
+                "window": window.windowNumber, "workspace": editor.workspaceFocus.rawValue])
             let privateBinding = try await preservedSong(context: context, expectedSHA256: privateSongSHA256)
-            let source: URL
-            if mixed {
-                let fixture = ["corefilmreview", "performance", "filmreview"].contains(ProcessInfo.processInfo.environment["NGV_FILE_DIALOG_TEST_CASE"] ?? "")
-                    ? output.appendingPathComponent("Moving shapes with tone.mov") : nil
-                source = try await ProductionPlanningAcceptanceFixture.makeSourceVideo(durationSeconds: 8, destination: fixture)
-            }
-            else {
-                let root = context.dataRoot
-                let seconds = try await Task.detached {
-                    let range = try PlanningWriterIO.read(PlaybackRangeV1.self, at: PlaybackRangeV1.currentPath, dataRoot: root)
-                    return range.timebase.seconds(for: range.audioDurationTicks)
-                }.value
-                guard seconds.isFinite, seconds > 0, seconds * 30 < Double(Int.max) else { throw GateBlocked("The private source song has an invalid full duration.") }
-                source = output.appendingPathComponent("private-song-moving-source.mov")
-                try await FullflowAcceptanceFixture.writeVideo(to: source, duration: seconds, fps: 30, warm: true)
-            }
-            _ = try await ProductionV2PlanningAcceptance.run(context: context, sourceVideo: source, driver: driver, generatedFirstShot: mixed, sketchGeneration: mixed ? generation : nil,
-                continuity: { OwnerFlowData.continuity($0, variant: variant) })
-            let additionalAudio = kind == .musicvideo ? try await ProductionV2AudioAcceptance.insert(context: context, driver: driver) : nil
-            try await ProductionV2PreRenderAcceptance.references(context: context, driver: driver, additionalAudioPath: additionalAudio?.path,
-                requiresNativeLook: mixed, typedBibleGeneration: mixed ? generation : nil)
-            if mixed { try await ProductionV2PlanningAcceptance.sketchPass(context: context, generation: generation, driver: driver) }
-            let generated: PipelineProductionPlanWriter.ShotProposal?
-            if mixed { generated = try await generation.proposal(context: context, timingAudio: performanceAlignment) } else { generated = nil }
-            try await OwnerFlowData.writeShotList(in: context, variant: variant, generatedShot: generated, additionalAudio: additionalAudio)
-            if kind == .core && mixed {
-                try await ProductionTechnicalOwnerAcceptance.run(context: context, driver: driver)
-            }
+            let root = context.dataRoot
+            let seconds = try await Task.detached {
+                let range = try PlanningWriterIO.read(PlaybackRangeV1.self, at: PlaybackRangeV1.currentPath, dataRoot: root)
+                return range.timebase.seconds(for: range.audioDurationTicks)
+            }.value
+            guard seconds.isFinite, seconds > 0, seconds * 30 < Double(Int.max) else { throw GateBlocked("The private source song has an invalid full duration.") }
+            let source = output.appendingPathComponent("private-song-moving-source.mov")
+            try await FullflowAcceptanceFixture.writeVideo(to: source, duration: seconds, fps: 30, warm: true)
+            _ = try await ProductionV2PlanningAcceptance.run(context: context, sourceVideo: source, driver: driver, generatedFirstShot: false,
+                sketchGeneration: nil, continuity: { OwnerFlowData.continuity($0, variant: .musicvideo) })
+            let additionalAudio = try await ProductionV2AudioAcceptance.insert(context: context, driver: driver)
+            try await ProductionV2PreRenderAcceptance.references(context: context, driver: driver, additionalAudioPath: additionalAudio.path,
+                requiresNativeLook: false, typedBibleGeneration: nil)
+            try await OwnerFlowData.writeShotList(in: context, variant: .musicvideo, generatedShot: nil, additionalAudio: additionalAudio)
             try await ProductionV2PreRenderAcceptance.review(context: context, driver: driver)
-            var selectedTakeID: String?, selectedRangeID: String?
-            if mixed {
-                let takeID = try await generation.render(context: context, sourceVideo: source, driver: driver, timingAudio: performanceAlignment)
-                let range = try await ProductionV2TakeAcceptance.run(takeID: takeID, context: context, driver: driver, requiresImageInspection: true)
-                selectedTakeID = takeID; selectedRangeID = range.id
-            } else {
-                try await ProductionPlanningAcceptanceFixture.run("next_render_shot", args: ["phase": "final"], in: context)
-            }
-            let performance: [String: Any]?
-            if performanceAlignment {
-                guard let selectedTakeID, let selectedRangeID else { throw GateBlocked("The performance scenario has no natively selected take and range.") }
-                performance = try await ProductionPerformanceAlignmentAcceptance.run(context: context,
-                    takeID: selectedTakeID, rangeID: selectedRangeID, driver: driver)
-            } else { performance = nil }
+            try await ProductionPlanningAcceptanceFixture.run("next_render_shot", args: ["phase": "final"], in: context)
             let delivery = try await ProductionV2FilmAcceptance.run(context: context, driver: driver, output: output,
-                additionalAudio: additionalAudio, requiresReviewedTake: mixed, retainPictureTransform: kind == .musicvideo)
-            let cover = kind == .musicvideo
-                ? try await ProductionV2CoverAcceptance.run(context: context, generation: generation, driver: driver, output: output) : nil
+                additionalAudio: additionalAudio, requiresReviewedTake: false, retainPictureTransform: true)
+            let cover = try await ProductionV2CoverAcceptance.run(context: context, generation: generation, driver: driver, output: output)
             let before = try await canonicalEvidence(context: context)
-            if mixed { try await ProductionBibleEntityAcceptance.captureBeforeSave(editor: context.editor, output: output) }
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 context.document.save(to: context.packageURL, ofType: VideoProject.typeIdentifier, for: .saveOperation) { error in
                     if let error { continuation.resume(throwing: error) } else { continuation.resume() }
@@ -133,53 +72,28 @@ enum ProductionV2OwnerAcceptance {
             }
             context.document.close()
             documentOpen = false
-            let reopenedRuntime = ProductionV2RecordingRuntime()
-            let reopenedService: AgentService
-            if kind == .core { reopenedService = reopenedRuntime.service() }
-            else {
-                let runtime = MusicvideoHostFlowAcceptance.RecordingRuntime(backend: .claudeCode)
-                reopenedService = AgentService(backend: .claudeCode, refreshBackendStatusOnInit: false,
-                    runtimeAdapterFactory: { _ in runtime }, runtimeReadinessOverride: { nil })
-            }
-            let reopened = try await VideoProject.load(from: context.packageURL, agentService: reopenedService)
-            var reopenedClosed = false
-            defer { if !reopenedClosed { reopened.close() } }
+            let runtime = MusicvideoHostFlowAcceptance.RecordingRuntime(backend: .claudeCode)
+            let reopened = try await VideoProject.load(from: context.packageURL, agentService: AgentService(backend: .claudeCode,
+                refreshBackendStatusOnInit: false, runtimeAdapterFactory: { _ in runtime }, runtimeReadinessOverride: { nil }))
+            defer { reopened.close() }
             // Loading reads the package only; the editor session adopts its working copy.
             generation.configure(editor: reopened.editorViewModel)
             NSDocumentController.shared.addDocument(reopened); reopened.makeWindowControllers()
             await reopened.generationRestorationTask?.value
-            guard let home = reopened.editorViewModel.workingRoot, let root = DataRootResolver.dataRoot(of: home) else {
+            guard let home = reopened.editorViewModel.workingRoot, let restoredRoot = DataRootResolver.dataRoot(of: home) else {
                 throw GateBlocked("The completed film could not reopen its working copy.")
             }
             let restored = ProductionPlanningAcceptanceFixture.Context(document: reopened, packageURL: context.packageURL,
-                dataRoot: root, executor: generation.executor(editor: reopened.editorViewModel))
+                dataRoot: restoredRoot, executor: generation.executor(editor: reopened.editorViewModel))
             await reopened.editorViewModel.refreshEngineState()
             let after = try await canonicalEvidence(context: restored)
             guard try await preservedSong(context: restored, expectedSHA256: privateSongSHA256) == privateBinding else {
                 throw GateBlocked("The private song, analysis or playback range changed during the complete owner workflow.")
             }
             guard before == after else { throw GateBlocked("Save and reopen changed the canonical planning, selection, film review or delivery evidence.") }
-            if let cover {
-                try await ProductionCoverOwnerEvidence.requireReopened(cover, editor: reopened.editorViewModel, output: output)
-            }
-            if mixed { try await ProductionBibleEntityAcceptance.requireReopened(editor: reopened.editorViewModel, output: output) }
-            if let generated {
-                let selected = try await Task.detached { try PipelineProductionRenderWriter.requireSelected(shotID: generated.execution.id, dataRoot: root) }.value
-                guard selected.selection.takeID == selectedTakeID, selected.selection.nativeRange?.id == selectedRangeID else {
-                    throw GateBlocked("The reopened film lost its actual native take-range selection.")
-                }
-            }
-            if performanceAlignment {
-                try await Task.detached {
-                    let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
-                    for shot in projection.shots {
-                        let references = try PipelineProductionPerformanceAlignment.requireCurrent(shotID: shot.id, projection: projection, dataRoot: root)
-                        guard !references.isEmpty else { throw GateBlocked("The reopened performance shot lost its real native alignment receipt.") }
-                    }
-                }.value
-            }
+            try await ProductionCoverOwnerEvidence.requireReopened(cover, editor: reopened.editorViewModel, output: output)
             let timeline = reopened.editorViewModel.timeline, resolver = reopened.editorViewModel.mediaResolver.snapshot()
-            _ = try await Task.detached { try PipelineProductionSequenceReviewStore.requireCurrent(dataRoot: root, timeline: timeline, resolver: resolver) }.value
+            _ = try await Task.detached { try PipelineProductionSequenceReviewStore.requireCurrent(dataRoot: restoredRoot, timeline: timeline, resolver: resolver) }.value
             guard reopened.editorViewModel.projectState?.isComplete == true,
                   reopened.editorViewModel.projectState?.phases.map(\.phase) == expectedPhases,
                   reopened.editorViewModel.projectState?.phases.allSatisfy(\.approved) == true else {
@@ -188,56 +102,35 @@ enum ProductionV2OwnerAcceptance {
             let reopenedEvidence: [String: Any] = ["canonicalSHA256": after,
                 "approvedPhases": reopened.editorViewModel.projectState?.phases.filter(\.approved).map(\.phase) ?? [],
                 "complete": reopened.editorViewModel.projectState?.isComplete ?? false]
-            var objectContext: [[String: Any]] = []
-            if mixed {
-                reopened.close(); reopenedClosed = true
-                guard let objectScale = viewport["textScale"] else { throw GateBlocked("The actual owner text scale is unavailable.") }
-                objectContext = try await ProductionObjectContextAcceptance.run(savedProject: context.packageURL,
-                    output: output.appendingPathComponent("object-context"), scale: objectScale)
-            }
             let nativeGates = driver.interactions.compactMap { row -> [String: Any]? in
                 guard row["kind"] as? String == "verified-state",
                       (row["label"] as? String)?.hasPrefix("native approval ") == true else { return nil }
                 return row["evidence"] as? [String: Any]
             }
-            let coreStartup: [String: Any]?
-            if kind == .core {
-                coreStartup = try JSONSerialization.jsonObject(with: Data(contentsOf: output.appendingPathComponent("core-enrollment-result.json"))) as? [String: Any]
-            } else { coreStartup = nil }
-            let coreGates = (coreStartup?["interactions"] as? [[String: Any]] ?? []).compactMap { row -> [String: Any]? in
-                guard row["kind"] as? String == "verified-state",
-                      (row["label"] as? String)?.hasPrefix("native approval ") == true else { return nil }
-                return row["evidence"] as? [String: Any]
-            }
-            let startupGates = try startup?.gateApprovals.map { gate -> [String: Any] in
+            let startupGates = try flow.gateApprovals.map { gate -> [String: Any] in
                 guard var row = try ProductionPlanningAcceptanceFixture.object(gate) as? [String: Any] else {
                     throw GateBlocked("Startup gate evidence is not an object.")
                 }
-                row["screenshots"] = gate.screenshots.map { (mixed ? "startup/" : "") + $0 }
+                row["screenshots"] = gate.screenshots
                 return row
-            } ?? []
-            var result: [String: Any] = ["workflow": kind.rawValue, "phases": expectedPhases,
-                "nativeGateApprovals": startupGates + coreGates + nativeGates,
-                "viewport": viewport, "executionFixture": mixed ? "mixed_generated_imported" : "private_song_imported",
-                "privateSongBinding": privateBinding, "reopened": reopenedEvidence, "canonicalSHA256": before,
-                "delivery": delivery, "cover": cover as Any? ?? NSNull(), "nativeEvidence": driver.result(),
-                "performanceAlignment": performance as Any? ?? NSNull(), "objectContext": objectContext,
-                "patternEvidenceDirectory": kind == .musicvideo && mixed ? "patterns" as Any : NSNull(),
-                "coreStartup": kind == .core ? "core-enrollment-result.json" as Any : NSNull(),
-                "startup": try startup.map { try ProductionPlanningAcceptanceFixture.object($0.report()) } ?? NSNull()]
-            if privateSongSHA256 != nil {
-                let retained = output.appendingPathComponent("approved-project.ngv", isDirectory: true)
-                try FileManager.default.copyItem(at: context.packageURL, to: retained)
-                guard let root = DataRootResolver.dataRoot(of: retained) else {
-                    throw GateBlocked("The retained private project has no canonical data root.")
-                }
-                for (path, sha256) in before {
-                    guard try FileDigest.sha256(of: ProjectLocalFile.resolve(path, dataRoot: root)) == sha256 else {
-                        throw GateBlocked("The retained private project differs from the reopened film.")
-                    }
-                }
-                result["retainedProject"] = "approved-project.ngv"
             }
+            var result: [String: Any] = ["workflow": "musicvideo", "phases": expectedPhases,
+                "nativeGateApprovals": startupGates + nativeGates,
+                "viewport": viewport, "executionFixture": "private_song_imported",
+                "privateSongBinding": privateBinding, "reopened": reopenedEvidence, "canonicalSHA256": before,
+                "delivery": delivery, "cover": cover, "nativeEvidence": driver.result(),
+                "startup": try ProductionPlanningAcceptanceFixture.object(flow.report())]
+            let retained = output.appendingPathComponent("approved-project.ngv", isDirectory: true)
+            try FileManager.default.copyItem(at: context.packageURL, to: retained)
+            guard let retainedRoot = DataRootResolver.dataRoot(of: retained) else {
+                throw GateBlocked("The retained private project has no canonical data root.")
+            }
+            for (path, sha256) in before {
+                guard try FileDigest.sha256(of: ProjectLocalFile.resolve(path, dataRoot: retainedRoot)) == sha256 else {
+                    throw GateBlocked("The retained private project differs from the reopened film.")
+                }
+            }
+            result["retainedProject"] = "approved-project.ngv"
             try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys])
                 .write(to: output.appendingPathComponent("owner-v2-result.json"), options: .atomic)
             return result
@@ -260,8 +153,7 @@ enum ProductionV2OwnerAcceptance {
         return ["width": bounds.width, "height": bounds.height, "textScale": scale]
     }
 
-    private static func preservedSong(context: ProductionPlanningAcceptanceFixture.Context, expectedSHA256: String?) async throws -> [String: String] {
-        guard let expectedSHA256 else { return [:] }
+    private static func preservedSong(context: ProductionPlanningAcceptanceFixture.Context, expectedSHA256: String) async throws -> [String: String] {
         let root = context.dataRoot
         return try await Task.detached {
             let songs = AudioProjectLayout.songFiles(dataRoot: root)
@@ -275,7 +167,7 @@ enum ProductionV2OwnerAcceptance {
         }.value
     }
 
-    private static func musicvideoStart(output: URL) async throws -> MusicvideoHostFlowAcceptance {
+    static func musicvideoStart(output: URL) async throws -> MusicvideoHostFlowAcceptance {
         guard let binding = PluginLoader.liveBinding(id: "musicvideo"), HostWorkflowKey.isCurrentMusicvideoV2(version: binding.version),
               binding.projectSchema == HostWorkflowKey.musicvideoV2Schema else { throw GateBlocked("Load the exact actual Music Video V2 pack for its owner acceptance.") }
         let song = output.appendingPathComponent("owner-song.wav")

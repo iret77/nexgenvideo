@@ -108,23 +108,26 @@ final class FileDialogTests: XCTestCase {
             let movie = Step.open(directory.appendingPathComponent("Moving shapes with tone.mov"))
             // Mixed owner flows capture only the second shot's sketch natively; the first shot's sketches are generated after the Bible.
             return [movie, .cancel, movie]
-        case "corefilmreview":
-            let directory = base.appendingPathComponent("scale-\(scale)-owner-v2-core")
-            let movie = Step.open(directory.appendingPathComponent("Moving shapes with tone.mov"))
-            return [.save(directory.appendingPathComponent("Native Core Film.ngv")), movie,
-                    .cancel, movie, .save(directory.appendingPathComponent("owner-v2-film.mp4"))]
-        case let name where name.hasPrefix("corefilmreview."):
-            let section = String(name.dropFirst("corefilmreview.".count))
-            let directory = base.appendingPathComponent("scale-\(scale)-owner-v2-core-" + section)
+        case let name where ["corefilmreview.", "filmreview.", "performance."].contains(where: name.hasPrefix):
+            let parts = name.split(separator: ".", maxSplits: 1).map(String.init)
+            let flow = parts[0], section = parts[1]
+            let variant = ["corefilmreview": "core", "filmreview": "mixed", "performance": "performance"][flow]!
+            let directory = base.appendingPathComponent("scale-\(scale)-owner-v2-\(variant)-" + section)
             let movie = Step.open(directory.appendingPathComponent("Moving shapes with tone.mov"))
             switch section {
-            case "startup": return [.save(directory.appendingPathComponent("Native Core Film.ngv"))]
+            case "startup" where flow == "corefilmreview": return [.save(directory.appendingPathComponent("Native Core Film.ngv"))]
+            case "startup":
+                // The Music Video startup saves the new project, opens its song, cancels the location picker once and adds the stage.
+                let startup = directory.appendingPathComponent("startup")
+                return [.save(startup.appendingPathComponent("Native Music Video.ngv")), .open(directory.appendingPathComponent("owner-song.wav")),
+                        .cancel, .open(startup.appendingPathComponent("Stage.png"))]
             // Only the imported second shot's sketch is captured natively; the generated shot's follow after the Bible.
             case "storyboard": return [movie]
             case "shotplanning": return [.cancel, movie]
+            case "audio": return [effect]
             case "film": return [.save(directory.appendingPathComponent("owner-v2-film.mp4"))]
-            case "references", "shotlist", "prerender", "take", "reopen": return []
-            default: throw Failure("Unknown Core film section")
+            case "references", "shotlist", "prerender", "take", "alignment", "cover", "reopen": return []
+            default: throw Failure("Unknown owner film section")
             }
         case "performanceroles":
             let directory = base.appendingPathComponent("scale-\(scale)-performance-roles")
@@ -132,24 +135,13 @@ final class FileDialogTests: XCTestCase {
             return [.open(directory.appendingPathComponent("role-source.wav")), .cancel,
                     .open(directory.appendingPathComponent("startup/Stage.png")), movie, movie, movie,
                     .cancel, movie, .cancel, movie]
-        case "private-audio", "filmreview", "performance":
-            let isPrivate = fixture.scenario == "private-audio"
-            let suffix = fixture.scenario == "performance" ? "-performance" : ""
-            let directory = isPrivate ? base : base.appendingPathComponent("scale-\(scale)-owner-v2-musicvideo" + suffix)
-            let startup = isPrivate ? directory : directory.appendingPathComponent("startup")
-            let movie = Step.open(directory.appendingPathComponent(isPrivate ? "private-song-moving-source.mov" : "Moving shapes with tone.mov"))
-            var steps: [Step]
-            if isPrivate {
-                steps = [.open(try XCTUnwrap(fixture.track))]
-                if let lyrics = fixture.lyrics { steps.append(.open(lyrics)) }
-            } else {
-                steps = [.save(startup.appendingPathComponent("Native Music Video.ngv")), .open(directory.appendingPathComponent("owner-song.wav"))]
-            }
-            // private-audio sketches and imports both shots; filmreview and performance are mixed owner flows like frames.
-            steps += [.cancel, .open(startup.appendingPathComponent("Stage.png")), movie]
-            if isPrivate { steps += [movie, movie, .cancel, movie] }
-            steps += [.cancel, movie]
-            return steps + [effect, .save(directory.appendingPathComponent("owner-v2-film.mp4"))]
+        case "private-audio":
+            let movie = Step.open(base.appendingPathComponent("private-song-moving-source.mov"))
+            var steps: [Step] = [.open(try XCTUnwrap(fixture.track))]
+            if let lyrics = fixture.lyrics { steps.append(.open(lyrics)) }
+            // The private film sketches and imports both shots.
+            steps += [.cancel, .open(base.appendingPathComponent("Stage.png")), movie, movie, movie, .cancel, movie, .cancel, movie]
+            return steps + [effect, .save(base.appendingPathComponent("owner-v2-film.mp4"))]
         case "appnle":
             let directory = base.appendingPathComponent("app-nle-owner-\(scale)")
             let original = directory.appendingPathComponent("Original portrait.ngv"), copy = directory.appendingPathComponent("Independent copy.ngv")

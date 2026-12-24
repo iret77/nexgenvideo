@@ -5,13 +5,15 @@ from collections import Counter
 from fractions import Fraction
 
 
-def validate(row, directory, evidence_file, sha256_string):
+def validate(row, directory, evidence_file, sha256_string, prepared_upload=None):
+    """The alignment receipts against the take's uploaded timing phrase: its native record, or the upload of a take
+    prepared without a click, whose native approval its own section proves."""
     proof = row.get("performanceAlignment", {})
     interactions = row.get("nativeEvidence", {}).get("interactions", [])
     states = {item.get("label"): item.get("evidence", {}) for item in interactions if item.get("kind") == "verified-state"}
     pointers = {item.get("id") for item in interactions if item.get("kind") == "pointer"}
     overall = states.get("native multi-shot performance alignment", {})
-    upload = states.get("real performance timing audio uploaded", {})
+    upload = prepared_upload if prepared_upload is not None else states.get("real performance timing audio uploaded", {})
     exact = [item.get("evidence") for item in interactions
              if item.get("kind") == "verified-state" and item.get("label") == "native exact performance alignment"]
     try:
@@ -26,7 +28,8 @@ def validate(row, directory, evidence_file, sha256_string):
             or len({item["receiptSHA256"] for item in receipts}) != 4
             or not {"performance.alignment.play", "performance.alignment.observe", "performance.alignment.confirm",
                 "performance.alignment.close", *("performance.alignment.open." + value for value in ids)}.issubset(pointers)
-            or upload.get("shotID") != overall["generatedShotID"] or upload.get("nativeBatchApproved") is not True
+            or upload.get("shotID") != overall["generatedShotID"]
+            or (prepared_upload is None and upload.get("nativeBatchApproved") is not True)
             or not sha256_string(upload.get("audioSHA256")) or upload.get("byteCount", 0) <= 44 or not upload.get("modeID")
             or any(type(proof.get(key)) is not int or proof[key] != overall.get(key)
                    for key in ("sourceStartSample", "sourceEndSample", "sampleRate"))

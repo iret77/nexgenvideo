@@ -25,13 +25,14 @@ enum OwnerFlowData {
     }
 
     enum Step: String, CaseIterable, Sendable {
-        case storyboard, shotPlanning, references, shotList, sanity, frames, renderReview, take, render, filmReview
+        case storyboard, shotPlanning, audio, references, shotList, sanity, frames, renderReview, take, alignment, render, filmReview
 
-        /// The phase this step's data belongs to; `advance` approves it after the step. The take is part of Render, and
-        /// film review follows the approved Render.
+        /// The phase this step's data belongs to; `advance` approves it after the step. The effect audio is inserted
+        /// between Shot Planning and the Bible, the take and its performance alignment are part of Render, and film review
+        /// follows the approved Render.
         var phase: String? {
             switch self {
-            case .take, .filmReview: nil
+            case .audio, .take, .alignment, .filmReview: nil
             case .storyboard: "storyboard"
             case .shotPlanning: "shot_planning"
             case .references: "bible"
@@ -40,6 +41,16 @@ enum OwnerFlowData {
             case .frames: "frames"
             case .renderReview: "render_review"
             case .render: "render"
+            }
+        }
+
+        /// Whether the variant has this step: only a Music Video adds an effect audio layer, and only the performance
+        /// aligns its timing phrase.
+        func applies(to variant: Variant) -> Bool {
+            switch self {
+            case .audio: variant.isMusicvideo
+            case .alignment: variant.timingAudio
+            default: true
             }
         }
     }
@@ -79,6 +90,10 @@ enum OwnerFlowData {
         var generatedShot: PipelineProductionPlanWriter.ShotProposal?
         var takeID: String?
         var rangeID: String?
+        /// The timing phrase the performance take uploaded with its request.
+        var timingAudio: GeneratedTake.TimingAudio?
+        /// The effect audio layer a Music Video inserts before its Bible.
+        var additionalAudio: ProductionV2AudioAcceptance.Selection?
         /// The generated shot's sketches come from the native sketch pass of the Shot List section.
         var sketchesGeneratedShotNatively = false
     }
@@ -95,6 +110,7 @@ enum OwnerFlowData {
     }
 
     static func advance(_ step: Step, state: inout State, context: Context) async throws {
+        guard step.applies(to: state.variant) else { return }
         try await prepare(step, state: &state, context: context)
         guard let phase = step.phase else { return }
         try await ProductionPlanningAcceptanceFixture.approve(phase, in: context)
@@ -116,19 +132,22 @@ enum OwnerFlowData {
         case .shotPlanning:
             _ = try await writeShotPlanning(in: context, variant: state.variant)
             try await assignImportedSources(state.sourceVideo, in: context, skippingFirstShot: state.variant.generatesFirstShot)
+        case .audio:
+            state.additionalAudio = try await ProductionV2AudioAcceptance.insert(context: context)
         case .references:
             try await ProductionPlanningAcceptanceFixture.writeBible(in: context)
             if state.variant.generatesFirstShot {
                 let sheet = try await importedSheet(in: context)
                 try await writeTypedEntities(in: context, sheet: sheet)
             }
-            try await prepareReferences(in: context)
+            try await prepareReferences(in: context, additionalAudioPath: state.additionalAudio?.path)
             try await resolveObligations(in: context, includingLook: true)
         case .shotList:
             if state.variant.generatesFirstShot {
                 state.generatedShot = try await generatedShot(context: context, route: state.route, timingAudio: state.variant.timingAudio)
             }
-            try await writeShotList(in: context, variant: state.variant, generatedShot: state.generatedShot)
+            try await writeShotList(in: context, variant: state.variant, generatedShot: state.generatedShot,
+                additionalAudio: state.additionalAudio)
         case .sanity:
             try await runSanity(in: context)
         case .frames:
@@ -138,6 +157,8 @@ enum OwnerFlowData {
             _ = try await PipelineRenderReviewWriter.recordNativeReview(snapshot: review, findings: [], editor: context.editor)
         case .take:
             try await take(state: &state, context: context)
+        case .alignment:
+            try await alignPerformance(in: context)
         case .render:
             try await assemble(in: context)
         case .filmReview:

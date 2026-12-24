@@ -5,10 +5,16 @@ A migrated case runs only as its sections: each is its own entry, process, proje
 entries of its cases at 100 %, read from here, so a new section cannot be left out of it."""
 import re
 
-# Native order; each section starts from a project prepared without clicks up to its start.
+# Native order; each section starts from a project prepared without clicks up to its start. The performance film shares
+# the mixed Music Video's path up to its Bible, so it runs only the sections its timing phrase changes.
 SECTIONS = {
     'corefilmreview': ('startup', 'storyboard', 'shotplanning', 'references', 'shotlist', 'prerender', 'take', 'film', 'reopen'),
+    'filmreview': ('startup', 'storyboard', 'shotplanning', 'audio', 'references', 'shotlist', 'prerender', 'take', 'film',
+                   'cover', 'reopen'),
+    'performance': ('shotlist', 'prerender', 'take', 'alignment', 'film', 'reopen'),
 }
+# The prepared variant and evidence directory name of each sectioned case.
+VARIANTS = {'corefilmreview': 'core', 'filmreview': 'mixed', 'performance': 'performance'}
 IMAGE_GATE_CASES = ('planning', 'frames', 'filmreview', 'corefilmreview', 'performance')
 ENTRY_ID = re.compile(r'([a-z]+)(?:\.([a-z]+))?-(100|125|150)')
 

@@ -66,8 +66,13 @@ class RequalificationTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.root = Path(self.directory.name)
+        self.use(ENTRY)
+
+    def use(self, entry):
+        """An origin run whose single lane planned `entry`."""
+        self.entry = entry
         self.github = FakeGitHub()
-        self.plan = {'lanes': [{'lane': 1, 'entries': [ENTRY]}], 'matrix': {'include': [ENTRY]}, 'batch': False}
+        self.plan = {'lanes': [{'lane': 1, 'entries': [entry]}], 'matrix': {'include': [entry]}, 'batch': False}
         plan_bytes = json.dumps(self.plan).encode()
         self.identity = {'schema': 'nexgenvideo/native-input/1', 'sourceSHA': HEAD, 'runtimeRunID': ORIGIN,
                          'runtimeArtifactName': 'workspace-ui-app', 'runtimeReceiptsArtifactID': 5,
@@ -89,30 +94,31 @@ class RequalificationTests(unittest.TestCase):
                 import shutil
                 shutil.rmtree(path)
         evidence.mkdir()
-        rows = log_events if log_events is not None else [{'event': 'started', 'case': 'frames', 'scale': 1.0},
-                                                          {'event': 'completed', 'case': 'frames', 'scale': 1.0}]
+        case, entry_id, section = self.entry['case'], self.entry['id'], self.entry.get('section')
+        rows = log_events if log_events is not None else [{'event': 'started', 'case': case, 'scale': 1.0},
+                                                          {'event': 'completed', 'case': case, 'scale': 1.0}]
         (evidence / 'scale-100.log').write_text('\n'.join(json.dumps(row) for row in rows) + '\n')
         (evidence / 'case-result.json').write_text(json.dumps({
-            'schema': 'nexgenvideo/native-case/1', 'case': 'frames', 'scale': 1.0, 'identity': identity or self.identity,
+            'schema': 'nexgenvideo/native-case/1', 'case': case, 'scale': 1.0, 'identity': identity or self.identity,
             'completed': False, 'exitCode': app_exit, 'events': rows if events is None else events, 'processID': 7,
-            **(result_fields or {})}))
+            **({'section': section} if section else {}), **(result_fields or {})}))
         for path, data in (extra or {}).items():
             (evidence / path).parent.mkdir(parents=True, exist_ok=True)
             (evidence / path).write_text(data)
         identity_file = self.root / 'identity.json'
         identity_file.write_text(json.dumps(identity or self.identity))
         with mock.patch.dict(os.environ, GITHUB_RUN_ID=str(ORIGIN), GITHUB_RUN_ATTEMPT=str(attempt)):
-            native.archive_evidence(evidence, identity_file, 'frames', 1.0, publication / 'frames-100')
-        manifest = publication / 'frames-100/evidence-manifest.json'
+            native.archive_evidence(evidence, identity_file, case, 1.0, publication / entry_id, section)
+        manifest = publication / entry_id / 'evidence-manifest.json'
         record = {'schema': 'nexgenvideo/native-lane/1', 'lane': 1, 'runID': ORIGIN, 'attempt': attempt,
                   'identitySHA256': hashlib.sha256(self.identity_bytes).hexdigest(),
                   'planSHA256': hashlib.sha256(self.plan_bytes).hexdigest(), 'entries': [
-            {'id': 'frames-100', 'case': 'frames', 'scale': 1.0, 'exitCode': driver_exit,
-             'manifestSHA256': native.sha(manifest)}]}
+            {'id': entry_id, 'case': case, 'scale': 1.0, 'exitCode': driver_exit,
+             'manifestSHA256': native.sha(manifest), **({'section': section} if section else {})}]}
         self.github.publish(name, zipped({
             'lane-result.json': json.dumps(record),
-            'frames-100/evidence.tar.gz': (publication / 'frames-100/evidence.tar.gz').read_bytes(),
-            'frames-100/evidence-manifest.json': manifest.read_bytes()}), **fields)
+            entry_id + '/evidence.tar.gz': (publication / entry_id / 'evidence.tar.gz').read_bytes(),
+            entry_id + '/evidence-manifest.json': manifest.read_bytes()}), **fields)
 
     def run_requalification(self, accept=True):
         with mock.patch('workspace_native_evidence.validate_case', return_value=(accept, [])), \
@@ -131,6 +137,21 @@ class RequalificationTests(unittest.TestCase):
                                                      'originAttempt': 1, 'originCommit': HEAD,
                                                      'validatorCommit': VALIDATORS})
         self.assertEqual(report['identity'], self.identity)
+
+    def test_a_section_entry_is_judged_by_the_validator_of_its_section(self):
+        self.use({'id': 'performance.film-100', 'case': 'performance', 'section': 'film', 'scale': 1.0})
+        self.lane()
+        with mock.patch('production_section_evidence.validate_section', return_value=(True, [])) as section, \
+                mock.patch('workspace_native_evidence.validate_case', return_value=(False, [])), \
+                mock.patch('workspace_native_case.validate_processes', return_value=True):
+            report = requalification.requalify(ORIGIN, self.root / 'out', self.github, VALIDATORS)
+        self.assertEqual(self.state(report), {'performance.film-100': True})
+        self.assertEqual(section.call_args.args[:2], ('performance', 'film'))
+        # Evidence recorded for another section of the same case stays red.
+        self.use({'id': 'performance.film-100', 'case': 'performance', 'section': 'film', 'scale': 1.0})
+        self.lane(result_fields={'section': 'take'})
+        with mock.patch('production_section_evidence.validate_section', return_value=(True, [])):
+            self.assertEqual(self.state(self.run_requalification()), {'performance.film-100': False})
 
     def test_the_new_validators_still_decide(self):
         self.lane()

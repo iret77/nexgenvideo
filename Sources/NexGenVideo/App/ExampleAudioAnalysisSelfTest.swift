@@ -539,8 +539,8 @@ enum ExampleAudioAnalysisSelfTest {
                 encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
                 try encoder.encode(flow.report()).write(to: configuration.reportDirectory.appendingPathComponent("hostflow.json"))
                 let originalSongSHA256 = audioFiles[0].entry.sha256
-                let owner = try await ProductionV2OwnerAcceptance.run(kind: .musicvideo,
-                    output: configuration.reportDirectory, continuing: flow, privateSongSHA256: originalSongSHA256)
+                let owner = try await ProductionV2OwnerAcceptance.run(output: configuration.reportDirectory, continuing: flow,
+                    privateSongSHA256: originalSongSHA256)
                 try encoder.encode(flow.report()).write(to: configuration.reportDirectory.appendingPathComponent("hostflow.json"))
                 let reopened = owner["reopened"] as? [String: Any]
                 let approvedPhases = reopened?["approvedPhases"] as? [String], phases = owner["phases"] as? [String]

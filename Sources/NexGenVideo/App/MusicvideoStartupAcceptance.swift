@@ -48,7 +48,8 @@ enum MusicvideoStartupAcceptance {
         pinsCurrentKnowledge: Bool = false,
         recordsPromptTechnique: Bool = true,
         beforeTreatmentApproval: (@MainActor (Context) async throws -> Void)? = nil,
-        directorStyle: String? = nil
+        directorStyle: String? = nil,
+        agentService: AgentService? = nil
     ) async throws -> Context {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("Current musicvideo \(UUID().uuidString).ngv")
         let root = try ProjectScaffold.initProject(home: home, name: projectName, mode: .section,
@@ -70,7 +71,7 @@ enum MusicvideoStartupAcceptance {
             }
             _ = try IntakeLedger.recordDecline(lyrics, dataRoot: root)
         }
-        let document = try await VideoProject.load(from: home)
+        let document = try await VideoProject.load(from: home, agentService: agentService)
         var ready = false
         defer { if !ready { document.close() } }
         _ = NSApplication.shared

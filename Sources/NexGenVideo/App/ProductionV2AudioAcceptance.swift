@@ -12,14 +12,67 @@ enum ProductionV2AudioAcceptance {
         let clip: Clip
     }
 
-    static func insert(context: ProductionPlanningAcceptanceFixture.Context,
-                       driver: ProductionVisualSourcesDriver) async throws -> Selection {
-        let editor = context.editor, window = driver.window, root = context.dataRoot
+    /// The effect audio the owner imports: its project path, file and digest.
+    struct Source: Sendable {
+        let path: String
+        let url: URL
+        let sha256: String
+    }
+
+    /// The level the owner types for the inserted effect.
+    static let volumeDB = -6.0
+
+    static func writeSource(dataRoot root: URL) async throws -> Source {
         let path = "bible/refs/native-effect.wav"
         _ = try ProjectLocalFile.ensureDirectory("bible/refs", dataRoot: root)
         let url = root.appendingPathComponent(path)
         try writeAudioFixture(to: url)
-        let hash = try await Task.detached { try FileDigest.sha256(of: url) }.value
+        return Source(path: path, url: url, sha256: try await Task.detached { try FileDigest.sha256(of: url) }.value)
+    }
+
+    /// The marked source range in frames: from half a second to one and a half seconds of the two-second effect.
+    static func sourceRange(fps: Int) -> (first: Int, end: Int, total: Int) { (fps / 2, fps * 3 / 2, fps * 2) }
+
+    /// The imported effect, inserted at film frame zero with its marked range and typed level, through the editor calls
+    /// the native import, Mark In and Out, Insert and the level field make.
+    static func insert(context: ProductionPlanningAcceptanceFixture.Context) async throws -> Selection {
+        let editor = context.editor
+        let source = try await writeSource(dataRoot: context.dataRoot)
+        let existing = Set(editor.mediaAssets.map(\.id))
+        await MediaImportFlow.importItems([source.url], into: nil, editor: editor)
+        let imported = editor.mediaAssets.filter { !existing.contains($0.id) }
+        guard imported.count == 1, let asset = imported.first, asset.type == .audio,
+              try await Task.detached(operation: { try FileDigest.sha256(of: asset.url) }).value == source.sha256 else {
+            throw GateBlocked("The effect import did not add exactly one audio source with the written bytes.")
+        }
+        editor.setWorkspaceFocus(.edit)
+        editor.seekToFrame(0)
+        editor.selectMediaAsset(asset)
+        let range = sourceRange(fps: editor.timeline.fps)
+        editor.sourcePreviewStates[asset.id, default: SourcePreviewState()].inSeconds = frameToSeconds(frame: range.first, fps: editor.timeline.fps)
+        editor.sourcePreviewStates[asset.id, default: SourcePreviewState()].outSeconds = frameToSeconds(frame: range.end, fps: editor.timeline.fps)
+        let before = Set(editor.timeline.tracks.flatMap(\.clips).map(\.id))
+        if let reason = editor.sourceEditUnavailableReason(for: asset) { throw GateBlocked("The effect cannot be inserted: \(reason)") }
+        guard editor.editSource(asset, operation: .insert),
+              let track = editor.timeline.tracks.first(where: { $0.type == .audio && $0.clips.contains { !before.contains($0.id) && $0.mediaRef == asset.id } }),
+              let clip = track.clips.first(where: { !before.contains($0.id) && $0.mediaRef == asset.id }),
+              clip.startFrame == 0, clip.trimStartFrame == range.first, clip.durationFrames == range.end - range.first else {
+            throw GateBlocked("The effect insert differs from the marked source range or film position.")
+        }
+        editor.commitVolume(clipId: clip.id, valueDb: volumeDB)
+        guard let final = editor.timeline.tracks.flatMap(\.clips).first(where: { $0.id == clip.id }),
+              abs(final.volume - pow(10.0, volumeDB / 20.0)) < 0.000001 else {
+            throw GateBlocked("The effect level was not committed.")
+        }
+        editor.setWorkspaceFocus(.production)
+        return .init(path: source.path, sha256: source.sha256, mediaID: asset.id, trackID: track.id, clip: final)
+    }
+
+    static func insert(context: ProductionPlanningAcceptanceFixture.Context,
+                       driver: ProductionVisualSourcesDriver) async throws -> Selection {
+        let editor = context.editor, window = driver.window
+        let source = try await writeSource(dataRoot: context.dataRoot)
+        let path = source.path, url = source.url, hash = source.sha256
         let existing = Set(editor.mediaAssets.map(\.id))
         try await driver.click("editor.workspace.media", in: window, enabled: false)
         try await driver.wait("audio import workspace") { editor.workspaceFocus == .media }
@@ -48,7 +101,7 @@ enum ProductionV2AudioAcceptance {
         try await revealTile(asset.id, editor: editor, driver: driver)
         try await driver.click("media.asset." + asset.id, in: window)
         try await driver.wait("actual audio source range controls") { driver.state("source.insert." + asset.id, in: window) == true }
-        let total = editor.timeline.fps * 2, first = editor.timeline.fps / 2, end = editor.timeline.fps * 3 / 2
+        let (first, end, total) = sourceRange(fps: editor.timeline.fps)
         for (frame, mark) in [(first, "in"), (end, "out")] {
             try await driver.click("preview.scrubber", in: window,
                 fraction: .init(x: (Double(frame) + 0.5) / Double(total), y: 0.5))
@@ -76,8 +129,8 @@ enum ProductionV2AudioAcceptance {
         try await driver.wait("audio clip inspected in Postproduction") {
             editor.selectedClipIds == [clip.id] && editor.inspectedObject == .clip(clip.id)
         }
-        try await driver.fill("editing.audio.volume", value: "-6.0", in: window, requireFocusExit: true)
-        let expectedVolume = pow(10.0, -6.0 / 20.0)
+        try await driver.fill("editing.audio.volume", value: String(format: "%.1f", volumeDB), in: window, requireFocusExit: true)
+        let expectedVolume = pow(10.0, volumeDB / 20.0)
         try await driver.wait("typed audio level committed") {
             guard let value = editor.timeline.tracks.flatMap(\.clips).first(where: { $0.id == clip.id }) else { return false }
             return abs(value.volume - expectedVolume) < 0.000001
