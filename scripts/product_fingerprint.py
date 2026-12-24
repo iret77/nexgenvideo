@@ -31,7 +31,7 @@ PRODUCT_DRIVERS = frozenset({
     'Sources/NexGenVideo/App/GenericNLEAcceptance.swift',
     'Sources/NexGenVideo/App/MusicvideoHostFlowAcceptance.swift',
     'Sources/NexGenVideo/App/ProductionPackRecoveryAcceptance.swift',
-    'Sources/NexGenVideo/App/ProductionPlanningAcceptanceFixture.swift',
+    'Sources/NexGenVideo/App/ProductionPlanningDiagnosticAcceptance.swift',
     'Sources/NexGenVideo/App/SettingsOwnerAcceptance.swift',
     'Sources/NexGenVideo/App/SmartSearchOwnerAcceptance.swift',
     'Sources/NexGenVideo/App/WorkspaceUIAcceptance.swift',

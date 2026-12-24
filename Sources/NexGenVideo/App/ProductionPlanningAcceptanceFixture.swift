@@ -5,17 +5,10 @@ import NexGenEngine
 
 @MainActor
 enum ProductionPlanningAcceptanceFixture {
-    private static var diagnosticTestName: String?
-
-    static func beginDiagnostic(_ test: String) {
-        guard ProcessInfo.processInfo.environment["NGV_RENDER_REVIEW_TEST_DIAGNOSTIC"] == "1" else { return }
-        diagnosticTestName = test
-        diagnosticStage("method.enter")
-    }
-
-    static func endDiagnostic() {
-        diagnosticStage("method.exit")
-        diagnosticTestName = nil
+    static func beginDiagnostic(_ test: String) { ProductionPlanningDiagnosticAcceptance.begin(test) }
+    static func endDiagnostic() { ProductionPlanningDiagnosticAcceptance.end() }
+    static func diagnosticStage(_ stage: String, error: (any Swift.Error)? = nil) {
+        ProductionPlanningDiagnosticAcceptance.stage(stage, error: error)
     }
 
     private final class ModalSighting: @unchecked Sendable { var title: String? }
@@ -30,21 +23,6 @@ enum ProductionPlanningAcceptanceFixture {
         guard sighting.title == nil else {
             throw GateBlocked("Starting the production workflow ran a modal on the main queue: \(sighting.title ?? "")")
         }
-    }
-
-    static func diagnosticStage(_ stage: String, error: (any Swift.Error)? = nil) {
-        guard let test = diagnosticTestName else { return }
-        var fields: [String: Any] = ["test": test, "stage": stage,
-            "pid": ProcessInfo.processInfo.processIdentifier, "uptime": ProcessInfo.processInfo.systemUptime]
-        if let error {
-            let native = error as NSError
-            fields["errorType"] = String(reflecting: type(of: error))
-            fields["errorDomain"] = native.domain
-            fields["errorCode"] = native.code
-        }
-        guard let data = try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys]),
-              let text = String(data: data, encoding: .utf8) else { return }
-        FileHandle.standardError.write(Data(("[render-review-test-stage] " + text + "\n").utf8))
     }
 
     static let projectName = "Light and shadow"

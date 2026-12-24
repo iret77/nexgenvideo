@@ -141,8 +141,12 @@ enum OwnerFlowData {
 
     // MARK: - Shot Planning
 
+    /// The first shot of a generating flow shows the typed performer its Shot List places; nothing else recurs.
     static func continuity(_ shots: [ShotPlanningDraftV1.ShotIntent], variant: Variant) -> [ContinuityRowV1] {
-        ProductionPlanningAcceptanceFixture.emptyContinuity(shots)
+        shots.enumerated().map { index, shot in
+            .init(targetID: shot.shotID, shows: variant.generatesFirstShot && index == 0
+                ? [.init(kind: .character, entityID: ProductionBibleEntityAcceptance.performerID)] : [])
+        }
     }
 
     @discardableResult
