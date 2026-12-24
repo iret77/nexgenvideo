@@ -13,7 +13,7 @@ struct HostWorkflowKey: Codable, Equatable, Sendable {
         contractID == "musicvideo.pipeline.v2" || contractID == "core.production.v2"
     }
 
-    static let musicvideoV2Version = "0.7.2"
+    static let musicvideoV2Version = "0.7.3"
     /// Published before sketches required the approved Bible. Its projects open, and the host Bible gate still applies.
     static let supersededMusicvideoV2Version = "0.6.0"
     static let musicvideoV2Schema = "musicvideo/3.0.0"
