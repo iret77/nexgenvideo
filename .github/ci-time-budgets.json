@@ -7,7 +7,6 @@
       "budgetMinutes": 15,
       "jobs": [
         "Light Checks",
-        "Flow data scope",
         "Flow Data"
       ],
       "baselines": {

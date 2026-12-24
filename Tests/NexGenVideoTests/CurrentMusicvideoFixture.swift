@@ -254,9 +254,10 @@ enum CurrentMusicvideoFixture {
         return analysis
     }
 
+    /// The shared app startup with the seeded analysis and the linked pack of this test target.
     @MainActor
     static func makeScript(
-        seedAnalysis: (URL) throws -> Void = { _ = try CurrentMusicvideoFixture.seedAnalysis(dataRoot: $0, readableTrack: true) },
+        seedAnalysis: @escaping @MainActor (URL) throws -> Void = { _ = try CurrentMusicvideoFixture.seedAnalysis(dataRoot: $0, readableTrack: true) },
         finalResolution: VideoResolution = .res1080p,
         stopBeforeBrief: Bool = false,
         beforeDesignWrite: (@MainActor (ProductionPlanningAcceptanceFixture.Context) async throws -> Void)? = nil,
@@ -265,70 +266,10 @@ enum CurrentMusicvideoFixture {
         presentation: ProductionPlanningAcceptanceFixture.Presentation = .nativeWindow,
         pinsCurrentKnowledge: Bool = false
     ) async throws -> ProductionPlanningAcceptanceFixture.Context {
-        let home = FileManager.default.temporaryDirectory.appendingPathComponent("Current musicvideo \(UUID().uuidString).ngv")
-        let root = try ProjectScaffold.initProject(home: home, name: "demo", mode: .section,
-            extraDirs: ["audio", "lyrics", "analysis"])
-        if pinsCurrentKnowledge { try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: root) }
-        try Fixtures.prepareProjectPackage(at: home)
-        try activate(at: home)
-        try seedAnalysis(root)
-        let document = try await VideoProject.load(from: home)
-        var ready = false
-        defer { if !ready { document.close() } }
-        _ = NSApplication.shared
-        if presentation == .nativeWindow { document.makeWindowControllers() }
-        else { document.prepareEditorSession(presentation: .editorSession) }
-        await document.generationRestorationTask?.value
-        let editor = document.editorViewModel
-        let working = try #require(editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) })
-        let context = ProductionPlanningAcceptanceFixture.Context(document: document, packageURL: home,
-            dataRoot: working, executor: makeExecutor(editor), presentation: presentation)
-        try await ProductionPlanningAcceptanceFixture.approve("project_init", in: context)
-        try await ProductionPlanningAcceptanceFixture.run("write_analysis_interpretation", args: [
-            "tempo_multiplier": 1.0,
-            "section_labels": [["index": 0, "label": "intro", "confidence": 1.0],
-                ["index": 1, "label": "verse", "confidence": 1.0]],
-            "anomalies": [], "overall_character": "A measured opening followed by a verse.",
-        ], in: context)
-        try await ProductionPlanningAcceptanceFixture.approve("analysis", in: context)
-        try PipelineStorySourceWriter.confirmGreenfield(editor: editor)
-        let manifest = try #require(HardStepManifest.load(pack: MusicvideoPack()))
-        for step in manifest.steps(for: "brief") where step.kind != .script {
-            try IntakeLedger.recordDecline(step, dataRoot: working)
-        }
-        editor.agentService.abandonDialog()
-        editor.pipelineAgentHarness.reset()
-        await editor.refreshEngineState()
-        if stopBeforeBrief { ready = true; return context }
-        try await ProductionPlanningAcceptanceFixture.run("record_affect", args: [
-            "detected": [["tag": "meditative", "weight": 1.0]], "basis": "inferred",
-            "rationale": "Deterministic test interpretation of the measured track.",
-        ], in: context)
-        // The project resolution is the Brief's only source: set it the way Project Settings does, then let the
-        // host bind final_resolution.
-        let preset: QualityPreset = finalResolution == .res720p ? .hd720 : .fullHD
-        let size = preset.resolution(currentWidth: editor.timeline.width, currentHeight: editor.timeline.height)
-        editor.applyTimelineSettings(fps: editor.timeline.fps, width: size.width, height: size.height)
-        try await ProductionPlanningAcceptanceFixture.run("write_brief", args: [
-            "mission": "single_release", "target_platform": "YouTube", "aspect_ratio": "16:9",
-            "project_mode": "section", "concept_type": "abstract", "visual_medium": "live_action_realistic",
-            "figures": "none", "lyrics_integration": "metaphorical",
-        ], in: context)
-        try await ProductionPlanningAcceptanceFixture.approve("brief", in: context)
-        let reference = "production_design/refs/lighting.png"
-        _ = try ProjectLocalFile.ensureDirectory("production_design/refs", dataRoot: working)
-        try FullflowAcceptanceFixture.writeReference(to: working.appendingPathComponent(reference))
-        try await beforeDesignWrite?(context)
-        let anchor = try await lightingAnchor?(context) ?? ""
-        try await ProductionPlanningAcceptanceFixture.run("write_production_design", args: [
-            "visual_medium": "live_action_realistic", "visual_medium_notes": "",
-            "refs": [["path": reference, "note": "A quiet, clearly lit composition."]],
-            "color_script": [], "lighting_anchor": anchor,
-        ], in: context)
-        try await ProductionPlanningAcceptanceFixture.approve("production_design", in: context)
-        try await ProductionPlanningAcceptanceFixture.writeTreatmentAndScript(in: context)
-        ready = true
-        return context
+        try await MusicvideoStartupAcceptance.makeScript(analysis: .seeded(seedAnalysis),
+            activate: { try CurrentMusicvideoFixture.activate(at: $0) }, finalResolution: finalResolution,
+            stopBeforeBrief: stopBeforeBrief, beforeDesignWrite: beforeDesignWrite, lightingAnchor: lightingAnchor,
+            makeExecutor: makeExecutor, presentation: presentation, pinsCurrentKnowledge: pinsCurrentKnowledge)
     }
     @MainActor
     static func makeStoryboard() async throws -> ProductionPlanningAcceptanceFixture.Context {
