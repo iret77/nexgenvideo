@@ -2,6 +2,17 @@ import Foundation
 import NexGenEngine
 
 enum PipelineProductionAssetEvidence {
+    static let stagedPathHint = "Bind the exact path that copy_project_file returned in `to`."
+
+    static func requireStagedImage(_ path: String, dataRoot: URL) throws {
+        do {
+            _ = try FrameRasterizer.loadImage(at: ProjectLocalFile.resolve(path, dataRoot: dataRoot))
+        } catch let error as ProjectLocalFileError {
+            guard case .missingOrNonRegularFile = error else { throw error }
+            throw GateBlocked(error.localizedDescription + " " + stagedPathHint)
+        }
+    }
+
     private struct SpatialAdoption: Decodable {
         let schema: String
         let id: UUID
@@ -137,7 +148,7 @@ enum PipelineProductionAssetEvidence {
             throw GateBlocked("Production Design must preserve this project's approved Brief and unique references.")
         }
         for path in design.refs.map(\.path) + (design.lightingAnchor.isEmpty ? [] : [design.lightingAnchor]) {
-            _ = try FrameRasterizer.loadImage(at: ProjectLocalFile.resolve(path, dataRoot: dataRoot))
+            try requireStagedImage(path, dataRoot: dataRoot)
         }
         _ = try ProductionStyleStoreV1.load(dataRoot: dataRoot)
         try PipelineSpatialSceneAuthority.requireCurrent(dataRoot: dataRoot)
