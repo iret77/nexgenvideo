@@ -41,8 +41,9 @@ enum ProductionV2AudioAcceptance {
         let existing = Set(editor.mediaAssets.map(\.id))
         await MediaImportFlow.importItems([source.url], into: nil, editor: editor)
         let imported = editor.mediaAssets.filter { !existing.contains($0.id) }
-        guard imported.count == 1, let asset = imported.first, asset.type == .audio,
-              try await Task.detached(operation: { try FileDigest.sha256(of: asset.url) }).value == source.sha256 else {
+        let importedURL = imported.first?.url
+        guard imported.count == 1, let asset = imported.first, asset.type == .audio, let importedURL,
+              try await Task.detached(operation: { try FileDigest.sha256(of: importedURL) }).value == source.sha256 else {
             throw GateBlocked("The effect import did not add exactly one audio source with the written bytes.")
         }
         editor.setWorkspaceFocus(.edit)
