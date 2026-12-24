@@ -47,6 +47,10 @@ on:
         required: false
         type: string
         default: ''
+      requalify_run_id:
+        description: Judge this earlier run's native evidence with this commit's validators; runs nothing else
+        type: string
+        default: ''
   workflow_call:
     inputs:
       packaging_producer_source_sha:
@@ -89,6 +93,9 @@ on:
         required: false
         type: string
         default: ''
+      requalify_run_id:
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -107,6 +114,7 @@ env:
 
 jobs:
   source:
+    if: inputs.requalify_run_id == ''
     runs-on: macrunner
     timeout-minutes: 5
     outputs:
@@ -613,4 +621,39 @@ jobs:
             ${{ runner.temp }}/native-qualification/result.json
             ${{ runner.temp }}/native-qualification/product-fingerprint.json
           if-no-files-found: error
+          retention-days: 14
+
+  requalification:
+    # Only the evidence is judged again: the origin run's app and driver produced it, this commit's validators decide.
+    if: inputs.requalify_run_id != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.13'
+      - name: Prepare the typed Bible parser
+        run: python3 -m pip install --quiet PyYAML==6.0.3
+      - name: Judge the origin run's retained evidence with this commit's validators
+        env:
+          NGV_ORIGIN_RUN: ${{ inputs.requalify_run_id }}
+        run: python3 scripts/native_requalification.py --origin-run "$NGV_ORIGIN_RUN" --output "$RUNNER_TEMP/native-qualification"
+      - name: Record the product fingerprint of the origin commit
+        if: ${{ !cancelled() }}
+        run: |
+          result="$RUNNER_TEMP/native-qualification/result.json"
+          test -f "$result" || exit 0
+          origin="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["requalification"]["originCommit"])' "$result")"
+          python3 scripts/product_fingerprint.py record --commit "$origin" --output "$RUNNER_TEMP/native-qualification/product-fingerprint.json"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: native-qualification-a${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/native-qualification/result.json
+            ${{ runner.temp }}/native-qualification/product-fingerprint.json
+          if-no-files-found: ignore
           retention-days: 14
