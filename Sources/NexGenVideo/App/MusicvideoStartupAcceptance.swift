@@ -61,6 +61,11 @@ enum MusicvideoStartupAcceptance {
             try seed(root)
         case .measured(let seconds, _):
             try FullflowAcceptanceFixture.writeTone(to: root.appendingPathComponent("audio/song.wav"), duration: seconds)
+            // The synthetic track has no words: the optional Lyrics step is skipped, as Continue does natively.
+            guard let lyrics = try hardSteps().steps(for: "project_init").first(where: { $0.kind == .lyrics }) else {
+                throw GateBlocked("The Music Video pack has no Lyrics step before Project Init.")
+            }
+            _ = try IntakeLedger.recordDecline(lyrics, dataRoot: root)
         }
         let document = try await VideoProject.load(from: home)
         var ready = false
@@ -79,16 +84,15 @@ enum MusicvideoStartupAcceptance {
         if case .measured(_, let configure) = analysis {
             try await measure(in: context, configure: configure)
         }
+        let labels = try sectionLabels(dataRoot: working)
         try await ProductionPlanningAcceptanceFixture.run("write_analysis_interpretation", args: [
-            "tempo_multiplier": 1.0, "section_labels": try sectionLabels(dataRoot: working),
-            "anomalies": [], "overall_character": "A measured opening followed by a verse.",
+            "tempo_multiplier": 1.0, "section_labels": labels,
+            "anomalies": [], "overall_character": labels.count > 1
+                ? "A measured opening followed by a verse." : "A single measured section.",
         ], in: context)
         try await ProductionPlanningAcceptanceFixture.approve("analysis", in: context)
         try PipelineStorySourceWriter.confirmGreenfield(editor: editor)
-        guard let pack = PackCatalog.pack(named: "musicvideo"), let manifest = HardStepManifest.load(pack: pack) else {
-            throw GateBlocked("The Music Video pack has no hard-step manifest.")
-        }
-        for step in manifest.steps(for: "brief") where step.kind != .script {
+        for step in try hardSteps().steps(for: "brief") where step.kind != .script {
             _ = try IntakeLedger.recordDecline(step, dataRoot: working)
         }
         editor.agentService.abandonDialog()
@@ -124,6 +128,13 @@ enum MusicvideoStartupAcceptance {
         try await ProductionPlanningAcceptanceFixture.writeTreatmentAndScript(in: context)
         ready = true
         return context
+    }
+
+    private static func hardSteps() throws -> HardStepManifest {
+        guard let pack = PackCatalog.pack(named: "musicvideo"), let manifest = HardStepManifest.load(pack: pack) else {
+            throw GateBlocked("The Music Video pack has no hard-step manifest.")
+        }
+        return manifest
     }
 
     /// Runs the pack's analysis phase through the host phase coordinator, as the native analysis action does.
