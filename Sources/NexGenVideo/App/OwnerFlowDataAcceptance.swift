@@ -188,23 +188,26 @@ enum OwnerFlowData {
 
     // MARK: - References
 
-    /// The typed entities a generating flow adds to its Bible; `sheet` is the project image their sheets use.
+    /// The typed entities a generating flow adds to its Bible, each with its own sheet. Only the performer is required:
+    /// ensemble and prop sheets need generated provenance, which only the native image route records.
     static func typedEntities(adding sheets: [String: String], to original: Bible) throws -> Bible {
         let performerID = ProductionBibleEntityAcceptance.performerID
         let ensembleID = ProductionBibleEntityAcceptance.ensembleID, propID = ProductionBibleEntityAcceptance.propID
-        guard let performer = sheets[performerID], let ensemble = sheets[ensembleID], let prop = sheets[propID] else {
-            throw GateBlocked("Every typed entity needs its own sheet.")
-        }
+        guard let performer = sheets[performerID] else { throw GateBlocked("The typed performer needs its own sheet.") }
         var candidate = original
         candidate.characters.append(try .init(id: performerID, name: "Reference performer",
             visualPrompt: "Controlled geometric stand-in for typed reference navigation, not a human identity-quality claim.",
             attributes: ["fixture": "geometric stand-in"], referenceImages: [performer], sheets: ["front": performer]))
-        candidate.ensembles.append(try Ensemble(id: ensembleID, name: "Reference ensemble",
-            visualPrompt: "Two controlled geometric stand-ins sharing the same reference palette.", memberCount: 2,
-            membersDescription: "Two explicit fixture members.", referenceImages: [ensemble], sheets: ["group_wide": ensemble]))
-        candidate.props.append(try Prop(id: propID, name: "Reference prop",
-            visualPrompt: "Controlled geometric reference prop for typed source navigation.",
-            referenceImages: [prop], sheets: ["front": prop]))
+        if let ensemble = sheets[ensembleID] {
+            candidate.ensembles.append(try Ensemble(id: ensembleID, name: "Reference ensemble",
+                visualPrompt: "Two controlled geometric stand-ins sharing the same reference palette.", memberCount: 2,
+                membersDescription: "Two explicit fixture members.", referenceImages: [ensemble], sheets: ["group_wide": ensemble]))
+        }
+        if let prop = sheets[propID] {
+            candidate.props.append(try Prop(id: propID, name: "Reference prop",
+                visualPrompt: "Controlled geometric reference prop for typed source navigation.",
+                referenceImages: [prop], sheets: ["front": prop]))
+        }
         return candidate
     }
 
@@ -227,13 +230,11 @@ enum OwnerFlowData {
         return original
     }
 
+    /// The confirmed identity image becomes the performer's sheet.
     static func writeTypedEntities(in context: Context, sheet original: String) async throws {
-        var sheets: [String: String] = [:]
-        for id in typedEntityIDs {
-            let path = try typedSheetPath(id, dataRoot: context.dataRoot)
-            try await ProductionPlanningAcceptanceFixture.run("copy_project_file", args: ["from": original, "to": path], in: context)
-            sheets[id] = path
-        }
+        let path = try typedSheetPath(ProductionBibleEntityAcceptance.performerID, dataRoot: context.dataRoot)
+        try await ProductionPlanningAcceptanceFixture.run("copy_project_file", args: ["from": original, "to": path], in: context)
+        let sheets = [ProductionBibleEntityAcceptance.performerID: path]
         guard let bible = try loadBible(dataRoot: context.dataRoot) else { throw GateBlocked("Write the Look before the typed entities.") }
         try await ProductionPlanningAcceptanceFixture.run("write_bible", args: ProductionBibleToolFixture.arguments(
             try typedEntities(adding: sheets, to: bible)), in: context)

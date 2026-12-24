@@ -22,20 +22,23 @@ struct OwnerFlowDataTests {
 
     private func chain(_ variant: OwnerFlowData.Variant) async throws {
         let route = try OwnerFlowData.Route()
-        let started = try await startup(variant, route: route)
-        defer { started.document.close() }
-        let context = Context(document: started.document, packageURL: started.packageURL, dataRoot: started.dataRoot,
-            executor: route.executor(editor: started.editor), presentation: .editorSession)
+        let (opened, startedAt) = try await startup(variant, route: route)
+        defer { opened.document.close() }
+        let context = Context(document: opened.document, packageURL: opened.packageURL, dataRoot: opened.dataRoot,
+            executor: route.executor(editor: opened.editor), presentation: .editorSession)
         #expect(context.document.windowControllers.isEmpty)
         let video = try await ProductionPlanningAcceptanceFixture.makeSourceVideo()
         defer { try? FileManager.default.removeItem(at: video) }
         var state = OwnerFlowData.State(variant: variant, route: route, sourceVideo: video)
         try await ProductionPlanningAcceptanceFixture.approve("script", in: context)
+        Self.recordDuration(variant, "startup", since: startedAt)
         for step in Self.steps(variant) {
+            let begin = ContinuousClock.now
             do { try await OwnerFlowData.advance(step, state: &state, context: context) } catch {
                 Issue.record("\(variant.rawValue) flow, step \(step.rawValue): \(error)")
                 throw error
             }
+            Self.recordDuration(variant, step.rawValue, since: begin)
         }
         let last = Self.steps(variant).last?.phase
         #expect(context.editor.projectState?.phases.first(where: { $0.phase == last })?.approved == true)
@@ -43,9 +46,17 @@ struct OwnerFlowDataTests {
         #expect(context.document.windowControllers.isEmpty)
     }
 
-    private func startup(_ variant: OwnerFlowData.Variant, route: OwnerFlowData.Route) async throws -> Context {
-        guard variant.isMusicvideo else { return try await ProductionPlanningAcceptanceFixture.makeScript(presentation: .editorSession) }
-        return try await CurrentMusicvideoFixture.makeScript(finalResolution: .res720p,
-            makeExecutor: { route.executor(editor: $0) }, presentation: .editorSession)
+    /// One line per step, so the native sections can be planned from measured preparation times.
+    static func recordDuration(_ variant: OwnerFlowData.Variant, _ step: String, since begin: ContinuousClock.Instant) {
+        let elapsed = ContinuousClock.now - begin
+        let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
+        print("[owner-flow-step] {\"variant\": \"\(variant.rawValue)\", \"step\": \"\(step)\", \"seconds\": \(String(format: "%.3f", seconds))}")
+    }
+
+    private func startup(_ variant: OwnerFlowData.Variant, route: OwnerFlowData.Route) async throws -> (context: Context, startedAt: ContinuousClock.Instant) {
+        let begin = ContinuousClock.now
+        guard variant.isMusicvideo else { return (try await ProductionPlanningAcceptanceFixture.makeScript(presentation: .editorSession), begin) }
+        return (try await CurrentMusicvideoFixture.makeScript(finalResolution: .res720p,
+            makeExecutor: { route.executor(editor: $0) }, presentation: .editorSession), begin)
     }
 }
