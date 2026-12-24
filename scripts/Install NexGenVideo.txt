@@ -1,4 +1,4 @@
-Install NexGenVideo 0.8.0 and Musicvideo 0.7.2
+Install NexGenVideo 0.8.0 and Musicvideo 0.7.3
 
 1. Drag NexGenVideo.app to Applications.
 2. Open NexGenVideo from Applications.
@@ -10,4 +10,4 @@ You can also open musicvideo.ngvpack directly after installing the app.
 If NexGenVideo asks to restart, restart before creating the new project.
 
 Existing projects keep their exact format-pack version. Installing Musicvideo
-0.7.2 does not upgrade or rewrite them.
+0.7.3 does not upgrade or rewrite them.
