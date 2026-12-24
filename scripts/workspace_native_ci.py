@@ -963,11 +963,11 @@ def summarize(artifacts, output, plan_file, identity_file, expected_identity_sha
         raise ValueError('Qualification source or validator input changed')
     if sha(plan_file) != identity.get('planSHA256'):
         raise ValueError('The expected case/scale plan changed')
-    expected = {(entry['case'], entry['scale']) for entry in plan['matrix']['include']}
+    expected = {entry['id'] for entry in plan['matrix']['include']}
     if plan['batch']:
-        expected.add(('generationbatch', 0))
+        expected.add('generationbatch')
     lanes = {item['lane']: item for item in plan.get('lanes', [])}
-    placed = [(row['case'], row['scale']) for item in lanes.values() for row in item['entries']]
+    placed = [row['id'] for item in lanes.values() for row in item['entries']]
     if plan.get('lanes') != assign_lanes(plan) or len(placed) != len(set(placed)) or set(placed) != expected:
         raise ValueError('The lane plan does not place every expected entry exactly once')
     latest = {}
