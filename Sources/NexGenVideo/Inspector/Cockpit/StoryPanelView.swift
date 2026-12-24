@@ -656,7 +656,8 @@ struct TreatmentSummaryView: View {
         DisclosureSection("Full treatment", probe: "treatment.full", isExpanded: Binding(
             get: { expandedVersion == data.version },
             set: { expandedVersion = $0 ? data.version : nil })) {
-            MarkdownDocumentView(text: data.bodyMarkdown, lead: summary.premise, report: data.review,
+            MarkdownDocumentView(text: data.bodyMarkdown, lead: summary.premise,
+                                 report: data.review ?? TreatmentReviewData(findings: [], sections: []),
                                  sections: materials.analysis?.sections ?? [], probePrefix: "treatment.document",
                                  stripsInternalMarkers: true)
         }

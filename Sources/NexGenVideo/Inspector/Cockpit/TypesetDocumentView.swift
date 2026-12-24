@@ -37,8 +37,8 @@ struct DocumentHeaderBlock<Trailing: View>: View {
     var subtitle: String? = nil
     /// A range without a measured section, shown as neutral text, e.g. from a Script header.
     var rangeText: String? = nil
-    /// Probe on the shown section label or range, with the text the acceptance reads.
-    var rangeProbe: (id: String, text: String)? = nil
+    /// Probe on the shown range of the first section, or on `rangeText`, reporting the rendered text.
+    var rangeProbe: String? = nil
     var showsTrailing = false
     @ViewBuilder var trailing: () -> Trailing
 
@@ -54,12 +54,8 @@ struct DocumentHeaderBlock<Trailing: View>: View {
                     if !sections.isEmpty {
                         VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
                             ForEach(sections) { section in
-                                StructureSectionLabel(section: section)
-                                    .background {
-                                        if let rangeProbe, section.id == sections.first?.id {
-                                            ReviewAcceptanceProbe(identifier: rangeProbe.id, state: nil, text: rangeProbe.text)
-                                        }
-                                    }
+                                StructureSectionLabel(section: section,
+                                                      rangeProbe: section.id == sections.first?.id ? rangeProbe : nil)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -69,7 +65,7 @@ struct DocumentHeaderBlock<Trailing: View>: View {
                             .foregroundStyle(AppTheme.Text.secondaryColor)
                             .monospacedDigit()
                             .background {
-                                if let rangeProbe { ReviewAcceptanceProbe(identifier: rangeProbe.id, state: nil, text: rangeProbe.text) }
+                                if let rangeProbe { ReviewAcceptanceProbe(identifier: rangeProbe, state: nil, text: rangeText) }
                             }
                         Spacer(minLength: AppTheme.Spacing.sm)
                     } else {
@@ -103,7 +99,7 @@ struct DocumentHeaderBlock<Trailing: View>: View {
 
 extension DocumentHeaderBlock where Trailing == EmptyView {
     init(kicker: String? = nil, sections: [AnalysisSurfaceData.Section] = [], title: String? = nil, subtitle: String? = nil,
-         rangeText: String? = nil, rangeProbe: (id: String, text: String)? = nil) {
+         rangeText: String? = nil, rangeProbe: String? = nil) {
         self.init(kicker: kicker, sections: sections, title: title, subtitle: subtitle, rangeText: rangeText,
                   rangeProbe: rangeProbe, showsTrailing: false) { EmptyView() }
     }
@@ -208,10 +204,12 @@ struct MarkdownDocumentView: View {
                            factSections: [String: AnalysisSurfaceData.Section]) -> some View {
         if let heading = TreatmentDocumentReader.headingText(block.source) {
             let time = report?.sections.first(where: { $0.blockID == block.id })
-            DocumentHeaderBlock(sections: headingSection.map { [$0] } ?? [],
-                                title: shown(Self.title(heading: heading, timed: headingSection != nil || time != nil)),
-                                rangeText: headingSection == nil ? time?.label : nil,
-                                rangeProbe: time.map { (id: probePrefix + ".time.\(block.id)", text: $0.label) })
+            // With a review report, a heading shows its song section only where the report proves it.
+            let section = report == nil || time != nil ? headingSection : nil
+            DocumentHeaderBlock(sections: section.map { [$0] } ?? [],
+                                title: shown(Self.title(heading: heading, timed: section != nil || time != nil)),
+                                rangeText: section == nil ? time?.label : nil,
+                                rangeProbe: time.map { _ in probePrefix + ".time.\(block.id)" })
                 .reviewAcceptanceProbe(probePrefix + ".block.\(block.id)", text: shown(block.source))
         } else {
             switch block.kind {

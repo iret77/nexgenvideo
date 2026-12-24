@@ -250,7 +250,7 @@ struct DesignScriptSummaryTests {
     @Test func aTimedHeadingKeepsItsTimeProbeOnTheShownRange() {
         let report = TreatmentReviewData(findings: [], sections: [.init(blockID: 1, label: "0:00–0:14 · Intro")])
         let measured = probes(MarkdownDocumentView(text: treatment, report: report, sections: sections, probePrefix: "doc"))
-        #expect(measured["doc.time.1"] == "0:00–0:14 · Intro")
+        #expect(measured["doc.time.1"] == "0:00.00 – 0:14.00", "The probe reports the rendered measured range")
         #expect(measured["doc.block.1"] == "## Intro (0:00–0:14)")
         #expect(measured["doc.time.3"] == nil)
         let unmeasured = probes(MarkdownDocumentView(text: treatment, report: report, probePrefix: "doc"))

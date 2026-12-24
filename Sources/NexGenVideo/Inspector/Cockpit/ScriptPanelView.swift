@@ -293,7 +293,7 @@ struct ScriptDocumentView: View {
                                         title: scene.title.trimmingCharacters(in: .whitespacesAndNewlines),
                                         subtitle: ScriptAdaptation.parse(scene.adaptation).setting,
                                         rangeText: sections.isEmpty ? review.sceneSpans[scene.id] : nil,
-                                        rangeProbe: review.sceneSpans[scene.id].map { (id: "script.document.range.\(scene.id)", text: $0) },
+                                        rangeProbe: "script.document.range.\(scene.id)",
                                         showsTrailing: true) {
                         Button("Edit scene…") { edit(scene) }
                             .buttonStyle(InlineActionButtonStyle()).disabled(!editable)
