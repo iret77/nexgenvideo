@@ -168,7 +168,7 @@ struct ScriptSummaryView: View {
                         .reviewAcceptanceProbe("script.scene.span.\(scene.id)", text: span)
                 }
             }
-            if let line = TreatmentDisplayText.firstSentence(scene.adaptation) {
+            if let line = ScriptSceneSpan.line(for: scene) {
                 Text(line)
                     .foregroundStyle(AppTheme.Text.secondaryColor)
                     .lineLimit(1)
@@ -181,7 +181,7 @@ struct ScriptSummaryView: View {
                                   isExpanded: Binding(get: { expandedScenes.contains(scene.id) },
                                                       set: { if $0 { expandedScenes.insert(scene.id) } else { expandedScenes.remove(scene.id) } })) {
                     VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-                        if TreatmentDisplayText.firstSentence(scene.adaptation) != TreatmentDisplayText.plain(scene.adaptation) {
+                        if !scene.adaptation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             ArtifactDocumentView(text: scene.adaptation, probePrefix: "script.scene.adaptation.\(scene.id)",
                                                  stripsInternalMarkers: true)
                         }

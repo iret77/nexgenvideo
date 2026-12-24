@@ -10,7 +10,7 @@ enum ProductionPlanningPresentation {
         let treatmentExcerpts: [String: [String]]
         let sourceExcerpts: [String: [String]]
         var analysis: AnalysisSurfaceData? = nil
-        /// Per scene ID, the song sections and m:ss range its Treatment beats cover, when every beat resolves.
+        /// Per scene ID, the song sections and m:ss range its Treatment beats cover, else its adaptation header.
         var sceneSpans: [String: String] = [:]
     }
 
@@ -44,13 +44,15 @@ enum ProductionPlanningPresentation {
             }
         }
         let analysis = TreatmentDocumentReader.verifiedAnalysis(dataRoot: dataRoot)?.analysis
+        let body = (try? Data(contentsOf: ProjectLocalFile.resolve(PipelineLayout.treatmentCurrentFile, dataRoot: dataRoot)))
+            .flatMap { try? Treatment.parsing(String(decoding: $0, as: UTF8.self)).bodyMarkdown }
         var sceneSpans: [String: String] = [:]
-        if let analysis, let raw = try? Data(contentsOf: ProjectLocalFile.resolve(PipelineLayout.treatmentCurrentFile, dataRoot: dataRoot)),
-           let body = try? Treatment.parsing(String(decoding: raw, as: UTF8.self)).bodyMarkdown {
-            for scene in value.scenes {
-                let excerpts = scene.events.flatMap { treatmentExcerpts[$0.id] ?? [] }
-                sceneSpans[scene.id] = ScriptSceneSpan.label(excerpts: excerpts, treatmentBody: body, sections: analysis.sections)
+        for scene in value.scenes {
+            let excerpts = scene.events.flatMap { treatmentExcerpts[$0.id] ?? [] }
+            let fromBeats = analysis.flatMap { analysis in
+                body.flatMap { ScriptSceneSpan.label(excerpts: excerpts, treatmentBody: $0, sections: analysis.sections) }
             }
+            sceneSpans[scene.id] = fromBeats ?? ScriptSceneSpan.headerLabel(scene.adaptation)
         }
         try fence.requireUnchanged()
         return ScriptReview(script: value, treatmentExcerpts: treatmentExcerpts, sourceExcerpts: sourceExcerpts,
@@ -126,6 +128,37 @@ enum ScriptSceneSpan {
         let names = first.index == last.index ? name(first) : "\(name(first)) – \(name(last))"
         return "\(names) · \(PackSurfaceFormat.mmss(first.start))–\(PackSurfaceFormat.mmss(last.end))"
     }
+
+    /// The range an adaptation names in its header sentence, "<Section>, <m:ss>–<m:ss>.".
+    static func headerLabel(_ adaptation: String) -> String? {
+        let text = adaptation.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let match = header?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let name = Range(match.range(at: 1), in: text), let start = Range(match.range(at: 2), in: text),
+              let end = Range(match.range(at: 3), in: text) else { return nil }
+        let section = TreatmentDisplayText.plain(String(text[name]))
+        guard !section.isEmpty else { return nil }
+        return "\(section) · \(text[start])–\(text[end])"
+    }
+
+    /// The scene's one line: its "Function:" sentence without the label, else its first event action.
+    static func line(for scene: ScriptV1.Scene) -> String? {
+        let adaptation = TreatmentDisplayText.clean(scene.adaptation)
+        if let match = function?.firstMatch(in: adaptation, range: NSRange(adaptation.startIndex..., in: adaptation)),
+           let body = Range(match.range(at: 1), in: adaptation) {
+            var text = String(adaptation[body])
+            if let next = text.range(of: #"\s[A-Z][A-Za-z'’ ]{0,40}:\s"#, options: .regularExpression) {
+                text = String(text[..<next.lowerBound])
+            }
+            if let sentence = TreatmentDisplayText.firstSentence(text) { return sentence }
+        }
+        let action = scene.events.lazy.map { TreatmentDisplayText.plain($0.action) }.first { !$0.isEmpty }
+        return action ?? TreatmentDisplayText.firstSentence(scene.adaptation)
+    }
+
+    private static let header = try? NSRegularExpression(
+        pattern: #"^([^\n]+?),\s*(\d+:\d{2})\s*[–—-]\s*(\d+:\d{2})\s*\."#)
+    private static let function = try? NSRegularExpression(
+        pattern: #"(?:^|[\s.;])(?:\*\*)?Function(?:\*\*)?:(?:\*\*)?[ \t]*([^\n]+)"#, options: [.caseInsensitive])
 
     /// The section of the nearest enclosing heading (each step outward must be a higher heading level).
     private static func enclosingSection(of block: Int, in blocks: [ArtifactDocumentBlock],

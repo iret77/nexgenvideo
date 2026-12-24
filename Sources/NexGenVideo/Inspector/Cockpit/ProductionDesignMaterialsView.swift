@@ -192,7 +192,8 @@ struct ProductionDesignSummaryView: View {
     }
 }
 
-/// The scannable front of the Production Design: medium, one sentence of look and one color line per song section.
+/// The scannable front of the Production Design: medium, one sentence of look and each song section's whole
+/// color-script entry as one line (entries open with a short time-of-day sentence).
 struct ProductionDesignSummary: Equatable, Sendable {
     struct Row: Equatable, Sendable, Identifiable {
         let section: AnalysisSurfaceData.Section
@@ -213,7 +214,10 @@ struct ProductionDesignSummary: Equatable, Sendable {
         let keys = colorScriptKeys(Array(design.colorScript.keys), sections: song)
         let rows = song.map { section in
             Row(section: section, line: keys[section.index].flatMap { design.colorScript[$0] }
-                .flatMap { TreatmentDisplayText.firstSentence(TreatmentDisplayText.withoutRoleLabels($0)) })
+                .flatMap { entry in
+                    let line = TreatmentDisplayText.plain(TreatmentDisplayText.withoutRoleLabels(entry))
+                    return line.isEmpty ? nil : line
+                })
         }
         var ordered: [String] = []
         for section in song { if let key = keys[section.index], !ordered.contains(key) { ordered.append(key) } }

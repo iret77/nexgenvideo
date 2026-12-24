@@ -34,7 +34,7 @@ struct DesignScriptSummaryTests {
     @Test func colorScriptRowsFollowTheSongNotTheKeys() throws {
         let summary = ProductionDesignSummary.make(design: try design(), sections: sections.reversed())
         #expect(summary.rows.map(\.section.index) == [0, 1, 2, 3, 4])
-        #expect(summary.rows.map(\.line) == ["Hard noon.", "Noon holds.", "Highest contrast.", "Dusk falls.", "Night settles."])
+        #expect(summary.rows.map(\.line) == ["Hard noon. Pale teal.", "Noon holds.", "Highest contrast.", "Dusk falls.", "Night settles."])
         let order = ["Hard noon.", "Noon holds.", "Highest contrast.", "Dusk falls.", "Night settles.", "Unmatched key."]
             .map { summary.document.range(of: $0)?.lowerBound }
         #expect(order.allSatisfy { $0 != nil })
@@ -45,6 +45,32 @@ struct DesignScriptSummaryTests {
             visualMedium: .animation2d, colorScript: ["CHORUS": "Warm.", "intro": "Cold."])
         #expect(ProductionDesignSummary.make(design: shared, sections: sections).rows.map(\.line)
             == ["Cold.", nil, "Warm.", "Warm.", nil])
+    }
+
+    @Test func aColorEntryShowsWhole() throws {
+        let entry = "Late afternoon.\nAmber walls, teal shadows, one red door."
+        let design = try ProductionDesign(project: "demo", generated: "2026-01-01T00:00:00Z", generator: "test",
+            visualMedium: .animation2d, colorScript: ["verse 1": entry])
+        #expect(ProductionDesignSummary.make(design: design, sections: sections).rows[1].line
+            == "Late afternoon. Amber walls, teal shadows, one red door.")
+    }
+
+    @Test func aSceneLineIsItsFunctionAndItsRangeFallsBackToTheHeader() {
+        let inline = ScriptV1.Scene(id: "a", title: "Arrival",
+            adaptation: "Intro, 0:00–0:14. Empty main street, noon. Function: The town waits for the band. Pace: Slow. "
+                + "Constant light: Hard noon. Change: Dust rises. Simpler fallback: One static wide.",
+            events: [.init(id: "e", action: "The street lies empty.", treatmentBeatIDs: [])])
+        #expect(ScriptSceneSpan.line(for: inline) == "The town waits for the band.")
+        #expect(ScriptSceneSpan.headerLabel(inline.adaptation) == "Intro · 0:00–0:14")
+        let lines = ScriptV1.Scene(id: "b", title: "Turn",
+            adaptation: "Chorus, 0:42–1:04.\nRooftop, dusk.\nFunction: Mara chooses the band over the coach\nPace: Fast.",
+            events: [])
+        #expect(ScriptSceneSpan.line(for: lines) == "Mara chooses the band over the coach")
+        #expect(ScriptSceneSpan.headerLabel(lines.adaptation) == "Chorus · 0:42–1:04")
+        let plain = ScriptV1.Scene(id: "c", title: "Rest", adaptation: "A pale surface, then stillness.",
+            events: [.init(id: "e", action: "**The circle** stops.", treatmentBeatIDs: [])])
+        #expect(ScriptSceneSpan.line(for: plain) == "The circle stops.")
+        #expect(ScriptSceneSpan.headerLabel(plain.adaptation) == nil)
     }
 
     @Test func internalLabelsAndMarkersNeverReachDisplayedText() throws {
@@ -136,7 +162,7 @@ struct DesignScriptSummaryTests {
         #expect(collapsed["script.scene.actions.red"] == "collapsed")
         #expect(collapsed["script.scene.span.red"] == "Intro – Verse 1 · 0:00–0:42")
         #expect(collapsed["script.scene.span.blue"] == nil)
-        #expect(collapsed["script.scene.line.red"] == "A single movement across a pale surface.")
+        #expect(collapsed["script.scene.line.red"] == "The circle crosses.")
         #expect(collapsed["script.scene.edit.red"] != nil)
         #expect(!collapsed.keys.contains { $0.hasPrefix("script.event.") || $0.hasPrefix("script.document.") })
 
