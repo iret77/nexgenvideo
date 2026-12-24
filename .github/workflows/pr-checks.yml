@@ -169,7 +169,7 @@ jobs:
     runs-on: macrunner
     timeout-minutes: 30
     env:
-      FLOW_DATA_FILTER: StoryboardSketchRequestTests
+      FLOW_DATA_FILTER: OwnerFlowDataTests
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-native-test-python

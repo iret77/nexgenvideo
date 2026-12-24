@@ -261,11 +261,15 @@ enum CurrentMusicvideoFixture {
         stopBeforeBrief: Bool = false,
         beforeDesignWrite: (@MainActor (ProductionPlanningAcceptanceFixture.Context) async throws -> Void)? = nil,
         lightingAnchor: (@MainActor (ProductionPlanningAcceptanceFixture.Context) async throws -> String)? = nil,
-        makeExecutor: (EditorViewModel) -> ToolExecutor = { ToolExecutor(editor: $0) }
+        makeExecutor: (EditorViewModel) -> ToolExecutor = { ToolExecutor(editor: $0) },
+        presentation: ProductionPlanningAcceptanceFixture.Presentation = .nativeWindow,
+        pinsCurrentKnowledge: Bool = false,
+        beforeTreatmentApproval: (@MainActor (ProductionPlanningAcceptanceFixture.Context) async throws -> Void)? = nil
     ) async throws -> ProductionPlanningAcceptanceFixture.Context {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("Current musicvideo \(UUID().uuidString).ngv")
         let root = try ProjectScaffold.initProject(home: home, name: "demo", mode: .section,
             extraDirs: ["audio", "lyrics", "analysis"])
+        if pinsCurrentKnowledge { try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: root) }
         try Fixtures.prepareProjectPackage(at: home)
         try activate(at: home)
         try seedAnalysis(root)
@@ -273,12 +277,13 @@ enum CurrentMusicvideoFixture {
         var ready = false
         defer { if !ready { document.close() } }
         _ = NSApplication.shared
-        document.makeWindowControllers()
+        if presentation == .nativeWindow { document.makeWindowControllers() }
+        else { document.prepareEditorSession(presentation: .editorSession) }
         await document.generationRestorationTask?.value
         let editor = document.editorViewModel
         let working = try #require(editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) })
         let context = ProductionPlanningAcceptanceFixture.Context(document: document, packageURL: home,
-            dataRoot: working, executor: makeExecutor(editor))
+            dataRoot: working, executor: makeExecutor(editor), presentation: presentation)
         try await ProductionPlanningAcceptanceFixture.approve("project_init", in: context)
         try await ProductionPlanningAcceptanceFixture.run("write_analysis_interpretation", args: [
             "tempo_multiplier": 1.0,
@@ -322,7 +327,10 @@ enum CurrentMusicvideoFixture {
             "color_script": [], "lighting_anchor": anchor,
         ], in: context)
         try await ProductionPlanningAcceptanceFixture.approve("production_design", in: context)
-        try await ProductionPlanningAcceptanceFixture.writeTreatmentAndScript(in: context)
+        try await ProductionPlanningAcceptanceFixture.writeTreatment(in: context)
+        try await beforeTreatmentApproval?(context)
+        try await ProductionPlanningAcceptanceFixture.approve("treatment", in: context)
+        try await ProductionPlanningAcceptanceFixture.writeScript(in: context)
         ready = true
         return context
     }

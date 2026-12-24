@@ -5,17 +5,10 @@ import NexGenEngine
 
 @MainActor
 enum ProductionPlanningAcceptanceFixture {
-    private static var diagnosticTestName: String?
-
-    static func beginDiagnostic(_ test: String) {
-        guard ProcessInfo.processInfo.environment["NGV_RENDER_REVIEW_TEST_DIAGNOSTIC"] == "1" else { return }
-        diagnosticTestName = test
-        diagnosticStage("method.enter")
-    }
-
-    static func endDiagnostic() {
-        diagnosticStage("method.exit")
-        diagnosticTestName = nil
+    static func beginDiagnostic(_ test: String) { ProductionPlanningDiagnosticAcceptance.begin(test) }
+    static func endDiagnostic() { ProductionPlanningDiagnosticAcceptance.end() }
+    static func diagnosticStage(_ stage: String, error: (any Swift.Error)? = nil) {
+        ProductionPlanningDiagnosticAcceptance.stage(stage, error: error)
     }
 
     private final class ModalSighting: @unchecked Sendable { var title: String? }
@@ -30,21 +23,6 @@ enum ProductionPlanningAcceptanceFixture {
         guard sighting.title == nil else {
             throw GateBlocked("Starting the production workflow ran a modal on the main queue: \(sighting.title ?? "")")
         }
-    }
-
-    static func diagnosticStage(_ stage: String, error: (any Swift.Error)? = nil) {
-        guard let test = diagnosticTestName else { return }
-        var fields: [String: Any] = ["test": test, "stage": stage,
-            "pid": ProcessInfo.processInfo.processIdentifier, "uptime": ProcessInfo.processInfo.systemUptime]
-        if let error {
-            let native = error as NSError
-            fields["errorType"] = String(reflecting: type(of: error))
-            fields["errorDomain"] = native.domain
-            fields["errorCode"] = native.code
-        }
-        guard let data = try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys]),
-              let text = String(data: data, encoding: .utf8) else { return }
-        FileHandle.standardError.write(Data(("[render-review-test-stage] " + text + "\n").utf8))
     }
 
     static let projectName = "Light and shadow"
@@ -74,12 +52,14 @@ enum ProductionPlanningAcceptanceFixture {
                            beforeBriefApproval: (@MainActor (Context) async throws -> Void)? = nil,
                            documentFixture: Bool = false,
                            beforeTreatmentApproval: (@MainActor (Context) async throws -> Void)? = nil,
-                           stopBeforeTreatment: Bool = false) async throws -> Context {
+                           stopBeforeTreatment: Bool = false, pinsCurrentKnowledge: Bool = false) async throws -> Context {
         diagnosticStage("makeScript.enter")
         let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("Production planning \(UUID().uuidString).ngv")
         diagnosticStage("scaffold.before")
         let root = try ProjectScaffold.initProject(home: home, name: projectName, mode: .generic)
+        // A project created in the app pins the current production knowledge right after its pipeline.
+        if pinsCurrentKnowledge { try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: root) }
         diagnosticStage("scaffold.after")
         do {
             diagnosticStage("startup.timeline.before")
@@ -136,11 +116,7 @@ enum ProductionPlanningAcceptanceFixture {
             executor: ToolExecutor(editor: editor), presentation: presentation)
         try await approve("project_init", in: context)
         try PipelineStorySourceWriter.confirmGreenfield(editor: editor)
-        var briefArguments: [String: Any] = [
-            "mission": "single_release", "target_platform": "Native acceptance film", "aspect_ratio": "16:9",
-            "project_mode": "generic", "concept_type": "abstract", "visual_medium": "live_action_realistic",
-            "figures": "none", "lyrics_integration": "literal",
-        ]
+        var briefArguments = coreBrief
         if documentFixture {
             let modelID = "google/nano-banana-3"
             let image = CatalogEntry(id: modelID, kind: .image, displayName: "Nano Banana 3",
@@ -180,6 +156,13 @@ enum ProductionPlanningAcceptanceFixture {
         ready = true
         return context
     }
+
+    /// The Brief of the abstract Core film.
+    static let coreBrief: [String: Any] = [
+        "mission": "single_release", "target_platform": "Native acceptance film", "aspect_ratio": "16:9",
+        "project_mode": "generic", "concept_type": "abstract", "visual_medium": "live_action_realistic",
+        "figures": "none", "lyrics_integration": "literal",
+    ]
 
     static func writeTreatmentAndScript(in context: Context) async throws {
         try await writeTreatment(in: context)
@@ -330,16 +313,17 @@ enum ProductionPlanningAcceptanceFixture {
     }
 
     /// The abstract fixture shows no recurring element; every row says so explicitly.
-    static func emptyContinuity(_ shots: [ShotPlanningDraftV1.ShotIntent]) -> [ContinuityRowV1] {
+    nonisolated static func emptyContinuity(_ shots: [ShotPlanningDraftV1.ShotIntent]) -> [ContinuityRowV1] {
         shots.map { .init(targetID: $0.shotID, shows: []) }
     }
 
-    static func writeShotPlanning(in context: Context) async throws -> ShotPlanningDraftV1 {
+    static func writeShotPlanning(in context: Context,
+                                  continuity: ([ShotPlanningDraftV1.ShotIntent]) -> [ContinuityRowV1] = emptyContinuity) async throws -> ShotPlanningDraftV1 {
         let board = try PlanningWriterIO.storyboard(dataRoot: context.dataRoot)
         let shots = board.timing.shots.map { ShotPlanningDraftV1.ShotIntent(shotID: $0.id, sourceMode: .generated,
             camera: .init(framing: $0.framing, movement: .static), obligations: []) }
         try await run("write_shot_planning_draft", args: ["origin": "agentProposal", "shots": try object(shots),
-            "continuity": try object(emptyContinuity(shots))], in: context)
+            "continuity": try object(continuity(shots))], in: context)
         return try ProductionPlanningStoreV1.readShotPlanning(dataRoot: context.dataRoot, storyboard: board)
     }
 

@@ -103,10 +103,7 @@ enum ProductionCoreStartupOwnerAcceptance {
                 }
                 try driver.capture("explicit-greenfield-selection", target: window)
             }
-            try await ProductionPlanningAcceptanceFixture.run("write_brief", args: [
-                "mission": "single_release", "target_platform": "Native acceptance film", "aspect_ratio": "16:9",
-                "project_mode": "generic", "concept_type": "abstract", "visual_medium": "live_action_realistic",
-                "figures": "none", "lyrics_integration": "literal"], in: context)
+            try await ProductionPlanningAcceptanceFixture.run("write_brief", args: ProductionPlanningAcceptanceFixture.coreBrief, in: context)
             try await ProductionV2PlanningAcceptance.approve("brief", artifact: PipelineLayout.briefFile,
                 next: "production_design", context: context, driver: driver)
             try await ProductionV2OwnerAcceptance.seedMusicvideoScript(context: context, driver: driver)

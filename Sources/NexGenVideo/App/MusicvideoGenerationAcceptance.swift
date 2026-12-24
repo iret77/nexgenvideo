@@ -676,22 +676,53 @@ final class MusicvideoGenerationHTTP: URLProtocol, @unchecked Sendable {
     static var requests: [Request] { state.withLock { $0.requests } }
     static var unexpectedRequests: [String] { state.withLock { $0.unexpected } }
     static var uploadedReference: Data? { requests.first(where: { $0.method == "PUT" && $0.url == "https://upload.invalid/stage.png" })?.body }
+    /// Every staged reference image in upload order: stage.png, then stage-1.png and so on.
+    static var uploadedReferences: [Data] {
+        requests.filter { $0.method == "PUT" && $0.url.hasPrefix("https://upload.invalid/stage") && $0.url.hasSuffix(".png") }.map(\.body)
+    }
+    static func stageName(_ index: Int) -> String { index == 0 ? "stage.png" : "stage-\(index).png" }
     static var uploadedTimingAudio: Data? { requests.first(where: { $0.method == "PUT" && $0.url == "https://upload.invalid/phrase.wav" })?.body }
     static var submittedPrompt: String? {
         guard let body = requests.first(where: { $0.url.hasPrefix("https://queue.fal.run/") && $0.method == "POST" })?.body,
               let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return nil }
         return json["prompt"] as? String
     }
-    static func submittedEnvelopeMatches(duration: Int, timingAudio: Bool = false) -> Bool {
+    static func submittedEnvelopeMatches(duration: Int, timingAudio: Bool = false, imageCount: Int = 1) -> Bool {
         guard let body = requests.first(where: { $0.url.hasPrefix("https://queue.fal.run/") && $0.method == "POST" })?.body,
               let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return false }
+        // Uploads run in parallel, so a staged name says nothing about the input position.
         return json["duration"] as? String == String(duration)
-            && json["image_urls"] as? [String] == ["https://media.invalid/stage.png"]
+            && (json["image_urls"] as? [String])?.sorted() == (0..<imageCount).map { "https://media.invalid/" + stageName($0) }.sorted()
             && (timingAudio ? json["audio_urls"] as? [String] == ["https://media.invalid/phrase.wav"] : json["audio_urls"] == nil)
             && json["generate_audio"] as? Bool == false
             && json["resolution"] as? String == "720p"
     }
     static func clear() { state.withLock { $0 = State() } }
+    /// A video submission with `imageCount` staged reference images, each with its own upload.
+    static func install(endpoint: String, output: Data, imageCount: Int) throws {
+        try install(endpoint: endpoint, output: output)
+        try stageImages(imageCount)
+    }
+    static func installPerformance(endpoint: String, output: Data, imageCount: Int) throws {
+        try installPerformance(endpoint: endpoint, output: output)
+        try stageImages(imageCount)
+    }
+    private static func stageImages(_ count: Int) throws {
+        guard count > 1 else { return }
+        let uploads = try (0..<count).map { index in
+            Response(method: "POST", type: "application/json", bytes: try JSONSerialization.data(withJSONObject: [
+                "upload_url": "https://upload.invalid/" + stageName(index), "file_url": "https://media.invalid/" + stageName(index)]))
+        }
+        state.withLock {
+            // Only the staged uploads answer: a further image initiation is unexpected.
+            $0.responses.removeValue(forKey: "https://rest.fal.ai/storage/upload/initiate?storage_type=fal-cdn-v3")
+            $0.uploads.removeValue(forKey: "image")
+            $0.imageUploads = uploads
+            for index in 0..<count {
+                $0.responses["https://upload.invalid/" + stageName(index)] = Response(method: "PUT", type: "application/octet-stream", bytes: Data())
+            }
+        }
+    }
     static func install(endpoint: String, output: Data) throws {
         let status = "https://queue.fal.run/bytedance/seedance-2.5/requests/\(requestID)/status"
         let response = "https://queue.fal.run/bytedance/seedance-2.5/requests/\(requestID)"
