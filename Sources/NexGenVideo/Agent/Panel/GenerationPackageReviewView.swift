@@ -58,10 +58,7 @@ struct GenerationPackageReviewView: View {
                     Text("Provider prompt")
                         .interfaceFont(size: AppTheme.FontSize.xxs, weight: AppTheme.FontWeight.semibold)
                         .foregroundStyle(AppTheme.Text.secondaryColor)
-                    Text(package.payload.prompt)
-                        .reviewAcceptanceProbe(probeID("prompt"), text: package.payload.prompt)
-                        .interfaceFont(size: AppTheme.FontSize.xxs)
-                        .textSelection(.enabled)
+                    PromptTextBlock(text: package.payload.prompt, probe: probeID("prompt"), subject: package.id)
                     Button("Copy provider prompt") { copy(package.payload.prompt) }
                         .reviewAcceptanceProbe(probeID("copy-prompt"))
                         .buttonStyle(InlineActionButtonStyle())

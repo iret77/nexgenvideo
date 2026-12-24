@@ -30,7 +30,7 @@ struct HistoricalTakeView: View {
                 if let selected = takes.first(where: { $0.id == selectedID }) {
                     ProductionInputPreview(reference: selected.media, dataRoot: home, title: selected.shotLabel)
                     if let name = selected.shotName { Text(name).textSelection(.enabled) }
-                    Text(selected.take.generationInput.prompt).textSelection(.enabled)
+                    PromptTextBlock(text: selected.take.generationInput.prompt, subject: selected.id)
                     Text("\(selected.take.generationInput.model) · \(selected.take.recordedAt)")
                         .foregroundStyle(AppTheme.Text.secondaryColor)
                 }

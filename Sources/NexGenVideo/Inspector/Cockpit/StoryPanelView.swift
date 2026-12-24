@@ -33,6 +33,7 @@ struct StoryPanelView: View {
 
     @State private var treatment: TreatmentState = .idle
     @State private var storyVariants: TreatmentVariants?
+    @State private var expandedStoryVariants: Set<String> = []
     @State private var materials = TreatmentMaterials()
     @State private var expandedTreatmentVersion: Int?
     @State private var loadToken = 0
@@ -474,10 +475,16 @@ struct StoryPanelView: View {
             Text(variant.title)
                 .interfaceFont(size: AppTheme.Typography.reading, weight: AppTheme.FontWeight.semibold)
                 .foregroundStyle(AppTheme.Text.primaryColor)
-            variantField("Logline", variant.logline)
-            variantField("Approach", variant.approach)
-            variantField("Song and lyrics", variant.songUse)
-            variantField("Key images", variant.keyImages.map { "• " + $0 }.joined(separator: "\n"))
+            let expanded = expandedStoryVariants.contains(variant.id)
+            ForEach(Array(TreatmentVariantCardLayout.fields(variant, expanded: expanded).enumerated()), id: \.offset) { _, field in
+                variantCardField(field)
+            }
+            if TreatmentVariantCardLayout.hasMore(variant) {
+                Button(PromptTextBlock.toggleTitle(expanded: expanded)) {
+                    if expanded { expandedStoryVariants.remove(variant.id) } else { expandedStoryVariants.insert(variant.id) }
+                }
+                .buttonStyle(InlineActionButtonStyle())
+            }
             Spacer(minLength: AppTheme.Spacing.none)
             if let dialog {
                 Button("Choose") { choose(variant, in: dialog) }
@@ -498,15 +505,49 @@ struct StoryPanelView: View {
                                text: [variant.title, variant.logline, variant.approach].joined(separator: "\n"))
     }
 
-    private func variantField(_ label: String, _ value: String) -> some View {
+    @ViewBuilder
+    private func variantCardField(_ field: TreatmentVariantCardLayout.Field) -> some View {
+        switch field {
+        case .logline(let logline):
+            Text(logline)
+                .interfaceFont(size: AppTheme.Typography.reading)
+                .foregroundStyle(AppTheme.Text.primaryColor)
+                .lineSpacing(AppTheme.Typography.readingLineSpacing)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        case .keyImages(let images):
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+                variantLabel("Key images")
+                ForEach(Array(images.enumerated()), id: \.offset) { _, image in
+                    Text(image)
+                        .interfaceFont(size: AppTheme.Typography.ui)
+                        .foregroundStyle(AppTheme.Text.secondaryColor)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .help(image)
+                }
+            }
+        case .approach(let approach, let lineLimit):
+            variantField("Approach", approach, lineLimit: lineLimit)
+        case .songUse(let songUse):
+            variantField("Song and lyrics", songUse, lineLimit: nil)
+        }
+    }
+
+    private func variantLabel(_ label: String) -> some View {
+        Text(label.uppercased())
+            .interfaceFont(size: AppTheme.Typography.metadata, weight: AppTheme.FontWeight.semibold)
+            .tracking(AppTheme.Tracking.wide)
+            .foregroundStyle(AppTheme.Text.mutedColor)
+    }
+
+    private func variantField(_ label: String, _ value: String, lineLimit: Int?) -> some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-            Text(label.uppercased())
-                .interfaceFont(size: AppTheme.Typography.metadata, weight: AppTheme.FontWeight.semibold)
-                .tracking(AppTheme.Tracking.wide)
-                .foregroundStyle(AppTheme.Text.mutedColor)
+            variantLabel(label)
             Text(value)
                 .interfaceFont(size: AppTheme.Typography.ui)
                 .foregroundStyle(AppTheme.Text.secondaryColor)
+                .lineLimit(lineLimit)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
         }
@@ -550,8 +591,10 @@ struct StoryPanelView: View {
     }
 
     private func loadStoryVariants() {
-        storyVariants = editor.workingRoot.flatMap { NativeCockpitReader.dataRoot(of: $0) }
+        let loaded = editor.workingRoot.flatMap { NativeCockpitReader.dataRoot(of: $0) }
             .flatMap { try? TreatmentVariants.load(dataRoot: $0) }
+        if loaded != storyVariants { expandedStoryVariants = [] }
+        storyVariants = loaded
     }
 
     private func loadTreatment() async {
@@ -762,5 +805,31 @@ extension StoryPanelDrafts {
         editedMission = brief.mission; editedPlatform = brief.targetPlatform
         editedAspect = brief.aspectRatio; editedMode = brief.projectMode
         seededBrief = brief
+    }
+}
+
+/// Treatment variant card fields in reading order: logline lead, key images, approach, then song use once expanded.
+enum TreatmentVariantCardLayout {
+    enum Field: Equatable {
+        case logline(String)
+        case keyImages([String])
+        case approach(String, lineLimit: Int?)
+        case songUse(String)
+    }
+
+    static func fields(_ variant: TreatmentVariants.Variant, expanded: Bool) -> [Field] {
+        var fields: [Field] = []
+        if !variant.logline.isEmpty { fields.append(.logline(variant.logline)) }
+        let images = variant.keyImages.filter { !$0.isEmpty }
+        if !images.isEmpty { fields.append(.keyImages(images)) }
+        if !variant.approach.isEmpty {
+            fields.append(.approach(variant.approach, lineLimit: PromptTextBlock.lineLimit(expanded: expanded)))
+        }
+        if expanded, !variant.songUse.isEmpty { fields.append(.songUse(variant.songUse)) }
+        return fields
+    }
+
+    static func hasMore(_ variant: TreatmentVariants.Variant) -> Bool {
+        !variant.approach.isEmpty || !variant.songUse.isEmpty
     }
 }

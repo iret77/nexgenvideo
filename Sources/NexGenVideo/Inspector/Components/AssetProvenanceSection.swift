@@ -4,7 +4,6 @@ import SwiftUI
 struct AssetProvenanceSection: View {
     let asset: MediaAsset
     var mediaDetails = false
-    @State private var expandedPrompt = false
     @State private var factsID = UUID()
     @Environment(EditorViewModel.self) private var editor
     private struct LoadIdentity: Equatable, Sendable {
@@ -57,13 +56,7 @@ struct AssetProvenanceSection: View {
                 mediaFacts
                 if let prompt = package?.payload.prompt ?? resolvedInput?.prompt, !prompt.isEmpty {
                     InspectorSection("Prompt") {
-                        Text(prompt).interfaceFont(size: AppTheme.Typography.ui)
-                            .foregroundStyle(AppTheme.Text.secondaryColor).textSelection(.enabled)
-                            .lineLimit(expandedPrompt ? nil : 3)
-                            .reviewAcceptanceProbe("media.asset.prompt", text: prompt)
-                        Button(expandedPrompt ? "Show less" : "Show all") { expandedPrompt.toggle() }
-                            .buttonStyle(InlineActionButtonStyle())
-                            .reviewAcceptanceProbe("media.asset.prompt.expand", text: expandedPrompt ? "expanded" : "collapsed")
+                        PromptTextBlock(text: prompt, probe: "media.asset.prompt", subject: asset.id)
                     }
                 }
                 if let loadFailure {
@@ -76,7 +69,6 @@ struct AssetProvenanceSection: View {
         .task(id: loadIdentity) {
             let identity = loadIdentity
             originalFailure = nil
-            expandedPrompt = false
             let work = Task.detached(priority: .utility) { () -> LoadedReceipt in
                 do {
                     try Task.checkCancellation()
@@ -141,7 +133,7 @@ struct AssetProvenanceSection: View {
                     if let created = input.createdAt { row("Created", created.formatted(date: .abbreviated, time: .shortened)) }
                     row("Generation receipt", package != nil ? "Verified" : input.generationPackageID == nil ? "Not recorded" : packageUnavailable ? "Unavailable" : "Loading…")
                     if let revision = package?.payload.promptRevisionID { row("Prompt revision", revision) }
-                    if let prompt = package?.payload.prompt { row("Submitted prompt", prompt) }
+                    if let prompt = package?.payload.prompt { row("Submitted prompt", prompt, prompt: true) }
                     if let loadFailure {
                         Text(loadFailure).foregroundStyle(AppTheme.Status.errorColor).textSelection(.enabled)
                             .reviewAcceptanceProbe("asset.production-origin.error", text: loadFailure)
@@ -321,16 +313,20 @@ struct AssetProvenanceSection: View {
         return String(format: "%.2f", value.nativeAmount) + " " + value.nativeCurrency
     }
 
-    private func row(_ label: String, _ value: String) -> some View {
+    private func row(_ label: String, _ value: String, prompt: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
             Text(label)
                 .interfaceFont(size: AppTheme.Typography.metadata)
                 .foregroundStyle(AppTheme.Text.secondaryColor)
-            Text(value)
-                .interfaceFont(size: AppTheme.Typography.ui)
-                .foregroundStyle(AppTheme.Text.primaryColor)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+            if prompt {
+                PromptTextBlock(text: value, subject: asset.id)
+            } else {
+                Text(value)
+                    .interfaceFont(size: AppTheme.Typography.ui)
+                    .foregroundStyle(AppTheme.Text.primaryColor)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
