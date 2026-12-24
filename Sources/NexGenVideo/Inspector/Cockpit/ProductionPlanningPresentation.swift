@@ -112,7 +112,8 @@ extension EditorViewModel {
 enum ScriptSceneSpan {
     static func label(excerpts: [String], treatmentBody: String, sections: [AnalysisSurfaceData.Section]) -> String? {
         guard let covered = coveredSections(excerpts: excerpts, treatmentBody: treatmentBody, sections: sections),
-              let first = covered.first, let last = covered.last else { return nil }
+              let first = covered.first,
+              let last = covered.max(by: { ($0.end, $0.index) < ($1.end, $1.index) }) else { return nil }
         let name = { (section: AnalysisSurfaceData.Section) in section.label ?? "Section \(section.index + 1)" }
         let names = first.index == last.index ? name(first) : "\(name(first)) – \(name(last))"
         return "\(names) · \(PackSurfaceFormat.mmss(first.start))–\(PackSurfaceFormat.mmss(last.end))"
@@ -134,10 +135,9 @@ enum ScriptSceneSpan {
                   let section = enclosingSection(of: block, in: blocks, byHeading: byHeading) else { return nil }
             covered.append(section)
         }
-        guard let first = covered.min(by: { ($0.start, $0.index) < ($1.start, $1.index) }),
-              let last = covered.max(by: { ($0.end, $0.index) < ($1.end, $1.index) }) else { return nil }
-        return song.filter { $0.start >= first.start && $0.end <= last.end }
-            .sorted { ($0.start, $0.index) < ($1.start, $1.index) }
+        var seen = Set<Int>()
+        let unique = covered.filter { seen.insert($0.index).inserted }.sorted { ($0.start, $0.index) < ($1.start, $1.index) }
+        return unique.isEmpty ? nil : unique
     }
 
     /// The song sections for a scene's header block: from its beats, else the measured section its header names.
@@ -249,10 +249,10 @@ struct ScriptAdaptation: Equatable {
             guard !value.isEmpty else { continue }
             if text[name] == "Function", result.function == nil {
                 let lines = value.split(separator: "\n", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-                result.function = TreatmentDisplayText.plain(lines[0])
+                result.function = TreatmentDisplayText.inline(lines[0])
                 if lines.count > 1, !lines[1].isEmpty { extra.append(lines[1]) }
             } else {
-                result.parts.append(Part(label: String(text[name]), value: TreatmentDisplayText.plain(value)))
+                result.parts.append(Part(label: String(text[name]), value: TreatmentDisplayText.inline(value)))
             }
         }
         var preamble = String(text[..<preambleEnd]).trimmingCharacters(in: .whitespacesAndNewlines)

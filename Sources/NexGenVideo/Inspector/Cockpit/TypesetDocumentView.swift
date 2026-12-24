@@ -35,25 +35,45 @@ struct DocumentHeaderBlock<Trailing: View>: View {
     var sections: [AnalysisSurfaceData.Section] = []
     var title: String? = nil
     var subtitle: String? = nil
+    /// A range without a measured section, shown as neutral text, e.g. from a Script header.
+    var rangeText: String? = nil
+    /// Probe on the shown section label or range, with the text the acceptance reads.
+    var rangeProbe: (id: String, text: String)? = nil
     var showsTrailing = false
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-            if kicker != nil || !sections.isEmpty || showsTrailing {
+            if kicker != nil || !sections.isEmpty || rangeText != nil || showsTrailing {
                 HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.md) {
                     if let kicker {
                         Text(kicker.uppercased())
                             .interfaceFont(size: AppTheme.Typography.metadata)
                             .foregroundStyle(AppTheme.Text.tertiaryColor)
                     }
-                    if sections.isEmpty {
-                        Spacer(minLength: AppTheme.Spacing.sm)
-                    } else {
+                    if !sections.isEmpty {
                         VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-                            ForEach(sections) { StructureSectionLabel(section: $0) }
+                            ForEach(sections) { section in
+                                StructureSectionLabel(section: section)
+                                    .background {
+                                        if let rangeProbe, section.id == sections.first?.id {
+                                            ReviewAcceptanceProbe(identifier: rangeProbe.id, state: nil, text: rangeProbe.text)
+                                        }
+                                    }
+                            }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    } else if let rangeText {
+                        Text(rangeText)
+                            .interfaceFont(size: AppTheme.Typography.ui)
+                            .foregroundStyle(AppTheme.Text.secondaryColor)
+                            .monospacedDigit()
+                            .background {
+                                if let rangeProbe { ReviewAcceptanceProbe(identifier: rangeProbe.id, state: nil, text: rangeProbe.text) }
+                            }
+                        Spacer(minLength: AppTheme.Spacing.sm)
+                    } else {
+                        Spacer(minLength: AppTheme.Spacing.sm)
                     }
                     if showsTrailing { trailing() }
                 }
@@ -82,8 +102,10 @@ struct DocumentHeaderBlock<Trailing: View>: View {
 }
 
 extension DocumentHeaderBlock where Trailing == EmptyView {
-    init(kicker: String? = nil, sections: [AnalysisSurfaceData.Section] = [], title: String? = nil, subtitle: String? = nil) {
-        self.init(kicker: kicker, sections: sections, title: title, subtitle: subtitle, showsTrailing: false) { EmptyView() }
+    init(kicker: String? = nil, sections: [AnalysisSurfaceData.Section] = [], title: String? = nil, subtitle: String? = nil,
+         rangeText: String? = nil, rangeProbe: (id: String, text: String)? = nil) {
+        self.init(kicker: kicker, sections: sections, title: title, subtitle: subtitle, rangeText: rangeText,
+                  rangeProbe: rangeProbe, showsTrailing: false) { EmptyView() }
     }
 }
 
@@ -153,8 +175,9 @@ struct MarkdownDocumentView: View {
     var lead: String? = nil
     var report: TreatmentReviewData? = nil
     var sections: [AnalysisSurfaceData.Section] = []
-    /// Fact labels that name one song section get that section's swatch.
+    /// Fact labels under the heading `factSectionsHeading` that name one song section get that section's swatch.
     var factSections: [String: AnalysisSurfaceData.Section] = [:]
+    var factSectionsHeading: String? = nil
     var probePrefix = "artifact.document"
     var stripsInternalMarkers = false
 
@@ -170,8 +193,10 @@ struct MarkdownDocumentView: View {
             if let lead { DocumentLead(text: lead, probe: probePrefix + ".lead") }
             ForEach(Array(parts.enumerated()), id: \.offset) { offset, part in
                 if offset > 0 { AppDivider() }
+                let swatches = part.first.flatMap { TreatmentDocumentReader.headingText($0.source) } == factSectionsHeading
+                    && factSectionsHeading != nil ? factSections : [:]
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
-                    ForEach(part) { block in blockView(block, headingSection: headingSections[block.id]) }
+                    ForEach(part) { block in blockView(block, headingSection: headingSections[block.id], factSections: swatches) }
                 }
             }
         }
@@ -179,17 +204,15 @@ struct MarkdownDocumentView: View {
     }
 
     @ViewBuilder
-    private func blockView(_ block: ArtifactDocumentBlock, headingSection: AnalysisSurfaceData.Section?) -> some View {
+    private func blockView(_ block: ArtifactDocumentBlock, headingSection: AnalysisSurfaceData.Section?,
+                           factSections: [String: AnalysisSurfaceData.Section]) -> some View {
         if let heading = TreatmentDocumentReader.headingText(block.source) {
-            let timed = TreatmentDocumentReader.timedHeading(block.source)
+            let time = report?.sections.first(where: { $0.blockID == block.id })
             DocumentHeaderBlock(sections: headingSection.map { [$0] } ?? [],
-                                title: shown(headingSection != nil ? (timed?.name ?? heading) : heading))
+                                title: shown(Self.title(heading: heading, timed: headingSection != nil || time != nil)),
+                                rangeText: headingSection == nil ? time?.label : nil,
+                                rangeProbe: time.map { (id: probePrefix + ".time.\(block.id)", text: $0.label) })
                 .reviewAcceptanceProbe(probePrefix + ".block.\(block.id)", text: shown(block.source))
-                .background {
-                    if let time = report?.sections.first(where: { $0.blockID == block.id }) {
-                        ReviewAcceptanceProbe(identifier: probePrefix + ".time.\(block.id)", state: nil, text: time.label)
-                    }
-                }
         } else {
             switch block.kind {
             case .markdown:
@@ -197,12 +220,24 @@ struct MarkdownDocumentView: View {
                     .reviewAcceptanceProbe(probePrefix + ".block.\(block.id)", text: shown(block.source))
             case .facts(let facts):
                 DocumentFacts(rows: facts.enumerated().map { index, fact in
-                    DocumentFact(id: index, label: fact.label, value: TreatmentDisplayText.plain(shown(fact.value)),
+                    DocumentFact(id: index, label: fact.label, value: TreatmentDisplayText.inline(shown(fact.value)),
                                  section: factSections[fact.label])
                 })
                 .reviewAcceptanceProbe(probePrefix + ".block.\(block.id)", text: shown(block.source))
             }
         }
+    }
+
+    /// A heading's title: with a shown song range, the text without its time ("Intro (0:00–0:32): Arrival" → "Arrival",
+    /// "Red circle (0:00–0:06)" → "Red circle").
+    static func title(heading: String, timed: Bool) -> String {
+        guard timed, let regex = try? NSRegularExpression(
+                pattern: #"^(.+?)\s*\(\d+:\d{2}(?:\s*[–—-]\s*\d+:\d{2})?\)\s*[:–—-]?\s*(.*)$"#),
+              let match = regex.firstMatch(in: heading, range: NSRange(heading.startIndex..., in: heading)),
+              let name = Range(match.range(at: 1), in: heading), let rest = Range(match.range(at: 2), in: heading)
+        else { return heading }
+        let after = heading[rest].trimmingCharacters(in: .whitespaces)
+        return after.isEmpty ? String(heading[name]) : after
     }
 
     /// Blocks grouped at each heading; text before the first heading forms its own part.

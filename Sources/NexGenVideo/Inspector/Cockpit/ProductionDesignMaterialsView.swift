@@ -185,7 +185,8 @@ struct ProductionDesignSummaryView: View {
         if !summary.document.isEmpty {
             DisclosureSection("Full design", probe: "production-design.full", isExpanded: $expanded) {
                 MarkdownDocumentView(text: summary.document, sections: analysis?.sections ?? [],
-                                     factSections: summary.colorSections, probePrefix: "production-design.document",
+                                     factSections: summary.colorSections, factSectionsHeading: "Color script",
+                                     probePrefix: "production-design.document",
                                      stripsInternalMarkers: true)
             }
         }
@@ -244,6 +245,8 @@ struct ProductionDesignSummary: Equatable, Sendable {
             if matched.count == 1 { colorSections[label(key)] = matched[0] }
             return "**\(label(key)):** \(value)"
         }
+        let labels = ordered.filter { !oneLine(design.colorScript[$0] ?? "").isEmpty }.map(label)
+        for name in Set(labels) where labels.filter({ $0 == name }).count > 1 { colorSections[name] = nil }
         if !colors.isEmpty { parts.append("## Color script\n\n" + colors.joined(separator: "\n")) }
         let notes = design.refs.enumerated().compactMap { index, reference -> String? in
             let value = oneLine(reference.note)

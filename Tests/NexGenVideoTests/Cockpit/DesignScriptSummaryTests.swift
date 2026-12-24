@@ -117,7 +117,17 @@ struct DesignScriptSummaryTests {
         #expect(ScriptSceneSpan.sections(for: scene("No header."), excerpts: ["The street is empty.", "Mara walks in."],
                                          treatmentBody: treatment, sections: sections).map(\.index) == [0, 1])
         let blocks = ArtifactDocumentBlock.parse(treatment)
-        #expect(MarkdownDocumentView.headingSections(blocks: blocks, sections: sections).mapValues(\.index) == [1: 0, 3: 1])
+        #expect(MarkdownDocumentView.headingSections(blocks: blocks, sections: sections).mapValues(\.index) == [1: 0, 3: 1, 9: 4])
+        #expect(ScriptSceneSpan.sections(for: scene("No header."), excerpts: ["The lights go out.", "The street is empty."],
+                                         treatmentBody: treatment, sections: sections).map(\.index) == [0, 4],
+                "Sections between two resolved beats are not covered")
+        #expect(MarkdownDocumentView.title(heading: "Intro (0:00–0:32): Arrival", timed: true) == "Arrival")
+        #expect(MarkdownDocumentView.title(heading: "Red circle (0:00–0:06)", timed: true) == "Red circle")
+        #expect(MarkdownDocumentView.title(heading: "Intro (0:00–0:32): Arrival", timed: false) == "Intro (0:00–0:32): Arrival")
+        let twins = try ProductionDesign(project: "demo", generated: "2026-01-01T00:00:00Z", generator: "test",
+            visualMedium: .animation2d, colorScript: ["Chorus 2": "Dusk.", "chorus_2": "Night."])
+        #expect(ProductionDesignSummary.make(design: twins, sections: sections).colorSections["Chorus 2"] == nil,
+                "Two entries with one label get no swatch")
         let colors = ProductionDesignSummary.make(design: try design(), sections: sections).colorSections.mapValues(\.index)
         #expect(colors["Intro"] == 0 && colors["Chorus 2"] == 3 && colors["Zz unused"] == nil)
     }
@@ -126,6 +136,7 @@ struct DesignScriptSummaryTests {
         #expect(TreatmentDisplayText.withoutRoleLabels("DIRECTOR: Keep it low.\n- AGENT NOTE: Go wide.\n**DIRECTOR:** Warm.\nINTRO: Stays.")
             == "Keep it low.\n- Go wide.\nWarm.\nINTRO: Stays.")
         #expect(TreatmentDisplayText.withoutRoleLabels("Director: the band waits.") == "Director: the band waits.")
+        #expect(TreatmentDisplayText.inline("**1. April** 1984 (ASSUMED)\nat noon") == "1. April 1984 at noon")
         #expect(TreatmentDisplayText.clean("AGENT: Opens the door.") == "AGENT: Opens the door.", "A character cue in a story text stays")
         let document = ProductionDesignSummary.make(design: try design(), sections: sections).document
         #expect(!document.contains("DIRECTOR") && !document.contains("ASSUMED"))
@@ -170,6 +181,10 @@ struct DesignScriptSummaryTests {
     ## Ending
 
     The town sleeps.
+
+    ## Outro (1:30–1:40)
+
+    The lights go out.
     """
 
     @Test func aSceneRangeComesFromItsBeatsAndIsOmittedWhenUnresolvable() {
@@ -190,7 +205,7 @@ struct DesignScriptSummaryTests {
                 .init(id: "red", title: "Red circle", adaptation: "A single movement across a pale surface. Then rest.",
                       events: [.init(id: "event-red", action: "The circle crosses.", treatmentBeatIDs: ["beat-red"]),
                                .init(id: "event-red-2", action: "The circle stops.", treatmentBeatIDs: ["beat-red-2"])]),
-                .init(id: "blue", title: "Blue square", adaptation: "A still composition.",
+                .init(id: "blue", title: "Blue square", adaptation: "Bridge, 1:04–1:30. Rooftop, dusk. Function: The square holds still.",
                       events: [.init(id: "event-blue", action: "The square holds.", treatmentBeatIDs: ["beat-blue"])]),
             ])
         var review = ProductionPlanningPresentation.ScriptReview(script: script,
@@ -198,8 +213,10 @@ struct DesignScriptSummaryTests {
                                 "event-blue": ["The town sleeps."]],
             sourceExcerpts: [:], analysis: try analysis())
         for scene in script.scenes {
-            review.sceneSpans[scene.id] = ScriptSceneSpan.label(
-                excerpts: scene.events.flatMap { review.treatmentExcerpts[$0.id] ?? [] }, treatmentBody: treatment, sections: sections)
+            let excerpts = scene.events.flatMap { review.treatmentExcerpts[$0.id] ?? [] }
+            review.sceneSpans[scene.id] = ScriptSceneSpan.span(for: scene, excerpts: excerpts, treatmentBody: treatment, sections: sections)
+            review.sceneSections[scene.id] = ScriptSceneSpan.sections(for: scene, excerpts: excerpts, treatmentBody: treatment,
+                                                                     sections: sections)
         }
         let view = { (scenes: Set<String>, full: Bool) in
             ScriptSummaryView(review: review, editable: true, editingGuidance: "", expandedScenes: .constant(scenes),
@@ -210,7 +227,7 @@ struct DesignScriptSummaryTests {
         #expect(collapsed["script.full"] == "collapsed")
         #expect(collapsed["script.scene.actions.red"] == "collapsed")
         #expect(collapsed["script.scene.span.red"] == "Intro – Verse 1 · 0:00–0:42")
-        #expect(collapsed["script.scene.span.blue"] == nil)
+        #expect(collapsed["script.scene.span.blue"] == "Bridge · 1:04–1:30")
         #expect(collapsed["script.scene.line.red"] == "The circle crosses.")
         #expect(collapsed["script.scene.edit.red"] != nil)
         #expect(!collapsed.keys.contains { $0.hasPrefix("script.event.") || $0.hasPrefix("script.document.") })
@@ -222,10 +239,22 @@ struct DesignScriptSummaryTests {
         #expect(expanded["script.event.event-red"] == "The circle crosses.")
         #expect(expanded["script.event.event-blue"] == "The square holds.")
         #expect(expanded["script.scene.notes.red"] == "A single movement across a pale surface. Then rest.")
-        #expect(expanded["script.scene.notes.blue"] == "A still composition.")
+        #expect(expanded["script.scene.setting.blue"] == "Rooftop, dusk.")
+        #expect(expanded["script.scene.function.blue"] == "The square holds still.")
+        #expect(expanded["script.document.range.blue"] == "Bridge · 1:04–1:30", "An unmeasured header range shows as text")
         #expect(expanded["script.document.lead"] == "Two compositions of light. The second one holds still.")
         #expect(expanded["script.document.scene.red"] == "Red circle")
         #expect(expanded["script.document.event.event-red-2"] == "The circle stops.")
+    }
+
+    @Test func aTimedHeadingKeepsItsTimeProbeOnTheShownRange() {
+        let report = TreatmentReviewData(findings: [], sections: [.init(blockID: 1, label: "0:00–0:14 · Intro")])
+        let measured = probes(MarkdownDocumentView(text: treatment, report: report, sections: sections, probePrefix: "doc"))
+        #expect(measured["doc.time.1"] == "0:00–0:14 · Intro")
+        #expect(measured["doc.block.1"] == "## Intro (0:00–0:14)")
+        #expect(measured["doc.time.3"] == nil)
+        let unmeasured = probes(MarkdownDocumentView(text: treatment, report: report, probePrefix: "doc"))
+        #expect(unmeasured["doc.time.1"] == "0:00–0:14 · Intro", "Without the analysis the report range still shows")
     }
 
     private func probes(_ view: some View, width: CGFloat = 1100) -> [String: String] {

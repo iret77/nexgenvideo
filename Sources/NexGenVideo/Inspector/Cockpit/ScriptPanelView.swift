@@ -179,7 +179,8 @@ struct ScriptSummaryView: View {
                 DisclosureSection(LocalizedStringKey(actionCount(scene.events.count)), probe: "script.scene.actions.\(scene.id)",
                                   isExpanded: Binding(get: { expandedScenes.contains(scene.id) },
                                                       set: { if $0 { expandedScenes.insert(scene.id) } else { expandedScenes.remove(scene.id) } })) {
-                    ScriptSceneBody(scene: scene, review: review, probePrefix: "script.scene", eventProbePrefix: "script.event.")
+                    ScriptSceneBody(scene: scene, review: review, probePrefix: "script.scene", eventProbePrefix: "script.event.",
+                                    showsSetting: true)
                 }
                 Button("Edit scene…") { edit(scene) }
                     .buttonStyle(InlineActionButtonStyle()).disabled(!editable)
@@ -203,10 +204,19 @@ struct ScriptSceneBody: View {
     let review: ProductionPlanningPresentation.ScriptReview
     let probePrefix: String
     let eventProbePrefix: String
+    var showsSetting = false
 
     var body: some View {
         let adaptation = ScriptAdaptation.parse(scene.adaptation)
         VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
+            if showsSetting, let setting = adaptation.setting {
+                Text(setting)
+                    .interfaceFont(size: AppTheme.Typography.ui)
+                    .foregroundStyle(AppTheme.Text.secondaryColor)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .reviewAcceptanceProbe("\(probePrefix).setting.\(scene.id)", text: setting)
+            }
             if let function = adaptation.function {
                 Text(function)
                     .interfaceFont(size: AppTheme.Typography.reading)
@@ -278,10 +288,13 @@ struct ScriptDocumentView: View {
             ForEach(Array(script.scenes.enumerated()), id: \.element.id) { offset, scene in
                 if offset > 0 { AppDivider() }
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
-                    DocumentHeaderBlock(kicker: String(localized: "Scene \(offset + 1)"),
-                                        sections: review.sceneSections[scene.id] ?? [],
+                    let sections = review.sceneSections[scene.id] ?? []
+                    DocumentHeaderBlock(kicker: String(localized: "Scene \(offset + 1)"), sections: sections,
                                         title: scene.title.trimmingCharacters(in: .whitespacesAndNewlines),
-                                        subtitle: ScriptAdaptation.parse(scene.adaptation).setting, showsTrailing: true) {
+                                        subtitle: ScriptAdaptation.parse(scene.adaptation).setting,
+                                        rangeText: sections.isEmpty ? review.sceneSpans[scene.id] : nil,
+                                        rangeProbe: review.sceneSpans[scene.id].map { (id: "script.document.range.\(scene.id)", text: $0) },
+                                        showsTrailing: true) {
                         Button("Edit scene…") { edit(scene) }
                             .buttonStyle(InlineActionButtonStyle()).disabled(!editable)
                             .reviewAcceptanceProbe("script.document.edit.\(scene.id)", state: editable)
