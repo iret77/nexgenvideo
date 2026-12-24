@@ -147,8 +147,9 @@ class InternalTestSelectionTests(unittest.TestCase):
             with self.subTest(case=long_case):
                 selected = self.native(self.long_change(self.long_view, (long_case,)), sources=self.long_sources())
                 self.assertNotIn(long_case + '-125', selected['cases'])
+                from workspace_ui_sections import entries
                 self.assertEqual(self.native(self.long_change(self.long_store, (long_case,)),
-                                             sources=self.long_sources())['cases'], [long_case + '-150'])
+                                             sources=self.long_sources())['cases'], sorted(row['id'] for row in entries(long_case, 1.5)))
 
     def test_a_short_case_always_gets_every_scale(self):
         for path in (self.long_view, self.long_store):

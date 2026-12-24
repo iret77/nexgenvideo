@@ -1461,7 +1461,8 @@ extension ToolExecutor {
                         activation: self.providerActivation(),
                         candidateProvider: self.productionRouteCandidates,
                         declaredPack: declaration.packName,
-                        declaredBinding: declaration.binding
+                        declaredBinding: declaration.binding,
+                        declaredProductionContract: declaration.productionContract
                     )
                     selectedRouting = resolvedRouting
                     selectedInputs = try await self.productionVideoInputs(
@@ -1747,7 +1748,8 @@ extension ToolExecutor {
                         activation: self.providerActivation(),
                         candidateProvider: self.productionRouteCandidates,
                         declaredPack: declaration.packName,
-                        declaredBinding: declaration.binding
+                        declaredBinding: declaration.binding,
+                        declaredProductionContract: declaration.productionContract
                     )
                     selectedRouting = resolvedRouting
                     selectedInputs = try await self.productionVideoInputs(

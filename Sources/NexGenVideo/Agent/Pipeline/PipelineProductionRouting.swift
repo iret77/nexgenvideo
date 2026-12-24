@@ -83,7 +83,8 @@ enum PipelineProductionRouting {
             ModelCatalog.shared.productionRouteCandidates(activation: $0)
         },
         declaredPack: String? = nil,
-        declaredBinding: ProjectPackBinding? = nil
+        declaredBinding: ProjectPackBinding? = nil,
+        declaredProductionContract: HostProductionContractBinding?
     ) throws -> PipelineProductionRouteSelection {
         guard let selection = try resolveOptions(
             shotID: shotID,
@@ -93,13 +94,16 @@ enum PipelineProductionRouting {
         ).first else {
             throw PipelineProductionRoutingError.selectedCatalogModelMissing
         }
-        if try isProductionV2(dataRoot: dataRoot) { return selection }
+        // The session's own declaration decides the workflow, so a contract that disappears on disk cannot reopen the old route.
+        if try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
+            expectedProductionContract: declaredProductionContract)?.isProductionV2 == true { return selection }
         try publish(
             route: selection.route,
             referencePlan: selection.referencePlan,
             dataRoot: dataRoot,
             declaredPack: declaredPack,
-            declaredBinding: declaredBinding
+            declaredBinding: declaredBinding,
+            declaredProductionContract: declaredProductionContract
         )
         return selection
     }
@@ -113,7 +117,8 @@ enum PipelineProductionRouting {
             ModelCatalog.shared.productionRouteCandidates(activation: $0)
         },
         declaredPack: String? = nil,
-        declaredBinding: ProjectPackBinding? = nil
+        declaredBinding: ProjectPackBinding? = nil,
+        declaredProductionContract: HostProductionContractBinding?
     ) throws -> PipelineProductionRouteSelection {
         guard let selection = try resolveOptions(
             shotID: shotID,
@@ -123,13 +128,16 @@ enum PipelineProductionRouting {
         ).first(where: { $0.target == target }) else {
             throw PipelineProductionRoutingError.selectedCatalogModelMissing
         }
-        if try isProductionV2(dataRoot: dataRoot) { return selection }
+        // The session's own declaration decides the workflow, so a contract that disappears on disk cannot reopen the old route.
+        if try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
+            expectedProductionContract: declaredProductionContract)?.isProductionV2 == true { return selection }
         try publish(
             route: selection.route,
             referencePlan: selection.referencePlan,
             dataRoot: dataRoot,
             declaredPack: declaredPack,
-            declaredBinding: declaredBinding
+            declaredBinding: declaredBinding,
+            declaredProductionContract: declaredProductionContract
         )
         return selection
     }
@@ -1404,12 +1412,14 @@ enum PipelineProductionRouting {
         referencePlan: ReferencePlanV2,
         dataRoot: URL,
         declaredPack: String?,
-        declaredBinding: ProjectPackBinding?
+        declaredBinding: ProjectPackBinding?,
+        declaredProductionContract: HostProductionContractBinding?
     ) throws {
         try requirePackMutation(
             dataRoot: dataRoot,
             declaredPack: declaredPack,
-            declaredBinding: declaredBinding
+            declaredBinding: declaredBinding,
+            declaredProductionContract: declaredProductionContract
         )
         let routeData = try ReferencePlanCanonicalCodecV2.encode(route)
         let planData = try ReferencePlanCanonicalCodecV2.encode(referencePlan)
@@ -1455,7 +1465,8 @@ enum PipelineProductionRouting {
             try requirePackMutation(
                 dataRoot: dataRoot,
                 declaredPack: declaredPack,
-                declaredBinding: declaredBinding
+                declaredBinding: declaredBinding,
+                declaredProductionContract: declaredProductionContract
             )
             canonicalWritesStarted = true
             try Data(contentsOf: stagedRoute).write(to: routeURL, options: .atomic)
@@ -1505,12 +1516,14 @@ enum PipelineProductionRouting {
     private static func requirePackMutation(
         dataRoot: URL,
         declaredPack: String?,
-        declaredBinding: ProjectPackBinding?
+        declaredBinding: ProjectPackBinding?,
+        declaredProductionContract: HostProductionContractBinding?
     ) throws {
         _ = try ProjectPackGate.requireMutation(
             projectURL: FrameInventory.projectHome(of: dataRoot),
             declaredPack: declaredPack,
-            declaredBinding: declaredBinding
+            declaredBinding: declaredBinding,
+            declaredProductionContract: declaredProductionContract
         )
     }
 

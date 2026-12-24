@@ -60,7 +60,7 @@ enum PipelinePhaseAccess {
         dataRoot: URL,
         declaredPack: String? = nil,
         declaredBinding: ProjectPackBinding? = nil,
-        declaredProductionContract: HostProductionContractBinding? = nil
+        declaredProductionContract: HostProductionContractBinding?
     ) throws -> Prepared {
         if let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
             expectedProductionContract: declaredProductionContract), workflow.isProductionV2 {
@@ -72,7 +72,8 @@ enum PipelinePhaseAccess {
             packName = try ProjectPackGate.requireLiveMutation(
                 projectURL: projectURL,
                 declaredPack: declaredPack,
-                declaredBinding: declaredBinding
+                declaredBinding: declaredBinding,
+                declaredProductionContract: declaredProductionContract
             )
         } catch {
             throw GateBlocked(error.localizedDescription)
@@ -129,7 +130,7 @@ enum PipelinePhaseAccess {
         dataRoot: URL,
         declaredPack: String? = nil,
         declaredBinding: ProjectPackBinding? = nil,
-        declaredProductionContract: HostProductionContractBinding? = nil
+        declaredProductionContract: HostProductionContractBinding?
     ) throws {
         try requireCurrentPhaseAndIntake(
             phase,
@@ -393,7 +394,8 @@ final class PipelineAgentHarness {
         guard let packName = try resolvedPack(
             dataRoot: dataRoot,
             declaredPack: editor.declaredPluginName,
-            declaredBinding: editor.declaredPluginBinding
+            declaredBinding: editor.declaredPluginBinding,
+            declaredProductionContract: editor.declaredProductionContract
         ) else {
             throw ToolError("The workflow contract is unavailable. Reopen the project and try again.")
         }
@@ -486,7 +488,8 @@ final class PipelineAgentHarness {
             guard let packName = try resolvedPack(
                 dataRoot: dataRoot,
                 declaredPack: editor.declaredPluginName,
-                declaredBinding: editor.declaredPluginBinding
+                declaredBinding: editor.declaredPluginBinding,
+                declaredProductionContract: editor.declaredProductionContract
             ) else {
                 return Reconciliation(
                     isReady: true,
@@ -550,7 +553,8 @@ final class PipelineAgentHarness {
                     _ = try ProjectPackGate.requireLiveMutation(
                         projectURL: FrameInventory.projectHome(of: dataRoot),
                         declaredPack: editor.declaredPluginName,
-                        declaredBinding: editor.declaredPluginBinding
+                        declaredBinding: editor.declaredPluginBinding,
+                        declaredProductionContract: editor.declaredProductionContract
                     )
                     if let key = editor.openWorkingCopyKey {
                         try ProjectWorkingCopy.markDirty(key: key)
@@ -633,7 +637,7 @@ final class PipelineAgentHarness {
         dataRoot: URL,
         declaredPack: String? = nil,
         declaredBinding: ProjectPackBinding? = nil,
-        declaredProductionContract: HostProductionContractBinding? = nil
+        declaredProductionContract: HostProductionContractBinding?
     ) throws {
         if let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
             expectedProductionContract: declaredProductionContract), workflow.isProductionV2 {
@@ -643,7 +647,8 @@ final class PipelineAgentHarness {
         let packName = try resolvedPack(
             dataRoot: dataRoot,
             declaredPack: declaredPack,
-            declaredBinding: declaredBinding
+            declaredBinding: declaredBinding,
+            declaredProductionContract: declaredProductionContract
         )
         let registry = PackCatalog.registry(activePack: packName)
         let contract = try PhaseContractRuntime.contract(activePack: packName)
@@ -654,7 +659,8 @@ final class PipelineAgentHarness {
                 phase,
                 dataRoot: dataRoot,
                 declaredPack: declaredPack,
-                declaredBinding: declaredBinding
+                declaredBinding: declaredBinding,
+                declaredProductionContract: declaredProductionContract
             )
         } catch let blocked as GateBlocked {
             throw ToolError(blocked.message, kind: .agentCorrection)
@@ -702,7 +708,7 @@ final class PipelineAgentHarness {
         dataRoot: URL,
         declaredPack: String? = nil,
         declaredBinding: ProjectPackBinding? = nil,
-        declaredProductionContract: HostProductionContractBinding? = nil
+        declaredProductionContract: HostProductionContractBinding?
     ) throws -> String? {
         if let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
             expectedProductionContract: declaredProductionContract), workflow.isProductionV2 {
@@ -729,7 +735,8 @@ final class PipelineAgentHarness {
         guard let packName = try resolvedPack(
             dataRoot: dataRoot,
             declaredPack: declaredPack,
-            declaredBinding: declaredBinding
+            declaredBinding: declaredBinding,
+            declaredProductionContract: declaredProductionContract
         ) else { return nil }
         let context = try loadContext(dataRoot: dataRoot, packName: packName)
         guard let phase = context.phase else {
@@ -745,7 +752,8 @@ final class PipelineAgentHarness {
             phase: phase,
             dataRoot: dataRoot,
             declaredPack: declaredPack,
-            declaredBinding: declaredBinding
+            declaredBinding: declaredBinding,
+            declaredProductionContract: declaredProductionContract
         )
         if !context.contract.allowsSupporting(tool, phase: phase) {
             throw ToolError(
@@ -779,6 +787,8 @@ final class PipelineAgentHarness {
             dataRoot: dataRoot,
             declaredPack: nil,
             declaredBinding: nil,
+            // Without a mutation binding only the project's own pack is read, never written.
+            declaredProductionContract: nil,
             requireMutationBinding: false
         ) else { return try genericStylePrompt(dataRoot: dataRoot) }
         return try loadContext(
@@ -791,7 +801,7 @@ final class PipelineAgentHarness {
         dataRoot: URL,
         declaredPack: String?,
         declaredBinding: ProjectPackBinding?,
-        declaredProductionContract: HostProductionContractBinding? = nil,
+        declaredProductionContract: HostProductionContractBinding?,
         timeline: Timeline? = nil,
         resolver: MediaResolver? = nil,
         preparedProduction: PipelineProductionRuntimeContext.Prepared? = nil
@@ -816,6 +826,7 @@ final class PipelineAgentHarness {
             dataRoot: dataRoot,
             declaredPack: declaredPack,
             declaredBinding: declaredBinding,
+            declaredProductionContract: declaredProductionContract,
             requireMutationBinding: true
         ) else {
             return RuntimeContext(
@@ -1287,7 +1298,7 @@ final class PipelineAgentHarness {
         captureLineage: Bool = true,
         declaredPack: String? = nil,
         declaredBinding: ProjectPackBinding? = nil,
-        declaredProductionContract: HostProductionContractBinding? = nil
+        declaredProductionContract: HostProductionContractBinding?
     ) async throws {
         try await Task.detached(priority: .utility) {
             try PipelinePhaseMutationRecorder.record(
@@ -1376,6 +1387,7 @@ final class PipelineAgentHarness {
         dataRoot: URL,
         declaredPack: String?,
         declaredBinding: ProjectPackBinding?,
+        declaredProductionContract: HostProductionContractBinding?,
         requireMutationBinding: Bool = true
     ) throws -> String? {
         do {
@@ -1383,7 +1395,8 @@ final class PipelineAgentHarness {
                 return try ProjectPackGate.requireLiveMutation(
                     projectURL: FrameInventory.projectHome(of: dataRoot),
                     declaredPack: declaredPack,
-                    declaredBinding: declaredBinding
+                    declaredBinding: declaredBinding,
+                    declaredProductionContract: declaredProductionContract
                 )
             }
             return try ProjectPluginSettings.resolvedPlugin(

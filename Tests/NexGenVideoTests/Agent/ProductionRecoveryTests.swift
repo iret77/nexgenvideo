@@ -516,12 +516,12 @@ struct ProductionRecoveryTests {
     @Test("Attention belongs to one pending review and never revives after acknowledgement")
     func attentionLifecycle() throws {
         let contract = try JSONDecoder().decode(ContractData.self, from: Data(#"{"phases":{"treatment":{"surface":"prose","task_class":"review"},"brief":{"surface":"prose","task_class":"review"}}}"#.utf8))
-        let first = GateApproval(phase: "treatment")
+        let first = GateApproval(phase: "treatment", declaredProductionContract: nil)
         #expect(CockpitReviewAttention.titles(approval: first, acknowledged: [], contract: contract, surfaces: []) == ["Treatment"])
         let seen: Set<String> = [first.id]
         #expect(CockpitReviewAttention.titles(approval: first, acknowledged: seen, contract: contract, surfaces: []).isEmpty)
         #expect(CockpitReviewAttention.titles(approval: nil, acknowledged: seen, contract: contract, surfaces: []).isEmpty)
-        let revision = GateApproval(phase: "treatment")
+        let revision = GateApproval(phase: "treatment", declaredProductionContract: nil)
         #expect(CockpitReviewAttention.titles(approval: revision, acknowledged: seen, contract: contract, surfaces: []) == ["Treatment"])
         #expect(PipelineSurfaceRouting.route(for: "brief", contract: contract, availablePackSurfaces: [])?.destination == .tab(.story))
         #expect(CockpitTab.visibleTabs.contains(.storyboard))
@@ -529,10 +529,10 @@ struct ProductionRecoveryTests {
 
     @Test("Revising approved work is distinct from approving its contents")
     func revisionDecision() {
-        let approval = GateApproval(phase: "storyboard", action: .rewind(gatesSHA256: "old", phases: ["storyboard", "bible"]))
+        let approval = GateApproval(phase: "storyboard", action: .rewind(gatesSHA256: "old", phases: ["storyboard", "bible"]), declaredProductionContract: nil)
         #expect(approval.isRewind)
         #expect(approval.decisionTitle == "Reopen Storyboard")
         #expect(approval.scoped(to: UUID()).action == approval.action)
-        #expect(!approval.matchesRequest(GateApproval(phase: "storyboard")))
+        #expect(!approval.matchesRequest(GateApproval(phase: "storyboard", declaredProductionContract: nil)))
     }
 }

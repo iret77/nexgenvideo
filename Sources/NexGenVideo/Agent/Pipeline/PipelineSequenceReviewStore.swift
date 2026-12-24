@@ -63,7 +63,8 @@ enum PipelineSequenceReviewStore {
         defer { access.end(editor: editor) }
         guard access.home == snapshot.home else { throw ToolError("The active project changed. Build its review reel again.") }
         _ = try ProjectPackGate.requireLiveMutation(projectURL: access.home,
-            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding)
+            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
+                declaredProductionContract: editor.declaredProductionContract)
         let timeline = editor.timeline, resolver = editor.mediaResolver.snapshot()
         let ids = Set(timeline.tracks.flatMap(\.clips).filter { $0.mediaType != .text }.map(\.mediaRef))
         let urls = resolver.expectedURLMap(for: ids)
@@ -168,7 +169,8 @@ enum PipelineSequenceReviewStore {
         _ = try ProjectPackGate.requireLiveMutation(
             projectURL: snapshot.home,
             declaredPack: editor.declaredPluginName,
-            declaredBinding: editor.declaredPluginBinding
+            declaredBinding: editor.declaredPluginBinding,
+            declaredProductionContract: editor.declaredProductionContract
         )
         try ProjectWorkingCopy.markDirty(key: workingCopyKey)
         try ArtifactTransaction.perform(paths: [currentURL, archiveURL], dataRoot: dataRoot) {

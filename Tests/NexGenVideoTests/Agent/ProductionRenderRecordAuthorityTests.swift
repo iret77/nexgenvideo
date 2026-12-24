@@ -17,7 +17,7 @@ struct ProductionRenderRecordAuthorityTests {
         #expect(throws: (any Error).self) {
             try PipelineRenderRecordWriter.publish(manifest: manifest, proof: nil, routingProof: nil,
                 framesManifest: frames, replacingShotID: nil, preparedLastFrame: nil, reconciledLastFrames: [:],
-                expectedPublicationTransactionID: nil, dataRoot: root)
+                expectedPublicationTransactionID: nil, dataRoot: root, declaredProductionContract: nil)
         }
         #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent(PipelineLayout.renderManifestFile(phase: "frames")).path))
         let publication = try PipelineRenderRecordWriter.publish(manifest: manifest, proof: nil, routingProof: nil,

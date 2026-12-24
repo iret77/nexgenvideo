@@ -267,13 +267,15 @@ enum CurrentMusicvideoFixture {
         pinsCurrentKnowledge: Bool = false,
         // Existing unit tests examine the state before a technique is recorded; the owner flows record it.
         recordsPromptTechnique: Bool = false,
-        beforeTreatmentApproval: (@MainActor (ProductionPlanningAcceptanceFixture.Context) async throws -> Void)? = nil
+        beforeTreatmentApproval: (@MainActor (ProductionPlanningAcceptanceFixture.Context) async throws -> Void)? = nil,
+        directorStyle: String? = nil
     ) async throws -> ProductionPlanningAcceptanceFixture.Context {
         try await MusicvideoStartupAcceptance.makeScript(analysis: .seeded(seedAnalysis),
             activate: { try CurrentMusicvideoFixture.activate(at: $0) }, finalResolution: finalResolution,
             stopBeforeBrief: stopBeforeBrief, beforeDesignWrite: beforeDesignWrite, lightingAnchor: lightingAnchor,
             makeExecutor: makeExecutor, presentation: presentation, pinsCurrentKnowledge: pinsCurrentKnowledge,
-            recordsPromptTechnique: recordsPromptTechnique, beforeTreatmentApproval: beforeTreatmentApproval)
+            recordsPromptTechnique: recordsPromptTechnique, beforeTreatmentApproval: beforeTreatmentApproval,
+            directorStyle: directorStyle)
     }
     @MainActor
     static func makeStoryboard() async throws -> ProductionPlanningAcceptanceFixture.Context {

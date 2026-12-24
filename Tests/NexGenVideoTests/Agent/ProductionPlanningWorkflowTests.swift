@@ -7,6 +7,35 @@ import Testing
 @MainActor
 @Suite("Production planning through real writers and approval gates")
 struct ProductionPlanningWorkflowTests {
+    /// A Core production project passes every mutation gate its own session declares (#1539).
+    @Test func aCoreProjectPassesTheGatesWithItsTrustedProductionContract() async throws {
+        let fixture = try await ProductionPlanningAcceptanceFixture.makeScript(presentation: .editorSession, pinsCurrentKnowledge: true)
+        defer { fixture.document.close() }
+        let editor = fixture.editor, home = try #require(editor.workingRoot)
+        #expect(editor.declaredProductionContract == .current)
+        _ = try ProjectPackGate.requireLiveMutation(projectURL: home, declaredPack: editor.declaredPluginName,
+            declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
+        // Leaving the contract out is a different session's trust and is refused.
+        #expect(throws: ProjectFormatSettingsUnavailableError.self) {
+            _ = try ProjectPackGate.requireLiveMutation(projectURL: home, declaredPack: editor.declaredPluginName,
+                declaredBinding: editor.declaredPluginBinding, declaredProductionContract: nil)
+        }
+        let recovery = await fixture.executor.execute(name: "recover_confirmed_identity_provenance", args: [:])
+        let recoveryText = recovery.content.compactMap { if case .text(let value) = $0 { value } else { nil } }.joined(separator: "\n")
+        #expect(!recoveryText.contains("do not match the production workflow trusted by this session"), "\(recoveryText)")
+        // init_project is for format-pack projects; a production is started in the app and stays byte for byte as it is.
+        func files() throws -> [String: String] {
+            let paths = FileManager.default.enumerator(at: home, includingPropertiesForKeys: [.isRegularFileKey])?
+                .compactMap { $0 as? URL }.filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true } ?? []
+            return try Dictionary(uniqueKeysWithValues: paths.map { ($0.path, try FileDigest.sha256(of: $0)) })
+        }
+        let before = try files()
+        let scaffold = await fixture.executor.execute(name: "init_project", args: ["name": ProductionPlanningAcceptanceFixture.projectName])
+        let scaffoldText = scaffold.content.compactMap { if case .text(let value) = $0 { value } else { nil } }.joined(separator: "\n")
+        #expect(scaffold.isError && scaffoldText.contains("Production is started in the app with Start Production"), "\(scaffoldText)")
+        #expect(try files() == before)
+    }
+
     @Test func changedSketchBlocksStoryboardApprovalButRemainsRepairable() async throws {
         let fixture = try await ProductionPlanningAcceptanceFixture.makeScript()
         defer { fixture.document.close() }

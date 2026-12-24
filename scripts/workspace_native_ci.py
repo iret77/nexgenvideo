@@ -60,12 +60,25 @@ def selection(scope, case='', scale='all'):
     batch = scope == 'generationbatch' or full
     cases = choices[scope]
     if case:
+        from workspace_ui_sections import SECTIONS, parse
         selected = [name.strip() for name in case.split(',')]
-        if any(re.fullmatch(r'\w+-(100|125|150)', name) for name in selected):
+        if any(re.fullmatch(r'[\w.]+-(100|125|150)', name) for name in selected):
             eligible = {entry['id']: entry for entry in selection(scope)['matrix']['include']}
-            if scale != 'all' or len(set(selected)) != len(selected) or not set(selected).issubset(eligible):
-                raise ValueError('Expected unique case-scale IDs from the selected scope without a scale filter')
-            entries = [eligible[name] for name in selected]
+            # A whole-case id of a migrated case names all its sections at that scale.
+            named = []
+            for name in selected:
+                parsed = parse(name)
+                if parsed and parsed[1] is None and parsed[0] in SECTIONS:
+                    sections = [row_id for row_id, row in eligible.items()
+                                if row['case'] == parsed[0] and str(round(row['scale'] * 100)) == parsed[2]]
+                    if not sections:
+                        raise ValueError('The selected scale omits a requested native case: ' + name)
+                    named += sections
+                else:
+                    named.append(name)
+            if scale != 'all' or len(set(named)) != len(named) or not set(named).issubset(eligible):
+                raise ValueError('Expected unique case-scale or section IDs from the selected scope without a scale filter')
+            entries = [eligible[name] for name in named]
             return {'matrix': {'include': entries}, 'batch': False, 'fullWorkspaceRequested': False,
                     'scope': scope, 'cases': list(dict.fromkeys(row['case'] for row in entries)),
                     'scales': sorted({row['scale'] for row in entries})}
@@ -76,8 +89,8 @@ def selection(scope, case='', scale='all'):
             raise ValueError('Repeated native case or case outside the selected scope')
         batch = 'generationbatch' in selected
         cases = tuple(name for name in selected if name != 'generationbatch')
-    entries = [{'id': name + '-' + str(round(value * 100)), 'case': name, 'scale': value}
-               for name in cases for value in scales if value in case_scales(name)]
+    from workspace_ui_sections import entries as case_entries
+    entries = [row for name in cases for value in scales if value in case_scales(name) for row in case_entries(name, value)]
     if (cases and not entries) or (case and set(cases) != {entry['case'] for entry in entries}):
         raise ValueError('The selected scale omits a requested native case')
     return {'matrix': {'include': entries}, 'batch': batch, 'fullWorkspaceRequested': full,
@@ -102,8 +115,10 @@ MODEL_LIMIT_SECONDS = 1200
 LANE_PREPARATION_MINUTES = 40
 
 
-def inner_limit(case):
+def inner_limit(case, section=None):
     from workspace_native_case import BATCH_LIMIT_SECONDS, timeout_for
+    if section is not None:
+        return timeout_for(case, section) + TEARDOWN_SECONDS
     if case == 'generationbatch':
         return BATCH_LIMIT_SECONDS + TEARDOWN_SECONDS
     if case == 'generationrecovery':
@@ -115,8 +130,12 @@ def inner_limit(case):
     return timeout_for(case) + TEARDOWN_SECONDS
 
 
-def entry_ceiling(case):
-    return inner_limit(case) + ENTRY_GRACE_SECONDS + (MODEL_LIMIT_SECONDS if case in MODEL_CASES else 0)
+def entry_ceiling(case, section=None):
+    return inner_limit(case, section) + ENTRY_GRACE_SECONDS + (MODEL_LIMIT_SECONDS if case in MODEL_CASES else 0)
+
+
+# A section prepares its project without clicks (about a minute) before its own native part.
+SECTION_SECONDS = 150
 
 
 # Entry seconds measured with the current code: 150 % in run 49781740883, the other scales in run 49689865214.
@@ -135,6 +154,8 @@ RUN_BUDGET_SECONDS = 3600
 def entry_seconds(row):
     """Expected seconds of one entry: its own measurement, else its case's; an unmeasured case counts with its ceiling."""
     from workspace_ui_acceptance import LONG_CASES
+    if row.get('section'):
+        return ENTRY_SECONDS.get(row['id'], SECTION_SECONDS)
     if row['id'] in ENTRY_SECONDS:
         return ENTRY_SECONDS[row['id']]
     if row['case'] in LONG_CASES and row['scale'] == 1.0 and row['case'] + '-150' in ENTRY_SECONDS:
@@ -155,7 +176,7 @@ def assign_lanes(value, count=LANES):
         lane = min(loads, key=lambda item: (item[0], item[1]))
         lane[0] += estimate(row); lane[2].append(row)
     return [{'lane': number, 'entries': entries, 'estimatedSeconds': load,
-             'timeoutMinutes': LANE_PREPARATION_MINUTES + -(-sum(entry_ceiling(row['case']) for row in entries) // 60)}
+             'timeoutMinutes': LANE_PREPARATION_MINUTES + -(-sum(entry_ceiling(row['case'], row.get('section')) for row in entries) // 60)}
             for load, number, entries in loads if entries]
 
 
@@ -626,7 +647,7 @@ def relative(name):
     return value
 
 
-def archive_evidence(directory, identity_file, case, scale, destination):
+def archive_evidence(directory, identity_file, case, scale, destination, section=None):
     if any(name.startswith('NGV_EXAMPLE_') for name in os.environ):
         raise ValueError('Private example inputs cannot be published with synthetic native evidence')
     identity = json.loads(identity_file.read_text())
@@ -637,9 +658,12 @@ def archive_evidence(directory, identity_file, case, scale, destination):
     record = directory / 'case-result.json'
     if not record.exists():
         atomic_json(record, {'schema': 'nexgenvideo/native-case/1', 'case': case, 'scale': scale,
-                            'identity': identity, 'completed': False, 'exitCode': None, 'error': 'Native process did not finish'})
+                            'identity': identity, 'completed': False, 'exitCode': None, 'error': 'Native process did not finish',
+                            **({'section': section} if section else {})})
     manifest = {'schema': 'nexgenvideo/native-evidence/1', 'identity': identity, 'case': case, 'scale': scale,
                 'runID': int(os.environ['GITHUB_RUN_ID']), 'attempt': int(os.environ['GITHUB_RUN_ATTEMPT']), 'files': []}
+    if section is not None:
+        manifest['section'] = section
     archive = destination / 'evidence.tar.gz'
     with tarfile.open(archive, 'w:gz', compresslevel=1) as bundle:
         for path in sorted(directory.rglob('*')):
@@ -697,14 +721,17 @@ def unpack_evidence(directory, destination):
     return manifest
 
 
-def verify_result(record, root, expected_identity, case, scale):
+def verify_result(record, root, expected_identity, case, scale, section=None):
     if (record.get('schema') != 'nexgenvideo/native-case/1' or record.get('identity') != expected_identity
-        or record.get('case') != case or record.get('scale') != scale
+        or record.get('case') != case or record.get('scale') != scale or record.get('section') != section
         or record.get('exitCode') != 0 or record.get('completed') is not True):
         return False
     if case == 'generationbatch':
         return (root / 'generation-batch-review.log').read_text().splitlines().count('SELFTEST_GENERATION_BATCH_REVIEW_OK') == 1
     rows = parse_events((root / f'scale-{round(scale * 100)}.log').read_text())
+    if section is not None:
+        from production_section_evidence import validate_section
+        return rows == record.get('events') and validate_processes(case, rows, scale) and validate_section(case, section, rows, root, scale)[0]
     return (rows == record.get('events') and validate_processes(case, rows, scale)
             and validate_case(case, rows, root, scale)[0])
 
@@ -775,7 +802,7 @@ def run_entry(row, executable, identity_file, root, publication, bible_python, c
     import shutil
     import signal
     import time
-    case, scale = row['case'], row['scale']
+    case, scale, section = row['case'], row['scale'], row.get('section')
     base = root / row['id']
     home, evidence = base / 'home', base / 'evidence'
     home.mkdir(parents=True); evidence.mkdir()
@@ -783,6 +810,8 @@ def run_entry(row, executable, identity_file, root, publication, bible_python, c
     scoped = [*roots, str(home), str(temporary), str(evidence)]
     result = {'id': row['id'], 'case': case, 'scale': scale, 'exitCode': None, 'elapsedSeconds': None,
               'manifestSHA256': None, 'leftoverProcesses': []}
+    if section is not None:
+        result['section'] = section
     started = time.monotonic()
     environment = {**os.environ, 'HOME': str(home), 'CFFIXED_USER_HOME': str(home), 'TMPDIR': str(temporary) + '/',
                    'NGV_NATIVE_IDENTITY_FILE': str(identity_file)}
@@ -799,10 +828,10 @@ def run_entry(row, executable, identity_file, root, publication, bible_python, c
             if case in BIBLE_CASES and not python:
                 raise ValueError('The typed Bible parser environment is required for ' + case)
             command = [str(python), str(ROOT / 'scripts/workspace_ui_acceptance.py'), str(executable), str(evidence),
-                       '--case', case, '--scale', str(scale)]
+                       '--case', case, '--scale', str(scale)] + (['--section', section] if section else [])
         process = subprocess.Popen(command, stdin=subprocess.DEVNULL, env=environment, start_new_session=True)
         try:
-            result['exitCode'] = process.wait(timeout=inner_limit(case) + ENTRY_GRACE_SECONDS)
+            result['exitCode'] = process.wait(timeout=inner_limit(case, section) + ENTRY_GRACE_SECONDS)
         except subprocess.TimeoutExpired:
             for sent in (signal.SIGTERM, signal.SIGKILL):
                 try:
@@ -823,7 +852,7 @@ def run_entry(row, executable, identity_file, root, publication, bible_python, c
             if step == 'after':
                 result['leftoverProcesses'] += stop_leftovers(scoped, 'after')
             else:
-                archive_evidence(evidence, identity_file, case, float(scale), publication / row['id'])
+                archive_evidence(evidence, identity_file, case, float(scale), publication / row['id'], section=section)
                 result['manifestSHA256'] = sha(publication / row['id'] / 'evidence-manifest.json')
         except Exception as error:
             result['error'] = (result.get('error', '') + ' ' + str(error)).strip()
@@ -936,11 +965,11 @@ def summarize(artifacts, output, plan_file, identity_file, expected_identity_sha
         raise ValueError('Qualification source or validator input changed')
     if sha(plan_file) != identity.get('planSHA256'):
         raise ValueError('The expected case/scale plan changed')
-    expected = {(entry['case'], entry['scale']) for entry in plan['matrix']['include']}
+    expected = {entry['id'] for entry in plan['matrix']['include']}
     if plan['batch']:
-        expected.add(('generationbatch', 0))
+        expected.add('generationbatch')
     lanes = {item['lane']: item for item in plan.get('lanes', [])}
-    placed = [(row['case'], row['scale']) for item in lanes.values() for row in item['entries']]
+    placed = [row['id'] for item in lanes.values() for row in item['entries']]
     if plan.get('lanes') != assign_lanes(plan) or len(placed) != len(set(placed)) or set(placed) != expected:
         raise ValueError('The lane plan does not place every expected entry exactly once')
     latest = {}
@@ -973,7 +1002,8 @@ def summarize(artifacts, output, plan_file, identity_file, expected_identity_sha
         item, job = latest.get(lane), jobs.get(lane)
         ids = [row['id'] for row in plan_lane['entries']]
         for row in plan_lane['entries']:
-            outcome[row['id']] = {'case': row['case'], 'scale': row['scale'], 'completed': False,
+            outcome[row['id']] = {'id': row['id'], 'case': row['case'], 'scale': row['scale'], 'completed': False,
+                                  **({'section': row['section']} if row.get('section') else {}),
                                   'originAttempt': item[0] if item else None,
                                   'originRunID': int(os.environ['GITHUB_RUN_ID']),
                                   'originJobID': job[1].get('id') if job else None}
@@ -1014,16 +1044,17 @@ def summarize(artifacts, output, plan_file, identity_file, expected_identity_sha
                             raise ValueError('Entry evidence differs from its lane record')
                         target = temporary / ('extracted-' + row['id'])
                         manifest = unpack_evidence(folder, target)
-                        if (manifest['case'] != case or manifest['scale'] != scale or manifest['identity'] != identity
+                        if (manifest['case'] != case or manifest['scale'] != scale or manifest.get('section') != row.get('section')
+                            or manifest['identity'] != identity
                             or manifest['runID'] != int(os.environ['GITHUB_RUN_ID']) or manifest['attempt'] != item[0]):
                             raise ValueError('Evidence has a different case, runtime or origin attempt')
                         record = json.loads((target / 'case-result.json').read_text())
-                        outcome[row['id']]['completed'] = verify_result(record, target, identity, case, scale)
+                        outcome[row['id']]['completed'] = verify_result(record, target, identity, case, scale, row.get('section'))
                     except (KeyError, ValueError, OSError, TypeError, tarfile.TarError) as error:
-                        errors.append(f'{case}/{scale}: {error}')
+                        errors.append(f'{row["id"]}: {error}')
         except (KeyError, ValueError, OSError, TypeError, tarfile.TarError, zipfile.BadZipFile) as error:
-            errors += [f'{row["case"]}/{row["scale"]}: {error}' for row in plan_lane['entries']]
-    results = sorted(outcome.values(), key=lambda row: (row['case'], row['scale']))
+            errors += [f'{row["id"]}: {error}' for row in plan_lane['entries']]
+    results = sorted(outcome.values(), key=lambda row: (row['case'], row['scale'], row['id']))
     complete = not errors and len(results) == len(expected) and all(row['completed'] for row in results)
     report = {'schema': 'nexgenvideo/native-summary/1', 'identity': identity, 'completed': complete,
               'fullWorkspaceAcceptance': plan['fullWorkspaceRequested'] and complete, 'results': results, 'errors': errors}
@@ -1032,7 +1063,7 @@ def summarize(artifacts, output, plan_file, identity_file, expected_identity_sha
         with open(target, 'a') as stream:
             stream.write('| Native case | Scale | Result | Origin attempt |\n|---|---:|---|---:|\n')
             for row in results:
-                stream.write(f"| {row['case']} | {row['scale']} | {'PASS' if row['completed'] else 'FAIL / missing'} | {row['originAttempt']} |\n")
+                stream.write(f"| {row['id']} | {row['scale']} | {'PASS' if row['completed'] else 'FAIL / missing'} | {row['originAttempt']} |\n")
     return 0 if complete else 1
 
 

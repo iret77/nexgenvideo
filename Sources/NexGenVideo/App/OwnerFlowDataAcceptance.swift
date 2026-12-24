@@ -25,11 +25,13 @@ enum OwnerFlowData {
     }
 
     enum Step: String, CaseIterable, Sendable {
-        case storyboard, shotPlanning, references, shotList, sanity, frames, renderReview, render
+        case storyboard, shotPlanning, references, shotList, sanity, frames, renderReview, take, render, filmReview
 
-        /// The phase this step's data belongs to; `advance` approves it after the step.
-        var phase: String {
+        /// The phase this step's data belongs to; `advance` approves it after the step. The take is part of Render, and
+        /// film review follows the approved Render.
+        var phase: String? {
             switch self {
+            case .take, .filmReview: nil
             case .storyboard: "storyboard"
             case .shotPlanning: "shot_planning"
             case .references: "bible"
@@ -72,7 +74,13 @@ enum OwnerFlowData {
         let variant: Variant
         let route: Route
         let sourceVideo: URL
+        /// The isolated HTTP provider of a generating variant's take.
+        var simulator: Simulator?
         var generatedShot: PipelineProductionPlanWriter.ShotProposal?
+        var takeID: String?
+        var rangeID: String?
+        /// The generated shot's sketches come from the native sketch pass of the Shot List section.
+        var sketchesGeneratedShotNatively = false
     }
 
     // MARK: - Chain
@@ -88,9 +96,10 @@ enum OwnerFlowData {
 
     static func advance(_ step: Step, state: inout State, context: Context) async throws {
         try await prepare(step, state: &state, context: context)
-        try await ProductionPlanningAcceptanceFixture.approve(step.phase, in: context)
-        guard context.editor.projectState?.phases.first(where: { $0.phase == step.phase })?.approved == true else {
-            throw GateBlocked("Approving \(step.phase) after the \(step.rawValue) data did not persist.")
+        guard let phase = step.phase else { return }
+        try await ProductionPlanningAcceptanceFixture.approve(phase, in: context)
+        guard context.editor.projectState?.phases.first(where: { $0.phase == phase })?.approved == true else {
+            throw GateBlocked("Approving \(phase) after the \(step.rawValue) data did not persist.")
         }
     }
 
@@ -98,9 +107,12 @@ enum OwnerFlowData {
     static func prepare(_ step: Step, state: inout State, context: Context) async throws {
         switch step {
         case .storyboard:
-            _ = try await ProductionPlanningAcceptanceFixture.writeStoryboard(in: context)
+            let board = try await ProductionPlanningAcceptanceFixture.writeStoryboard(in: context)
+            let second = try secondMoment(board)
+            _ = try await PipelineStoryboardEditor.apply(.insertMoment(shotID: second.shotID, offsetTicks: second.offsetTicks,
+                intent: second.intent), expectedFingerprint: board.fingerprint, editor: context.editor)
             // Natively the generated shot's sketches come from the later sketch pass; without a provider they are attached here.
-            _ = try await ProductionPlanningAcceptanceFixture.attachSketches(in: context)
+            try await attachSketches(in: context, skippingFirstShot: state.sketchesGeneratedShotNatively && state.variant.generatesFirstShot)
         case .shotPlanning:
             _ = try await writeShotPlanning(in: context, variant: state.variant)
             try await assignImportedSources(state.sourceVideo, in: context, skippingFirstShot: state.variant.generatesFirstShot)
@@ -124,15 +136,42 @@ enum OwnerFlowData {
         case .renderReview:
             let review = try await PipelineRenderReviewWriter.capture(editor: context.editor)
             _ = try await PipelineRenderReviewWriter.recordNativeReview(snapshot: review, findings: [], editor: context.editor)
+        case .take:
+            try await take(state: &state, context: context)
         case .render:
-            guard !state.variant.generatesFirstShot else {
-                throw GateBlocked("The generated take needs the native batch approval; its data step is not headless yet.")
-            }
-            _ = try await ProductionPlanningAcceptanceFixture.assembleImported(in: context)
+            try await assemble(in: context)
+        case .filmReview:
+            try await reviewFilm(in: context)
+            try await reviewStyle(in: context)
         }
     }
 
     // MARK: - Storyboard
+
+    /// The first shot's second sketch moment, halfway through it on a frame boundary.
+    static func secondMoment(_ board: StoryboardBundleSnapshot) throws -> (shotID: String, offsetTicks: Int64, intent: String) {
+        guard let first = board.timing.shots.first, first.durationTicks > 1 else { throw GateBlocked("Storyboard has no usable shot.") }
+        let clock = board.timing.timebase
+        try clock.validate()
+        let frameTicks = clock.ticksPerSecond * clock.fpsDenominator / clock.fpsNumerator
+        let offset = first.durationTicks / 2 / frameTicks * frameTicks
+        guard offset > 0, offset < first.durationTicks else { throw GateBlocked("The planned shot has no distinct interior source frame.") }
+        return (first.id, offset, "The same action reaches its second visible position.")
+    }
+
+    static func attachSketches(in context: Context, skippingFirstShot: Bool) async throws {
+        var board = try PlanningWriterIO.storyboard(dataRoot: context.dataRoot, requireVisuals: false)
+        let targets = board.timing.shots.enumerated().dropFirst(skippingFirstShot ? 1 : 0)
+            .flatMap { index, shot in shot.moments.map { (index, shot.id, $0.id) } }
+        for (index, shotID, momentID) in targets {
+            let source = FileManager.default.temporaryDirectory.appendingPathComponent("Sketch-\(UUID().uuidString).png")
+            try ProductionPlanningAcceptanceFixture.imageBytes(index: index % 2).write(to: source)
+            defer { try? FileManager.default.removeItem(at: source) }
+            board = try await PipelineStoryboardEditor.attachImage(from: source, shotID: shotID, momentID: momentID,
+                expectedFingerprint: board.fingerprint, editor: context.editor)
+        }
+        await context.editor.refreshEngineState()
+    }
 
     // MARK: - Shot Planning
 

@@ -15,17 +15,15 @@ struct OwnerFlowDataTests {
     @Test func mixed() async throws { try await chain(.mixed) }
     @Test func performance() async throws { try await chain(.performance) }
 
-    /// The generated take still needs its native batch approval, so those flows end with the approved Render Review.
-    static func steps(_ variant: OwnerFlowData.Variant) -> [OwnerFlowData.Step] {
-        OwnerFlowData.Step.allCases.filter { $0 != .render || !variant.generatesFirstShot }
-    }
+    static func steps(_ variant: OwnerFlowData.Variant) -> [OwnerFlowData.Step] { OwnerFlowData.Step.allCases }
 
     private func chain(_ variant: OwnerFlowData.Variant) async throws {
         let route = try OwnerFlowData.Route()
         let (opened, startedAt) = try await startup(variant, route: route)
-        defer { opened.document.close() }
         let context = Context(document: opened.document, packageURL: opened.packageURL, dataRoot: opened.dataRoot,
             executor: route.executor(editor: opened.editor), presentation: .editorSession)
+        var documentOpen = true
+        defer { if documentOpen { context.document.close() } }
         #expect(context.document.windowControllers.isEmpty)
         #expect(try ProductionKnowledgePinStoreV1.revision(dataRoot: context.dataRoot) == .current)
         let video = try await ProductionPlanningAcceptanceFixture.makeSourceVideo()
@@ -34,7 +32,7 @@ struct OwnerFlowDataTests {
         let simulator = OwnerFlowData.Simulator(route: route)
         defer { simulator.close() }
         simulator.configure(editor: context.editor)
-        var state = OwnerFlowData.State(variant: variant, route: route, sourceVideo: video)
+        var state = OwnerFlowData.State(variant: variant, route: route, sourceVideo: video, simulator: simulator)
         try await ProductionPlanningAcceptanceFixture.approve("script", in: context)
         Self.recordDuration(variant, "startup", since: startedAt)
         for step in Self.steps(variant) {
@@ -45,10 +43,21 @@ struct OwnerFlowDataTests {
             }
             Self.recordDuration(variant, step.rawValue, since: begin)
         }
-        let last = Self.steps(variant).last?.phase
-        #expect(context.editor.projectState?.phases.first(where: { $0.phase == last })?.approved == true)
-        #expect(context.editor.projectState?.phases.prefix(while: { $0.phase != last }).allSatisfy(\.approved) == true)
+        #expect(context.editor.projectState?.isComplete == true)
+        #expect(context.editor.projectState?.phases.allSatisfy(\.approved) == true)
         #expect(context.document.windowControllers.isEmpty)
+        // Saving a Music Video document needs its resident pack, which only the app process loads; its native section reopens it.
+        guard !variant.isMusicvideo else { return }
+        let before = try OwnerFlowData.canonicalEvidence(dataRoot: context.dataRoot)
+        let begin = ContinuousClock.now
+        documentOpen = false
+        let reopened = try await OwnerFlowData.saveAndReopen(context, configure: { simulator.configure(editor: $0) },
+            executor: { route.executor(editor: $0) })
+        defer { reopened.document.close() }
+        Self.recordDuration(variant, "reopen", since: begin)
+        #expect(try OwnerFlowData.canonicalEvidence(dataRoot: reopened.dataRoot) == before)
+        #expect(reopened.editor.projectState?.isComplete == true)
+        #expect(reopened.document.windowControllers.isEmpty)
     }
 
     /// One line per step, so the native sections can be planned from measured preparation times.
@@ -62,10 +71,11 @@ struct OwnerFlowDataTests {
         let begin = ContinuousClock.now
         guard variant.isMusicvideo else {
             return (try await ProductionPlanningAcceptanceFixture.makeScript(presentation: .editorSession,
-                beforeTreatmentApproval: { try await OwnerFlowData.recordPromptTechnique(in: $0) }, pinsCurrentKnowledge: true), begin)
+                beforeTreatmentApproval: { try await OwnerFlowData.recordPromptTechnique(in: $0) }, pinsCurrentKnowledge: true,
+                directorStyle: ProductionPlanningAcceptanceFixture.ownerDirectorStyle), begin)
         }
         return (try await CurrentMusicvideoFixture.makeScript(finalResolution: .res720p,
             makeExecutor: { route.executor(editor: $0) }, presentation: .editorSession, pinsCurrentKnowledge: true,
-            recordsPromptTechnique: true), begin)
+            recordsPromptTechnique: true, directorStyle: ProductionPlanningAcceptanceFixture.ownerDirectorStyle), begin)
     }
 }

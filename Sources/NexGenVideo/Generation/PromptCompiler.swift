@@ -723,7 +723,8 @@ enum PromptCompiler {
             activePack = try ProjectPackGate.requireLiveMutation(
                 projectURL: projectHome,
                 declaredPack: editor.declaredPluginName,
-                declaredBinding: editor.declaredPluginBinding
+                declaredBinding: editor.declaredPluginBinding,
+                declaredProductionContract: editor.declaredProductionContract
             )
         } catch {
             throw ToolError(error.localizedDescription)

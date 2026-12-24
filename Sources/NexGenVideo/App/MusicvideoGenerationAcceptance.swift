@@ -147,7 +147,7 @@ enum MusicvideoGenerationAcceptance {
             let executor = makeExecutor(editor)
             let selection = try PipelineProductionRouting.resolveAndWrite(shotID: "s001", dataRoot: root,
                 activation: activation, candidateProvider: { _ in candidates },
-                declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding)
+                declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
             let inputs = try await executor.productionVideoInputs(selection: selection, editor: editor, dataRoot: root)
             let projection = try PromptCompiler.currentShotProjection(editor: editor, shotId: "s001")
             let compiled = try await PromptCompiler.compile(intent: "A centered marker moves across a warm field.",

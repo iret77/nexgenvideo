@@ -52,7 +52,8 @@ enum ProductionPlanningAcceptanceFixture {
                            beforeBriefApproval: (@MainActor (Context) async throws -> Void)? = nil,
                            documentFixture: Bool = false,
                            beforeTreatmentApproval: (@MainActor (Context) async throws -> Void)? = nil,
-                           stopBeforeTreatment: Bool = false, pinsCurrentKnowledge: Bool = false) async throws -> Context {
+                           stopBeforeTreatment: Bool = false, pinsCurrentKnowledge: Bool = false,
+                           directorStyle: String? = nil) async throws -> Context {
         diagnosticStage("makeScript.enter")
         let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("Production planning \(UUID().uuidString).ngv")
@@ -139,11 +140,14 @@ enum ProductionPlanningAcceptanceFixture {
         let image = "production_design/refs/lighting.png"
         _ = try ProjectLocalFile.ensureDirectory("production_design/refs", dataRoot: workingRoot)
         try imageBytes(index: 0).write(to: workingRoot.appendingPathComponent(image))
-        try await run("write_production_design", args: [
+        var design: [String: Any] = [
             "visual_medium": "live_action_realistic", "visual_medium_notes": "",
             "refs": [["path": image, "note": "Hard side light and a pale neutral background."]],
             "color_script": [], "lighting_anchor": "",
-        ], in: context)
+        ]
+        // The delivered film is reviewed against the chosen style's criteria before export.
+        if let directorStyle { design["style_selection"] = ["directorID": directorStyle, "signatureDimensions": [], "overrides": []] }
+        try await run("write_production_design", args: design, in: context)
         try await beforeDesignApproval?(context)
         try await approve("production_design", in: context)
         if stopBeforeTreatment { ready = true; return context }
@@ -158,6 +162,9 @@ enum ProductionPlanningAcceptanceFixture {
     }
 
     /// The Brief of the abstract Core film.
+    /// The director style whose criteria the owner film's style review checks.
+    static let ownerDirectorStyle = "director-wes-anderson-symmetry-deadpan"
+
     static let coreBrief: [String: Any] = [
         "mission": "single_release", "target_platform": "Native acceptance film", "aspect_ratio": "16:9",
         "project_mode": "generic", "concept_type": "abstract", "visual_medium": "live_action_realistic",

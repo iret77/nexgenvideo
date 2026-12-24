@@ -82,11 +82,11 @@ struct HostStateHistoryTests {
         ]
         let prior = GateApproval.priorApproval(phase: "storyboard", in: evidence)
         #expect(prior == GatePriorApproval(sha256: first, revisionReason: "Fewer locations"))
-        var changed = GateApproval(phase: "storyboard",
+        var changed = GateApproval(phase: "storyboard", declaredProductionContract: nil,
             artifactFingerprint: .init(path: "storyboard/current.yaml", sha256: second, lineageSHA256: nil))
         changed.priorApproval = prior
         #expect(changed.priorComparison == .changed(revisionReason: "Fewer locations"))
-        var identical = GateApproval(phase: "storyboard",
+        var identical = GateApproval(phase: "storyboard", declaredProductionContract: nil,
             artifactFingerprint: .init(path: "storyboard/current.yaml", sha256: first, lineageSHA256: nil))
         identical.priorApproval = prior
         #expect(identical.priorComparison == .identical)

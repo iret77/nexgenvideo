@@ -16,7 +16,8 @@ extension ToolExecutor {
             resolvedPack = try ProjectPackGate.requireLiveMutation(
                 projectURL: FrameInventory.projectHome(of: root),
                 declaredPack: declaration.packName,
-                declaredBinding: declaration.binding
+                declaredBinding: declaration.binding,
+                declaredProductionContract: declaration.productionContract
             )
         } catch {
             throw ToolError(error.localizedDescription)
@@ -705,7 +706,8 @@ extension ToolExecutor {
                 _ = try ProjectPackGate.requireMutation(
                     projectURL: currentHome,
                     declaredPack: declaration.packName,
-                    declaredBinding: declaration.binding
+                    declaredBinding: declaration.binding,
+                    declaredProductionContract: declaration.productionContract
                 )
             }
         ) { stagingHome in
@@ -721,6 +723,7 @@ extension ToolExecutor {
                 dataRoot: stagingRoot,
                 declaredPack: declaration.packName,
                 declaredBinding: declaration.binding,
+                declaredProductionContract: declaration.productionContract,
                 spatialPlan: spatialPlan,
                 musicvideoPlan: musicvideoPlan
             )
@@ -729,7 +732,8 @@ extension ToolExecutor {
                 dataRoot: stagingRoot,
                 captureLineage: true,
                 declaredPack: declaration.packName,
-                declaredBinding: declaration.binding
+                declaredBinding: declaration.binding,
+                declaredProductionContract: declaration.productionContract
             )
             return (
                 path: relativePath(url, dataRoot: stagingRoot),

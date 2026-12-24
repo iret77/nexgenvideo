@@ -578,11 +578,16 @@ extension ToolExecutor {
             editor,
             projectURL: home
         )
+        // A production is started in the app, which creates its pipeline in one transaction; scaffolding here would bypass it.
+        guard declaration.productionContract == nil else {
+            throw ToolError("Production is started in the app with Start Production; init_project sets up only format-pack projects.")
+        }
         do {
             _ = try ProjectPackGate.requireLiveMutation(
                 projectURL: home,
                 declaredPack: declaration.packName,
-                declaredBinding: declaration.binding
+                declaredBinding: declaration.binding,
+                declaredProductionContract: declaration.productionContract
             )
         } catch {
             throw ToolError(error.localizedDescription, kind: .reopenProject)
@@ -592,7 +597,8 @@ extension ToolExecutor {
             _ = try ProjectPackGate.requireLiveMutation(
                 projectURL: home,
                 declaredPack: declaration.packName,
-                declaredBinding: declaration.binding
+                declaredBinding: declaration.binding,
+                declaredProductionContract: declaration.productionContract
             )
             let dataRoot = try ProjectScaffold.initProject(
                 home: home, name: name, mode: mode, budgetEur: budget, extraDirs: extraDirs
@@ -989,7 +995,8 @@ extension ToolExecutor {
         _ = try ProjectPackGate.requireLiveMutation(
             projectURL: FrameInventory.projectHome(of: root),
             declaredPack: declaration.packName,
-            declaredBinding: declaration.binding
+            declaredBinding: declaration.binding,
+            declaredProductionContract: declaration.productionContract
         )
         guard let result = try ConfirmedIdentityAssetStoreV1
             .recoverLegacyAdoptions(dataRoot: root) else {
@@ -1840,7 +1847,8 @@ extension ToolExecutor {
                     phase: phase,
                     dataRoot: root,
                     declaredPack: declaration.packName,
-                    declaredBinding: declaration.binding
+                    declaredBinding: declaration.binding,
+                    declaredProductionContract: declaration.productionContract
                 )
                 productionRouting = try PipelineProductionRouting.resolveAndWrite(
                     shotID: shotId,
@@ -1848,7 +1856,8 @@ extension ToolExecutor {
                     activation: providerActivation(),
                     candidateProvider: productionRouteCandidates,
                     declaredPack: declaration.packName,
-                    declaredBinding: declaration.binding
+                    declaredBinding: declaration.binding,
+                    declaredProductionContract: declaration.productionContract
                 )
             } catch let error as PipelineProductionRoutingError {
                 switch error {
@@ -2494,11 +2503,16 @@ extension ToolExecutor {
             return try jsonResult(["phase": phase, "shot_id": shotID, "status": "rendered",
                 "output": value.output.path, "take_id": value.takeID, "selected": false])
         }
+        // Production V2 records only Frames and final Render above; the older render record would write outside its contract.
+        if try resolvedWorkflow(dataRoot: root, editor: editor)?.isProductionV2 == true {
+            throw ToolError("Production V2 records renders only for phase frames or final.")
+        }
         let mutationSnapshot = try PipelineRenderRecordWriter.loadMutationSnapshot(
             dataRoot: root,
             phase: phase,
             declaredPack: declaration.packName,
-            declaredBinding: declaration.binding
+            declaredBinding: declaration.binding,
+            declaredProductionContract: declaration.productionContract
         )
         let expectedPublication = mutationSnapshot.publication
         let shotId = try args.requireString("shot_id")
@@ -2769,7 +2783,8 @@ extension ToolExecutor {
                 expectedPublicationTransactionID: expectedPublication?.transactionID,
                 dataRoot: root,
                 declaredPack: declaration.packName,
-                declaredBinding: declaration.binding
+                declaredBinding: declaration.binding,
+                declaredProductionContract: declaration.productionContract
             )
         } catch {
             throw ToolError(
@@ -3892,7 +3907,8 @@ extension ToolExecutor {
             _ = try ProjectPackGate.requireLiveMutation(
                 projectURL: FrameInventory.projectHome(of: root),
                 declaredPack: declaration.packName,
-                declaredBinding: declaration.binding
+                declaredBinding: declaration.binding,
+                declaredProductionContract: declaration.productionContract
             )
             // Dedicated assembly video track — reused across runs, cleared before each rebuild.
             let videoTrackId = ensureAssemblyTrack(editor, existingId: sidecar.videoTrackId, type: .video)
@@ -4041,7 +4057,8 @@ extension ToolExecutor {
             _ = try ProjectPackGate.requireLiveMutation(
                 projectURL: FrameInventory.projectHome(of: root),
                 declaredPack: declaration.packName,
-                declaredBinding: declaration.binding
+                declaredBinding: declaration.binding,
+                declaredProductionContract: declaration.productionContract
             )
             guard let videoTrackID = sidecar.videoTrackId else {
                 throw ToolError("The assembly video track is unavailable.")
@@ -5178,7 +5195,8 @@ extension ToolExecutor {
                         phase: preparationArtifactPhase,
                         dataRoot: dataRoot,
                         declaredPack: declaredPack,
-                        declaredBinding: declaredBinding
+                        declaredBinding: declaredBinding,
+                        declaredProductionContract: declaration.productionContract
                     )
                 } catch {
                     throw PipelinePhaseBlocked(

@@ -94,7 +94,8 @@ final class ToolExecutor {
         _ dataRoot: URL,
         _ captureLineage: Bool,
         _ declaredPack: String?,
-        _ declaredBinding: ProjectPackBinding?
+        _ declaredBinding: ProjectPackBinding?,
+        _ declaredProductionContract: HostProductionContractBinding?
     ) async throws -> Void
 
     typealias CatalogReadiness = @MainActor () async -> Bool
@@ -193,13 +194,15 @@ final class ToolExecutor {
         dataRoot,
         captureLineage,
         declaredPack,
-        declaredBinding in
+        declaredBinding,
+        declaredProductionContract in
         try await editor.pipelineAgentHarness.recordPhaseMutation(
             phase: phase,
             dataRoot: dataRoot,
             captureLineage: captureLineage,
             declaredPack: declaredPack,
-            declaredBinding: declaredBinding
+            declaredBinding: declaredBinding,
+            declaredProductionContract: declaredProductionContract
         )
     }
 
@@ -599,7 +602,7 @@ final class ToolExecutor {
                             declaredBinding: declaration.binding, declaredProductionContract: declaration.productionContract)
                     } else {
                         try await phaseMutationRecorder(editor, phase, root, captureLineage,
-                            declaration.packName, declaration.binding)
+                            declaration.packName, declaration.binding, declaration.productionContract)
                     }
                     await editor.refreshEngineState()
                 } catch {

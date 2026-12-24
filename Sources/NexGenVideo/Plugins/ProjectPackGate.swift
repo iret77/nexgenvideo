@@ -10,7 +10,7 @@ enum ProjectPackGate {
     struct MutationDeclaration: Equatable, Sendable {
         let packName: String?
         let binding: ProjectPackBinding?
-        var productionContract: HostProductionContractBinding? = nil
+        var productionContract: HostProductionContractBinding?
     }
     enum Requirement: Equatable {
         case satisfied
@@ -47,7 +47,7 @@ enum ProjectPackGate {
         case .absent:
             return MutationDeclaration(packName: nil, binding: nil, productionContract: production)
         case .bound(let binding):
-            return MutationDeclaration(packName: binding.id, binding: binding)
+            return MutationDeclaration(packName: binding.id, binding: binding, productionContract: production)
         case .legacy(let id):
             throw GateBlocked(
                 "Can't change pipeline state: \"\(id)\" is not pinned to an exact version "
@@ -64,7 +64,7 @@ enum ProjectPackGate {
         projectURL: URL,
         declaredPack: String?,
         declaredBinding: ProjectPackBinding?,
-        declaredProductionContract: HostProductionContractBinding? = nil
+        declaredProductionContract: HostProductionContractBinding?
     ) throws -> String? {
         try ProjectPluginSettings.requireProductionContract(projectURL: projectURL,
             declared: declaredProductionContract, declaredPack: declaredPack)
@@ -151,7 +151,7 @@ enum ProjectPackGate {
         projectURL: URL,
         declaredPack: String?,
         declaredBinding: ProjectPackBinding?,
-        declaredProductionContract: HostProductionContractBinding? = nil
+        declaredProductionContract: HostProductionContractBinding?
     ) throws -> String? {
         let resolved = try requireMutation(
             projectURL: projectURL,

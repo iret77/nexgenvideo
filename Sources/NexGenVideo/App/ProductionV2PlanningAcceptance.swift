@@ -10,6 +10,15 @@ enum ProductionV2PlanningAcceptance {
                     beforeShotPlanningApproval: (@MainActor (ProductionPlanningAcceptanceFixture.Context, ProductionVisualSourcesDriver) async throws -> Void)? = nil) async throws -> ShotPlanningDraftV1 {
         let visual = try await runStoryboard(context: context, sourceVideo: sourceVideo, driver: driver,
             generatesFirstShotSketches: sketchGeneration != nil)
+        return try await runShotPlanning(context: context, visual: visual, sourceVideo: sourceVideo, driver: driver,
+            generatedFirstShot: generatedFirstShot, continuity: continuity, beforeShotPlanningApproval: beforeShotPlanningApproval)
+    }
+
+    /// Shot Planning on the approved Storyboard: the draft as data, then native source choice, ranges, Undo and approval.
+    static func runShotPlanning(context: ProductionPlanningAcceptanceFixture.Context, visual: StoryboardBundleSnapshot, sourceVideo: URL,
+                                driver: ProductionVisualSourcesDriver, generatedFirstShot: Bool,
+                                continuity: ([ShotPlanningDraftV1.ShotIntent]) -> [ContinuityRowV1],
+                                beforeShotPlanningApproval: (@MainActor (ProductionPlanningAcceptanceFixture.Context, ProductionVisualSourcesDriver) async throws -> Void)? = nil) async throws -> ShotPlanningDraftV1 {
         let editor = context.editor, window = driver.window, root = context.dataRoot
         let draft = try await OwnerFlowData.writeShotPlanning(in: context, lookOnFirstShot: generatedFirstShot, continuity: continuity)
         try await driver.waitForPresentation(of: window, control: "pipeline.overview.select.shot_planning") {
@@ -196,19 +205,16 @@ enum ProductionV2PlanningAcceptance {
 
         let initial = try await ProductionPlanningAcceptanceFixture.writeStoryboard(in: context)
         try await selectPhase("storyboard", context: context, driver: driver)
-        guard let first = initial.timing.shots.first, first.durationTicks > 1, let firstMoment = first.moments.first else {
+        guard let first = initial.timing.shots.first, let firstMoment = first.moments.first else {
             throw failed("Storyboard has no usable shot.")
         }
-        let clock = initial.timing.timebase
-        try clock.validate()
-        let frameTicks = clock.ticksPerSecond * clock.fpsDenominator / clock.fpsNumerator
-        let offset = first.durationTicks / 2 / frameTicks * frameTicks
-        guard offset > 0, offset < first.durationTicks else { throw failed("The planned shot has no distinct interior source frame.") }
+        let second = try OwnerFlowData.secondMoment(initial)
+        let offset = second.offsetTicks
         let seconds = ProductionTimeEntry.seconds(offset, timebase: initial.timing.timebase)
         try await driver.contextMenu("storyboard.moment." + firstMoment.id, path: ["Add sketch moment…"], in: window)
         let momentSheet = try await driver.sheet("storyboard.edit.first")
         try await driver.fill("storyboard.edit.first", value: seconds, in: momentSheet)
-        let intent = "The same action reaches its second visible position."
+        let intent = second.intent
         try await driver.fill("storyboard.edit.second", value: intent, in: momentSheet)
         try driver.visible(["storyboard.edit.cancel", "storyboard.edit.apply"], in: momentSheet)
         try driver.capture("add-moment", target: momentSheet)

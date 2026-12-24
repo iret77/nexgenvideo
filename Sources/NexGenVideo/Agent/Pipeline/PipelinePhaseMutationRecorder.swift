@@ -8,7 +8,7 @@ enum PipelinePhaseMutationRecorder {
         captureLineage: Bool,
         declaredPack: String?,
         declaredBinding: ProjectPackBinding? = nil,
-        declaredProductionContract: HostProductionContractBinding? = nil
+        declaredProductionContract: HostProductionContractBinding?
     ) throws {
         let packName: String?
         do {

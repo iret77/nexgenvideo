@@ -50,7 +50,8 @@ struct ProjectPackBindingTests {
         #expect(try ProjectPackGate.requireMutation(
             projectURL: project,
             declaredPack: trusted.id,
-            declaredBinding: trusted
+            declaredBinding: trusted,
+            declaredProductionContract: nil
         ) == trusted.id)
 
         let siblingVersion = try #require(ProjectPackBinding(
@@ -66,7 +67,8 @@ struct ProjectPackBindingTests {
             _ = try ProjectPackGate.requireMutation(
                 projectURL: project,
                 declaredPack: trusted.id,
-                declaredBinding: trusted
+                declaredBinding: trusted,
+                declaredProductionContract: nil
             )
         }
 
@@ -83,7 +85,8 @@ struct ProjectPackBindingTests {
             _ = try ProjectPackGate.requireMutation(
                 projectURL: project,
                 declaredPack: trusted.id,
-                declaredBinding: trusted
+                declaredBinding: trusted,
+                declaredProductionContract: nil
             )
         }
     }

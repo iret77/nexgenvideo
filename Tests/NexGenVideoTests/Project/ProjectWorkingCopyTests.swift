@@ -370,7 +370,8 @@ struct ProjectWorkingCopyTests {
                     _ = try ProjectPackGate.requireMutation(
                         projectURL: current,
                         declaredPack: trusted.id,
-                        declaredBinding: trusted
+                        declaredBinding: trusted,
+                        declaredProductionContract: nil
                     )
                 }
             ) { staging in
@@ -468,7 +469,8 @@ struct ProjectWorkingCopyTests {
                     _ = try ProjectPackGate.requireMutation(
                         projectURL: current,
                         declaredPack: trusted.id,
-                        declaredBinding: trusted
+                        declaredBinding: trusted,
+                        declaredProductionContract: nil
                     )
                 }
             ) { staging in
@@ -517,7 +519,8 @@ struct ProjectWorkingCopyTests {
                     _ = try ProjectPackGate.requireMutation(
                         projectURL: current,
                         declaredPack: trusted.id,
-                        declaredBinding: trusted
+                        declaredBinding: trusted,
+                        declaredProductionContract: nil
                     )
                 }
             )
@@ -698,7 +701,8 @@ struct ProjectWorkingCopyTests {
         #expect(try ProjectPackGate.requireLiveMutation(
             projectURL: reopened.home,
             declaredPack: editor.declaredPluginName,
-            declaredBinding: editor.declaredPluginBinding
+            declaredBinding: editor.declaredPluginBinding,
+            declaredProductionContract: editor.declaredProductionContract
         ) == target.id)
         try ProjectPluginSettings.setActivePlugin(unrelated, projectURL: reopened.home)
         #expect(editor.declaredPluginBinding == target)
@@ -706,7 +710,8 @@ struct ProjectWorkingCopyTests {
             try ProjectPackGate.requireLiveMutation(
                 projectURL: reopened.home,
                 declaredPack: editor.declaredPluginName,
-                declaredBinding: editor.declaredPluginBinding
+                declaredBinding: editor.declaredPluginBinding,
+                declaredProductionContract: editor.declaredProductionContract
             )
         }
     }
@@ -836,7 +841,8 @@ struct ProjectWorkingCopyTests {
             try editor.pipelineAgentHarness.guardPhaseWork(
                 phase: "project_init",
                 dataRoot: dataRoot,
-                declaredPack: editor.declaredPluginName
+                declaredPack: editor.declaredPluginName,
+                declaredProductionContract: editor.declaredProductionContract
             )
         }
     }

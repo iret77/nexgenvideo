@@ -273,7 +273,7 @@ struct TimelineStyleReview: Codable, Sendable {
             throw ToolError("Wait for the current pipeline operation before recording the review.")
         }
         defer { editor.pipelinePhaseRunCoordinator.endMutation(projectRoot: root, id: lease) }
-        _ = try ProjectPackGate.requireLiveMutation(projectURL: snapshot.home, declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding)
+        _ = try ProjectPackGate.requireLiveMutation(projectURL: snapshot.home, declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
         try validate(findings, snapshot: snapshot)
         let review = Self(schema: "timeline-style-review/v2", fingerprint: snapshot.fingerprint, findings: findings, reviewedAt: currentTimestamp())
         let path = root.appendingPathComponent(relativePath)

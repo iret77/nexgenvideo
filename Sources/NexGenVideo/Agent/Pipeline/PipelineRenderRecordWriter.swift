@@ -114,7 +114,7 @@ enum PipelineRenderRecordWriter {
         dataRoot: URL,
         declaredPack: String? = nil,
         declaredBinding: ProjectPackBinding? = nil,
-        declaredProductionContract: HostProductionContractBinding? = nil,
+        declaredProductionContract: HostProductionContractBinding?,
         failureProbe: ((FailurePoint) throws -> Void)? = nil
     ) throws -> RenderRecordPublicationV1 {
         try validatePhase(manifest.phase)
@@ -454,7 +454,7 @@ enum PipelineRenderRecordWriter {
         phase: String,
         declaredPack: String? = nil,
         declaredBinding: ProjectPackBinding? = nil,
-        declaredProductionContract: HostProductionContractBinding? = nil
+        declaredProductionContract: HostProductionContractBinding?
     ) throws -> MutationSnapshot {
         try validatePhase(phase)
         try requireSafeLocations(
@@ -531,7 +531,8 @@ enum PipelineRenderRecordWriter {
         phase: String,
         dataRoot: URL,
         declaredPack: String? = nil,
-        declaredBinding: ProjectPackBinding? = nil
+        declaredBinding: ProjectPackBinding? = nil,
+        declaredProductionContract: HostProductionContractBinding?
     ) throws -> RenderRecordPublicationV1 {
         guard phase == "frames" || phase == "final" else {
             throw PipelineRenderRecordError.invalidArtifact(
@@ -542,7 +543,8 @@ enum PipelineRenderRecordWriter {
             dataRoot: dataRoot,
             phase: phase,
             declaredPack: declaredPack,
-            declaredBinding: declaredBinding
+            declaredBinding: declaredBinding,
+            declaredProductionContract: declaredProductionContract
         )
         guard snapshot.manifest.project == shotlist.project,
               snapshot.manifest.phase == phase else {
@@ -600,7 +602,8 @@ enum PipelineRenderRecordWriter {
                 expectedPublicationTransactionID: snapshot.publication?.transactionID,
                 dataRoot: dataRoot,
                 declaredPack: declaredPack,
-                declaredBinding: declaredBinding
+                declaredBinding: declaredBinding,
+                declaredProductionContract: declaredProductionContract
             )
         }
 
@@ -672,7 +675,8 @@ enum PipelineRenderRecordWriter {
             expectedPublicationTransactionID: snapshot.publication?.transactionID,
             dataRoot: dataRoot,
             declaredPack: declaredPack,
-            declaredBinding: declaredBinding
+            declaredBinding: declaredBinding,
+            declaredProductionContract: declaredProductionContract
         )
     }
 
@@ -680,7 +684,7 @@ enum PipelineRenderRecordWriter {
         dataRoot: URL,
         declaredPack: String?,
         declaredBinding: ProjectPackBinding?,
-        declaredProductionContract: HostProductionContractBinding? = nil
+        declaredProductionContract: HostProductionContractBinding?
     ) throws {
         _ = try ProjectPackGate.requireMutation(
             projectURL: FrameInventory.projectHome(of: dataRoot),

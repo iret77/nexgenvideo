@@ -162,7 +162,8 @@ enum PipelineProductionInputsWriter {
         templates: [ProductionInputTemplateV1],
         dataRoot: URL,
         declaredPack: String? = nil,
-        declaredBinding: ProjectPackBinding? = nil
+        declaredBinding: ProjectPackBinding? = nil,
+        declaredProductionContract: HostProductionContractBinding?
     ) throws {
         try AssetGraphValidatorV1.validateProjectFiles(graph, dataRoot: dataRoot)
         let demandByShotID = try uniqueByShotID(demandSets, label: "demand set")
@@ -218,7 +219,8 @@ enum PipelineProductionInputsWriter {
         try requirePackMutation(
             dataRoot: dataRoot,
             declaredPack: declaredPack,
-            declaredBinding: declaredBinding
+            declaredBinding: declaredBinding,
+            declaredProductionContract: declaredProductionContract
         )
 
         do {
@@ -338,12 +340,14 @@ enum PipelineProductionInputsWriter {
         phase: String,
         dataRoot: URL,
         declaredPack: String? = nil,
-        declaredBinding: ProjectPackBinding? = nil
+        declaredBinding: ProjectPackBinding? = nil,
+        declaredProductionContract: HostProductionContractBinding?
     ) async throws {
         try requirePackMutation(
             dataRoot: dataRoot,
             declaredPack: declaredPack,
-            declaredBinding: declaredBinding
+            declaredBinding: declaredBinding,
+            declaredProductionContract: declaredProductionContract
         )
         var stagedAudioDirectories: [URL] = []
         var publishedAudioURLs: [URL] = []
@@ -518,7 +522,8 @@ enum PipelineProductionInputsWriter {
             try requirePackMutation(
                 dataRoot: dataRoot,
                 declaredPack: declaredPack,
-                declaredBinding: declaredBinding
+                declaredBinding: declaredBinding,
+                declaredProductionContract: declaredProductionContract
             )
             let outputURL = PipelineLayout.url(segment.path, in: dataRoot)
             let outputDirectory = outputURL.deletingLastPathComponent()
@@ -643,7 +648,8 @@ enum PipelineProductionInputsWriter {
             templates: templates,
             dataRoot: dataRoot,
             declaredPack: declaredPack,
-            declaredBinding: declaredBinding
+            declaredBinding: declaredBinding,
+            declaredProductionContract: declaredProductionContract
         )
         let refreshed = try load(shotID: shotID, dataRoot: dataRoot)
         try ProductionInputTemplateValidatorV1.validate(
@@ -704,12 +710,14 @@ enum PipelineProductionInputsWriter {
     private static func requirePackMutation(
         dataRoot: URL,
         declaredPack: String?,
-        declaredBinding: ProjectPackBinding?
+        declaredBinding: ProjectPackBinding?,
+        declaredProductionContract: HostProductionContractBinding?
     ) throws {
         _ = try ProjectPackGate.requireMutation(
             projectURL: FrameInventory.projectHome(of: dataRoot),
             declaredPack: declaredPack,
-            declaredBinding: declaredBinding
+            declaredBinding: declaredBinding,
+            declaredProductionContract: declaredProductionContract
         )
     }
 

@@ -113,6 +113,19 @@ final class FileDialogTests: XCTestCase {
             let movie = Step.open(directory.appendingPathComponent("Moving shapes with tone.mov"))
             return [.save(directory.appendingPathComponent("Native Core Film.ngv")), movie,
                     .cancel, movie, .save(directory.appendingPathComponent("owner-v2-film.mp4"))]
+        case let name where name.hasPrefix("corefilmreview."):
+            let section = String(name.dropFirst("corefilmreview.".count))
+            let directory = base.appendingPathComponent("scale-\(scale)-owner-v2-core-" + section)
+            let movie = Step.open(directory.appendingPathComponent("Moving shapes with tone.mov"))
+            switch section {
+            case "startup": return [.save(directory.appendingPathComponent("Native Core Film.ngv"))]
+            // Only the imported second shot's sketch is captured natively; the generated shot's follow after the Bible.
+            case "storyboard": return [movie]
+            case "shotplanning": return [.cancel, movie]
+            case "film": return [.save(directory.appendingPathComponent("owner-v2-film.mp4"))]
+            case "references", "shotlist", "prerender", "take", "reopen": return []
+            default: throw Failure("Unknown Core film section")
+            }
         case "performanceroles":
             let directory = base.appendingPathComponent("scale-\(scale)-performance-roles")
             let movie = Step.open(directory.appendingPathComponent("Moving shapes with tone.mov"))

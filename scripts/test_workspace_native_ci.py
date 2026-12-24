@@ -425,7 +425,10 @@ class NativeQualificationTests(unittest.TestCase):
         self.assertEqual({(row['case'], row['scale']) for row in entries},
                          {(name, scale) for name in ALL_CASES for scale in (1, 1.25, 1.5)
                           if name != "embeddedtools" or scale == 1.5} - {(name, 1.25) for name in LONG_CASES})
-        self.assertEqual(len(entries), len(ALL_CASES) * 3 - 2 - 6)
+        from workspace_ui_sections import SECTIONS
+        # Each migrated case runs as its sections instead of one entry per scale.
+        self.assertEqual(len(entries), len(ALL_CASES) * 3 - 2 - 6 + sum(2 * (len(names) - 1) for names in SECTIONS.values()))
+        self.assertEqual(len({row['id'] for row in entries}), len(entries))
         self.assertEqual(LONG_CASES, {'filmreview', 'hoststates', 'corefilmreview', 'performance', 'frames', 'performanceroles'})
         self.assertTrue(plan['batch']); self.assertTrue(plan['fullWorkspaceRequested'])
         narrow = ci.selection('all', 'frames', '1.5')
@@ -466,17 +469,18 @@ class NativeQualificationTests(unittest.TestCase):
                      ('generationbatch',), ('filmreview', '', '1.5')]:
             with self.subTest(args=args):
                 plan = ci.native_plan(*args)
-                expected = [(row['case'], row['scale']) for row in plan['matrix']['include']]
-                if plan['batch']: expected.append(('generationbatch', 0))
-                placed = [(row['case'], row['scale']) for lane in plan['lanes'] for row in lane['entries']]
+                expected = [row['id'] for row in plan['matrix']['include']]
+                if plan['batch']: expected.append('generationbatch')
+                placed = [row['id'] for lane in plan['lanes'] for row in lane['entries']]
                 self.assertEqual(sorted(placed), sorted(expected))
                 self.assertEqual(len(placed), len(set(placed)))
                 self.assertLessEqual(len(plan['lanes']), ci.LANES)
                 self.assertTrue(all(lane['entries'] for lane in plan['lanes']))
                 for lane in plan['lanes']:
-                    ceiling = sum(ci.entry_ceiling(row['case']) for row in lane['entries'])
+                    ceiling = sum(ci.entry_ceiling(row['case'], row.get('section')) for row in lane['entries'])
                     self.assertGreaterEqual(lane['timeoutMinutes'] * 60, ceiling + ci.LANE_PREPARATION_MINUTES * 60)
-                    self.assertTrue(all(ci.entry_ceiling(row['case']) > ci.inner_limit(row['case']) for row in lane['entries']))
+                    self.assertTrue(all(ci.entry_ceiling(row['case'], row.get('section')) > ci.inner_limit(row['case'], row.get('section'))
+                                        for row in lane['entries']))
                 matrix = ci.lane_matrix(plan)['include']
                 self.assertEqual([row['entries'].split(',') for row in matrix],
                                  [[row['id'] for row in lane['entries']] for lane in plan['lanes']])

@@ -544,7 +544,7 @@ struct ChatSessionStoreTests {
         #expect(service.sessionAttention(for: current) == .running)
         service.isStreaming = false
 
-        _ = try service.requestGateApproval(GateApproval(phase: "brief"))
+        _ = try service.requestGateApproval(GateApproval(phase: "brief", declaredProductionContract: nil))
         #expect(service.sessionAttention(for: current) == .actionRequired)
         _ = await service.resolveGate(.declined, approvalID: service.pendingGateApproval?.id ?? "missing")
     }

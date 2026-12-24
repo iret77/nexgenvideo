@@ -47,7 +47,8 @@ enum MusicvideoStartupAcceptance {
         presentation: ProductionPlanningAcceptanceFixture.Presentation = .editorSession,
         pinsCurrentKnowledge: Bool = false,
         recordsPromptTechnique: Bool = true,
-        beforeTreatmentApproval: (@MainActor (Context) async throws -> Void)? = nil
+        beforeTreatmentApproval: (@MainActor (Context) async throws -> Void)? = nil,
+        directorStyle: String? = nil
     ) async throws -> Context {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("Current musicvideo \(UUID().uuidString).ngv")
         let root = try ProjectScaffold.initProject(home: home, name: projectName, mode: .section,
@@ -121,11 +122,14 @@ enum MusicvideoStartupAcceptance {
         try FullflowAcceptanceFixture.writeReference(to: working.appendingPathComponent(reference))
         try await beforeDesignWrite?(context)
         let anchor = try await lightingAnchor?(context) ?? ""
-        try await ProductionPlanningAcceptanceFixture.run("write_production_design", args: [
+        var design: [String: Any] = [
             "visual_medium": "live_action_realistic", "visual_medium_notes": "",
             "refs": [["path": reference, "note": "A quiet, clearly lit composition."]],
             "color_script": [], "lighting_anchor": anchor,
-        ], in: context)
+        ]
+        // The delivered film is reviewed against the chosen style's criteria before export.
+        if let directorStyle { design["style_selection"] = ["directorID": directorStyle, "signatureDimensions": [], "overrides": []] }
+        try await ProductionPlanningAcceptanceFixture.run("write_production_design", args: design, in: context)
         try await ProductionPlanningAcceptanceFixture.approve("production_design", in: context)
         try await ProductionPlanningAcceptanceFixture.writeTreatment(in: context)
         // The agent records the pinned prompt technique in Treatment; only a test of the state without it opts out.
