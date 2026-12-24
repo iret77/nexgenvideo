@@ -8,6 +8,9 @@ struct ScriptPanelView: View {
     @State private var loading = false
     @State private var loadGeneration = UUID()
     @State private var editing: SceneEdit?
+    @State private var expandedScenes: Set<String> = []
+    @State private var fullScriptExpanded = false
+    @State private var reviewHome: URL?
 
     private struct SceneEdit: Identifiable {
         let id = UUID()
@@ -63,43 +66,9 @@ struct ScriptPanelView: View {
                         Text(editingGuidance).foregroundStyle(AppTheme.Text.secondaryColor)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    ArtifactDocumentView(text: script.summary)
-                    ForEach(script.scenes, id: \.id) { scene in
-                        VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-                            Text(scene.title).interfaceFont(size: AppTheme.Typography.section, weight: AppTheme.FontWeight.semibold)
-                            ArtifactDocumentView(text: scene.adaptation)
-                            Button("Edit scene…") {
-                                if let home = editor.workingRoot { editing = .init(script: script, scene: scene, home: home) }
-                            }
-                            .buttonStyle(InlineActionButtonStyle()).disabled(!editable)
-                            .reviewAcceptanceProbe("script.scene.edit.\(scene.id)", state: editable)
-                            .help(editable ? "Edit this scene and compare it with its previous wording." : editingGuidance)
-                            ForEach(scene.events, id: \.id) { event in
-                                VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-                                    ArtifactDocumentView(text: event.action)
-                                    if let dialogue = event.dialogue { Text(dialogue).italic().textSelection(.enabled) }
-                                    DisclosureSection("Treatment and source references") {
-                                        VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-                                            Text("Treatment").fontWeight(AppTheme.FontWeight.medium)
-                                            ForEach(Array((review.treatmentExcerpts[event.id] ?? []).enumerated()), id: \.offset) { _, excerpt in
-                                                ArtifactDocumentView(text: excerpt)
-                                            }
-                                            if let excerpts = review.sourceExcerpts[event.id], !excerpts.isEmpty {
-                                                Text("Original story").fontWeight(AppTheme.FontWeight.medium)
-                                                ForEach(Array(excerpts.enumerated()), id: \.offset) { _, excerpt in
-                                                    ArtifactDocumentView(text: excerpt)
-                                                }
-                                            }
-                                        }
-                                        .foregroundStyle(AppTheme.Text.secondaryColor)
-                                    }
-                                }
-                                .reviewAcceptanceProbe("script.event.\(event.id)", text: event.action)
-                            }
-                        }
-                        .padding(AppTheme.Spacing.lg)
-                        .background(AppTheme.Background.raisedColor)
-                        .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.md))
+                    ScriptSummaryView(review: review, editable: editable, editingGuidance: editingGuidance,
+                                      expandedScenes: $expandedScenes, fullScriptExpanded: $fullScriptExpanded) { scene in
+                        if let home = editor.workingRoot { editing = .init(script: script, scene: scene, home: home) }
                     }
                 } else if let work = editor.phaseWork(for: "script") {
                     PhaseWorkingView(work: work)
@@ -130,10 +99,126 @@ struct ScriptPanelView: View {
             guard FileManager.default.fileExists(atPath: root.appendingPathComponent(ScriptV1.currentPath).path) else { return }
             let value = try await Task.detached(priority: .userInitiated) { try ProductionPlanningPresentation.scriptReview(dataRoot: root) }.value
             guard !Task.isCancelled, editor.workingRoot == home, loadGeneration == generation else { return }
+            if reviewHome != home { expandedScenes = []; fullScriptExpanded = false }
             review = value
+            reviewHome = home
         } catch {
             guard !Task.isCancelled, editor.workingRoot == home, loadGeneration == generation else { return }
             failure = error.localizedDescription
         }
+    }
+}
+
+/// The Script step: one sentence of summary, the song spine, one card per scene with its song range and one line,
+/// the actions behind a per-scene disclosure and the full summary behind "Full script".
+struct ScriptSummaryView: View {
+    let review: ProductionPlanningPresentation.ScriptReview
+    let editable: Bool
+    let editingGuidance: String
+    @Binding var expandedScenes: Set<String>
+    @Binding var fullScriptExpanded: Bool
+    let edit: (ScriptV1.Scene) -> Void
+
+    var body: some View {
+        let script = review.script
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
+            if let lead = TreatmentDisplayText.firstSentence(script.summary) {
+                Text(lead)
+                    .foregroundStyle(AppTheme.Text.primaryColor)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: AppTheme.ComponentSize.treatmentReadingMaxWidth, alignment: .leading)
+                    .reviewAcceptanceProbe("script.summary", text: lead)
+            }
+            if let analysis = review.analysis, SongSpineView.shows(analysis) {
+                SongSpineView(analysis: analysis, probe: "script.spine")
+            }
+            if !script.scenes.isEmpty {
+                InspectorSection("Scenes") {
+                    VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
+                        ForEach(Array(script.scenes.enumerated()), id: \.element.id) { offset, scene in
+                            sceneCard(scene, number: offset + 1)
+                        }
+                    }
+                }
+            }
+            if !script.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                DisclosureSection("Full script", probe: "script.full", isExpanded: $fullScriptExpanded) {
+                    ArtifactDocumentView(text: script.summary, probePrefix: "script.document", stripsInternalMarkers: true)
+                        .frame(maxWidth: AppTheme.ComponentSize.treatmentReadingMaxWidth, alignment: .leading)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func sceneCard(_ scene: ScriptV1.Scene, number: Int) -> some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+            HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.md) {
+                Text("\(number) · \(TreatmentDisplayText.plain(scene.title))")
+                    .fontWeight(AppTheme.FontWeight.semibold)
+                    .lineLimit(1)
+                    .reviewAcceptanceProbe("script.scene.heading.\(scene.id)", text: scene.title)
+                Spacer(minLength: AppTheme.Spacing.sm)
+                if let span = review.sceneSpans[scene.id] {
+                    Text(span)
+                        .foregroundStyle(AppTheme.Text.secondaryColor)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .reviewAcceptanceProbe("script.scene.span.\(scene.id)", text: span)
+                }
+            }
+            if let line = TreatmentDisplayText.firstSentence(scene.adaptation) {
+                Text(line)
+                    .foregroundStyle(AppTheme.Text.secondaryColor)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(line)
+                    .reviewAcceptanceProbe("script.scene.line.\(scene.id)", text: line)
+            }
+            HStack(alignment: .top, spacing: AppTheme.Spacing.lg) {
+                DisclosureSection(LocalizedStringKey(actionCount(scene.events.count)), probe: "script.scene.actions.\(scene.id)",
+                                  isExpanded: Binding(get: { expandedScenes.contains(scene.id) },
+                                                      set: { if $0 { expandedScenes.insert(scene.id) } else { expandedScenes.remove(scene.id) } })) {
+                    VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
+                        ForEach(scene.events, id: \.id) { event in eventView(event) }
+                    }
+                }
+                Button("Edit scene…") { edit(scene) }
+                    .buttonStyle(InlineActionButtonStyle()).disabled(!editable)
+                    .reviewAcceptanceProbe("script.scene.edit.\(scene.id)", state: editable)
+                    .help(editable ? "Edit this scene and compare it with its previous wording." : editingGuidance)
+            }
+        }
+        .padding(AppTheme.Spacing.lg)
+        .background(AppTheme.Background.raisedColor)
+        .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.md))
+    }
+
+    private func eventView(_ event: ScriptV1.Event) -> some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+            ArtifactDocumentView(text: event.action, probePrefix: "script.event.\(event.id).document", stripsInternalMarkers: true)
+            if let dialogue = event.dialogue { Text(dialogue).italic().textSelection(.enabled) }
+            DisclosureSection("Treatment and source references") {
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+                    Text("Treatment").fontWeight(AppTheme.FontWeight.medium)
+                    ForEach(Array((review.treatmentExcerpts[event.id] ?? []).enumerated()), id: \.offset) { _, excerpt in
+                        ArtifactDocumentView(text: excerpt)
+                    }
+                    if let excerpts = review.sourceExcerpts[event.id], !excerpts.isEmpty {
+                        Text("Original story").fontWeight(AppTheme.FontWeight.medium)
+                        ForEach(Array(excerpts.enumerated()), id: \.offset) { _, excerpt in
+                            ArtifactDocumentView(text: excerpt)
+                        }
+                    }
+                }
+                .foregroundStyle(AppTheme.Text.secondaryColor)
+            }
+        }
+        .reviewAcceptanceProbe("script.event.\(event.id)", text: event.action)
+    }
+
+    private func actionCount(_ count: Int) -> String {
+        count == 1 ? "1 action" : "\(count) actions"
     }
 }

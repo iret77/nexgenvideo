@@ -9,6 +9,9 @@ enum ProductionPlanningPresentation {
         let script: ScriptV1
         let treatmentExcerpts: [String: [String]]
         let sourceExcerpts: [String: [String]]
+        var analysis: AnalysisSurfaceData? = nil
+        /// Per scene ID, the song sections and m:ss range its Treatment beats cover, when every beat resolves.
+        var sceneSpans: [String: String] = [:]
     }
 
     static func scriptReview(dataRoot: URL) throws -> ScriptReview {
@@ -40,8 +43,18 @@ enum ProductionPlanningPresentation {
                 return text
             }
         }
+        let analysis = TreatmentDocumentReader.verifiedAnalysis(dataRoot: dataRoot)?.analysis
+        var sceneSpans: [String: String] = [:]
+        if let analysis, let raw = try? Data(contentsOf: ProjectLocalFile.resolve(PipelineLayout.treatmentCurrentFile, dataRoot: dataRoot)),
+           let body = try? Treatment.parsing(String(decoding: raw, as: UTF8.self)).bodyMarkdown {
+            for scene in value.scenes {
+                let excerpts = scene.events.flatMap { treatmentExcerpts[$0.id] ?? [] }
+                sceneSpans[scene.id] = ScriptSceneSpan.label(excerpts: excerpts, treatmentBody: body, sections: analysis.sections)
+            }
+        }
         try fence.requireUnchanged()
-        return ScriptReview(script: value, treatmentExcerpts: treatmentExcerpts, sourceExcerpts: sourceExcerpts)
+        return ScriptReview(script: value, treatmentExcerpts: treatmentExcerpts, sourceExcerpts: sourceExcerpts,
+                            analysis: analysis, sceneSpans: sceneSpans)
     }
 
     static func sketchImages(_ snapshot: StoryboardBundleSnapshot, dataRoot: URL) throws -> [String: CGImage] {
@@ -88,5 +101,43 @@ extension EditorViewModel {
         guard let binding = declaredPluginBinding else { return false }
         return binding.id == "musicvideo" && HostWorkflowKey.isMusicvideoV2(version: binding.version)
             && binding.projectSchema == HostWorkflowKey.musicvideoV2Schema
+    }
+}
+
+/// Which song sections a Script scene covers, read through the Treatment headings its beats sit under.
+enum ScriptSceneSpan {
+    static func label(excerpts: [String], treatmentBody: String, sections: [AnalysisSurfaceData.Section]) -> String? {
+        guard !excerpts.isEmpty else { return nil }
+        let blocks = ArtifactDocumentBlock.parse(treatmentBody)
+        let song = sections.filter { $0.start.isFinite && $0.end.isFinite && $0.start >= 0 && $0.end > $0.start }
+        var byHeading: [Int: AnalysisSurfaceData.Section] = [:]
+        for section in song {
+            if let block = TreatmentSummary.headingBlock(for: section, in: blocks, sections: song) { byHeading[block] = section }
+        }
+        var covered: [AnalysisSurfaceData.Section] = []
+        for excerpt in excerpts {
+            guard let block = ArtifactDocumentBlock.passage(excerpt, in: blocks),
+                  let section = enclosingSection(of: block, in: blocks, byHeading: byHeading) else { return nil }
+            covered.append(section)
+        }
+        guard let first = covered.min(by: { ($0.start, $0.index) < ($1.start, $1.index) }),
+              let last = covered.max(by: { ($0.end, $0.index) < ($1.end, $1.index) }) else { return nil }
+        let name = { (section: AnalysisSurfaceData.Section) in section.label ?? "Section \(section.index + 1)" }
+        let names = first.index == last.index ? name(first) : "\(name(first)) – \(name(last))"
+        return "\(names) · \(PackSurfaceFormat.mmss(first.start))–\(PackSurfaceFormat.mmss(last.end))"
+    }
+
+    /// The section of the nearest enclosing heading (each step outward must be a higher heading level).
+    private static func enclosingSection(of block: Int, in blocks: [ArtifactDocumentBlock],
+                                         byHeading: [Int: AnalysisSurfaceData.Section]) -> AnalysisSurfaceData.Section? {
+        var level = Int.max
+        for candidate in blocks.prefix(through: block).reversed() {
+            guard TreatmentDocumentReader.headingText(candidate.source) != nil else { continue }
+            let depth = candidate.source.prefix(while: { $0 == "#" }).count
+            guard depth < level else { continue }
+            if let section = byHeading[candidate.id] { return section }
+            level = depth
+        }
+        return nil
     }
 }
