@@ -46,6 +46,8 @@ struct OwnerFlowDataTests {
         #expect(context.editor.projectState?.isComplete == true)
         #expect(context.editor.projectState?.phases.allSatisfy(\.approved) == true)
         #expect(context.document.windowControllers.isEmpty)
+        // Saving a Music Video document needs its resident pack, which only the app process loads; its native section reopens it.
+        guard !variant.isMusicvideo else { return }
         let before = try OwnerFlowData.canonicalEvidence(dataRoot: context.dataRoot)
         let begin = ContinuousClock.now
         documentOpen = false
