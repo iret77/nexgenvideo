@@ -203,11 +203,12 @@ enum TreatmentDisplayText {
         pattern: #"(?m)^([ \t]*(?:[-*+>][ \t]+|\d+[.)][ \t]+)?)(?:\*\*|__)?([A-Z][A-Z'’ ]{0,30}[A-Z])(?:\*\*|__)?:(?:\*\*|__)?[ \t]*"#)
 
     static func clean(_ text: String) -> String {
-        stripRoleLabels(stripParentheticals(text))
+        stripParentheticals(text)
     }
 
-    /// Removes a leading upper-case agent label such as "DIRECTOR:" or "AGENT NOTE:" from each line.
-    private static func stripRoleLabels(_ text: String) -> String {
+    /// Removes a leading upper-case agent label such as "DIRECTOR:" or "AGENT NOTE:" from each line. Only for design
+    /// texts: in story texts the same shape is a character cue.
+    static func withoutRoleLabels(_ text: String) -> String {
         guard let roleLabel else { return text }
         var result = text
         for match in roleLabel.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
@@ -241,7 +242,7 @@ enum TreatmentDisplayText {
 
     /// One line of plain text: markdown emphasis, list and quote markers and internal markers removed.
     static func plain(_ markdown: String) -> String {
-        let lines = clean(markdown).components(separatedBy: "\n").map { line -> String in
+        let lines = markdown.components(separatedBy: "\n").map { line -> String in
             var text = line.trimmingCharacters(in: .whitespaces)
             if let marker = text.range(of: #"^(?:[-*+>]|\d+[.)])\s+"#, options: .regularExpression) { text.removeSubrange(marker) }
             return text

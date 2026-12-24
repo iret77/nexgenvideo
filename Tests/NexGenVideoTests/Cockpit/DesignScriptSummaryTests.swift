@@ -48,9 +48,10 @@ struct DesignScriptSummaryTests {
     }
 
     @Test func internalLabelsAndMarkersNeverReachDisplayedText() throws {
-        #expect(TreatmentDisplayText.clean("DIRECTOR: Keep it low.\n- AGENT NOTE: Go wide.\n**DIRECTOR:** Warm.\nINTRO: Stays.")
+        #expect(TreatmentDisplayText.withoutRoleLabels("DIRECTOR: Keep it low.\n- AGENT NOTE: Go wide.\n**DIRECTOR:** Warm.\nINTRO: Stays.")
             == "Keep it low.\n- Go wide.\nWarm.\nINTRO: Stays.")
-        #expect(TreatmentDisplayText.clean("Director: the band waits.") == "Director: the band waits.")
+        #expect(TreatmentDisplayText.withoutRoleLabels("Director: the band waits.") == "Director: the band waits.")
+        #expect(TreatmentDisplayText.clean("AGENT: Opens the door.") == "AGENT: Opens the door.", "A character cue in a story text stays")
         let document = ProductionDesignSummary.make(design: try design(), sections: sections).document
         #expect(!document.contains("DIRECTOR") && !document.contains("ASSUMED"))
         #expect(document.contains("Keep the horizon low."))
@@ -109,7 +110,7 @@ struct DesignScriptSummaryTests {
 
     @Test func theScriptKeepsActionsAndTheFullSummaryCollapsed() throws {
         let script = ScriptV1(header: PlanningArtifactHeaderV1(projectID: "demo", revision: 1, origin: .agentProposal, inputs: []),
-            summary: "DIRECTOR: Two compositions of light. The second one holds still.",
+            summary: "Two compositions of light (ASSUMED). The second one holds still.",
             scenes: [
                 .init(id: "red", title: "Red circle", adaptation: "A single movement across a pale surface. Then rest.",
                       events: [.init(id: "event-red", action: "The circle crosses.", treatmentBeatIDs: ["beat-red"]),
@@ -142,6 +143,8 @@ struct DesignScriptSummaryTests {
         let expanded = probes(view(["red"], true))
         #expect(expanded["script.event.event-red"] == "The circle crosses.")
         #expect(expanded["script.event.event-blue"] == nil)
+        #expect(expanded["script.scene.adaptation.red.block.0"] == "A single movement across a pale surface. Then rest.")
+        #expect(expanded["script.scene.adaptation.blue.block.0"] == nil)
         let summary = expanded.filter { $0.key.hasPrefix("script.document.block.") }.map(\.value)
         #expect(summary == ["Two compositions of light. The second one holds still."])
     }

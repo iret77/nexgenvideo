@@ -155,7 +155,7 @@ struct ScriptSummaryView: View {
     private func sceneCard(_ scene: ScriptV1.Scene, number: Int) -> some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
             HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.md) {
-                Text("\(number) · \(TreatmentDisplayText.plain(scene.title))")
+                Text(verbatim: "\(number) · \(scene.title.trimmingCharacters(in: .whitespacesAndNewlines))")
                     .fontWeight(AppTheme.FontWeight.semibold)
                     .lineLimit(1)
                     .reviewAcceptanceProbe("script.scene.heading.\(scene.id)", text: scene.title)
@@ -181,6 +181,10 @@ struct ScriptSummaryView: View {
                                   isExpanded: Binding(get: { expandedScenes.contains(scene.id) },
                                                       set: { if $0 { expandedScenes.insert(scene.id) } else { expandedScenes.remove(scene.id) } })) {
                     VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
+                        if TreatmentDisplayText.firstSentence(scene.adaptation) != TreatmentDisplayText.plain(scene.adaptation) {
+                            ArtifactDocumentView(text: scene.adaptation, probePrefix: "script.scene.adaptation.\(scene.id)",
+                                                 stripsInternalMarkers: true)
+                        }
                         ForEach(scene.events, id: \.id) { event in eventView(event) }
                     }
                 }

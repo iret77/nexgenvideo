@@ -213,7 +213,7 @@ struct ProductionDesignSummary: Equatable, Sendable {
         let keys = colorScriptKeys(Array(design.colorScript.keys), sections: song)
         let rows = song.map { section in
             Row(section: section, line: keys[section.index].flatMap { design.colorScript[$0] }
-                .flatMap(TreatmentDisplayText.firstSentence))
+                .flatMap { TreatmentDisplayText.firstSentence(TreatmentDisplayText.withoutRoleLabels($0)) })
         }
         var ordered: [String] = []
         for section in song { if let key = keys[section.index], !ordered.contains(key) { ordered.append(key) } }
@@ -244,7 +244,7 @@ struct ProductionDesignSummary: Equatable, Sendable {
         if !general.isEmpty { parts.append("## Notes\n\n" + general) }
 
         return Self(medium: design.visualMedium.rawValue.replacingOccurrences(of: "_", with: " ").capitalized,
-                    look: TreatmentDisplayText.firstSentence(design.visualMediumNotes),
+                    look: TreatmentDisplayText.firstSentence(TreatmentDisplayText.withoutRoleLabels(design.visualMediumNotes)),
                     rows: rows, document: parts.joined(separator: "\n\n"))
     }
 
@@ -276,7 +276,7 @@ struct ProductionDesignSummary: Equatable, Sendable {
     }
 
     private static func cleaned(_ text: String) -> String {
-        TreatmentDisplayText.clean(text).trimmingCharacters(in: .whitespacesAndNewlines)
+        TreatmentDisplayText.clean(TreatmentDisplayText.withoutRoleLabels(text)).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func oneLine(_ text: String) -> String {
