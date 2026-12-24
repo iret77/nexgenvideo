@@ -6,7 +6,7 @@ enum PipelineBibleWriter {
     static func write(_ bible: Bible, variants: BibleIdentityVariantsV1, states: BibleEntityStatesV1? = nil, dataRoot: URL) throws {
         try bible.validate()
         for path in referencePaths(bible) {
-            _ = try FrameRasterizer.loadImage(at: ProjectLocalFile.resolve(path, dataRoot: dataRoot))
+            try PipelineProductionAssetEvidence.requireStagedImage(path, dataRoot: dataRoot)
         }
         try PipelineProductionAssetEvidence.requireBible(bible, dataRoot: dataRoot, validateVariants: false)
         try BibleIdentityVariantStoreV1.validate(variants, bible: bible, dataRoot: dataRoot)

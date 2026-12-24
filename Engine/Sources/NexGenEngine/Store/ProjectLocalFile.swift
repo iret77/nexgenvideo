@@ -8,6 +8,19 @@ public enum ProjectLocalFileError: Error, Sendable, Equatable {
     case hashMismatch(path: String, expected: String, actual: String)
 }
 
+extension ProjectLocalFileError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .invalidPath(let path): "'\(path)' is not a valid project-relative path."
+        case .missingOrNonRegularFile(let path): "'\(path)' is missing or is not a regular file in this project."
+        case .escapedProject(let path): "'\(path)' resolves outside this project."
+        case .symbolicLink(let path): "'\(path)' passes through a symbolic link, which project files may not use."
+        case .hashMismatch(let path, let expected, let actual):
+            "'\(path)' changed: expected SHA-256 \(expected), found \(actual)."
+        }
+    }
+}
+
 public enum ProjectLocalFile {
     public static func ensureDirectory(
         _ relativePath: String,
