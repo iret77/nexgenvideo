@@ -549,6 +549,58 @@ struct StoryboardSketchRequestTests {
         await #expect(throws: (any Error).self) { try await item.package.requireCurrentContext(editor: editor) }
     }
 
+    @Test func approvingASketchRevealsTheStoryboardWhereItLandsNotTheShotList() async throws {
+        let followUps = HostFollowUps()
+        let context = try await shotListProject(agentService: AgentService(backend: .claudeCode, refreshBackendStatusOnInit: false,
+            embeddedHostFollowUpSender: followUps.send, runtimeReadinessOverride: { nil }))
+        defer { context.document.close() }
+        let editor = context.editor, service = editor.agentService
+        let catalog = ModelCatalog()
+        let entries = FalModelRegistry.liveEntries(availableModelIds: ["fal-ai/nano-banana-2", "fal-ai/nano-banana-2/edit"])
+            .filter { $0.kind == .image }
+        catalog.load(entries: entries)
+        catalog.applyDiscovered(entries, for: .fal)
+        let executor = ToolExecutor(editor: editor,
+            providerActivation: { ProviderActivation(active: [.init(provider: .fal, transport: .api)]) },
+            modelCatalog: catalog, catalogReadiness: { true }, catalogDiscoveryProgress: { .idle }, modelAvailability: ModelAvailabilityGate(),
+            isModelEnabled: { _ in true }, modelSetupChoices: { ModelSetupChoices() },
+            generationQuoteLoader: { _, _ in GenerationPackageFixture.money(0.1) })
+        editor.setPreferredModel("fal-ai/nano-banana-2", for: .imageConcept)
+        if service.currentSessionId == nil { service.newChat() }
+        let origin = ToolCallOrigin.inAppChat(sessionID: try #require(service.currentSessionId))
+        let board = try PlanningWriterIO.sketchedStoryboard(dataRoot: context.dataRoot)
+        let shot = try #require(board.timing.shots.first)
+        func sketchRequest() async throws -> [String: Any] {
+            let compiled = await executor.execute(name: "compile_storyboard_sketch", args: ["shot_id": shot.id, "moment_id": "moment-1",
+                "expected_fingerprint": board.fingerprint], origin: origin)
+            #expect(!compiled.isError, "\(ToolHarness.textOf(compiled))")
+            let value = try #require(try JSONSerialization.jsonObject(with: Data(ToolHarness.textOf(compiled).utf8)) as? [String: Any])
+            return ["prompt": try #require(value["compiledPrompt"]), "compileToken": try #require(value["compileToken"]),
+                "shotId": "none", "storyboardCompileReceipt": try #require(value["storyboardCompileReceipt"]),
+                "aspectRatio": "16:9", "numImages": 1]
+        }
+
+        let prepared = await executor.execute(name: "prepare_generation_batch", args: ["requestID": UUID().uuidString,
+            "items": [["tool": "generate_image", "purpose": "Shot 1, moment 1", "request": try await sketchRequest()]]], origin: origin)
+        #expect(!prepared.isError, "\(ToolHarness.textOf(prepared))")
+        let batch = try #require(editor.generationBatchCoordinator.pending)
+        #expect(batch.payload.phase == "shotlist")
+        #expect(batch.resultSurfacePhase == "storyboard")
+        editor.generationBatchCoordinator.decline(editor: editor)
+        var waits = 0
+        while followUps.sent.isEmpty, waits < 1_000 { await Task.yield(); waits += 1 }
+        #expect(!service.hasPendingHostFollowUp)
+
+        // The same sketch approved on its own card reveals the Storyboard too.
+        let single = await executor.execute(name: "generate_image", args: try await sketchRequest(), origin: origin)
+        #expect(single.turnDisposition == .suspendTurn, "\(ToolHarness.textOf(single))")
+        #expect(service.pendingSpendApproval != nil)
+        #expect(service.pendingSpendPhase == "shotlist")
+        #expect(service.pendingSpendResultPhase == "storyboard")
+        service.declineSpend()
+        #expect(service.pendingSpendResultPhase == nil)
+    }
+
     @Test func aPreparedSketchIsNotSentOnceTheUserChoseThatMomentsImage() async throws {
         let followUps = HostFollowUps()
         let context = try await shotListProject(agentService: AgentService(backend: .claudeCode, refreshBackendStatusOnInit: false,

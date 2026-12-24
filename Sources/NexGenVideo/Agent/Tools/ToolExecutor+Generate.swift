@@ -837,6 +837,7 @@ extension ToolExecutor {
         diagnosticProviderScope: @escaping @MainActor () -> [GenerationProvider] = { [] },
         modelRequirement: SpendModelRequirementInput? = nil,
         modelTask: GenerationTask? = nil,
+        storyboardSketch: Bool = false,
         cancel: @escaping @MainActor (EditorViewModel) -> Void = { _ in },
         prepare: (@MainActor (EditorViewModel, SpendOption) async throws -> AgentPreparedGeneration)? = nil,
         execute: (@MainActor (EditorViewModel, SpendOption) async throws -> ToolResult)? = nil
@@ -1040,6 +1041,7 @@ extension ToolExecutor {
                 tool: pipelineTool,
                 editor: editor
             ),
+            storyboardSketch: storyboardSketch,
             refresh: makeApproval,
             cancel: { editor in
                 if let oneTimeJob { editor.agentService.finishOneTimeModelJob(oneTimeJob.id, succeeded: false) }
@@ -2090,6 +2092,7 @@ extension ToolExecutor {
             diagnosticProviderScope: { self.activeImageProviderScope() },
             modelRequirement: modelRequirement,
             modelTask: imageTask,
+            storyboardSketch: sketch != nil,
             prepare: { editor, approved in
                 var verifiedProductionDesignRoot: URL?
                 if let productionDesignSnapshot {

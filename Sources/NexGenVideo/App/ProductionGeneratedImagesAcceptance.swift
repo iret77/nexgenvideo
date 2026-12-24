@@ -54,6 +54,7 @@ enum ProductionGeneratedImagesAcceptance {
         try editor.agentService.presentDialog(AgentDialog(id: UUID().uuidString, title: "Keep the seven location sheets",
             symbol: "photo", intro: nil, costHint: nil, confirmLabel: "Continue", textField: nil, sections: [], imageBatchID: batchID))
         try await driver.wait("same exact image question restored") { driver.text("agent.dialog.images", in: window) == "7" }
+        try await settledImageQuestion(question, driver: driver, in: window)
         try await driver.click("agent.dialog.confirm", in: window)
         try await driver.wait("keep all seven recorded") {
             editor.agentService.pendingDialog == nil && !editor.agentService.isStreaming
@@ -62,6 +63,27 @@ enum ProductionGeneratedImagesAcceptance {
         try driver.record("seven generated images visible and exact selection handed over", fields: [
             "batchID": batchID, "outputs": question.outputs.map(\.id), "regenerate": picked, "kept": selected.kept,
             "canonicalWriterUnchanged": true, "generationSubmittedByDialog": false])
+    }
+
+    /// The strip's thumbnails load after the dialog appears and SwiftUI rebuilds the confirm button meanwhile; click it
+    /// only once every image is decoded, no image is selected (the label reads Keep all) and the button stopped moving.
+    private static func settledImageQuestion(_ question: GeneratedImageQuestion, driver: ProductionVisualSourcesDriver,
+                                             in window: NSWindow) async throws {
+        func loadedPaths(in view: NSView) -> Set<String> {
+            var paths: Set<String> = []
+            if let probe = view as? AppRelaunchClickProbeView, probe.identifier?.rawValue == "preview.reference.image",
+               probe.acceptanceState == true, let path = probe.acceptanceText { paths.insert(path) }
+            for child in view.subviews { paths.formUnion(loadedPaths(in: child)) }
+            return paths
+        }
+        func settled() -> Bool {
+            guard let first = question.outputs.first,
+                  let strip = ProductionImageViewerAcceptance.probe("agent.dialog.image." + first.id, window)?.enclosingScrollView?.documentView,
+                  question.outputs.allSatisfy({ driver.text("agent.dialog.image.regenerate." + $0.id, in: window) == "unselected" })
+            else { return false }
+            return Set(question.outputs.map(\.image.path)).isSubset(of: loadedPaths(in: strip))
+        }
+        try await driver.waitForPresentation(of: window, control: "agent.dialog.confirm", ready: settled)
     }
 
     static func inspectAssigned(context: ProductionPlanningAcceptanceFixture.Context,

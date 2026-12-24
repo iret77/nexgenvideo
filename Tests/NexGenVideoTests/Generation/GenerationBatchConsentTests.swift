@@ -52,6 +52,18 @@ struct GenerationBatchConsentTests {
         return try original.replacingPackage(itemID: item.id, with: package)
     }
 
+    @Test func batchesWithoutStoryboardSketchesRevealTheirRequestPhase() async throws {
+        let (root, _, fixtureBatch) = try await fixture()
+        defer { cleanup(root) }
+        let package = fixtureBatch.payload.items[0].package
+        #expect(package.payload.generationInput.storyboardCompileReceipt == nil)
+        for phase in ["references", "shotlist", nil] as [String?] {
+            let batch = try GenerationBatch(payload: .init(nonce: UUID(), projectKey: package.payload.binding.projectKey, phase: phase,
+                items: [.init(id: UUID().uuidString, purpose: "Location sheet", package: package)]))
+            #expect(batch.resultSurfacePhase == phase)
+        }
+    }
+
     @Test func anOrdinaryPhaseApprovalNeverStartsABatchWithUnknownPrices() async throws {
         let (root, editor, original) = try await fixture(stop: 1)
         defer { cleanup(root) }

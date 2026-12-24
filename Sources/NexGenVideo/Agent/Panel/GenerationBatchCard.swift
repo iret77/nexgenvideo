@@ -252,7 +252,7 @@ struct GenerationBatchCard: View {
                 canApprove: controls.canApprove || controls.canApproveWithoutEstimate,
                 canEdit: controls.canEdit,
                 onApprove: {
-                    if let phase = batch.payload.phase { editor.revealReviewSurface(for: phase) }
+                    if let phase = batch.resultSurfacePhase { editor.revealReviewSurface(for: phase) }
                     Task {
                         await coordinator.approve(editor: editor, expectedBatchID: batch.id,
                             approval: batch.totalEUR == nil ? .acceptUnknownPrices : .verifiedPrices)
@@ -260,7 +260,7 @@ struct GenerationBatchCard: View {
                 },
                 onDecline: { coordinator.decline(editor: editor) },
                 onApprovePhase: {
-                    if let phase = batch.payload.phase { editor.revealReviewSurface(for: phase) }
+                    if let phase = batch.resultSurfacePhase { editor.revealReviewSurface(for: phase) }
                     Task { await coordinator.approveForPhase(editor: editor, expectedBatchID: batch.id) }
                 },
                 onRevise: { coordinator.requestRevision(editor: editor) },
