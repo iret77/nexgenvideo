@@ -124,7 +124,8 @@ def judge(row, record, folder, identity, origin, attempt, work):
     # Only the evidence is judged again: the app process itself must have finished cleanly.
     require(type(result.get('exitCode')) is int and result['exitCode'] == 0, 'the app process did not exit 0')
     require('error' not in result, 'the origin driver failed: ' + str(result.get('error')))
-    require(not (target / 'crash-reports').exists() and not any(target.rglob('crash.log')), 'the evidence holds a crash report')
+    require(not any(path.name == 'crash-reports' or path.name == 'crash.log' or path.suffix == '.ips'
+                    for path in target.rglob('*')), 'the evidence holds a crash report')
     exits = [json.loads(path.read_text()) for path in target.rglob('dialog-native-exit-*.json')]
     require(all(item.get('returncode') == 0 and item.get('pid') == result.get('processID') for item in exits),
             'the file dialog client observed another app exit')

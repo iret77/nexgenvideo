@@ -156,6 +156,7 @@ class RequalificationTests(unittest.TestCase):
     def test_a_failed_driver_a_crash_or_another_observed_exit_stays_red(self):
         for fields in ({'result_fields': {'error': 'client.finish failed'}},
                        {'extra': {'crash-reports/0-NexGenVideo.ips': 'crash'}},
+                       {'extra': {'dialogs-frames/crash-reports/0-NexGenVideo.ips': 'crash'}},
                        {'extra': {'dialogs-frames/dialog-native-exit-7.json': json.dumps({'pid': 7, 'returncode': -6})}},
                        {'events': []}):
             with self.subTest(fields=fields):
