@@ -2129,6 +2129,11 @@ final class AgentService {
     private(set) var spendApprovalError: String?
     /// The pipeline phase the pending paid run belongs to; the card offers to approve that whole phase.
     private(set) var pendingSpendPhase: String?
+    private(set) var pendingSpendIsStoryboardSketch = false
+    /// The phase whose page shows the pending paid run's result.
+    var pendingSpendResultPhase: String? {
+        GenerationResultSurface.phase(requestPhase: pendingSpendPhase, storyboardSketch: pendingSpendIsStoryboardSketch)
+    }
     /// Set while a run starts under the user's phase approval, so the dock shows no card.
     private(set) var autoApprovingSpendPhase: String?
     private(set) var runningSpendStatus: SpendRunStatus? {
@@ -2282,6 +2287,7 @@ final class AgentService {
         origin: ToolCallOrigin,
         editor: EditorViewModel,
         pipelineScope: SpendPipelineScope? = nil,
+        storyboardSketch: Bool = false,
         refresh: (@MainActor () -> SpendApproval)? = nil,
         cancel: @escaping @MainActor (EditorViewModel) -> Void = { _ in },
         prepare: (@MainActor (EditorViewModel, SpendOption) async throws -> GenerationPackageV1)? = nil,
@@ -2367,6 +2373,7 @@ final class AgentService {
         )
         suspendToolCalls(from: origin)
         pendingSpendPhase = pipelineScope?.phase
+        pendingSpendIsStoryboardSketch = storyboardSketch
         pendingSpendApproval = SpendSelectionPreferences.applyingStoredSelection(
             to: approval
         )
@@ -2520,6 +2527,7 @@ final class AgentService {
         spendPreparationTask = nil
         pendingSpendApproval = nil
         pendingSpendPhase = nil
+        pendingSpendIsStoryboardSketch = false
         spendApprovalRefresh = nil
         pendingSpendOperation = nil
         spendApprovalError = nil
@@ -2677,6 +2685,7 @@ final class AgentService {
         let operation = pendingSpendOperation
         pendingSpendApproval = nil
         pendingSpendPhase = nil
+        pendingSpendIsStoryboardSketch = false
         autoApprovingSpendPhase = nil
         spendApprovalRefresh = nil
         pendingSpendOperation = nil
