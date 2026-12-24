@@ -136,7 +136,7 @@ struct GateApproval: Identifiable, Equatable, Sendable {
         action: Action = .approve,
         declaredPack: String? = nil,
         declaredBinding: ProjectPackBinding? = nil,
-        declaredProductionContract: HostProductionContractBinding? = nil,
+        declaredProductionContract: HostProductionContractBinding?,
         sourceToolName: String = ToolName.approveGate.rawValue,
         sourceToolUseID: String? = nil,
         sourceHostStateID: UUID = UUID(),

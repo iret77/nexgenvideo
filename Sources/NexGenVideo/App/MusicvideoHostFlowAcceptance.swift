@@ -184,7 +184,7 @@ final class MusicvideoHostFlowAcceptance {
         }
         try requirement(dataRoot)
         let readiness = await NativeGateWriter.controlReadiness(projectDir: editor.workingRoot!, phase: "analysis",
-            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
+            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract,
             executionCoordinator: editor.pipelinePhaseRunCoordinator)
         try require(!readiness.approval.isReady, "Measured analysis was approved without interpretation")
         transitions.append("analysis.measured; approval blocked before interpretation")
@@ -746,7 +746,7 @@ extension MusicvideoHostFlowAcceptance {
                   let measured = try JSONSerialization.jsonObject(with: Data(contentsOf: analysisURL)) as? [String: Any],
                   let sections = measured["sections"] as? [[String: Any]], sections.count == sectionLabels.count else { throw Failure("The actual source reanalysis failed or changed its measured section coverage") }
             let blocked = await NativeGateWriter.controlReadiness(projectDir: home, phase: "analysis",
-                declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
+                declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract,
                 executionCoordinator: editor.pipelinePhaseRunCoordinator)
             guard !blocked.approval.isReady, let reason = blocked.approval.blocker else { throw Failure("Fresh measurement was incorrectly approvable before interpretation") }
             try await driver.wait("uninterpreted analysis offers Continue without approval") {
@@ -785,7 +785,7 @@ extension MusicvideoHostFlowAcceptance {
                 MusicvideoNativeAcceptance.showsReview(approval, title: "Analysis", editor: self.editor, window: self.window)
             }
             let ready = await NativeGateWriter.controlReadiness(projectDir: home, phase: "analysis",
-                declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
+                declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract,
                 executionCoordinator: editor.pipelinePhaseRunCoordinator)
             guard ready.approval.isReady, FileDigest.sha256(of: gatesBefore) == afterRewind["sha256"],
                   try Data(contentsOf: root.appendingPathComponent(PipelineLayout.gatesFile)) == gatesBefore else {

@@ -20,12 +20,20 @@ struct ProductionPlanningWorkflowTests {
             _ = try ProjectPackGate.requireLiveMutation(projectURL: home, declaredPack: editor.declaredPluginName,
                 declaredBinding: editor.declaredPluginBinding, declaredProductionContract: nil)
         }
-        for (tool, args) in [("init_project", ["name": ProductionPlanningAcceptanceFixture.projectName] as [String: Any]),
-                             ("recover_confirmed_identity_provenance", [:])] {
-            let result = await fixture.executor.execute(name: tool, args: args)
-            let text = result.content.compactMap { if case .text(let value) = $0 { value } else { nil } }.joined(separator: "\n")
-            #expect(!text.contains("do not match the production workflow trusted by this session"), "\(tool): \(text)")
+        let recovery = await fixture.executor.execute(name: "recover_confirmed_identity_provenance", args: [:])
+        let recoveryText = recovery.content.compactMap { if case .text(let value) = $0 { value } else { nil } }.joined(separator: "\n")
+        #expect(!recoveryText.contains("do not match the production workflow trusted by this session"), "\(recoveryText)")
+        // init_project is for format-pack projects; a production is started in the app and stays byte for byte as it is.
+        func files() throws -> [String: String] {
+            let paths = FileManager.default.enumerator(at: home, includingPropertiesForKeys: [.isRegularFileKey])?
+                .compactMap { $0 as? URL }.filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true } ?? []
+            return try Dictionary(uniqueKeysWithValues: paths.map { ($0.path, try FileDigest.sha256(of: $0)) })
         }
+        let before = try files()
+        let scaffold = await fixture.executor.execute(name: "init_project", args: ["name": ProductionPlanningAcceptanceFixture.projectName])
+        let scaffoldText = scaffold.content.compactMap { if case .text(let value) = $0 { value } else { nil } }.joined(separator: "\n")
+        #expect(scaffold.isError && scaffoldText.contains("Production is started in the app with Start Production"), "\(scaffoldText)")
+        #expect(try files() == before)
     }
 
     @Test func changedSketchBlocksStoryboardApprovalButRemainsRepairable() async throws {

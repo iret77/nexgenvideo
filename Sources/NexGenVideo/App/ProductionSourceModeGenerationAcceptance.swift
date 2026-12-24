@@ -172,7 +172,7 @@ final class ProductionSourceModeGenerationAcceptance {
         try await ProductionPlanningAcceptanceFixture.requireNextFinalShot(shotID, in: active)
         let selection = try PipelineProductionRouting.resolveAndWrite(shotID: shotID, dataRoot: root,
             activation: activation, candidateProvider: { _ in self.candidates },
-            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding)
+            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
         let inputs = try await executor.productionVideoInputs(selection: selection, editor: editor, dataRoot: root)
         let compilerShot = try PromptCompiler.currentShotProjection(editor: editor, shotId: shotID)
         let compiled = try await PromptCompiler.compile(intent: shot.primaryAction, modelId: modelID,

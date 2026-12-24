@@ -569,7 +569,7 @@ struct HardStepIntakeTests {
         #expect(editor.agentService.pendingDialog?.title == "Existing story")
         #expect(editor.agentService.pendingDialog?.fileIntake?.attachAs == "script")
         let runtime = try editor.pipelineAgentHarness.runtimeContext(dataRoot: liveDataRoot,
-            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding)
+            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
         #expect(runtime.currentPhase == "brief")
         let prompt = try #require(runtime.instructions)
         #expect(prompt.split(whereSeparator: \.isNewline).contains { $0 == "# Brief" })

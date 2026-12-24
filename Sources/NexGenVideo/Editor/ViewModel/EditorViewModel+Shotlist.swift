@@ -14,7 +14,8 @@ extension EditorViewModel {
                 phase: "shotlist",
                 dataRoot: dataRoot,
                 declaredPack: declaredPluginName,
-                declaredBinding: declaredPluginBinding
+                declaredBinding: declaredPluginBinding,
+                declaredProductionContract: declaredProductionContract
             )
         } catch {
             return false
@@ -66,7 +67,8 @@ extension EditorViewModel {
                 phase: "shotlist",
                 dataRoot: dataRoot,
                 declaredPack: declaredPluginName,
-                declaredBinding: declaredPluginBinding
+                declaredBinding: declaredPluginBinding,
+                declaredProductionContract: declaredProductionContract
             )
         } catch let error as ToolError {
             mediaPanelToast = MediaPanelToast(message: error.message)
@@ -118,7 +120,8 @@ extension EditorViewModel {
                         dataRoot: stagingDataRoot,
                         captureLineage: true,
                         declaredPack: trustedPack,
-                        declaredBinding: trustedBinding
+                        declaredBinding: trustedBinding,
+                        declaredProductionContract: trustedContract
                     )
                 }
                 return changed

@@ -77,7 +77,7 @@ enum NativeGateWriter {
         phase: String,
         declaredPack: String?,
         declaredBinding: ProjectPackBinding? = nil,
-        declaredProductionContract: HostProductionContractBinding? = nil,
+        declaredProductionContract: HostProductionContractBinding?,
         editor: EditorViewModel? = nil,
         executionCoordinator: PipelinePhaseRunCoordinator,
         notes: String? = nil
@@ -121,7 +121,7 @@ enum NativeGateWriter {
         phase: String?,
         declaredPack: String?,
         declaredBinding: ProjectPackBinding? = nil,
-        declaredProductionContract: HostProductionContractBinding? = nil,
+        declaredProductionContract: HostProductionContractBinding?,
         editor: EditorViewModel? = nil,
         executionCoordinator: PipelinePhaseRunCoordinator
     ) async -> NativeGateControlReadiness {
@@ -248,7 +248,7 @@ enum NativeGateWriter {
         state: GateState,
         declaredPack: String?,
         declaredBinding: ProjectPackBinding? = nil,
-        declaredProductionContract: HostProductionContractBinding? = nil,
+        declaredProductionContract: HostProductionContractBinding?,
         editor: EditorViewModel? = nil,
         executionCoordinator: PipelinePhaseRunCoordinator,
         notes: String? = nil
@@ -316,7 +316,7 @@ enum NativeGateWriter {
         phase: String,
         declaredPack: String?,
         declaredBinding: ProjectPackBinding?,
-        declaredProductionContract: HostProductionContractBinding? = nil
+        declaredProductionContract: HostProductionContractBinding?
     ) throws -> NativeGateApprovalCheckContext {
         guard let root = DataRootResolver.dataRoot(of: projectDir) else {
             throw WriteError.notInitialized
@@ -428,7 +428,7 @@ enum NativeGateWriter {
         targetPhase: String,
         declaredPack: String?,
         declaredBinding: ProjectPackBinding? = nil,
-        declaredProductionContract: HostProductionContractBinding? = nil,
+        declaredProductionContract: HostProductionContractBinding?,
         executionCoordinator: PipelinePhaseRunCoordinator
     ) throws {
         let lease = try beginGateMutation(
@@ -575,7 +575,7 @@ enum NativeGateWriter {
         phase: String,
         declaredPack: String?,
         declaredBinding: ProjectPackBinding? = nil,
-        declaredProductionContract: HostProductionContractBinding? = nil,
+        declaredProductionContract: HostProductionContractBinding?,
         editor: EditorViewModel? = nil,
         executionCoordinator: PipelinePhaseRunCoordinator,
         mutationID: UUID? = nil
@@ -734,7 +734,7 @@ enum NativeGateWriter {
         projectDir: URL,
         declaredPack: String?,
         declaredBinding: ProjectPackBinding?,
-        declaredProductionContract: HostProductionContractBinding? = nil
+        declaredProductionContract: HostProductionContractBinding?
     ) throws -> NativeGateResolvedRegistry {
         let resolved: String?
         do {
@@ -768,7 +768,7 @@ enum NativeGateWriter {
         projectDir: URL,
         declaredPack: String?,
         declaredBinding: ProjectPackBinding?,
-        declaredProductionContract: HostProductionContractBinding? = nil,
+        declaredProductionContract: HostProductionContractBinding?,
         _ body: (inout Gates) throws -> Void
     ) throws {
         guard let root = DataRootResolver.dataRoot(of: projectDir) else {

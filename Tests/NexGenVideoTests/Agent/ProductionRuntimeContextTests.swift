@@ -28,7 +28,7 @@ struct ProductionRuntimeContextTests {
         service.isStreaming = true
         let origin = ToolCallOrigin.inAppChat(sessionID: try #require(service.currentSessionId))
         #expect(throws: ToolError.self) {
-            try service.requestGateApproval(.init(phase: "script", dataRoot: fixture.dataRoot), origin: origin)
+            try service.requestGateApproval(.init(phase: "script", dataRoot: fixture.dataRoot, declaredProductionContract: nil), origin: origin)
         }
         #expect(service.pendingGateApproval == nil)
         let contract = try #require(fixture.editor.declaredProductionContract)

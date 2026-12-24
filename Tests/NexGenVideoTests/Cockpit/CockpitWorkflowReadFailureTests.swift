@@ -40,7 +40,7 @@ struct CockpitWorkflowReadFailureTests {
         let sanity = try await CockpitDataService.sanity(projectDir: home).get()
         #expect(sanity == nil)
 
-        let unbound = ProjectPackGate.MutationDeclaration(packName: nil, binding: nil)
+        let unbound = ProjectPackGate.MutationDeclaration(packName: nil, binding: nil, productionContract: nil)
         let result = await CockpitDataService.contract(projectDir: home, declaration: unbound)
         guard case .failure(.engine(let mismatchMessage)) = result else {
             Issue.record("A mismatched trusted declaration must refuse the contract read.")
