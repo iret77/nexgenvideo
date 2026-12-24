@@ -60,9 +60,9 @@ enum OwnerFlowData {
         }
 
         func executor(editor: EditorViewModel) -> ToolExecutor {
-            let activation = self.activation, candidates = self.candidates
-            return ToolExecutor(editor: editor, providerActivation: { activation }, modelCatalog: catalog,
-                productionRouteCandidates: { _ in candidates }, catalogReadiness: { true },
+            // Each query reads the catalog again, so a change before the commit stays visible to the writer.
+            ToolExecutor(editor: editor, providerActivation: { self.activation }, modelCatalog: catalog,
+                productionRouteCandidates: { _ in self.candidates }, catalogReadiness: { true },
                 modelAvailability: ModelAvailabilityGate(), isModelEnabled: { _ in true },
                 generationQuoteLoader: { _, _ in throw GenerationBackendError.transport("The isolated acceptance provider has no live price.") })
         }
@@ -97,7 +97,8 @@ enum OwnerFlowData {
         switch step {
         case .storyboard:
             _ = try await ProductionPlanningAcceptanceFixture.writeStoryboard(in: context)
-            try await attachSketches(in: context, skippingFirstShot: state.variant.generatesFirstShot)
+            // Natively the generated shot's sketches come from the later sketch pass; without a provider they are attached here.
+            _ = try await ProductionPlanningAcceptanceFixture.attachSketches(in: context)
         case .shotPlanning:
             _ = try await writeShotPlanning(in: context, variant: state.variant)
             try await assignImportedSources(state.sourceVideo, in: context, skippingFirstShot: state.variant.generatesFirstShot)
@@ -107,7 +108,7 @@ enum OwnerFlowData {
                 let sheet = try await importedSheet(in: context)
                 try await writeTypedEntities(in: context, sheet: sheet)
             }
-            try await prepareReferences(in: context, variant: state.variant)
+            try await prepareReferences(in: context)
             try await resolveObligations(in: context, includingLook: true)
         case .shotList:
             if state.variant.generatesFirstShot {
@@ -130,20 +131,6 @@ enum OwnerFlowData {
     }
 
     // MARK: - Storyboard
-
-    static func attachSketches(in context: Context, skippingFirstShot: Bool) async throws {
-        var board = try PlanningWriterIO.storyboard(dataRoot: context.dataRoot, requireVisuals: false)
-        let targets = board.timing.shots.enumerated().dropFirst(skippingFirstShot ? 1 : 0)
-            .flatMap { index, shot in shot.moments.map { (index, shot.id, $0.id) } }
-        for (index, shotID, momentID) in targets {
-            let source = FileManager.default.temporaryDirectory.appendingPathComponent("Sketch-\(UUID().uuidString).png")
-            try ProductionPlanningAcceptanceFixture.imageBytes(index: index % 2).write(to: source)
-            defer { try? FileManager.default.removeItem(at: source) }
-            board = try await PipelineStoryboardEditor.attachImage(from: source, shotID: shotID, momentID: momentID,
-                expectedFingerprint: board.fingerprint, editor: context.editor)
-        }
-        await context.editor.refreshEngineState()
-    }
 
     // MARK: - Shot Planning
 
@@ -273,7 +260,7 @@ enum OwnerFlowData {
         return assets
     }
 
-    static func prepareReferences(in context: Context, variant: Variant, additionalAudioPath: String? = nil) async throws {
+    static func prepareReferences(in context: Context, additionalAudioPath: String? = nil) async throws {
         try await ProductionPlanningAcceptanceFixture.run("prepare_production_assets", args: [
             "assets": try referenceAssets(dataRoot: context.dataRoot, additionalAudioPath: additionalAudioPath)], in: context)
     }
@@ -345,6 +332,7 @@ enum OwnerFlowData {
         guard board.timing.timebase.seconds(for: planned.durationTicks) + 2 <= nativeSeconds else {
             throw GateBlocked("This bounded acceptance source must contain both real handles around the planned cut.")
         }
+        var anchors: [String] = []
         var demands = frameBoundaries ? [] : [ReferenceDemandV1(id: "look-" + intent.shotID, assetID: assetID, modality: .image,
             semanticJobID: CoreReferenceSemanticJobIDV1.styleReference, isRequired: true, priority: 0,
             inputSlotID: CoreReferenceInputSlotIDV1.referenceImage, modeID: mode)]
@@ -353,6 +341,7 @@ enum OwnerFlowData {
             for (index, id) in shown.enumerated() {
                 guard let anchor = state.resolutions.first(where: { $0.shotID == intent.shotID && $0.obligationID == ContinuityLedgerV1.obligationPrefix + id }),
                       case .asset(let anchorID, _) = anchor.outcome else { throw GateBlocked("Assign the sheet of \(id) before the Shot List.") }
+                anchors.append(anchorID)
                 demands.append(.init(id: "anchor-" + id, assetID: anchorID, modality: .image,
                     semanticJobID: CoreReferenceSemanticJobIDV1.referenceAnchor, isRequired: true, priority: index + 1,
                     inputSlotID: CoreReferenceInputSlotIDV1.referenceImage, modeID: mode))
@@ -372,7 +361,7 @@ enum OwnerFlowData {
             blocking: blocking,
             renderability: .green, acceptance: [.init(id: "composition", requirement: "Preserve the approved composition and side lighting.", severity: "error")],
             generationRequirement: .init(modalityID: "video", modeIDs: [mode], visibleEntityCount: performer == nil ? 0 : 1,
-                referenceDemandIDs: demands.map(\.id), requiresFirstFrame: frameBoundaries, requiresLastFrame: frameBoundaries,
+                identityLockAssetIDs: anchors, referenceDemandIDs: demands.map(\.id), requiresFirstFrame: frameBoundaries, requiresLastFrame: frameBoundaries,
                 duration: .init(preferredSeconds: nativeSeconds,
                     minimumSeconds: nativeSeconds, maximumSeconds: nativeSeconds), resolution: "720p", aspectRatio: "16:9"))
         return .init(execution: shot, nativeDurationTicks: 8 * board.timing.timebase.ticksPerSecond,

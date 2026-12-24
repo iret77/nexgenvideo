@@ -25,8 +25,10 @@ struct OwnerFlowDataTests {
         var documentOpen = true
         defer { if documentOpen { context.document.close() } }
         #expect(context.document.windowControllers.isEmpty)
+        #expect(try ProductionKnowledgePinStoreV1.revision(dataRoot: context.dataRoot) == .current)
         let video = try await ProductionPlanningAcceptanceFixture.makeSourceVideo()
         defer { try? FileManager.default.removeItem(at: video) }
+        // The Render Review resolves the planned route through the batch coordinator's provider and catalog.
         let simulator = OwnerFlowData.Simulator(route: route)
         defer { simulator.close() }
         simulator.configure(editor: context.editor)
@@ -64,8 +66,10 @@ struct OwnerFlowDataTests {
 
     private func startup(_ variant: OwnerFlowData.Variant, route: OwnerFlowData.Route) async throws -> (context: Context, startedAt: ContinuousClock.Instant) {
         let begin = ContinuousClock.now
-        guard variant.isMusicvideo else { return (try await ProductionPlanningAcceptanceFixture.makeScript(presentation: .editorSession), begin) }
+        guard variant.isMusicvideo else {
+            return (try await ProductionPlanningAcceptanceFixture.makeScript(presentation: .editorSession, pinsCurrentKnowledge: true), begin)
+        }
         return (try await CurrentMusicvideoFixture.makeScript(finalResolution: .res720p,
-            makeExecutor: { route.executor(editor: $0) }, presentation: .editorSession), begin)
+            makeExecutor: { route.executor(editor: $0) }, presentation: .editorSession, pinsCurrentKnowledge: true), begin)
     }
 }
