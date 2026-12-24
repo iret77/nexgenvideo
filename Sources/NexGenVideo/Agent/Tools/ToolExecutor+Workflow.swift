@@ -2773,7 +2773,8 @@ extension ToolExecutor {
                 expectedPublicationTransactionID: expectedPublication?.transactionID,
                 dataRoot: root,
                 declaredPack: declaration.packName,
-                declaredBinding: declaration.binding
+                declaredBinding: declaration.binding,
+                declaredProductionContract: declaration.productionContract
             )
         } catch {
             throw ToolError(
