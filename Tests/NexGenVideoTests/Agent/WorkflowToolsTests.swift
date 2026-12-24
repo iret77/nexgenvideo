@@ -1795,12 +1795,15 @@ struct WorkflowToolsTests {
                 "import/characters/mouse/face.png",
                 dataRoot: dataRoot
             ))
-            let lookPath = try ProductionWorkflowRecoveryMigration.outputPath(area: "production_design/refs", leaf: "mouse.png", dataRoot: dataRoot)
             let identityAsLook = try #require(try await h.runOK("copy_project_file", args: [
                 "project_dir": dataRoot.path,
                 "from": "import/characters/mouse/face.png",
-                "to": lookPath,
+                "to": "production_design/refs/mouse.png",
             ]) as? [String: Any])
+            let lookPath = try #require(identityAsLook["to"] as? String)
+            #expect(lookPath.hasPrefix("production_design/refs/") && lookPath.hasSuffix("/mouse.png"))
+            #expect(lookPath != "production_design/refs/mouse.png")
+            #expect(!FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent("production_design/refs/mouse.png").path))
             #expect(identityAsLook["identity_look_reference_provenance"] as? Bool == true)
             #expect(identityAsLook["confirmed_identity_provenance"] as? Bool == false)
             let lookURL = dataRoot.appendingPathComponent(lookPath)

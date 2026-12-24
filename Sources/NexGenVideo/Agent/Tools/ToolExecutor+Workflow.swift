@@ -731,7 +731,8 @@ extension ToolExecutor {
         guard (fromRel == nil) != (mediaID == nil) else {
             throw ToolError("Pass exactly one source: `from` or `media`.")
         }
-        let toRel = try args.requireString("to")
+        let requestedTo = try args.requireString("to")
+        var toRel = requestedTo
         try Self.requirePipelineAssetCopyPath(toRel, source: false)
         try Self.requirePhaseOwnedCopyDestination(
             toRel,
@@ -744,7 +745,17 @@ extension ToolExecutor {
         let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: declaration.binding,
             expectedProductionContract: declaration.productionContract)
         if workflow?.isProductionV2 == true {
-            try ProductionWorkflowRecoveryMigration.requireNewOutput(toRel, dataRoot: root)
+            try ProductionWorkflowRecoveryMigration.requireOutputNamespace(dataRoot: root)
+            do {
+                toRel = try ProductionWorkflowRecoveryMigration.namespacedNewOutput(requestedTo, dataRoot: root)
+            } catch {
+                throw ToolError(requestedTo == "production_design/lighting_anchor.png"
+                    ? "This production keeps its lighting anchor path fixed, so copy_project_file can't write it. "
+                        + "Stage the image under production_design/refs/ as a look reference instead."
+                    : "'\(requestedTo)' already exists or isn't a new output path for this production. "
+                        + "Stage the image under a new file name in production_design/refs/ or bible/.")
+            }
+            try Self.requirePipelineAssetCopyPath(toRel, source: false)
         }
         let to = try Self.resolveInside(root, toRel)
         let sourceAsset = try mediaID.map {
