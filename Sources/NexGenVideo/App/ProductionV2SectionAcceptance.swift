@@ -94,8 +94,6 @@ enum ProductionV2SectionAcceptance {
                 }
             case .shotlist:
                 if variant.generatesFirstShot {
-                    // The sketch pass generates through the actual image catalog this process discovers.
-                    try await session.generation.discoverImages(driver: driver)
                     try await ProductionV2PlanningAcceptance.sketchPass(context: context, generation: session.generation, driver: driver)
                 }
                 let generated = variant.generatesFirstShot

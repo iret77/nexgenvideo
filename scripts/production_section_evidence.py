@@ -47,22 +47,37 @@ def _gates(rows, phases):
     return True
 
 
-def _clicked_gates(interactions):
-    """Every native approval record follows its own approve click after the record before it."""
+def _clicked_gates(interactions, gates):
+    """The section's gate list is exactly its recorded approvals, each after its own approve click."""
+    records = [(index, item.get("evidence")) for index, item in enumerate(interactions)
+               if item.get("kind") == "verified-state" and str(item.get("label", "")).startswith("native approval ")]
+    clicks = [index for index, item in enumerate(interactions) if item.get("kind") == "pointer" and item.get("id") == "agent.gate.approve"]
+    if [evidence for _, evidence in records] != gates or len(clicks) < len(records):
+        return False
     previous = -1
-    for index, item in enumerate(interactions):
-        if item.get("kind") == "verified-state" and str(item.get("label", "")).startswith("native approval "):
-            if not any(row.get("kind") == "pointer" and row.get("id") == "agent.gate.approve" for row in interactions[previous + 1:index]):
-                return False
-            previous = index
+    for index, _ in records:
+        if not any(previous < click < index for click in clicks):
+            return False
+        previous = index
     return True
+
+
+def _progress(native, directory):
+    """The section's progress file ends without failure and holds the same interactions and screenshots."""
+    name = native.get("progress")
+    path = checks.evidence_file(directory, name) if name else None
+    if path is None:
+        return False
+    progress = json.loads(path.read_text())
+    return (progress.get("failure") is None and progress.get("interactions") == native.get("interactions")
+            and progress.get("screenshots") == native.get("screenshots"))
 
 
 def _ints(*values):
     return all(type(value) is int for value in values)
 
 
-def _planning(section, single, lists):
+def _planning(section, single, lists, interactions):
     """The planning records of the former whole-chain check, each in the section that makes it."""
     sha = checks.sha256_string
     if section == "storyboard":
@@ -83,8 +98,10 @@ def _planning(section, single, lists):
                 and all(isinstance(item.get("shotID"), str) and sha(item.get("sha256")) and item.get("startTicks") == 0
                         and type(item.get("durationTicks")) is int and item["durationTicks"] > 0 for item in ranges))
     if section == "references":
-        return all(isinstance(item.get("shotID"), str) and isinstance(item.get("assetID"), str) and sha(item.get("sha256"))
-                   for item in lists["native shot reference"])
+        approvals = [item for item in interactions if item.get("kind") == "pointer" and item.get("id") == "generation-batch.approve"]
+        return (all(isinstance(item.get("shotID"), str) and isinstance(item.get("assetID"), str) and sha(item.get("sha256"))
+                    for item in lists["native shot reference"])
+                and len(approvals) == len(lists.get("actual generated Bible reference", [])) == 1)
     if section == "shotlist":
         animatic = single["two moments within one shot"]
         return (all(animatic.get(key) is True for key in ("playingWhenLeaving", "stoppedAfterLeaving", "playbackDetached"))
@@ -97,6 +114,9 @@ def _planning(section, single, lists):
     if section == "prerender":
         return all(sha(single["native pre-render inspection"].get(key)) for key in ("fingerprint", "reviewEvidenceSHA256"))
     if section == "take":
+        inspected, generated = single["inspected direction bound to submission"], lists["real HTTP generation approved natively"]
+        if len(generated) != 1 or inspected.get("promptSHA256") != generated[0].get("promptSHA256"):
+            return False
         return all(isinstance(item.get("takeID"), str) and item["takeID"]
                    and all(sha(item.get(key)) for key in ("outputSHA256", "promptSHA256"))
                    and type(item.get("providerRequests")) is int and item["providerRequests"] > 0
@@ -204,8 +224,9 @@ def validate_section(case, section, rows, output, scale):
         if (not set(controls) <= pointers or not set(expected_states) <= set(states)
                 or any(len(lists[label]) != 1 for label in expected_states if label not in repeatable)
                 or row.get("executionFixture") != "mixed_generated_imported"
-                or not _gates(row.get("nativeGateApprovals"), phases) or not _clicked_gates(interactions)
-                or not _planning(section, states, lists)):
+                or not _gates(row.get("nativeGateApprovals"), phases) or not _clicked_gates(interactions, row.get("nativeGateApprovals"))
+                or not _progress(native, directory)
+                or not _planning(section, states, lists, interactions)):
             return False, []
         context_images = []
         if section == "storyboard":

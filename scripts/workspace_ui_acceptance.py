@@ -1876,7 +1876,7 @@ def run_scale(executable, output, scale, scope="all"):
                         "NGV_INSPECTOR_UI_ACCEPTANCE": "1",
                         **({"NGV_WORKSPACE_UI_SECTION": section} if section else {}),
                     },
-                    timeout=timeout_for(scenario),
+                    timeout=timeout_for(scenario, section),
                     check=False,
                     text=True,
                 )
