@@ -482,8 +482,9 @@ class CIWorkflowTests(unittest.TestCase):
                 self.assertFalse(any(line.strip().startswith(("paths:", "paths-ignore:")) for line in header))
                 runners = [line.split(":", 1)[1].strip() for line in text.splitlines()
                            if line.strip().startswith("runs-on:")]
-                # PR Checks adds only its Linux time budget report after the source job.
-                self.assertEqual(runners, [RC_SOURCE_RUNNER, "ubuntu-24.04"] if path == PR_CHECKS else [RC_SOURCE_RUNNER])
+                # PR Checks adds the Linux flow data scope, the owner-only Flow Data job and its time budget report.
+                self.assertEqual(runners, [RC_SOURCE_RUNNER, "ubuntu-24.04", "macrunner", "ubuntu-24.04"]
+                                 if path == PR_CHECKS else [RC_SOURCE_RUNNER])
                 self.assertNotIn("uses: ./.github/workflows/", text)
 
     def test_every_macos_job_uses_macrunner(self):

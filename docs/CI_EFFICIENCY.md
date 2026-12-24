@@ -489,6 +489,15 @@ A baseline changes only in a reviewed PR that names why: record it from the new 
 `python3 scripts/ci_time_budget.py record --stage <stage> [--variant <kind>] --run-id <id> --reason "<why>"`
 and replace the stage's entry.
 
+Beside Light Checks, an owner pull request on the RC delivery branch runs the `Flow Data` job when
+it changes app or engine sources, packs, tests, Metal or vendored inputs, the package manifests or
+the job itself (a Linux `Flow data scope` job decides, so an unaffected pull request occupies no
+Mac lane). It builds the test products, stages the test runtime and runs only the flow data suite
+named by `FLOW_DATA_FILTER`, with the same commands as the Workspace UI Acceptance build job's unit
+regressions; `run_macos_tests.py` fails when the filter selects no test. External pull requests
+never start it. The PR Checks budget covers both jobs; the second job needs the second macrunner
+lane, so it waits when another repository or run holds that lane.
+
 In PR Checks the tooling suite runs in the background beside the dependency restore and the
 optimized compile; the `Verify CI and fixture tooling` step reports its result. The compile keeps
 one scheduler job, as since PR #820 serialized every Release compile after a guest kernel panic
