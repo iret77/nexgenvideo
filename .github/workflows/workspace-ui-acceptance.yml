@@ -404,7 +404,8 @@ jobs:
             ${{ runner.temp }}/workspace-transfer/workspace-ui-input.json
             ${{ runner.temp }}/workspace-transfer/bpy-source-receipt.json
           if-no-files-found: error
-          retention-days: 3
+          # As long as the qualification result: the image gate binds that result to these build receipts.
+          retention-days: 14
       - name: Prepare the job-local temporary test home
         run: mkdir -p "$RUNNER_TEMP/nexgenvideo-test-home"
       - name: Run selected unit regressions
@@ -593,6 +594,9 @@ jobs:
           run-id: ${{ github.run_id }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/native-identity
+      # The image gate recomputes this from git for this commit and the candidate; it binds the evidence to product sources.
+      - name: Record the product fingerprint of the tested commit
+        run: python3 scripts/product_fingerprint.py record --commit "$GITHUB_SHA" --output "$RUNNER_TEMP/native-qualification/product-fingerprint.json"
       - name: Independently validate every expected case and scale
         env:
           GH_TOKEN: ${{ github.token }}
@@ -605,6 +609,8 @@ jobs:
         if: always()
         with:
           name: native-qualification-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/native-qualification/result.json
+          path: |
+            ${{ runner.temp }}/native-qualification/result.json
+            ${{ runner.temp }}/native-qualification/product-fingerprint.json
           if-no-files-found: error
           retention-days: 14
