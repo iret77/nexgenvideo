@@ -141,7 +141,8 @@ enum ProductionV2SectionAcceptance {
         let runtime = ProductionV2RecordingRuntime()
         let generation = try ProductionV2GenerationAcceptance()
         let original = try await ProductionPlanningAcceptanceFixture.makeScript(agentService: runtime.service(),
-            presentation: .nativeWindow, pinsCurrentKnowledge: true, directorStyle: ProductionPlanningAcceptanceFixture.ownerDirectorStyle)
+            presentation: .nativeWindow, beforeTreatmentApproval: { try await OwnerFlowData.recordPromptTechnique(in: $0) },
+            pinsCurrentKnowledge: true, directorStyle: ProductionPlanningAcceptanceFixture.ownerDirectorStyle)
         let editor = original.editor
         generation.configure(editor: editor)
         let context = ProductionPlanningAcceptanceFixture.Context(document: original.document, packageURL: original.packageURL,

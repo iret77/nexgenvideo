@@ -264,7 +264,8 @@ enum CurrentMusicvideoFixture {
         makeExecutor: (EditorViewModel) -> ToolExecutor = { ToolExecutor(editor: $0) },
         presentation: ProductionPlanningAcceptanceFixture.Presentation = .nativeWindow,
         pinsCurrentKnowledge: Bool = false,
-        directorStyle: String? = nil
+        directorStyle: String? = nil,
+        beforeTreatmentApproval: (@MainActor (ProductionPlanningAcceptanceFixture.Context) async throws -> Void)? = nil
     ) async throws -> ProductionPlanningAcceptanceFixture.Context {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("Current musicvideo \(UUID().uuidString).ngv")
         let root = try ProjectScaffold.initProject(home: home, name: "demo", mode: .section,
@@ -329,7 +330,10 @@ enum CurrentMusicvideoFixture {
         if let directorStyle { design["style_selection"] = ["directorID": directorStyle, "signatureDimensions": [], "overrides": []] }
         try await ProductionPlanningAcceptanceFixture.run("write_production_design", args: design, in: context)
         try await ProductionPlanningAcceptanceFixture.approve("production_design", in: context)
-        try await ProductionPlanningAcceptanceFixture.writeTreatmentAndScript(in: context)
+        try await ProductionPlanningAcceptanceFixture.writeTreatment(in: context)
+        try await beforeTreatmentApproval?(context)
+        try await ProductionPlanningAcceptanceFixture.approve("treatment", in: context)
+        try await ProductionPlanningAcceptanceFixture.writeScript(in: context)
         ready = true
         return context
     }
