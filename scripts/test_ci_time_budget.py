@@ -285,7 +285,9 @@ class RepositoryWiringTests(unittest.TestCase):
         self.assertIn('${CHECK_SHA:+--check-run-sha "$CHECK_SHA"}', command)
         self.assertNotIn("head.repo.full_name", guard["if"])
         self.assertEqual(self.budgets["stages"]["pr-checks"]["jobs"],
-                         [jobs[name]["name"] for name in ("light_checks", "flow_data_scope", "flow_data")])
+                         [jobs[name]["name"] for name in ("light_checks", "flow_data")])
+        # The Linux scope job starts at once; counting it would make Light Checks' queue wait execution time.
+        self.assertNotIn(jobs["flow_data_scope"]["name"], self.budgets["stages"]["pr-checks"]["jobs"])
         # External pull requests never reach the Mac job.
         self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", jobs["flow_data"]["if"])
         self.assertIn("github.actor == 'iret77'", jobs["flow_data"]["if"])

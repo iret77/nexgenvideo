@@ -66,6 +66,6 @@ struct OwnerFlowDataTests {
         }
         return (try await CurrentMusicvideoFixture.makeScript(finalResolution: .res720p,
             makeExecutor: { route.executor(editor: $0) }, presentation: .editorSession, pinsCurrentKnowledge: true,
-            beforeTreatmentApproval: { try await OwnerFlowData.recordPromptTechnique(in: $0) }), begin)
+            recordsPromptTechnique: true), begin)
     }
 }
