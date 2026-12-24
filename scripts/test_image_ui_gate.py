@@ -1,0 +1,182 @@
+import io
+import json
+import tempfile
+import unittest
+import zipfile
+
+import image_ui_gate as gate
+import product_fingerprint
+from test_product_fingerprint import DRIVER, Repository
+
+SECTIONS = ('planning.script-100', 'frames.sketches-100', 'performance-100')
+
+
+class FakeGitHub:
+    """Serves runs and their qualification artifacts the way the Actions API returns them."""
+
+    def __init__(self):
+        self.runs, self.files = {}, {}
+
+    def add(self, run_id, head, rows, started, *, attempt=1, recorded=None, identity=None, artifact_attempt=None,
+            **run_fields):
+        self.runs[run_id] = dict({'id': run_id, 'repository': {'full_name': gate.REPOSITORY}, 'path': gate.WORKFLOW,
+                                  'event': 'workflow_dispatch', 'status': 'completed', 'head_sha': head,
+                                  'run_attempt': attempt, 'run_started_at': started}, **run_fields)
+        summary = {'schema': 'nexgenvideo/native-summary/1', 'completed': all(rows.values()),
+                   'identity': identity or {'schema': 'nexgenvideo/native-input/1', 'sourceSHA': head,
+                                            'runtimeRunID': run_id, 'runtimeArtifactName': gate.RUNTIME_ARTIFACT,
+                                            'runtimeReceiptsArtifactID': 7},
+                   'results': [{'id': name, 'case': name.split('.')[0].rsplit('-', 1)[0], 'scale': 1.0,
+                                'completed': passed} for name, passed in rows.items()], 'errors': []}
+        self.files[run_id] = (artifact_attempt or attempt, summary, recorded)
+
+    def run(self, run_id):
+        return self.runs[run_id]
+
+    def artifacts(self, run_id):
+        attempt = self.files[run_id][0]
+        run = self.runs[run_id]
+        return [{'id': run_id * 10, 'name': f'native-qualification-a{attempt}', 'expired': False,
+                 'digest': 'sha256:' + '0' * 64, 'workflow_run': {'id': run_id, 'head_sha': run['head_sha']}}]
+
+    def download(self, artifact, archive):
+        run_id = artifact['id'] // 10
+        _, summary, recorded = self.files[run_id]
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, 'w') as bundle:
+            bundle.writestr('result.json', json.dumps(summary))
+            bundle.writestr('product-fingerprint.json', json.dumps(recorded))
+        archive.write_bytes(buffer.getvalue())
+
+
+class ImageGateTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.repository = Repository(self.directory.name)
+        self.first = self.repository.head()
+        self.github = FakeGitHub()
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def record(self, commit):
+        return product_fingerprint.record(commit, self.repository.root)
+
+    def add(self, run_id, head, rows, started='2026-12-24T10:00:00Z', **fields):
+        fields.setdefault('recorded', self.record(head))
+        self.github.add(run_id, head, rows, started, **fields)
+
+    def evaluate(self, runs, candidate=None):
+        return gate.evaluate(runs, candidate or self.repository.head(), self.github, self.repository.root, SECTIONS)
+
+    def states(self, report):
+        return {item['section']: item['state'] for item in report['sections']}
+
+    def test_green_evidence_for_every_section_is_accepted(self):
+        self.add(1, self.first, dict.fromkeys(SECTIONS, True))
+        report = self.evaluate([1])
+        self.assertTrue(report['accepted'], gate.describe(report))
+        self.assertEqual(set(self.states(report).values()), {'green'})
+
+    def test_a_missing_section_is_named(self):
+        self.add(1, self.first, {'planning.script-100': True, 'frames.sketches-100': True})
+        report = self.evaluate([1])
+        self.assertFalse(report['accepted'])
+        self.assertEqual(self.states(report)['performance-100'], 'missing')
+        self.assertIn('performance-100: no named run holds a result.', gate.describe(report))
+
+    def test_a_red_section_is_named(self):
+        self.add(1, self.first, dict(dict.fromkeys(SECTIONS, True), **{'frames.sketches-100': False}))
+        report = self.evaluate([1])
+        self.assertFalse(report['accepted'])
+        self.assertEqual(self.states(report), {'planning.script-100': 'green', 'frames.sketches-100': 'red',
+                                               'performance-100': 'green'})
+
+    def test_a_newer_red_run_overrides_an_older_green_one(self):
+        self.add(1, self.first, dict.fromkeys(SECTIONS, True), started='2026-12-24T10:00:00Z')
+        self.add(2, self.first, {'frames.sketches-100': False}, started='2026-12-24T11:00:00Z')
+        report = self.evaluate([1, 2])
+        self.assertFalse(report['accepted'])
+        self.assertEqual(self.states(report)['frames.sketches-100'], 'red')
+        self.assertEqual(report['sections'][1]['runID'], 2)
+
+    def test_a_newer_green_rerun_of_only_the_red_sections_completes_the_evidence(self):
+        self.add(1, self.first, dict(dict.fromkeys(SECTIONS, True), **{'frames.sketches-100': False}),
+                 started='2026-12-24T10:00:00Z')
+        fix = self.repository.write({DRIVER: 'enum PlanningFlowAcceptance { static let fixed = 2 }\n'}, 'harness fix')
+        self.add(2, fix, {'frames.sketches-100': True}, started='2026-12-24T12:00:00Z')
+        report = self.evaluate([2, 1])
+        self.assertTrue(report['accepted'], gate.describe(report))
+        self.assertEqual([item['runID'] for item in report['sections']], [1, 2, 1])
+
+    def test_evidence_on_other_product_sources_is_refused(self):
+        self.add(1, self.first, dict.fromkeys(SECTIONS, True))
+        candidate = self.repository.write({'Sources/NexGenVideo/App/main.swift': 'print(3)\n'}, 'product change')
+        report = self.evaluate([1], candidate)
+        self.assertFalse(report['accepted'])
+        self.assertEqual(set(self.states(report).values()), {'mismatch'})
+
+    def test_an_acceptance_only_difference_keeps_green_sections_valid(self):
+        self.add(1, self.first, dict.fromkeys(SECTIONS, True))
+        candidate = self.repository.write({DRIVER: 'enum PlanningFlowAcceptance { static let fixed = 3 }\n',
+                                           'scripts/workspace_ui_acceptance.py': 'CASES = ("frames",)\n'}, 'harness')
+        report = self.evaluate([1], candidate)
+        self.assertTrue(report['accepted'], gate.describe(report))
+
+    def test_a_recorded_fingerprint_that_git_does_not_reproduce_is_refused(self):
+        forged = dict(self.record(self.first), fingerprint='f' * 64)
+        self.add(1, self.first, dict.fromkeys(SECTIONS, True), recorded=forged)
+        report = self.evaluate([1])
+        self.assertFalse(report['accepted'])
+        self.assertIn('recomputed from git', report['refusedRuns'][0]['reason'])
+
+    def test_a_run_off_the_first_parent_history_is_refused(self):
+        self.repository.git('checkout', '-q', '-b', 'side')
+        side = self.repository.write({'docs/notes.md': 'side\n'}, 'side')
+        self.repository.git('checkout', '-q', 'main')
+        self.repository.write({'docs/other.md': 'main\n'}, 'main')
+        self.repository.git('-c', 'core.editor=true', 'merge', '-q', '--no-ff', '-m', 'merge side', 'side')
+        self.add(1, side, dict.fromkeys(SECTIONS, True))
+        report = self.evaluate([1])
+        self.assertFalse(report['accepted'])
+        self.assertIn('first-parent', report['refusedRuns'][0]['reason'])
+
+    def test_a_run_that_tested_a_supplied_app_is_refused(self):
+        identity = {'schema': 'nexgenvideo/native-input/2', 'sourceSHA': self.first, 'runtimeRunID': 99,
+                    'runtimeArtifactName': gate.RUNTIME_ARTIFACT, 'retainedRelease': {}}
+        self.add(1, self.first, dict.fromkeys(SECTIONS, True), identity=identity)
+        report = self.evaluate([1])
+        self.assertFalse(report['accepted'])
+        self.assertIn('supplied app', report['refusedRuns'][0]['reason'])
+
+    def test_a_run_of_another_workflow_is_refused(self):
+        self.add(1, self.first, dict.fromkeys(SECTIONS, True), path='.github/workflows/ci-batch.yml')
+        self.assertFalse(self.evaluate([1])['accepted'])
+
+    def test_the_latest_attempt_must_hold_its_own_qualification(self):
+        self.add(1, self.first, dict.fromkeys(SECTIONS, True), attempt=2, artifact_attempt=1)
+        report = self.evaluate([1])
+        self.assertFalse(report['accepted'])
+        self.assertIn('latest attempt 2', report['refusedRuns'][0]['reason'])
+
+    def test_run_ids_are_validated(self):
+        self.assertEqual(gate.parse_runs('51611634706, 51394702681'), [51611634706, 51394702681])
+        for value in ('', 'abc', '1,1', '0'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                gate.parse_runs(value)
+
+    def test_rows_without_section_ids_use_case_and_scale(self):
+        self.assertEqual(gate.row_id({'case': 'planning', 'scale': 1.0}), 'planning-100')
+        self.assertEqual(gate.row_id({'id': 'planning.script-100', 'case': 'planning', 'scale': 1.0}),
+                         'planning.script-100')
+
+    def test_required_sections_come_from_the_acceptance_module(self):
+        import workspace_ui_acceptance
+        expected = getattr(workspace_ui_acceptance, 'IMAGE_GATE_SECTIONS',
+                           tuple(case + '-100' for case in gate.FALLBACK_CASES))
+        self.assertEqual(gate.required_sections(), tuple(expected))
+        self.assertTrue(all(name.endswith('-100') for name in gate.required_sections()))
+
+
+if __name__ == '__main__':
+    unittest.main()
