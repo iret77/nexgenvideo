@@ -257,7 +257,7 @@ def validate(report, directory, scale):
                     or not isinstance(observed.get("itemID"), str) or not observed["itemID"]
                     or observed.get("approvedUnpricedItemIDs") != [observed["itemID"]]
                     or observed.get("liveProvider") is not False or observed["referenceSHA256"] != references
-                    or observed["uploadedSHA256"] != references or not references
+                    or Counter(observed["uploadedSHA256"]) != Counter(references) or not references
                     or observed["planSHA256"] != package["payload"]["binding"]["frameReferencePlanSHA256"]
                     or observed["promptSHA256"] != digest(package["payload"]["prompt"].encode())
                     or package["payload"]["generationInput"]["frameReferencePlan"] != usage["plan"]

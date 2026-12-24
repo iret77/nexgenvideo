@@ -3753,6 +3753,30 @@ extension NativeButtonInteractionTests {
         let decoded = try JSONDecoder().decode(Query.Snapshot.self, from: data)
         #expect(decoded.nodes.map(\.value) == ["NOTES"])
     }
+
+    @Test func aNonFiniteAXFrameCrossesTheReaderReplyAndStaysUnknown() throws {
+        let owner = NativeAXPeer.Identity(pid: getpid(), start: 1, executable: "/Applications/NexGenVideo.app/Contents/MacOS/NexGenVideo")
+        let image = NativeAXPeer.Image(path: owner.executable, uuid: String(repeating: "a", count: 32),
+            SHA256: String(repeating: "b", count: 64))
+        let text = staticText("NOTES")
+        let hidden = node(role: kAXGroupRole, label: nil, enabled: nil,
+            frame: .init(CGRect(x: CGFloat.nan, y: 20, width: CGFloat.infinity, height: 28)))
+        let button = node(frame: .init(CGRect(x: 20, y: CGFloat.nan, width: 50, height: 28)))
+        let decoded = try NativeAXPeer.wireSnapshot(snapshot([text, hidden, button]), owner: owner, image: image)
+        let frame = try #require(decoded.nodes[1].frame)
+        #expect(frame.x.isNaN && frame.width == .infinity && frame.y == 20 && frame.height == 28)
+        #expect(decoded.nodes.map(\.value) == ["NOTES", nil, nil])
+        #expect(decoded.nodes[0].frame?.known == true)
+        #expect(decoded.nodes[1].frame?.known == false && decoded.nodes[2].frame?.known == false)
+        #expect(Query.buttons(decoded, title: "Undo", inside: probe).isEmpty)
+    }
+
+    @Test func anUncleanReaderScopeNamesEveryFailedCondition() {
+        let lifecycle = NativeAXPeer.Lifecycle(pid: 42, reaped: true, exitStatus: 1, stdoutClosed: true,
+            stderrClosed: false, forced: true, protocolClean: false, stderr: "AX reader failed: budget\n", finishedAt: 1)
+        #expect(!lifecycle.clean)
+        #expect(lifecycle.uncleanDetail == "exit-status=1,stderr-open,forced,protocol-unclean; stderr=AX reader failed: budget\n")
+    }
 }
 
 extension NativeButtonInteractionTests {
