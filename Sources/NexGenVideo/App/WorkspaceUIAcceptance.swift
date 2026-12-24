@@ -3474,7 +3474,7 @@ extension WorkspaceUIAcceptance {
         var editor: EditorViewModel { fixture.editor }
 
         /// A document-fixture project prepared without a click up to the section's start, then shown in its window.
-        static func open(evidenceURL: URL, scale: Double,
+        static func open(evidenceURL: URL, scale: Double, viewport: CGSize = AppTheme.Acceptance.musicvideoViewport,
                          prepare: (ProductionPlanningAcceptanceFixture.Context) async throws -> Void) async throws -> PlanningSection {
             let fixture = try await ProductionPlanningAcceptanceFixture.makeScript(documentFixture: true)
             var ready = false
@@ -3483,8 +3483,7 @@ extension WorkspaceUIAcceptance {
             if fixture.document.windowControllers.isEmpty { fixture.document.makeWindowControllers() }
             guard let window = fixture.document.windowControllers.compactMap({ $0 as? EditorWindowController }).first?.window,
                   let host = window.contentView else { throw ToolError("The planning fixture has no native document window.") }
-            window.setContentSize(WorkspaceUIAcceptance.onScreenContentSize(AppTheme.Acceptance.musicvideoViewport,
-                                                                            styleMask: window.styleMask))
+            window.setContentSize(WorkspaceUIAcceptance.onScreenContentSize(viewport, styleMask: window.styleMask))
             fixture.document.showWindows()
             window.center(); window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
@@ -3543,7 +3542,8 @@ extension WorkspaceUIAcceptance {
 
     /// The Treatment, Brief and review documents of the document fixture, read in the minimum Production window.
     private static func capturePlanningDocuments(evidenceURL: URL, scale: Double) async throws {
-        let section = try await PlanningSection.open(evidenceURL: evidenceURL, scale: scale) { _ in }
+        // The documents are read in the minimum window; opening it there avoids a second resize before the first click.
+        let section = try await PlanningSection.open(evidenceURL: evidenceURL, scale: scale, viewport: AppTheme.Window.projectMin) { _ in }
         defer { section.fixture.document.close() }
         let directory = "scale-\(scaleLabel(scale))-artifact-document"
         let document = try await ArtifactDocumentAcceptance.run(context: section.fixture,
