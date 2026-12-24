@@ -106,7 +106,8 @@
             "Updating a Music Video 0.6.0 project keeps its approvals through Script and continues at Storyboard; the former Storyboard, its sketches and later planning move to the project history.",
             "A Music Video 0.6.0 project whose production has not started updates by switching only the format version; its song, media, chats and timeline stay as they are.",
             "Shot List and frame checks compare who holds each prop and its state at every shot boundary, refuse unknown states and images of another element or state, and References approval names the missing anchors. Music Video 0.6.0 projects keep their checks.",
-            "A damaged sketch assignment no longer closes the Board and Animatic. A sketch becomes outdated when its continuity state changes, moments with different story actions never share a sketch, and the compact batch card keeps model and provider visible before approval."
+            "A damaged sketch assignment no longer closes the Board and Animatic. A sketch becomes outdated when its continuity state changes, moments with different story actions never share a sketch, and the compact batch card keeps model and provider visible before approval.",
+            "The chat box sits in the AI activity panel like its cards, with even spacing around it and its text, placeholder and attach button on one edge."
           ]
         },
         {
