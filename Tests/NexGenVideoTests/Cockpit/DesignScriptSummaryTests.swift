@@ -62,6 +62,15 @@ struct DesignScriptSummaryTests {
             events: [.init(id: "e", action: "The street lies empty.", treatmentBeatIDs: [])])
         #expect(ScriptSceneSpan.line(for: inline) == "The town waits for the band.")
         #expect(ScriptSceneSpan.headerLabel(inline.adaptation) == "Intro · 0:00–0:14")
+        #expect(ScriptSceneSpan.span(for: inline, excerpts: ["Mara walks in."], treatmentBody: treatment, sections: sections)
+            == "Verse 1 · 0:14–0:42", "Resolved beats win over the header")
+        #expect(ScriptSceneSpan.span(for: inline, excerpts: ["Not in the treatment."], treatmentBody: treatment, sections: sections)
+            == "Intro · 0:00–0:14")
+        #expect(ScriptSceneSpan.span(for: inline, excerpts: [], treatmentBody: nil, sections: nil) == "Intro · 0:00–0:14")
+        let tricky = ScriptV1.Scene(id: "d", title: "Return",
+            adaptation: "Outro, 1:30–1:40. Porch, night. Function: Dr. Vega shows Mara’s choice: she stays. Pace: Slow.",
+            events: [])
+        #expect(ScriptSceneSpan.line(for: tricky) == "Dr. Vega shows Mara’s choice: she stays.")
         let lines = ScriptV1.Scene(id: "b", title: "Turn",
             adaptation: "Chorus, 0:42–1:04.\nRooftop, dusk.\nFunction: Mara chooses the band over the coach\nPace: Fast.",
             events: [])
@@ -166,11 +175,11 @@ struct DesignScriptSummaryTests {
         #expect(collapsed["script.scene.edit.red"] != nil)
         #expect(!collapsed.keys.contains { $0.hasPrefix("script.event.") || $0.hasPrefix("script.document.") })
 
-        let expanded = probes(view(["red"], true))
+        let expanded = probes(view(["red", "blue"], true))
         #expect(expanded["script.event.event-red"] == "The circle crosses.")
-        #expect(expanded["script.event.event-blue"] == nil)
+        #expect(expanded["script.event.event-blue"] == "The square holds.")
         #expect(expanded["script.scene.adaptation.red.block.0"] == "A single movement across a pale surface. Then rest.")
-        #expect(expanded["script.scene.adaptation.blue.block.0"] == nil)
+        #expect(expanded["script.scene.adaptation.blue.block.0"] == "A still composition.")
         let summary = expanded.filter { $0.key.hasPrefix("script.document.block.") }.map(\.value)
         #expect(summary == ["Two compositions of light. The second one holds still."])
     }

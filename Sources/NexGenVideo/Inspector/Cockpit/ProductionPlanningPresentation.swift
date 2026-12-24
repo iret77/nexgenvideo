@@ -48,11 +48,8 @@ enum ProductionPlanningPresentation {
             .flatMap { try? Treatment.parsing(String(decoding: $0, as: UTF8.self)).bodyMarkdown }
         var sceneSpans: [String: String] = [:]
         for scene in value.scenes {
-            let excerpts = scene.events.flatMap { treatmentExcerpts[$0.id] ?? [] }
-            let fromBeats = analysis.flatMap { analysis in
-                body.flatMap { ScriptSceneSpan.label(excerpts: excerpts, treatmentBody: $0, sections: analysis.sections) }
-            }
-            sceneSpans[scene.id] = fromBeats ?? ScriptSceneSpan.headerLabel(scene.adaptation)
+            sceneSpans[scene.id] = ScriptSceneSpan.span(for: scene, excerpts: scene.events.flatMap { treatmentExcerpts[$0.id] ?? [] },
+                                                        treatmentBody: body, sections: analysis?.sections)
         }
         try fence.requireUnchanged()
         return ScriptReview(script: value, treatmentExcerpts: treatmentExcerpts, sourceExcerpts: sourceExcerpts,
@@ -129,6 +126,15 @@ enum ScriptSceneSpan {
         return "\(names) · \(PackSurfaceFormat.mmss(first.start))–\(PackSurfaceFormat.mmss(last.end))"
     }
 
+    /// The scene's range from its beats, else from its adaptation header.
+    static func span(for scene: ScriptV1.Scene, excerpts: [String], treatmentBody: String?,
+                     sections: [AnalysisSurfaceData.Section]?) -> String? {
+        let fromBeats = sections.flatMap { sections in
+            treatmentBody.flatMap { label(excerpts: excerpts, treatmentBody: $0, sections: sections) }
+        }
+        return fromBeats ?? headerLabel(scene.adaptation)
+    }
+
     /// The range an adaptation names in its header sentence, "<Section>, <m:ss>–<m:ss>.".
     static func headerLabel(_ adaptation: String) -> String? {
         let text = adaptation.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -146,10 +152,12 @@ enum ScriptSceneSpan {
         if let match = function?.firstMatch(in: adaptation, range: NSRange(adaptation.startIndex..., in: adaptation)),
            let body = Range(match.range(at: 1), in: adaptation) {
             var text = String(adaptation[body])
-            if let next = text.range(of: #"\s[A-Z][A-Za-z'’ ]{0,40}:\s"#, options: .regularExpression) {
-                text = String(text[..<next.lowerBound])
+            if let next = followingPart?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+               let cut = Range(next.range, in: text) {
+                text = String(text[..<cut.lowerBound])
             }
-            if let sentence = TreatmentDisplayText.firstSentence(text) { return sentence }
+            let sentence = TreatmentDisplayText.plain(text)
+            if !sentence.isEmpty { return sentence }
         }
         let action = scene.events.lazy.map { TreatmentDisplayText.plain($0.action) }.first { !$0.isEmpty }
         return action ?? TreatmentDisplayText.firstSentence(scene.adaptation)
@@ -157,6 +165,8 @@ enum ScriptSceneSpan {
 
     private static let header = try? NSRegularExpression(
         pattern: #"^([^\n]+?),\s*(\d+:\d{2})\s*[–—-]\s*(\d+:\d{2})\s*\."#)
+    private static let followingPart = try? NSRegularExpression(
+        pattern: #"\s(?:\*\*)?(?:Pace|Constant[^:\n]{0,40}|Change|Simpler fallback)(?:\*\*)?:"#, options: [.caseInsensitive])
     private static let function = try? NSRegularExpression(
         pattern: #"(?:^|[\s.;])(?:\*\*)?Function(?:\*\*)?:(?:\*\*)?[ \t]*([^\n]+)"#, options: [.caseInsensitive])
 
