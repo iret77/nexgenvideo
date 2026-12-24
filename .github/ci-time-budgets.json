@@ -6,7 +6,9 @@
     "pr-checks": {
       "budgetMinutes": 15,
       "jobs": [
-        "Light Checks"
+        "Light Checks",
+        "Flow data scope",
+        "Flow Data"
       ],
       "baselines": {
         "default": {
