@@ -166,7 +166,7 @@ enum ScriptSceneSpan {
     private static let header = try? NSRegularExpression(
         pattern: #"^([^\n]+?),\s*(\d+:\d{2})\s*[–—-]\s*(\d+:\d{2})\s*\."#)
     private static let followingPart = try? NSRegularExpression(
-        pattern: #"\s(?:\*\*)?(?:Pace|Constant[^:\n]{0,40}|Change|Simpler fallback)(?:\*\*)?:"#, options: [.caseInsensitive])
+        pattern: #"(?:(?<=[.!?;])[ \t]+|\n[ \t]*)(?:\*\*)?(?:Pace|Constant(?: [A-Za-z'’]+){0,4}|Change|Simpler fallback)(?:\*\*)?:"#)
     private static let function = try? NSRegularExpression(
         pattern: #"(?:^|[\s.;])(?:\*\*)?Function(?:\*\*)?:(?:\*\*)?[ \t]*([^\n]+)"#, options: [.caseInsensitive])
 

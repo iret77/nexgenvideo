@@ -71,6 +71,12 @@ struct DesignScriptSummaryTests {
             adaptation: "Outro, 1:30–1:40. Porch, night. Function: Dr. Vega shows Mara’s choice: she stays. Pace: Slow.",
             events: [])
         #expect(ScriptSceneSpan.line(for: tricky) == "Dr. Vega shows Mara’s choice: she stays.")
+        func line(_ function: String) -> String? {
+            ScriptSceneSpan.line(for: .init(id: "e", title: "E", adaptation: "Bridge, 1:04–1:30. Function: " + function
+                + " Pace: Slow. Constant light: Dusk.", events: []))
+        }
+        #expect(line("Show constant motion.") == "Show constant motion.")
+        #expect(line("Reveal the change: Mara stays.") == "Reveal the change: Mara stays.")
         let lines = ScriptV1.Scene(id: "b", title: "Turn",
             adaptation: "Chorus, 0:42–1:04.\nRooftop, dusk.\nFunction: Mara chooses the band over the coach\nPace: Fast.",
             events: [])
@@ -175,6 +181,9 @@ struct DesignScriptSummaryTests {
         #expect(collapsed["script.scene.edit.red"] != nil)
         #expect(!collapsed.keys.contains { $0.hasPrefix("script.event.") || $0.hasPrefix("script.document.") })
 
+        let onlyRed = probes(view(["red"], false))
+        #expect(onlyRed["script.event.event-red"] == "The circle crosses.")
+        #expect(onlyRed["script.event.event-blue"] == nil && onlyRed["script.full"] == "collapsed")
         let expanded = probes(view(["red", "blue"], true))
         #expect(expanded["script.event.event-red"] == "The circle crosses.")
         #expect(expanded["script.event.event-blue"] == "The square holds.")
