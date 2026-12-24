@@ -210,6 +210,11 @@ Brief; without a choice, compilation opens the native model choice. An agent-sup
   not. Only a demanded view lacking either proof is generated. V2 keeps these requirements for
   identity/appearance sheets and panoramas. Its spatially derived geometry has separate typed
   exact-byte provenance; neutral Clay is never identity or appearance evidence.
+- A confirmed character or location image may also be staged as a Production Design look reference
+  or lighting anchor. `production_design/provenance.json` records that copy under `source_records`
+  with source kind `identity_look_reference`, the exact target hash and the intake confirmation.
+  The copy never writes the intake record or Bible adoptions, so the image keeps its identity role
+  and every approval stays valid.
 - A real outfit or persistent identity-state change is a distinct Bible entity plus the versioned
   `bible/identity-variants.v1.json` inheritance artifact. Its changed attributes are exhaustive;
   every undeclared attribute remains byte-identical to the base entity, inherited paths must be

@@ -166,6 +166,16 @@ enum ProductionWorkflowRecoveryMigration {
         return path
     }
 
+    nonisolated static func namespacedNewOutput(_ path: String, dataRoot: URL) throws -> String {
+        let namespace = try outputNamespace(dataRoot: dataRoot)
+        guard let area = outputAreas.sorted(by: { $0.count > $1.count }).first(where: { path.hasPrefix($0 + "/") }),
+              !path.hasPrefix(area + "/" + namespace.id + "/") else {
+            try requireNewOutput(path, dataRoot: dataRoot)
+            return path
+        }
+        return try outputPath(area: area, leaf: String(path.dropFirst(area.count + 1)), dataRoot: dataRoot)
+    }
+
     nonisolated static func requireOutputNamespace(dataRoot: URL) throws {
         _ = try outputNamespace(dataRoot: dataRoot)
     }

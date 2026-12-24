@@ -16,6 +16,16 @@ struct ToolDefinitionContractTests {
         #expect(tool.description.contains("refuses weak or ambiguous repeated matches"))
     }
 
+    @Test("copy_project_file lets confirmed identity images become look references")
+    func copyProjectFileDescribesIdentityLookReferences() throws {
+        let tool = try #require(ToolDefinitions.all.first { $0.name == .copyProjectFile })
+        #expect(tool.description.contains("images the user confirmed as character or location identity"))
+        #expect(tool.description.contains("`identity_look_reference` source record"))
+        #expect(tool.description.contains("A generated look test image is staged directly through `media` and needs no identity copy."))
+        #expect(tool.description.contains("never offer the same call again unless its inputs change"))
+        #expect(!tool.description.contains("remain Bible identity inputs"))
+    }
+
     @Test("Reopen requires both short explanations and reserves consequences for the host")
     func rewindSchema() throws {
         let tool = try #require(ToolDefinitions.all.first { $0.name == .rewind })
