@@ -2344,6 +2344,107 @@ struct WorkflowToolsTests {
         #expect(entry.sourceMediaId == "sheet-media")
     }
 
+    private func outputNamespaceID(dataRoot: URL) throws -> String {
+        let url = dataRoot.appendingPathComponent(ProductionWorkflowRecoveryMigration.OutputNamespace.relativePath)
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        return try #require(object["id"] as? String)
+    }
+
+    @Test("References binds a generated image at the path copy_project_file returns, not the requested one")
+    func referencesBindsReturnedCopyPath() async throws {
+        let context = try await CurrentMusicvideoFixture.makeStoryboard()
+        defer { context.document.close() }
+        try await ProductionPlanningAcceptanceFixture.approve("storyboard", in: context)
+        _ = try await ProductionPlanningAcceptanceFixture.writeShotPlanning(in: context)
+        try await ProductionPlanningAcceptanceFixture.approve("shot_planning", in: context)
+        let h = ToolHarness(editor: context.editor, executor: context.executor)
+        let dataRoot = context.dataRoot
+        let requested = "bible/look/main_street.png"
+        let source = FrameInventory.projectHome(of: dataRoot).appendingPathComponent("main_street.png")
+        try addGeneratedImage("street-media", at: source, to: h)
+        try FullflowAcceptanceFixture.writeReference(to: source)
+
+        let copy = try #require(try await h.runOK("copy_project_file", args: [
+            "project_dir": dataRoot.path, "media": "street-media", "to": requested,
+        ]) as? [String: Any])
+        let returned = try #require(copy["to"] as? String)
+        let namespace = try outputNamespaceID(dataRoot: dataRoot)
+        #expect(returned == "bible/" + namespace + "/look/main_street.png")
+        #expect(returned != requested)
+        #expect(copy["generated_provenance"] as? Bool == true)
+        let staged = dataRoot.appendingPathComponent(returned)
+        #expect(try Data(contentsOf: staged) == Data(contentsOf: source))
+        #expect(!FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(requested).path))
+        let proof = try loadPipelineAssetProof(dataRoot: dataRoot, scope: "bible")
+        let entry = try #require(proof.entries[returned])
+        #expect(entry.sha256 == (try FileDigest.sha256(of: staged)))
+        #expect(entry.generationModel == "image-model")
+        #expect(entry.sourceMediaId == "street-media")
+        #expect(proof.entries[requested] == nil)
+
+        func bibleArgs(_ path: String) -> [String: Any] {
+            ["project_dir": dataRoot.path, "look": ["style": "restrained hand-drawn animation"],
+             "characters": [["id": "walker", "name": "Walker", "visual_prompt": "A lone walker on a quiet main street.",
+                             "attributes": [["key": "wardrobe", "value": "grey coat"]], "reference_images": [],
+                             "sheets": [["view": "front", "path": path]]]],
+             "ensembles": [], "props": [], "locations": []]
+        }
+        let bibleURL = dataRoot.appendingPathComponent(PipelineLayout.bibleFile)
+        let bibleBefore = try? Data(contentsOf: bibleURL)
+        let refused = await h.runRaw("write_bible", args: bibleArgs(requested))
+        #expect(refused.isError)
+        let reason = ToolHarness.textOf(refused)
+        #expect(reason.contains("'\(requested)' is missing or is not a regular file in this project."))
+        #expect(reason.contains(PipelineProductionAssetEvidence.stagedPathHint))
+        #expect((try? Data(contentsOf: bibleURL)) == bibleBefore)
+
+        _ = try await h.runOK("write_bible", args: bibleArgs(returned))
+        #expect(try loadBible(dataRoot: dataRoot)?.characters.first?.sheets["front"] == returned)
+    }
+
+    @Test("Production Design binds a generated look image at the path copy_project_file returns")
+    func productionDesignBindsReturnedCopyPath() async throws {
+        let context = try await CurrentMusicvideoFixture.makeScript(beforeDesignWrite: { context in
+            let h = ToolHarness(editor: context.editor, executor: context.executor)
+            let dataRoot = context.dataRoot
+            let requested = "production_design/refs/look_test.png"
+            let source = FrameInventory.projectHome(of: dataRoot).appendingPathComponent("look_test.png")
+            try self.addGeneratedImage("look-media", at: source, to: h)
+            try FullflowAcceptanceFixture.writeReference(to: source)
+
+            let copy = try #require(try await h.runOK("copy_project_file", args: [
+                "project_dir": dataRoot.path, "media": "look-media", "to": requested,
+            ]) as? [String: Any])
+            let returned = try #require(copy["to"] as? String)
+            let namespace = try self.outputNamespaceID(dataRoot: dataRoot)
+            #expect(returned == "production_design/refs/" + namespace + "/look_test.png")
+            #expect(returned != requested)
+            #expect(copy["generated_provenance"] as? Bool == true)
+            let staged = dataRoot.appendingPathComponent(returned)
+            #expect(try Data(contentsOf: staged) == Data(contentsOf: source))
+            #expect(!FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(requested).path))
+            let proof = try loadPipelineAssetProof(dataRoot: dataRoot, scope: "production_design")
+            let entry = try #require(proof.entries[returned])
+            #expect(entry.sha256 == (try FileDigest.sha256(of: staged)))
+            #expect(entry.generationModel == "image-model")
+            #expect(entry.sourceMediaId == "look-media")
+
+            func designArgs(_ path: String) -> [String: Any] {
+                ["project_dir": dataRoot.path, "visual_medium": "live_action_realistic", "visual_medium_notes": "",
+                 "refs": [["path": path, "note": "Generated look test."]], "color_script": [], "lighting_anchor": ""]
+            }
+            let refused = await h.runRaw("write_production_design", args: designArgs(requested))
+            #expect(refused.isError)
+            let reason = ToolHarness.textOf(refused)
+            #expect(reason.contains("'\(requested)'"))
+            #expect(reason.contains(PipelineProductionAssetEvidence.stagedPathHint))
+            _ = try await h.runOK("write_production_design", args: designArgs(returned))
+            let design = try YAMLArtifactStore(dataRoot: dataRoot).load(ProductionDesign.self, at: PipelineLayout.productionDesignFile)
+            #expect(design.refs.map(\.path) == [returned])
+        })
+        context.document.close()
+    }
+
     @Test("Scene3D extraction refuses path-bearing identifiers and external panoramas")
     func scene3dExtractionStaysInsidePipeline() async throws {
         let (h, dataRoot, cleanup) = try scaffold()

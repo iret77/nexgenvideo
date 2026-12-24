@@ -909,7 +909,8 @@ extension ToolExecutor {
         }
         guard projectFileURL(trimmed, dataRoot: dataRoot) != nil else {
             throw ToolError(
-                "\(field) must name a real file inside the project: '\(trimmed)'."
+                "\(field) must name a real file inside the project: '\(trimmed)'. "
+                    + PipelineProductionAssetEvidence.stagedPathHint
             )
         }
     }
