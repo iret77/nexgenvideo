@@ -521,7 +521,9 @@ class FilmReviewEvidenceTests(unittest.TestCase):
              patch("workspace_ui_acceptance.run_generation_recovery", side_effect=recovery("generationrecovery")), \
              patch("workspace_ui_acceptance.run_export_recovery", side_effect=recovery("exportrecovery")):
             result = run_scale("fixture-app", self.output, 1.0)
-        self.assertEqual(called, [case for case in ALL_CASES if case != "embeddedtools"])
+        from workspace_ui_sections import SECTIONS
+        # A migrated case starts once per section.
+        self.assertEqual(called, [case for case in ALL_CASES if case != "embeddedtools" for _ in SECTIONS.get(case, (None,))])
         self.assertEqual(set(envelopes), set(ALL_CASES) - {"embeddedtools"})
         self.assertEqual(result["scope"], "all")
         self.assertFalse(result["completed"])
