@@ -127,6 +127,7 @@ class PlanningSectionEvidenceTests(unittest.TestCase):
             "other sketch shown": change("shownSketchSHA256", "2" * 64),
             "Animatic never advanced": change("playedTick", 0),
             "paused only at the natural end": change("pausedTick", 240),
+            "started before the range": lambda changed: changed[0].update(startTick=-1, playedTick=0, pausedTick=0),
             "not approvable again after the sketches": change("reapprovableAfterSketches", False),
             "Board shown before its click": change("viewBeforeBoard", "board"),
             "Board not shown": change("boardShown", False),

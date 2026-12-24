@@ -3665,7 +3665,7 @@ extension WorkspaceUIAcceptance {
         try await section.require({ !playback.isPlaying }, "The Animatic did not pause.")
         let pausedTick = playback.tick
         // Only a pause before the end proves the click; the natural end also stops playback.
-        let animaticPlayedAndPaused = playedTick > startTick && pausedTick >= playedTick && pausedTick < endTick
+        let animaticPlayedAndPaused = startTick >= 0 && playedTick > 0 && playedTick > startTick && pausedTick >= playedTick && pausedTick < endTick
             && playback.failure == nil && editor.storyboardAnimaticPlayback === playback
         screenshots.append(try section.capture("animatic"))
         let viewBeforeBoard = probeText(identifier: "storyboard.view", in: window) ?? ""

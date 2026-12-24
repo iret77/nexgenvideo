@@ -73,7 +73,7 @@ def storyboard(row, output, scale):
     valid = (all(row.get(key) is True for key in ('approvableWithoutSketch', 'laterPostponed', 'nativeSketchAssignment',
                                                   'animaticPlayedAndPaused', 'boardShown', 'reapprovableAfterSketches'))
              and all(type(row.get(key)) is int for key in ('startTick', 'playedTick', 'pausedTick', 'endTick'))
-             and row['startTick'] < row['playedTick'] <= row['pausedTick'] < row['endTick']
+             and 0 <= row['startTick'] < row['playedTick'] <= row['pausedTick'] < row['endTick'] and row['playedTick'] > 0
              and sha256_string(row.get('assignedSketchSHA256')) and row.get('shownSketchSHA256') == row['assignedSketchSHA256']
              and isinstance(row.get('storyboardFingerprint'), str) and row['storyboardFingerprint']
              and row.get('viewBeforeBoard') == 'animatic' and row.get('generatedSketchesTested') is False
