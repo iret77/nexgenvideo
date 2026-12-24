@@ -206,13 +206,25 @@ list exists, the cases planning, frames, filmreview, corefilmreview and performa
 For each section the newest named run (by run number) that lists it decides, through the
 qualification artifact of its latest attempt, so a newer red result overrides an older green one
 and a later rerun of an older run never overrides a newer run. A named run is refused outright
-unless it is a dispatched `workspace-ui-acceptance.yml` run of this repository on a commit of the
-candidate's first-parent history, its own `build` job succeeded on that commit, the runtime it
+unless it is a dispatched `workspace-ui-acceptance.yml` run of this repository on a reviewed state
+of the delivery branch (its first-parent history, or the exact head of a pull request merged into
+it; intermediate pull request commits never count), its own `build` job succeeded on that commit, the runtime it
 tested is bound to that run's build receipts artifact (a run given `runtime_artifact`,
 `runtime_run_id` or `runtime_source_sha` does not count), its latest attempt completed its
 qualification job, and it recorded the product fingerprint of that commit. The build receipts are
 kept 14 days, as long as the qualification result, so evidence older than that cannot be named.
-The section list may split the five flows into sections but must cover each of them at 100 %. The gate names every refused run and every missing, red or
+The section list may split the five flows into sections but must cover each of them at 100 %.
+
+A run that is red only because a validator was wrong is requalified instead of rerun: dispatch
+`workspace-ui-acceptance.yml` with `requalify_run_id` set to the earlier run. Only its Linux
+`requalification` job runs (`scripts/native_requalification.py`). It downloads the origin run's
+native input and lane artifacts by id and digest, refuses expired or changed ones, and judges each
+entry's evidence with the validators of the dispatched commit. An entry whose app process did not
+exit 0, whose driver was stopped, or whose recorded events differ from its retained log stays red.
+The result is a normal qualification artifact that names the origin run and commit (app and driver)
+and the dispatched commit (validators). The image gate counts it like a UI run for the sections it
+lists, checks the origin run as it checks any UI run, and refuses it when the product fingerprint
+differs between the two commits. The gate names every refused run and every missing, red or
 mismatching section.
 
 The product fingerprint (`scripts/product_fingerprint.py`) hashes the git tree entries of
