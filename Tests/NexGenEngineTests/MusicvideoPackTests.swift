@@ -479,6 +479,8 @@ struct MusicvideoPackTests {
         #expect(document.contains("the image keeps its Bible identity role and approvals"))
         #expect(document.contains("A generated look test image is staged directly from its media result and never needs an identity copy."))
         #expect(document.contains("never offer to retry a refused copy with the same inputs"))
+        #expect(document.contains("the host places the anchor under production_design/lighting/ and returns that path; bind exactly the returned path as lighting_anchor"))
+        #expect(!document.contains("as the lighting anchor where the workflow allows it"))
     }
 
     @Test("sketch instructions belong to Shot List, after the Bible")

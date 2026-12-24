@@ -2538,6 +2538,29 @@ enum MusicvideoGateChecks {
         }
     }
 
+    private struct ProductionOutputNamespace: Decodable {
+        let schema: String
+        let id: String
+    }
+
+    /// The fixed anchor path, or one staged inside this production's output namespace.
+    static func isProductionDesignLightingAnchorPath(_ path: String, dataRoot: URL) -> Bool {
+        if path == "production_design/lighting_anchor.png" { return true }
+        guard let url = try? ProjectLocalFile.resolve("production-output-namespace.v1.json", dataRoot: dataRoot),
+              let data = try? Data(contentsOf: url),
+              let namespace = try? JSONDecoder().decode(ProductionOutputNamespace.self, from: data),
+              namespace.schema == "production-output-namespace/v1",
+              UUID(uuidString: namespace.id)?.uuidString.lowercased() == namespace.id else {
+            return false
+        }
+        let prefix = "production_design/lighting/" + namespace.id + "/"
+        guard path.hasPrefix(prefix) else { return false }
+        let leaf = path.dropFirst(prefix.count)
+        return !leaf.isEmpty && !leaf.contains("\\")
+            && leaf.split(separator: "/", omittingEmptySubsequences: false)
+                .allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
+    }
+
     /// `production_design`: schema-valid, names the same visual medium as the brief, and every claimed
     /// reference exists. Content judgement still belongs to the user; structural truth belongs here.
     static func requireRealProductionDesign(dataRoot: URL) throws {
@@ -2602,8 +2625,10 @@ enum MusicvideoGateChecks {
                   $0.hasPrefix("production_design/refs/")
               }),
               design.lightingAnchor.isEmpty
-                || design.lightingAnchor
-                    == "production_design/lighting_anchor.png" else {
+                || isProductionDesignLightingAnchorPath(
+                    design.lightingAnchor,
+                    dataRoot: dataRoot
+                ) else {
             throw GateBlocked(
                 "Can't approve \"production_design\": refs and lighting anchor "
                     + "must use their canonical Production Design paths without duplicates."

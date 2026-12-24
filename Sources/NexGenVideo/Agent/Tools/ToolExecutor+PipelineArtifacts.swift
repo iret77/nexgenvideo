@@ -249,6 +249,19 @@ extension ToolExecutor {
                 dataRoot: root,
                 field: "lighting_anchor"
             )
+            if ProductionWorkflowRecoveryMigration.hasOutputNamespace(dataRoot: root) {
+                guard design.lightingAnchor == Self.fixedLightingAnchorPath
+                    || ProductionWorkflowRecoveryMigration.isNamespacedOutput(
+                        design.lightingAnchor,
+                        area: Self.lightingAnchorArea,
+                        dataRoot: root
+                    ) else {
+                    throw ToolError(
+                        "lighting_anchor must be the path copy_project_file returned for an image staged in "
+                            + "production_design/lighting/: '\(design.lightingAnchor)'."
+                    )
+                }
+            }
         }
 
         let relative = "production_design/production_design.yaml"

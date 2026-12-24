@@ -2066,6 +2066,104 @@ struct WorkflowToolsTests {
         ) != nil)
     }
 
+    @Test("Production V2 stages generated and confirmed identity lighting anchors in the output folder")
+    func productionV2LightingAnchor() async throws {
+        let context = try await CurrentMusicvideoFixture.makeScript(lightingAnchor: { context in
+            let h = ToolHarness(editor: context.editor, executor: context.executor)
+            let dataRoot = context.dataRoot
+            let generatedURL = FrameInventory.projectHome(of: dataRoot).appendingPathComponent("generated-anchor.png")
+            try FullflowAcceptanceFixture.writeReference(to: generatedURL)
+            context.editor.mediaAssets.append(MediaAsset(id: "generated-anchor", url: generatedURL, type: .image,
+                name: "generated-anchor", generationInput: GenerationInput(prompt: "Compiled empty representative scene.",
+                    model: "image-model", duration: 0, aspectRatio: "16:9")))
+            let anchorArgs: [String: Any] = [
+                "project_dir": dataRoot.path, "media": "generated-anchor", "to": "production_design/lighting_anchor.png",
+            ]
+            let generated = try #require(try await h.runOK("copy_project_file", args: anchorArgs) as? [String: Any])
+            let generatedPath = try #require(generated["to"] as? String)
+            #expect(generatedPath.hasSuffix("/lighting_anchor.png"))
+            #expect(ProductionWorkflowRecoveryMigration.isNamespacedOutput(generatedPath, area: "production_design/lighting", dataRoot: dataRoot))
+            #expect(generated["generated_provenance"] as? Bool == true)
+            #expect(try Data(contentsOf: dataRoot.appendingPathComponent(generatedPath)) == Data(contentsOf: generatedURL))
+            #expect(!FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent("production_design/lighting_anchor.png").path))
+            let repeated = await h.runRaw("copy_project_file", args: anchorArgs)
+            #expect(repeated.isError)
+            #expect(ToolHarness.textOf(repeated).contains("new file name in production_design/lighting/"))
+
+            let identitySource = "import/locations/harbor/wide.png"
+            try FullflowAcceptanceFixture.writeReference(to: dataRoot.appendingPathComponent(identitySource))
+            try ConfirmedIdentityAssetStoreV1.recordIntake(role: .location, identityName: "Harbor", identitySlug: "harbor",
+                paths: [identitySource], dataRoot: dataRoot, confirmedAt: "2026-09-09T00:00:00Z")
+            let confirmed = try #require(try ConfirmedIdentityAssetStoreV1.currentEntry(identitySource, dataRoot: dataRoot))
+            let intakeURL = dataRoot.appendingPathComponent(PipelineLayout.confirmedIdentityAssetsFile)
+            let intakeBefore = try Data(contentsOf: intakeURL)
+            let identity = try #require(try await h.runOK("copy_project_file", args: [
+                "project_dir": dataRoot.path, "from": identitySource, "to": "production_design/lighting/harbor.png",
+            ]) as? [String: Any])
+            let identityPath = try #require(identity["to"] as? String)
+            #expect(identityPath.hasSuffix("/harbor.png"))
+            #expect(ProductionWorkflowRecoveryMigration.isNamespacedOutput(identityPath, area: "production_design/lighting", dataRoot: dataRoot))
+            #expect(identity["identity_look_reference_provenance"] as? Bool == true)
+            #expect(identity["confirmed_identity_provenance"] as? Bool == false)
+            let proof = try PipelineAssetProofDocument.load(dataRoot: dataRoot, scope: "production_design")
+            let record = try #require(proof.sourceRecords[identityPath])
+            #expect(record.sourceKind == .identityLookReference)
+            #expect(record.sourceConfirmationID == confirmed.id)
+            #expect(record.role == .location)
+            #expect(try record.sha256 == FileDigest.sha256(of: dataRoot.appendingPathComponent(identityPath)))
+            #expect(proof.proof.entries[generatedPath]?.sourceMediaId == "generated-anchor")
+            #expect(try Data(contentsOf: intakeURL) == intakeBefore)
+            #expect(try ConfirmedIdentityAssetStoreV1.currentEntry(identitySource, dataRoot: dataRoot) == confirmed)
+
+            let outside = await h.runRaw("write_production_design", args: [
+                "project_dir": dataRoot.path, "visual_medium": "live_action_realistic", "visual_medium_notes": "",
+                "refs": [["path": "production_design/refs/lighting.png", "note": "A quiet, clearly lit composition."]],
+                "color_script": [], "lighting_anchor": "production_design/refs/lighting.png",
+            ])
+            #expect(outside.isError)
+            #expect(ToolHarness.textOf(outside).contains("lighting_anchor must be the path copy_project_file returned"))
+            return identityPath
+        })
+        defer { context.document.close() }
+        let dataRoot = context.dataRoot
+        let store = YAMLArtifactStore(dataRoot: dataRoot)
+        var design = try store.load(ProductionDesign.self, at: PipelineLayout.productionDesignFile)
+        #expect(ProductionWorkflowRecoveryMigration.isNamespacedOutput(design.lightingAnchor, area: "production_design/lighting", dataRoot: dataRoot))
+        #expect(try store.load(Gates.self, at: PipelineLayout.gatesFile).gates["production_design"]?.approved == true)
+        try MusicvideoProductionGateV2.requireCurrent(phase: "production_design", dataRoot: dataRoot)
+
+        let foreignNamespace = "production_design/lighting/\(UUID().uuidString.lowercased())/foreign.png"
+        try FullflowAcceptanceFixture.writeReference(to: dataRoot.appendingPathComponent(foreignNamespace))
+        for outside in ["production_design/refs/lighting.png", foreignNamespace] {
+            design.lightingAnchor = outside
+            try store.save(design, to: PipelineLayout.productionDesignFile)
+            #expect(throws: GateBlocked.self) {
+                try MusicvideoProductionGateV2.requireCurrent(phase: "production_design", dataRoot: dataRoot)
+            }
+        }
+    }
+
+    @Test("Outside production V2 the lighting anchor keeps its fixed path")
+    func lightingAnchorKeepsFixedPathOutsideV2() async throws {
+        let (h, dataRoot, cleanup) = try scaffold()
+        defer { try? FileManager.default.removeItem(at: cleanup) }
+        let generated = FrameInventory.projectHome(of: dataRoot).appendingPathComponent("generated-anchor.png")
+        try addGeneratedImage("generated-anchor", at: generated, to: h)
+        let copy = try #require(try await h.runOK("copy_project_file", args: [
+            "project_dir": dataRoot.path, "media": "generated-anchor", "to": "production_design/lighting_anchor.png",
+        ]) as? [String: Any])
+        #expect(copy["to"] as? String == "production_design/lighting_anchor.png")
+        #expect(try Data(contentsOf: dataRoot.appendingPathComponent("production_design/lighting_anchor.png")) == Data(contentsOf: generated))
+        let area = await h.runRaw("copy_project_file", args: [
+            "project_dir": dataRoot.path, "media": "generated-anchor", "to": "production_design/lighting/anchor.png",
+        ])
+        #expect(area.isError)
+        #expect(ToolHarness.textOf(area).contains("writes only Production Design or Bible image assets"))
+        #expect(!FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent("production_design/lighting/anchor.png").path))
+        #expect(MusicvideoGateChecks.isProductionDesignLightingAnchorPath("production_design/lighting_anchor.png", dataRoot: dataRoot))
+        #expect(!MusicvideoGateChecks.isProductionDesignLightingAnchorPath("production_design/lighting/anchor.png", dataRoot: dataRoot))
+    }
+
     @Test("copy_project_file cannot stage assets across phase boundaries")
     func projectFileCopyStaysInCurrentPhase() throws {
         let (h, dataRoot, cleanup) = try scaffold()
