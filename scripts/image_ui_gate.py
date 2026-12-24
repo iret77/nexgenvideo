@@ -1,10 +1,11 @@
 """Refuse an internal image unless named Workspace UI Acceptance runs hold green evidence for every required section.
 
-For each required section the newest named run (its latest attempt) that lists the section decides. That run
-must be a direct dispatch of workspace-ui-acceptance.yml in this repository on a commit of the delivery branch's
-first-parent history, must have built its app from its own head commit, and must have recorded the product
-fingerprint of that commit. The gate recomputes the fingerprint from git for the run's commit and for the
-candidate and never accepts a recorded value alone."""
+For each required section the newest named run (its latest attempt) that lists the section decides. That run must
+be a dispatch of workspace-ui-acceptance.yml in this repository on a reviewed state of the delivery branch (its
+first-parent history or the exact head of a pull request merged into it). It either built its app from its own
+head commit, or it requalified such a run's evidence with its own validators; then the origin run's app and driver
+count, and the product may not differ between the two commits. The gate recomputes the product fingerprint from
+git and never accepts a recorded value alone."""
 import argparse
 import json
 import os
@@ -22,6 +23,7 @@ REPOSITORY = 'iret77/nexgenvideo'
 WORKFLOW = '.github/workflows/workspace-ui-acceptance.yml'
 RUNTIME_ARTIFACT = 'workspace-ui-app'
 REPORT_SCHEMA = 'nexgenvideo/image-ui-gate/1'
+REQUALIFICATION_SCHEMA = 'nexgenvideo/native-requalification/1'
 # Until workspace_ui_acceptance lists its sections, the gate requires these cases at 100 %.
 FALLBACK_CASES = ('planning', 'frames', 'filmreview', 'corefilmreview', 'performance')
 
@@ -88,9 +90,17 @@ class GitHub:
         download_artifact(artifact['id'], artifact['digest'], archive)
 
 
-def first_parent(candidate, cwd):
-    listing = product_fingerprint.git('rev-list', '--first-parent', candidate, cwd=cwd).decode().split()
-    return set(listing)
+def merged_states(candidate, cwd):
+    """Commits whose tree was reviewed on the delivery branch: its first-parent history and the exact heads of the
+    pull requests merged into it (second parents of its merge commits). Intermediate pull request commits are not."""
+    listing = product_fingerprint.git('rev-list', '--first-parent', '--parents', candidate, cwd=cwd).decode().splitlines()
+    states = set()
+    for line in listing:
+        commit, *parents = line.split()
+        states.add(commit)
+        if len(parents) == 2:
+            states.add(parents[1])
+    return states
 
 
 def row_id(row):
@@ -131,7 +141,8 @@ def read_evidence(github, run, artifacts, workspace):
         return json.loads(bundle.read('result.json')), json.loads(bundle.read('product-fingerprint.json'))
 
 
-def qualify_run(github, run_id, ancestry, workspace, cwd):
+def built_run(github, run_id, states):
+    """A completed, dispatched Workspace UI Acceptance run on a reviewed state, with its jobs and artifacts."""
     run = github.run(run_id)
     if (run.get('id') != run_id or run.get('repository', {}).get('full_name') != REPOSITORY
             or run.get('path') != WORKFLOW or run.get('event') != 'workflow_dispatch'):
@@ -139,20 +150,18 @@ def qualify_run(github, run_id, ancestry, workspace, cwd):
     if run.get('status') != 'completed':
         raise ValueError('it has not completed')
     head = run.get('head_sha', '')
-    if head not in ancestry:
-        raise ValueError(f'its commit {head[:12]} is not on the first-parent history of the candidate')
-    jobs = github.jobs(run_id)
+    if head not in states:
+        raise ValueError(f'its commit {head[:12]} is neither on the first-parent history of the candidate '
+                         'nor the head of a pull request merged into it')
+    return run, github.jobs(run_id), github.artifacts(run_id)
+
+
+def bind_runtime(run, jobs, artifacts, identity):
+    """The identity names the app this run built from its own head commit, bound to its build receipts."""
+    run_id, head = run['id'], run['head_sha']
     if not any(job.get('name') == 'build' and job.get('conclusion') == 'success' and job.get('head_sha') == head
                for job in jobs):
         raise ValueError('it has no successful build job of its own head commit')
-    if not any(job.get('name') == 'qualification' and job.get('run_attempt') == run['run_attempt']
-               and job.get('status') == 'completed' and job.get('head_sha') == head for job in jobs):
-        raise ValueError(f'its latest attempt {run["run_attempt"]} has no completed qualification job')
-    artifacts = github.artifacts(run_id)
-    summary, recorded = read_evidence(github, run, artifacts, workspace)
-    identity = summary.get('identity') or {}
-    if summary.get('schema') != 'nexgenvideo/native-summary/1' or not isinstance(summary.get('results'), list):
-        raise ValueError('its qualification result has an unknown schema')
     if (identity.get('schema') != 'nexgenvideo/native-input/1' or identity.get('sourceSHA') != head
             or identity.get('runtimeRunID') != run_id or identity.get('runtimeArtifactName') != RUNTIME_ARTIFACT
             or not identity.get('runtimeReceiptsArtifactID')
@@ -165,16 +174,56 @@ def qualify_run(github, run_id, ancestry, workspace, cwd):
         named = [item for item in artifacts if item.get('name') == name]
         if not built and not named and not required:
             continue
-        if (len(built) != 1 or built[0].get('name') != name or built[0].get('workflow_run', {}).get('id') != run_id
+        if (len(built) != 1 or built[0].get('name') != name or (required and built[0].get('expired') is not False)
+                or built[0].get('workflow_run', {}).get('id') != run_id
                 or built[0].get('workflow_run', {}).get('head_sha') != head
                 or not re.fullmatch(r'sha256:[0-9a-f]{64}', built[0].get('digest') or '')
                 or built[0].get('digest') != identity.get(key.replace('ID', 'Digest'))):
             raise ValueError(f'its tested runtime is not the {name} artifact this run built')
-    if recorded.get('schema') != product_fingerprint.SCHEMA or recorded.get('commit') != head:
+
+
+def qualify_run(github, run_id, states, workspace, cwd):
+    run, jobs, artifacts = built_run(github, run_id, states)
+    head = run['head_sha']
+    summary, recorded = read_evidence(github, run, artifacts, workspace)
+    identity = summary.get('identity') or {}
+    if summary.get('schema') != 'nexgenvideo/native-summary/1' or not isinstance(summary.get('results'), list):
+        raise ValueError('its qualification result has an unknown schema')
+    requalification = summary.get('requalification')
+    if requalification is None:
+        # A UI run qualifies what it ran itself.
+        product, origin = run, None
+        job = 'qualification'
+        bind_runtime(run, jobs, artifacts, identity)
+    else:
+        # A requalification judges another run's evidence with its own validators; that run's app and driver count.
+        if (not isinstance(requalification, dict) or requalification.get('schema') != REQUALIFICATION_SCHEMA
+                or type(requalification.get('originRunID')) is not int or requalification['originRunID'] == run_id
+                or requalification.get('validatorCommit') != head):
+            raise ValueError('its requalification record is malformed or names itself')
+        job = 'requalification'
+        try:
+            product, origin_jobs, origin_artifacts = built_run(github, requalification['originRunID'], states)
+            if requalification.get('originCommit') != product['head_sha']:
+                raise ValueError('its record names another commit')
+            bind_runtime(product, origin_jobs, origin_artifacts, identity)
+        except ValueError as error:
+            raise ValueError(f"its origin run {requalification['originRunID']} does not count: {error}") from None
+        if requalification.get('originAttempt') != product['run_attempt']:
+            raise ValueError(f"its origin run {product['id']} ran again after it was judged")
+        origin = product['id']
+    if not any(item.get('name') == job and item.get('run_attempt') == run['run_attempt']
+               and item.get('status') == 'completed' and item.get('conclusion') in ('success', 'failure')
+               and item.get('head_sha') == head for item in jobs):
+        raise ValueError(f'its latest attempt {run["run_attempt"]} has no completed {job} job')
+    commit = product['head_sha']
+    if recorded.get('schema') != product_fingerprint.SCHEMA or recorded.get('commit') != commit:
         raise ValueError('its product fingerprint record names another commit')
-    computed = product_fingerprint.fingerprint(head, cwd)
+    computed = product_fingerprint.fingerprint(commit, cwd)
     if recorded.get('fingerprint') != computed:
         raise ValueError('its recorded product fingerprint differs from the one recomputed from git')
+    if origin is not None and product_fingerprint.fingerprint(head, cwd) != computed:
+        raise ValueError('the product changed between its origin run and its validators')
     rows = {}
     for row in summary['results']:
         if not isinstance(row, dict) or not isinstance(row.get('completed'), bool):
@@ -182,20 +231,20 @@ def qualify_run(github, run_id, ancestry, workspace, cwd):
         if row_id(row) in rows:
             raise ValueError('its qualification result lists ' + row_id(row) + ' twice')
         rows[row_id(row)] = row['completed']
-    return {'runID': run_id, 'runNumber': run['run_number'], 'attempt': run['run_attempt'], 'commit': head,
-            'fingerprint': computed, 'sections': rows}
+    return {'runID': run_id, 'runNumber': run['run_number'], 'attempt': run['run_attempt'], 'commit': commit,
+            'validatorCommit': head, 'originRunID': origin, 'fingerprint': computed, 'sections': rows}
 
 
 def evaluate(run_ids, candidate, github=None, cwd=product_fingerprint.ROOT, sections=None):
     github = github or GitHub()
     sections = sections or required_sections()
     candidate_print = product_fingerprint.fingerprint(candidate, cwd)
-    ancestry = first_parent(candidate, cwd)
+    states = merged_states(candidate, cwd)
     runs, refused = [], []
     with tempfile.TemporaryDirectory(prefix='image-ui-gate-') as workspace:
         for run_id in run_ids:
             try:
-                runs.append(qualify_run(github, run_id, ancestry, Path(workspace), cwd))
+                runs.append(qualify_run(github, run_id, states, Path(workspace), cwd))
             except (ValueError, KeyError, TypeError, OSError, zipfile.BadZipFile, urllib.error.URLError,
                     subprocess.CalledProcessError, json.JSONDecodeError) as error:
                 refused.append({'runID': run_id, 'reason': str(error) or type(error).__name__})
@@ -215,7 +264,8 @@ def evaluate(run_ids, candidate, github=None, cwd=product_fingerprint.ROOT, sect
     accepted = not refused and all(item['state'] == 'green' for item in verdicts)
     return {'schema': REPORT_SCHEMA, 'candidate': candidate, 'candidateFingerprint': candidate_print,
             'accepted': accepted, 'sections': verdicts, 'runs': [
-                {key: item[key] for key in ('runID', 'attempt', 'commit', 'fingerprint')} for item in runs],
+                {key: item[key] for key in ('runID', 'attempt', 'commit', 'validatorCommit', 'originRunID', 'fingerprint')}
+                for item in runs],
             'refusedRuns': refused}
 
 

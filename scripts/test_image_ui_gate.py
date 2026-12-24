@@ -19,7 +19,7 @@ class FakeGitHub:
         self.runs, self.files, self.job_lists = {}, {}, {}
 
     def add(self, run_id, head, rows, number, *, attempt=1, recorded=None, identity=None, artifact_attempt=None,
-            jobs=None, **run_fields):
+            jobs=None, requalification=None, **run_fields):
         self.runs[run_id] = dict({'id': run_id, 'repository': {'full_name': gate.REPOSITORY}, 'path': gate.WORKFLOW,
                                   'event': 'workflow_dispatch', 'status': 'completed', 'head_sha': head,
                                   'run_attempt': attempt, 'run_number': number}, **run_fields)
@@ -33,6 +33,8 @@ class FakeGitHub:
                                             'runtimeReceiptsArtifactID': run_id * 10 + 2,
                                             'runtimeReceiptsArtifactDigest': DIGEST},
                    'results': rows, 'errors': []}
+        if requalification is not None:
+            summary['requalification'] = requalification
         self.files[run_id] = (artifact_attempt or attempt, summary, recorded)
         self.job_lists[run_id] = jobs if jobs is not None else [
             {'name': 'build', 'conclusion': 'success', 'status': 'completed', 'run_attempt': 1, 'head_sha': head},
@@ -53,7 +55,7 @@ class FakeGitHub:
                  'digest': DIGEST, 'workflow_run': origin},
                 {'id': run_id * 10 + 1, 'name': gate.RUNTIME_ARTIFACT, 'expired': True, 'digest': DIGEST,
                  'workflow_run': origin},
-                {'id': run_id * 10 + 2, 'name': 'workspace-ui-receipts', 'expired': True, 'digest': DIGEST,
+                {'id': run_id * 10 + 2, 'name': 'workspace-ui-receipts', 'expired': False, 'digest': DIGEST,
                  'workflow_run': origin}]
 
     def download(self, artifact, archive):
@@ -202,16 +204,116 @@ class ImageGateTests(unittest.TestCase):
         self.assertFalse(report['accepted'])
         self.assertIn('recomputed from git', report['refusedRuns'][0]['reason'])
 
-    def test_a_run_off_the_first_parent_history_is_refused(self):
+    def merge_side_branch(self):
         self.repository.git('checkout', '-q', '-b', 'side')
-        side = self.repository.write({'docs/notes.md': 'side\n'}, 'side')
+        intermediate = self.repository.write({'docs/notes.md': 'side\n'}, 'side 1')
+        head = self.repository.write({'docs/notes.md': 'side 2\n'}, 'side 2')
         self.repository.git('checkout', '-q', 'main')
         self.repository.write({'docs/other.md': 'main\n'}, 'main')
         self.repository.git('-c', 'core.editor=true', 'merge', '-q', '--no-ff', '-m', 'merge side', 'side')
-        self.add(1, side, dict.fromkeys(SECTIONS, True))
+        return intermediate, head
+
+    def test_an_intermediate_pull_request_commit_is_refused(self):
+        intermediate, _ = self.merge_side_branch()
+        self.add(1, intermediate, dict.fromkeys(SECTIONS, True))
         report = self.evaluate([1])
         self.assertFalse(report['accepted'])
         self.assertIn('first-parent', report['refusedRuns'][0]['reason'])
+
+    def test_the_exact_head_of_a_merged_pull_request_counts(self):
+        _, head = self.merge_side_branch()
+        self.add(1, head, dict.fromkeys(SECTIONS, True))
+        self.assertTrue(self.evaluate([1])['accepted'])
+
+    def requalify(self, run_id, origin, head, rows, **fields):
+        source = self.github.runs[origin]
+        identity = self.github.files[origin][1]['identity']
+        fields.setdefault('requalification', {'schema': gate.REQUALIFICATION_SCHEMA, 'originRunID': origin,
+                                              'originAttempt': 1, 'originCommit': source['head_sha'],
+                                              'validatorCommit': head})
+        fields.setdefault('jobs', [{'name': 'requalification', 'conclusion': 'success', 'status': 'completed',
+                                    'run_attempt': 1, 'head_sha': head}])
+        self.add(run_id, head, rows, identity=identity, recorded=self.record(source['head_sha']), **fields)
+
+    def test_a_requalification_turns_a_section_green_on_the_origin_product(self):
+        self.add(1, self.first, dict(dict.fromkeys(SECTIONS, True), **{'frames.sketches-100': False}))
+        validators = self.repository.write({'scripts/workspace_ui_acceptance.py': 'CASES = ("fixed",)\n'}, 'validators')
+        self.requalify(2, 1, validators, {'frames.sketches-100': True})
+        report = self.evaluate([1, 2])
+        self.assertTrue(report['accepted'], gate.describe(report))
+        decided = report['sections'][1]
+        self.assertEqual(decided['runID'], 2)
+        run = next(item for item in report['runs'] if item['runID'] == 2)
+        self.assertEqual((run['commit'], run['validatorCommit'], run['originRunID']), (self.first, validators, 1))
+
+    def test_a_requalification_after_a_product_change_is_refused(self):
+        self.add(1, self.first, {'frames.sketches-100': False})
+        changed = self.repository.write({'Sources/NexGenVideo/App/main.swift': 'print(4)\n'}, 'product')
+        self.requalify(2, 1, changed, {'frames.sketches-100': True})
+        report = self.evaluate([2])
+        self.assertFalse(report['accepted'])
+        self.assertIn('product changed', report['refusedRuns'][0]['reason'])
+
+    def test_a_requalification_of_an_unreviewed_or_supplied_origin_is_refused(self):
+        intermediate, _ = self.merge_side_branch()
+        self.add(1, intermediate, {'frames.sketches-100': False})
+        self.requalify(2, 1, self.repository.head(), {'frames.sketches-100': True})
+        report = self.evaluate([2])
+        self.assertFalse(report['accepted'])
+        self.assertIn('origin run 1 does not count', report['refusedRuns'][0]['reason'])
+        self.github = FakeGitHub()
+        self.add(3, self.first, {'frames.sketches-100': False}, jobs=[
+            {'name': 'build', 'conclusion': 'skipped', 'status': 'completed', 'run_attempt': 1, 'head_sha': self.first}])
+        self.requalify(4, 3, self.repository.head(), {'frames.sketches-100': True})
+        self.assertIn('build job', self.evaluate([4])['refusedRuns'][0]['reason'])
+
+    def test_a_requalification_record_naming_itself_or_another_validator_is_refused(self):
+        self.add(1, self.first, {'frames.sketches-100': False})
+        head = self.repository.head()
+        for record in ({'schema': gate.REQUALIFICATION_SCHEMA, 'originRunID': 2, 'originCommit': self.first,
+                        'validatorCommit': head},
+                       {'schema': gate.REQUALIFICATION_SCHEMA, 'originRunID': 1, 'originCommit': self.first,
+                        'validatorCommit': self.first[:-1] + '0'}):
+            with self.subTest(record=record):
+                self.requalify(2, 1, head, {'frames.sketches-100': True}, requalification=record)
+                self.assertFalse(self.evaluate([2])['accepted'])
+
+    def test_a_requalification_of_an_origin_that_ran_again_is_refused(self):
+        self.add(1, self.first, {'frames.sketches-100': False}, attempt=2)
+        self.requalify(2, 1, self.first, {'frames.sketches-100': True})
+        self.assertIn('ran again', self.evaluate([2])['refusedRuns'][0]['reason'])
+
+    def test_expired_build_receipts_are_refused(self):
+        self.add(1, self.first, dict.fromkeys(SECTIONS, True))
+        listed = self.github.artifacts
+        self.github.artifacts = lambda run_id: [dict(item, expired=True) if item['name'] == 'workspace-ui-receipts' else item
+                                                for item in listed(run_id)]
+        self.assertFalse(self.evaluate([1])['accepted'])
+
+    def test_a_skipped_qualification_job_is_refused(self):
+        self.add(1, self.first, dict.fromkeys(SECTIONS, True), jobs=[
+            {'name': 'build', 'conclusion': 'success', 'status': 'completed', 'run_attempt': 1, 'head_sha': self.first},
+            {'name': 'qualification', 'conclusion': 'skipped', 'status': 'completed', 'run_attempt': 1,
+             'head_sha': self.first}])
+        self.assertFalse(self.evaluate([1])['accepted'])
+
+    def test_only_the_second_parent_of_a_merge_counts_as_a_pull_request_head(self):
+        heads = []
+        for name in ('one', 'two'):
+            self.repository.git('checkout', '-q', '-b', name, self.first)
+            heads.append(self.repository.write({f'docs/{name}.md': name + '\n'}, name))
+        self.repository.git('checkout', '-q', 'main')
+        self.repository.git('-c', 'core.editor=true', 'merge', '-q', '--no-ff', '-m', 'octopus', 'one', 'two')
+        states = gate.merged_states(self.repository.head(), self.repository.root)
+        self.assertNotIn(heads[0], states)
+        self.assertNotIn(heads[1], states)
+
+    def test_a_requalification_needs_its_completed_job(self):
+        self.add(1, self.first, {'frames.sketches-100': False})
+        self.requalify(2, 1, self.first, {'frames.sketches-100': True}, jobs=[
+            {'name': 'qualification', 'conclusion': 'success', 'status': 'completed', 'run_attempt': 1,
+             'head_sha': self.first}])
+        self.assertIn('requalification job', self.evaluate([2])['refusedRuns'][0]['reason'])
 
     def test_a_run_that_tested_a_supplied_app_is_refused(self):
         identity = {'schema': 'nexgenvideo/native-input/2', 'sourceSHA': self.first, 'runtimeRunID': 99,
