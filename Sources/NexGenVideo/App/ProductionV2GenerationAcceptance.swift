@@ -143,6 +143,7 @@ final class ProductionV2GenerationAcceptance {
               MusicvideoGenerationHTTP.submittedEnvelopeMatches(duration: 8, timingAudio: timingAudio, imageCount: images.count),
               MusicvideoGenerationHTTP.unexpectedRequests.isEmpty, !images.isEmpty, images.count == imageDemands,
               selection.referencePlan.bindings.count == images.count + (timingAudio ? 1 : 0),
+              Set(expectedImages).count == expectedImages.count,
               uploaded.count == expectedImages.count, Set(uploaded) == Set(expectedImages) else {
             throw GateBlocked("The HTTP path differs from its approved prompt, reference bytes, duration or spend evidence.")
         }

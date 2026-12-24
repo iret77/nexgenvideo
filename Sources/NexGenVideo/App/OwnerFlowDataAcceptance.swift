@@ -202,6 +202,20 @@ enum OwnerFlowData {
         return candidate
     }
 
+    /// The same PNG with its first pixel changed, so two references never share bytes.
+    nonisolated static func distinctImage(from bytes: Data) throws -> Data {
+        guard let bitmap = NSBitmapImageRep(data: bytes), bitmap.pixelsWide > 0, bitmap.pixelsHigh > 0,
+              let color = bitmap.colorAt(x: 0, y: 0)?.usingColorSpace(.deviceRGB) else {
+            throw GateBlocked("The reference fixture is not a readable bitmap.")
+        }
+        bitmap.setColor(NSColor(deviceRed: 1 - color.redComponent, green: 1 - color.greenComponent,
+            blue: 1 - color.blueComponent, alpha: 1), atX: 0, y: 0)
+        guard let changed = bitmap.representation(using: .png, properties: [:]), changed != bytes else {
+            throw GateBlocked("The distinct reference fixture could not be encoded.")
+        }
+        return changed
+    }
+
     static var typedEntityIDs: [String] {
         [ProductionBibleEntityAcceptance.performerID, ProductionBibleEntityAcceptance.ensembleID, ProductionBibleEntityAcceptance.propID]
     }
@@ -215,7 +229,8 @@ enum OwnerFlowData {
     static func importedSheet(in context: Context) async throws -> String {
         let original = "import/characters/" + ProductionBibleEntityAcceptance.performerID + "/front.png"
         _ = try ProjectLocalFile.ensureDirectory((original as NSString).deletingLastPathComponent, dataRoot: context.dataRoot)
-        try ProductionPlanningAcceptanceFixture.imageBytes(index: 0).write(to: context.dataRoot.appendingPathComponent(original))
+        // Not the look's image: each reference of the generated shot is uploaded as distinct bytes.
+        try ProductionPlanningAcceptanceFixture.imageBytes(index: 1).write(to: context.dataRoot.appendingPathComponent(original))
         try ConfirmedIdentityAssetStoreV1.recordIntake(role: .character, identityName: "Reference performer",
             identitySlug: ProductionBibleEntityAcceptance.performerID, paths: [original], dataRoot: context.dataRoot)
         return original

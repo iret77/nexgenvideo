@@ -121,12 +121,14 @@ enum ProductionBibleEntityAcceptance {
             return try Data(contentsOf: ProjectLocalFile.resolve(ref.path, dataRoot: root))
         }.value
         guard bytes.starts(with: Data([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) else { throw failed("The controlled image fixture must be an actual PNG.") }
+        // The sheet differs from the look by one pixel, so each reference of a shot proves its own upload.
+        let sheetBytes = try OwnerFlowData.distinctImage(from: bytes)
         let subjects: [(String, String)] = [
             ("Western main street", "wide"), ("Western main street", "reverse"),
             ("Western main street", "porch"), ("Western main street", "entrance"),
             ("Sheriff's office interior", "wide"), ("Sheriff's office interior", "desk"),
             ("Desert cliff at dusk", "wide")]
-        try MusicvideoGenerationHTTP.installCover(endpoint: model, output: bytes, count: subjects.count)
+        try MusicvideoGenerationHTTP.installCover(endpoint: model, output: sheetBytes, count: subjects.count)
         var requests: [[String: Any]] = []
         var prompts: [String] = []
         for (name, view) in subjects {
@@ -181,7 +183,7 @@ enum ProductionBibleEntityAcceptance {
               let id = loaded.journal.executions.first?.outputAssetIDs.first,
               submitted == prompts, MusicvideoGenerationHTTP.unexpectedRequests.isEmpty else { throw failed("The approved image did not complete through its actual adapter.") }
         let receipt = try GenerationOutputReceipt.load(assetID: id, home: home)
-        guard receipt.package.id == batch.payload.items.first?.package.id, receipt.output.sha256 == FileDigest.sha256(of: bytes) else { throw failed("The Bible image lacks its actual package/output binding.") }
+        guard receipt.package.id == batch.payload.items.first?.package.id, receipt.output.sha256 == FileDigest.sha256(of: sheetBytes) else { throw failed("The Bible image lacks its actual package/output binding.") }
         let path = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible", leaf: "typed-reference.png", dataRoot: root)
         try await ProductionPlanningAcceptanceFixture.run("copy_project_file", args: ["media": id, "to": path], in: context)
         try await Task.detached {
