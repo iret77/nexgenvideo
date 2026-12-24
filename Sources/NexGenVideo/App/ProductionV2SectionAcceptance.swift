@@ -145,10 +145,18 @@ enum ProductionV2SectionAcceptance {
                 result["performanceAlignment"] = try await ProductionPerformanceAlignmentAcceptance.run(context: context,
                     takeID: takeID, rangeID: rangeID, driver: driver)
             case .film:
+                // The effect prepared before the Bible, which the assembled film must keep with its range and level.
+                if let audio = state.additionalAudio {
+                    result["additionalAudio"] = ["path": audio.path, "sha256": audio.sha256, "mediaID": audio.mediaID,
+                        "trackID": audio.trackID, "clipID": audio.clip.id]
+                }
                 result["delivery"] = try await ProductionV2FilmAcceptance.run(context: context, driver: driver, output: output,
                     additionalAudio: state.additionalAudio, requiresReviewedTake: variant.generatesFirstShot,
                     retainPictureTransform: variant.isMusicvideo)
             case .cover:
+                // The optional cover starts from Export, where a delivered film offers it.
+                try await driver.click("editor.workspace.export", in: driver.window, enabled: false)
+                try await driver.wait("export workspace") { context.editor.workspaceFocus == .export }
                 let cover = try await ProductionV2CoverAcceptance.run(context: context, generation: session.generation,
                     driver: driver, output: output)
                 result["cover"] = cover
@@ -251,6 +259,8 @@ enum ProductionV2SectionAcceptance {
                 recordsPromptTechnique: true, directorStyle: ProductionPlanningAcceptanceFixture.ownerDirectorStyle,
                 agentService: AgentService(backend: .claudeCode, refreshBackendStatusOnInit: false,
                     runtimeAdapterFactory: { _ in runtime }, runtimeReadinessOverride: { nil }))
+            // The native Music Video approvals run through the runtime registered for this editor.
+            MusicvideoNativeAcceptance.register(editor: original.editor, runtime: runtime)
         } else {
             let runtime = ProductionV2RecordingRuntime()
             recordedPhases = { runtime.phases }

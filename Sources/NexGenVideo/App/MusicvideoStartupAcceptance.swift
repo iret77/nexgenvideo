@@ -63,8 +63,8 @@ enum MusicvideoStartupAcceptance {
         switch analysis {
         case .seeded(let seed):
             try seed(root)
-        case .measured(let seconds, _):
-            try FullflowAcceptanceFixture.writeTone(to: root.appendingPathComponent("audio/song.wav"), duration: seconds)
+        case .measured:
+            // The track is attached to the open project below, as the native Track intake does.
             // The synthetic track has no words: the optional Lyrics step is skipped, as Continue does natively.
             guard let lyrics = try hardSteps().steps(for: "project_init").first(where: { $0.kind == .lyrics }) else {
                 throw GateBlocked("The Music Video pack has no Lyrics step before Project Init.")
@@ -84,6 +84,16 @@ enum MusicvideoStartupAcceptance {
         }
         let context = Context(document: document, packageURL: home, dataRoot: working,
             executor: makeExecutor(editor), presentation: presentation)
+        if case .measured(let seconds, _) = analysis {
+            // The song becomes the project's anchored song through the call the native Track intake makes.
+            let track = FileManager.default.temporaryDirectory.appendingPathComponent("Track \(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: track, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: track) }
+            let song = track.appendingPathComponent("song.wav")
+            try FullflowAcceptanceFixture.writeTone(to: song, duration: seconds)
+            _ = try await editor.attachProjectSong(from: song, dataRoot: working, replace: true, originalFilename: "song.wav",
+                declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding)
+        }
         try await ProductionPlanningAcceptanceFixture.approve("project_init", in: context)
         if case .measured(_, let configure) = analysis {
             try await measure(in: context, configure: configure)

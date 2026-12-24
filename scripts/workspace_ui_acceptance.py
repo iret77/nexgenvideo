@@ -1263,7 +1263,7 @@ def valid_v2_gate_rows(rows, kind, phases):
         next_phase = expected[index + 1] if index + 1 < len(expected) else "complete"
         if (row.get("nextPhase") != next_phase or row.get("approvedPersisted") is not True or row.get("handoffHidden") is not True
             or row.get("approvalState") != "approved" or not sha256_string(row.get("artifactSHA256"))
-            or (row["phase"] != "project_init" and not sha256_string(row.get("lineageSHA256")))
+            or ((kind != "musicvideo" or row["phase"] != "project_init") and not sha256_string(row.get("lineageSHA256")))
             or not all(sha256_string(row.get(key)) for key in ("gatesBeforeSHA256", "gatesAfterSHA256"))
             or row["gatesBeforeSHA256"] == row["gatesAfterSHA256"]):
             return False

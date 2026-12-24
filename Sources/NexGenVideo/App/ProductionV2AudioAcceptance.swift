@@ -50,8 +50,14 @@ enum ProductionV2AudioAcceptance {
         editor.seekToFrame(0)
         editor.selectMediaAsset(asset)
         let range = sourceRange(fps: editor.timeline.fps)
-        editor.sourcePreviewStates[asset.id, default: SourcePreviewState()].inSeconds = frameToSeconds(frame: range.first, fps: editor.timeline.fps)
-        editor.sourcePreviewStates[asset.id, default: SourcePreviewState()].outSeconds = frameToSeconds(frame: range.end, fps: editor.timeline.fps)
+        // The source playhead at each frame, then Mark In and Mark Out, as the scrubber clicks and buttons do.
+        editor.seekSourceToFrame(range.first)
+        editor.markSourceIn(asset)
+        editor.seekSourceToFrame(range.end)
+        editor.markSourceOut(asset)
+        guard editor.sourceFrameRange(for: asset) == range.first..<range.end else {
+            throw GateBlocked("Mark In and Mark Out did not set the effect's source range.")
+        }
         let before = Set(editor.timeline.tracks.flatMap(\.clips).map(\.id))
         if let reason = editor.sourceEditUnavailableReason(for: asset) { throw GateBlocked("The effect cannot be inserted: \(reason)") }
         guard editor.editSource(asset, operation: .insert),

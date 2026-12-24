@@ -63,6 +63,52 @@ class MusicvideoRecordTests(unittest.TestCase):
                 changed["additionalAudio"][key] = value
                 self.assertFalse(sections._audio(states, changed))
 
+    def test_the_effect_follows_the_native_import_range_insert_and_level_route(self):
+        media = "media-1"
+        route = [{"kind": "pointer", "id": "editor.workspace.media"}, {"kind": "pointer", "id": "media.action.Import"},
+                 {"kind": "file-panel", "path": "native-effect.wav", "selectedURLVerified": True},
+                 {"kind": "pointer", "id": "preview.transport.backward.end.fill"}, {"kind": "pointer", "id": "media.asset." + media},
+                 {"kind": "pointer", "id": "preview.scrubber"}, {"kind": "pointer", "id": "source.in." + media},
+                 {"kind": "pointer", "id": "preview.scrubber"}, {"kind": "pointer", "id": "source.out." + media},
+                 {"kind": "pointer", "id": "source.insert." + media}, {"kind": "pointer", "id": "editor.workspace.postproduction"},
+                 {"kind": "text", "field": {"id": "editing.audio.volume", "actual": "-6.0"}}]
+        self.assertTrue(sections._audio_route(route, media))
+        self.assertFalse(sections._audio_route(route, "media-2"))
+        for index in (1, 2, 6, 9, 11):
+            with self.subTest(removed=index):
+                self.assertFalse(sections._audio_route(route[:index] + route[index + 1:], media))
+        swapped = copy.deepcopy(route)
+        swapped[6], swapped[8] = swapped[8], swapped[6]
+        self.assertFalse(sections._audio_route(swapped, media))
+        changed = copy.deepcopy(route)
+        changed[-1]["field"]["actual"] = "-3.0"
+        self.assertFalse(sections._audio_route(changed, media))
+
+    def test_the_film_keeps_the_song_once_beside_the_prepared_effect(self):
+        _, row = audio()
+        states = {"original Music Video song occurs once": {"startupTrackID": "song-track", "canonicalTrackID": "song-track",
+                      "clipID": "song-clip", "sourceSHA256": "b" * 64, "startTicks": 0, "sourceInTicks": 0, "durationTicks": 384000,
+                      "activeAudioClipCount": 2},
+                  "native Music Video audio preserved by assembly": {"clipID": "clip-1", "trackID": "track-1", "sourceSHA256": "a" * 64,
+                      "startFrame": 0, "trimStartFrame": 12, "durationFrames": 24, "volume": 10 ** (-6 / 20)}}
+        self.assertTrue(sections._musicvideo_audio(states, row))
+        for label, key, value in (("original Music Video song occurs once", "canonicalTrackID", "other"),
+                                  ("original Music Video song occurs once", "activeAudioClipCount", 3),
+                                  ("original Music Video song occurs once", "startTicks", 48000),
+                                  ("native Music Video audio preserved by assembly", "clipID", "clip-2"),
+                                  ("native Music Video audio preserved by assembly", "durationFrames", 25),
+                                  ("native Music Video audio preserved by assembly", "volume", 1.0)):
+            with self.subTest(label=label, key=key):
+                changed = copy.deepcopy(states)
+                changed[label][key] = value
+                self.assertFalse(sections._musicvideo_audio(changed, row))
+
+    def test_the_reopened_performance_keeps_two_distinct_aligned_shots(self):
+        self.assertTrue(sections._aligned(["shot-a", "shot-b"]))
+        for shots in (["shot-a", "shot-a"], ["shot-a"], ["shot-a", ""], "xx", None):
+            with self.subTest(shots=shots):
+                self.assertFalse(sections._aligned(shots))
+
     def test_the_visual_arc_is_the_inspected_submitted_direction(self):
         states = take()
         self.assertTrue(sections._arc(states))

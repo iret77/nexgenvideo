@@ -60,12 +60,17 @@ def _gates(rows, phases, workflow):
     return checks.valid_v2_gate_rows(rows, workflow, phases)
 
 
-def _clicked_gates(interactions, gates):
-    """The section's gate list is exactly its recorded approvals, each after its own approve click."""
+def _clicked_gates(interactions, gates, workflow="core"):
+    """The section's gate list is exactly its recorded approvals, each after its own approve click. A Music Video approval
+    clicks through its native gate driver, whose row itself carries the control, readiness and three screenshots."""
     records = [(index, item.get("evidence")) for index, item in enumerate(interactions)
                if item.get("kind") == "verified-state" and str(item.get("label", "")).startswith("native approval ")]
+    if [evidence for _, evidence in records] != gates:
+        return False
+    if workflow == "musicvideo":
+        return True
     clicks = [index for index, item in enumerate(interactions) if item.get("kind") == "pointer" and item.get("id") == "agent.gate.approve"]
-    if [evidence for _, evidence in records] != gates or len(clicks) < len(records):
+    if len(clicks) < len(records):
         return False
     previous = -1
     for index, _ in records:
@@ -200,6 +205,12 @@ def _film(states, interactions, directory, delivery):
             and len(review.get("findings", [])) == len(delivery["reviewedBoundaries"]) + 1)
 
 
+def _aligned(shots):
+    """The two shots of the performance phrase, each reopened with its own alignment receipt."""
+    return (isinstance(shots, list) and len(shots) == 2 and len(set(shots)) == 2
+            and all(isinstance(shot, str) and shot for shot in shots))
+
+
 def _musicvideo_startup(directory, row, scale, native, interactions):
     """The native new Music Video with its intake, analysis re-measurement, patterns and the approvals up to Script."""
     from musicvideo_intake_evidence import validate as validate_intake
@@ -212,7 +223,7 @@ def _musicvideo_startup(directory, row, scale, native, interactions):
         return None
     # The startup flow records its own first approvals; the section driver records Production Design and Treatment.
     driven = [gate for gate in gates if gate["phase"] in ("production_design", "treatment")]
-    if not _clicked_gates(interactions, driven) or not _progress(native, directory):
+    if not _clicked_gates(interactions, driven, "musicvideo") or not _progress(native, directory):
         return None
     images = ["startup/" + image for image in validate_new_musicvideo(directory / "startup", row.get("startup", {}), scale)]
     images += ["startup/" + image for image in validate_intake(directory / "startup", row.get("startup", {}))]
@@ -231,7 +242,29 @@ def _musicvideo_startup(directory, row, scale, native, interactions):
     return images
 
 
-def _audio(states, row):
+def _audio_route(interactions, media_id):
+    """Import, Mark In, Mark Out, Insert and the typed level, in this order, on the imported effect."""
+    route = []
+    for item in interactions:
+        if item.get("kind") == "pointer" and item.get("id") in ("editor.workspace.media", "media.action.Import",
+                "preview.transport.backward.end.fill", "media.asset." + media_id, "source.in." + media_id,
+                "source.out." + media_id, "source.insert." + media_id, "editor.workspace.postproduction"):
+            route.append(item["id"])
+        elif item.get("kind") == "file-panel" and item.get("path") == "native-effect.wav" and item.get("selectedURLVerified") is True:
+            route.append("file-panel")
+        elif item.get("kind") == "text" and item.get("field", {}).get("id") == "editing.audio.volume":
+            route.append("volume " + str(item["field"].get("actual")))
+    expected = ["editor.workspace.media", "media.action.Import", "file-panel", "preview.transport.backward.end.fill",
+                "media.asset." + media_id, "source.in." + media_id, "source.out." + media_id, "source.insert." + media_id,
+                "editor.workspace.postproduction", "volume -6.0"]
+    position = 0
+    for step in route:
+        if position < len(expected) and step == expected[position]:
+            position += 1
+    return position == len(expected)
+
+
+def _audio(states, row, interactions=()):
     """The effect audio inserted natively with its marked range and typed level, as the section reports it."""
     audio, inserted = states["native additional Music Video audio"], row.get("additionalAudio", {})
     return (checks.sha256_string(audio.get("sourceSHA256")) and audio["sourceSHA256"] == inserted.get("sha256")
@@ -239,7 +272,7 @@ def _audio(states, row):
                     for key, field in (("mediaID", "mediaID"), ("trackID", "trackID"), ("clipID", "clipID")))
             and inserted.get("path") == "bible/refs/native-effect.wav"
             and _ints(audio.get("firstFrame"), audio.get("endFrame"), audio.get("startFrame"))
-            and 0 < audio["firstFrame"] < audio["endFrame"] and audio["startFrame"] == 0
+            and 0 < audio["firstFrame"] and audio["endFrame"] == 3 * audio["firstFrame"] and audio["startFrame"] == 0
             and isinstance(audio.get("volume"), float) and abs(audio["volume"] - 10 ** (-6 / 20)) < 1e-6)
 
 
@@ -255,6 +288,20 @@ def _upload(states):
     return (isinstance(upload.get("shotID"), str) and bool(upload["shotID"]) and upload.get("nativeBatchApproved") is True
             and checks.sha256_string(upload.get("audioSHA256")) and type(upload.get("byteCount")) is int and upload["byteCount"] > 44
             and bool(upload.get("modeID")) and upload["shotID"] == states["inspected direction bound to submission"].get("shotID"))
+
+
+def _musicvideo_audio(states, row):
+    """The song occurs once from film zero, beside exactly the prepared effect with its range and level."""
+    song, effect, prepared = (states["original Music Video song occurs once"], states["native Music Video audio preserved by assembly"],
+                              row.get("additionalAudio", {}))
+    return (bool(song.get("startupTrackID")) and song["startupTrackID"] == song.get("canonicalTrackID") and bool(song.get("clipID"))
+            and checks.sha256_string(song.get("sourceSHA256")) and song.get("startTicks") == 0 and song.get("sourceInTicks") == 0
+            and type(song.get("durationTicks")) is int and song["durationTicks"] > 0 and song.get("activeAudioClipCount") == 2
+            and bool(prepared.get("clipID")) and effect.get("clipID") == prepared["clipID"] and effect.get("trackID") == prepared.get("trackID")
+            and checks.sha256_string(effect.get("sourceSHA256")) and effect["sourceSHA256"] == prepared.get("sha256")
+            and effect.get("startFrame") == 0 and _ints(effect.get("trimStartFrame"), effect.get("durationFrames"))
+            and effect["trimStartFrame"] > 0 and effect["durationFrames"] == 2 * effect["trimStartFrame"]
+            and isinstance(effect.get("volume"), float) and abs(effect["volume"] - 10 ** (-6 / 20)) < 1e-6)
 
 
 def _musicvideo_film(states, native, directory, delivery):
@@ -322,7 +369,7 @@ def validate_section(case, section, rows, output, scale):
                     or any(len(lists[label]) != 1 for label in expected_states if label not in repeatable)
                     or row.get("executionFixture") != "mixed_generated_imported"
                     or not _gates(row.get("nativeGateApprovals"), phases, workflow)
-                    or not _clicked_gates(interactions, row.get("nativeGateApprovals"))
+                    or not _clicked_gates(interactions, row.get("nativeGateApprovals"), workflow)
                     or not _progress(native, directory)
                     or not _planning(section, states, lists, interactions)):
                 return False, []
@@ -332,7 +379,7 @@ def validate_section(case, section, rows, output, scale):
             elif section == "shotplanning":
                 valid = True
             elif section == "audio":
-                valid = _audio(states, row)
+                valid = _audio(states, row) and _audio_route(interactions, row["additionalAudio"]["mediaID"])
             elif section == "references":
                 from production_bible_entity_evidence import validate as validate_bible_entities
                 validate_bible_entities(native, directory)
@@ -347,9 +394,20 @@ def validate_section(case, section, rows, output, scale):
                     valid = valid and validate_technical(native, directory)
             elif section == "prerender":
                 frames = states["reference-only Frames contract"]
-                valid = frames.get("generatedFrameClaim") is False and frames.get("requiredFrameRoles") == []
+                compiled = states["complete compiled direction inspected"]
+                valid = (frames.get("generatedFrameClaim") is False and frames.get("requiredFrameRoles") == []
+                         and checks.sha256_string(compiled.get("textSHA256")) and bool(compiled.get("id"))
+                         and isinstance(compiled.get("height"), (int, float)) and compiled["height"] > 0
+                         and compiled.get("coveredHeight", 0) >= compiled["height"]
+                         and type(compiled.get("visiblePages")) is int and compiled["visiblePages"] >= 1)
             elif section == "take":
-                valid = (_take(states, directory, native) and (workflow == "core" or _arc(states))
+                take_id, range_id = row.get("takeID"), row.get("rangeID")
+                valid = (isinstance(take_id, str) and bool(take_id) and isinstance(range_id, str) and bool(range_id)
+                         and lists["real HTTP generation approved natively"][0].get("takeID") == take_id
+                         and states["native whole-take selection"].get("takeID") == take_id
+                         and states["native reviewed range selected and inserted"].get("takeID") == take_id
+                         and states["native reviewed range selected and inserted"].get("reviewID") == range_id
+                         and _take(states, directory, native) and (workflow == "core" or _arc(states))
                          and (variant != "performance" or _upload(states)))
             elif section == "alignment":
                 from production_performance_evidence import validate as validate_alignment
@@ -357,7 +415,8 @@ def validate_section(case, section, rows, output, scale):
                                            prepared_upload=row.get("preparedTimingAudio"))
             elif section == "film":
                 valid = (_film(states, interactions, directory, row.get("delivery", {}))
-                         and (workflow == "core" or _musicvideo_film(states, native, directory, row["delivery"])))
+                         and (workflow == "core" or (_musicvideo_film(states, native, directory, row["delivery"])
+                                                     and _musicvideo_audio(states, row))))
             elif section == "cover":
                 valid = _cover(native, directory, row.get("cover", {}), states)
             else:
@@ -370,8 +429,9 @@ def validate_section(case, section, rows, output, scale):
                 valid = (bool(canonical) and all(checks.sha256_string(value) for value in canonical.values())
                          and reopened.get("canonicalSHA256") == canonical and reopened.get("complete") is True
                          and reopened.get("approvedPhases") == phases_expected
-                         and reopened.get("selection") == row.get("selection") and bool(row.get("selection"))
-                         and (len(reopened.get("alignedShots", [])) == 2 if variant == "performance" else reopened.get("alignedShots") == []))
+                         and reopened.get("selection") == row.get("selection") and isinstance(row.get("selection"), list)
+                         and len(row["selection"]) == 2 and all(isinstance(value, str) and value for value in row["selection"])
+                         and (_aligned(reopened.get("alignedShots")) if variant == "performance" else reopened.get("alignedShots") == []))
             if not valid:
                 return False, []
     except (KeyError, TypeError, ValueError, OSError, AttributeError, ImportError, IndexError):
