@@ -47,6 +47,63 @@ def _gates(rows, phases):
     return True
 
 
+def _clicked_gates(interactions):
+    """Every native approval record follows its own approve click after the record before it."""
+    previous = -1
+    for index, item in enumerate(interactions):
+        if item.get("kind") == "verified-state" and str(item.get("label", "")).startswith("native approval "):
+            if not any(row.get("kind") == "pointer" and row.get("id") == "agent.gate.approve" for row in interactions[previous + 1:index]):
+                return False
+            previous = index
+    return True
+
+
+def _ints(*values):
+    return all(type(value) is int for value in values)
+
+
+def _planning(section, single, lists):
+    """The planning records of the former whole-chain check, each in the section that makes it."""
+    sha = checks.sha256_string
+    if section == "storyboard":
+        script, moments = single["native Script revision"], single["multiple moments with native Undo and Redo"]
+        ids, sketches = moments.get("momentIDs"), lists["native sketch assignment"]
+        return (_ints(script.get("before"), script.get("after")) and script["after"] > script["before"]
+                and isinstance(script.get("title"), str) and bool(script["title"])
+                and isinstance(ids, list) and len(ids) >= 2 and len(set(ids)) == len(ids)
+                and _ints(moments.get("addedRevision"), moments.get("undoneRevision"), moments.get("redoneRevision"))
+                and moments["addedRevision"] < moments["undoneRevision"] < moments["redoneRevision"]
+                and bool(sketches) and len({item.get("momentID") for item in sketches}) == len(sketches)
+                and all(sha(item.get("imageSHA256")) and sha(item.get("sourceSHA256")) for item in sketches))
+    if section == "shotplanning":
+        shot, ranges = single["native Shot Planning Undo and Redo"], lists["native source range"]
+        return (_ints(shot.get("before"), shot.get("applied"), shot.get("undone"), shot.get("redone"))
+                and shot["before"] < shot["applied"] < shot["undone"] < shot["redone"]
+                and bool(ranges) and len({item.get("shotID") for item in ranges}) == len(ranges)
+                and all(isinstance(item.get("shotID"), str) and sha(item.get("sha256")) and item.get("startTicks") == 0
+                        and type(item.get("durationTicks")) is int and item["durationTicks"] > 0 for item in ranges))
+    if section == "references":
+        return all(isinstance(item.get("shotID"), str) and isinstance(item.get("assetID"), str) and sha(item.get("sha256"))
+                   for item in lists["native shot reference"])
+    if section == "shotlist":
+        animatic = single["two moments within one shot"]
+        return (all(animatic.get(key) is True for key in ("playingWhenLeaving", "stoppedAfterLeaving", "playbackDetached"))
+                and isinstance(animatic.get("boardFingerprintBefore"), str) and bool(animatic["boardFingerprintBefore"])
+                and animatic.get("boardFingerprintAfter") == animatic["boardFingerprintBefore"]
+                and sha(animatic.get("timelineSHA256Before")) and animatic.get("timelineSHA256After") == animatic["timelineSHA256Before"]
+                and sha(animatic.get("firstImageSHA256")) and sha(animatic.get("secondImageSHA256"))
+                and animatic["firstImageSHA256"] != animatic["secondImageSHA256"]
+                and _ints(animatic.get("stoppedTick"), animatic.get("endTick")) and 0 <= animatic["stoppedTick"] < animatic["endTick"])
+    if section == "prerender":
+        return all(sha(single["native pre-render inspection"].get(key)) for key in ("fingerprint", "reviewEvidenceSHA256"))
+    if section == "take":
+        return all(isinstance(item.get("takeID"), str) and item["takeID"]
+                   and all(sha(item.get(key)) for key in ("outputSHA256", "promptSHA256"))
+                   and type(item.get("providerRequests")) is int and item["providerRequests"] > 0
+                   for item in lists["real HTTP generation approved natively"])
+    return True
+
+
 def _take(states, directory, native):
     from production_take_repair_evidence import validate as validate_repair
     repair, ranged, whole = (states["native take repair stop and rescue"], states["native reviewed range selected and inserted"],
@@ -128,6 +185,8 @@ def validate_section(case, section, rows, output, scale):
         if section == "startup":
             from core_startup_owner_evidence import validate as validate_core_startup
             images = validate_core_startup(directory, row, scale)
+            if not _gates(row.get("nativeGateApprovals"), ("project_init", "brief", "production_design", "treatment")):
+                return False, []
             return True, [str(Path(name) / image) for image in images]
         native = row.get("nativeEvidence", {})
         interactions = native.get("interactions", [])
@@ -135,14 +194,25 @@ def validate_section(case, section, rows, output, scale):
                 or not isinstance(interactions, list) or not all(isinstance(item, dict) for item in interactions)):
             return False, []
         pointers = {item.get("id") for item in interactions if item.get("kind") == "pointer"}
-        states = {item.get("label"): item.get("evidence", {}) for item in interactions if item.get("kind") == "verified-state"}
+        lists = {}
+        for item in interactions:
+            if item.get("kind") == "verified-state":
+                lists.setdefault(item.get("label"), []).append(item.get("evidence", {}))
+        states = {label: values[0] for label, values in lists.items()}
         controls, expected_states, phases = CORE_SECTIONS[section]
-        if not set(controls) <= pointers or not set(expected_states) <= set(states) or not _gates(row.get("nativeGateApprovals"), phases):
+        repeatable = {"native sketch assignment", "native source range", "native shot reference", "real HTTP generation approved natively"}
+        if (not set(controls) <= pointers or not set(expected_states) <= set(states)
+                or any(len(lists[label]) != 1 for label in expected_states if label not in repeatable)
+                or row.get("executionFixture") != "mixed_generated_imported"
+                or not _gates(row.get("nativeGateApprovals"), phases) or not _clicked_gates(interactions)
+                or not _planning(section, states, lists)):
             return False, []
         context_images = []
         if section == "storyboard":
             from production_frames_owner_evidence import storyboard_review
             valid = storyboard_review(interactions)
+        elif section == "shotplanning":
+            valid = True
         elif section == "references":
             from production_bible_entity_evidence import validate as validate_bible_entities
             validate_bible_entities(native, directory)
@@ -150,12 +220,10 @@ def validate_section(case, section, rows, output, scale):
         elif section == "shotlist":
             from production_frames_owner_evidence import validate_auto_sketches
             from production_technical_owner_evidence import validate as validate_technical
-            animatic = states["two moments within one shot"]
-            valid = (validate_auto_sketches(native, directory, storyboard=False, discovery=False)
-                     and validate_technical(native, directory)
-                     and all(animatic.get(key) is True for key in ("playingWhenLeaving", "stoppedAfterLeaving", "playbackDetached"))
-                     and type(animatic.get("stoppedTick")) is int and type(animatic.get("endTick")) is int
-                     and 0 <= animatic["stoppedTick"] < animatic["endTick"])
+            ordered = [item.get("id") for item in interactions if item.get("kind") == "pointer" and item.get("id") in ("animatic.play", "storyboard.view")]
+            valid = (validate_auto_sketches(native, directory, storyboard=False)
+                     and validate_technical(native, directory) and ordered == ["animatic.play", "storyboard.view"]
+                     and any(image.endswith("animatic-left-stopped.png") for image in native.get("screenshots", [])))
         elif section == "prerender":
             frames = states["reference-only Frames contract"]
             valid = frames.get("generatedFrameClaim") is False and frames.get("requiredFrameRoles") == []
@@ -170,7 +238,9 @@ def validate_section(case, section, rows, output, scale):
             context_images = [str(Path("object-context") / f"object-context-{int(entry['scale'] * 100)}" / image)
                               for entry in entries for image in entry["screenshots"]]
             valid = (bool(canonical) and all(checks.sha256_string(value) for value in canonical.values())
-                     and row.get("reopened", {}).get("canonicalSHA256") == canonical and row["reopened"].get("complete") is True)
+                     and row.get("reopened", {}).get("canonicalSHA256") == canonical and row["reopened"].get("complete") is True
+                     and row["reopened"].get("approvedPhases") == checks.CORE_V2_PHASES
+                     and row["reopened"].get("selection") == row.get("selection") and bool(row.get("selection")))
         if not valid:
             return False, []
     except (KeyError, TypeError, ValueError, OSError, AttributeError, ImportError):

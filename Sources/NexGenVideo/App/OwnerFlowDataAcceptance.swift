@@ -99,7 +99,10 @@ enum OwnerFlowData {
     static func prepare(_ step: Step, state: inout State, context: Context) async throws {
         switch step {
         case .storyboard:
-            _ = try await ProductionPlanningAcceptanceFixture.writeStoryboard(in: context)
+            let board = try await ProductionPlanningAcceptanceFixture.writeStoryboard(in: context)
+            let second = try secondMoment(board)
+            _ = try await PipelineStoryboardEditor.apply(.insertMoment(shotID: second.shotID, offsetTicks: second.offsetTicks,
+                intent: second.intent), expectedFingerprint: board.fingerprint, editor: context.editor)
             // Natively the generated shot's sketches come from the later sketch pass; without a provider they are attached here.
             try await attachSketches(in: context, skippingFirstShot: state.sketchesGeneratedShotNatively && state.variant.generatesFirstShot)
         case .shotPlanning:
@@ -136,6 +139,17 @@ enum OwnerFlowData {
     }
 
     // MARK: - Storyboard
+
+    /// The first shot's second sketch moment, halfway through it on a frame boundary.
+    static func secondMoment(_ board: StoryboardBundleSnapshot) throws -> (shotID: String, offsetTicks: Int64, intent: String) {
+        guard let first = board.timing.shots.first, first.durationTicks > 1 else { throw GateBlocked("Storyboard has no usable shot.") }
+        let clock = board.timing.timebase
+        try clock.validate()
+        let frameTicks = clock.ticksPerSecond * clock.fpsDenominator / clock.fpsNumerator
+        let offset = first.durationTicks / 2 / frameTicks * frameTicks
+        guard offset > 0, offset < first.durationTicks else { throw GateBlocked("The planned shot has no distinct interior source frame.") }
+        return (first.id, offset, "The same action reaches its second visible position.")
+    }
 
     static func attachSketches(in context: Context, skippingFirstShot: Bool) async throws {
         var board = try PlanningWriterIO.storyboard(dataRoot: context.dataRoot, requireVisuals: false)

@@ -60,7 +60,7 @@ enum ProductionV2OwnerAcceptance {
                 throw GateBlocked("The actual owner workflow differs from the independent V2 phase sequence.")
             }
             if kind == .musicvideo {
-                try await seedMusicvideoScript(context: context, driver: driver, directorStyle: "director-wes-anderson-symmetry-deadpan",
+                try await seedMusicvideoScript(context: context, driver: driver, directorStyle: ProductionPlanningAcceptanceFixture.ownerDirectorStyle,
                     storyVariants: true)
             } else { let priorCoreTurns = coreRuntime.phases.count
                 guard editor.agentService.send(text: "Acceptance transport: retain the current Core phase context.", mentions: [], hidden: true) else {

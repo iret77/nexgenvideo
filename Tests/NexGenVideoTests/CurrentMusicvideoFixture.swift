@@ -263,7 +263,8 @@ enum CurrentMusicvideoFixture {
         lightingAnchor: (@MainActor (ProductionPlanningAcceptanceFixture.Context) async throws -> String)? = nil,
         makeExecutor: (EditorViewModel) -> ToolExecutor = { ToolExecutor(editor: $0) },
         presentation: ProductionPlanningAcceptanceFixture.Presentation = .nativeWindow,
-        pinsCurrentKnowledge: Bool = false
+        pinsCurrentKnowledge: Bool = false,
+        directorStyle: String? = nil
     ) async throws -> ProductionPlanningAcceptanceFixture.Context {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("Current musicvideo \(UUID().uuidString).ngv")
         let root = try ProjectScaffold.initProject(home: home, name: "demo", mode: .section,
@@ -320,11 +321,13 @@ enum CurrentMusicvideoFixture {
         try FullflowAcceptanceFixture.writeReference(to: working.appendingPathComponent(reference))
         try await beforeDesignWrite?(context)
         let anchor = try await lightingAnchor?(context) ?? ""
-        try await ProductionPlanningAcceptanceFixture.run("write_production_design", args: [
+        var design: [String: Any] = [
             "visual_medium": "live_action_realistic", "visual_medium_notes": "",
             "refs": [["path": reference, "note": "A quiet, clearly lit composition."]],
             "color_script": [], "lighting_anchor": anchor,
-        ], in: context)
+        ]
+        if let directorStyle { design["style_selection"] = ["directorID": directorStyle, "signatureDimensions": [], "overrides": []] }
+        try await ProductionPlanningAcceptanceFixture.run("write_production_design", args: design, in: context)
         try await ProductionPlanningAcceptanceFixture.approve("production_design", in: context)
         try await ProductionPlanningAcceptanceFixture.writeTreatmentAndScript(in: context)
         ready = true

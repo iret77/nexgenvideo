@@ -49,7 +49,8 @@ struct OwnerFlowDataTests {
         let before = try OwnerFlowData.canonicalEvidence(dataRoot: context.dataRoot)
         let begin = ContinuousClock.now
         documentOpen = false
-        let reopened = try await OwnerFlowData.saveAndReopen(context, executor: { route.executor(editor: $0) })
+        let reopened = try await OwnerFlowData.saveAndReopen(context, configure: { simulator.configure(editor: $0) },
+            executor: { route.executor(editor: $0) })
         defer { reopened.document.close() }
         Self.recordDuration(variant, "reopen", since: begin)
         #expect(try OwnerFlowData.canonicalEvidence(dataRoot: reopened.dataRoot) == before)
@@ -67,9 +68,11 @@ struct OwnerFlowDataTests {
     private func startup(_ variant: OwnerFlowData.Variant, route: OwnerFlowData.Route) async throws -> (context: Context, startedAt: ContinuousClock.Instant) {
         let begin = ContinuousClock.now
         guard variant.isMusicvideo else {
-            return (try await ProductionPlanningAcceptanceFixture.makeScript(presentation: .editorSession, pinsCurrentKnowledge: true), begin)
+            return (try await ProductionPlanningAcceptanceFixture.makeScript(presentation: .editorSession, pinsCurrentKnowledge: true,
+                directorStyle: ProductionPlanningAcceptanceFixture.ownerDirectorStyle), begin)
         }
         return (try await CurrentMusicvideoFixture.makeScript(finalResolution: .res720p,
-            makeExecutor: { route.executor(editor: $0) }, presentation: .editorSession, pinsCurrentKnowledge: true), begin)
+            makeExecutor: { route.executor(editor: $0) }, presentation: .editorSession, pinsCurrentKnowledge: true,
+            directorStyle: ProductionPlanningAcceptanceFixture.ownerDirectorStyle), begin)
     }
 }

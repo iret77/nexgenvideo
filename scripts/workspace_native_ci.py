@@ -69,8 +69,11 @@ def selection(scope, case='', scale='all'):
             for name in selected:
                 parsed = parse(name)
                 if parsed and parsed[1] is None and parsed[0] in SECTIONS:
-                    named += [row_id for row_id, row in eligible.items()
-                              if row['case'] == parsed[0] and str(round(row['scale'] * 100)) == parsed[2]]
+                    sections = [row_id for row_id, row in eligible.items()
+                                if row['case'] == parsed[0] and str(round(row['scale'] * 100)) == parsed[2]]
+                    if not sections:
+                        raise ValueError('The selected scale omits a requested native case: ' + name)
+                    named += sections
                 else:
                     named.append(name)
             if scale != 'all' or len(set(named)) != len(named) or not set(named).issubset(eligible):

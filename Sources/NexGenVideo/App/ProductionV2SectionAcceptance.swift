@@ -87,12 +87,15 @@ enum ProductionV2SectionAcceptance {
                     // The inspected typed entities survive Save and reopen of this project.
                     try await ProductionBibleEntityAcceptance.captureBeforeSave(editor: context.editor, output: output)
                     documentOpen = false
-                    let reopened = try await OwnerFlowData.saveAndReopen(context, executor: { session.generation.executor(editor: $0) })
+                    let reopened = try await OwnerFlowData.saveAndReopen(context, configure: { session.generation.configure(editor: $0) },
+                        executor: { session.generation.executor(editor: $0) })
                     defer { reopened.document.close() }
                     try await ProductionBibleEntityAcceptance.requireReopened(editor: reopened.editor, output: output)
                 }
             case .shotlist:
                 if variant.generatesFirstShot {
+                    // The sketch pass generates through the actual image catalog this process discovers.
+                    try await session.generation.discoverImages(driver: driver)
                     try await ProductionV2PlanningAcceptance.sketchPass(context: context, generation: session.generation, driver: driver)
                 }
                 let generated = variant.generatesFirstShot
@@ -120,6 +123,7 @@ enum ProductionV2SectionAcceptance {
             throw error
         }
         result["phases"] = expectedCorePhases
+        result["executionFixture"] = "mixed_generated_imported"
         result["viewport"] = session.viewport
         result["nativeEvidence"] = driver.result()
         result["nativeGateApprovals"] = driver.interactions.compactMap { row -> [String: Any]? in
@@ -137,7 +141,7 @@ enum ProductionV2SectionAcceptance {
         let runtime = ProductionV2RecordingRuntime()
         let generation = try ProductionV2GenerationAcceptance()
         let original = try await ProductionPlanningAcceptanceFixture.makeScript(agentService: runtime.service(),
-            presentation: .nativeWindow, pinsCurrentKnowledge: true)
+            presentation: .nativeWindow, pinsCurrentKnowledge: true, directorStyle: ProductionPlanningAcceptanceFixture.ownerDirectorStyle)
         let editor = original.editor
         generation.configure(editor: editor)
         let context = ProductionPlanningAcceptanceFixture.Context(document: original.document, packageURL: original.packageURL,
@@ -218,12 +222,14 @@ enum ProductionV2SectionAcceptance {
         await reopened.editorViewModel.refreshEngineState()
         let after = try await Task.detached { try OwnerFlowData.canonicalEvidence(dataRoot: restoredRoot) }.value
         guard before == after else { throw GateBlocked("Save and reopen changed the canonical planning, selection, film review or delivery evidence.") }
+        var selectionAfter: [String?]?
         if let selectedShot, let selectionBefore {
             let selected = try await Task.detached { () -> [String?] in
                 let value = try PipelineProductionRenderWriter.requireSelected(shotID: selectedShot, dataRoot: restoredRoot).selection
                 return [value.takeID, value.nativeRange?.id]
             }.value
             guard selected == selectionBefore else { throw GateBlocked("The reopened film lost its actual native take-range selection.") }
+            selectionAfter = selected
         }
         let timeline = reopened.editorViewModel.timeline, resolver = reopened.editorViewModel.mediaResolver.snapshot()
         _ = try await Task.detached { try PipelineProductionSequenceReviewStore.requireCurrent(dataRoot: restoredRoot, timeline: timeline, resolver: resolver) }.value
@@ -232,10 +238,13 @@ enum ProductionV2SectionAcceptance {
               reopened.editorViewModel.projectState?.phases.allSatisfy(\.approved) == true else {
             throw GateBlocked("The saved film has not completed every actual V2 phase.")
         }
+        let approved = reopened.editorViewModel.projectState?.phases.filter(\.approved).map(\.phase) ?? []
         reopened.close(); reopenedClosed = true
         guard let scale = session.viewport["textScale"] else { throw GateBlocked("The actual owner text scale is unavailable.") }
         let objectContext = try await ProductionObjectContextAcceptance.run(savedProject: context.packageURL,
             output: output.appendingPathComponent("object-context"), scale: scale)
-        return ["canonicalSHA256": before, "reopened": ["canonicalSHA256": after, "complete": true], "objectContext": objectContext]
+        return ["canonicalSHA256": before, "selection": selectionBefore?.map { $0 ?? "" } ?? [],
+            "reopened": ["canonicalSHA256": after, "complete": true, "approvedPhases": approved,
+                         "selection": selectionAfter?.map { $0 ?? "" } ?? []], "objectContext": objectContext]
     }
 }

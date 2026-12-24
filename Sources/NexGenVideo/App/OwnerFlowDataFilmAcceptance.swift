@@ -73,7 +73,8 @@ extension OwnerFlowData {
     }
 
     /// Saves the document, closes it and opens the package again in an editor session without a window.
-    static func saveAndReopen(_ context: Context, agentService: AgentService? = nil,
+    /// `configure` binds the reopened editor's providers before its session restores generations.
+    static func saveAndReopen(_ context: Context, agentService: AgentService? = nil, configure: (EditorViewModel) -> Void,
                               executor: (EditorViewModel) -> ToolExecutor) async throws -> Context {
         do {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -84,6 +85,7 @@ extension OwnerFlowData {
         } catch { context.document.close(); throw error }
         context.document.close()
         let reopened = try await VideoProject.load(from: context.packageURL, agentService: agentService)
+        configure(reopened.editorViewModel)
         reopened.prepareEditorSession(presentation: .editorSession)
         await reopened.generationRestorationTask?.value
         guard let home = reopened.editorViewModel.workingRoot, let root = DataRootResolver.dataRoot(of: home) else {

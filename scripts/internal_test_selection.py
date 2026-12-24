@@ -371,7 +371,9 @@ def native_entries(by_path, native_matrix):
                 reasons[label] = 'long case: 100 % because the change touches layout-relevant ' + ', '.join(
                     path + ' (' + by_path[path]['layoutReason'] + ')' for path in layout)
     entries = native_matrix('all', ','.join(sorted(reasons)))['matrix']['include'] if reasons else []
-    return sorted((dict(entry, reason=reasons[entry['id']]) for entry in entries), key=lambda entry: entry['id'])
+    # A migrated case's sections carry the reason of their case and scale.
+    return sorted((dict(entry, reason=reasons[entry['case'] + '-' + str(round(entry['scale'] * 100))]) for entry in entries),
+                  key=lambda entry: entry['id'])
 
 
 def native_selection(tree, impact, changed=None):

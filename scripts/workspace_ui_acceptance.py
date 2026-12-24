@@ -1845,9 +1845,12 @@ def run_scale(executable, output, scale, scope="all"):
     started = time.monotonic()
     case_results = []
     output_chunks = []
-    for scenario in ACCEPTANCE_SCOPES[scope]:
-        if scale not in case_scales(scenario):
-            continue
+    from workspace_native_evidence import validate_case as validate_whole
+    from production_section_evidence import validate_section
+    # A migrated case runs as its sections, each in its own process.
+    runs = [(scenario, section) for scenario in ACCEPTANCE_SCOPES[scope] if scale in case_scales(scenario)
+            for section in SECTIONS.get(scenario, (None,))]
+    for scenario, section in runs:
         case_started = time.monotonic()
         try:
             # AppKit must not reopen documents left by an earlier acceptance process.
@@ -1871,6 +1874,7 @@ def run_scale(executable, output, scale, scope="all"):
                         "NGV_WORKSPACE_UI_SCALE": str(scale),
                         "NGV_WORKSPACE_UI_CASE": scenario,
                         "NGV_INSPECTOR_UI_ACCEPTANCE": "1",
+                        **({"NGV_WORKSPACE_UI_SECTION": section} if section else {}),
                     },
                     timeout=timeout_for(scenario),
                     check=False,
@@ -1889,6 +1893,7 @@ def run_scale(executable, output, scale, scope="all"):
         output_chunks.append(case_output)
         case_results.append({
             "case": scenario,
+            **({"section": section} if section else {}),
             "exitCode": code,
             "elapsedSeconds": time.monotonic() - case_started,
         })
@@ -1905,7 +1910,8 @@ def run_scale(executable, output, scale, scope="all"):
         if isinstance(row, dict) and "event" in row:
             rows.append(row)
 
-    validations = [validate_case(item["case"], parse_events(chunk), output, scale)
+    validations = [validate_section(item["case"], item["section"], parse_events(chunk), output, scale) if "section" in item
+                   else validate_whole(item["case"], parse_events(chunk), output, scale)
                    for item, chunk in zip(case_results, output_chunks)]
     valid = (return_code == 0 and all(value[0] for value in validations)
              and all(validate_processes(item["case"], parse_events(chunk), scale)
